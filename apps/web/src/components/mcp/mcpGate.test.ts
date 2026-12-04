@@ -12,12 +12,8 @@ const reachable = {
 
 const tunnel: EnvironmentCloudLinkStateResult = {
   linked: true,
-  cloudUserId: "user_1",
-  relayUrl: "https://relay.example.test",
-  relayIssuer: "https://relay.example.test",
-  managedTunnelActive: true,
-  publishAgentActivity: true,
-  tunnelHostname: "prod-a1.t3coderelay.com",
+  remoteAccess: true,
+  tunnel: { status: "ready", hostname: "prod-a1.t3coderelay.com" },
 };
 
 const savedTunnel = {
@@ -59,21 +55,19 @@ describe("resolveMcpGate", () => {
     // a retry; only a list showing nothing wrong asks to reconnect.
     const away = { ...saved, connected: false };
     const listed = (
-      availability: "checking" | "online" | "offline" | "error",
+      online: boolean | undefined,
       providerKind: "cloudflare_tunnel" | "manual" = "cloudflare_tunnel",
     ) => ({
       ...away,
       relay: {
         status: "listed",
         endpoint: { ...savedTunnel, providerKind },
-        availability,
+        online,
       } as const,
     });
-    expect(resolveMcpGate(listed("checking")).kind).toBe("checking");
-    expect(resolveMcpGate(listed("offline"))).toEqual({ kind: "disconnected", relay: "offline" });
-    expect(resolveMcpGate(listed("error"))).toEqual({ kind: "disconnected", relay: "failed" });
-    // T3 Connect refuses to check a publish-only link, so that failure says nothing.
-    expect(resolveMcpGate(listed("error", "manual"))).toEqual({
+    expect(resolveMcpGate(listed(false))).toEqual({ kind: "disconnected", relay: "offline" });
+    // A publish-only link has no tunnel, so its status says nothing.
+    expect(resolveMcpGate(listed(false, "manual"))).toEqual({
       kind: "disconnected",
       relay: null,
     });
@@ -81,8 +75,9 @@ describe("resolveMcpGate", () => {
       kind: "disconnected",
       relay: "failed",
     });
-    expect(resolveMcpGate(listed("online"))).toEqual({ kind: "disconnected", relay: null });
-    // This machine's probe outranks a stale publish-only record in that list.
+    expect(resolveMcpGate(listed(true))).toEqual({ kind: "disconnected", relay: null });
+    expect(resolveMcpGate(listed(undefined))).toEqual({ kind: "disconnected", relay: null });
+    // This machine's own report outranks a stale publish-only record in that list.
     expect(
       resolveMcpGate({
         ...open,
@@ -95,8 +90,8 @@ describe("resolveMcpGate", () => {
     ["no T3 Connect sign-in", { ...open, signedIn: false }, "sign-in"],
     ["no permission to read T3 Connect", { ...open, canReadRelay: false }, "no-relay-read"],
     ["a server without approval codes", { ...open, approvalCodes: false }, "update"],
-    ["no tunnel", { ...open, linkState: { ...tunnel, managedTunnelActive: false } }, "turn-on"],
-    ["a removed link", { ...open, linkState: { ...tunnel, linkRevoked: true } }, "turn-on"],
+    ["no tunnel", { ...open, linkState: { ...tunnel, remoteAccess: false } }, "turn-on"],
+    ["no link", { ...open, linkState: { ...tunnel, linked: false } }, "turn-on"],
     [
       "a publish-only link's local address",
       {
@@ -127,7 +122,7 @@ describe("resolveMcpGate", () => {
       "no tunnel, before T3 Connect's list loads",
       {
         ...saved,
-        linkState: { ...tunnel, managedTunnelActive: false },
+        linkState: { ...tunnel, remoteAccess: false },
         relay: { status: "loading" },
       },
       "turn-on",
@@ -151,16 +146,28 @@ describe("resolveMcpGate", () => {
     ["a failed check", { ...open, reachability: null }, "offline"],
     [
       "no tunnel address yet",
-      { ...open, linkState: { ...tunnel, tunnelHostname: undefined } },
+      { ...open, linkState: { ...tunnel, tunnel: { status: "provisioning" } } },
       "offline",
     ],
     [
       "a hostname that is not a plain DNS name",
-      { ...open, linkState: { ...tunnel, tunnelHostname: "a.com;touch$IFS/tmp/x" } },
+      {
+        ...open,
+        linkState: { ...tunnel, tunnel: { status: "ready", hostname: "a.com;touch$IFS/tmp/x" } },
+      },
       "offline",
     ],
   ] as const)("stays closed with %s", (_, input, kind) => {
     expect(resolveMcpGate(input).kind).toBe(kind);
+  });
+
+  it("shows the tunnel's own error when no check says more", () => {
+    const failing = { ...tunnel, tunnel: { status: "error", error: "No connector" } } as const;
+    expect(resolveMcpGate({ ...open, linkState: failing, reachability: null })).toEqual({
+      kind: "offline",
+      reachability: null,
+      error: "No connector",
+    });
   });
 });
 

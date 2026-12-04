@@ -21,7 +21,8 @@ import java.security.MessageDigest
 
 class AgentMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
-    if (remoteMessage.data["t3_kind"] == "agent_activity") {
+    val kind = remoteMessage.data["t3_kind"]
+    if (kind == "agent_activity" || kind == "agent_alert") {
       AgentNotifications.receive(this, remoteMessage.data)
     } else {
       super.onMessageReceived(remoteMessage)
@@ -134,7 +135,8 @@ object AgentNotifications {
       channels(context)
       val scheme = prefs.getString("scheme", "t3code") ?: "t3code"
       val alerted = showAlert(context, prefs, scheme, data)
-      updateActivity(context, prefs, data, updatedAt, alerted)
+      // Alerts from Spacetime carry no card state, so they must not touch it.
+      if (data["t3_kind"] != "agent_alert") updateActivity(context, prefs, data, updatedAt, alerted)
     }
   }
 

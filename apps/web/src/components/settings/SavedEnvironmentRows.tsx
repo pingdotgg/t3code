@@ -11,8 +11,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useEffectEvent, useState } from "react";
 import {
   AuthRelayWriteScope,
-  type EnvironmentId,
   connectReachabilityHelpUrl,
+  type EnvironmentId,
   formatConnectReachable,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
@@ -25,7 +25,6 @@ import {
   localEnvironmentMcpUrl,
   type ConnectionCatalogEntry,
 } from "@t3tools/client-runtime/connection";
-import * as Option from "effect/Option";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -57,12 +56,12 @@ import {
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
+import { tunnelCapFromRefusal } from "@t3tools/contracts/relay";
+import { useManagedTunnelUsage } from "~/cloud/t3Chat";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { t3ConnectMcpUrl } from "~/cloud/t3ConnectState";
-import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
-import { useT3ConnectAccountPage } from "../clerk/T3ConnectAccountPages";
-import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "../cloud/TunnelUsage";
 import { environmentCatalog } from "~/connection/catalog";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { readEnvironmentScope } from "~/state/session";
@@ -78,7 +77,9 @@ import {
   ServerUpdateProgress,
 } from "../ServerUpdateAction";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
+import { useT3ConnectAccountPage } from "../clerk/T3ConnectAccountPages";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
+import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "../cloud/TunnelUsage";
 
 type SavedBackendListRowProps = {
   environment: EnvironmentPresentation;
@@ -207,15 +208,14 @@ export function SavedBackendListRow({
   // Discovery empties its map on every refresh, so hold the last descriptor
   // seen or the glyph would blink back to the generic one each time.
   const relayDiscovery = useRelayEnvironmentDiscovery();
-  const discoveredDescriptor = Option.getOrNull(
-    relayDiscovery.environments.get(environmentId)?.status ?? Option.none(),
-  )?.descriptor;
+  const discoveredDescriptor =
+    relayDiscovery.environments.get(environmentId)?.status?.descriptor ?? undefined;
   const [lastDescriptor, setLastDescriptor] = useState(discoveredDescriptor);
   if (discoveredDescriptor !== undefined && discoveredDescriptor !== lastDescriptor) {
     setLastDescriptor(discoveredDescriptor);
   }
   const discoveredRelayHttpBaseUrl =
-    relayDiscovery.environments.get(environmentId)?.environment.endpoint.httpBaseUrl;
+    relayDiscovery.environments.get(environmentId)?.endpoint.httpBaseUrl;
   const [lastRelayHttpBaseUrl, setLastRelayHttpBaseUrl] = useState(discoveredRelayHttpBaseUrl);
   if (
     discoveredRelayHttpBaseUrl !== undefined &&
@@ -503,7 +503,7 @@ export function LocalEnvironmentMcpUrlRow({ entry }: { readonly entry: Connectio
   const { copyToClipboard: copyMcpUrl } = useCopyMcpUrl();
   const tunnelMcpUrl = t3ConnectMcpUrl({
     thisMachine: true,
-    tunnelHostname: cloudLink.data?.tunnelHostname,
+    tunnelHostname: cloudLink.data?.tunnel.hostname,
     relayEndpoint: undefined,
   });
   const mcpUrl = tunnelMcpUrl ?? localEnvironmentMcpUrl({ entry });
@@ -639,15 +639,15 @@ function ConfiguredCloudLinkRow({
   const {
     isSignedIn,
     linkState: cloudLinkState,
-    linkRevoked,
+    linked,
     managedTunnelActive,
-    managedTunnelOutOfSync,
-    publishAgentActivity,
-    holdWebhooksWhileOffline,
+    otherAccount,
     operationError,
     tunnelLimit,
     needsRelayConfiguration,
-    reconcileCloudState,
+    setRemoteAccess,
+    setWebhookHold,
+    unlink,
   } = useCloudLinkController(environmentId);
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
   // The server unlinks and refuses relay changes under such a policy; unlinking stays possible.
@@ -658,46 +658,44 @@ function ConfiguredCloudLinkRow({
     messages,
   );
   const turnOn = useT3ConnectTurnOn(environmentId);
-  // Turning on needs relay configuration permission; turning off works from anywhere.
+  // Either way, the switch needs relay configuration permission (`tunnelNeedsConfigure`).
   const showSwitch = turnOn.kind !== "on-host" || managedTunnelActive;
   const [isUpdating, setIsUpdating] = useState(false);
-  const [isUpdatingPreference, setIsUpdatingPreference] = useState(false);
 
   const disabledReason = canManageRelay
     ? null
     : gt`Your session does not have permission to manage T3 Connect access.`;
-  const isBusy = isUpdating || isUpdatingPreference;
   const switchDisabled =
     !canManageRelay ||
     !isSignedIn ||
     cloudLinkState.data === null ||
     cloudLinkState.isPending ||
-    isBusy;
+    isUpdating;
   const configureReason = gt`This connection needs the relay configuration permission to configure T3 Connect.`;
   const tunnelNeedsConfigure = needsRelayConfiguration({
     managedTunnel: !managedTunnelActive,
-    publish: publishAgentActivity,
+    publish: true,
   });
-  const publishNeedsConfigure = needsRelayConfiguration({
-    managedTunnel: managedTunnelActive,
-    publish: !publishAgentActivity,
-  });
-  // `isSignedIn` is undefined until Clerk loads. Signed out, one row shows a
-  // sign-in button instead of its switch; the onboarding dialog that opens after
-  // a fresh sign-in offers both linking and publishing.
+  // One account per machine: the switch can still turn another account's tunnel off.
+  const otherAccountReason = gt`This environment is linked to another T3 Connect account. Unlink it to link yours.`;
+  const blockedByOtherAccount = otherAccount && !managedTunnelActive;
+  // `isSignedIn` is undefined until Clerk loads. Signed out, the row shows a
+  // sign-in button instead of its switch.
   const signedOut = isSignedIn === false;
-  const signInButton = (
-    <Button size="sm" variant="outline" onClick={openAuthPrompt}>
-      <T>Sign in</T>
-    </Button>
-  );
+  const tunnel = cloudLinkState.data?.tunnel;
+  const tunnelError =
+    managedTunnelActive && tunnel?.status === "error"
+      ? (tunnel.error ?? gt`The tunnel reported an error.`)
+      : null;
+  // A refusal at the account's cap shows as the upgrade prompt instead.
+  const refusedAtCap = tunnelError === null ? null : tunnelCapFromRefusal(tunnelError);
   const refreshLinkState = useEffectEvent(cloudLinkState.refresh);
   // The onboarding dialog keeps this atom mounted from app start, so its revalidate-on-mount never
   // fires for this row. Refresh on open, but leave a read that is still running to answer.
   const refreshOnOpen = useEffectEvent(() => {
     if (!cloudLinkState.isPending) cloudLinkState.refresh();
   });
-  // The server rechecks reachability when the tunnel's 30 s readiness poll changes.
+  // The server rechecks reachability when the tunnel connects or drops, and every 5 minutes.
   // Poll while mounted, so a failed read does not stop later ones.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the cloud link state on open and every 30 s while mounted
   useEffect(() => {
@@ -728,59 +726,55 @@ function ConfiguredCloudLinkRow({
   const updateManagedTunnel = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
     setIsUpdating(true);
-    const ok = await reconcileCloudState({ managedTunnel: enabled, publish: publishAgentActivity });
+    const ok = await setRemoteAccess(enabled);
     if (ok) {
       toastManager.add({
         type: "success",
-        title: enabled
-          ? gt`T3 Connect linked`
-          : publishAgentActivity
-            ? gt`T3 Connect tunnel disabled`
-            : gt`T3 Connect unlinked`,
+        title: enabled ? gt`T3 Connect linked` : gt`T3 Connect tunnel disabled`,
         description: enabled
           ? gt`This environment is available through T3 Connect.`
-          : publishAgentActivity
-            ? gt`The managed tunnel was removed. Agent activity publishing stays on.`
-            : gt`This environment is no longer available through T3 Connect.`,
+          : gt`This environment stays linked but is no longer reachable through T3 Connect.`,
       });
     }
     setIsUpdating(false);
   };
 
-  const updatePublishAgentActivity = async (enabled: boolean) => {
-    if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
-    setIsUpdatingPreference(true);
-    const ok = await reconcileCloudState({ managedTunnel: managedTunnelActive, publish: enabled });
-    if (ok) {
-      toastManager.add({
-        type: "success",
-        title: enabled ? gt`Agent activity enabled` : gt`Agent activity disabled`,
-        description: enabled
-          ? gt`This environment publishes agent activity to your mobile clients.`
-          : gt`This environment will stop publishing agent activity.`,
-      });
-    }
-    setIsUpdatingPreference(false);
+  const holdWebhooks = cloudLinkState.data?.holdWebhooksWhileOffline;
+  const updateHoldWebhooks = async (enabled: boolean) => {
+    setIsUpdating(true);
+    await setWebhookHold(enabled);
+    setIsUpdating(false);
   };
 
-  const updateHoldWebhooks = async (enabled: boolean) => {
-    setIsUpdatingPreference(true);
-    const ok = await reconcileCloudState({
-      managedTunnel: managedTunnelActive,
-      publish: publishAgentActivity,
-      holdWebhooksWhileOffline: enabled,
-    });
-    if (ok) {
+  const confirmUnlink = async () => {
+    if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
+    // Fail closed: no mounted confirm host means no unlink.
+    const confirmed = await requestConfirmDialog(
+      gt`Unlink this environment from T3 Connect?\nEvery account linked to it loses access, including Live agents on phones, and remote access turns off.`,
+      { variant: "destructive" },
+    );
+    if (confirmed !== true) return;
+    setIsUpdating(true);
+    if (await unlink()) {
       toastManager.add({
         type: "success",
-        title: enabled ? gt`Webhooks held while offline` : gt`Webhooks no longer held`,
-        description: enabled
-          ? gt`T3 Connect keeps webhook requests for up to 24 hours while this environment is offline.`
-          : gt`Requests to an offline environment now fail. Anything already held is still delivered.`,
+        title: gt`T3 Connect unlinked`,
+        description: gt`This environment is no longer linked to any account.`,
       });
     }
-    setIsUpdatingPreference(false);
+    setIsUpdating(false);
   };
+  const unlinkButton =
+    linked && !signedOut ? (
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={!canManageRelay || isUpdating}
+        onClick={() => void confirmUnlink()}
+      >
+        <T>Unlink</T>
+      </Button>
+    ) : null;
 
   return (
     <>
@@ -792,81 +786,68 @@ function ConfiguredCloudLinkRow({
               ? connectDenial
               : signedOut
                 ? gt`Sign in to make this environment available to your other devices through T3 Connect.`
-                : linkRevoked
-                  ? gt`This environment was removed from T3 Connect. Turn it on to link it again.`
+                : otherAccount
+                  ? otherAccountReason
                   : managedTunnelActive
                     ? reachability?.status === "unreachable"
                       ? gt`T3 Connect is on, but other devices cannot reach this environment.`
                       : reachability?.status === "reachable"
                         ? gt`This environment is available to your other devices through T3 Connect.`
                         : gt`T3 Connect is on. Reachability has not been checked yet.`
-                    : managedTunnelOutOfSync
-                      ? gt`T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.`
-                      : gt`Make this environment available to your other devices through T3 Connect.`
+                    : gt`Make this environment available to your other devices through T3 Connect.`
           }
-          status={operationError ?? cloudLinkState.error ?? reachabilityStatus}
+          status={
+            operationError ??
+            cloudLinkState.error ??
+            (refusedAtCap === null ? tunnelError : null) ??
+            reachabilityStatus
+          }
           managed={managedTunnelActive ? undefined : connectDenial}
           control={
             signedOut ? (
-              signInButton
+              <Button size="sm" variant="outline" onClick={openAuthPrompt}>
+                <T>Sign in</T>
+              </Button>
             ) : (
-              <CloudLinkSwitch
-                checked={managedTunnelActive}
-                disabled={switchDisabled || tunnelNeedsConfigure}
-                disabledReason={disabledReason ?? (tunnelNeedsConfigure ? configureReason : null)}
-                onCheckedChange={(enabled) => void updateManagedTunnel(enabled)}
-              />
+              <>
+                {unlinkButton}
+                <CloudLinkSwitch
+                  checked={managedTunnelActive}
+                  disabled={switchDisabled || tunnelNeedsConfigure || blockedByOtherAccount}
+                  disabledReason={
+                    disabledReason ??
+                    (tunnelNeedsConfigure
+                      ? configureReason
+                      : blockedByOtherAccount
+                        ? otherAccountReason
+                        : null)
+                  }
+                  onCheckedChange={(enabled) => void updateManagedTunnel(enabled)}
+                />
+              </>
             )
           }
         >
           {signedOut || connectDenial !== undefined ? null : (
-            <T3ConnectTunnelUsage tunnelLimit={tunnelLimit} />
+            <T3ConnectTunnelUsage tunnelLimit={tunnelLimit ?? refusedAtCap} />
           )}
         </SettingsRow>
-      ) : linkRevoked ? (
-        <SettingsRow
-          title={setting("t3-connect").title}
-          description={gt`This environment was removed from T3 Connect. Run \`t3 connect link\` on the host to link it again.`}
-        />
       ) : (
         <SettingsRow
           title={setting("t3-connect").title}
           description={gt`Run \`t3 connect link\` on the host, then restart T3 Code there.`}
+          control={unlinkButton}
         />
       )}
-      {signedOut && showSwitch ? null : (
-        <SettingsRow
-          title={setting("publish-agent-activity").title}
-          description={
-            signedOut
-              ? gt`Sign in to send activity to mobile notifications and Live Activities.`
-              : gt`Send activity to mobile notifications and Live Activities without T3 Connect.`
-          }
-          managed={connectDenial}
-          control={
-            signedOut ? (
-              signInButton
-            ) : (
-              <CloudLinkSwitch
-                ariaLabel={gt`Publish agent activity to mobile clients`}
-                checked={publishAgentActivity}
-                disabled={switchDisabled || publishNeedsConfigure}
-                disabledReason={disabledReason ?? (publishNeedsConfigure ? configureReason : null)}
-                onCheckedChange={(enabled) => void updatePublishAgentActivity(enabled)}
-              />
-            )
-          }
-        />
-      )}
-      {managedTunnelActive && !signedOut ? (
+      {holdWebhooks !== undefined && !signedOut ? (
         <SettingsRow
           title={setting("hold-webhooks-while-offline").title}
-          description={gt`Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: T3 Connect only forwards requests and stores nothing.`}
+          description={gt`Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: requests sent while it is offline fail.`}
           managed={connectDenial}
           control={
             <CloudLinkSwitch
               ariaLabel={gt`Hold webhook requests while this environment is offline`}
-              checked={holdWebhooksWhileOffline}
+              checked={holdWebhooks}
               disabled={switchDisabled}
               disabledReason={disabledReason}
               onCheckedChange={(enabled) => void updateHoldWebhooks(enabled)}

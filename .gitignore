@@ -7,6 +7,7 @@ node_modules
 apps/*/dist
 apps/*/dist-exe
 infra/*/dist
+infra/*/spacetimedb/dist
 .astro
 packages/*/dist
 .env
@@ -46,6 +47,8 @@ node_modules/
 *.log
 .env*
 !.env.example
+# Spacetime operator settings (API tokens, push keys) for `spacetime publish`.
+spacetime.local.json
 
 # pnpm content-addressable store; never belongs in the repo.
 .pnpm-store/

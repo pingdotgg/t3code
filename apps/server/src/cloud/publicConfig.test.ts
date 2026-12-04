@@ -6,18 +6,27 @@ import * as Result from "effect/Result";
 import {
   hostedAppUrlConfig,
   makeCloudCliOAuthConfig,
-  makeRelayUrlConfig,
   resolveRelayClientTracingConfig,
 } from "./publicConfig.ts";
 
 const provideEnv = (env: Readonly<Record<string, string>>) =>
   Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env })));
 
-it.effect("rejects an insecure runtime relay URL override", () =>
-  makeRelayUrlConfig("https://embedded.example.test").pipe(
-    provideEnv({ T3CODE_RELAY_URL: "http://runtime.example.test" }),
-    Effect.flip,
-  ),
+it.effect("normalizes the hosted app URL to an absolute origin", () =>
+  Effect.gen(function* () {
+    assert.equal(
+      yield* hostedAppUrlConfig.pipe(
+        provideEnv({ T3CODE_HOSTED_APP_URL: "https://nightly.app.t3.codes" }),
+      ),
+      "https://nightly.app.t3.codes",
+    );
+    assert.equal(
+      yield* hostedAppUrlConfig.pipe(
+        provideEnv({ T3CODE_HOSTED_APP_URL: "http://localhost:5733" }),
+      ),
+      "http://localhost:5733",
+    );
+  }),
 );
 
 it.effect("rejects malformed or insecure hosted app URLs", () =>

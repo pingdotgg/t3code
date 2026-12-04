@@ -17,8 +17,8 @@ import {
   ConnectOnboardingOptOutSchema,
   EMPTY_CONNECT_ONBOARDING_OPT_OUT_STATE,
 } from "~/cloud/connectOnboarding";
-import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { useManagedTunnelUsage } from "~/cloud/t3Chat";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useUpdatePrimarySettings } from "~/hooks/useSettings";
@@ -40,8 +40,8 @@ import {
   type T3ConnectAccountPageUrl,
   useT3ConnectAccountPage,
 } from "../clerk/T3ConnectAccountPages";
-import { CloudEnvironmentConnectRows } from "./CloudEnvironmentConnectList";
 import { TunnelLimitAlert } from "./TunnelUsage";
+import { CloudEnvironmentConnectRows } from "./CloudEnvironmentConnectList";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Dialog } from "../ui/dialog";
@@ -114,11 +114,9 @@ function ConfiguredConnectOnboardingDialog() {
   const [openForAccount, setOpenForAccount] = useState<string | null>(null);
   const [step, setStep] = useState<OnboardingStep>("devices");
   const [exposeEnvironment, setExposeEnvironment] = useState(true);
-  const [publishAgentActivity, setPublishAgentActivity] = useState(true);
   const [requireDeviceApproval, setRequireDeviceApproval] = useState(false);
   const [dontShowAgain, setDontShowAgain] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
-  const [prefilledFromLinkState, setPrefilledFromLinkState] = useState(false);
   // Start undefined so an existing account never looks like a fresh sign-in.
   const [observedAccount, setObservedAccount] = useState<string | null | undefined>(undefined);
 
@@ -147,17 +145,22 @@ function ConfiguredConnectOnboardingDialog() {
   }
 
   // Wait for the publish target before opening; otherwise the wizard can freeze on devices before publish
-  // becomes available.
-  const publishStepDecided = !canManageRelay || controller.linkState.target !== null;
+  // becomes available. Wait for its link state as well, so the toggle never defaults on for a
+  // machine whose remote access is off.
+  const publishStepDecided =
+    !canManageRelay ||
+    (controller.linkState.target !== null &&
+      (controller.linkState.data !== null || controller.linkState.error !== null));
 
   if (requestedAccount !== null && openForAccount === null) {
     if (homeScreenAddsComputers || optOutAccounts.includes(requestedAccount)) {
       setRequestedAccount(null);
     } else if (sessionScopesKnown && publishStepDecided) {
       setRequestedAccount(null);
-      setPrefilledFromLinkState(false);
-      setExposeEnvironment(true);
-      setPublishAgentActivity(true);
+      // Remote access is per machine: someone who turned it off keeps it off,
+      // and an unreadable state never turns it on by default.
+      const current = controller.linkState.data;
+      setExposeEnvironment(current ? !current.linked || current.remoteAccess : false);
       setRequireDeviceApproval(false);
       setDontShowAgain(false);
       setStep(canManageRelay && controller.linkState.target !== null ? "publish" : "devices");
@@ -166,17 +169,6 @@ function ConfiguredConnectOnboardingDialog() {
   }
 
   const linkStateData = controller.linkState.data;
-  if (openForAccount !== null && !prefilledFromLinkState && linkStateData !== null) {
-    setPrefilledFromLinkState(true);
-    if (
-      linkStateData.linked &&
-      linkStateData.linkRevoked !== true &&
-      linkStateData.cloudUserId === openForAccount
-    ) {
-      setExposeEnvironment(linkStateData.managedTunnelActive ?? linkStateData.linked);
-      setPublishAgentActivity(linkStateData.publishAgentActivity);
-    }
-  }
 
   const complete = () => {
     if (isApplying) return;
@@ -211,36 +203,25 @@ function ConfiguredConnectOnboardingDialog() {
       return;
     }
     if (linkStateData === null || controller.linkState.error !== null) return;
-    // Onboarding only enables links; both toggles off must preserve existing links.
-    if (!exposeEnvironment && !publishAgentActivity) {
+    // The wizard only ever enables — with the toggle off there is nothing to
+    // apply, and existing remote access must not be turned off from onboarding.
+    // Enabling again when it is already on only adds this account.
+    if (!exposeEnvironment) {
       setStep("devices");
       return;
     }
     setIsApplying(true);
-    const ok = await controller.reconcileCloudState({
-      managedTunnel: exposeEnvironment,
-      publish: publishAgentActivity,
-    });
+    // Also links this environment to the account being onboarded.
+    const ok = await controller.setRemoteAccess(true);
     setIsApplying(false);
     if (!ok) return;
     toastManager.add({
       type: "success",
-      title: gt`T3 Connect enabled`,
-      description: exposeEnvironment
-        ? gt`This environment is available to your other devices through T3 Connect.`
-        : gt`This environment publishes agent activity to your mobile clients.`,
+      title: gt`Remote access on`,
+      description: gt`This environment is coming online for your other devices through T3 Connect.`,
     });
     setStep("devices");
   };
-
-  const openAccountPage = accountPage.open;
-  // The account page is a Clerk modal, so close this dialog before it opens.
-  const leaveForAccountPage = openAccountPage
-    ? (page: T3ConnectAccountPageUrl) => {
-        complete();
-        openAccountPage(page);
-      }
-    : null;
 
   return (
     <Dialog
@@ -276,7 +257,6 @@ function ConfiguredConnectOnboardingDialog() {
           {step === "publish" ? (
             <PublishStep
               exposeEnvironment={exposeEnvironment}
-              publishAgentActivity={publishAgentActivity}
               requireDeviceApproval={
                 canRequireDeviceApproval ? requireDeviceApproval || deviceApprovalRequired : null
               }
@@ -285,12 +265,9 @@ function ConfiguredConnectOnboardingDialog() {
               disabled={isApplying || !canManageRelay || linkStateData === null}
               operationError={controller.operationError ?? controller.linkState.error}
               tunnelLimit={controller.tunnelLimit}
-              onOpenAccountPage={leaveForAccountPage}
+              onOpenAccountPage={accountPage.open}
               onExposeEnvironmentChange={(enabled) => {
                 if (canPublishOnEnvironment(primaryEnvironmentId)) setExposeEnvironment(enabled);
-              }}
-              onPublishAgentActivityChange={(enabled) => {
-                if (canPublishOnEnvironment(primaryEnvironmentId)) setPublishAgentActivity(enabled);
               }}
             />
           ) : (
@@ -340,7 +317,6 @@ const STEP_LABELS: Record<OnboardingStep, string> = {
 
 function PublishStep({
   exposeEnvironment,
-  publishAgentActivity,
   requireDeviceApproval,
   requireDeviceApprovalLocked,
   onRequireDeviceApprovalChange,
@@ -349,10 +325,8 @@ function PublishStep({
   tunnelLimit,
   onOpenAccountPage,
   onExposeEnvironmentChange,
-  onPublishAgentActivityChange,
 }: {
   readonly exposeEnvironment: boolean;
-  readonly publishAgentActivity: boolean;
   /** Null when this session cannot change who may connect. */
   readonly requireDeviceApproval: boolean | null;
   readonly requireDeviceApprovalLocked: boolean;
@@ -362,7 +336,6 @@ function PublishStep({
   readonly tunnelLimit: number | null;
   readonly onOpenAccountPage: ((page: T3ConnectAccountPageUrl) => void) | null;
   readonly onExposeEnvironmentChange: (enabled: boolean) => void;
-  readonly onPublishAgentActivityChange: (enabled: boolean) => void;
 }) {
   const gt = useGT();
   return (
@@ -370,17 +343,10 @@ function PublishStep({
       <div className="rounded-lg border">
         <OnboardingToggleRow
           title={gt`Publish this environment`}
-          description={gt`Make this environment available to your other devices through T3 Connect.`}
+          description={gt`Link this environment to your account and reach it from your other devices through T3 Connect.`}
           checked={exposeEnvironment}
           disabled={disabled}
           onCheckedChange={onExposeEnvironmentChange}
-        />
-        <OnboardingToggleRow
-          title={gt`Publish agent activity`}
-          description={gt`Send activity from this environment to your mobile clients for push notifications and Live Activities.`}
-          checked={publishAgentActivity}
-          disabled={disabled}
-          onCheckedChange={onPublishAgentActivityChange}
         />
         {requireDeviceApproval !== null ? (
           <OnboardingToggleRow

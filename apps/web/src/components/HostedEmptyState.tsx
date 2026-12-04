@@ -77,7 +77,7 @@ function T3ConnectSteps() {
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
   const discovered = [...useRelayEnvironmentDiscovery().environments.values()];
   const discoverySettled =
-    discovered.length > 0 && discovered.every(({ availability }) => availability !== "checking");
+    discovered.length > 0 && discovered.every(({ status }) => status !== null);
   return (
     <>
       <SetupStep number={1}>

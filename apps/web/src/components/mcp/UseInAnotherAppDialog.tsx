@@ -24,10 +24,10 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m } from "~/i18n/messages";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
-import { checkReachability, readLinkState } from "~/cloud/linkEnvironmentAtoms";
-import { isManagedTunnelActive } from "~/cloud/t3ConnectState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { readCachedCloudLinkState } from "~/cloud/cloudLinkState";
+import { checkReachability, readLinkState } from "~/cloud/linkEnvironmentAtoms";
+import { isManagedTunnelActive } from "~/cloud/t3ConnectState";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
@@ -266,9 +266,10 @@ function useGate(environment: EnvironmentPresentation) {
   const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
+  const m = useMessages();
   const runCheck = useAtomCommand(checkReachability, { reportFailure: false });
   const readState = useAtomCommand(readLinkState, { reportFailure: false });
-  const m = useMessages();
+  const [connecting, setConnecting] = useState(false);
   // The gate opens on a check it ran, or on a newer one the link state reports. A failed run
   // counts only server checks newer than `since` (see afterFailedCheck); null waits for a retry.
   const [check, setCheck] = useState<
@@ -276,7 +277,6 @@ function useGate(environment: EnvironmentPresentation) {
     | "running"
     | { readonly result: EnvironmentConnectReachability | null; readonly since: string | null }
   >("idle");
-  const [connecting, setConnecting] = useState(false);
   const linkState = controller.linkState.data;
   const reported = linkState?.reachability;
   const serverConfig = environment.serverConfig;
@@ -300,8 +300,8 @@ function useGate(environment: EnvironmentPresentation) {
           : discovery.listed
             ? {
                 status: "listed",
-                endpoint: relayEntry?.environment.endpoint,
-                availability: relayEntry?.availability,
+                endpoint: relayEntry?.endpoint,
+                online: relayEntry?.status?.online,
               }
             : { status: "loading" },
       reachability:
@@ -329,10 +329,7 @@ function useGate(environment: EnvironmentPresentation) {
   };
   const turnOn = async () => {
     setConnecting(true);
-    const ok = await controller.reconcileCloudState({
-      managedTunnel: true,
-      publish: controller.publishAgentActivity,
-    });
+    const ok = await controller.reconcileCloudState({ managedTunnel: true, publish: true });
     if (!ok) setConnecting(false);
   };
   // A cached link state can name a tunnel on a disconnected machine; checking it would fail and
@@ -457,8 +454,14 @@ function GateScreen({
         const reachability = gate.reachability;
         return (
           <GateMessage
-            title={reachability ? offlineTitle : cannotCheckTitle}
-            lines={reachability ? [reachability.reason, gt`Fix: ${{ fix: reachability.fix }}`] : []}
+            title={reachability || gate.error !== null ? offlineTitle : cannotCheckTitle}
+            lines={
+              reachability
+                ? [reachability.reason, gt`Fix: ${{ fix: reachability.fix }}`]
+                : gate.error === null
+                  ? []
+                  : [gate.error]
+            }
           >
             {checkAgain}
           </GateMessage>

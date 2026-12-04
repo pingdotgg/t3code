@@ -5,19 +5,20 @@ subpath. The package intentionally has no root export.
 
 ## Public subpaths
 
-| Subpath               | Responsibility                                                    |
-| --------------------- | ----------------------------------------------------------------- |
-| `authorization`       | Bearer and DPoP authorization plus token persistence contracts    |
-| `connection`          | Targets, catalog, supervision, retries, registry, and onboarding  |
-| `environment`         | Environment identity, descriptors, endpoints, and scoped keys     |
-| `errors`              | Shared client error inspection                                    |
-| `operations`          | Multi-step application workflows                                  |
-| `operations/projects` | Multi-step project creation workflows                             |
-| `platform`            | Platform capability and persistence service contracts             |
-| `relay`               | Managed relay API and environment discovery                       |
-| `rpc`                 | HTTP/RPC clients, protocol, sessions, and subscriptions           |
-| `state/<domain>`      | Focused shared state, retention, reducers, and Atom constructors  |
-| `voice-input`         | Recording lifecycle, transcription contracts, and draft insertion |
+| Subpath               | Responsibility                                                      |
+| --------------------- | ------------------------------------------------------------------- |
+| `authorization`       | Bearer and DPoP authorization plus token persistence contracts      |
+| `connection`          | Targets, catalog, supervision, retries, registry, and onboarding    |
+| `environment`         | Environment identity, descriptors, endpoints, and scoped keys       |
+| `errors`              | Shared client error inspection                                      |
+| `live-agents`         | Linked machines, Live agents, and T3 Connect requests via Spacetime |
+| `operations`          | Multi-step application workflows                                    |
+| `operations/projects` | Multi-step project creation workflows                               |
+| `platform`            | Platform capability and persistence service contracts               |
+| `relay`               | T3 Connect session, discovery, and the device's DPoP signer         |
+| `rpc`                 | HTTP/RPC clients, protocol, sessions, and subscriptions             |
+| `state/<domain>`      | Focused shared state, retention, reducers, and Atom constructors    |
+| `voice-input`         | Recording lifecycle, transcription contracts, and draft insertion   |
 
 ## Dependency direction
 

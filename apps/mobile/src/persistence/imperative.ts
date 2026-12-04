@@ -31,8 +31,6 @@ export const updatePreferences = (
 
 export const loadOrCreateAgentAwarenessDeviceId = () =>
   runStorage((storage) => storage.loadOrCreateAgentAwarenessDeviceId);
-export const loadAgentAwarenessDeviceId = () =>
-  runStorage((storage) => storage.loadAgentAwarenessDeviceId);
 export const loadAgentAwarenessRegistrationRecord = () =>
   runStorage((storage) => storage.loadAgentAwarenessRegistrationRecord);
 export const saveAgentAwarenessRegistrationRecord = (
@@ -40,6 +38,13 @@ export const saveAgentAwarenessRegistrationRecord = (
 ) => runStorage((storage) => storage.saveAgentAwarenessRegistrationRecord(record));
 export const clearAgentAwarenessRegistrationRecord = () =>
   runStorage((storage) => storage.clearAgentAwarenessRegistrationRecord);
+export const loadAgentAwarenessPendingUnregistration = () =>
+  runStorage((storage) => storage.loadAgentAwarenessPendingUnregistration);
+export const saveAgentAwarenessPendingUnregistration = (
+  pending: MobileStorage.AgentAwarenessPendingUnregistration,
+) => runStorage((storage) => storage.saveAgentAwarenessPendingUnregistration(pending));
+export const clearAgentAwarenessPendingUnregistration = () =>
+  runStorage((storage) => storage.clearAgentAwarenessPendingUnregistration);
 
 export const loadRecentThreadShortcuts = () =>
   runStorage((storage) => storage.loadRecentThreadShortcuts);

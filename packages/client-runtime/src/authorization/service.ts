@@ -7,7 +7,6 @@ import {
   EnvironmentId,
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
-import { RelayEnvironmentConnectScope } from "@t3tools/contracts/relay";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
@@ -20,7 +19,6 @@ import {
 import {
   credentialMissingError,
   environmentMismatchError,
-  mapManagedRelayError,
   mapRemoteDpopEnvironmentError,
   mapRemoteEnvironmentError,
 } from "../connection/errors.ts";
@@ -35,6 +33,7 @@ import {
 import { isNearbyAddress } from "../connection/routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
+import { LinkedEnvironments } from "../liveAgents.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import * as TokenStore from "./tokenStore.ts";
@@ -189,9 +188,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 ) {
   const serviceScope = yield* Scope.Scope;
   const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
-  const relay = yield* ManagedRelay.ManagedRelayClient;
+  const linked = yield* LinkedEnvironments;
   const cloudSession = yield* ClientCapabilities.CloudSession;
-  const deviceIdentity = yield* ClientCapabilities.RelayDeviceIdentity;
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const tokenStore = yield* TokenStore.RemoteDpopAccessTokenStore;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
@@ -368,32 +366,14 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     }
   });
 
+  // The machine mints the credential for this device's key through the module.
   const obtainBootstrap = Effect.fn("relay.connection.bootstrap.obtain")(function* (
     environmentId: EnvironmentId,
+    thumbprint: string,
     identity: ClientCapabilities.CloudSessionIdentity,
   ) {
     yield* assertSession(identity);
-    const clerkToken = yield* cloudSession.clerkToken.pipe(
-      Effect.withSpan("relay.connection.cloudSessionToken.resolve"),
-    );
-    const deviceId = yield* deviceIdentity.deviceId.pipe(
-      Effect.withSpan("relay.connection.deviceIdentity.resolve"),
-    );
-    yield* assertSession(identity);
-    const connected = yield* relay
-      .connectEnvironment({
-        clerkToken,
-        scopes: [RelayEnvironmentConnectScope],
-        environmentId,
-        ...(Option.isSome(deviceId) ? { deviceId: deviceId.value } : {}),
-      })
-      .pipe(Effect.mapError(mapManagedRelayError));
-    if (connected.environmentId !== environmentId) {
-      return yield* environmentMismatchError({
-        expected: environmentId,
-        actual: connected.environmentId,
-      });
-    }
+    const connected = yield* linked.connect(environmentId, thumbprint);
     yield* assertSession(identity);
     return connected;
   });
@@ -404,7 +384,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       thumbprint: string,
       identity: ClientCapabilities.CloudSessionIdentity,
     ) {
-      const bootstrap = yield* obtainBootstrap(environmentId, identity);
+      const bootstrap = yield* obtainBootstrap(environmentId, thumbprint, identity);
       const descriptor = yield* fetchDescriptor(bootstrap.endpoint.httpBaseUrl, "relay").pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.withSpan("environment.authorization.descriptor"),

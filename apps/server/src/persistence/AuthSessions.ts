@@ -126,6 +126,10 @@ export class AuthSessionRepository extends Context.Service<
     readonly listActive: (
       input: ListActiveAuthSessionsInput,
     ) => Effect.Effect<ReadonlyArray<AuthSessionRecord>, AuthSessionRepositoryError>;
+    readonly listRevoked: () => Effect.Effect<
+      ReadonlyArray<{ readonly sessionId: AuthSessionId; readonly subject: string }>,
+      AuthSessionRepositoryError
+    >;
     readonly revoke: (
       input: RevokeAuthSessionInput,
     ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
@@ -338,6 +342,17 @@ export const make = Effect.gen(function* () {
       `,
   });
 
+  const listRevokedSessionRows = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: Schema.Struct({ sessionId: AuthSessionId, subject: Schema.String }),
+    execute: () =>
+      sql`
+        SELECT session_id AS "sessionId", subject
+        FROM auth_sessions
+        WHERE revoked_at IS NOT NULL
+      `,
+  });
+
   const setLastConnectedAtRow = SqlSchema.void({
     Request: SetAuthSessionLastConnectedAtInput,
     execute: ({ sessionId, lastConnectedAt }) =>
@@ -513,6 +528,16 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const listRevoked: AuthSessionRepository["Service"]["listRevoked"] = () =>
+    listRevokedSessionRows(undefined).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthSessionRepository.listRevoked:query",
+          "AuthSessionRepository.listRevoked:decodeRows",
+        ),
+      ),
+    );
+
   const revoke: AuthSessionRepository["Service"]["revoke"] = (input) =>
     revokeSessionRows(input).pipe(
       Effect.mapError(
@@ -592,6 +617,7 @@ export const make = Effect.gen(function* () {
     createIfAbsent,
     getById,
     listActive,
+    listRevoked,
     revoke,
     extend,
     revokeAllExcept,

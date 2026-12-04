@@ -11,13 +11,13 @@ import * as CliError from "effect/cli/CliError";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
-import * as CliState from "../cloud/CliState.ts";
-import { CLOUD_ENDPOINT_RUNTIME_CONFIG, CLOUD_LINK_REVOKED } from "../cloud/config.ts";
+import { readRemoteAccessDesired } from "../cloud/RemoteAccess.ts";
 import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
 import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { readLinkedMarker } from "../relay/SpacetimeRelay.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import {
   connectSubcommands,
@@ -37,28 +37,15 @@ type Routes = Readonly<Record<Route, boolean>>;
 /** How other devices reach this machine now. */
 interface Setup {
   readonly service: BootService.BootServiceStatus;
-  /** Null in builds without T3 Connect. Off when T3 Connect revoked the link. */
+  /** Null in builds without T3 Connect. Off once an account unlinked this machine. */
   readonly connect: boolean | null;
-  /** T3 Connect revoked the link; `t3 connect` links again. */
-  readonly connectRevoked: boolean;
+  /** Remote access is still wanted, but no account links this machine; `t3 connect` links it. */
+  readonly connectUnlinked: boolean;
   readonly lan: boolean;
   /** An installed service with no T3CODE_LAN or T3CODE_HOST keeps the old default: on. */
   readonly lanFromOldDefault: boolean;
   readonly host: string | undefined;
 }
-
-/**
- * T3 Connect is on when this CLI asked for a managed link, or when the desktop or
- * web app made one: that saves the tunnel config but no CLI marker. Revoked is off.
- */
-export const connectEnabled = (link: {
-  readonly cliDesired: boolean;
-  readonly cliMode: CliState.CliDesiredLinkMode;
-  readonly managedTunnel: boolean;
-  readonly revoked: boolean;
-}) =>
-  // The server starts no tunnel for a CLI publish-only link, even with an old tunnel config.
-  !link.revoked && (link.cliDesired ? link.cliMode === "managed" : link.managedTunnel);
 
 const readSetup = Effect.fn("cli.up.read_setup")(function* () {
   const { baseDir } = yield* ServerConfig.ServerConfig;
@@ -68,23 +55,16 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
   const lan = yield* Config.Boolean("T3CODE_LAN")
     .pipe(Config.option)
     .parse(ConfigProvider.fromEnv({ env: entries }));
-  const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const connectRevoked =
-    hasCloudPublicConfig && Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED));
-  const connect = hasCloudPublicConfig
-    ? connectEnabled({
-        cliDesired: yield* CliState.readCliDesiredCloudLink,
-        cliMode: yield* CliState.readCliDesiredLinkMode,
-        managedTunnel: Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)),
-        revoked: connectRevoked,
-      })
-    : null;
+  // On when the CLI or an app turned remote access on (both write the same
+  // setting) and the machine is still linked.
+  const desired = hasCloudPublicConfig ? yield* readRemoteAccessDesired : null;
+  const linked = desired === true && (yield* readLinkedMarker);
   // Another home's service doesn't read this home's service.env.
   const servesThisHome = service.installed && service.otherBaseDir === undefined;
   return {
     service,
-    connect,
-    connectRevoked,
+    connect: desired === null ? null : linked,
+    connectUnlinked: desired === true && !linked,
     lan: Option.getOrElse(lan, () => servesThisHome),
     lanFromOldDefault: Option.isNone(lan) && servesThisHome && entries.T3CODE_HOST === undefined,
     host: entries.T3CODE_HOST,
@@ -169,8 +149,8 @@ const formatSetup = (setup: Setup, hints: Hints) => {
             "T3 Connect",
             setup.connect
               ? "on · your T3 account"
-              : setup.connectRevoked
-                ? `off · link revoked. Run \`${hints.connect}\`.`
+              : setup.connectUnlinked
+                ? `off · unlinked. Run \`${hints.connect}\`.`
                 : "off",
           ] as const,
         ]),
@@ -246,11 +226,6 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   }
 
   const current = { connect: before.connect === true, lan: before.lan };
-  // A publish-only link is not "on", but a rollback must put it back.
-  const priorPublishOnly =
-    hasCloudPublicConfig &&
-    (yield* CliState.readCliDesiredCloudLink) &&
-    (yield* CliState.readCliDesiredLinkMode) === "publish_only";
   const plan = planRoutes({ ...before, installed: before.service.installed }, flags);
   const interactive = !flags.yes && interactiveTerminal();
   let routes = plan.routes;
@@ -289,7 +264,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   }
   // Nothing to run in the background, but a route left on still gets turned off.
   if (!before.service.installed && !routes.connect && !routes.lan) {
-    if (current.connect || before.connectRevoked) {
+    if (current.connect || before.connectUnlinked) {
       yield* disconnectCloud({ clearAuthorization: false });
     }
     if (current.lan) yield* CliService.writeServiceEnv(baseDir, { T3CODE_LAN: "false" });
@@ -334,7 +309,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   }
   // A running server unlinks live; when that fails, only a restart stops its tunnel.
   const unlinkFailed =
-    !routes.connect && (current.connect || before.connectRevoked)
+    !routes.connect && (current.connect || before.connectUnlinked)
       ? (yield* disconnectCloud({ clearAuthorization: false })).status === "failed"
       : false;
   const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.T3CODE_LAN;
@@ -349,9 +324,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
         Effect.andThen(
           !routes.connect || current.connect
             ? Effect.void
-            : priorPublishOnly
-              ? CliState.setCliDesiredCloudLink(true, "publish_only")
-              : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid),
+            : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid),
         ),
       )
     : Effect.void;
@@ -442,7 +415,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       }
     }
   }
-  if (started && routes.connect && !current.connect) yield* waitForReachability();
+  if (started && routes.connect && !current.connect) yield* waitForReachability(flags.baseDir);
 
   const after = yield* readSetup();
   yield* Console.log(
@@ -518,7 +491,7 @@ const setupJson = (setup: Setup) =>
         otherBaseDir: setup.service.otherBaseDir ?? null,
       },
       connect:
-        setup.connect === null ? null : { enabled: setup.connect, revoked: setup.connectRevoked },
+        setup.connect === null ? null : { enabled: setup.connect, unlinked: setup.connectUnlinked },
       lan: {
         enabled: setup.lan,
         inheritedDefault: setup.lanFromOldDefault,

@@ -1,5 +1,5 @@
 import { BearerConnectionTarget } from "@t3tools/client-runtime/connection";
-import type { Discovery } from "@t3tools/client-runtime/relay";
+import type { LinkedEnvironment } from "@t3tools/client-runtime/live-agents";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -7,17 +7,14 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 
 const testState = vi.hoisted(() => ({
-  discovered: [] as Array<Discovery.RelayDiscoveredEnvironment>,
+  discovered: [] as Array<LinkedEnvironment>,
 }));
 
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
   useRelayEnvironmentDiscovery: (() => ({
     environments: new Map(
-      testState.discovered.map((environment) => [
-        environment.environment.environmentId,
-        environment,
-      ]),
+      testState.discovered.map((environment) => [environment.environmentId, environment]),
     ),
     refreshing: false,
     offline: false,
@@ -31,24 +28,18 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
 
 import { CloudEnvironmentConnectRows } from "./CloudEnvironmentConnectList";
 
-function discovered(
-  environmentId: EnvironmentId,
-  label: string,
-): Discovery.RelayDiscoveredEnvironment {
+function discovered(environmentId: EnvironmentId, label: string): LinkedEnvironment {
   return {
-    environment: {
-      environmentId,
-      label,
-      endpoint: {
-        httpBaseUrl: `https://${environmentId}.relay.test`,
-        wsBaseUrl: `wss://${environmentId}.relay.test`,
-        providerKind: "t3_relay",
-      },
-      linkedAt: "2026-10-01T00:00:00.000Z",
+    identity: {} as LinkedEnvironment["identity"],
+    environmentId,
+    label,
+    endpoint: {
+      httpBaseUrl: `https://${environmentId}.relay.test`,
+      wsBaseUrl: `wss://${environmentId}.relay.test`,
+      providerKind: "t3_relay",
     },
-    availability: "online",
-    status: Option.none(),
-    error: Option.none(),
+    status: { online: true, descriptor: null, reportedAt: "2026-10-01T00:00:00.000Z" },
+    linkedAt: "2026-10-01T00:00:00.000Z",
   };
 }
 
@@ -66,7 +57,7 @@ const primaryEnvironmentId = EnvironmentId.make("primary");
 const wslEnvironmentId = EnvironmentId.make("wsl-ubuntu");
 const laptopEnvironmentId = EnvironmentId.make("laptop");
 
-function setup(discoveredEnvironments: Array<Discovery.RelayDiscoveredEnvironment>) {
+function setup(discoveredEnvironments: Array<LinkedEnvironment>) {
   testState.discovered = discoveredEnvironments;
 }
 

@@ -1,24 +1,13 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import {
-  AuthRelayConfigureScope,
-  AuthRelayWriteScope,
-  type EnvironmentId,
-} from "@t3tools/contracts";
-import { readEnvironmentScope } from "../../state/session";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { serverEnvironment } from "../../state/server";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAuth } from "@clerk/expo";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as Notifications from "expo-notifications";
 import { useNavigation } from "@react-navigation/native";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Linking, Platform } from "react-native";
@@ -27,7 +16,6 @@ import { m as resolveMessage } from "../../i18n/messages";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import {
-  createEnvironmentCommand,
   isAtomCommandInterrupted,
   reportAtomCommandResult,
   settleAsyncResult,
@@ -39,101 +27,32 @@ import {
   openAndroidLiveUpdateSettings,
   supportsAndroidLiveUpdateSettings,
 } from "../agent-awareness/androidNotifications";
-import {
-  LiveActivityEnvironmentUpdateError,
-  setLiveActivityUpdatesEnabled,
-} from "../agent-awareness/liveActivityPreferences";
 import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
 import {
   agentAwarenessNotificationsReady,
   getAgentAwarenessRegistrationStatus,
   refreshAgentAwarenessRegistration,
   subscribeAgentAwarenessRegistrationStatus,
+  updateAgentAwarenessRegistrationPreferences,
 } from "../agent-awareness/remoteRegistration";
-import { connectionAtomRuntime } from "../../connection/runtime";
-import {
-  CloudEnvironmentLinkError,
-  linkEnvironmentToCloudWithPreference,
-  updateLinkedEnvironmentLiveActivityPreference,
-} from "../cloud/linkEnvironment";
-import { refreshManagedRelayEnvironments } from "../cloud/managedRelayState";
-import { hasCloudPublicConfig, resolveRelayClerkTokenOptions } from "../cloud/publicConfig";
+import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import { runtime } from "../../lib/runtime";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
-import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { resolveAgentAwarenessPlatformPresentation } from "./SettingsRouteScreen.logic";
 
-const updateLiveActivityPreference = createEnvironmentCommand(connectionAtomRuntime, {
-  label: "updateLiveActivityPreference",
-  execute: updateLinkedEnvironmentLiveActivityPreference,
-});
-
-const linkLiveActivityEnvironment = createEnvironmentCommand(connectionAtomRuntime, {
-  label: "linkLiveActivityEnvironment",
-  execute: linkEnvironmentToCloudWithPreference,
-});
-
-const isLiveActivityEnvironmentUpdateError = Schema.is(LiveActivityEnvironmentUpdateError);
-const isCloudEnvironmentLinkError = Schema.is(CloudEnvironmentLinkError);
-
-function toCloudEnvironmentLinkError(cause: unknown, message: string) {
-  return isCloudEnvironmentLinkError(cause)
-    ? cause
-    : new CloudEnvironmentLinkError({ message, cause });
-}
-
-const updateEnvironmentPreference = Effect.fn("updateEnvironmentPreference")(function* (
-  environmentId: EnvironmentId,
-  enabled: boolean,
-) {
-  const exit = yield* Effect.exit(
-    updateLiveActivityPreference.run(appAtomRegistry, { environmentId, input: enabled }),
-  );
-  if (Exit.isSuccess(exit)) return exit.value;
-  return yield* toCloudEnvironmentLinkError(
-    Cause.squash(exit.cause),
-    resolveMessage(msg("Could not update the environment's Live Activity preference.")),
-  );
-});
-
 const saveLocalPreference = (liveActivitiesEnabled: boolean) =>
   saveMobilePreferences.run(appAtomRegistry, { liveActivitiesEnabled });
 
-const linkEnvironmentWithPreference = Effect.fn("linkEnvironmentWithPreference")(function* (
-  environmentId: EnvironmentId,
-  input: { readonly clerkToken: string; readonly liveActivitiesEnabled: boolean },
-) {
-  const exit = yield* Effect.exit(
-    linkLiveActivityEnvironment.run(appAtomRegistry, { environmentId, input }),
+// Live agents starts or stops this device's live cards from its registration.
+const setLiveActivityUpdatesEnabled = (liveActivitiesEnabled: boolean) =>
+  updateAgentAwarenessRegistrationPreferences({ liveActivitiesEnabled }).pipe(
+    Effect.andThen(saveLocalPreference(liveActivitiesEnabled)),
   );
-  if (Exit.isSuccess(exit)) return;
-  return yield* toCloudEnvironmentLinkError(
-    Cause.squash(exit.cause),
-    resolveMessage(msg("Could not configure environment relay access.")),
-  );
-});
-
-/**
- * A policy that turns Connect off refuses relay links and preferences, which would fail the
- * whole batch, so those environments are skipped like ones this session cannot configure.
- */
-function canManageConnect(
-  environmentId: EnvironmentId,
-  scope: typeof AuthRelayConfigureScope | typeof AuthRelayWriteScope,
-) {
-  const policy = appAtomRegistry.get(
-    serverEnvironment.configValueAtom(environmentId),
-  )?.managedPolicy;
-  return (
-    readEnvironmentScope(environmentId, scope) &&
-    managedCapabilityDenial(policy, "connect") === undefined
-  );
-}
 
 type NotificationStatus = "checking" | "enabled" | "disabled" | "unsupported";
 type LiveActivityStatus = "checking" | "enabled" | "disabled" | "signed-out" | "linking";
@@ -189,6 +108,7 @@ function useNotificationsReady(): boolean {
 
 export function SettingsNotificationsRouteScreen() {
   const gt = useGT();
+  // Pushes come from Live agents, so without it this build has none.
   if (!hasCloudPublicConfig()) {
     return (
       <SettingsScreen title={gt`Notifications`}>
@@ -219,8 +139,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
       : agentAwarenessPlatform.subtitle;
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  const { getToken, isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
-  const { savedConnectionsById } = useSavedRemoteConnections();
+  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const notificationStatus = useAtomValue(notificationStatusAtom);
   const setNotificationStatus = useAtomSet(notificationStatusAtom);
   // A write in progress or a failed one shows its own status until the auth or
@@ -242,15 +161,9 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   const liveActivityWriteInFlight = useRef(false);
   const deviceRegistered = useDeviceRegistered();
   const notificationsReady = useNotificationsReady();
-  const liveActivitiesPreferenceEnabled = AsyncResult.isSuccess(preferencesResult)
-    ? preferencesResult.value.liveActivitiesEnabled !== false
-    : true;
   const canClearLiveActivitiesPreference =
     AsyncResult.isSuccess(preferencesResult) &&
     preferencesResult.value.liveActivitiesEnabled !== false;
-
-  const connections = Object.values(savedConnectionsById);
-  const environmentCount = connections.length;
 
   const requestNotifications = async () => {
     const result = await settleAsyncResult(() =>
@@ -310,7 +223,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   const promptSignIn = () => {
     Dialog.alert(
       gt`Sign in to ${{ product: "T3 Connect" }}`,
-      gt`Live Activity updates require ${{ product: "T3 Connect" }} so relay can deliver updates to this device.`,
+      gt`Live Activity updates require ${{ product: "T3 Connect" }} so it can deliver updates to this device.`,
       [
         { text: gt`Cancel`, style: "cancel" },
         {
@@ -321,7 +234,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     );
   };
 
-  const linkEnvironments = async () => {
+  const enableLiveActivities = async () => {
     if (!isSignedIn) {
       promptSignIn();
       return;
@@ -357,48 +270,13 @@ function ConfiguredSettingsNotificationsRouteScreen() {
       }
       setNotificationStatus("enabled");
     }
-    const tokenResult = await settlePromise(() => getToken(resolveRelayClerkTokenOptions()));
-    if (tokenResult._tag === "Failure") {
-      setLiveActivityStatus("disabled");
-      const error = squashAtomCommandFailure(tokenResult);
-      Dialog.alert(
-        Platform.OS === "android"
-          ? gt`Ongoing activity unavailable`
-          : gt`Live Activities unavailable`,
-        error instanceof Error
-          ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
-          : gt`Could not enable agent activity updates.`,
-      );
-      return;
-    }
-    if (!tokenResult.value) {
-      promptSignIn();
-      setLiveActivityStatus("signed-out");
-      return;
-    }
-
     const updateResult = await settleAsyncResult(() =>
-      runtime.runPromiseExit(
-        setLiveActivityUpdatesEnabled({
-          updateEnvironment: updateEnvironmentPreference,
-          linkEnvironment: linkEnvironmentWithPreference,
-          saveLocalPreference,
-          canConfigureEnvironment: (id) =>
-            canManageConnect(id, AuthRelayConfigureScope) &&
-            canManageConnect(id, AuthRelayWriteScope),
-          canUpdateEnvironment: (id) => canManageConnect(id, AuthRelayWriteScope),
-          enabled: true,
-          previousEnabled: liveActivitiesPreferenceEnabled,
-          clerkToken: tokenResult.value,
-          connections,
-        }),
-      ),
+      runtime.runPromiseExit(setLiveActivityUpdatesEnabled(true)),
     );
     if (updateResult._tag === "Failure") {
       setLiveActivityStatus("disabled");
       if (!isAtomCommandInterrupted(updateResult)) {
         const error = squashAtomCommandFailure(updateResult);
-        if (reportPartialEnvironmentUpdate(error)) return;
         Dialog.alert(
           Platform.OS === "android"
             ? gt`Ongoing activity unavailable`
@@ -411,20 +289,14 @@ function ConfiguredSettingsNotificationsRouteScreen() {
       return;
     }
 
-    refreshManagedRelayEnvironments();
     setLiveActivityStatus("enabled");
-    // Environment linking can precede device registration; only registered devices can receive Live Activities.
-    if (updateResult.value) {
-      Dialog.alert(
-        gt`Some environments need an update`,
-        gt`The device preference was saved. Update older environment servers to apply the setting there.`,
-      );
-    } else if (getAgentAwarenessRegistrationStatus() === "registered") {
+    // The update can finish without this device being registered (no push
+    // token or account session yet) — don't claim Live Activities are live
+    // until it is.
+    if (getAgentAwarenessRegistrationStatus() === "registered") {
       Dialog.alert(
         Platform.OS === "android" ? gt`Ongoing activity enabled` : gt`Live Activities enabled`,
-        environmentCount > 0
-          ? gt`Agent activity updates are enabled for eligible environments.`
-          : gt`Agent activity updates are enabled. Add an environment to start receiving updates.`,
+        gt`Agent activity updates are enabled for this device.`,
       );
     } else {
       Dialog.alert(
@@ -455,63 +327,17 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   };
 
   async function disableLiveActivities() {
-    let token: string | null = null;
-    if (isSignedIn) {
-      const tokenResult = await settlePromise(() => getToken(resolveRelayClerkTokenOptions()));
-      if (tokenResult._tag === "Failure") {
-        setLiveActivityStatus("enabled");
-        reportAtomCommandResult(tokenResult, {
-          label: "live activity disable token lookup",
-        });
-        return;
-      }
-      token = tokenResult.value;
-    }
-
     const updateResult = await settleAsyncResult(() =>
-      runtime.runPromiseExit(
-        setLiveActivityUpdatesEnabled({
-          updateEnvironment: updateEnvironmentPreference,
-          linkEnvironment: linkEnvironmentWithPreference,
-          saveLocalPreference,
-          canConfigureEnvironment: (id) =>
-            canManageConnect(id, AuthRelayConfigureScope) &&
-            canManageConnect(id, AuthRelayWriteScope),
-          canUpdateEnvironment: (id) => canManageConnect(id, AuthRelayWriteScope),
-          enabled: false,
-          previousEnabled: liveActivitiesPreferenceEnabled,
-          clerkToken: token,
-          connections,
-        }),
-      ),
+      runtime.runPromiseExit(setLiveActivityUpdatesEnabled(false)),
     );
     if (updateResult._tag === "Failure") {
       setLiveActivityStatus(isSignedIn ? "enabled" : "signed-out");
-      if (!reportPartialEnvironmentUpdate(squashAtomCommandFailure(updateResult))) {
-        reportAtomCommandResult(updateResult, {
-          label: "live activity disable",
-        });
-      }
+      reportAtomCommandResult(updateResult, {
+        label: "live activity disable",
+      });
       return;
     }
-    refreshManagedRelayEnvironments();
     setLiveActivityStatus("disabled");
-    if (updateResult.value) {
-      Dialog.alert(
-        gt`Some environments need an update`,
-        gt`The device preference was saved. Update older environment servers to apply the setting there.`,
-      );
-    }
-  }
-
-  function reportPartialEnvironmentUpdate(error: unknown): boolean {
-    if (!isLiveActivityEnvironmentUpdateError(error)) return false;
-    refreshManagedRelayEnvironments();
-    Dialog.alert(
-      gt`Some environments were updated`,
-      gt`The device setting was not saved. The new setting was applied to: ${{ environments: error.updatedEnvironments.join(", ") }}.`,
-    );
-    return true;
   }
 
   // Both writers settle their own failures, so awaiting them never throws.
@@ -531,7 +357,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     }
 
     liveActivityWriteInFlight.current = true;
-    await linkEnvironments();
+    await enableLiveActivities();
     liveActivityWriteInFlight.current = false;
   };
 

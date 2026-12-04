@@ -3,46 +3,17 @@ import { adopt } from "alchemy/AdoptPolicy";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 
 import {
   MANAGED_ENDPOINT_ZONE_OWNER_STAGE,
   relayOwnsManagedEndpointZone,
-  relayPublicDomainForStage,
 } from "./deploymentConfig.ts";
 
-function withLogicalId<Resource extends object>(resource: Resource, logicalId: string): Resource {
-  return new Proxy(resource, {
-    has: (target, property) => property === "LogicalId" || property in target,
-    get: (target, property, receiver) =>
-      property === "LogicalId" ? logicalId : Reflect.get(target, property, receiver),
-  });
-}
-
-export const RelayDeploymentConfig = Effect.gen(function* () {
+const RelayDeploymentConfig = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
   const relayApiZoneName = yield* Config.NonEmptyString("RELAY_API_ZONE_NAME");
   const managedEndpointZoneName = yield* Config.NonEmptyString("RELAY_TUNNEL_ZONE_NAME");
-  const relayPublicDomainOverride = yield* Config.String("RELAY_DOMAIN").pipe(
-    Config.option,
-    Config.map(
-      Option.flatMap((value) => {
-        const trimmed = value.trim();
-        return trimmed ? Option.some(trimmed) : Option.none();
-      }),
-    ),
-  );
-  const relayPublicDomain = Option.getOrElse(relayPublicDomainOverride, () =>
-    relayPublicDomainForStage(stage, relayApiZoneName),
-  );
-
-  return {
-    stage,
-    relayPublicDomain,
-    relayPublicOrigin: `https://${relayPublicDomain}`,
-    relayApiZoneName,
-    managedEndpointZoneName,
-  };
+  return { stage, relayApiZoneName, managedEndpointZoneName };
 });
 
 export const ManagedEndpointZone = RelayDeploymentConfig.pipe(
@@ -53,10 +24,7 @@ export const ManagedEndpointZone = RelayDeploymentConfig.pipe(
         )
       : Cloudflare.Zone.Zone.ref("ManagedEndpointZone", {
           stage: MANAGED_ENDPOINT_ZONE_OWNER_STAGE,
-        }).pipe(
-          // Alchemy DNS policies need LogicalId for stable SIDs; Resource.ref returns a lazy proxy.
-          Effect.map((zone) => withLogicalId(zone, "ManagedEndpointZone")),
-        ),
+        }),
   ),
 );
 
@@ -71,3 +39,20 @@ export const RelayApiZone = RelayDeploymentConfig.pipe(
           }),
   ),
 );
+
+// The address the T3 Connect module sends deletion notices from. Every stage
+// sends from the production subdomain, so other stages can send only after
+// production has deployed it.
+export const DeletionNoticeSender = Effect.gen(function* () {
+  const { stage, relayApiZoneName } = yield* RelayDeploymentConfig;
+  const domain = `mail.${relayApiZoneName}`;
+  if (relayOwnsManagedEndpointZone(stage)) {
+    const zone = yield* RelayApiZone;
+    yield* Cloudflare.Email.SendingSubdomain("AccountEmailDomain", {
+      zoneId: zone.zoneId,
+      name: domain,
+      previewEnabled: false,
+    });
+  }
+  return `noreply@${domain}`;
+});

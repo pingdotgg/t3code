@@ -12,8 +12,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as Crypto from "expo-crypto";
 import { AppState } from "react-native";
 
 import * as MobileStorage from "../persistence/mobile-storage";
@@ -36,6 +38,23 @@ function normalizeAppState(
   return "unknown";
 }
 
+// Servers see an id derived from the install id, never the id itself: Live
+// agents lets whoever knows the install id unregister this phone's pushes.
+export class ClientActivityIdError extends Schema.TaggedError<ClientActivityIdError>()(
+  "ClientActivityIdError",
+  { cause: Schema.Defect() },
+) {}
+
+export const clientActivityId = (deviceId: string) =>
+  Effect.tryPromise({
+    try: () =>
+      Crypto.digestStringAsync(
+        Crypto.CryptoDigestAlgorithm.SHA256,
+        `t3code-client-activity:${deviceId}`,
+      ),
+    catch: (cause) => new ClientActivityIdError({ cause }),
+  }).pipe(Effect.map((hash) => `mobile-${hash.slice(0, 32)}`));
+
 // Control Center, alerts, and the app switcher leave the app on screen as `inactive`.
 function isForeground(state: string | null | undefined): boolean {
   return state === "active" || state === "inactive";
@@ -53,7 +72,7 @@ export const layerReporter = Layer.effectDiscard(
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const storage = yield* MobileStorage.MobileStorage;
     const clientId = yield* storage.loadOrCreateAgentAwarenessDeviceId.pipe(
-      Effect.map((deviceId) => `mobile-${deviceId}`),
+      Effect.flatMap(clientActivityId),
       Effect.orElseSucceed(() => "ephemeral-mobile-client"),
     );
     const reportRequests = yield* Queue.sliding<void>(1);

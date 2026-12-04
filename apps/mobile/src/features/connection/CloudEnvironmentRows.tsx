@@ -8,6 +8,7 @@ import {
   hasSavedBearerRoute,
   type EnvironmentConnectionPhase,
 } from "@t3tools/client-runtime/connection";
+import type { LinkedEnvironment } from "@t3tools/client-runtime/live-agents";
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -32,14 +33,14 @@ import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
 import { useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { environmentStatusText } from "./environmentStatusText";
-import { type RelayEnvironmentView, useConnectionController } from "./useConnectionController";
+import { useConnectionController } from "./useConnectionController";
 
 interface CloudEnvironmentRowsProps {
   readonly connectedCloudEnvironments: ReadonlyArray<ConnectedEnvironmentSummary>;
   readonly onOpenEnvironment?: (environmentId: EnvironmentId) => void;
   readonly onSetEnvironmentEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
   readonly onRemoveEnvironment: (environmentId: EnvironmentId) => void;
-  readonly showcaseAvailableEnvironments?: ReadonlyArray<RelayEnvironmentView>;
+  readonly showcaseAvailableEnvironments?: ReadonlyArray<LinkedEnvironment>;
   readonly showcaseSignedIn?: boolean;
   readonly showHeader?: boolean;
 }
@@ -80,14 +81,16 @@ function CloudEnvironmentRowsContent(
   const hasCloudRows =
     props.connectedCloudEnvironments.length > 0 || availableCloudEnvironments.length > 0;
 
-  const handleConnectCloudEnvironment = (entry: RelayEnvironmentView) =>
-    controller.connectRelayEnvironment(entry.environment);
+  const handleConnectCloudEnvironment = (environment: LinkedEnvironment) =>
+    controller.connectRelayEnvironment(environment);
 
+  // Each machine reports its descriptor, so it can wear its detected glyph
+  // before this device ever connects to it.
   const discoveredDescriptors = new Map(
-    controller.relayEnvironments.flatMap((entry) =>
-      entry.status?.descriptor === undefined
-        ? []
-        : [[entry.environment.environmentId, entry.status.descriptor] as const],
+    controller.relayEnvironments.flatMap((environment) =>
+      environment.status?.descriptor
+        ? [[environment.environmentId, environment.status.descriptor] as const]
+        : [],
     ),
   );
 
@@ -127,12 +130,12 @@ function CloudEnvironmentRowsContent(
           ))}
           {availableCloudEnvironments.map((environment) => (
             <CloudEnvironmentRow
-              key={environment.environment.environmentId}
+              key={environment.environmentId}
               environment={environment}
               showChevron={props.onOpenEnvironment !== undefined}
               onConnect={() => handleConnectCloudEnvironment(environment)}
-              errorExpanded={expandedErrorId === environment.environment.environmentId}
-              onToggleError={() => handleToggleCloudError(environment.environment.environmentId)}
+              errorExpanded={expandedErrorId === environment.environmentId}
+              onToggleError={() => handleToggleCloudError(environment.environmentId)}
             />
           ))}
         </View>
@@ -195,10 +198,6 @@ function ConnectedCloudEnvironmentRow(props: {
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
   const enabled = props.environment.isEnabled && !unsupported;
   const { diagnosis } = useConnectionDiagnosis(props.environment.environmentId, presentation);
-  const [lastDescriptor, setLastDescriptor] = useState(props.descriptor);
-  if (props.descriptor !== undefined && props.descriptor !== lastDescriptor) {
-    setLastDescriptor(props.descriptor);
-  }
   return (
     <CloudEnvironmentRowShell
       opensDetails={props.onOpen !== undefined}
@@ -214,7 +213,7 @@ function ConnectedCloudEnvironmentRow(props: {
       errorExpanded={props.errorExpanded}
       label={props.environment.environmentLabel}
       machine={resolveEnvironmentMachineKind(
-        serverConfig ?? (lastDescriptor === undefined ? null : { environment: lastDescriptor }),
+        serverConfig ?? (props.descriptor === undefined ? null : { environment: props.descriptor }),
       )}
       onValueChange={props.onSetEnabled}
       onToggleError={props.onToggleError}
@@ -230,35 +229,27 @@ function ConnectedCloudEnvironmentRow(props: {
 }
 
 function CloudEnvironmentRow(props: {
-  readonly environment: RelayEnvironmentView;
+  readonly environment: LinkedEnvironment;
   readonly showChevron: boolean;
   readonly errorExpanded: boolean;
   readonly onConnect: () => void;
   readonly onToggleError: () => void;
 }) {
   const m = useMessages();
-  const presentation = availableCloudEnvironmentPresentation(
-    {
-      isStatusPending: props.environment.availability === "checking",
-      status: props.environment.status,
-      statusError: props.environment.error,
-      statusErrorTraceId: props.environment.traceId,
-    },
-    m,
-  );
+  const presentation = availableCloudEnvironmentPresentation(props.environment.status, m);
 
   return (
     <CloudEnvironmentRowShell
       showChevron={props.showChevron}
       connectionError={presentation.connectionError}
-      connectionErrorTraceId={presentation.connectionErrorTraceId}
+      connectionErrorTraceId={null}
       connectionState={presentation.connectionState}
       errorExpanded={props.errorExpanded}
-      label={props.environment.environment.label}
+      label={props.environment.label}
       machine={resolveEnvironmentMachineKind(
-        props.environment.status?.descriptor === undefined
-          ? null
-          : { environment: props.environment.status.descriptor },
+        props.environment.status?.descriptor
+          ? { environment: props.environment.status.descriptor }
+          : null,
       )}
       onValueChange={(enabled) => {
         if (enabled) {

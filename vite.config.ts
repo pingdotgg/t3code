@@ -21,6 +21,7 @@ const TEST_CONFIG_PACKAGES = [
   "apps/mobile",
   "apps/server",
   "apps/web",
+  "infra/spacetime-relay/spacetimedb",
   "packages/client-runtime",
 ];
 
@@ -201,6 +202,7 @@ export default defineConfig({
       "pnpm-lock.yaml",
       "*.tsbuildinfo",
       "**/routeTree.gen.ts",
+      "infra/spacetime-relay/bindings/**",
       "**/*.graphql.ts",
       "packages/source-control-github/schema/**",
       "apps/server/schema/**",
@@ -234,6 +236,7 @@ export default defineConfig({
       "pnpm-lock.yaml",
       "*.tsbuildinfo",
       "**/routeTree.gen.ts",
+      "infra/spacetime-relay/bindings/**",
       "**/*.graphql.ts",
       "packages/source-control-github/schema/**",
       "apps/server/schema/**",

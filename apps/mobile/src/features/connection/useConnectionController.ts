@@ -3,11 +3,8 @@ import {
   RelayConnectionRegistration,
   RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
+import type { LinkedEnvironment } from "@t3tools/client-runtime/live-agents";
 import type { EnvironmentId } from "@t3tools/contracts";
-import type {
-  RelayClientEnvironmentRecord,
-  RelayEnvironmentStatusResponse,
-} from "@t3tools/contracts/relay";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages } from "gt-react-native";
 import * as Option from "effect/Option";
@@ -22,14 +19,6 @@ import { useWorkspaceEnvironments } from "../../state/workspace";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { relayManagedEnvironmentIds } from "./environmentSections";
-
-export interface RelayEnvironmentView {
-  readonly environment: RelayClientEnvironmentRecord;
-  readonly availability: "checking" | "online" | "offline" | "error";
-  readonly status: RelayEnvironmentStatusResponse | null;
-  readonly error: string | null;
-  readonly traceId: string | null;
-}
 
 export function useConnectionController() {
   const messages = useMessages();
@@ -54,19 +43,12 @@ export function useConnectionController() {
     () => relayManagedEnvironmentIds(connectedEnvironments),
     [connectedEnvironments],
   );
-  const relayEnvironments = useMemo<ReadonlyArray<RelayEnvironmentView>>(
-    () =>
-      [...discovery.environments.values()].map((entry) => ({
-        environment: entry.environment,
-        availability: entry.availability,
-        status: Option.getOrNull(entry.status),
-        error: errorDisplayMessage(Option.getOrNull(entry.error), messages),
-        traceId: Option.getOrNull(entry.error)?.traceId ?? null,
-      })),
-    [discovery.environments, messages],
+  const relayEnvironments = useMemo(
+    () => [...discovery.environments.values()],
+    [discovery.environments],
   );
   const availableRelayEnvironments = useMemo(
-    () => relayEnvironments.filter((entry) => !registeredIds.has(entry.environment.environmentId)),
+    () => relayEnvironments.filter((environment) => !registeredIds.has(environment.environmentId)),
     [registeredIds, relayEnvironments],
   );
 
@@ -75,7 +57,7 @@ export function useConnectionController() {
       pairingUrl,
       ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
     });
-  const connectRelayEnvironment = (environment: RelayClientEnvironmentRecord) =>
+  const connectRelayEnvironment = (environment: LinkedEnvironment) =>
     registerEnvironment(
       new RelayConnectionRegistration({
         target: new RelayConnectionTarget({

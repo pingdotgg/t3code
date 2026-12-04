@@ -18,20 +18,15 @@ import { upCommand } from "./up.ts";
 // T3 Connect's flows run only in builds with its public config, and they call
 // the relay; this file swaps in the link and unlink steps.
 const events = vi.hoisted((): Array<string> => []);
-// The CLI link marker, kept in memory instead of the secret store.
-const link = vi.hoisted(() => ({
-  desired: false,
-  mode: "managed" as "managed" | "publish_only",
+// The remote access setting and the linked marker, kept in memory instead of the secret store.
+const link = vi.hoisted(() => ({ desired: false, linked: false }));
+vi.mock("../cloud/RemoteAccess.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../cloud/RemoteAccess.ts")>()),
+  readRemoteAccessDesired: Effect.sync(() => link.desired),
 }));
-vi.mock("../cloud/CliState.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../cloud/CliState.ts")>()),
-  readCliDesiredCloudLink: Effect.sync(() => link.desired),
-  readCliDesiredLinkMode: Effect.sync(() => link.mode),
-  setCliDesiredCloudLink: (desired: boolean, mode: "managed" | "publish_only" = "managed") =>
-    Effect.sync(() => {
-      link.desired = desired;
-      link.mode = mode;
-    }),
+vi.mock("../relay/SpacetimeRelay.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../relay/SpacetimeRelay.ts")>()),
+  readLinkedMarker: Effect.sync(() => link.linked),
 }));
 vi.mock("../cloud/publicConfig.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../cloud/publicConfig.ts")>()),
@@ -45,13 +40,14 @@ vi.mock("./connect.ts", async (importOriginal) => {
       Effect.sync(() => {
         events.push("link");
         link.desired = true;
-        link.mode = "managed";
-        return { identity: "me@example.com" } as const;
+        link.linked = true;
+        return { identity: "me@example.com", server: "not-running" } as const;
       }),
     disconnectCloud: () =>
       Effect.sync(() => {
         events.push("unlink");
         link.desired = false;
+        link.linked = false;
         return { status: "succeeded" } as const;
       }),
   };
@@ -60,19 +56,11 @@ vi.mock("./connect.ts", async (importOriginal) => {
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
   "t3 up with T3 Connect",
   (it) => {
-    it.effect.each([
-      { label: "no link", prior: null, events: ["link", "restart", "unlink", "restart"] },
-      // The publish-only link comes back, with its activity publishing.
-      {
-        label: "a publish-only link",
-        prior: "publish_only" as const,
-        events: ["link", "restart", "restart"],
-      },
-    ])("a failed restart after --connect undoes it, then restarts: $label before", (input) =>
+    it.effect("a failed restart after --connect undoes it, then restarts", () =>
       Effect.gen(function* () {
         events.length = 0;
-        link.desired = input.prior !== null;
-        link.mode = input.prior ?? "managed";
+        link.desired = false;
+        link.linked = false;
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-connect-test-" });
         yield* fs.writeFileString(`${baseDir}/service.env`, "T3CODE_LAN=false\n");
@@ -117,12 +105,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
         expect(exit._tag).toBe("Failure");
         // Any unlink comes before the restart on the old settings.
-        expect(events).toEqual(input.events);
-        expect(link).toEqual(
-          input.prior === null
-            ? { desired: false, mode: "managed" }
-            : { desired: true, mode: input.prior },
-        );
+        expect(events).toEqual(["link", "restart", "unlink", "restart"]);
+        expect(link).toEqual({ desired: false, linked: false });
         expect(yield* fs.readFileString(`${baseDir}/service.env`)).toBe("T3CODE_LAN=false\n");
       }),
     );
@@ -131,7 +115,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       Effect.gen(function* () {
         events.length = 0;
         link.desired = false;
-        link.mode = "managed";
+        link.linked = false;
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-connect-test-" });
         vi.spyOn(BootService, "layer").mockReturnValue(
@@ -173,7 +157,57 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
         expect(error).toMatchObject({ _tag: "BootServiceOtherBaseDirError" });
         expect(events).toEqual([]);
-        expect(link).toEqual({ desired: false, mode: "managed" });
+        expect(link).toEqual({ desired: false, linked: false });
+      }),
+    );
+
+    // Remote access stays wanted after an account unlinks the machine elsewhere.
+    it.effect("--connect links again a machine an account unlinked", () =>
+      Effect.gen(function* () {
+        events.length = 0;
+        link.desired = true;
+        link.linked = false;
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-connect-test-" });
+        yield* fs.writeFileString(`${baseDir}/service.env`, "T3CODE_LAN=false\n");
+        vi.spyOn(BootService, "layer").mockReturnValue(
+          Layer.succeed(
+            BootService.BootService,
+            BootService.BootService.of({
+              status: Effect.succeed({
+                supported: true,
+                installed: true,
+                current: true,
+                unitPath: "/home/me/.config/systemd/user/t3code.service",
+                logPath: "/home/me/.t3/userdata/logs/boot-service.log",
+              }),
+              withStopped: (operation) => operation,
+              restart: Effect.sync(() => events.push("restart")).pipe(
+                Effect.as("skipped" as const),
+              ),
+              install: () => Effect.die("an installed, current service is not reinstalled"),
+              uninstall: Effect.succeed(false),
+            }),
+          ),
+        );
+
+        yield* Command.runWith(upCommand, { version: packageJson.version })([
+          "--base-dir",
+          baseDir,
+          "--connect",
+          "--yes",
+        ]).pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provide(
+            Layer.mergeAll(
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+              Layer.fresh(TestConsole.layer),
+            ),
+          ),
+        );
+
+        expect(events[0]).toBe("link");
+        expect(link).toEqual({ desired: true, linked: true });
       }),
     );
   },

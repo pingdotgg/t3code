@@ -24,15 +24,11 @@ Nightly installs check `releases.atom` (the 10 newest git tags), then the `updat
 - If `Check the update feed` fails because stray/preview tags pushed the newest nightly out of `releases.atom`, delete the unneeded tags (`git push origin :refs/tags/<tag>`—converting a release to draft keeps its tag).
 - **To pull a bad nightly:** delete its release and tag, run `gh release delete-asset update-feed nightly.json` (so installs fall back until the next tick rewrites it), and move npm's `nightly` dist-tag back with `npm dist-tag add t3@<last-good> nightly`.
 
-## T3 Connect relay deployment
+## T3 Connect configuration
 
-`.github/workflows/deploy-relay.yml` deploys Alchemy stage `prod` on every push to `main`. See [infra/relay/README.md](../../infra/relay/README.md#deployment-ci) for required variables/secrets. Keep `.env.example` in sync with `production` public identifiers so preview builds work off non-`main` branches. After editing a secret/variable, manually run **Deploy T3 Connect relay** (with `force` unchecked).
+Stable and nightly builds must point at the same Spacetime module database (`t3-relay`), so users see the same linked environments when switching channels. The release workflow reads `CLERK_PUBLISHABLE_KEY`, `CLERK_CLI_OAUTH_CLIENT_ID`, and `SPACETIME_URL` (the module's `wss://` URL, baked into clients and the server bundle) from the `production` environment before building desktop, CLI, or hosted web artifacts. Publish the module before releasing a build that calls a new reducer or reads a new view; see [Production module](./02_connect-setup.md#production-module).
 
-Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up on unlabel/close).
-
-### Managed tunnel cleanup rollout
-
-`RELAY_TUNNEL_CLEANUP_MODE` and `RELAY_LEGACY_TUNNEL_CLEANUP_MODE` accept `off` (default), `dry-run`, or `enabled` and take effect on the next relay deploy (without `force`). Monitor `relay.managed_endpoint_reaper.sweep` spans in Axiom. To stop cleanup during an incident, set the mode to `off` and redeploy the relay.
+`.github/workflows/deploy-relay.yml` deploys the Alchemy stack that owns the tunnel zone, the Axiom datasets and the mobile source-map bucket (stage `prod`, on every push to `main`); see [infra/relay/README.md](../../infra/relay/README.md#deployment) for its variables and secrets. The release workflow reads the client tracing configuration from that stack's state. Keep `.env.example` in sync with `production` public identifiers so preview builds work off non-`main` branches.
 
 ## Mobile releases
 

@@ -1,0 +1,22 @@
+{
+  "name": "@t3tools/spacetime-relay",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./bindings": "./bindings/index.ts",
+    "./bindings/types": "./bindings/types.ts",
+    "./react": "./react.ts",
+    "./sdk": "./sdk.ts"
+  },
+  "scripts": {
+    "spacetime:publish": "spacetime publish --server local --yes t3-relay",
+    "spacetime:generate": "node generate.ts",
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "spacetimedb": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:"
+  }
+}

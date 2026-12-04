@@ -3,7 +3,7 @@ import { MessageSquareIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import type { ReactNode } from "react";
 
-import { useManagedTunnelUsage } from "../../cloud/managedRelayState";
+import { useManagedTunnelUsage } from "../../cloud/t3Chat";
 import { T3CHAT_SUBSCRIPTION_URL, TunnelUsageMeter } from "../cloud/TunnelUsage";
 import { Button } from "../ui/button";
 import {

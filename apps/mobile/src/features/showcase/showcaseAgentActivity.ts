@@ -23,6 +23,7 @@ const SHOWCASE_AGENT_ACTIVITY_ROWS = [
   readonly minutesAgo: number;
 }>;
 
+// Matches the module's row wording (`STATUS` in infra/spacetime-relay/spacetimedb/src/cards.ts).
 const STATUS_BY_PHASE: Record<AgentActivityPhase, string> = {
   starting: "Connecting",
   running: "Working",

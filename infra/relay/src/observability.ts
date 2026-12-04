@@ -5,46 +5,24 @@ import * as Alchemy from "alchemy";
 import * as Axiom from "@alchemy.run/axiom";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Output from "alchemy/Output";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import * as Schema from "effect/Schema";
-import * as Tracer from "effect/Tracer";
 
 import { relayResourceNameForStage } from "./deploymentConfig.ts";
-import { MobileMonitoring } from "./mobileTelemetry/monitoring.ts";
-import { RelayMonitoring } from "./monitoring.ts";
 
-const relayRecentSpansQuery = (dataset: string) =>
-  [
-    `['${dataset}']`,
-    `| where isnotnull(span_id) or isnotnull(trace_id)`,
-    `| extend requestMethod = column_ifexists('attributes.http.request.method', ''), path = column_ifexists('attributes.url.path', ''), endpoint = column_ifexists('attributes.http.route', ''), statusCode = column_ifexists('attributes.http.response.status_code', 0), customAttributes = column_ifexists('attributes.custom', dynamic({}))`,
-    `| extend userId = customAttributes['user']['id']`,
-    `| project _time, name, trace_id, span_id, duration, requestMethod, path, statusCode, endpoint, userId`,
-    `| order by _time desc`,
-    `| limit 200`,
-  ].join("\n");
-
+// The Axiom dataset web, desktop, mobile and CLI clients send connection
+// traces to, with a scoped ingest token for mobile and one for the rest; the
+// datasets the T3 Connect module forwards mobile crash reports and metrics to;
+// and the bucket mobile builds upload source maps and dSYMs to.
 export const RelayObservability = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
   const traces = yield* Axiom.Dataset("RelayTracesDataset", {
     name: relayResourceNameForStage("t3-code-relay-traces", stage),
     kind: "otel:traces:v1",
-    description: "T3 Code relay Worker HTTP request spans.",
-    // Spans carry user ids; this keeps them inside the 30 days we promise for deleting account data.
+    description: "T3 Code client connection spans.",
+    // Inside the 30 days we promise for deleting account data.
     retentionDays: 28,
     useRetentionPeriod: true,
-  });
-
-  const workerIngestToken = yield* Axiom.ApiToken("RelayWorkerAxiomIngestToken", {
-    name: relayResourceNameForStage("t3-code-relay-otel-ingest", stage),
-    description: "Owned by Alchemy. Scoped OTLP ingest token for relay HTTP spans.",
-    datasetCapabilities: Output.map(traces.name, (dataset) => ({
-      [dataset]: { ingest: ["create" as const] },
-    })),
   });
 
   const mobileIngestToken = yield* Axiom.ApiToken("RelayMobileAxiomIngestToken", {
@@ -63,7 +41,7 @@ export const RelayObservability = Effect.gen(function* () {
     })),
   });
 
-  // expo-observe data, forwarded by src/mobileTelemetry. Mobile spans share the traces dataset.
+  // expo-observe data, forwarded by the T3 Connect module. Mobile spans share the traces dataset.
   const mobileLogs = yield* Axiom.Dataset("MobileLogsDataset", {
     name: relayResourceNameForStage("t3-code-mobile-logs", stage),
     kind: "otel:logs:v1",
@@ -80,7 +58,8 @@ export const RelayObservability = Effect.gen(function* () {
   });
   const mobileTelemetryIngestToken = yield* Axiom.ApiToken("MobileTelemetryAxiomIngestToken", {
     name: relayResourceNameForStage("t3-code-mobile-telemetry-ingest", stage),
-    description: "Owned by Alchemy. Scoped ingest token the relay forwards mobile telemetry with.",
+    description:
+      "Owned by Alchemy. Scoped ingest token the T3 Connect module forwards mobile telemetry with.",
     datasetCapabilities: Output.map(
       Output.all(traces.name, mobileLogs.name, mobileMetrics.name),
       (datasets) =>
@@ -94,19 +73,8 @@ export const RelayObservability = Effect.gen(function* () {
     forceDestroy: stage !== "prod",
   });
 
-  yield* Axiom.View("RelayRecentSpansView", {
-    name: relayResourceNameForStage("t3-code-relay-recent-spans", stage),
-    description: "Recent relay HTTP request spans.",
-    datasets: [traces.name],
-    aplQuery: Output.map(traces.name, relayRecentSpansQuery),
-  });
-
-  yield* RelayMonitoring(traces);
-  yield* MobileMonitoring(mobileLogs, traces);
-
   return {
     traces,
-    workerIngestToken,
     mobileIngestToken,
     clientIngestToken,
     mobileLogs,
@@ -120,19 +88,23 @@ const mobileSourceMapsBucketName = (stage: string) =>
   relayResourceNameForStage("t3-code-mobile-sourcemaps", stage);
 
 /**
- * Write-only S3 credentials for the source maps bucket: the `MOBILE_SOURCEMAPS_R2` secret.
- * R2's S3 access key id is the API token's id and the secret the SHA-256 of its value.
+ * S3 credentials for the source maps bucket, as JSON. R2's S3 access key id is
+ * the API token's id and the secret the SHA-256 of its value.
  */
-export const MobileSourceMapsUploadCredentials = Effect.gen(function* () {
+const mobileSourceMapsCredentials = Effect.fn("mobileSourceMapsCredentials")(function* (
+  id: string,
+  name: string,
+  permission: "Workers R2 Storage Bucket Item Write" | "Workers R2 Storage Bucket Item Read",
+) {
   const { stage } = yield* Alchemy.Stack;
   const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
   const bucketName = mobileSourceMapsBucketName(stage);
-  const token = yield* Cloudflare.ApiToken.AccountApiToken("MobileSourceMapsUploadToken", {
-    name: relayResourceNameForStage("t3-code-mobile-sourcemaps-upload", stage),
+  const token = yield* Cloudflare.ApiToken.AccountApiToken(id, {
+    name: relayResourceNameForStage(name, stage),
     policies: [
       {
         effect: "allow",
-        permissionGroups: ["Workers R2 Storage Bucket Item Write"],
+        permissionGroups: [permission],
         resources: { [`com.cloudflare.edge.r2.bucket.${accountId}_default_${bucketName}`]: "*" },
       },
     ],
@@ -151,153 +123,16 @@ export const MobileSourceMapsUploadCredentials = Effect.gen(function* () {
   );
 });
 
-export const withSpanAttributes =
-  (attributes: Record<string, unknown>) =>
-  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-    Effect.annotateCurrentSpan(attributes).pipe(
-      Effect.andThen(effect.pipe(Effect.annotateSpans(attributes))),
-    );
+/** Write-only: the `MOBILE_SOURCEMAPS_R2` secret that builds upload with. */
+export const MobileSourceMapsUploadCredentials = mobileSourceMapsCredentials(
+  "MobileSourceMapsUploadToken",
+  "t3-code-mobile-sourcemaps-upload",
+  "Workers R2 Storage Bucket Item Write",
+);
 
-const appendEncodedAttributes = (
-  attributes: Record<string, unknown>,
-  prefix: string,
-  value: unknown,
-): void => {
-  if (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    typeof value === "bigint" ||
-    Array.isArray(value)
-  ) {
-    attributes[prefix] = value;
-    return;
-  }
-  if (typeof value !== "object") {
-    return;
-  }
-  for (const [key, child] of Object.entries(value)) {
-    appendEncodedAttributes(attributes, `${prefix}.${key}`, child);
-  }
-};
-
-const schemaErrorAttributes = (error: unknown): Record<string, unknown> | undefined => {
-  if (typeof error !== "object" || error === null) {
-    return undefined;
-  }
-  const constructor = error.constructor;
-  if (!Schema.isSchema(constructor)) {
-    return undefined;
-  }
-  const encoded = Schema.encodeUnknownOption(constructor as unknown as Schema.Encoder<unknown>)(
-    error,
-  );
-  if (Option.isNone(encoded) || typeof encoded.value !== "object" || encoded.value === null) {
-    return undefined;
-  }
-  const tag = Reflect.get(encoded.value, "_tag");
-  if (typeof tag !== "string") {
-    return undefined;
-  }
-
-  const attributes: Record<string, unknown> = {
-    "error.type": tag,
-  };
-  for (const [key, value] of Object.entries(encoded.value)) {
-    if (key !== "_tag") {
-      appendEncodedAttributes(attributes, `error.${key}`, value);
-    }
-  }
-  return attributes;
-};
-
-const annotateSchemaError = (span: Tracer.Span, exit: Exit.Exit<unknown, unknown>): void => {
-  if (Exit.isSuccess(exit)) {
-    return;
-  }
-  for (const reason of exit.cause.reasons) {
-    const error = Cause.isFailReason(reason)
-      ? reason.error
-      : Cause.isDieReason(reason)
-        ? reason.defect
-        : undefined;
-    const attributes = schemaErrorAttributes(error);
-    if (attributes) {
-      for (const [key, value] of Object.entries(attributes)) {
-        span.attribute(key, value);
-      }
-      return;
-    }
-  }
-};
-
-class RelayTraceSpan implements Tracer.Span {
-  readonly _tag = "Span";
-  private readonly delegate: Tracer.Span;
-
-  constructor(delegate: Tracer.Span) {
-    this.delegate = delegate;
-  }
-
-  get name() {
-    return this.delegate.name;
-  }
-  get spanId() {
-    return this.delegate.spanId;
-  }
-  get traceId() {
-    return this.delegate.traceId;
-  }
-  get parent() {
-    return this.delegate.parent;
-  }
-  get annotations() {
-    return this.delegate.annotations;
-  }
-  get status() {
-    return this.delegate.status;
-  }
-  get attributes() {
-    return this.delegate.attributes;
-  }
-  get links() {
-    return this.delegate.links;
-  }
-  get sampled() {
-    return this.delegate.sampled;
-  }
-  get kind() {
-    return this.delegate.kind;
-  }
-
-  end(endTime: bigint, exit: Exit.Exit<unknown, unknown>): void {
-    annotateSchemaError(this.delegate, exit);
-    this.delegate.end(endTime, exit);
-  }
-
-  attribute(key: string, value: unknown): void {
-    this.delegate.attribute(key, value);
-  }
-
-  event(name: string, startTime: bigint, attributes?: Record<string, unknown>): void {
-    this.delegate.event(name, startTime, attributes);
-  }
-
-  addLinks(links: ReadonlyArray<Tracer.SpanLink>): void {
-    this.delegate.addLinks(links);
-  }
-}
-
-const withSchemaErrorAttributes = (delegate: Tracer.Tracer): Tracer.Tracer =>
-  Tracer.make({
-    span: (options) => new RelayTraceSpan(delegate.span(options)),
-    ...(delegate.context ? { context: delegate.context } : {}),
-  });
-
-export const withSchemaErrorSpanAttributes = <A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  Effect.flatMap(Effect.tracer, (tracer) =>
-    effect.pipe(Effect.withTracer(withSchemaErrorAttributes(tracer))),
-  );
+/** Read-only: the T3 Connect module's `MOBILE_SOURCEMAPS_R2_READ`, for symbolicating stacks. */
+export const MobileSourceMapsReadCredentials = mobileSourceMapsCredentials(
+  "MobileSourceMapsReadToken",
+  "t3-code-mobile-sourcemaps-read",
+  "Workers R2 Storage Bucket Item Read",
+);

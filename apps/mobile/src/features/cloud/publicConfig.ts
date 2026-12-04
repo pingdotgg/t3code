@@ -1,26 +1,12 @@
 import Constants from "expo-constants";
-import { relayClerkTokenOptions } from "@t3tools/shared/relayAuth";
-import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
-import * as Schema from "effect/Schema";
-
-export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
-  "CloudPublicConfigMissingError",
-  {
-    key: Schema.Literal("T3CODE_CLERK_JWT_TEMPLATE"),
-  },
-) {
-  override get message(): string {
-    return `${this.key} is not configured.`;
-  }
-}
 
 export interface CloudPublicConfig {
   readonly clerk: {
     readonly publishableKey: string | null;
-    readonly jwtTemplate: string | null;
   };
-  readonly relay: {
+  readonly spacetime: {
     readonly url: string | null;
+    readonly database: string | null;
   };
   readonly observability: {
     readonly tracesUrl: string | null;
@@ -60,10 +46,10 @@ export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig
   return {
     clerk: {
       publishableKey: trimNonEmpty(extra?.clerk?.publishableKey),
-      jwtTemplate: trimNonEmpty(extra?.clerk?.jwtTemplate),
     },
-    relay: {
-      url: normalizeSecureRelayUrl(trimNonEmpty(extra?.relay?.url) ?? ""),
+    spacetime: {
+      url: trimNonEmpty(extra?.spacetime?.url),
+      database: trimNonEmpty(extra?.spacetime?.database),
     },
     observability: {
       tracesUrl: normalizeSecureUrl(extra?.observability?.tracesUrl),
@@ -73,9 +59,9 @@ export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig
   } satisfies CloudPublicConfig;
 }
 
-export function hasCloudPublicConfig(): boolean {
-  const config = resolveCloudPublicConfig();
-  return Boolean(config.clerk.publishableKey && config.clerk.jwtTemplate && config.relay.url);
+/** T3 Connect needs Clerk to sign in and Spacetime for the linked machines. */
+export function hasCloudPublicConfig(config = resolveCloudPublicConfig()): boolean {
+  return Boolean(config.clerk.publishableKey && config.spacetime.url);
 }
 
 type Configured<T> = {
@@ -94,12 +80,4 @@ export function hasTracingPublicConfig(
     config.observability.tracesDataset &&
     config.observability.tracesToken,
   );
-}
-
-export function resolveRelayClerkTokenOptions() {
-  const { jwtTemplate } = resolveCloudPublicConfig().clerk;
-  if (!jwtTemplate) {
-    throw new CloudPublicConfigMissingError({ key: "T3CODE_CLERK_JWT_TEMPLATE" });
-  }
-  return relayClerkTokenOptions(jwtTemplate);
 }

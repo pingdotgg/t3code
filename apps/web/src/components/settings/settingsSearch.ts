@@ -63,6 +63,8 @@ export interface SettingsSearchItem {
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
   readonly cloudOnly?: boolean;
+  // Its section renders only when T3CODE_SPACETIME_URL is configured.
+  readonly liveAgentsOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
   readonly localBackendManagementOnly?: boolean;
@@ -81,6 +83,7 @@ export interface SettingsSearchItem {
 export interface SettingsSearchAvailability {
   readonly localEnvironmentDisabled?: boolean;
   readonly hasCloudPublicConfig: boolean;
+  readonly hasLiveAgents: boolean;
   readonly hasEnvironment: boolean;
   readonly hasProviderSettingsEnvironment: boolean;
   readonly canManageLocalBackend: boolean;
@@ -1451,8 +1454,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("T3 Connect"),
     to: "/settings/access",
     targetId: "connections-environment",
-    searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit t3 chat")],
-    desktopOnly: true,
+    searchTerms: [msg("managed tunnel cloud other devices remote access link unlink")],
     cloudOnly: true,
   },
   {
@@ -1481,16 +1483,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/access",
     targetId: "connections-environment",
     searchTerms: [msg("webhook automations offline queue mailbox t3 connect")],
-    cloudOnly: true,
-    managedTunnelOnly: true,
-  },
-  {
-    id: "publish-agent-activity",
-    localEnvironmentOnly: true,
-    title: msg("Publish agent activity"),
-    to: "/settings/access",
-    targetId: "connections-environment",
-    searchTerms: [msg("mobile push notifications live activities cloud tunnel")],
     cloudOnly: true,
   },
   {
@@ -1558,6 +1550,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "secret-providers",
     searchTerms: [msg("new 1password vault op cli account")],
     secretProvidersOnly: true,
+  },
+  {
+    id: "live-agents",
+    title: msg("Live agents"),
+    to: "/settings/connections",
+    searchTerms: [msg("spacetime realtime dashboard machines activity link")],
+    liveAgentsOnly: true,
   },
   {
     id: "archive",
@@ -1720,6 +1719,7 @@ export function filterAvailableSettingsSearchItems(
   return items.filter(
     (item) =>
       (!item.cloudOnly || availability.hasCloudPublicConfig) &&
+      (!item.liveAgentsOnly || availability.hasLiveAgents) &&
       (!item.environmentOnly || availability.hasEnvironment) &&
       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&
       (!item.localBackendManagementOnly || availability.canManageLocalBackend) &&

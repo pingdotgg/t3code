@@ -16,6 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as SessionStore from "./SessionStore.ts";
@@ -616,6 +617,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       yield* TestClock.setTime(idle.expiresAt.epochMilliseconds);
       const afterExpiry = DateTime.toUtc(DateTime.add(idle.expiresAt, { days: 30 }));
       expect(millis(yield* sessions.extend(idle.sessionId, afterExpiry, step))).toBeNull();
+    }).pipe(Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
+  it.effect("lists revoked sessions but not expired ones", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const repository = yield* AuthSessions.AuthSessionRepository;
+      const revoked = yield* sessions.issue({ subject: "one-time-token" });
+      yield* sessions.issue({ ...relaySessionInput, ttl: Duration.seconds(1) });
+      yield* sessions.revoke(revoked.sessionId);
+      yield* TestClock.adjust(Duration.seconds(2));
+
+      expect(yield* repository.listRevoked()).toEqual([
+        { sessionId: revoked.sessionId, subject: "one-time-token" },
+      ]);
     }).pipe(Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );
 

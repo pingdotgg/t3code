@@ -1,12 +1,11 @@
 import { EnvironmentId, type ServerConfig, ThreadId, TurnItemId } from "@t3tools/contracts";
-import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
 import { BearerConnectionProfile } from "./connection/catalog.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/model.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
-import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
+import type { LinkedEnvironment } from "./liveAgents.ts";
 import {
   ANOTHER_ADDRESS,
   linkableMachines,
@@ -149,43 +148,30 @@ const presentation = (
   };
 };
 
-const discovered = (
-  id: string,
-  label: string,
-  machine?: "mac-mini",
-): RelayDiscoveredEnvironment => ({
-  environment: {
-    environmentId: EnvironmentId.make(id),
-    label,
-    endpoint: {
-      httpBaseUrl: `https://${id}.t3.example`,
-      wsBaseUrl: `wss://${id}.t3.example`,
-      providerKind: "cloudflare_tunnel",
-    },
-    linkedAt: "2026-10-01T00:00:00.000Z",
+const discovered = (id: string, label: string, machine?: "mac-mini"): LinkedEnvironment => ({
+  identity: { toHexString: () => id } as unknown as LinkedEnvironment["identity"],
+  environmentId: EnvironmentId.make(id),
+  label,
+  endpoint: {
+    httpBaseUrl: `https://${id}.t3.example`,
+    wsBaseUrl: `wss://${id}.t3.example`,
+    providerKind: "cloudflare_tunnel",
   },
-  availability: "online",
+  linkedAt: "2026-10-01T00:00:00.000Z",
   status:
     machine === undefined
-      ? Option.none()
-      : Option.some({
-          environmentId: EnvironmentId.make(id),
-          endpoint: {
-            httpBaseUrl: `https://${id}.t3.example`,
-            wsBaseUrl: `wss://${id}.t3.example`,
-            providerKind: "cloudflare_tunnel",
-          },
-          status: "online",
-          checkedAt: "2026-10-01T00:00:00.000Z",
+      ? null
+      : {
+          online: true,
+          reportedAt: "2026-10-01T00:00:00.000Z",
           descriptor: {
             environmentId: EnvironmentId.make(id),
             label,
             platform: { os: "darwin", arch: "arm64", machine },
             serverVersion: "1.0.0",
             capabilities: {},
-          },
-        } as unknown as RelayEnvironmentStatusResponse),
-  error: Option.none(),
+          } as unknown as NonNullable<LinkedEnvironment["status"]>["descriptor"],
+        },
 });
 
 describe("linkableMachines", () => {
@@ -322,10 +308,7 @@ describe("linkableMachines", () => {
     const local = discovered("environment-local", "Local");
     const published = {
       ...local,
-      environment: {
-        ...local.environment,
-        endpoint: { ...local.environment.endpoint, httpBaseUrl: "http://127.0.0.1:3773/" },
-      },
+      endpoint: { ...local.endpoint, httpBaseUrl: "http://127.0.0.1:3773/" },
     };
     expect(
       linkableMachines({

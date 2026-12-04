@@ -63,7 +63,6 @@ const { test } = Test.make({
 });
 
 const clientConfig = (token: string) => ({
-  url: "https://relay.example.com",
   mobileTracingUrl: "https://axiom.example.com/v1/traces",
   mobileTracingDataset: "relay-traces",
   mobileTracingToken: Redacted.make(`mobile-${token}`),
@@ -90,7 +89,6 @@ describe("PublishClientConfig", () => {
       yield* stack.deploy(PublishClientConfig(clientConfig("v1"))).pipe(configured);
       const first = yield* fs.readFileString(target);
       expect(first).toContain("KEEP=yes\n");
-      expect(first).toContain("T3CODE_RELAY_URL=https://relay.example.com\n");
       expect(first).toContain("T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=client-v1\n");
       expect(first).toContain("T3CODE_MOBILE_OTLP_TRACES_TOKEN=mobile-v1\n");
 
@@ -103,28 +101,6 @@ describe("PublishClientConfig", () => {
       expect(third).toContain("T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=client-v2\n");
       expect(third).not.toContain("client-v1");
       expect(third).toContain("KEEP=yes\n");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  test.provider("fails when the worker has no url rather than publishing an empty relay", (stack) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-relay-client-config-" });
-      const target = path.join(dir, "client.env");
-      const exit = yield* stack
-        .deploy(PublishClientConfig({ ...clientConfig("v1"), url: undefined }))
-        .pipe(
-          Effect.provide(
-            ConfigProvider.layer(
-              ConfigProvider.fromUnknown({ T3CODE_RELAY_CLIENT_CONFIG_ENV: target }),
-            ),
-          ),
-          Effect.exit,
-        );
-      expect(exit._tag).toBe("Failure");
-      expect(String(exit)).toContain("RelayUrlUnavailableError");
-      expect(yield* fs.exists(target)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

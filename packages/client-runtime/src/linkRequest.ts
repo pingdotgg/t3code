@@ -11,11 +11,10 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
-import * as Option from "effect/Option";
 
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { connectionRoutes, routeHttpBaseUrl } from "./connection/routes.ts";
-import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
+import type { LinkedEnvironment } from "./liveAgents.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -114,7 +113,7 @@ export function linkableMachines(input: {
   /** Null lists every machine, for a view that is not about one environment. */
   readonly threadEnvironmentId: EnvironmentId | null;
   readonly links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "status">>;
-  readonly connect: ReadonlyMap<string, RelayDiscoveredEnvironment>;
+  readonly connect: ReadonlyMap<string, LinkedEnvironment>;
 }): ReadonlyArray<LinkableMachine> {
   const linkedIds = new Set(
     input.links.flatMap((link) => (link.status === "expired" ? [] : [link.environmentId])),
@@ -129,7 +128,7 @@ export function linkableMachines(input: {
         const url = route.target._tag === "RelayConnectionTarget" ? null : routeHttpBaseUrl(route);
         return url === null ? [] : [url];
       });
-      const connect = input.connect.get(environment.environmentId)?.environment.endpoint;
+      const connect = input.connect.get(environment.environmentId)?.endpoint;
       return {
         environmentId: environment.environmentId,
         label: environment.entry.target.label,
@@ -149,12 +148,12 @@ export function linkableMachines(input: {
   const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));
   const connectOnly = [...input.connect.values()]
     .filter(
-      ({ environment }) =>
+      (environment) =>
         environment.environmentId !== input.threadEnvironmentId &&
         !savedIds.has(environment.environmentId),
     )
-    .map(({ environment, status }) => {
-      const descriptor = Option.getOrUndefined(status)?.descriptor;
+    .map((environment) => {
+      const descriptor = environment.status?.descriptor ?? undefined;
       return {
         environmentId: environment.environmentId,
         label: environment.label,

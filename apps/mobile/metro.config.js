@@ -15,7 +15,11 @@ const licenseGeneratorSource = path.join(
   "lib",
   "third-party-licenses.ts",
 );
-const escapedWorkspaceRoot = workspaceRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Metro's watcher tests forward-slash paths on Windows, so match either separator.
+const escapedWorkspaceRoot = workspaceRoot
+  .split(path.sep)
+  .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+  .join("[/\\\\]");
 const generatedDeviceStreamRoot = path.join(__dirname, ".generated", "device-stream");
 const generatedPreviewStreamRoot = path.join(__dirname, ".generated", "preview-stream");
 

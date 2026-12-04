@@ -1,3 +1,7 @@
+/// <reference types="node" />
+
+import * as NodeCrypto from "node:crypto";
+
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -40,6 +44,12 @@ vi.mock("@t3tools/client-runtime/rpc", async (importOriginal) => {
   };
 });
 
+vi.mock("expo-crypto", () => ({
+  CryptoDigestAlgorithm: { SHA256: "SHA-256" },
+  digestStringAsync: (algorithm: string, data: string) =>
+    Promise.resolve(NodeCrypto.createHash(algorithm).update(data).digest("hex")),
+}));
+
 vi.mock("expo-secure-store", () => ({
   deleteItemAsync: vi.fn(),
   getItemAsync: vi.fn(),
@@ -48,7 +58,7 @@ vi.mock("expo-secure-store", () => ({
 
 import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 import * as MobileStorage from "../persistence/mobile-storage";
-import { layerReporter } from "./background-activity";
+import { clientActivityId, layerReporter } from "./background-activity";
 import {
   onRetainedMobileBackgroundScopesChange,
   observeMobileBackgroundActivitySubscription,
@@ -67,6 +77,17 @@ function changeAppState(next: string) {
 }
 
 describe("mobile background activity", () => {
+  it.effect("reports a stable per-install client id that does not reveal the install id", () =>
+    Effect.gen(function* () {
+      const first = yield* clientActivityId("11111111-2222-4333-8444-555555555555");
+
+      expect(first).toMatch(/^mobile-[0-9a-f]{32}$/);
+      expect(first).not.toContain("11111111");
+      expect(yield* clientActivityId("11111111-2222-4333-8444-555555555555")).toBe(first);
+      expect(yield* clientActivityId("66666666-2222-4333-8444-555555555555")).not.toBe(first);
+    }),
+  );
+
   it.effect("retains VCS demand only while the mobile subscription is active", () =>
     Effect.gen(function* () {
       const environmentId = EnvironmentId.make("mobile-environment");

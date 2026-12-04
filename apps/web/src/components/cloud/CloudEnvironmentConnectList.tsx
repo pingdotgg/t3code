@@ -1,8 +1,4 @@
-import {
-  errorDisplayMessage,
-  findErrorTraceId,
-  thrownErrorMessage,
-} from "@t3tools/client-runtime/errors";
+import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   connectionErrorText,
   type ConnectionTarget,
@@ -11,10 +7,9 @@ import {
   RelayConnectionTarget,
   orchestrationProtocolCompatibilityError,
 } from "@t3tools/client-runtime/connection";
-import { relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
+import type { LinkedEnvironment } from "@t3tools/client-runtime/live-agents";
 import {
   isAtomCommandInterrupted,
-  settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -22,13 +17,9 @@ import {
   resolveEnvironmentMachineKind,
   type ServerConfig,
 } from "@t3tools/contracts";
-import type {
-  RelayClientEnvironmentRecord,
-  RelayEnvironmentStatusResponse,
-} from "@t3tools/contracts/relay";
 import * as Option from "effect/Option";
 import { T, useGT, useMessages } from "gt-react";
-import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
@@ -47,13 +38,9 @@ import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { presentSavedCloudEnvironmentConnection } from "./cloudEnvironmentConnectionPresentation";
 
-const EMPTY_DISCOVERY_REFRESH_INTERVAL_MS = 5_000;
-
-function discoveredCompatibilityError(
-  status: Option.Option<RelayEnvironmentStatusResponse> | undefined,
-) {
-  const descriptor = status === undefined ? undefined : Option.getOrNull(status)?.descriptor;
-  return descriptor === undefined ? null : orchestrationProtocolCompatibilityError(descriptor);
+function discoveredCompatibilityError(environment: LinkedEnvironment | undefined) {
+  const descriptor = environment?.status?.descriptor;
+  return descriptor ? orchestrationProtocolCompatibilityError(descriptor) : null;
 }
 
 export interface SavedCloudEnvironmentConnection {
@@ -93,6 +80,7 @@ export function CloudEnvironmentConnectRows({
   readonly primaryEnvironmentId: EnvironmentId | null;
   readonly savedEnvironments: ReadonlyArray<SavedCloudEnvironmentConnection>;
   readonly showSavedEnvironments?: boolean;
+  /** Shows the empty state instead of a skeleton while the first list loads. */
   readonly refreshWhileEmpty?: boolean;
   readonly empty?: ReactNode;
   readonly onDiscoveryReady?: () => void;
@@ -114,11 +102,7 @@ export function CloudEnvironmentConnectRows({
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
-  const refreshDiscoveryWhenIdle = useEffectEvent(async () => {
-    if (environmentsState.refreshing || environmentsState.offline) return;
-    await refreshRelayEnvironments();
-  });
-  const connectRelayEnvironment = (environment: RelayClientEnvironmentRecord) =>
+  const connectRelayEnvironment = (environment: LinkedEnvironment) =>
     registerEnvironment(
       new RelayConnectionRegistration({
         target: new RelayConnectionTarget({
@@ -146,25 +130,26 @@ export function CloudEnvironmentConnectRows({
       .map((environment) => environment.environmentId),
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches relay discovery when its inputs change, unless hidden polling covers it, and reports readiness
+  // The list is live; this reconnects it right away if it failed.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconnects a failed live list on mount
   useEffect(() => {
-    let active = true;
-    // A single row belongs to a view that already listed the machines; listing again empties it.
     if (only !== undefined) return;
-    if (onDiscoveryReady || !refreshWhileEmpty || document.visibilityState === "visible") {
-      void refreshRelayEnvironments().then(() => {
-        if (active) onDiscoveryReady?.();
-      });
-    }
-    return () => {
-      active = false;
-    };
-  }, [refreshRelayEnvironments, refreshWhileEmpty, onDiscoveryReady, only]);
+    void refreshRelayEnvironments();
+  }, [refreshRelayEnvironments, only]);
+  // A reconnect flips `refreshing` again; the list only loads once.
+  const listLoaded = !environmentsState.refreshing;
+  const discoveryReadyRef = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports the first loaded list to the caller once
+  useEffect(() => {
+    if (!listLoaded || discoveryReadyRef.current) return;
+    discoveryReadyRef.current = true;
+    onDiscoveryReady?.();
+  }, [listLoaded, onDiscoveryReady]);
 
-  const connectEnvironment = async (environment: RelayClientEnvironmentRecord) => {
+  const connectEnvironment = async (environment: LinkedEnvironment) => {
     if (
       discoveredCompatibilityError(
-        environmentsState.environments.get(environment.environmentId)?.status,
+        environmentsState.environments.get(environment.environmentId),
       ) !== null
     )
       return false;
@@ -218,19 +203,18 @@ export function CloudEnvironmentConnectRows({
     !desktopLocalIds.has(environmentId) &&
     (showSavedEnvironments || !savedById.has(environmentId)) &&
     !(selection && savedWithoutRelay.has(environmentId));
-  const visibleEnvironments = [...discovered.values()].filter(({ environment }) =>
+  const visibleEnvironments = [...discovered.values()].filter((environment) =>
     isVisibleEnvironment(environment.environmentId),
   );
   const selectNewComputers = useEffectEvent(
     (environments: typeof environmentsState.environments) => {
       const seen = selection?.autoSelectedComputers;
       if (!selection || !seen) return;
-      for (const { environment, status, availability } of environments.values()) {
+      for (const environment of environments.values()) {
         if (!isVisibleEnvironment(environment.environmentId)) continue;
         const id = environment.environmentId;
-        if (availability === "checking") continue;
         if (
-          discoveredCompatibilityError(status) !== null ||
+          discoveredCompatibilityError(environment) !== null ||
           savedById.get(id)?.connection.phase === "unsupported"
         ) {
           seen.add(id);
@@ -253,48 +237,6 @@ export function CloudEnvironmentConnectRows({
     // oxlint-disable-next-line react/set-state-in-effect -- Discovery results arrive from an external store and auto-selection starts relay connections, which mark themselves connecting.
     selectNewComputers(environmentsState.environments);
   }, [environmentsState.environments]);
-
-  // Discovery clears its list on refresh, so poll only until a machine appears.
-  const shouldRefreshWhileEmpty =
-    refreshWhileEmpty && visibleEnvironments.length === 0 && !environmentsState.offline;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls relay discovery on a timer, focus and visibility change while no machine is found
-  useEffect(() => {
-    if (!shouldRefreshWhileEmpty) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let disposed = false;
-    let pending = false;
-    const visible = () => document.visibilityState === "visible";
-    const schedule = () => {
-      clearTimeout(timer);
-      if (!disposed && visible()) {
-        timer = setTimeout(() => void refresh(), EMPTY_DISCOVERY_REFRESH_INTERVAL_MS);
-      }
-    };
-    const refresh = async () => {
-      if (disposed || pending || !visible()) return;
-      clearTimeout(timer);
-      pending = true;
-      await settlePromise(() => refreshDiscoveryWhenIdle());
-      pending = false;
-      schedule();
-    };
-    const onFocus = () => void refresh();
-    const onVisibilityChange = () => {
-      clearTimeout(timer);
-      if (visible()) void refresh();
-    };
-
-    schedule();
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      disposed = true;
-      clearTimeout(timer);
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [shouldRefreshWhileEmpty]);
 
   const standalone = showSavedEnvironments || savedEnvironments.length === desktopLocalIds.size;
 
@@ -333,9 +275,10 @@ export function CloudEnvironmentConnectRows({
     return empty;
   }
 
-  return visibleEnvironments.map(({ environment, availability, error, status }) => {
+  return visibleEnvironments.map((environment) => {
+    const availability = environment.status?.online ? "online" : "offline";
     const savedEnvironment = savedById.get(environment.environmentId);
-    const compatibilityError = discoveredCompatibilityError(status);
+    const compatibilityError = discoveredCompatibilityError(environment);
     const unsupported =
       compatibilityError !== null || savedEnvironment?.connection.phase === "unsupported";
     const unsupportedDetail =
@@ -353,12 +296,10 @@ export function CloudEnvironmentConnectRows({
       : savedEnvironment
         ? presentSavedCloudEnvironmentConnection(savedEnvironment.connection, m)
         : null;
-    const relayStatus = status === undefined ? null : Option.getOrNull(status);
-    const descriptor = relayStatus?.descriptor;
-    const offlineReason =
-      availability === "offline" && relayStatus !== null
-        ? relayOfflineReasonMessage(relayStatus, m)
-        : null;
+    // A connected machine's own config (with the user's icon pick) wins. Before
+    // that, the machine's reported status already carries its descriptor, so it
+    // can wear its detected glyph before this device ever connects.
+    const descriptor = environment.status?.descriptor ?? undefined;
     const machineKind = resolveEnvironmentMachineKind(
       savedEnvironment?.serverConfig ??
         (descriptor === undefined ? null : { environment: descriptor }),
@@ -373,29 +314,18 @@ export function CloudEnvironmentConnectRows({
             : "bg-muted-foreground/35"
       : availability === "online"
         ? "bg-success"
-        : availability === "error"
-          ? "bg-destructive"
-          : availability === "checking"
-            ? "bg-warning"
-            : "bg-muted-foreground/35";
+        : "bg-muted-foreground/35";
     const notAdded = savedWithoutRelay.has(environment.environmentId)
       ? gt`Saved without T3 Connect`
       : gt`Not added`;
     const statusText =
       unsupported && !savedEnvironment
         ? `T3 Connect · ${notAdded} · ${gt`Client not supported`}`
-        : offlineReason !== null
-          ? offlineReason
-          : savedConnection
-            ? savedConnection.statusText
-            : availability === "online"
-              ? `T3 Connect · ${notAdded} · ${gt`Relay online`}`
-              : availability === "offline"
-                ? `T3 Connect · ${notAdded} · ${gt`Relay offline`}`
-                : availability === "checking"
-                  ? `T3 Connect · ${notAdded} · ${gt`Checking relay status…`}`
-                  : (errorDisplayMessage(Option.getOrNull(error), m) ??
-                    `T3 Connect · ${notAdded} · ${gt`Relay status unavailable`}`);
+        : savedConnection
+          ? savedConnection.statusText
+          : availability === "online"
+            ? `T3 Connect · ${notAdded} · ${gt`Online`}`
+            : `T3 Connect · ${notAdded} · ${gt`Offline`}`;
     if (selection) {
       return (
         <label
@@ -438,13 +368,7 @@ export function CloudEnvironmentConnectRows({
               {connectingEnvironmentIds.has(environment.environmentId)
                 ? gt`Connecting…`
                 : (savedConnection?.buttonLabel ??
-                  (availability === "online"
-                    ? gt`Available`
-                    : availability === "offline"
-                      ? gt`Offline`
-                      : availability === "error"
-                        ? gt`Unavailable`
-                        : gt`Checking…`))}
+                  (availability === "online" ? gt`Available` : gt`Offline`))}
             </TooltipTrigger>
             <TooltipPopup>{unsupportedDetail ?? statusText}</TooltipPopup>
           </Tooltip>
@@ -459,26 +383,16 @@ export function CloudEnvironmentConnectRows({
               <ConnectionStatusDot
                 dotClassName={dotClassName}
                 pingClassName={
-                  savedConnection?.tone === "connecting" ||
-                  (savedConnection === null && availability === "checking")
-                    ? "bg-warning/60 duration-2000"
-                    : null
+                  savedConnection?.tone === "connecting" ? "bg-warning/60 duration-2000" : null
                 }
                 tooltipText={
                   unsupportedDetail !== null
                     ? unsupportedDetail
-                    : offlineReason !== null
-                      ? offlineReason
-                      : savedConnection
-                        ? savedConnection.statusText
-                        : availability === "online"
-                          ? gt`Relay online`
-                          : availability === "offline"
-                            ? gt`Relay offline`
-                            : availability === "checking"
-                              ? gt`Checking relay status`
-                              : (errorDisplayMessage(Option.getOrNull(error), m) ??
-                                gt`Relay status unavailable`)
+                    : savedConnection
+                      ? savedConnection.statusText
+                      : availability === "online"
+                        ? gt`T3 Connect · Online`
+                        : gt`T3 Connect · Offline`
                 }
               />
               <EnvironmentMachineIcon
@@ -494,8 +408,7 @@ export function CloudEnvironmentConnectRows({
                 savedConnection?.tone === "error" ||
                   (savedConnection?.tone === "connecting" &&
                     savedEnvironment?.connection.error &&
-                    !savedEnvironment.connection.awaitingApproval) ||
-                  (savedConnection === null && availability === "error")
+                    !savedEnvironment.connection.awaitingApproval)
                   ? "text-destructive"
                   : "text-muted-foreground",
               )}

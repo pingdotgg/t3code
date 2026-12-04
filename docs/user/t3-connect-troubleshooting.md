@@ -15,7 +15,6 @@ T3 Connect could not reach the host's tunnel (host is asleep/offline, T3 Code is
 
 1. Confirm the host is awake and running T3 Code.
 2. Run `t3 connect status` on the host.
-3. If the host was offline for 7+ days on an older version, start and update T3 Code on the host to recreate its tunnel.
 
 ## Port 7844 is blocked on the host
 
@@ -48,12 +47,12 @@ The issue is on the client device's network:
 
 ## Sign-in, account, or link problems
 
-- **Different account**: Sign in to the same T3 Connect account on both sides (on host: `t3 connect logout && t3 connect`).
+- **Different account**: A machine links to one T3 Connect account. Sign in to the same account on both sides. To move the host to your account, choose **Unlink** in its T3 Connect setting, or run `t3 connect logout && t3 connect` on it.
 - **T3 Connect disabled on host**: Turn on **Settings → Sharing & access → T3 Connect** or run `t3 connect`.
 - **Link not yet applied**: Restart T3 Code on the host (`t3 service restart` or restart desktop app).
 - **Expired session**: Sign out of T3 Connect and sign back in.
 - **Waiting for device approval**: Approve the displayed code from an existing device or run `t3 auth connect-device approve <code>` on the host ([Approve new devices](./remote-access.md#approve-new-devices)).
-- **Machine limit reached**: Deregister an unused host or [link a paid T3 Chat account](./remote-access.md#more-machines-with-t3-chat), then restart the host.
+- **Machine limit reached**: Turn remote access off on, or deregister, an unused host, or [link a paid T3 Chat account](./remote-access.md#more-machines-with-t3-chat), then restart the host.
 
 ## The clock is off
 
@@ -65,13 +64,21 @@ Update T3 Code on the host machine ([Updating T3 Code](./updating.md)).
 
 ## T3 Connect returned an error
 
-| Error                                            | Fix                                                                                                                           |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `environment_link_limit_exceeded` / tunnel limit | Deregister an unused host or link a paid T3 Chat account, then restart the host.                                              |
-| `auth_invalid` / `invalid_bearer`                | Run `t3 connect login` (or `t3 connect logout && t3 connect`), then restart the server.                                       |
-| Expired or invalid link proof                    | Sync system clock, update T3 Code, and restart.                                                                               |
-| HTTP 403 (unrecognized)                          | If device approval is on, update the client and approve it; otherwise check proxies/firewalls and save any Cloudflare Ray ID. |
-| HTTP 408, 429, or 5xx                            | Temporary—wait a few minutes for automatic retry.                                                                             |
+| Error                                                          | Fix                                                                                                                           |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Remote access needs a linked T3 Connect account                | Turn on **T3 Connect** in the host's **Settings → Sharing & access** while signed in, or run `t3 connect`.                    |
+| Remote access needs the server to listen on a loopback address | Start the server without `--host`, or with `--host 127.0.0.1`, `::1`, `localhost`, or `0.0.0.0`.                              |
+| This account already has its maximum of T3 Connect tunnels     | Turn remote access off on, or unlink, a host you don't need, or link a paid T3 Chat account; then turn it on again.           |
+| This machine is linked to a different T3 Connect account       | Unlink it from that account, or choose **Unlink** in the host's T3 Connect setting, then link it again.                       |
+| This machine already has its maximum of links                  | Unlink it from devices you no longer use, then link it again.                                                                 |
+| Could not reach Live agents                                    | Check the host's network connection, then run `t3 connect` again.                                                             |
+| The link code is invalid or expired                            | Run `t3 connect` again. A code works once, for ten minutes.                                                                   |
+| The machine is offline                                         | Start the host's server, or check `t3 service status`. It reads online once its tunnel connector is up.                       |
+| The machine did not answer the connect request                 | Restart the host's server, then try again.                                                                                    |
+| Sign in to T3 Connect again to connect                         | Sign in again on this device.                                                                                                 |
+| Too many connect requests                                      | Wait a moment, then try again.                                                                                                |
+| HTTP 403 (unrecognized)                                        | If device approval is on, update the client and approve it; otherwise check proxies/firewalls and save any Cloudflare Ray ID. |
+| HTTP 408, 429, or 5xx                                          | Temporary—wait a few minutes for automatic retry.                                                                             |
 
 After fixing a permanent error, restart the host (`t3 service restart` or restart `t3 serve`). If T3 Code stops when SSH disconnects, see [background-service troubleshooting](./background-service.md#troubleshooting).
 

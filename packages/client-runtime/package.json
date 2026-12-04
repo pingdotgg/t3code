@@ -103,6 +103,10 @@
       "types": "./src/load-balancing.ts",
       "default": "./src/load-balancing.ts"
     },
+    "./live-agents": {
+      "types": "./src/liveAgents.ts",
+      "default": "./src/liveAgents.ts"
+    },
     "./project-favicon-cache": {
       "types": "./src/projectFaviconCache.ts",
       "default": "./src/projectFaviconCache.ts"
@@ -278,6 +282,10 @@
     "./delayed-status": {
       "types": "./src/delayedStatus.ts",
       "default": "./src/delayedStatus.ts"
+    },
+    "./state/link-code": {
+      "types": "./src/state/linkCode.ts",
+      "default": "./src/state/linkCode.ts"
     },
     "./state/connections": {
       "types": "./src/state/connections.ts",
@@ -720,6 +728,7 @@
     "@t3tools/shared": "workspace:*",
     "@t3tools/source-control-core": "workspace:*",
     "@t3tools/source-control-definitions": "workspace:*",
+    "@t3tools/spacetime-relay": "workspace:*",
     "@zip.js/zip.js": "2.25.0",
     "effect": "catalog:",
     "gt-i18n": "2.0.0-samsara.15",

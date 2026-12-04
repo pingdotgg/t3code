@@ -820,43 +820,20 @@ it("says the phone is set up only once this computer is shared with the signed-i
   await act(async () =>
     appAtomRegistry.set(state.linkState as Atom.Writable<EnvironmentCloudLinkStateResult | null>, {
       linked: false,
-      cloudUserId: null,
-      relayUrl: null,
-      relayIssuer: null,
-      publishAgentActivity: false,
+      remoteAccess: false,
+      tunnel: { status: "off" },
     }),
   );
   // Signed in, but "Not now" on the share step left this computer unreachable.
   await vi.waitFor(() => expect(pageText()).toContain("Set up T3 Connect"));
 
-  const share = (reachability: EnvironmentCloudLinkStateResult["reachability"]) =>
-    act(async () =>
-      appAtomRegistry.set(
-        state.linkState as Atom.Writable<EnvironmentCloudLinkStateResult | null>,
-        {
-          linked: true,
-          cloudUserId: "user_1",
-          relayUrl: null,
-          relayIssuer: null,
-          managedTunnelActive: true,
-          publishAgentActivity: true,
-          reachability,
-        },
-      ),
-    );
-  const checkedAt = "2026-01-01T00:00:00.000Z";
-  await share({
-    status: "unreachable",
-    checkedAt,
-    cause: "connector_not_running",
-    reason: "The tunnel is not running.",
-    hint: null,
-    fix: "Turn T3 Connect off and on.",
-  });
-  await vi.waitFor(() => expect(pageText()).toContain("Check T3 Connect"));
-  expect(pageText()).not.toContain("Your phone can reach this computer.");
-
-  await share({ status: "reachable", checkedAt, readyConnections: 4, protocol: "quic" });
-  await vi.waitFor(() => expect(pageText()).toContain("Your phone can reach this computer."));
-  expect(pageText()).not.toContain("Check T3 Connect");
+  await act(async () =>
+    appAtomRegistry.set(state.linkState as Atom.Writable<EnvironmentCloudLinkStateResult | null>, {
+      linked: true,
+      remoteAccess: true,
+      tunnel: { status: "ready", hostname: "prod-a1.t3coderelay.com" },
+    }),
+  );
+  await vi.waitFor(() => expect(pageText()).toContain("T3 Connect is on for this computer."));
+  expect(pageText()).not.toContain("Set up T3 Connect");
 });

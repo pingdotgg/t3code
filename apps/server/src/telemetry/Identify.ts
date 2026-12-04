@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { CLOUD_LINKED_USER_ID } from "../cloud/config.ts";
+import { LINKED_ACCOUNT_SECRET } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
 
 /**
@@ -150,7 +150,7 @@ export const getTelemetryIdentity = upsertAnonymousId.pipe(
  */
 export const getServerOwners = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const connectUser = yield* secrets.get(CLOUD_LINKED_USER_ID).pipe(
+  const connectUser = yield* secrets.get(LINKED_ACCOUNT_SECRET).pipe(
     Effect.map(Option.map((bytes) => new TextDecoder().decode(bytes))),
     Effect.catch((cause) =>
       Effect.logWarning("Failed to read the linked T3 Connect account for telemetry", {

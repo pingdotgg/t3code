@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+import type { LinkedEnvironment } from "@t3tools/client-runtime/live-agents";
 import { describe, expect, it } from "vite-plus/test";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { splitEnvironmentSections } from "./environmentSections";
@@ -22,8 +22,9 @@ function connectedEnvironment(
   };
 }
 
-function cloudEnvironment(environmentId: string): RelayClientEnvironmentRecord {
+function cloudEnvironment(environmentId: string): LinkedEnvironment {
   return {
+    identity: {} as LinkedEnvironment["identity"],
     environmentId: EnvironmentId.make(environmentId),
     label: environmentId,
     endpoint: {
@@ -31,7 +32,8 @@ function cloudEnvironment(environmentId: string): RelayClientEnvironmentRecord {
       wsBaseUrl: `wss://${environmentId}.cloud.example.test/ws`,
       providerKind: "cloudflare_tunnel",
     },
-    linkedAt: "2026-01-01T00:00:00.000Z",
+    linkedAt: null,
+    status: null,
   };
 }
 

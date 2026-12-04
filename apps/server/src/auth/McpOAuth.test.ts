@@ -23,7 +23,7 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as Schema from "effect/Schema";
 
-import * as CloudLink from "../cloud/CloudLink.ts";
+import * as RemoteAccess from "../cloud/RemoteAccess.ts";
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -51,10 +51,8 @@ const layerEnvironmentAuth = EnvironmentAuth.layer.pipe(
 );
 const notLinked: EnvironmentCloudLinkStateResult = {
   linked: false,
-  cloudUserId: null,
-  relayUrl: null,
-  relayIssuer: null,
-  publishAgentActivity: false,
+  remoteAccess: false,
+  tunnel: { status: "off" },
 };
 const makeLayerRoutes = (
   capture: (auth: EnvironmentAuth.EnvironmentAuth["Service"]) => void,
@@ -71,7 +69,7 @@ const makeLayerRoutes = (
           Layer.provide(McpOAuth.layer),
           Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
           Layer.provide(
-            Layer.mock(CloudLink.CloudLink)({ linkState: () => Effect.succeed(linkState) }),
+            Layer.mock(RemoteAccess.RemoteAccess)({ linkState: Effect.succeed(linkState) }),
           ),
         ),
       ),
@@ -813,7 +811,7 @@ it.effect(
               const response = yield* handler(at(`/oauth/mcp/authorize?${query}`));
               return { location: response.headers.get("location")!, query: query.toString() };
             }),
-          { ...notLinked, linked: true, cloudUserId: "user_1", tunnelHostname },
+          { ...notLinked, linked: true, tunnel: { status: "ready", hostname: tunnelHostname } },
         );
 
       const onTunnel = yield* handoff("box.example.ts.net");

@@ -5,9 +5,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { useAtomValue } from "@effect/atom-react";
 import type { MenuAction } from "@react-native-menu/menu";
+import { type LinkedMachine, linkedMachineSubtitle } from "@t3tools/client-runtime/live-agents";
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+import * as Option from "effect/Option";
 import { type ReactNode, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -17,37 +19,15 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { m } from "../../i18n/messages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  deregisterManagedRelayEnvironmentCommand,
-  useManagedRelayEnvironments,
-} from "./managedRelayState";
 
-function linkedAtLabel(value: string, locale: string, resolve: MessageResolver): string {
-  const linkedAt = new Date(value);
-  return Number.isNaN(linkedAt.getTime())
-    ? resolve(msg("Link date unavailable"))
-    : resolve(
-        msg`Linked ${{ date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(linkedAt) }}`,
-      );
-}
-
-function endpointLabel(
-  environment: RelayClientEnvironmentRecord,
-  resolve: MessageResolver,
-): string {
-  return environment.endpoint.providerKind === "cloudflare_tunnel"
-    ? resolve(msg("Managed tunnel"))
-    : resolve(msg("Activity publishing only"));
-}
-
-function confirmDeregister(environment: RelayClientEnvironmentRecord, onConfirm: () => void) {
+function confirmDeregister(environment: LinkedMachine, onConfirm: () => void) {
   const title = m(msg("Deregister server?"));
   const message = m(
-    msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
+    msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked for this account, and a server no other account links also loses its managed tunnel. Local connections on your devices are not changed.`,
   );
   Dialog.confirm({
     title,
@@ -62,46 +42,27 @@ export function T3ConnectProfilePage() {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const environmentsState = useManagedRelayEnvironments();
-  const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
-    reportFailure: false,
-  });
-  const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refreshAfterMutation, {
+  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
+  const refresh = useAtomCommand(relayEnvironmentDiscovery.refresh, { reportFailure: false });
+  const unlinkEnvironment = useAtomCommand(relayEnvironmentDiscovery.unlink, {
     reportFailure: false,
   });
   const [deregisteringEnvironmentId, setDeregisteringEnvironmentId] =
     useState<EnvironmentId | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const mutationPendingRef = useRef(false);
-  // Hide cached rows by linkedAt until refresh; re-linking changes linkedAt and restores visibility.
-  const [removedEnvironments, setRemovedEnvironments] = useState<{
-    readonly accountId: string | null;
-    readonly linkedAtById: ReadonlyMap<EnvironmentId, string>;
-  }>({ accountId: null, linkedAtById: new Map() });
 
-  const handleDeregister = async (environment: RelayClientEnvironmentRecord) => {
-    const accountId = environmentsState.accountId;
-    if (!accountId || mutationPendingRef.current) return;
+  const handleDeregister = async (environment: LinkedMachine) => {
+    if (mutationPendingRef.current) return;
 
     mutationPendingRef.current = true;
     setDeregisteringEnvironmentId(environment.environmentId);
-    const result = await deregisterEnvironment({
-      accountId,
-      environmentId: environment.environmentId,
-    });
+    const result = await unlinkEnvironment(environment);
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
 
-    if (result._tag === "Success") {
-      setRemovedEnvironments((current) => {
-        const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
-        linkedAtById.set(environment.environmentId, environment.linkedAt);
-        return { accountId, linkedAtById };
-      });
-      environmentsState.refresh();
-      void refreshRelayEnvironments();
-      return;
-    }
-    if (isAtomCommandInterrupted(result)) return;
+    // The row leaves the live list on its own once the unlink lands.
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
 
     const cause = squashAtomCommandFailure(result);
     const message =
@@ -134,17 +95,17 @@ Trace ID: ${{ traceId }}`
     );
   };
 
-  const removedEnvironmentLinkedAt =
-    removedEnvironments.accountId === environmentsState.accountId
-      ? removedEnvironments.linkedAtById
-      : new Map<EnvironmentId, string>();
-  const environments = (environmentsState.data ?? []).filter(
-    (environment) =>
-      removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt,
-  );
-  const isInitialLoad =
-    !environmentsState.accountId || (environmentsState.data === null && !environmentsState.error);
-  const errorTraceId = environmentsState.errorTraceId;
+  const onRefresh = async () => {
+    setIsRefreshing(true);
+    await refresh();
+    setIsRefreshing(false);
+  };
+
+  // Every linked machine, so one with remote access off can still be removed.
+  const environments = discovery.machines;
+  const discoveryError = Option.getOrNull(discovery.error);
+  const isInitialLoad = discovery.refreshing && environments.length === 0;
+  const errorTraceId = discoveryError?.traceId ?? null;
   const environmentMenuActions = [
     {
       id: "deregister",
@@ -159,20 +120,20 @@ Trace ID: ${{ traceId }}`
       className="flex-1 bg-clerk-page"
       contentContainerClassName="pb-8"
       contentInsetAdjustmentBehavior="automatic"
+      // The list is live; refreshing only reconnects one that failed.
       refreshControl={
-        <RefreshControl
-          refreshing={environmentsState.isPending && environmentsState.data !== null}
-          onRefresh={environmentsState.refresh}
-        />
+        discoveryError ? (
+          <RefreshControl refreshing={isRefreshing} onRefresh={() => void onRefresh()} />
+        ) : undefined
       }
     >
       <ClerkSectionHeader>{gt`Registered servers`}</ClerkSectionHeader>
 
-      {environmentsState.error ? (
+      {discoveryError ? (
         <>
           <ClerkRow
             title={gt`Could not load ${{ product: "T3 Connect" }} environments`}
-            subtitle={environmentsState.error}
+            subtitle={errorDisplayMessage(discoveryError, m) ?? discoveryError.message}
           />
           {errorTraceId ? (
             <ClerkButtonRow
@@ -195,7 +156,7 @@ Trace ID: ${{ traceId }}`
           <ClerkRow
             key={environment.environmentId}
             title={environment.label}
-            subtitle={`${linkedAtLabel(environment.linkedAt, locale, m)} · ${endpointLabel(environment, m)}`}
+            subtitle={linkedMachineSubtitle(environment, locale, m)}
             accessory={
               deregisteringEnvironmentId === environment.environmentId ? (
                 <AppActivityIndicator

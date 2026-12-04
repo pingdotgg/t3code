@@ -1,7 +1,7 @@
 # Environment authentication
 
-The environment issues its own sessions and enforces their capabilities. Cloud identity and relay
-credentials belong to a separate trust boundary, described in [T3 Connect](./06_t3-connect.md). A relay
+The environment issues its own sessions and enforces their capabilities. Cloud identity belongs to
+a separate trust boundary, described in [T3 Connect](./06_t3-connect.md). A Clerk or Spacetime
 token is never an environment login. See [SECURITY.md](../../SECURITY.md) for the overall threat
 model.
 

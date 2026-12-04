@@ -1,27 +1,14 @@
-import {
-  clerkFrontendApiHostnameFromPublishableKey,
-  relayClerkTokenOptions,
-} from "@t3tools/shared/relayAuth";
-import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
-import * as Schema from "effect/Schema";
+import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 
 import { isHostedStaticApp } from "../hostedPairing";
 
-export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
-  "CloudPublicConfigMissingError",
-  {
-    key: Schema.Literal("T3CODE_CLERK_JWT_TEMPLATE"),
-  },
-) {
-  override get message(): string {
-    return `${this.key} is not configured.`;
-  }
-}
-
 export interface CloudPublicConfig {
   readonly clerkPublishableKey: string | null;
-  readonly clerkJwtTemplate: string | null;
-  readonly relayUrl: string | null;
+  /** Live agents; null unless T3CODE_SPACETIME_URL is configured. */
+  readonly spacetime: {
+    readonly url: string | null;
+    readonly database: string | null;
+  };
   readonly relayTracing: {
     readonly tracesUrl: string | null;
     readonly tracesDataset: string | null;
@@ -47,10 +34,10 @@ export function resolveCloudPublicConfig(): CloudPublicConfig {
     clerkPublishableKey: trimNonEmpty(
       import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined,
     ),
-    clerkJwtTemplate: trimNonEmpty(import.meta.env.VITE_CLERK_JWT_TEMPLATE as string | undefined),
-    relayUrl: normalizeSecureRelayUrl(
-      (import.meta.env.VITE_T3CODE_RELAY_URL as string | undefined) ?? "",
-    ),
+    spacetime: {
+      url: trimNonEmpty(import.meta.env.VITE_T3CODE_SPACETIME_URL as string | undefined),
+      database: trimNonEmpty(import.meta.env.VITE_T3CODE_SPACETIME_DATABASE as string | undefined),
+    },
     relayTracing: {
       tracesUrl: normalizeSecureUrl(
         (import.meta.env.VITE_RELAY_OTLP_TRACES_URL as string | undefined) ?? "",
@@ -94,9 +81,10 @@ export function resolveRelayTracingConfig() {
     : null;
 }
 
+/** T3 Connect needs Clerk to sign in and Spacetime for the linked machines. */
 export function hasCloudPublicConfig(): boolean {
   const config = resolveCloudPublicConfig();
-  if (!config.clerkPublishableKey || !config.clerkJwtTemplate || !config.relayUrl) {
+  if (!config.clerkPublishableKey || !config.spacetime.url) {
     return false;
   }
 
@@ -124,12 +112,4 @@ export function hasCloudPublicConfig(): boolean {
   } catch {
     return false;
   }
-}
-
-export function resolveRelayClerkTokenOptions() {
-  const { clerkJwtTemplate } = resolveCloudPublicConfig();
-  if (!clerkJwtTemplate) {
-    throw new CloudPublicConfigMissingError({ key: "T3CODE_CLERK_JWT_TEMPLATE" });
-  }
-  return relayClerkTokenOptions(clerkJwtTemplate);
 }

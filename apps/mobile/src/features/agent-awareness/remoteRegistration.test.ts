@@ -5,53 +5,52 @@ import * as NodeCrypto from "node:crypto";
 import { beforeEach, vi } from "vite-plus/test";
 import { describe, expect, it } from "@effect/vitest";
 import Constants from "expo-constants";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { Cookies, FetchHttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { ManagedRelay } from "@t3tools/client-runtime/relay";
+import * as TestClock from "effect/testing/TestClock";
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import { ManagedRelaySessionError, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
-import { verifyDpopProof } from "@t3tools/shared/dpop";
-import * as Dpop from "../cloud/dpop";
-import * as ManagedRelayLayer from "../cloud/managedRelayLayer";
+import type { EnvironmentId } from "@t3tools/contracts";
 import {
+  clearAgentAwarenessPendingUnregistration,
   clearAgentAwarenessRegistrationRecord,
-  loadAgentAwarenessDeviceId,
+  loadAgentAwarenessPendingUnregistration,
   loadAgentAwarenessRegistrationRecord,
   loadOrCreateAgentAwarenessDeviceId,
   loadPreferences,
+  saveAgentAwarenessPendingUnregistration,
   saveAgentAwarenessRegistrationRecord,
 } from "../../persistence/imperative";
 import {
   MobilePreferencesLoadError,
   MobilePreferencesStore,
-  type Preferences,
 } from "../../persistence/mobile-preferences";
 import { MobileSecureStorageError } from "../../persistence/mobile-secure-storage";
 import * as MobileStorage from "../../persistence/mobile-storage";
-import { makeRelayDeviceRegistrationRequest } from "./registrationPayload";
 import {
+  AgentAwarenessOperationError,
   __resetAgentAwarenessRemoteRegistrationForTest,
   agentAwarenessNotificationsReady,
+  armAgentAwarenessLiveActivityForLocalWork,
   getAgentAwarenessRegistrationStatus,
   refreshActiveLiveActivityRemoteRegistration,
   refreshAgentAwarenessRegistration,
+  registerAgentAwarenessConnection,
   registerLiveActivityPushToken,
-  releaseAgentAwarenessRelayTokenProvider,
-  setAgentAwarenessRelayTokenProvider,
-  subscribeAgentAwarenessRegistrationStatus,
+  releaseAgentAwarenessAccount,
+  setAgentAwarenessAccount,
+  unregisterAgentAwarenessDevice,
   updateAgentAwarenessRegistrationPreferences,
-  type AgentAwarenessRegistrationError,
   type AgentAwarenessRegistrationServices,
 } from "./remoteRegistration";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
-import { configureAndroidAgentNotifications } from "./androidNotifications";
+import {
+  configureAndroidAgentNotifications,
+  clearAndroidAgentNotifications,
+} from "./androidNotifications";
 
 vi.mock("./androidNotifications", () => ({
   supportsAndroidAgentNotifications: vi.fn(() => true),
@@ -71,6 +70,9 @@ const environmentConfigsMock = vi.hoisted(() => ({
     string,
     { environment: { capabilities: { agentActivityPublishing?: boolean } } }
   >(),
+  // The account's linked machines, as relay discovery lists them.
+  discovery: { machines: [] as Array<{ environmentId: string }> },
+  discoveryAtom: Symbol("relayEnvironmentDiscovery.stateValueAtom"),
 }));
 const backgroundRuntime = vi.hoisted(() => ({
   pending: [] as Array<{
@@ -85,7 +87,10 @@ const registrationRecordStore = vi.hoisted(() => ({
   current: null as {
     readonly identity: string;
     readonly signature: string;
-    readonly pushToStartToken?: string;
+  } | null,
+  pendingUnregistration: null as {
+    readonly deviceId: string;
+    readonly pushTokens: ReadonlyArray<string>;
   } | null,
 }));
 
@@ -98,9 +103,7 @@ vi.mock("expo-constants", () => ({
   },
 }));
 
-vi.mock("expo-widgets", () => ({
-  addPushToStartTokenListener: vi.fn(() => ({ remove: vi.fn() })),
-}));
+vi.mock("expo-widgets", () => ({}));
 
 vi.mock("../../widgets/publishAgentActivityWidget", () => ({
   publishAgentActivityWidget: publishWidgetMock,
@@ -112,11 +115,57 @@ vi.mock("./agentLiveActivity", () => ({
   startAgentLiveActivity: widgetMocks.start,
 }));
 
-// Avoid importing the native connection stack; this gate only needs configs.
+const liveAgentsMock = vi.hoisted(() => ({
+  session: null as unknown,
+  fail: false,
+  agentActivity: "",
+  calls: [] as Array<{ readonly name: string; readonly token?: string; readonly args: unknown }>,
+}));
+
+// Every reducer and procedure records the call and the token it ran as; a
+// procedure answers with `agentActivity`.
+vi.mock("@t3tools/client-runtime/live-agents", () => ({
+  callLiveAgents: (
+    options: { readonly token?: string },
+    call: (conn: unknown) => Promise<unknown>,
+  ) => {
+    const record = (name: string) => (args: unknown) => {
+      liveAgentsMock.calls.push({ name, token: options.token, args });
+      return liveAgentsMock.fail
+        ? Promise.reject(new Error("offline"))
+        : Promise.resolve(liveAgentsMock.agentActivity);
+    };
+    return Effect.tryPromise({
+      try: () =>
+        call({
+          reducers: {
+            registerPushDevice: record("registerPushDevice"),
+            registerLiveActivity: record("registerLiveActivity"),
+            unregisterPushToken: record("unregisterPushToken"),
+            unregisterDevice: record("unregisterDevice"),
+          },
+          procedures: { getAgentActivity: record("getAgentActivity") },
+        }),
+      catch: (cause) => new ConnectionTransientError({ reason: "network", detail: String(cause) }),
+    });
+  },
+}));
+
+// The state modules pull the whole connection stack (and native expo modules)
+// into the import graph; registration only needs the session and configs.
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
-    get: () => environmentConfigsMock.configs,
+    get: (atom: unknown) =>
+      atom === managedRelaySessionAtom
+        ? liveAgentsMock.session
+        : atom === environmentConfigsMock.discoveryAtom
+          ? environmentConfigsMock.discovery
+          : environmentConfigsMock.configs,
   },
+}));
+
+vi.mock("../../state/relay", () => ({
+  relayEnvironmentDiscovery: { stateValueAtom: environmentConfigsMock.discoveryAtom },
 }));
 
 vi.mock("../../state/server", () => ({
@@ -124,8 +173,6 @@ vi.mock("../../state/server", () => ({
 }));
 
 vi.mock("expo-notifications", () => ({
-  AndroidImportance: { NONE: 0, HIGH: 4 },
-  getNotificationChannelAsync: vi.fn(() => Promise.resolve(null)),
   addPushTokenListener: vi.fn(() => ({ remove: vi.fn() })),
   getDevicePushTokenAsync: vi.fn(() => Promise.resolve({ type: "ios", data: "apns-token" })),
   getPermissionsAsync: vi.fn(() => Promise.resolve({ granted: true })),
@@ -170,9 +217,7 @@ vi.mock("react-native", () => ({
     get OS() {
       return "ios";
     },
-    get Version() {
-      return "18.0";
-    },
+    Version: "18.2",
   },
   AppState: {
     addEventListener: (_event: string, listener: (state: string) => void) => {
@@ -199,7 +244,6 @@ vi.mock("../../lib/runtime", () => ({
 }));
 
 vi.mock("../../persistence/imperative", () => ({
-  loadAgentAwarenessDeviceId: vi.fn(() => Promise.resolve("device-1")),
   loadOrCreateAgentAwarenessDeviceId: vi.fn(() => Promise.resolve("device-1")),
   loadPreferences: vi.fn(() => Promise.resolve({ liveActivitiesEnabled: false })),
   loadAgentAwarenessRegistrationRecord: vi.fn(() =>
@@ -213,18 +257,20 @@ vi.mock("../../persistence/imperative", () => ({
     registrationRecordStore.current = null;
     return Promise.resolve();
   }),
+  loadAgentAwarenessPendingUnregistration: vi.fn(() =>
+    Promise.resolve(registrationRecordStore.pendingUnregistration),
+  ),
+  saveAgentAwarenessPendingUnregistration: vi.fn(
+    (pending: typeof registrationRecordStore.pendingUnregistration) => {
+      registrationRecordStore.pendingUnregistration = pending;
+      return Promise.resolve();
+    },
+  ),
+  clearAgentAwarenessPendingUnregistration: vi.fn(() => {
+    registrationRecordStore.pendingUnregistration = null;
+    return Promise.resolve();
+  }),
 }));
-
-function proofIat(proof: string): number {
-  const payload = proof.split(".")[1];
-  if (!payload) {
-    throw new Error("Missing DPoP payload.");
-  }
-  const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
-    readonly iat: number;
-  };
-  return decoded.iat;
-}
 
 const storageFailure = (cause: unknown) =>
   new MobileSecureStorageError({ operation: "read", key: "test", cause });
@@ -240,10 +286,6 @@ const layerPersistenceTest = Layer.merge(
         catch: storageFailure,
       }),
       loadOrCreateAnalyticsDeviceId: Effect.succeed("analytics-device-1"),
-      loadAgentAwarenessDeviceId: Effect.tryPromise({
-        try: () => loadAgentAwarenessDeviceId(),
-        catch: storageFailure,
-      }),
       loadAgentAwarenessRegistrationRecord: Effect.tryPromise({
         try: () => loadAgentAwarenessRegistrationRecord(),
         catch: storageFailure,
@@ -253,7 +295,23 @@ const layerPersistenceTest = Layer.merge(
           try: () => saveAgentAwarenessRegistrationRecord(record),
           catch: storageFailure,
         }),
-      clearAgentAwarenessRegistrationRecord: unexpectedStorage(),
+      clearAgentAwarenessRegistrationRecord: Effect.tryPromise({
+        try: () => clearAgentAwarenessRegistrationRecord(),
+        catch: storageFailure,
+      }),
+      loadAgentAwarenessPendingUnregistration: Effect.tryPromise({
+        try: () => loadAgentAwarenessPendingUnregistration(),
+        catch: storageFailure,
+      }),
+      saveAgentAwarenessPendingUnregistration: (pending) =>
+        Effect.tryPromise({
+          try: () => saveAgentAwarenessPendingUnregistration(pending),
+          catch: storageFailure,
+        }),
+      clearAgentAwarenessPendingUnregistration: Effect.tryPromise({
+        try: () => clearAgentAwarenessPendingUnregistration(),
+        catch: storageFailure,
+      }),
       loadRecentThreadShortcuts: unexpectedStorage(),
       saveRecentThreadShortcuts: unexpectedStorage,
     }),
@@ -271,31 +329,41 @@ const layerPersistenceTest = Layer.merge(
   ),
 );
 
-const layerRelayTest = ManagedRelayLayer.layer("https://relay.example.test").pipe(
-  Layer.provide(Layer.mergeAll(FetchHttpClient.layer, Dpop.layer)),
-  Layer.merge(layerPersistenceTest),
-);
+const withPersistence = <A, E>(
+  effect: Effect.Effect<A, E, AgentAwarenessRegistrationServices>,
+): Effect.Effect<A, E> => effect.pipe(Effect.provide(layerPersistenceTest));
 
-// A relay that issues a DPoP token and accepts every registration.
-const stubRelayFetch = () => {
-  const fetchMock = vi.fn((request: RequestInfo | URL) => {
-    const url = request instanceof Request ? request.url : String(request);
-    return Promise.resolve(
-      Response.json(
-        url.endsWith("/v1/client/dpop-token")
-          ? {
-              access_token: "relay-dpop-token",
-              issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-              token_type: "DPoP",
-              expires_in: 300,
-              scope: "mobile:registration",
-            }
-          : { ok: true },
-      ),
-    );
+const callsTo = (name: string) => liveAgentsMock.calls.filter((call) => call.name === name);
+
+const iosDevice = {
+  deviceId: "device-1",
+  accountId: "user-a",
+  platform: "ios",
+  pushToken: "apns-token",
+  bundleId: "",
+  apsEnvironment: "production",
+  label: "iOS device",
+  liveActivitiesEnabled: false,
+  appVersion: "1.0.0",
+  osVersion: "18",
+};
+
+const permission = (granted: boolean) =>
+  ({ granted }) as Awaited<ReturnType<typeof Notifications.getPermissionsAsync>>;
+
+const liveActivitiesOn = () =>
+  vi.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: true });
+
+const armLocalWork = (environmentId: string) =>
+  armAgentAwarenessLiveActivityForLocalWork({
+    environmentId: environmentId as EnvironmentId,
+    threadTitle: "Fix the flaky test",
+    projectTitle: "t3code",
   });
-  vi.stubGlobal("fetch", fetchMock);
-  return fetchMock;
+
+const signedInAs = <A, E>(accountId: string, effect: Effect.Effect<A, E>) => {
+  setAgentAwarenessAccount(accountId);
+  return effect;
 };
 
 const runBackgroundOperations = Effect.fn("TestRemoteRegistration.runBackgroundOperations")(
@@ -314,11 +382,10 @@ const runBackgroundOperations = Effect.fn("TestRemoteRegistration.runBackgroundO
       }
       idlePasses = 0;
       const exit = yield* Effect.exit(
-        pending.operation as Effect.Effect<
-          unknown,
-          AgentAwarenessRegistrationError,
-          AgentAwarenessRegistrationServices
-        >,
+        withPersistence(
+          // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- the harness runs whatever the module scheduled.
+          pending.operation as Effect.Effect<unknown, unknown, AgentAwarenessRegistrationServices>,
+        ),
       );
       yield* Effect.sync(() => {
         pending.resolve(exit);
@@ -327,253 +394,251 @@ const runBackgroundOperations = Effect.fn("TestRemoteRegistration.runBackgroundO
   },
 );
 
-describe("makeRelayDeviceRegistrationRequest", () => {
+describe("agent awareness remote registration", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.stubGlobal("__DEV__", false);
     vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
       type: "ios",
       data: "apns-token",
     });
-    vi.mocked(Notifications.getPermissionsAsync).mockReset();
-    vi.mocked(Notifications.getPermissionsAsync).mockResolvedValue({
-      granted: true,
-    } as Awaited<ReturnType<typeof Notifications.getPermissionsAsync>>);
-    vi.mocked(Notifications.getNotificationChannelAsync).mockResolvedValue(null);
-    vi.unstubAllGlobals();
-    vi.stubGlobal("__DEV__", false);
-    secureStore.clear();
     backgroundRuntime.pending.length = 0;
-    Constants.expoConfig!.extra = {};
+    Constants.expoConfig!.extra = { spacetime: { url: "wss://spacetime.example.test" } };
     __resetAgentAwarenessRemoteRegistrationForTest();
     appStateMock.listeners.length = 0;
     registrationRecordStore.current = null;
+    registrationRecordStore.pendingUnregistration = null;
     vi.mocked(saveAgentAwarenessRegistrationRecord).mockClear();
-    vi.mocked(loadAgentAwarenessRegistrationRecord).mockClear();
     vi.mocked(clearAgentAwarenessRegistrationRecord).mockClear();
-    vi.mocked(loadOrCreateAgentAwarenessDeviceId).mockResolvedValue("device-1");
-    vi.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: false });
+    vi.mocked(loadOrCreateAgentAwarenessDeviceId).mockReset().mockResolvedValue("device-1");
+    vi.mocked(loadPreferences).mockReset().mockResolvedValue({ liveActivitiesEnabled: false });
+    vi.mocked(Notifications.getPermissionsAsync).mockReset().mockResolvedValue(permission(true));
+    vi.mocked(configureAndroidAgentNotifications).mockClear();
+    vi.mocked(clearAndroidAgentNotifications).mockClear();
     widgetMocks.getInstances.mockReset();
     widgetMocks.getInstances.mockReturnValue([]);
     widgetMocks.start.mockClear();
-    publishWidgetMock.mockClear();
     widgetMocks.dismissEnded.mockReset();
+    publishWidgetMock.mockClear();
     environmentConfigsMock.configs.clear();
+    environmentConfigsMock.discovery.machines = [];
+    liveAgentsMock.session = {
+      accountId: "user-a",
+      readClerkSessionToken: () => Effect.succeed("session-a"),
+    };
+    liveAgentsMock.fail = false;
+    liveAgentsMock.agentActivity = JSON.stringify({ aggregate: null });
+    liveAgentsMock.calls.length = 0;
   });
 
-  it("disables push features in Personal Team relay registrations", () => {
-    Constants.expoConfig!.extra = { iosPersonalTeamBuild: true };
+  it.effect("registers the device with Live agents as the signed-in account", () => {
+    setAgentAwarenessAccount("user-a");
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      expect(callsTo("registerPushDevice")).toEqual([
+        { name: "registerPushDevice", token: "session-a", args: iosDevice },
+      ]);
+      expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
+      expect(agentAwarenessNotificationsReady()).toBe(true);
+    });
+  });
 
-    expect(
-      makeRelayDeviceRegistrationRequest({
-        deviceId: "device-1",
-        label: "Julius's iPhone",
-        iosMajorVersion: 18,
-        appVersion: "1.0.0",
-        pushToken: "apns-token",
-        pushToStartToken: "push-to-start-token",
-        notificationsEnabled: true,
-        preferences: {},
-      }).preferences,
-    ).toMatchObject({
-      liveActivitiesEnabled: false,
-      notificationsEnabled: false,
+  it.effect("re-registers with the new Live Activity preference when the toggle changes", () => {
+    setAgentAwarenessAccount("user-a");
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      yield* withPersistence(
+        updateAgentAwarenessRegistrationPreferences({ liveActivitiesEnabled: true }),
+      );
+      expect(callsTo("registerPushDevice").map((call) => call.args)).toEqual([
+        iosDevice,
+        { ...iosDevice, liveActivitiesEnabled: true },
+      ]);
+    });
+  });
+
+  it.effect("does not register Personal Team builds, which cannot receive pushes", () => {
+    Constants.expoConfig!.extra = {
+      spacetime: { url: "wss://spacetime.example.test" },
+      iosPersonalTeamBuild: true,
+    };
+    setAgentAwarenessAccount("user-a");
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      expect(callsTo("registerPushDevice")).toEqual([]);
+      expect(getAgentAwarenessRegistrationStatus()).toBe("unknown");
     });
   });
 
   it.effect("registers one push-token listener per Live Activity across wrappers", () => {
+    registerAgentAwarenessConnection();
     const addPushTokenListener = vi.fn();
+    const getPushToken = vi.fn(() => Promise.resolve(null));
     // getInstances() returns a new wrapper for the same native activity each call.
-    const wrapper = () => ({
-      getId: () => "activity-1",
-      getPushToken: vi.fn(() => Promise.resolve(null)),
-      addPushTokenListener,
-    });
+    const wrapper = () => ({ getId: () => "activity-1", getPushToken, addPushTokenListener });
 
     return Effect.gen(function* () {
-      expect(yield* registerLiveActivityPushToken({ activity: wrapper() as never })).toBe(false);
-      expect(yield* registerLiveActivityPushToken({ activity: wrapper() as never })).toBe(false);
+      expect(
+        yield* withPersistence(registerLiveActivityPushToken({ activity: wrapper() as never })),
+      ).toBe(false);
+      expect(
+        yield* withPersistence(registerLiveActivityPushToken({ activity: wrapper() as never })),
+      ).toBe(false);
 
+      expect(getPushToken).toHaveBeenCalledTimes(2);
       expect(addPushTokenListener).toHaveBeenCalledTimes(1);
-    }).pipe(Effect.provide(layerRelayTest));
+    });
   });
 
-  it.effect("registers a Live Activity push token that rotates after registration", () => {
-    const registeredTokens: Array<string> = [];
-    vi.stubGlobal("fetch", async (request: RequestInfo | URL, init?: RequestInit) => {
-      const url = request instanceof Request ? request.url : String(request);
-      if (url.endsWith("/v1/client/dpop-token")) {
-        return Response.json({
-          access_token: "relay-dpop-token",
-          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-          token_type: "DPoP",
-          expires_in: 300,
-          scope: "mobile:registration",
-        });
-      }
-      if (url.endsWith("/v1/mobile/live-activities")) {
-        const body = request instanceof Request ? await request.text() : String(init?.body);
-        registeredTokens.push(
-          (JSON.parse(body) as { readonly activityPushToken: string }).activityPushToken,
-        );
-      }
-      return Response.json({ ok: true });
-    });
-    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
-    let tokenListener: ((event: { readonly pushToken: string }) => void) | undefined;
+  it.effect("preserves Live Activity push-token lookup failures", () => {
+    const cause = new Error("native token lookup failed");
     const activity = {
       getId: () => "activity-1",
-      getPushToken: vi.fn(() => Promise.resolve("activity-token")),
-      addPushTokenListener: vi.fn((listener: typeof tokenListener) => {
-        tokenListener = listener;
-        return { remove: vi.fn() };
-      }),
+      getPushToken: vi.fn(() => Promise.reject(cause)),
+      addPushTokenListener: vi.fn(),
     };
 
     return Effect.gen(function* () {
-      yield* runBackgroundOperations();
-      expect(yield* registerLiveActivityPushToken({ activity: activity as never })).toBe(true);
+      const error = yield* Effect.flip(
+        withPersistence(registerLiveActivityPushToken({ activity: activity as never })),
+      );
 
-      tokenListener?.({ pushToken: "rotated-activity-token" });
-      yield* runBackgroundOperations();
-
-      expect(registeredTokens).toEqual(["activity-token", "rotated-activity-token"]);
-    }).pipe(
-      Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
-      Effect.provide(layerRelayTest),
-    );
+      expect(error).toBeInstanceOf(AgentAwarenessOperationError);
+      expect(error).toMatchObject({
+        _tag: "AgentAwarenessOperationError",
+        operation: "read-live-activity-push-token",
+        cause,
+        message: "Agent awareness operation read-live-activity-push-token failed.",
+      });
+    });
   });
 
-  it.effect("registers a rotated Live Activity token only after an older registration", () => {
-    const arrivals: Array<string> = [];
-    let openOldRequest: (() => void) | undefined;
-    const oldRequestGate = new Promise<void>((resolve) => {
-      openOldRequest = resolve;
-    });
-    let markOldRequestArrived: (() => void) | undefined;
-    const oldRequestArrived = new Promise<void>((resolve) => {
-      markOldRequestArrived = resolve;
-    });
-    vi.stubGlobal("fetch", async (request: RequestInfo | URL, init?: RequestInit) => {
-      const url = request instanceof Request ? request.url : String(request);
-      if (url.endsWith("/v1/client/dpop-token")) {
-        return Response.json({
-          access_token: "relay-dpop-token",
-          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-          token_type: "DPoP",
-          expires_in: 300,
-          scope: "mobile:registration",
-        });
-      }
-      if (url.endsWith("/v1/mobile/live-activities")) {
-        const body = request instanceof Request ? await request.text() : String(init?.body);
-        const token = (JSON.parse(body) as { readonly activityPushToken: string })
-          .activityPushToken;
-        arrivals.push(token);
-        if (token === "activity-token") {
-          markOldRequestArrived?.();
-          await oldRequestGate;
-        }
-      }
-      return Response.json({ ok: true });
-    });
-    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
-    let tokenListener: ((event: { readonly pushToken: string }) => void) | undefined;
-    const activity = {
-      getId: () => "activity-1",
-      getPushToken: vi.fn(() => Promise.resolve("activity-token")),
-      addPushTokenListener: vi.fn((listener: typeof tokenListener) => {
-        tokenListener = listener;
-        return { remove: vi.fn() };
-      }),
-    };
-
-    return Effect.gen(function* () {
-      yield* runBackgroundOperations();
-      const lookup = yield* Effect.forkChild(
-        registerLiveActivityPushToken({ activity: activity as never }),
-      );
-      yield* Effect.promise(() => oldRequestArrived);
-
-      tokenListener?.({ pushToken: "rotated-activity-token" });
-      const deviceIdLookups = vi.mocked(loadOrCreateAgentAwarenessDeviceId).mock.calls.length;
-      const rotated = backgroundRuntime.pending.shift()!;
-      // Starting immediately runs the listener's registration until it suspends: on the
-      // activity lock, or, without one, at its device-id lookup.
-      const rotatedRegistration = yield* Effect.forkChild(
-        Effect.exit(
-          rotated.operation as Effect.Effect<
-            unknown,
-            AgentAwarenessRegistrationError,
-            ManagedRelay.ManagedRelayClient
-          >,
-        ),
-        { startImmediately: true },
-      );
-      expect(vi.mocked(loadOrCreateAgentAwarenessDeviceId).mock.calls).toHaveLength(
-        deviceIdLookups,
-      );
-      expect(arrivals).toEqual(["activity-token"]);
-
-      openOldRequest?.();
-      yield* Fiber.join(lookup);
-      rotated.resolve(yield* Fiber.join(rotatedRegistration));
-      expect(arrivals).toEqual(["activity-token", "rotated-activity-token"]);
-    }).pipe(
-      Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
-      Effect.provide(layerRelayTest),
-    );
-  });
-
-  it.effect("still registers the active card when ended-card cleanup throws", () => {
-    const registrations: unknown[] = [];
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = new Request(input, init);
-      if (request.url.endsWith("/v1/client/dpop-token")) {
-        return Response.json({
-          access_token: "relay-dpop-token",
-          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-          token_type: "DPoP",
-          expires_in: 300,
-          scope: "mobile:registration",
-        });
-      }
-      if (request.url.endsWith("/v1/mobile/live-activities")) {
-        registrations.push(await request.json());
-      }
-      return Response.json({ ok: true });
-    });
-    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
+  it.effect("reports Live Activity token registration as skipped when signed out", () => {
+    registerAgentAwarenessConnection();
     const activity = {
       getId: () => "activity-1",
       getPushToken: vi.fn(() => Promise.resolve("activity-token")),
       addPushTokenListener: vi.fn(),
-      end: vi.fn(),
     };
 
     return Effect.gen(function* () {
-      yield* runBackgroundOperations();
-      widgetMocks.dismissEnded.mockReset();
-      widgetMocks.dismissEnded.mockImplementation(() => {
-        throw new Error("Cannot find function dismissEnded");
-      });
+      expect(
+        yield* withPersistence(registerLiveActivityPushToken({ activity: activity as never })),
+      ).toBe(false);
+      expect(callsTo("registerLiveActivity")).toEqual([]);
+    });
+  });
+
+  it.effect(
+    "registers running Live Activities with Live agents after the device, without mutating them locally",
+    () => {
+      const activity = {
+        getId: () => "activity-1",
+        getPushToken: vi.fn(() => Promise.resolve("activity-token")),
+        addPushTokenListener: vi.fn(),
+        start: vi.fn(),
+        update: vi.fn(),
+        end: vi.fn(),
+      };
       widgetMocks.getInstances.mockReturnValue([activity] as never);
+      setAgentAwarenessAccount("user-a");
 
-      for (const listener of appStateMock.listeners) listener("active");
+      return Effect.gen(function* () {
+        yield* runBackgroundOperations();
+
+        // The home-screen widget repaints from a snapshot after the card's token is in.
+        expect(liveAgentsMock.calls.map((call) => call.name)).toEqual([
+          "registerPushDevice",
+          "registerLiveActivity",
+          "getAgentActivity",
+        ]);
+        expect(callsTo("registerLiveActivity")).toEqual([
+          {
+            name: "registerLiveActivity",
+            token: "session-a",
+            args: { deviceId: "device-1", activityPushToken: "activity-token" },
+          },
+        ]);
+        expect(activity.start).not.toHaveBeenCalled();
+        expect(activity.update).not.toHaveBeenCalled();
+        expect(activity.end).not.toHaveBeenCalled();
+      });
+    },
+  );
+
+  it.effect(
+    "re-registers active Live Activity tokens when the app returns to the foreground",
+    () => {
+      const activity = {
+        getId: () => "activity-1",
+        getPushToken: vi.fn(() => Promise.resolve("activity-token")),
+        addPushTokenListener: vi.fn(),
+      };
+      widgetMocks.getInstances.mockReturnValue([activity] as never);
+      setAgentAwarenessAccount("user-a");
+
+      return Effect.gen(function* () {
+        yield* runBackgroundOperations();
+        activity.getPushToken.mockClear();
+
+        expect(appStateMock.listeners).toHaveLength(1);
+        for (const listener of appStateMock.listeners) {
+          listener("background");
+        }
+        yield* runBackgroundOperations();
+        expect(activity.getPushToken).not.toHaveBeenCalled();
+
+        for (const listener of appStateMock.listeners) {
+          listener("active");
+        }
+        yield* runBackgroundOperations();
+        expect(activity.getPushToken).toHaveBeenCalled();
+      });
+    },
+  );
+
+  it.effect("arms a Live Activity only when Live agents reports running agents", () => {
+    const aggregate = {
+      title: "T3 Code",
+      subtitle: "1 agent working",
+      activeCount: 1,
+      updatedAt: "2026-09-24T00:00:00.000Z",
+      activities: [
+        {
+          environmentId: "env-1",
+          threadId: "thread-1",
+          projectTitle: "t3code",
+          threadTitle: "Fix the flaky test",
+          modelTitle: "Opus",
+          phase: "running",
+          status: "Working",
+          updatedAt: "2026-09-24T00:00:00.000Z",
+          deepLink: "/threads/thread-1",
+        },
+      ],
+    };
+    liveActivitiesOn();
+    setAgentAwarenessAccount("user-a");
+
+    return Effect.gen(function* () {
       yield* runBackgroundOperations();
-
-      expect(widgetMocks.dismissEnded).toHaveBeenCalledOnce();
-      expect(registrations).toEqual([
-        { deviceId: "device-1", activityPushToken: "activity-token" },
-      ]);
-      expect(activity.end).not.toHaveBeenCalled();
+      expect(callsTo("getAgentActivity")).toMatchObject([{ token: "session-a" }]);
       expect(widgetMocks.start).not.toHaveBeenCalled();
-    }).pipe(
-      Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
-      Effect.provide(layerRelayTest),
-    );
+
+      liveAgentsMock.agentActivity = JSON.stringify({ aggregate });
+      widgetMocks.start.mockReturnValueOnce({
+        getId: () => "activity-1",
+        getPushToken: () => Promise.resolve(null),
+        addPushTokenListener: vi.fn(),
+      } as never);
+      yield* withPersistence(refreshActiveLiveActivityRemoteRegistration());
+      // Primed with the module's rows and a stale date, so a card whose updates stop expires.
+      expect(widgetMocks.start).toHaveBeenCalledWith(
+        expect.objectContaining(aggregate),
+        expect.any(Date),
+      );
+    });
   });
 
   it("ends local Live Activities and stops foreground reconciliation on cloud sign-out", () => {
@@ -585,134 +650,225 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       end,
     };
     widgetMocks.getInstances.mockReturnValue([activity] as never);
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
+    setAgentAwarenessAccount("user-a");
     expect(appStateMock.listeners).toHaveLength(1);
 
-    setAgentAwarenessRelayTokenProvider(null);
+    setAgentAwarenessAccount(null);
 
-    expect(end).toHaveBeenCalledWith("immediate");
     expect(widgetMocks.dismissEnded).toHaveBeenCalled();
+    expect(end).toHaveBeenCalledWith("immediate");
     expect(appStateMock.listeners).toHaveLength(0);
+    expect(getAgentAwarenessRegistrationStatus()).toBe("unknown");
+    expect(clearAgentAwarenessRegistrationRecord).toHaveBeenCalled();
   });
 
-  it.effect("registers the APNs device when cloud auth becomes available", () => {
-    const fetchMock = stubRelayFetch();
-    Constants.expoConfig!.extra = {
-      relay: {
-        url: "https://relay.example.test/",
-      },
-    };
+  it.effect("retries a sign-out unregistration that failed when the app returns", () =>
+    Effect.gen(function* () {
+      liveAgentsMock.fail = true;
+      yield* withPersistence(unregisterAgentAwarenessDevice());
+      expect(registrationRecordStore.pendingUnregistration).toEqual({
+        deviceId: "device-1",
+        pushTokens: ["apns-token"],
+      });
 
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
+      liveAgentsMock.fail = false;
+      liveAgentsMock.calls.length = 0;
+      for (const listener of appStateMock.listeners) listener("active");
+      yield* runBackgroundOperations();
+      expect(liveAgentsMock.calls.map((call) => call.name)).toEqual([
+        "unregisterDevice",
+        "unregisterPushToken",
+      ]);
+      expect(registrationRecordStore.pendingUnregistration).toBeNull();
+      expect(appStateMock.listeners).toHaveLength(0);
+    }),
+  );
+
+  it.effect("releases a pending unregistration before registering the next account", () => {
+    registrationRecordStore.pendingUnregistration = {
+      deviceId: "device-1",
+      pushTokens: ["old-token"],
+    };
+    setAgentAwarenessAccount("user-a");
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      expect(liveAgentsMock.calls.map((call) => [call.name, call.token])).toEqual([
+        ["unregisterDevice", undefined],
+        ["unregisterPushToken", undefined],
+        ["registerPushDevice", "session-a"],
+        ["getAgentActivity", "session-a"],
+      ]);
+      expect(registrationRecordStore.pendingUnregistration).toBeNull();
+    });
+  });
+
+  it.effect("refreshes the push token after settings changes", () => {
+    registerAgentAwarenessConnection();
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      vi.mocked(Notifications.getDevicePushTokenAsync).mockClear();
+
+      yield* withPersistence(refreshAgentAwarenessRegistration());
+
+      expect(Notifications.getDevicePushTokenAsync).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it.effect("marks registration failed when device registration cannot complete", () => {
+    vi.mocked(loadOrCreateAgentAwarenessDeviceId).mockRejectedValueOnce(
+      new Error("registration failed"),
+    );
+    setAgentAwarenessAccount("user-a");
+
+    return Effect.gen(function* () {
+      // Drive the registration directly so the assertion does not depend on the
+      // background queue draining; refreshAgentAwarenessRegistration swallows the
+      // error but must record the failed status so the settings toggles cannot
+      // read as enabled.
+      yield* withPersistence(refreshAgentAwarenessRegistration());
+      expect(getAgentAwarenessRegistrationStatus()).toBe("failed");
+    });
+  });
+
+  it.effect("marks registration failed while Live agents rejects the device, then recovers", () => {
+    liveAgentsMock.fail = true;
+    setAgentAwarenessAccount("user-a");
+
+    return Effect.gen(function* () {
+      const result = yield* Effect.exit(
+        withPersistence(
+          updateAgentAwarenessRegistrationPreferences({ liveActivitiesEnabled: true }),
+        ),
+      );
+      expect(Exit.isFailure(result)).toBe(true);
+      expect(getAgentAwarenessRegistrationStatus()).toBe("failed");
+      expect(saveAgentAwarenessRegistrationRecord).not.toHaveBeenCalled();
+
+      liveAgentsMock.fail = false;
+      yield* runBackgroundOperations();
+      expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
+    });
+  });
+
+  it("releases the account without ending activities or clearing the registration", () => {
+    const end = vi.fn(() => Promise.resolve());
+    const activity = {
+      getId: () => "activity-1",
+      getPushToken: vi.fn(() => Promise.resolve("activity-token")),
+      addPushTokenListener: vi.fn(),
+      end,
+    };
+    widgetMocks.getInstances.mockReturnValue([activity] as never);
+    registrationRecordStore.current = { identity: "user-a", signature: "sig" };
+    setAgentAwarenessAccount("user-a");
+    expect(appStateMock.listeners).toHaveLength(1);
+
+    releaseAgentAwarenessAccount();
+
+    expect(appStateMock.listeners).toHaveLength(0);
+    expect(end).not.toHaveBeenCalled();
+    expect(clearAgentAwarenessRegistrationRecord).not.toHaveBeenCalled();
+    expect(registrationRecordStore.current).not.toBeNull();
+  });
+
+  it.effect("has no remote push when Live agents is not configured", () => {
+    Constants.expoConfig!.extra = {};
+    setAgentAwarenessAccount("user-a");
 
     return Effect.gen(function* () {
       yield* runBackgroundOperations();
-
-      const requestUrl = (request: unknown) =>
-        request instanceof Request ? request.url : String(request);
-      const deviceCalls = fetchMock.mock.calls.filter(([request]) =>
-        requestUrl(request).endsWith("/v1/mobile/devices"),
-      );
-      expect(deviceCalls).toHaveLength(1);
-      const [request, init] = deviceCalls[0] as unknown as [unknown, RequestInit | undefined];
-      const url = requestUrl(request);
-      const method = request instanceof Request ? request.method : init?.method;
-      const headers = request instanceof Request ? request.headers : new Headers(init?.headers);
-      const dpop = headers.get("dpop");
-      expect(url).toBe("https://relay.example.test/v1/mobile/devices");
-      expect(method).toBe("POST");
-      expect(headers.get("authorization")).toBe("DPoP relay-dpop-token");
-      expect(dpop).toEqual(expect.any(String));
-      if (!dpop) {
-        throw new Error("Missing DPoP header.");
-      }
-      expect(
-        verifyDpopProof({
-          proof: dpop,
-          method: "POST",
-          url: "https://relay.example.test/v1/mobile/devices",
-          expectedAccessToken: "relay-dpop-token",
-          nowEpochSeconds: proofIat(dpop),
-        }),
-      ).toMatchObject({ ok: true });
-      expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
-    }).pipe(Effect.provide(layerRelayTest));
+      yield* withPersistence(unregisterAgentAwarenessDevice());
+      // Nothing can ever succeed, so the status must not stick at "pending".
+      expect(getAgentAwarenessRegistrationStatus()).toBe("unknown");
+      expect(liveAgentsMock.calls).toEqual([]);
+    });
   });
 
   it.effect("keeps a registered status when a later refresh fails", () => {
-    stubRelayFetch();
-    Constants.expoConfig!.extra = {
-      relay: {
-        url: "https://relay.example.test/",
-      },
-    };
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
+    setAgentAwarenessAccount("user-a");
 
     return Effect.gen(function* () {
       yield* runBackgroundOperations();
       expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
 
+      // Live agents still holds the accepted registration; a transient refresh
+      // failure must not flip the settings toggles off.
       vi.mocked(loadOrCreateAgentAwarenessDeviceId).mockRejectedValueOnce(
         new Error("transient failure"),
       );
-      yield* refreshAgentAwarenessRegistration();
+      yield* withPersistence(refreshAgentAwarenessRegistration());
       expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
-    }).pipe(Effect.provide(layerRelayTest));
-  });
-
-  it.effect("leaves the signed-out status alone when an obsolete registration fails", () => {
-    Constants.expoConfig!.extra = {
-      relay: {
-        url: "https://relay.example.test/",
-      },
-    };
-    vi.mocked(loadOrCreateAgentAwarenessDeviceId).mockRejectedValue(new Error("storage failure"));
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
-    setAgentAwarenessRelayTokenProvider(null);
-
-    return Effect.gen(function* () {
-      yield* runBackgroundOperations();
-      expect(getAgentAwarenessRegistrationStatus()).toBe("unknown");
-    }).pipe(Effect.provide(layerRelayTest));
+    });
   });
 
   it.effect("does not re-register the same account when nothing has changed", () => {
-    stubRelayFetch();
-    Constants.expoConfig!.extra = {
-      relay: {
-        url: "https://relay.example.test/",
-      },
-    };
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
+    setAgentAwarenessAccount("user-a");
 
     return Effect.gen(function* () {
-      yield* refreshAgentAwarenessRegistration();
+      yield* withPersistence(refreshAgentAwarenessRegistration());
       expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
       expect(saveAgentAwarenessRegistrationRecord).toHaveBeenCalledTimes(1);
-      expect(registrationRecordStore.current).not.toBeNull();
 
-      vi.mocked(saveAgentAwarenessRegistrationRecord).mockClear();
-      yield* refreshAgentAwarenessRegistration();
+      yield* withPersistence(refreshAgentAwarenessRegistration());
       expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
-      expect(saveAgentAwarenessRegistrationRecord).not.toHaveBeenCalled();
-    }).pipe(Effect.provide(layerRelayTest));
+      expect(saveAgentAwarenessRegistrationRecord).toHaveBeenCalledTimes(1);
+      expect(callsTo("registerPushDevice")).toHaveLength(1);
+    });
   });
 
-  it.effect("continues queued device registration after a failed auth lookup", () => {
-    Constants.expoConfig!.extra = {
-      relay: {
-        url: "https://relay.example.test/",
-      },
+  it.effect("dedupes rapid activity-token re-registrations within the replay window", () => {
+    const activity = {
+      getId: () => "activity-1",
+      getPushToken: vi.fn(() => Promise.resolve("activity-token")),
+      addPushTokenListener: vi.fn(),
     };
+    widgetMocks.getInstances.mockReturnValue([activity] as never);
+    setAgentAwarenessAccount("user-a");
 
-    // Sign-in first reads the widget snapshot, then registers the device; fail
-    // both lookups so the queued registration is the one that must recover.
-    const tokenProvider = vi
-      .fn<() => Promise<string | null>>()
-      .mockRejectedValueOnce(new Error("auth unavailable"))
-      .mockRejectedValueOnce(new Error("auth unavailable"))
-      .mockResolvedValue("clerk-token-user-a");
-    setAgentAwarenessRelayTokenProvider(tokenProvider);
+    return Effect.gen(function* () {
+      // Drains the sign-in refresh, which registers the activity token.
+      yield* runBackgroundOperations();
+      expect(callsTo("registerLiveActivity")).toHaveLength(1);
+
+      // A burst refresh (foreground / connection update seconds later) reads
+      // the token but must not register it again.
+      activity.getPushToken.mockClear();
+      yield* withPersistence(refreshActiveLiveActivityRemoteRegistration());
+      expect(activity.getPushToken).toHaveBeenCalled();
+      expect(callsTo("registerLiveActivity")).toHaveLength(1);
+    });
+  });
+
+  it.effect("re-registers when the stored account identity differs", () => {
+    registrationRecordStore.current = { identity: "someone-else", signature: "stale" };
+    setAgentAwarenessAccount("user-a");
+
+    return Effect.gen(function* () {
+      yield* withPersistence(refreshAgentAwarenessRegistration());
+      expect(saveAgentAwarenessRegistrationRecord).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it.effect("coalesces simultaneous sign-in and environment connection registrations", () => {
+    vi.mocked(Notifications.getPermissionsAsync).mockClear();
+    setAgentAwarenessAccount("user-a");
+    registerAgentAwarenessConnection();
+
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      expect(Notifications.getPermissionsAsync).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it.effect("continues queued device registration after a failed session token lookup", () => {
+    const readClerkSessionToken = vi
+      .fn<() => Effect.Effect<string | null, ManagedRelaySessionError>>()
+      .mockReturnValueOnce(
+        Effect.fail(new ManagedRelaySessionError({ message: "auth unavailable" })),
+      )
+      .mockReturnValue(Effect.succeed("session-a"));
+    liveAgentsMock.session = { accountId: "user-a", readClerkSessionToken };
+    setAgentAwarenessAccount("user-a");
     const tokenListener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)?.[0];
     expect(tokenListener).toBeDefined();
     tokenListener?.({ type: "ios", data: "rotated-apns-token" } as never);
@@ -721,561 +877,228 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       yield* runBackgroundOperations();
 
       expect(backgroundRuntime.pending).toHaveLength(0);
-      expect(tokenProvider).toHaveBeenCalledTimes(3);
-    }).pipe(Effect.provide(layerRelayTest));
+      // The failed registration, the widget's snapshot read, and the retried registration.
+      expect(readClerkSessionToken).toHaveBeenCalledTimes(3);
+      expect(callsTo("registerPushDevice")).toMatchObject([
+        { args: { pushToken: "rotated-apns-token" } },
+      ]);
+    });
+  });
+
+  it.effect("registers rotated push tokens without rereading the native token", () => {
+    vi.mocked(Notifications.getDevicePushTokenAsync).mockClear();
+    setAgentAwarenessAccount("user-a");
+
+    const tokenListener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)?.[0];
+    expect(tokenListener).toBeDefined();
+    tokenListener?.({ type: "ios", data: "rotated-apns-token" } as never);
+
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      expect(Notifications.getDevicePushTokenAsync).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it.effect("skips the Live Activity seed for an environment not linked to this account", () => {
+    liveActivitiesOn();
+    environmentConfigsMock.discovery.machines = [{ environmentId: "env-linked" }];
+    return signedInAs(
+      "user-a",
+      Effect.gen(function* () {
+        armLocalWork("env-1");
+        yield* runBackgroundOperations();
+        expect(widgetMocks.start).not.toHaveBeenCalled();
+      }),
+    );
+  });
+
+  it.effect("skips the Live Activity seed when the environment reports publishing disabled", () => {
+    liveActivitiesOn();
+    environmentConfigsMock.discovery.machines = [{ environmentId: "env-1" }];
+    environmentConfigsMock.configs.set("env-1", {
+      environment: { capabilities: { agentActivityPublishing: false } },
+    });
+    return signedInAs(
+      "user-a",
+      Effect.gen(function* () {
+        armLocalWork("env-1");
+        yield* runBackgroundOperations();
+        expect(widgetMocks.start).not.toHaveBeenCalled();
+      }),
+    );
+  });
+
+  it.effect("seeds the Live Activity for publishing and pre-capability environments", () => {
+    liveActivitiesOn();
+    environmentConfigsMock.discovery.machines = [
+      { environmentId: "env-publishing" },
+      { environmentId: "env-pre-capability" },
+    ];
+    environmentConfigsMock.configs.set("env-publishing", {
+      environment: { capabilities: { agentActivityPublishing: true } },
+    });
+    return signedInAs(
+      "user-a",
+      Effect.gen(function* () {
+        armLocalWork("env-publishing");
+        yield* runBackgroundOperations();
+        expect(widgetMocks.start).toHaveBeenCalledTimes(1);
+
+        // An environment without the capability may run an older server that
+        // still publishes; only an explicit false skips the seed.
+        widgetMocks.start.mockClear();
+        armLocalWork("env-pre-capability");
+        yield* runBackgroundOperations();
+        expect(widgetMocks.start).toHaveBeenCalledTimes(1);
+      }),
+    );
   });
 
   it.effect.each(["ios", "android"] as const)(
-    "does not enable %s notifications when a token rotates after permission is revoked",
+    "registers %s without a push token once notification permission is revoked",
     (os) => {
-      vi.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: true });
       vi.spyOn(Platform, "OS", "get").mockReturnValue(os);
-      vi.spyOn(Platform, "Version", "get").mockReturnValue(os === "ios" ? 18 : 36);
       vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
         type: os,
         data: "initial",
       });
-      const registrations: unknown[] = [];
-      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-        const request = new Request(input, init);
-        if (request.url.endsWith("/v1/client/dpop-token")) {
-          return Response.json({
-            access_token: "dpop",
-            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-            token_type: "DPoP",
-            expires_in: 300,
-            scope: "mobile:registration",
-          });
-        }
-        registrations.push(await request.json());
-        return Response.json({ ok: true });
-      });
-      Constants.expoConfig!.extra = { relay: { url: "https://permission-relay.example.test" } };
-      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk"), "user-a");
+      setAgentAwarenessAccount("user-a");
       return Effect.gen(function* () {
         yield* runBackgroundOperations();
-        expect(registrations.at(-1)).toMatchObject({
-          preferences: { notificationsEnabled: true, liveActivitiesEnabled: true },
-        });
-        vi.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce({
-          granted: false,
-        } as Awaited<ReturnType<typeof Notifications.getPermissionsAsync>>);
+        expect(callsTo("registerPushDevice")).toMatchObject([{ args: { pushToken: "initial" } }]);
+        vi.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce(permission(false));
         const listener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)![0];
         listener({ type: os, data: "rotated" });
         yield* runBackgroundOperations();
-        expect(registrations.at(-1)).toMatchObject({
-          preferences: { notificationsEnabled: false, liveActivitiesEnabled: os === "ios" },
-        });
-        if (os === "android") {
-          expect(registrations.at(-1)).toMatchObject({ pushToken: "rotated" });
-          vi.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce({
-            granted: false,
-          } as Awaited<ReturnType<typeof Notifications.getPermissionsAsync>>);
-          yield* refreshAgentAwarenessRegistration();
-          expect(registrations.at(-1)).toMatchObject({
-            pushToken: "initial",
-            preferences: { notificationsEnabled: false, liveActivitiesEnabled: false },
-          });
-        } else {
-          expect(registrations.at(-1)).not.toHaveProperty("pushToken");
-        }
-      }).pipe(
-        Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
-        Effect.provide(
-          ManagedRelayLayer.layer("https://permission-relay.example.test").pipe(
-            Layer.provide(Layer.mergeAll(FetchHttpClient.layer, Dpop.layer)),
-            Layer.merge(layerPersistenceTest),
-          ),
-        ),
-      );
+        // The module learns it gets no more alerts; the rotated token isn't sent.
+        expect(callsTo("registerPushDevice")).toMatchObject([
+          { args: { pushToken: "initial" } },
+          { args: { pushToken: "" } },
+        ]);
+      });
     },
   );
 
-  const stubAndroidDeviceRelay = () => {
-    vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
-    vi.spyOn(Platform, "Version", "get").mockReturnValue(36);
-    const registrations: Array<{
-      readonly preferences: { readonly notificationsEnabled: boolean };
-    }> = [];
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = new Request(input, init);
-      if (request.url.endsWith("/v1/client/dpop-token")) {
-        return Response.json({
-          access_token: "relay-dpop-token",
-          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-          token_type: "DPoP",
-          expires_in: 300,
-          scope: "mobile:registration",
-        });
-      }
-      if (request.url.endsWith("/v1/mobile/devices")) {
-        registrations.push(await request.json());
-      }
-      return Response.json({ ok: true });
-    });
-    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test" } };
-    return registrations;
-  };
-
-  it.effect("does not report notifications ready when its push token lookup fails", () => {
-    const registrations = stubAndroidDeviceRelay();
-    vi.mocked(Notifications.getDevicePushTokenAsync).mockRejectedValue(
-      new Error("Default FirebaseApp is not initialized"),
-    );
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"), "user-a");
-
+  it.effect("registers an iPhone for Live Activities without notification permission", () => {
+    vi.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(false));
+    liveActivitiesOn();
+    setAgentAwarenessAccount("user-a");
     return Effect.gen(function* () {
       yield* runBackgroundOperations();
-
-      // Live Activities register with their own tokens, so the device stays registered.
+      expect(callsTo("registerPushDevice").map((call) => call.args)).toEqual([
+        { ...iosDevice, pushToken: "", liveActivitiesEnabled: true },
+      ]);
+      // Registered for Live Activities only: notifications must not read as on.
       expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
       expect(agentAwarenessNotificationsReady()).toBe(false);
-      expect(registrations).toMatchObject([{ preferences: { notificationsEnabled: true } }]);
-      expect(registrations[0]).not.toHaveProperty("pushToken");
-
-      const onStatusChange = vi.fn();
-      subscribeAgentAwarenessRegistrationStatus(onStatusChange);
-      const listener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)![0];
-      listener({ type: "android", data: "fcm-token" } as never);
-      yield* runBackgroundOperations();
-
-      expect(agentAwarenessNotificationsReady()).toBe(true);
-      expect(onStatusChange).toHaveBeenCalled();
-    }).pipe(
-      Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
-      Effect.provide(layerRelayTest),
-    );
+    });
   });
 
-  it.effect("keeps notifications enabled when a refresh cannot read the push token", () => {
-    const registrations = stubAndroidDeviceRelay();
+  it.effect(
+    "releases the phone's push and Live Activity tokens over a throwaway identity after sign-out",
+    () => {
+      const activity = {
+        getId: () => "activity-1",
+        getPushToken: vi.fn(() => Promise.resolve("activity-token")),
+        addPushTokenListener: vi.fn(),
+        start: vi.fn(),
+        update: vi.fn(),
+        end: vi.fn(),
+      };
+      widgetMocks.getInstances.mockReturnValue([activity] as never);
+      setAgentAwarenessAccount("user-a");
+      return Effect.gen(function* () {
+        yield* runBackgroundOperations();
+        setAgentAwarenessAccount(null);
+        yield* withPersistence(unregisterAgentAwarenessDevice());
+        expect(callsTo("unregisterPushToken")).toEqual([
+          { name: "unregisterPushToken", token: undefined, args: { pushToken: "apns-token" } },
+          { name: "unregisterPushToken", token: undefined, args: { pushToken: "activity-token" } },
+        ]);
+        expect(callsTo("unregisterDevice")).toEqual([
+          { name: "unregisterDevice", token: undefined, args: { deviceId: "device-1" } },
+        ]);
+      });
+    },
+  );
+
+  it.effect("registers an Android FCM token without invoking Apple Live Activities", () => {
+    vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
     vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
       type: "android",
       data: "fcm-token",
     });
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"), "user-a");
-
+    vi.mocked(loadPreferences).mockResolvedValue({});
+    setAgentAwarenessAccount("user-a");
     return Effect.gen(function* () {
-      yield* runBackgroundOperations();
-      expect(registrations).toMatchObject([{ preferences: { notificationsEnabled: true } }]);
-      expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
-
-      vi.mocked(Notifications.getDevicePushTokenAsync).mockRejectedValueOnce(
-        new Error("SERVICE_NOT_AVAILABLE"),
-      );
-      yield* refreshAgentAwarenessRegistration();
-
-      expect(registrations).toMatchObject([{ preferences: { notificationsEnabled: true } }]);
-      expect(agentAwarenessNotificationsReady()).toBe(true);
-
-      // A lookup that started before a rotation must not replace the rotated token.
-      let resolveStaleLookup: (token: { type: "android"; data: string }) => void = () => {};
-      let markLookupStarted: () => void = () => {};
-      const lookupStarted = new Promise<void>((resolve) => {
-        markLookupStarted = resolve;
+      yield* withPersistence(refreshAgentAwarenessRegistration());
+      expect(callsTo("registerPushDevice").at(-1)?.args).toEqual({
+        deviceId: "device-1",
+        accountId: "user-a",
+        platform: "android",
+        pushToken: "fcm-token",
+        bundleId: "",
+        apsEnvironment: "",
+        label: "Android device",
+        liveActivitiesEnabled: true,
+        appVersion: "1.0.0",
+        osVersion: "",
       });
-      vi.mocked(Notifications.getDevicePushTokenAsync).mockImplementationOnce(() => {
-        markLookupStarted();
-        return new Promise((resolve) => {
-          resolveStaleLookup = resolve;
-        });
-      });
-      const staleRefresh = yield* Effect.forkChild(refreshAgentAwarenessRegistration());
-      yield* Effect.promise(() => lookupStarted);
-      const listener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)![0];
-      listener({ type: "android", data: "rotated-fcm-token" } as never);
-      yield* runBackgroundOperations();
-      resolveStaleLookup({ type: "android", data: "fcm-token" });
-      yield* Fiber.join(staleRefresh);
-      vi.mocked(Notifications.getDevicePushTokenAsync).mockRejectedValueOnce(
-        new Error("SERVICE_NOT_AVAILABLE"),
-      );
-      yield* refreshAgentAwarenessRegistration();
-
-      expect(registrations.at(-1)).toMatchObject({ pushToken: "rotated-fcm-token" });
-    }).pipe(
-      Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
-      Effect.provide(layerRelayTest),
-    );
+      expect(widgetMocks.getInstances).not.toHaveBeenCalled();
+      expect(configureAndroidAgentNotifications).toHaveBeenCalledWith("device-1", "user-a", true);
+      setAgentAwarenessAccount("user-b");
+      expect(clearAndroidAgentNotifications).toHaveBeenCalled();
+    });
   });
 
-  it.effect.each(["blocked", "unavailable"] as const)(
-    "keeps Android push delivery registered when the alert channel is %s",
-    (channelState) => {
-      vi.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: true });
+  it.effect(
+    "preserves same-account Android notifications and replays on remount and later foreground",
+    () => {
       vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
-      vi.spyOn(Platform, "Version", "get").mockReturnValue(36);
       vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
         type: "android",
         data: "fcm-token",
       });
-      vi.mocked(Notifications.getNotificationChannelAsync).mockResolvedValue({
-        id: "agent-alerts",
-        name: "Agent alerts",
-        importance: Notifications.AndroidImportance.NONE,
-      } as Awaited<ReturnType<typeof Notifications.getNotificationChannelAsync>>);
-      if (channelState === "unavailable") {
-        vi.mocked(Notifications.getNotificationChannelAsync).mockRejectedValue(
-          new Error("Android channel lookup failed"),
-        );
-      }
-      const registrations: unknown[] = [];
-      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-        const request = new Request(input, init);
-        if (request.url.endsWith("/v1/client/dpop-token")) {
-          return Response.json({
-            access_token: "dpop",
-            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-            token_type: "DPoP",
-            expires_in: 300,
-            scope: "mobile:registration",
-          });
-        }
-        registrations.push(await request.json());
-        return Response.json({ ok: true });
-      });
-      Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test" } };
-      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk"), "user-a");
+      setAgentAwarenessAccount("user-a");
       return Effect.gen(function* () {
         yield* runBackgroundOperations();
-        expect(registrations.at(-1)).toMatchObject({
-          pushToken: "fcm-token",
-          preferences: { notificationsEnabled: false, liveActivitiesEnabled: true },
-        });
         expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
-
-        const listener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)![0];
-        listener({ type: "android", data: "rotated-fcm-token" });
+        expect(saveAgentAwarenessRegistrationRecord).toHaveBeenCalledTimes(1);
+        yield* withPersistence(refreshAgentAwarenessRegistration());
+        expect(saveAgentAwarenessRegistrationRecord).toHaveBeenCalledTimes(1);
+        releaseAgentAwarenessAccount();
+        setAgentAwarenessAccount("user-a");
         yield* runBackgroundOperations();
-        expect(registrations.at(-1)).toMatchObject({
-          pushToken: "rotated-fcm-token",
-          preferences: { notificationsEnabled: false, liveActivitiesEnabled: true },
-        });
-
-        vi.mocked(Notifications.getNotificationChannelAsync).mockResolvedValue(null);
-        yield* refreshAgentAwarenessRegistration();
-        expect(registrations.at(-1)).toMatchObject({
-          pushToken: "fcm-token",
-          preferences: { notificationsEnabled: true },
-        });
-      }).pipe(
-        Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
-        Effect.provide(layerRelayTest),
-      );
+        expect(clearAndroidAgentNotifications).not.toHaveBeenCalled();
+        expect(saveAgentAwarenessRegistrationRecord).toHaveBeenCalledTimes(2);
+        for (const listener of appStateMock.listeners) listener("active");
+        yield* runBackgroundOperations();
+        expect(saveAgentAwarenessRegistrationRecord).toHaveBeenCalledTimes(2);
+        yield* TestClock.adjust("60001 millis");
+        for (const listener of appStateMock.listeners) listener("active");
+        yield* runBackgroundOperations();
+        expect(saveAgentAwarenessRegistrationRecord).toHaveBeenCalledTimes(3);
+        expect(clearAndroidAgentNotifications).not.toHaveBeenCalled();
+        expect(widgetMocks.getInstances).not.toHaveBeenCalled();
+        setAgentAwarenessAccount(null);
+        expect(clearAndroidAgentNotifications).toHaveBeenCalled();
+        expect(clearAgentAwarenessRegistrationRecord).toHaveBeenCalled();
+      });
     },
   );
-  it.effect("preserves relay rejection errors with React Native response headers", () => {
-    vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
-    vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
-      type: "android",
-      data: "fcm-token",
-    });
-    const rejectedResponse = new Response("Unsupported device platform", { status: 400 });
-    Object.defineProperty(rejectedResponse.headers, "getSetCookie", { value: undefined });
-    vi.stubGlobal("fetch", (request: RequestInfo | URL) => {
-      const url = request instanceof Request ? request.url : String(request);
-      const response = url.endsWith("/v1/client/dpop-token")
-        ? Response.json({
-            access_token: "relay-dpop-token",
-            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-            token_type: "DPoP",
-            expires_in: 300,
-            scope: "mobile:registration",
-          })
-        : rejectedResponse;
-      Object.defineProperty(response.headers, "getSetCookie", { value: undefined });
-      return Promise.resolve(response);
-    });
-    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test" } };
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"), "user-a");
-
-    return Effect.gen(function* () {
-      // Hermes' compiled error hashing reads the response's cookie getter.
-      const httpResponse = HttpClientResponse.fromWeb(
-        HttpClientRequest.post("https://relay.example.test/v1/mobile/devices"),
-        rejectedResponse,
-      );
-      expect(httpResponse.cookies).toEqual(Cookies.empty);
-      const result = yield* Effect.exit(
-        updateAgentAwarenessRegistrationPreferences({ liveActivitiesEnabled: true }),
-      );
-      expect(Exit.isFailure(result)).toBe(true);
-      if (Exit.isFailure(result)) {
-        expect(Cause.hasDies(result.cause)).toBe(false);
-        expect(Cause.squash(result.cause)).toBeInstanceOf(
-          ManagedRelay.ManagedRelayRequestFailedError,
-        );
-      }
-      expect(getAgentAwarenessRegistrationStatus()).toBe("failed");
-      expect(saveAgentAwarenessRegistrationRecord).not.toHaveBeenCalled();
-    }).pipe(Effect.provide(layerRelayTest));
-  });
 
   it.effect(
     "does not reconfigure or register a detached Android account from an in-flight operation",
     () => {
       vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
-      vi.spyOn(Platform, "Version", "get").mockReturnValue(36);
-      Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test" } };
-      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
-      releaseAgentAwarenessRelayTokenProvider();
+      setAgentAwarenessAccount("user-a");
+      releaseAgentAwarenessAccount();
       vi.mocked(configureAndroidAgentNotifications).mockClear();
       return Effect.gen(function* () {
         yield* runBackgroundOperations();
         expect(configureAndroidAgentNotifications).not.toHaveBeenCalled();
         expect(saveAgentAwarenessRegistrationRecord).not.toHaveBeenCalled();
-      }).pipe(Effect.provide(layerRelayTest));
+      });
     },
   );
-
-  describe("home-screen widget", () => {
-    // These cover the widget path only, so keep the Live Activity from priming.
-    beforeEach(() => {
-      vi.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: false } as Preferences);
-    });
-
-    const aggregate: RelayAgentActivityAggregateState = {
-      title: "T3 Code",
-      subtitle: "Agent work in progress",
-      activeCount: 1,
-      updatedAt: "2026-10-18T10:00:00.000Z",
-      activities: [
-        {
-          environmentId: "env-1" as EnvironmentId,
-          threadId: "thread-1" as ThreadId,
-          projectTitle: "t3code",
-          threadTitle: "Fix the widget",
-          modelTitle: "GPT-5.5",
-          phase: "running",
-          status: "Working",
-          updatedAt: "2026-10-18T10:00:00.000Z",
-          deepLink: "/threads/env-1/thread-1",
-        },
-      ],
-    };
-
-    // The shared fetch-backed relay layer keeps the first test's fetch stub,
-    // so these tests answer the snapshot read through a fake client instead.
-    function fakeRelay(
-      getAgentActivitySnapshot: () => Effect.Effect<
-        { readonly aggregate: typeof aggregate },
-        ManagedRelay.ManagedRelayRequestFailedError
-      >,
-    ) {
-      Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
-      const unexpected = () => Effect.die("Unexpected relay request");
-      return Layer.succeed(
-        ManagedRelay.ManagedRelayClient,
-        ManagedRelay.ManagedRelayClient.of({
-          relayUrl: "https://relay.example.test",
-          listEnvironments: unexpected,
-          listDevices: unexpected,
-          getT3ChatLink: unexpected,
-          createT3ChatLinkRequest: unexpected,
-          unlinkT3Chat: unexpected,
-          createEnvironmentLinkChallenge: unexpected,
-          linkEnvironment: unexpected,
-          unlinkEnvironment: unexpected,
-          getEnvironmentStatus: unexpected,
-          connectEnvironment: unexpected,
-          registerDevice: unexpected,
-          unregisterDevice: unexpected,
-          registerLiveActivity: unexpected,
-          getAgentActivitySnapshot,
-          resetTokenCache: Effect.void,
-        }),
-      ).pipe(Layer.merge(layerPersistenceTest));
-    }
-
-    it.effect("registers an existing Live Activity before waiting on the widget read", () => {
-      const order: Array<string> = [];
-      const activity = {
-        getId: () => "activity-1",
-        getPushToken: vi.fn(() => {
-          order.push("push-token");
-          return Promise.resolve(null);
-        }),
-        addPushTokenListener: vi.fn(),
-      };
-      widgetMocks.getInstances.mockReturnValue([activity] as never);
-      const relay = fakeRelay(() =>
-        Effect.sync(() => {
-          order.push("widget-snapshot");
-          return { aggregate };
-        }),
-      );
-      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
-
-      return Effect.gen(function* () {
-        yield* refreshActiveLiveActivityRemoteRegistration();
-
-        expect(order).toEqual(["push-token", "widget-snapshot"]);
-        expect(publishWidgetMock).toHaveBeenLastCalledWith({
-          kind: "snapshot",
-          aggregate,
-        });
-      }).pipe(Effect.provide(relay));
-    });
-
-    it.effect("keeps the newest rows when an older overlapping read finishes last", () =>
-      Effect.gen(function* () {
-        const newer = { ...aggregate, activeCount: 2 };
-        const olderRequested = yield* Deferred.make<void>();
-        const olderResponse = yield* Deferred.make<{ readonly aggregate: typeof aggregate }>();
-        let reads = 0;
-        const relay = fakeRelay(() => {
-          reads++;
-          return reads === 1
-            ? Deferred.succeed(olderRequested, undefined).pipe(
-                Effect.andThen(Deferred.await(olderResponse)),
-              )
-            : Effect.succeed({ aggregate: newer });
-        });
-        setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
-
-        const older = yield* Effect.forkChild(
-          refreshActiveLiveActivityRemoteRegistration().pipe(Effect.provide(relay)),
-        );
-        yield* Deferred.await(olderRequested);
-        yield* refreshActiveLiveActivityRemoteRegistration().pipe(Effect.provide(relay));
-        yield* Deferred.succeed(olderResponse, { aggregate });
-        yield* Fiber.join(older);
-
-        expect(publishWidgetMock).toHaveBeenLastCalledWith({
-          kind: "snapshot",
-          aggregate: newer,
-        });
-      }),
-    );
-
-    it.effect("an obsolete refresh does not discard the next account's read", () =>
-      Effect.gen(function* () {
-        let markTokenRequested = () => {};
-        const tokenRequested = new Promise<void>((resolve) => {
-          markTokenRequested = resolve;
-        });
-        let releaseToken = () => {};
-        widgetMocks.getInstances.mockReturnValueOnce([
-          {
-            getId: () => "activity-a",
-            getPushToken: () => {
-              markTokenRequested();
-              return new Promise<null>((resolve) => {
-                releaseToken = () => resolve(null);
-              });
-            },
-            addPushTokenListener: vi.fn(),
-          },
-        ] as never);
-        const requested = yield* Deferred.make<void>();
-        const response = yield* Deferred.make<{ readonly aggregate: typeof aggregate }>();
-        const relay = fakeRelay(() =>
-          Deferred.succeed(requested, undefined).pipe(Effect.andThen(Deferred.await(response))),
-        );
-        setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-a"), "user-a");
-
-        const refreshA = yield* Effect.forkChild(
-          refreshActiveLiveActivityRemoteRegistration().pipe(Effect.provide(relay)),
-        );
-        yield* Effect.promise(() => tokenRequested);
-        setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-b"), "user-b");
-        const refreshB = yield* Effect.forkChild(
-          refreshActiveLiveActivityRemoteRegistration().pipe(Effect.provide(relay)),
-        );
-        yield* Deferred.await(requested);
-        releaseToken();
-        yield* Fiber.join(refreshA);
-        yield* Deferred.succeed(response, { aggregate });
-        yield* Fiber.join(refreshB);
-
-        expect(publishWidgetMock).toHaveBeenLastCalledWith({
-          kind: "snapshot",
-          aggregate,
-        });
-      }),
-    );
-
-    it.effect("does not prime a Live Activity from a read a newer one replaced", () =>
-      Effect.gen(function* () {
-        let markRequested = () => {};
-        const requested = new Promise<void>((resolve) => {
-          markRequested = resolve;
-        });
-        let resolvePreferences = (_preferences: Preferences) => {};
-        vi.mocked(loadPreferences).mockImplementationOnce(() => {
-          markRequested();
-          return new Promise((resolve) => {
-            resolvePreferences = resolve;
-          });
-        });
-        const idle = { ...aggregate, activeCount: 0, activities: [] };
-        let reads = 0;
-        const relay = fakeRelay(() =>
-          Effect.succeed({ aggregate: ++reads === 1 ? aggregate : idle }),
-        );
-        setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
-
-        const older = yield* Effect.forkChild(
-          refreshActiveLiveActivityRemoteRegistration().pipe(Effect.provide(relay)),
-        );
-        yield* Effect.promise(() => requested);
-        yield* refreshActiveLiveActivityRemoteRegistration().pipe(Effect.provide(relay));
-        resolvePreferences({ liveActivitiesEnabled: true } as Preferences);
-        yield* Fiber.join(older);
-
-        expect(widgetMocks.start).not.toHaveBeenCalled();
-      }),
-    );
-
-    it.effect("drops a snapshot that arrives after a sign-out, even on re-sign-in", () =>
-      Effect.gen(function* () {
-        const requested = yield* Deferred.make<void>();
-        const response = yield* Deferred.make<{ readonly aggregate: typeof aggregate }>();
-        const relay = fakeRelay(() =>
-          Deferred.succeed(requested, undefined).pipe(Effect.andThen(Deferred.await(response))),
-        );
-        setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-a"), "user-a");
-
-        const refresh = yield* Effect.forkChild(
-          refreshActiveLiveActivityRemoteRegistration().pipe(Effect.provide(relay)),
-        );
-        yield* Deferred.await(requested);
-        setAgentAwarenessRelayTokenProvider(null);
-        setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-a"), "user-a");
-        publishWidgetMock.mockClear();
-        yield* Deferred.succeed(response, { aggregate });
-        yield* Fiber.join(refresh);
-
-        expect(publishWidgetMock).not.toHaveBeenCalled();
-      }),
-    );
-
-    it.effect("does not prime a Live Activity after sign-out during the preference read", () =>
-      Effect.gen(function* () {
-        let markRequested = () => {};
-        const requested = new Promise<void>((resolve) => {
-          markRequested = resolve;
-        });
-        let resolvePreferences = (_preferences: Preferences) => {};
-        vi.mocked(loadPreferences).mockImplementationOnce(() => {
-          markRequested();
-          return new Promise((resolve) => {
-            resolvePreferences = resolve;
-          });
-        });
-        const relay = fakeRelay(() => Effect.succeed({ aggregate }));
-        setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
-
-        const refresh = yield* Effect.forkChild(
-          refreshActiveLiveActivityRemoteRegistration().pipe(Effect.provide(relay)),
-        );
-        yield* Effect.promise(() => requested);
-        setAgentAwarenessRelayTokenProvider(null);
-        resolvePreferences({ liveActivitiesEnabled: true } as Preferences);
-        yield* Fiber.join(refresh);
-
-        expect(widgetMocks.start).not.toHaveBeenCalled();
-      }),
-    );
-  });
 });

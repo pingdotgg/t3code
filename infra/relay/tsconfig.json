@@ -2,8 +2,8 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "target": "ES2023",
-    "lib": ["ES2023", "WebWorker"],
-    "types": ["@cloudflare/workers-types", "node"]
+    "lib": ["ES2023"],
+    "types": ["node"]
   },
-  "include": ["alchemy.run.ts", "scripts/**/*.ts", "src/**/*.ts"]
+  "include": ["alchemy.run.ts", "src/**/*.ts"]
 }

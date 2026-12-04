@@ -223,7 +223,7 @@ export class CloudCliCredentialRefreshError extends Schema.TaggedError<CloudCliC
   }
 }
 
-export const isCloudCliCredentialRefreshError = Schema.is(CloudCliCredentialRefreshError);
+const isCloudCliCredentialRefreshError = Schema.is(CloudCliCredentialRefreshError);
 
 export class CloudCliCredentialReadError extends Schema.TaggedError<CloudCliCredentialReadError>()(
   "CloudCliCredentialReadError",
@@ -239,7 +239,10 @@ export class CloudCliAuthorizationError extends Schema.TaggedError<CloudCliAutho
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return "Could not authorize the T3 Connect CLI.";
+    // A string cause is a reason from Clerk or the CLI, worth showing as is.
+    return typeof this.cause === "string"
+      ? `Could not authorize the T3 Connect CLI: ${this.cause}`
+      : "Could not authorize the T3 Connect CLI.";
   }
 }
 
@@ -312,6 +315,16 @@ const readTokenResponse = Effect.fn("cloud.cli_token.read_token_response")(funct
     identity,
   };
 });
+
+// Clerk explains a refusal in its OAuth error body, which the error carries.
+const requireOk = (response: HttpClientResponse.HttpClientResponse) =>
+  response.status >= 200 && response.status < 300
+    ? Effect.succeed(response)
+    : HttpClientResponse.schemaBodyJson(OAuthErrorResponse)(response).pipe(
+        Effect.map((failure) => failure.error_description ?? failure.error),
+        Effect.orElseSucceed(() => `HTTP ${response.status}`),
+        Effect.flatMap((cause) => Effect.fail(new CloudCliAuthorizationError({ cause }))),
+      );
 
 const exchangeToken = Effect.fn("cloud.cli_token.exchange")(function* (
   metadata: Pick<CloudCliOAuthConfig, "tokenEndpoint">,
@@ -439,13 +452,14 @@ const pollDeviceToken = Effect.fn("cloud.cli_token.poll_device_token")(function*
 export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_authorization_login")(
   function* <E, R>(showPrompt: (prompt: DeviceAuthorizationPrompt) => Effect.Effect<void, E, R>) {
     const metadata = yield* cloudCliOAuthConfig;
-    const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+    const httpClient = yield* HttpClient.HttpClient;
     const authorization = yield* HttpClientRequest.post(metadata.deviceAuthorizationEndpoint).pipe(
       HttpClientRequest.bodyUrlParams({
         client_id: metadata.clientId,
         scope: metadata.scopes.join(" "),
       }),
       httpClient.execute,
+      Effect.flatMap(requireOk),
       Effect.flatMap(HttpClientResponse.schemaBodyJson(DeviceAuthorizationResponse)),
       Effect.timeout(OAUTH_REQUEST_TIMEOUT),
     );

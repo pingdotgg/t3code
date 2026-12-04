@@ -20,7 +20,6 @@ import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } fr
 import { ChildProcessSpawner } from "effect/process";
 import { vi } from "vite-plus/test";
 
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import { classifyReachability, type ReachabilityFacts } from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
@@ -142,12 +141,10 @@ const reachabilityLayer = (
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
+          configured: Effect.succeed(true),
           inspectConnector: Effect.succeed(options.connector ?? connected),
-          readinessChanged: Stream.never,
+          connectionChanges: Stream.never,
           restartConnector,
-        }),
-        Layer.mock(ServerSecretStore.ServerSecretStore)({
-          get: () => Effect.succeedSome(new Uint8Array()),
         }),
         Layer.succeed(
           HttpClient.HttpClient,
@@ -429,7 +426,7 @@ describe("ConnectReachability DNS failures", () => {
     }),
   );
 
-  // A local "not found" cached before the relay published the record looks like a missing
+  // A local "not found" cached before T3 Connect published the record looks like a missing
   // record. Public DNS tells them apart.
   it.effect("says whether the name exists in public DNS", () =>
     Effect.gen(function* () {

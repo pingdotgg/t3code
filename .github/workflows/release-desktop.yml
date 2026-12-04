@@ -107,14 +107,13 @@ on:
       clerk_publishable_key:
         required: true
         type: string
-      clerk_jwt_template:
-        required: true
-        type: string
       clerk_cli_oauth_client_id:
         required: true
         type: string
-      relay_url:
-        required: true
+      # Empty builds with T3 Connect off, as PR previews do.
+      spacetime_url:
+        required: false
+        default: ""
         type: string
 
 # electron-builder leaves the default arch (x64) out of the unpacked app's
@@ -136,9 +135,8 @@ jobs:
     timeout-minutes: ${{ inputs.platform == 'win' && 70 || 30 }}
     env:
       T3CODE_CLERK_PUBLISHABLE_KEY: ${{ inputs.clerk_publishable_key }}
-      T3CODE_CLERK_JWT_TEMPLATE: ${{ inputs.clerk_jwt_template }}
       T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ inputs.clerk_cli_oauth_client_id }}
-      T3CODE_RELAY_URL: ${{ inputs.relay_url }}
+      T3CODE_SPACETIME_URL: ${{ inputs.spacetime_url }}
     steps:
       # The launch check and the CLI archive smoke test both run the bundle.
       - name: Reject running an untrusted bundle

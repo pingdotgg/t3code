@@ -11,8 +11,8 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
+/** The stack outputs a client (web, desktop, mobile) needs at build time. */
 export interface RelayClientConfig {
-  readonly url: string | undefined;
   readonly mobileTracingUrl: string;
   readonly mobileTracingDataset: string;
   readonly mobileTracingToken: Redacted.Redacted<string>;
@@ -23,18 +23,8 @@ export interface RelayClientConfig {
   readonly tokenDigest: string;
 }
 
-export class RelayUrlUnavailableError extends Schema.TaggedError<RelayUrlUnavailableError>()(
-  "RelayUrlUnavailableError",
-  {},
-) {
-  override get message(): string {
-    return "The relay worker has no URL yet; deploy again once the worker exists.";
-  }
-}
-
-const relayClientConfigEnv = (config: RelayClientConfig & { readonly url: string }) =>
+const relayClientConfigEnv = (config: RelayClientConfig) =>
   ({
-    T3CODE_RELAY_URL: config.url,
     T3CODE_MOBILE_OTLP_TRACES_URL: config.mobileTracingUrl,
     T3CODE_MOBILE_OTLP_TRACES_DATASET: config.mobileTracingDataset,
     T3CODE_MOBILE_OTLP_TRACES_TOKEN: Redacted.value(config.mobileTracingToken),
@@ -105,9 +95,7 @@ export const PublishClientConfig = Alchemy.Action(
     const repoRootEnv = path.fromFileUrl(new URL("../../../.env", import.meta.url));
     const target = Option.isSome(override) ? override.value : yield* repoRootEnv;
     return Effect.fn(function* (input: RelayClientConfig) {
-      const url = input.url;
-      if (url === undefined) return yield* new RelayUrlUnavailableError();
-      const entries = relayClientConfigEnv({ ...input, url });
+      const entries = relayClientConfigEnv(input);
       // Reject line breaks in provider values to prevent injected assignments.
       for (const [name, value] of Object.entries(entries)) {
         if (/[\r\n]/u.test(value)) return yield* new EnvValueNotSingleLineError({ key: name });

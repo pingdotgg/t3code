@@ -3,11 +3,15 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { type LinkedMachine, LinkedEnvironments } from "../liveAgents.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import { createRuntimeCommand } from "./runtime.ts";
 
 export function createRelayEnvironmentDiscoveryAtoms<R, E>(
-  runtime: Atom.AtomRuntime<RelayEnvironmentDiscovery.RelayEnvironmentDiscovery | R, E>,
+  runtime: Atom.AtomRuntime<
+    RelayEnvironmentDiscovery.RelayEnvironmentDiscovery | LinkedEnvironments | R,
+    E
+  >,
 ) {
   const stateAtom = runtime.atom(
     Stream.unwrap(
@@ -32,19 +36,17 @@ export function createRelayEnvironmentDiscoveryAtoms<R, E>(
       ),
   });
 
-  const refreshAfterMutation = createRuntimeCommand(runtime, {
-    label: "relay-environment-discovery:refresh-after-mutation",
-    concurrency: { mode: "serial", key: () => "refresh-after-mutation" },
-    execute: (_input: void) =>
-      RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.pipe(
-        Effect.flatMap((discovery) => discovery.refresh),
-      ),
+  /** Removes a machine from the signed-in account without contacting it. */
+  const unlink = createRuntimeCommand(runtime, {
+    label: "relay-environment-discovery:unlink",
+    execute: (machine: LinkedMachine) =>
+      LinkedEnvironments.pipe(Effect.flatMap((linked) => linked.unlink(machine.identity))),
   });
 
   return {
     stateAtom,
     stateValueAtom,
     refresh,
-    refreshAfterMutation,
+    unlink,
   };
 }

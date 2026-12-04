@@ -1106,7 +1106,9 @@ export class Launcher {
     // Write synchronously on signal receipt; a terminating child needs the marker in its finalizer.
     try {
       NodeFS.writeFileSync(stopMarkerPath(this.#baseDir), "", { mode: 0o600 });
-    } catch {}
+    } catch {
+      // Err toward keeping the tunnel; the next start or unlink settles it.
+    }
     if (this.#stopRequested || this.#stopping) {
       await this.#completion.promise.catch(() => undefined);
       return;

@@ -345,21 +345,9 @@ it.effect("a relay-delivered webhook keeps the run it starts off the relay trace
   ),
 );
 
-it("builds the relay hook URL from the managed tunnel's key, never the environment id", () => {
-  const relayUrl = "https://relay.example.com/";
-  assert.equal(
-    ScheduledTaskService.relayHookBaseUrl({
-      relayUrl,
-      tunnelName: "t3coderelay-managedendpoint-dev-julius-0123456789abcdef",
-    }),
-    "https://relay.example.com/v1/hooks/0123456789abcdef",
-  );
-  for (const tunnelName of [undefined, "t3coderelay-managedendpoint", "x-0123456789ABCDEF"]) {
-    assert.isNull(ScheduledTaskService.relayHookBaseUrl({ relayUrl, tunnelName }));
-  }
-});
+const KEY = "0123456789abcdef0123456789abcdef";
 
-it.effect("gives webhook tasks a relay URL when the environment has a managed tunnel", () =>
+it.effect("gives webhook tasks a T3 Connect URL while the environment is linked", () =>
   withService(
     ({ service }) =>
       Effect.gen(function* () {
@@ -367,10 +355,10 @@ it.effect("gives webhook tasks a relay URL when the environment has a managed tu
         const token = task.webhook!.path.split("/").at(-1);
         assert.equal(
           task.webhook?.url,
-          `https://relay.example.com/v1/hooks/0123456789abcdef/scheduled-task%3Ahook/${token}`,
+          `https://spacetime.example/v1/database/t3-relay/route/hooks?t3=${KEY}/scheduled-task%3Ahook/${token}`,
         );
       }),
-    { relayHookBaseUrl: "https://relay.example.com/v1/hooks/0123456789abcdef" },
+    { relayHookBaseUrl: `https://spacetime.example/v1/database/t3-relay/route/hooks?t3=${KEY}` },
   ),
 );
 

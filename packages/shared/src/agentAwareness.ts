@@ -91,6 +91,7 @@ export interface ProjectThreadAwarenessV2Input {
     | "id"
     | "lineage"
     | "latestRunBackgroundWake"
+    | "latestRunCompletedAt"
     | "latestRunStopRequested"
     | "modelSelection"
     | "pendingBackgroundTasks"
@@ -145,12 +146,15 @@ export function projectThreadAwarenessV2(
     headline: headlineForPhase(phase),
     ...(detail === undefined ? {} : { detail }),
     modelTitle: thread.modelSelection.model,
-    // A child's request leaves the parent's own timestamp alone. Alerts are
-    // keyed by phase and time, so a second wait needs the child's time.
+    // A finished thread dates from when its run ended, so unarchiving it later
+    // doesn't pass it off as just finished. A child's request needs the child's
+    // time: alerts are keyed by phase and time, so a second wait must differ.
     updatedAt: DateTime.formatIso(
-      subagentRequest === null
-        ? thread.updatedAt
-        : DateTime.max(thread.updatedAt, subagentRequest.updatedAt),
+      subagentRequest !== null
+        ? DateTime.max(thread.updatedAt, subagentRequest.updatedAt)
+        : (phase === "completed" || phase === "failed") && thread.latestRunCompletedAt != null
+          ? thread.latestRunCompletedAt
+          : thread.updatedAt,
     ),
     deepLink: buildAgentAwarenessDeepLink({ environmentId, threadId: thread.id }),
   };

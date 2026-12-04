@@ -13,6 +13,7 @@ import {
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type { LinkedMachineStatus } from "@t3tools/client-runtime/live-agents";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -345,7 +346,7 @@ function useFleetGraph() {
         environmentId: machine.environmentId,
         label: machine.label,
         machine: machine.machine,
-        availability: connect.get(machine.environmentId)?.availability ?? "checking",
+        availability: connectAvailability(connect.get(machine.environmentId)?.status ?? null),
       })),
     now: DateTime.makeUnsafe(nowMinute),
   });
@@ -1204,6 +1205,14 @@ function environmentStatusText(
         },
       )}`;
   }
+}
+
+/** Null until the machine reports, which reads as still checking. */
+function connectAvailability(
+  status: LinkedMachineStatus | null,
+): Extract<FleetNode, { kind: "connect" }>["availability"] {
+  if (status === null) return "checking";
+  return status.online ? "online" : "offline";
 }
 
 function connectAvailabilityText(

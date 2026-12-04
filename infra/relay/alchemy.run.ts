@@ -4,49 +4,47 @@ import * as Output from "alchemy/Output";
 import * as Axiom from "@alchemy.run/axiom";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle";
+import * as Planetscale from "@alchemy.run/planetscale";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Planetscale from "@alchemy.run/planetscale";
 
 import { PublishClientConfig, tokenDigest } from "./src/clientConfig.ts";
-import * as RelayDb from "./src/db.ts";
-import { MobileSourceMapsUploadCredentials, RelayObservability } from "./src/observability.ts";
-import { isPreviewStage } from "./src/previewStages.ts";
-import { PreviewTunnelSweep, PreviewTunnelSweepProvider } from "./src/previewTunnelSweep.ts";
-import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./src/zone.ts";
-import * as RelayWorker from "./src/worker.ts";
+import {
+  MobileSourceMapsReadCredentials,
+  MobileSourceMapsUploadCredentials,
+  RelayObservability,
+} from "./src/observability.ts";
+import { DeletionNoticeSender, ManagedEndpointZone, RelayApiZone } from "./src/zone.ts";
 
+// T3 Connect's cloud resources outside Spacetime: the zone managed tunnels
+// get their hostnames in, the Axiom dataset clients send traces to, the
+// bucket mobile builds upload source maps to, and the domain account deletion
+// notices are sent from.
 export default Alchemy.Stack(
   "T3CodeRelay",
   {
+    // The stack declares no Drizzle or PlanetScale resources any more, but
+    // Alchemy refuses to plan while a state row's provider is unregistered.
+    // Keep both until every stage that ran the Worker relay has deployed once.
     providers: Layer.mergeAll(
       Axiom.providers(),
       Cloudflare.providers(),
       Drizzle.providers(),
       Planetscale.providers(),
-      PreviewTunnelSweepProvider(),
     ),
     state: Cloudflare.state(),
   },
   Effect.gen(function* () {
-    const { stage } = yield* Alchemy.Stack;
-    const db = yield* RelayDb.PlanetscaleDatabase;
-    const hyperdrive = yield* RelayDb.RelayHyperdrive;
     const managedEndpointZone = yield* ManagedEndpointZone.pipe(Effect.orDie);
+    // The retired relay Worker's zone. Still declared because a resource
+    // dropped from the stack is deleted on the next deploy, and this one is an
+    // adopted Cloudflare zone.
     const relayApiZone = yield* RelayApiZone.pipe(Effect.orDie);
+    const deletionNoticeFrom = yield* DeletionNoticeSender.pipe(Effect.orDie);
     const observability = yield* RelayObservability;
     const mobileSourceMapsUploadCredentials = yield* MobileSourceMapsUploadCredentials;
-    const api = yield* RelayWorker.Api;
-    if (isPreviewStage(stage)) {
-      const { managedEndpointZoneName } = yield* RelayDeploymentConfig;
-      yield* PreviewTunnelSweep("PreviewTunnelSweep", {
-        stage,
-        tunnelZoneName: managedEndpointZoneName,
-        workerName: api.workerName,
-      });
-    }
+    const mobileSourceMapsReadCredentials = yield* MobileSourceMapsReadCredentials;
     yield* PublishClientConfig({
-      url: api.url,
       mobileTracingUrl: observability.traces.otelTracesEndpoint,
       mobileTracingDataset: observability.traces.name,
       mobileTracingToken: observability.mobileIngestToken.token,
@@ -60,11 +58,6 @@ export default Alchemy.Stack(
     });
 
     return {
-      databaseName: db.database.name,
-      databaseBranchName: db.branch?.name ?? "main",
-      hyperdriveName: hyperdrive.name,
-      workerName: api.workerName,
-      url: api.url,
       relayApiZoneId: relayApiZone.zoneId,
       managedEndpointZoneId: managedEndpointZone.zoneId,
       mobileTracingUrl: observability.traces.otelTracesEndpoint,
@@ -73,11 +66,16 @@ export default Alchemy.Stack(
       clientTracingUrl: observability.traces.otelTracesEndpoint,
       clientTracingDataset: observability.traces.name,
       clientTracingToken: observability.clientIngestToken.token,
-      mobileLogsDataset: observability.mobileLogs.name,
-      mobileMetricsDataset: observability.mobileMetrics.name,
       mobileSourceMapsBucket: observability.mobileSourceMaps.bucketName,
       // The MOBILE_SOURCEMAPS_R2 secret for GitHub Actions and EAS Build.
       mobileSourceMapsUploadCredentials,
+      // The T3 Connect module's mobile telemetry settings (its README's operator config).
+      mobileSourceMapsReadCredentials,
+      mobileTelemetryIngestToken: observability.mobileTelemetryIngestToken.token,
+      mobileLogsDataset: observability.mobileLogs.name,
+      mobileMetricsDataset: observability.mobileMetrics.name,
+      // The module's DELETION_NOTICE_FROM.
+      deletionNoticeFrom,
     };
-  }).pipe(Effect.provide(RelayWorker.layer)),
+  }),
 );

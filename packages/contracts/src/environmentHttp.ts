@@ -88,15 +88,6 @@ import {
   PullRequestOperationError,
   PullRequestUnavailableError,
 } from "./pullRequest.ts";
-import {
-  RelayCloudEnvironmentHealthRequest,
-  RelayCloudMintCredentialRequest,
-  RelayEnvironmentConfigRequest,
-  RelayEnvironmentHealthResponse,
-  RelayEnvironmentLinkProof,
-  RelayEnvironmentMintResponse,
-  RelayLinkProofRequest,
-} from "./relay.ts";
 
 const OptionalBearerHeaders = Schema.Struct({
   authorization: Schema.optionalKey(Schema.String),
@@ -358,32 +349,6 @@ export class EnvironmentHttpInternalServerError extends Schema.TaggedError<Envir
   }
 }
 
-export class EnvironmentHttpConflictError extends Schema.TaggedError<EnvironmentHttpConflictError>()(
-  "EnvironmentHttpConflictError",
-  {
-    message: Schema.String,
-  },
-  { httpApiStatus: 409 },
-) {
-  [HttpServerRespondable.symbol]() {
-    return HttpServerResponse.schemaJson(EnvironmentHttpConflictError)(this, { status: 409 });
-  }
-}
-
-export class EnvironmentCloudEndpointUnavailableError extends Schema.TaggedError<EnvironmentCloudEndpointUnavailableError>()(
-  "EnvironmentCloudEndpointUnavailableError",
-  {
-    message: Schema.String,
-    endpointRuntimeStatus: Schema.Unknown,
-  },
-  { httpApiStatus: 503 },
-) {
-  [HttpServerRespondable.symbol]() {
-    return HttpServerResponse.schemaJson(EnvironmentCloudEndpointUnavailableError)(this, {
-      status: 503,
-    });
-  }
-}
 const EnvironmentSessionCreationErrors = [
   EnvironmentAuthInvalidError,
   EnvironmentInternalError,
@@ -452,17 +417,18 @@ export class EnvironmentAuthenticatedAuth extends HttpApiMiddleware.Service<
 const EnvironmentHttpCloudErrors = [
   EnvironmentHttpBadRequestError,
   EnvironmentHttpUnauthorizedError,
-  EnvironmentHttpForbiddenError,
-  EnvironmentHttpConflictError,
   EnvironmentHttpInternalServerError,
   EnvironmentScopeRequiredError,
 ] as const;
 
-export const EnvironmentCloudRelayConfigResult = Schema.Struct({
-  ok: Schema.Boolean,
-  endpointRuntimeStatus: Schema.Unknown,
-});
-export type EnvironmentCloudRelayConfigResult = typeof EnvironmentCloudRelayConfigResult.Type;
+/** The state of this environment's managed (Cloudflare) tunnel. */
+export const EnvironmentCloudTunnelStatus = Schema.Literals([
+  "off",
+  "provisioning",
+  "ready",
+  "error",
+]);
+export type EnvironmentCloudTunnelStatus = typeof EnvironmentCloudTunnelStatus.Type;
 
 export const EnvironmentConnectReachabilityCause = Schema.Literals([
   "not_linked",
@@ -548,28 +514,38 @@ export function connectReachabilityHelpUrl(cause: EnvironmentConnectReachability
 }
 
 export const EnvironmentCloudLinkStateResult = Schema.Struct({
+  /** At least one account has linked this environment through Live agents (Spacetime). */
   linked: Schema.Boolean,
-  cloudUserId: Schema.NullOr(Schema.String),
-  relayUrl: Schema.NullOr(Schema.String),
-  relayIssuer: Schema.NullOr(Schema.String),
-  managedTunnelActive: Schema.optional(Schema.Boolean),
-  publishAgentActivity: Schema.Boolean,
-  holdWebhooksWhileOffline: Schema.optional(Schema.Boolean),
-  linkRevoked: Schema.optional(Schema.Boolean),
-  /** The latest check the server ran on its own, absent until one finishes. */
-  reachability: Schema.optional(EnvironmentConnectReachability),
-  /** The tunnel's public hostname, once cloudflared has connected. Older servers omit it. */
-  tunnelHostname: Schema.optional(Schema.String),
+  /**
+   * A T3 Connect account has linked it, not only signed-out devices. One
+   * account per machine, so no other account can link it until it unlinks.
+   */
+  accountLinked: Schema.optional(Schema.Boolean),
+  /** The environment wants its managed tunnel while it is linked. */
+  remoteAccess: Schema.Boolean,
+  tunnel: Schema.Struct({
+    status: EnvironmentCloudTunnelStatus,
+    hostname: Schema.optionalKey(Schema.String),
+    error: Schema.optionalKey(Schema.String),
+  }),
   /** Whether this is the desktop app's own session, which may link from where it is. */
   linkableHere: Schema.optional(Schema.Boolean),
+  /** Set while webhooks reach this environment through T3 Connect: whether they wait while it is offline. */
+  holdWebhooksWhileOffline: Schema.optional(Schema.Boolean),
+  /** The latest check the server ran on its own while the tunnel is on, absent until one finishes. */
+  reachability: Schema.optional(EnvironmentConnectReachability),
 });
 export type EnvironmentCloudLinkStateResult = typeof EnvironmentCloudLinkStateResult.Type;
 
-export const EnvironmentCloudPreferencesRequest = Schema.Struct({
-  publishAgentActivity: Schema.Boolean,
-  holdWebhooksWhileOffline: Schema.optional(Schema.Boolean),
+export const EnvironmentCloudRemoteAccessInput = Schema.Struct({
+  enabled: Schema.Boolean,
 });
-export type EnvironmentCloudPreferencesRequest = typeof EnvironmentCloudPreferencesRequest.Type;
+export type EnvironmentCloudRemoteAccessInput = typeof EnvironmentCloudRemoteAccessInput.Type;
+
+export const EnvironmentCloudWebhookHoldInput = Schema.Struct({
+  enabled: Schema.Boolean,
+});
+export type EnvironmentCloudWebhookHoldInput = typeof EnvironmentCloudWebhookHoldInput.Type;
 
 export const AuthPairingLinkRevokeResult = Schema.Struct({
   revoked: Schema.Boolean,
@@ -1007,22 +983,6 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
 
 class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
   .add(
-    HttpApiEndpoint.post("linkProof", "/api/connect/link-proof", {
-      headers: OptionalBearerHeaders,
-      payload: RelayLinkProofRequest,
-      success: RelayEnvironmentLinkProof,
-      error: EnvironmentHttpCloudErrors,
-    }).middleware(EnvironmentAuthenticatedAuth),
-  )
-  .add(
-    HttpApiEndpoint.post("relayConfig", "/api/connect/relay-config", {
-      headers: OptionalBearerHeaders,
-      payload: RelayEnvironmentConfigRequest,
-      success: EnvironmentCloudRelayConfigResult,
-      error: [...EnvironmentHttpCloudErrors, EnvironmentCloudEndpointUnavailableError],
-    }).middleware(EnvironmentAuthenticatedAuth),
-  )
-  .add(
     HttpApiEndpoint.get("linkState", "/api/connect/link-state", {
       headers: OptionalBearerHeaders,
       success: EnvironmentCloudLinkStateResult,
@@ -1037,41 +997,27 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
-    HttpApiEndpoint.post("unlink", "/api/connect/unlink", {
+    HttpApiEndpoint.post("remoteAccess", "/api/connect/remote-access", {
       headers: OptionalBearerHeaders,
-      success: EnvironmentCloudRelayConfigResult,
-      error: EnvironmentHttpCloudErrors,
-    }).middleware(EnvironmentAuthenticatedAuth),
-  )
-  .add(
-    HttpApiEndpoint.post("preferences", "/api/connect/preferences", {
-      headers: OptionalBearerHeaders,
-      payload: EnvironmentCloudPreferencesRequest,
+      payload: EnvironmentCloudRemoteAccessInput,
       success: EnvironmentCloudLinkStateResult,
       error: EnvironmentHttpCloudErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
-    HttpApiEndpoint.post("liveActivityPreference", "/api/connect/live-activity-preference", {
+    HttpApiEndpoint.post("webhookHold", "/api/connect/webhook-hold", {
       headers: OptionalBearerHeaders,
-      payload: Schema.Struct({ liveActivitiesEnabled: Schema.Boolean }),
-      success: Schema.Struct({ ok: Schema.Boolean }),
+      payload: EnvironmentCloudWebhookHoldInput,
+      success: EnvironmentCloudLinkStateResult,
       error: EnvironmentHttpCloudErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
-    HttpApiEndpoint.post("health", "/api/t3-connect/health", {
-      payload: RelayCloudEnvironmentHealthRequest,
-      success: RelayEnvironmentHealthResponse,
+    HttpApiEndpoint.post("unlink", "/api/connect/unlink", {
+      headers: OptionalBearerHeaders,
+      success: EnvironmentCloudLinkStateResult,
       error: EnvironmentHttpCloudErrors,
-    }),
-  )
-  .add(
-    HttpApiEndpoint.post("t3MintCredential", "/api/t3-connect/mint-credential", {
-      payload: RelayCloudMintCredentialRequest,
-      success: RelayEnvironmentMintResponse,
-      error: EnvironmentHttpCloudErrors,
-    }),
+    }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
 /**

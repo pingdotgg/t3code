@@ -4,7 +4,6 @@ import {
   type RelayClientInstallProgressEvent,
   WS_METHODS,
 } from "@t3tools/contracts";
-import { RelayWebClientId } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,6 +14,7 @@ import { HttpClient } from "effect/http";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionTransientError,
   type PreparedConnection,
   BearerConnectionTarget,
   PrimaryConnectionTarget,
@@ -22,11 +22,12 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { type RpcSession } from "@t3tools/client-runtime/rpc";
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import { LinkedEnvironments } from "@t3tools/client-runtime/live-agents";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/desktopAuth";
 
-import { readCloudLinkState, unlinkEnvironmentFromCloud } from "./linkEnvironment";
+import { linkEnvironmentToCloud, readCloudLinkState } from "./linkEnvironment";
 
 const TARGET = {
   environmentId: "environment-1",
@@ -63,16 +64,31 @@ const layerDpopSigner = Layer.succeed(
   }),
 );
 
-function layerRelay() {
-  const layerHttp = layerRemoteHttpClient(globalThis.fetch);
-  return Layer.mergeAll(
-    layerHttp,
-    ManagedRelay.layer({
-      relayUrl: "https://relay.example.test",
-      clientId: RelayWebClientId,
-    }).pipe(Layer.provideMerge(layerDpopSigner), Layer.provide(layerHttp)),
-  );
-}
+const LINK_STATE = {
+  linked: true,
+  remoteAccess: true,
+  tunnel: { status: "provisioning" },
+} as const;
+
+const linkCalls = vi.fn<(code: string) => void>();
+let linkFailure: Error | null = null;
+const layerLinkedEnvironments = Layer.succeed(
+  LinkedEnvironments,
+  LinkedEnvironments.of({
+    watch: Stream.empty,
+    link: (code) =>
+      Effect.suspend(() => {
+        linkCalls(code);
+        return linkFailure
+          ? Effect.fail(
+              new ConnectionTransientError({ reason: "network", detail: linkFailure.message }),
+            )
+          : Effect.void;
+      }),
+    unlink: () => Effect.die("unused"),
+    connect: () => Effect.die("unused"),
+  }),
+);
 
 function layerRegistry(options?: {
   readonly status?: { readonly status: "available"; readonly version: string };
@@ -86,6 +102,7 @@ function layerRegistry(options?: {
           Effect.succeed(options?.status ?? { status: "available", version: "2026.6.0" }),
         [WS_METHODS.cloudInstallRelayClient]: () =>
           Stream.fromIterable(options?.installEvents ?? []),
+        [WS_METHODS.cloudCreateSpacetimeLinkCode]: () => Effect.succeed({ code: "link-code" }),
       } as unknown as RpcSession["client"];
       const session: RpcSession = {
         client,
@@ -171,16 +188,19 @@ function layerRegistry(options?: {
 }
 
 function layerServices(options?: Parameters<typeof layerRegistry>[0]) {
-  return Layer.mergeAll(layerRelay(), layerRegistry(options));
+  return Layer.mergeAll(
+    layerRemoteHttpClient((input, init) => globalThis.fetch(input, init)),
+    layerDpopSigner,
+    layerLinkedEnvironments,
+    layerRegistry(options),
+  );
 }
 
 function withServices<A, E>(
   effect: Effect.Effect<
     A,
     E,
-    | HttpClient.HttpClient
-    | ManagedRelay.ManagedRelayClient
-    | EnvironmentRegistry.EnvironmentRegistry
+    HttpClient.HttpClient | LinkedEnvironments | EnvironmentRegistry.EnvironmentRegistry
   >,
   options?: Parameters<typeof layerRegistry>[0],
 ) {
@@ -189,7 +209,7 @@ function withServices<A, E>(
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubEnv("VITE_T3CODE_RELAY_URL", "https://relay.example.test");
+  linkFailure = null;
   relayClientInstallDialog.requestConfirmation.mockResolvedValue(true);
 });
 
@@ -204,14 +224,7 @@ describe("web cloud link environment client", () => {
   it.effect("reads link state from the chosen environment with its own credentials", () =>
     Effect.gen(function* () {
       const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
-        Response.json({
-          linked: true,
-          cloudUserId: "user-1",
-          relayUrl: "https://relay.example.test",
-          relayIssuer: "https://relay.example.test",
-          managedTunnelActive: true,
-          publishAgentActivity: false,
-        }),
+        Response.json(LINK_STATE),
       );
       vi.stubGlobal("fetch", fetchMock);
       vi.stubGlobal("window", {
@@ -241,48 +254,45 @@ describe("web cloud link environment client", () => {
     }),
   );
 
-  it.effect("reports why the relay kept the environment after a local unlink", () =>
+  it.effect("links the environment to the account before turning on remote access", () =>
     Effect.gen(function* () {
-      const fetchMock = vi.fn((input: RequestInfo | URL) =>
-        Promise.resolve(
-          String(input).startsWith("https://relay.example.test/")
-            ? Response.json(
-                {
-                  _tag: "RelayInternalError",
-                  code: "internal_error",
-                  reason: "upstream_unavailable",
-                  traceId: "trace-unlink",
-                },
-                { status: 500 },
-              )
-            : Response.json({ ok: true, endpointRuntimeStatus: null }),
-        ),
-      );
+      const fetchMock = vi.fn().mockResolvedValue(Response.json(LINK_STATE));
       vi.stubGlobal("fetch", fetchMock);
-      vi.stubGlobal("window", {
-        location: { origin: "t3code://app" },
-        desktopBridge: {
-          getLocalEnvironmentBearerToken: vi.fn().mockResolvedValue("desktop-bearer-token"),
-        } as unknown as DesktopBridge,
-      });
+
+      const state = yield* withServices(
+        linkEnvironmentToCloud({
+          target: { environmentId: EnvironmentId.make(SAVED_SERVICE_TARGET.environmentId) },
+        }),
+      );
+
+      expect(state).toEqual(LINK_STATE);
+      expect(relayClientInstallDialog.requestConfirmation).not.toHaveBeenCalled();
+      expect(linkCalls).toHaveBeenCalledWith("link-code");
+      expect(linkCalls.mock.invocationCallOrder[0]).toBeLessThan(
+        fetchMock.mock.invocationCallOrder[0]!,
+      );
+      const request = new Request(fetchMock.mock.calls[0]?.[0], fetchMock.mock.calls[0]?.[1]);
+      expect(request.url).toBe("http://127.0.0.1:3773/api/connect/remote-access");
+      expect(yield* Effect.promise(() => request.json())).toEqual({ enabled: true });
+    }),
+  );
+
+  it.effect("leaves remote access off when the account link fails", () =>
+    Effect.gen(function* () {
+      const fetchMock = vi.fn().mockResolvedValue(Response.json(LINK_STATE));
+      vi.stubGlobal("fetch", fetchMock);
+      linkFailure = new Error("link code is invalid or expired");
 
       const error = yield* withServices(
-        unlinkEnvironmentFromCloud({
-          target: { environmentId: EnvironmentId.make(TARGET.environmentId) },
-          clerkToken: "clerk-token",
+        linkEnvironmentToCloud({
+          target: { environmentId: EnvironmentId.make(SAVED_SERVICE_TARGET.environmentId) },
         }),
       ).pipe(Effect.flip);
 
-      expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
-        "http://127.0.0.1:3000/api/connect/unlink",
-        "https://relay.example.test/v1/client/environment-links/environment-1",
-      ]);
-      expect(error).toMatchObject({
-        _tag: "CloudEnvironmentLinkError",
-        message:
-          "Disconnected locally, but T3 Connect did not confirm it removed this environment: Relay encountered an internal error (upstream_unavailable).",
-        traceId: "trace-unlink",
-      });
+      expect(error.message).toBe(
+        "Could not link this environment to your account: link code is invalid or expired",
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
     }),
   );
 });

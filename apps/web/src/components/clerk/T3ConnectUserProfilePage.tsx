@@ -3,18 +3,15 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { type LinkedMachine, linkedMachineSubtitle } from "@t3tools/client-runtime/live-agents";
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+import * as Option from "effect/Option";
 import { ServerIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState } from "react";
 
-import {
-  deregisterManagedRelayEnvironmentCommand,
-  useManagedRelayEnvironments,
-  useManagedTunnelUsage,
-} from "../../cloud/managedRelayState";
-import { relayFailureReason } from "../../cloud/relayFailureReason";
+import { useManagedTunnelUsage } from "../../cloud/t3Chat";
+import { useRelayEnvironmentDiscovery } from "../../state/environments";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { T3CHAT_SUBSCRIPTION_URL, TunnelUsageMeter, tunnelUpgradeCopy } from "../cloud/TunnelUsage";
@@ -28,38 +25,15 @@ import {
   ClerkUserProfileRefreshButton,
   ClerkUserProfileRow,
 } from "./ClerkUserProfilePage";
-import { m, type MessageResolver } from "../../i18n/messages";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { useT3ChatLink } from "./useT3ChatLink";
 
-function linkedAtLabel(
-  value: string,
-  locale: string | undefined,
-  resolve: MessageResolver,
-): string {
-  const linkedAt = new Date(value);
-  return Number.isNaN(linkedAt.getTime())
-    ? resolve(msg("Link date unavailable"))
-    : resolve(
-        msg`Linked ${{ date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(linkedAt) }}`,
-      );
-}
-
-function endpointLabel(
-  environment: RelayClientEnvironmentRecord,
-  resolve: MessageResolver,
-): string {
-  return environment.endpoint.providerKind === "cloudflare_tunnel"
-    ? resolve(msg("Managed tunnel"))
-    : resolve(msg("Activity publishing only"));
-}
-
 function T3ConnectEnvironmentRow(props: {
-  readonly environment: RelayClientEnvironmentRecord;
+  readonly environment: LinkedMachine;
   readonly confirmationOpen: boolean;
   readonly mutationPending: boolean;
   readonly onConfirmationChange: (open: boolean) => void;
-  readonly onDeregister: (environment: RelayClientEnvironmentRecord) => void;
+  readonly onDeregister: (environment: LinkedMachine) => void;
 }) {
   const { environment } = props;
   const gt = useGT();
@@ -74,7 +48,7 @@ function T3ConnectEnvironmentRow(props: {
               {environment.label}
             </h3>
             <p className="mt-1 text-xs leading-4.5 text-muted-foreground">
-              {linkedAtLabel(environment.linkedAt, locale, m)} · {endpointLabel(environment, m)}
+              {linkedMachineSubtitle(environment, locale, m)}
             </p>
           </div>
           <CollapsibleTrigger
@@ -103,8 +77,9 @@ function T3ConnectEnvironmentRow(props: {
               </p>
               <p className="mt-4 max-w-xl text-xs leading-4.5 text-muted-foreground">
                 <T>
-                  T3 Connect access will be revoked, any managed tunnel will be removed, and a host
-                  space will become available. Local connections on your devices are not changed.
+                  T3 Connect access will be revoked for this account. A server no other account
+                  links also loses its managed tunnel. Local connections on your devices are not
+                  changed.
                 </T>
               </p>
               <div className="mt-4 flex justify-end gap-2">
@@ -183,12 +158,11 @@ function T3ConnectTunnelUsage() {
 }
 
 export function T3ConnectUserProfilePage() {
-  const environmentsState = useManagedRelayEnvironments();
+  const discovery = useRelayEnvironmentDiscovery();
   const gt = useGT();
-  const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
-    reportFailure: false,
-  });
-  const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refreshAfterMutation, {
+  const m = useMessages();
+  const refresh = useAtomCommand(relayEnvironmentDiscovery.refresh, { reportFailure: false });
+  const unlinkEnvironment = useAtomCommand(relayEnvironmentDiscovery.unlink, {
     reportFailure: false,
   });
   const [deregisteringEnvironmentId, setDeregisteringEnvironmentId] =
@@ -197,44 +171,28 @@ export function T3ConnectUserProfilePage() {
     null,
   );
   const mutationPendingRef = useRef(false);
-  const [removedEnvironments, setRemovedEnvironments] = useState<{
-    readonly accountId: string | null;
-    readonly linkedAtById: ReadonlyMap<EnvironmentId, string>;
-  }>({ accountId: null, linkedAtById: new Map() });
 
-  const handleDeregister = async (environment: RelayClientEnvironmentRecord) => {
-    const accountId = environmentsState.accountId;
-    if (!accountId || mutationPendingRef.current) return;
+  const handleDeregister = async (environment: LinkedMachine) => {
+    if (mutationPendingRef.current) return;
 
     mutationPendingRef.current = true;
     setDeregisteringEnvironmentId(environment.environmentId);
-    const result = await deregisterEnvironment({
-      accountId,
-      environmentId: environment.environmentId,
-    });
+    const result = await unlinkEnvironment(environment);
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
     setConfirmingEnvironmentId(null);
 
+    // The row leaves the live list on its own once the unlink lands.
     if (result._tag === "Success") {
-      setRemovedEnvironments((current) => {
-        const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
-        linkedAtById.set(environment.environmentId, environment.linkedAt);
-        return { accountId, linkedAtById };
-      });
-      environmentsState.refresh();
-      void refreshRelayEnvironments();
       toastManager.add({
         type: "success",
         title: gt`Server deregistered`,
-        description: gt`T3 Connect access was revoked and a host space is now available.`,
+        description: gt`T3 Connect access was revoked for this account.`,
       });
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
 
-    // The relay may have removed it before failing.
-    environmentsState.refresh();
     const cause = squashAtomCommandFailure(result);
     const message = thrownErrorMessage(cause, m) ?? gt`Could not deregister the server.`;
     const traceId = findErrorTraceId(cause);
@@ -248,7 +206,7 @@ export function T3ConnectUserProfilePage() {
       stackedThreadToast({
         type: "error",
         title: gt`Could not deregister server`,
-        description: relayFailureReason(cause) ?? message,
+        description: message,
         ...(traceId
           ? {
               actionProps: {
@@ -263,39 +221,36 @@ export function T3ConnectUserProfilePage() {
     );
   };
 
-  const removedEnvironmentLinkedAt =
-    removedEnvironments.accountId === environmentsState.accountId
-      ? removedEnvironments.linkedAtById
-      : new Map<EnvironmentId, string>();
-  const environments = (environmentsState.data ?? []).filter(
-    (environment) =>
-      removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt,
-  );
-  const usage = useManagedTunnelUsage();
-  const refreshAll = usage.refresh;
-  const isInitialLoad =
-    !environmentsState.accountId || (environmentsState.data === null && !environmentsState.error);
+  // Every linked machine, so one with remote access off can still be removed.
+  const environments = discovery.machines;
+  const error = Option.getOrNull(discovery.error)?.message ?? null;
+  const isInitialLoad = discovery.refreshing && environments.length === 0;
+  const tunnelUsage = useManagedTunnelUsage();
 
   return (
     <ClerkUserProfilePage
       title="T3 Connect"
       description={gt`Environments registered to your account. Connections on this device are managed in Settings.`}
+      // The list is live, so this reconnects one that failed and reads the T3 Chat plan again.
       action={
         <ClerkUserProfileRefreshButton
           disabled={deregisteringEnvironmentId !== null}
-          isPending={environmentsState.isPending}
-          onClick={refreshAll}
+          isPending={discovery.refreshing}
+          onClick={() => {
+            void refresh();
+            tunnelUsage.refresh();
+          }}
         />
       }
     >
       <div>
         <T3ConnectTunnelUsage />
-        {environmentsState.error ? (
+        {error ? (
           <div className="mb-4 border-t border-destructive/35 py-3 text-xs" role="alert">
             <p className="font-medium text-destructive-foreground">
               <T>Could not load T3 Connect environments</T>
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">{environmentsState.error}</p>
+            <p className="mt-1 text-xs text-muted-foreground">{error}</p>
           </div>
         ) : null}
 
@@ -318,7 +273,7 @@ export function T3ConnectUserProfilePage() {
               />
             ))}
           </ul>
-        ) : environmentsState.error ? null : (
+        ) : error ? null : (
           <div className="border-t">
             <Empty size="compact">
               <EmptyMedia variant="icon">

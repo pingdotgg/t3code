@@ -11,6 +11,7 @@ import * as MobileSecureStorage from "./mobile-secure-storage";
 const AGENT_AWARENESS_DEVICE_ID_KEY = "t3code.agent-awareness.device-id";
 const ANALYTICS_DEVICE_ID_KEY = "t3code.analytics.device-id";
 const AGENT_AWARENESS_REGISTRATION_KEY = "t3code.agent-awareness.registration";
+const AGENT_AWARENESS_PENDING_UNREGISTRATION_KEY = "t3code.agent-awareness.pending-unregistration";
 const RECENT_THREAD_SHORTCUTS_KEY = "t3code.recent-thread-shortcuts";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -53,6 +54,12 @@ export interface AgentAwarenessRegistrationRecord {
   readonly pushToStartToken?: string;
 }
 
+/** What a signed-out phone still has to release from Live agents. */
+export interface AgentAwarenessPendingUnregistration {
+  readonly deviceId: string;
+  readonly pushTokens: ReadonlyArray<string>;
+}
+
 export interface RecentThreadShortcut {
   readonly environmentId: string;
   readonly threadId: string;
@@ -71,10 +78,6 @@ export class MobileStorage extends Context.Service<
       string,
       MobileSecureStorage.MobileSecureStorageError | MobileDeviceIdGenerationError
     >;
-    readonly loadAgentAwarenessDeviceId: Effect.Effect<
-      string | null,
-      MobileSecureStorage.MobileSecureStorageError
-    >;
     readonly loadAgentAwarenessRegistrationRecord: Effect.Effect<
       AgentAwarenessRegistrationRecord | null,
       MobileSecureStorage.MobileSecureStorageError
@@ -86,6 +89,20 @@ export class MobileStorage extends Context.Service<
       MobileSecureStorage.MobileSecureStorageError | MobileStorageEncodeError
     >;
     readonly clearAgentAwarenessRegistrationRecord: Effect.Effect<
+      void,
+      MobileSecureStorage.MobileSecureStorageError
+    >;
+    readonly loadAgentAwarenessPendingUnregistration: Effect.Effect<
+      AgentAwarenessPendingUnregistration | null,
+      MobileSecureStorage.MobileSecureStorageError
+    >;
+    readonly saveAgentAwarenessPendingUnregistration: (
+      pending: AgentAwarenessPendingUnregistration,
+    ) => Effect.Effect<
+      void,
+      MobileSecureStorage.MobileSecureStorageError | MobileStorageEncodeError
+    >;
+    readonly clearAgentAwarenessPendingUnregistration: Effect.Effect<
       void,
       MobileSecureStorage.MobileSecureStorageError
     >;
@@ -145,10 +162,6 @@ export const make = Effect.fn("MobileStorage.make")(function* () {
   }, deviceIdLock.withPermits(1));
   const loadOrCreateAgentAwarenessDeviceId = loadOrCreateRandomId(AGENT_AWARENESS_DEVICE_ID_KEY);
 
-  const loadAgentAwarenessDeviceId = secureStorage
-    .getItem(AGENT_AWARENESS_DEVICE_ID_KEY)
-    .pipe(Effect.map((existing) => (existing?.trim() ? existing : null)));
-
   const loadAgentAwarenessRegistrationRecord = readJson<AgentAwarenessRegistrationRecord>(
     AGENT_AWARENESS_REGISTRATION_KEY,
   ).pipe(
@@ -169,6 +182,19 @@ export const make = Effect.fn("MobileStorage.make")(function* () {
           : {}),
       };
     }),
+  );
+
+  const loadAgentAwarenessPendingUnregistration = readJson<AgentAwarenessPendingUnregistration>(
+    AGENT_AWARENESS_PENDING_UNREGISTRATION_KEY,
+  ).pipe(
+    Effect.map((parsed) =>
+      typeof parsed?.deviceId === "string" && Array.isArray(parsed.pushTokens)
+        ? {
+            deviceId: parsed.deviceId,
+            pushTokens: parsed.pushTokens.filter((token) => typeof token === "string"),
+          }
+        : null,
+    ),
   );
 
   const loadRecentThreadShortcuts = readJson<{
@@ -192,7 +218,6 @@ export const make = Effect.fn("MobileStorage.make")(function* () {
   return MobileStorage.of({
     loadOrCreateAgentAwarenessDeviceId,
     loadOrCreateAnalyticsDeviceId: loadOrCreateRandomId(ANALYTICS_DEVICE_ID_KEY),
-    loadAgentAwarenessDeviceId,
     loadAgentAwarenessRegistrationRecord,
     saveAgentAwarenessRegistrationRecord: Effect.fn(
       "MobileStorage.saveAgentAwarenessRegistrationRecord",
@@ -200,6 +225,13 @@ export const make = Effect.fn("MobileStorage.make")(function* () {
     clearAgentAwarenessRegistrationRecord: secureStorage.setItem(
       AGENT_AWARENESS_REGISTRATION_KEY,
       "",
+    ),
+    loadAgentAwarenessPendingUnregistration,
+    saveAgentAwarenessPendingUnregistration: Effect.fn(
+      "MobileStorage.saveAgentAwarenessPendingUnregistration",
+    )((pending) => writeJson(AGENT_AWARENESS_PENDING_UNREGISTRATION_KEY, pending)),
+    clearAgentAwarenessPendingUnregistration: secureStorage.removeItem(
+      AGENT_AWARENESS_PENDING_UNREGISTRATION_KEY,
     ),
     loadRecentThreadShortcuts,
     saveRecentThreadShortcuts: Effect.fn("MobileStorage.saveRecentThreadShortcuts")((threads) =>

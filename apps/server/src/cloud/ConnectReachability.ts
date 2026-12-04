@@ -23,8 +23,6 @@ import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { CLOUD_ENDPOINT_RUNTIME_CONFIG } from "./config.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 
 // cloudflared finds the edge through the SRV record `_v2-origintunneld._tcp.argotunnel.com`,
@@ -38,7 +36,7 @@ const ERROR_BODY_READ_TIMEOUT = Duration.seconds(2);
 // some networks intercept port 53.
 const PUBLIC_DNS_OVER_HTTPS = "https://1.1.1.1/dns-query";
 const PUBLIC_DNS_TIMEOUT = Duration.seconds(5);
-// cloudflared registers several connections within a few seconds; they are one change.
+// A connection state change can follow a registration within seconds; they are one change.
 const READINESS_CHANGE_DEBOUNCE = Duration.seconds(3);
 // Readiness changes miss failures and recoveries past cloudflared (DNS, origin, edge errors).
 const RECHECK_INTERVAL = Duration.minutes(5);
@@ -89,11 +87,10 @@ export function classifyReachability(
   const restart = "Restart T3 Code. If it stays, run `t3 connect` again.";
 
   if (!facts.managedTunnelConfigured) {
-    // A running server reads the link `t3 connect` stores only at startup.
     return fail(
       "not_linked",
-      "The server has not set up a T3 Connect tunnel.",
-      "Run `t3 connect`, then restart T3 Code so it applies the link.",
+      "T3 Connect is off or not linked on this machine, so it has no tunnel.",
+      "Turn on T3 Connect in Settings > Sharing & access, or run `t3 connect`.",
     );
   }
   if (connector === null) {
@@ -169,7 +166,7 @@ export function classifyReachability(
     );
   }
   if (endpoint.kind === "dns_failed") {
-    // A lookup made before the relay published the record leaves a cached "not found"
+    // A lookup made before T3 Connect published the record leaves a cached "not found"
     // for the zone's negative TTL (30 minutes).
     if (endpoint.existsPublicly === true) {
       return fail(
@@ -182,7 +179,7 @@ export function classifyReachability(
     if (endpoint.existsPublicly === false) {
       return fail(
         "dns_failed",
-        "The T3 Connect address is missing from public DNS. The relay did not publish it.",
+        "The T3 Connect address is missing from public DNS. T3 Connect did not publish it.",
         restart,
       );
     }
@@ -256,7 +253,6 @@ export class ConnectReachability extends Context.Service<
 
 const make = Effect.gen(function* () {
   const runtime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
-  const secrets = yield* ServerSecretStore.ServerSecretStore;
   const httpClient = yield* HttpClient.HttpClient;
   // `order` ranks checks by start, so a slow older one cannot replace a newer result.
   const latestRef = yield* Ref.make(
@@ -361,9 +357,7 @@ const make = Effect.gen(function* () {
   );
 
   const gatherFacts = Effect.gen(function* () {
-    const managedTunnelConfigured = Option.isSome(
-      yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG).pipe(Effect.orElseSucceed(Option.none)),
-    );
+    const managedTunnelConfigured = yield* runtime.configured;
     const connector = managedTunnelConfigured ? yield* runtime.inspectConnector : null;
     const endpoint =
       connector?.hostname && connector.readyConnections !== 0
@@ -517,7 +511,8 @@ const make = Effect.gen(function* () {
     return result;
   }).pipe(Effect.withSpan("ConnectReachability.check"));
 
-  yield* runtime.readinessChanged.pipe(
+  // Registration and readiness changes both show up as connection changes.
+  yield* runtime.connectionChanges.pipe(
     Stream.debounce(READINESS_CHANGE_DEBOUNCE),
     Stream.runForEach(() => check),
     Effect.forkScoped,

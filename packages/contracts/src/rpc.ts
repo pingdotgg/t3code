@@ -687,6 +687,7 @@ export const WS_METHODS = {
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
+  cloudCreateSpacetimeLinkCode: "cloud.createSpacetimeLinkCode",
 
   pullRequestsList: "pullRequests.list",
   pullRequestsListStats: "pullRequests.listStats",
@@ -1301,6 +1302,18 @@ const WsCloudInstallRelayClientRpc = Rpc.make(WS_METHODS.cloudInstallRelayClient
   success: RelayClientInstallProgressEventSchema,
   error: Schema.Union([RelayClientInstallFailedError, EnvironmentAuthorizationError]),
   stream: true,
+});
+
+export class SpacetimeLinkUnavailableError extends Schema.TaggedError<SpacetimeLinkUnavailableError>()(
+  "SpacetimeLinkUnavailableError",
+  { message: Schema.String },
+) {}
+
+/** One-time code a client redeems with the Spacetime `accept_link` reducer. */
+const WsCloudCreateSpacetimeLinkCodeRpc = Rpc.make(WS_METHODS.cloudCreateSpacetimeLinkCode, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ code: TrimmedNonEmptyString }),
+  error: Schema.Union([SpacetimeLinkUnavailableError, EnvironmentAuthorizationError]),
 });
 
 const WsServerReportClientActivityRpc = Rpc.make(WS_METHODS.serverReportClientActivity, {
@@ -2715,6 +2728,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
+  WsCloudCreateSpacetimeLinkCodeRpc,
   WsPullRequestsListRpc,
   WsPullRequestsListStatsRpc,
   WsPullRequestsFilterOptionsRpc,

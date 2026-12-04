@@ -1,16 +1,16 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+import type { LinkedEnvironment } from "@t3tools/client-runtime/live-agents";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 
 export interface EnvironmentSectionsInput {
   readonly connectedEnvironments: ReadonlyArray<ConnectedEnvironmentSummary>;
-  readonly cloudEnvironments: ReadonlyArray<RelayClientEnvironmentRecord> | null;
+  readonly cloudEnvironments: ReadonlyArray<LinkedEnvironment> | null;
 }
 
 export interface EnvironmentSections {
   readonly localEnvironments: ReadonlyArray<ConnectedEnvironmentSummary>;
   readonly connectedCloudEnvironments: ReadonlyArray<ConnectedEnvironmentSummary>;
-  readonly availableCloudEnvironments: ReadonlyArray<RelayClientEnvironmentRecord>;
+  readonly availableCloudEnvironments: ReadonlyArray<LinkedEnvironment>;
 }
 
 export function relayManagedEnvironmentIds(

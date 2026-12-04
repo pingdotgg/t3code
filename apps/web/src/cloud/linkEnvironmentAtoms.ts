@@ -8,10 +8,11 @@ import {
   checkCloudReachability,
   linkEnvironmentToCloud,
   readCloudLinkState,
+  setCloudRemoteAccess,
+  setCloudWebhookHold,
   type CloudLinkMode,
   type CloudLinkTarget,
   unlinkEnvironmentFromCloud,
-  updateCloudPreferences,
 } from "./linkEnvironment";
 
 const cloudLinkScheduler = createAtomCommandScheduler();
@@ -20,34 +21,30 @@ const cloudLinkConcurrency = {
   key: (input: { readonly target: CloudLinkTarget }) => input.target.environmentId,
 };
 
+/** Links the environment to the signed-in account; `managed` also turns on remote access. */
 export const linkEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:cloud:link-environment",
   scheduler: cloudLinkScheduler,
   concurrency: cloudLinkConcurrency,
-  execute: (input: {
-    readonly target: CloudLinkTarget;
-    readonly clerkToken: string;
-    readonly mode?: CloudLinkMode;
-  }) => linkEnvironmentToCloud(input),
+  execute: (input: { readonly target: CloudLinkTarget; readonly mode?: CloudLinkMode }) =>
+    linkEnvironmentToCloud(input),
 });
 
-export const unlinkEnvironment = createRuntimeCommand(connectionAtomRuntime, {
-  label: "web:cloud:unlink-environment",
+/** Turns the managed tunnel on or off for an environment that stays linked. */
+export const setRemoteAccess = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:cloud:set-remote-access",
   scheduler: cloudLinkScheduler,
   concurrency: cloudLinkConcurrency,
-  execute: (input: { readonly target: CloudLinkTarget; readonly clerkToken: string | null }) =>
-    unlinkEnvironmentFromCloud(input),
+  execute: (input: { readonly target: CloudLinkTarget; readonly enabled: boolean }) =>
+    setCloudRemoteAccess(input),
 });
 
-export const updateEnvironmentPreferences = createRuntimeCommand(connectionAtomRuntime, {
-  label: "web:cloud:update-environment-preferences",
+export const setWebhookHold = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:cloud:set-webhook-hold",
   scheduler: cloudLinkScheduler,
   concurrency: cloudLinkConcurrency,
-  execute: (input: {
-    readonly target: CloudLinkTarget;
-    readonly publishAgentActivity: boolean;
-    readonly holdWebhooksWhileOffline?: boolean;
-  }) => updateCloudPreferences(input),
+  execute: (input: { readonly target: CloudLinkTarget; readonly enabled: boolean }) =>
+    setCloudWebhookHold(input),
 });
 
 export const checkReachability = createRuntimeCommand(connectionAtomRuntime, {
@@ -58,4 +55,11 @@ export const checkReachability = createRuntimeCommand(connectionAtomRuntime, {
 export const readLinkState = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:cloud:read-link-state",
   execute: (input: { readonly target: CloudLinkTarget }) => readCloudLinkState(input),
+});
+
+export const unlinkEnvironment = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:cloud:unlink-environment",
+  scheduler: cloudLinkScheduler,
+  concurrency: cloudLinkConcurrency,
+  execute: (input: { readonly target: CloudLinkTarget }) => unlinkEnvironmentFromCloud(input),
 });

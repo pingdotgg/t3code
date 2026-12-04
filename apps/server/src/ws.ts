@@ -43,6 +43,7 @@ import {
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
+  AuthRelayConfigureScope,
   ProviderDriverKind,
   type ScheduledTaskListResult,
   WorkflowRequestError,
@@ -203,6 +204,7 @@ import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
+import * as SpacetimeRelay from "./relay/SpacetimeRelay.ts";
 import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -1669,6 +1671,7 @@ export const layerWsRpc = (
       const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
       const relayClient = yield* RelayClient.RelayClient;
+      const spacetimeRelay = yield* SpacetimeRelay.SpacetimeRelay;
       // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.
       const withVisibleWebhookUrls = (result: ScheduledTaskListResult): ScheduledTaskListResult =>
         currentSession.scopes.includes(AuthOrchestrationOperateScope)
@@ -3067,6 +3070,15 @@ export const layerWsRpc = (
                 Effect.forkScoped,
               ),
           ),
+        // Only admin sessions (relay:configure) get a code that also lets its
+        // owner connect to this environment through T3 Connect.
+        [WS_METHODS.cloudCreateSpacetimeLinkCode]: (_input) =>
+          spacetimeRelay
+            .createLinkCode(
+              currentSessionId,
+              currentSession.scopes.includes(AuthRelayConfigureScope),
+            )
+            .pipe(Effect.map((code) => ({ code }))),
         [WS_METHODS.pullRequestsList]: (input) => pullRequests.list(input),
         [WS_METHODS.pullRequestsListStats]: (input) => pullRequests.listStats(input),
         [WS_METHODS.pullRequestsFilterOptions]: (input) => pullRequests.filterOptions(input),

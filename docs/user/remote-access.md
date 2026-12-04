@@ -6,9 +6,10 @@ Drive T3 Code from your phone, browser (`app.t3.codes`), or another desktop app 
 
 T3 Connect links your host to your other devices without router port-forwarding.
 
-- **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **T3 Connect** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
+- **Desktop host**: In the desktop app or the web app it serves, open **Settings → Sharing & access**, sign in, and turn on **T3 Connect**. This links the host to your account and starts remote access. Turning it off stops remote access but keeps the host in [Live agents](#live-agents); **Unlink** removes it from your account. (Closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access.)
 - **CLI / headless host**: Run `t3 up` (or `t3 connect` / `t3 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `t3 status [--json]`.
 - **Other devices**: Sign in to the same T3 Connect account and pick the environment.
+- **One account per machine**: A machine links to one T3 Connect account at a time. If another account linked it, the setting says so; unlink it there, or choose **Unlink** on the host, before you link yours.
 
 ### Approve new devices
 
@@ -16,7 +17,27 @@ By default, any device signed into your T3 Connect account can connect. Turn on 
 
 ### More machines with T3 Chat
 
-Free T3 Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
+Free T3 Connect accounts can have remote access on up to **3 host machines** (phones and browsers don't count). Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat** to raise the limit to **10** (Pro) or **100** (Premier). The new limit applies the next time you turn on T3 Connect on a machine. After a cancellation or downgrade, machines keep remote access, but you can't turn it on for more until you're under the limit.
+
+### After updating
+
+Linked machines, phones and remote access carry over: once a machine runs the update, it shows up on your other devices again within a few minutes. Update T3 Code on every device you use with T3 Connect, including your phone; older versions no longer connect through T3 Connect, and older phone versions get only some notifications. A machine's remote address changes once, which T3 Code picks up on its own.
+
+Services and agents outside T3 Code keep the old addresses, which stop working:
+
+- **Webhook senders**: For each [webhook task](./project-settings.md#webhook-automations), copy the URL again from the task's editor and update the sender, such as the repository's GitHub webhook.
+- **Outside agents**: For each [outside agent](./outside-agents.md#quick-setup) using a machine's T3 Connect address, choose **Copy MCP URL** again, remove the old server from the agent, and add the new URL.
+
+If a machine doesn't show up, or you update it more than six months after this update, link it again: turn on **T3 Connect** in the host's **Settings → Sharing & access**, or run `t3 connect` on a command-line host. Direct pairing, Tailscale and SSH connections are not affected.
+
+## Live agents
+
+**Live agents** (**Settings → Environments**) shows what your agents are doing on every machine linked to your account, from any of your devices: each thread's project, title and status, and whether each machine is connected. On a phone it also shows whether remote access is on for each machine; turn that on or off from the host.
+
+- **Link**: Choose **Link** next to a machine this device is connected to. Turning on T3 Connect on a host links it too.
+- **Unlink**: Removes the machine from your account on all your devices.
+- **What's shared**: Linking shares project and thread titles, agent status and each agent's model with your other devices. Unlink a machine to stop sharing its activity.
+- **Signed out**: Links you make while signed out belong to this device only and get no notifications. Sign in to T3 Connect for links that follow your account.
 
 ## Pair over a LAN or private network
 
@@ -103,7 +124,7 @@ Over a link with less than full access, the thread arrives limited the way that 
 Manage pairing links and active client sessions in **Settings → Sharing & access** or via `t3 auth --help`.
 
 - **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `t3 pair`, `t3 auth pairing create`, or `t3 auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
-- **Deregister from T3 Connect**: Open your account menu → **T3 Connect → Deregister** (or `t3 connect unlink` / `t3 connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).
+- **Deregister from T3 Connect**: Open your account menu → **T3 Connect → Deregister** (works even when the host is offline, has remote access off, or was wiped), unlink it under **Live agents**, or run `t3 connect unlink` on a CLI host (`t3 connect logout` also clears its login). Removing an environment from a device's connection settings only forgets it on that device. A host's tunnel is removed after it has been offline for 10–15 minutes; it stays linked, keeps its address, and gets a new tunnel when it returns.
 - Treat pairing URLs and codes as passwords—never paste them into logs or screenshots.
 
 ## Desktop app as a remote only

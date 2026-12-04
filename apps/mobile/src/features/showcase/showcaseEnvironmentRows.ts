@@ -1,6 +1,6 @@
+import type { LinkedEnvironment } from "@t3tools/client-runtime/live-agents";
 import { EnvironmentId } from "@t3tools/contracts";
 
-import type { RelayEnvironmentView } from "../connection/useConnectionController";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 
 const SHOWCASE_LOCAL_ENVIRONMENT_DISPLAY_URLS: Readonly<Record<string, string>> = {
@@ -51,23 +51,14 @@ export const SHOWCASE_CONNECTED_CLOUD_ENVIRONMENTS: ReadonlyArray<ConnectedEnvir
   },
 ];
 
-export const SHOWCASE_AVAILABLE_CLOUD_ENVIRONMENTS: ReadonlyArray<RelayEnvironmentView> = [
+export const SHOWCASE_AVAILABLE_CLOUD_ENVIRONMENTS: ReadonlyArray<LinkedEnvironment> = [
   {
-    environment: {
-      environmentId: pocketPiId,
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- showcase fixture data
-      label: "Pocket Pi",
-      endpoint: pocketPiEndpoint,
-      linkedAt: "2026-07-16T08:00:00.000Z",
-    },
-    availability: "online",
-    status: {
-      environmentId: pocketPiId,
-      endpoint: pocketPiEndpoint,
-      status: "online",
-      checkedAt: "2026-07-16T08:41:00.000Z",
-    },
-    error: null,
-    traceId: null,
+    identity: { toHexString: () => "showcase-pocket-pi" } as LinkedEnvironment["identity"],
+    environmentId: pocketPiId,
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- showcase fixture data
+    label: "Pocket Pi",
+    endpoint: pocketPiEndpoint,
+    linkedAt: null,
+    status: { online: true, descriptor: null, reportedAt: "2026-07-16T08:41:00.000Z" },
   },
 ];

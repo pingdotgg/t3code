@@ -25,6 +25,7 @@ describe("projectThreadAwarenessV2", () => {
         OrchestrationV2ThreadShell,
         | "activityRunStatus"
         | "latestRunBackgroundWake"
+        | "latestRunCompletedAt"
         | "latestRunStopRequested"
         | "status"
         | "pendingBackgroundTasks"
@@ -276,6 +277,20 @@ describe("projectThreadAwarenessV2", () => {
       phase: "waiting_for_input",
       headline: "Waiting for input",
     });
+  });
+
+  it("dates a finished thread by when its run ended, not its last update", () => {
+    const state = projectThreadAwarenessV2({
+      environmentId: "env-1" as EnvironmentId,
+      project,
+      // Unarchiving bumps updatedAt long after the run completed.
+      thread: {
+        ...v2Thread({ status: "completed", latestRunCompletedAt: updatedAt }),
+        updatedAt: DateTime.makeUnsafe("2026-05-23T09:00:00.000Z"),
+      },
+    });
+    expect(state?.phase).toBe("completed");
+    expect(state?.updatedAt).toBe(NOW);
   });
 
   it("does not present authentication refreshes as user approvals", () => {

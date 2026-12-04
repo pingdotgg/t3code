@@ -69,7 +69,7 @@ import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 import { watchDiscoveredCompatibility } from "./layer.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
-import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
+import type { LinkedEnvironmentIdentity } from "../liveAgents.ts";
 import { runDesktopCommitWithReconnectObserver } from "../state/server.ts";
 import { v2ShellSnapshot } from "../state/orchestrationV2TestFixtures.ts";
 
@@ -726,31 +726,18 @@ describe("EnvironmentRegistry", () => {
       const discovered = (
         value: ExecutionEnvironmentDescriptor,
         checkedAt = "2026-09-15T00:00:00Z",
-      ) => {
-        const environment = {
-          environmentId: value.environmentId,
-          label: value.label,
-          endpoint: {
-            httpBaseUrl: "https://relay.example.test",
-            wsBaseUrl: "wss://relay.example.test",
-            providerKind: "manual" as const,
-          },
-          linkedAt: "2026-09-15T00:00:00Z",
-        };
-        const status: RelayEnvironmentStatusResponse = {
-          environmentId: value.environmentId,
-          endpoint: environment.endpoint,
-          status: "online",
-          checkedAt,
-          descriptor: value,
-        };
-        return {
-          environment,
-          availability: "online" as const,
-          status: Option.some(status),
-          error: Option.none(),
-        };
-      };
+      ) => ({
+        environmentId: value.environmentId,
+        label: value.label,
+        endpoint: {
+          httpBaseUrl: "https://relay.example.test",
+          wsBaseUrl: "wss://relay.example.test",
+          providerKind: "manual" as const,
+        },
+        identity: {} as LinkedEnvironmentIdentity,
+        linkedAt: null,
+        status: { online: true, descriptor: value, reportedAt: checkedAt },
+      });
       const original = discovered(descriptor(RELAY_TARGET.environmentId));
       const discoveryState =
         yield* SubscriptionRef.make<RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState>({
@@ -859,37 +846,29 @@ describe("EnvironmentRegistry", () => {
   it.effect("discovery leaves direct connections that share an environment id alone", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness([TARGET, RELAY_TARGET]);
-      const discovered = (environmentId: EnvironmentId) => {
-        const endpoint = {
+      const discovered = (environmentId: EnvironmentId) => ({
+        identity: {} as LinkedEnvironmentIdentity,
+        environmentId,
+        label: "Preview server",
+        endpoint: {
           httpBaseUrl: "https://relay.example.test",
           wsBaseUrl: "wss://relay.example.test",
           providerKind: "manual" as const,
-        };
-        return {
-          environment: {
+        },
+        linkedAt: null,
+        status: {
+          online: true,
+          reportedAt: "2026-09-25T00:00:00Z",
+          descriptor: {
             environmentId,
             label: "Preview server",
-            endpoint,
-            linkedAt: "2026-09-25T00:00:00Z",
+            platform: { os: "darwin" as const, arch: "arm64" as const },
+            serverVersion: "2.0.0",
+            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 1,
+            capabilities: { repositoryIdentity: true },
           },
-          availability: "online" as const,
-          status: Option.some<RelayEnvironmentStatusResponse>({
-            environmentId,
-            endpoint,
-            status: "online",
-            checkedAt: "2026-09-25T00:00:00Z",
-            descriptor: {
-              environmentId,
-              label: "Preview server",
-              platform: { os: "darwin", arch: "arm64" },
-              serverVersion: "2.0.0",
-              orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 1,
-              capabilities: { repositoryIdentity: true },
-            },
-          }),
-          error: Option.none(),
-        };
-      };
+        },
+      });
       yield* Effect.gen(function* () {
         const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
         yield* registry.start;
@@ -980,19 +959,23 @@ describe("EnvironmentRegistry", () => {
           wsBaseUrl: "wss://relay.example.test",
           providerKind: "manual" as const,
         };
-        const checkedAt = "2026-09-15T00:00:00Z";
-        const status: RelayEnvironmentStatusResponse = {
+        const linked = {
+          identity: {} as LinkedEnvironmentIdentity,
           environmentId,
+          label,
           endpoint,
-          status: "online",
-          checkedAt,
-          descriptor: {
-            environmentId,
-            label,
-            platform: { os: "linux", arch: "x64" },
-            serverVersion: "1.0.0",
-            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-            capabilities: { repositoryIdentity: true },
+          linkedAt: null,
+          status: {
+            online: true,
+            reportedAt: "2026-09-15T00:00:00Z",
+            descriptor: {
+              environmentId,
+              label,
+              platform: { os: "linux" as const, arch: "x64" as const },
+              serverVersion: "1.0.0",
+              orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+              capabilities: { repositoryIdentity: true },
+            },
           },
         };
         yield* watchDiscoveredCompatibility().pipe(
@@ -1003,17 +986,7 @@ describe("EnvironmentRegistry", () => {
                 yield* SubscriptionRef.make<RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState>(
                   {
                     ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
-                    environments: new Map([
-                      [
-                        environmentId,
-                        {
-                          environment: { environmentId, label, endpoint, linkedAt: checkedAt },
-                          availability: "online",
-                          status: Option.some(status),
-                          error: Option.none(),
-                        },
-                      ],
-                    ]),
+                    environments: new Map([[environmentId, linked]]),
                   },
                 ),
               refresh: Effect.void,

@@ -4,8 +4,8 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
-import { type RelayEnvironmentConnectResponse } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -13,8 +13,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { type ConnectionAttemptError, ConnectionTransientError } from "../connection/model.ts";
+import { type ConnectCredential, LinkedEnvironments } from "../liveAgents.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
@@ -49,11 +52,9 @@ const DESCRIPTOR = {
     repositoryIdentity: true,
   },
 };
-const BOOTSTRAP: RelayEnvironmentConnectResponse = {
-  environmentId: ENVIRONMENT_ID,
+const BOOTSTRAP: ConnectCredential = {
   endpoint: ENDPOINT,
   credential: "relay-bootstrap",
-  expiresAt: "2026-06-06T01:00:00.000Z",
 };
 
 type RecordedResponse = Response | ((init: RequestInit) => Response | Promise<Response>);
@@ -123,10 +124,8 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
   readonly responses: ReadonlyArray<RecordedResponse>;
   /** Answers every descriptor read, so one that runs beside a ticket does not shift `responses`. */
   readonly descriptor?: object;
-  readonly bootstrap?: RelayEnvironmentConnectResponse;
-  readonly beforeBootstrap?: Effect.Effect<void, ManagedRelay.ManagedRelayClientError>;
+  readonly beforeBootstrap?: Effect.Effect<void, ConnectionAttemptError>;
   readonly beforePut?: Effect.Effect<void>;
-  readonly clerkToken?: ClientCapabilities.CloudSession["Service"]["clerkToken"];
   readonly credentials?: ReadonlyArray<readonly [string, ConnectionCredential]>;
   readonly directWebSocketHeaders?: boolean;
 }) {
@@ -138,8 +137,8 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
     ),
   );
   const bootstrapCalls = yield* Ref.make(0);
-  const relayInputs = yield* Ref.make<
-    ReadonlyArray<Parameters<ManagedRelay.ManagedRelayClient["Service"]["connectEnvironment"]>[0]>
+  const connectInputs = yield* Ref.make<
+    ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly thumbprint: string }>
   >([]);
   const session = yield* Ref.make<Option.Option<ClientCapabilities.CloudSessionIdentity>>(
     Option.some({ accountId: "account-1" }),
@@ -185,30 +184,18 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
         Effect.as(`proof:${proofInput.url}`),
       ),
   });
-  const unexpected = () => Effect.die("Unexpected relay request");
-  const relay = ManagedRelay.ManagedRelayClient.of({
-    relayUrl: "https://relay.example.test",
-    listEnvironments: unexpected,
-    listDevices: unexpected,
-    createEnvironmentLinkChallenge: unexpected,
-    linkEnvironment: unexpected,
-    unlinkEnvironment: unexpected,
-    getT3ChatLink: unexpected,
-    createT3ChatLinkRequest: unexpected,
-    unlinkT3Chat: unexpected,
-    getEnvironmentStatus: unexpected,
-    connectEnvironment: (request) =>
+  const unexpected = () => Effect.die("Unexpected Live agents call");
+  const linked = LinkedEnvironments.of({
+    watch: Stream.empty,
+    link: unexpected,
+    unlink: unexpected,
+    connect: (environmentId, thumbprint) =>
       Effect.gen(function* () {
         yield* Ref.update(bootstrapCalls, (count) => count + 1);
-        yield* Ref.update(relayInputs, (current) => [...current, request]);
+        yield* Ref.update(connectInputs, (current) => [...current, { environmentId, thumbprint }]);
         yield* input.beforeBootstrap ?? Effect.void;
-        return input.bootstrap ?? BOOTSTRAP;
+        return BOOTSTRAP;
       }),
-    registerDevice: unexpected,
-    unregisterDevice: unexpected,
-    registerLiveActivity: unexpected,
-    getAgentActivitySnapshot: unexpected,
-    resetTokenCache: Effect.void,
   });
   const authLayer =
     input.directWebSocketHeaders === true
@@ -219,13 +206,9 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
       Layer.mergeAll(
         RpcHttp.layerRemoteHttpClient(fetch.fetchFn),
         Layer.succeed(ManagedRelay.ManagedRelayDpopSigner, signer),
-        Layer.succeed(ManagedRelay.ManagedRelayClient, relay),
+        Layer.succeed(LinkedEnvironments, linked),
         Layer.succeed(ClientCapabilities.CloudSession, {
           identity: Ref.get(session),
-          clerkToken: input.clerkToken ?? Effect.succeed("clerk-session"),
-        }),
-        Layer.succeed(ClientCapabilities.RelayDeviceIdentity, {
-          deviceId: Effect.succeedSome("device-1"),
         }),
         Layer.succeed(TokenStore.RemoteDpopAccessTokenStore, tokenStore),
         ConnectionCredentialStore.layerMemory(input.credentials),
@@ -248,7 +231,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
     bootstrapCalls,
     proofInputs,
     fetch,
-    relayInputs,
+    connectInputs,
     session,
     thumbprint,
     tokenReads,
@@ -893,10 +876,9 @@ describe("RemoteEnvironmentAuthorization", () => {
           Effect.flatMap((count) =>
             count > 0
               ? Effect.fail(
-                  new ManagedRelay.ManagedRelayRequestTimeoutError({
-                    activity: "Relay environment connection",
-                    timeoutMs: 30_000,
-                    traceId: null,
+                  new ConnectionTransientError({
+                    reason: "timeout",
+                    detail: "The machine did not answer the connect request.",
                   }),
                 )
               : Effect.void,
@@ -1083,6 +1065,41 @@ describe("RemoteEnvironmentAuthorization", () => {
     }),
   );
 
+  it.effect(
+    "renews HTTP credentials near expiry through the current cloud account and device",
+    () =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const harness = yield* makeHarness({
+          initialToken: persistedToken({ expiresAtEpochMs: now + 61_000 }),
+          responses: [Response.json(DESCRIPTOR), accessToken("fresh-access-token")],
+        });
+        yield* Effect.gen(function* () {
+          const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+          const before = yield* remote.authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID });
+          expect(before.httpAuthorization.accessToken).toBe("cached-access-token");
+          yield* TestClock.adjust("1 second");
+          const after = yield* remote.authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID });
+          expect(after.httpAuthorization.accessToken).toBe("fresh-access-token");
+          expect(after.httpAuthorization.expiresAtEpochMs).toBe(now + 3_601_000);
+        }).pipe(Effect.provide(harness.layer));
+
+        expect(yield* Ref.get(harness.connectInputs)).toEqual([
+          { environmentId: ENVIRONMENT_ID, thumbprint: "thumbprint-1" },
+        ]);
+        expect(harness.fetch.calls.map(([url]) => String(url))).toEqual([
+          `${ENDPOINT.httpBaseUrl}/.well-known/t3/environment`,
+          `${ENDPOINT.httpBaseUrl}/oauth/token`,
+        ]);
+        expect(yield* Ref.get(harness.proofInputs)).toEqual([
+          {
+            method: "POST",
+            url: `${ENDPOINT.httpBaseUrl}/oauth/token`,
+          },
+        ]);
+      }),
+  );
+
   it.effect("does not evict a replacement token when a late request rejects the old one", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
@@ -1148,11 +1165,10 @@ describe("RemoteEnvironmentAuthorization", () => {
     "shares a failed renewal and allows a later attempt instead of caching its failure",
     () =>
       Effect.gen(function* () {
-        const release = yield* Deferred.make<void, ManagedRelay.ManagedRelayClientError>();
-        const failure = new ManagedRelay.ManagedRelayRequestTimeoutError({
-          activity: "Relay environment connection",
-          timeoutMs: ManagedRelay.MANAGED_RELAY_REQUEST_TIMEOUT_MS,
-          traceId: null,
+        const release = yield* Deferred.make<void, ConnectionAttemptError>();
+        const failure = new ConnectionTransientError({
+          reason: "timeout",
+          detail: "The machine did not answer the connect request.",
         });
         const harness = yield* makeHarness({
           responses: [],
@@ -1386,21 +1402,6 @@ describe("RemoteEnvironmentAuthorization", () => {
     }),
   );
 
-  it.effect("rejects a relay bootstrap for a different environment before contacting it", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        responses: [],
-        bootstrap: { ...BOOTSTRAP, environmentId: EnvironmentId.make("wrong-environment") },
-      });
-      const failure = yield* Effect.gen(function* () {
-        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
-        return yield* remote.authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID });
-      }).pipe(Effect.provide(harness.layer), Effect.flip);
-      expect(failure).toMatchObject({ _tag: "ConnectionBlockedError", reason: "configuration" });
-      expect(harness.fetch.calls).toHaveLength(0);
-    }),
-  );
-
   it.effect("keeps a shared renewal alive when one waiting request is interrupted", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
@@ -1429,6 +1430,41 @@ describe("RemoteEnvironmentAuthorization", () => {
         expect(cached).toEqual(authorized);
       }).pipe(Effect.provide(harness.layer));
       expect(yield* Ref.get(harness.bootstrapCalls)).toBe(1);
+    }),
+  );
+
+  it.effect("times out a stalled connect request so later requests can renew again", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const reads = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        beforeBootstrap: Effect.gen(function* () {
+          const read = yield* Ref.updateAndGet(reads, (value) => value + 1);
+          if (read === 1) {
+            yield* Deferred.succeed(started, undefined);
+            return yield* Effect.never;
+          }
+        }),
+        responses: [Response.json(DESCRIPTOR), accessToken("fresh-token")],
+      });
+      yield* Effect.gen(function* () {
+        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+        const pending = yield* remote
+          .authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID })
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("30 seconds");
+        expect(yield* Fiber.join(pending)).toMatchObject({
+          _tag: "ConnectionTransientError",
+          reason: "timeout",
+        });
+        const authorized = yield* remote.authorizeDpopHttp({
+          expectedEnvironmentId: ENVIRONMENT_ID,
+        });
+        expect(authorized.httpAuthorization.accessToken).toBe("fresh-token");
+      }).pipe(Effect.provide(harness.layer));
+      expect(yield* Ref.get(reads)).toBe(2);
+      expect(yield* Ref.get(harness.bootstrapCalls)).toBe(2);
     }),
   );
 });

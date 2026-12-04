@@ -52,6 +52,7 @@ const TestTokenResponseJson = Schema.fromJsonString(
   }),
 );
 const encodeTestTokenResponse = Schema.encodeSync(TestTokenResponseJson);
+const isCloudCliAuthorizationError = Schema.is(CliTokenManager.CloudCliAuthorizationError);
 
 const provideTestEnv = Effect.provide(
   ConfigProvider.layer(ConfigProvider.fromEnv({ env: TEST_ENV })),
@@ -60,6 +61,8 @@ const provideTestEnv = Effect.provide(
 interface DeviceFlowServer {
   readonly requests: Array<RecordedTokenRequest>;
   readonly tokenReplies: Array<{ readonly status: number; readonly body: string } | "stall">;
+  /** The device authorization endpoint's reply; a device code by default. */
+  readonly deviceReply?: { readonly status: number; readonly body: string };
 }
 
 const DEVICE_AUTHORIZATION_BODY = JSON.stringify({
@@ -71,7 +74,10 @@ const DEVICE_AUTHORIZATION_BODY = JSON.stringify({
   interval: 5,
 });
 
-const oauthError = (error: string) => ({ status: 400, body: JSON.stringify({ error }) });
+const oauthError = (error: string, error_description?: string) => ({
+  status: 400,
+  body: JSON.stringify({ error, error_description }),
+});
 const tokenGranted = {
   status: 200,
   body: encodeTestTokenResponse({
@@ -92,7 +98,7 @@ const layerDeviceFlow = (server: DeviceFlowServer) =>
           request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
         server.requests.push({ url: request.url, params: new URLSearchParams(body) });
         const reply = request.url.endsWith("/oauth/device_authorization")
-          ? { status: 200, body: DEVICE_AUTHORIZATION_BODY }
+          ? (server.deviceReply ?? { status: 200, body: DEVICE_AUTHORIZATION_BODY })
           : ((server.tokenReplies.length > 1
               ? server.tokenReplies.shift()
               : server.tokenReplies[0]) ?? oauthError("invalid_grant"));
@@ -387,6 +393,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
 
         assert.instanceOf(result, CliTokenManager.CloudCliAuthorizationDeniedError);
         assert.lengthOf(tokenRequests(server.requests), 1);
+      }),
+    );
+    it.effect("shows why Clerk refused the device request", () =>
+      Effect.gen(function* () {
+        const reason = "The requested OAuth 2.0 Client does not have the device_code grant.";
+        const server: DeviceFlowServer = {
+          requests: [],
+          tokenReplies: [],
+          deviceReply: oauthError("invalid_grant", reason),
+        };
+
+        const result = yield* CliTokenManager.deviceAuthorizationLogin(() => Effect.void).pipe(
+          Effect.provide(layerDeviceFlow(server)),
+          provideTestEnv,
+          Effect.flip,
+        );
+
+        assert.isTrue(isCloudCliAuthorizationError(result));
+        assert.equal(result.message, `Could not authorize the T3 Connect CLI: ${reason}`);
       }),
     );
   },

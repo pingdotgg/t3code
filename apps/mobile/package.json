@@ -79,6 +79,7 @@
     "@t3tools/mobile-source-text": "file:./modules/t3-source-text",
     "@t3tools/mobile-terminal-native": "file:./modules/t3-terminal",
     "@t3tools/shared": "workspace:*",
+    "@t3tools/spacetime-relay": "workspace:*",
     "@tabler/icons-react-native": "^3.44.0",
     "clsx": "^2.1.1",
     "diff": "8.0.3",
@@ -140,6 +141,7 @@
     "react-native-worklets": "0.14.0",
     "remark-gfm": "catalog:",
     "remark-parse": "catalog:",
+    "spacetimedb": "catalog:",
     "tailwind-merge": "^3.5.0",
     "unified": "catalog:",
     "uniwind": "1.13.2"

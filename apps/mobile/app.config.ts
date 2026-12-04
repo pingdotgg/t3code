@@ -19,11 +19,17 @@ const runtimeVersionPolicy =
 const personalTeamBundleIdentifier = repoEnv.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
-// Compiled into the native project. Without a relay, Observe's native side could dispatch to
-// Expo's own ingest before observe.ts turns it off; `.invalid` never resolves (RFC 6761).
-const observeEndpointUrl = repoEnv.T3CODE_RELAY_URL?.trim()
-  ? new URL("/v1/mobile/observe", repoEnv.T3CODE_RELAY_URL.trim()).toString()
-  : "https://observe.invalid";
+// The T3 Connect module's crash report routes, which Observe posts to with
+// `/<projectId>/v1/<signal>` appended.
+const spacetimeUrl = repoEnv.T3CODE_SPACETIME_URL?.trim();
+const observeUrl = spacetimeUrl
+  ? `${spacetimeUrl.replace(/^ws/, "http").replace(/\/+$/, "")}/v1/database/${encodeURIComponent(
+      repoEnv.T3CODE_SPACETIME_DATABASE?.trim() || "t3-relay",
+    )}/route/observe`
+  : null;
+// Compiled into the native project. Without an ingest, Observe's native side could dispatch to
+// Expo's own before observe.ts turns it off; `.invalid` never resolves (RFC 6761).
+const observeEndpointUrl = observeUrl ?? "https://observe.invalid";
 
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
@@ -494,12 +500,14 @@ const config: ExpoConfig = {
   extra: {
     appVariant: APP_VARIANT,
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
-    relay: {
-      url: repoEnv.T3CODE_RELAY_URL ?? null,
+    // Shared with the server, which publishes to the same Spacetime database.
+    spacetime: {
+      url: repoEnv.T3CODE_SPACETIME_URL ?? null,
+      database: repoEnv.T3CODE_SPACETIME_DATABASE ?? null,
     },
+    observe: { url: observeUrl },
     clerk: {
       publishableKey: repoEnv.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? null,
-      jwtTemplate: repoEnv.EXPO_PUBLIC_CLERK_JWT_TEMPLATE ?? null,
     },
     // Clerk reads these exact names at prebuild. Omit unset values: manifest null becomes truthy {}.
     EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID,
