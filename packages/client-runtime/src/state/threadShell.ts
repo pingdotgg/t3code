@@ -71,9 +71,9 @@ export function isShownUnderParent(
 }
 
 /**
- * Keys of the copies that moved threads left behind, where this client also lists the thread
- * they continue as. The two are one conversation, so lists show only where it continues. A copy
- * whose continuation the client cannot list stays, and opening it follows the move.
+ * Keys of copies moved threads left behind whose continuation this client also lists; a copy
+ * with no listed continuation stays. The continuation's `movedFrom` names the pair even while
+ * the source is offline and its copy's shell never learned the handoff departed.
  */
 export function movedThreadCopyKeys(
   threads: Iterable<
@@ -83,15 +83,14 @@ export function movedThreadCopyKeys(
     }
   >,
 ): ReadonlySet<string> {
-  const departed: Array<{ readonly key: string; readonly continuesAs: string }> = [];
-  const arrivedFrom: Array<{ readonly key: string; readonly sourceKey: string }> = [];
+  const moves: Array<{ readonly copy: string; readonly continuesAs: string }> = [];
   const listed = new Set<string>();
   for (const thread of threads) {
     const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
     listed.add(key);
     if (thread.handoff?.state === "departed") {
-      departed.push({
-        key,
+      moves.push({
+        copy: key,
         continuesAs: threadKey({
           environmentId: thread.handoff.environmentId,
           threadId: thread.handoff.threadId,
@@ -99,27 +98,14 @@ export function movedThreadCopyKeys(
       });
     }
     if (thread.movedFrom != null) {
-      arrivedFrom.push({
-        key,
-        sourceKey: threadKey({
-          environmentId: thread.movedFrom.environmentId,
-          threadId: thread.movedFrom.threadId,
-        }),
-      });
+      moves.push({ copy: threadKey(thread.movedFrom), continuesAs: key });
     }
   }
-  const hidden = new Set<string>();
-  for (const copy of departed) {
-    if (copy.continuesAs !== copy.key && listed.has(copy.continuesAs)) {
-      hidden.add(copy.key);
-    }
-  }
-  for (const continuation of arrivedFrom) {
-    if (continuation.sourceKey !== continuation.key && listed.has(continuation.sourceKey)) {
-      hidden.add(continuation.sourceKey);
-    }
-  }
-  return hidden;
+  return new Set(
+    moves.flatMap(({ copy, continuesAs }) =>
+      copy !== continuesAs && listed.has(copy) && listed.has(continuesAs) ? [copy] : [],
+    ),
+  );
 }
 
 // Subagents, side chats and tasks delegated from a listed parent have no list row,
