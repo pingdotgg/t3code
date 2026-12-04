@@ -34,7 +34,6 @@ import { storedJson } from "../../lib/storage.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import {
   ChevronDown,
-  ChevronRight,
   Code2,
   Copy,
   Eye,
@@ -273,8 +272,6 @@ const documentKindOf = (path: string) => {
   return kind === "ipynb" ? null : kind;
 };
 
-const isBinaryKind = (kind: PreviewKind) => kind === "archive" || kind === "sqlite";
-
 export const previewKindOf = (path: string): PreviewKind =>
   documentKindOf(path) ??
   binaryPreviewKind({ name: path }) ??
@@ -284,7 +281,7 @@ export const previewKindOf = (path: string): PreviewKind =>
 const isLargeText = (path: string, file: FilesApi.WorkspaceFileContents | null) =>
   file !== null && file.truncated && !file.binary && previewKindOf(path) === "text";
 
-class CreateFileUrl extends Command.Service<CreateFileUrl>()("t3/files/CreateFileUrl", {
+export class CreateFileUrl extends Command.Service<CreateFileUrl>()("t3/files/CreateFileUrl", {
   args: {
     threadId: Schema.NullOr(ThreadId),
     cwd: Schema.String,
@@ -1027,11 +1024,8 @@ export const FilePreviewNoDeps = Html.component({
     const markdown = isMarkdownPath(props.relativePath);
     const rendered = renderedKindOf(props.relativePath, markdown);
     const textReady = file !== null && !file.binary;
-    const documentPreview = documentKindOf(props.relativePath) !== null || isBinaryKind(kind);
-    const rendersOwnSave =
-      documentPreview ||
-      (kind === "text" && file?.binary === true) ||
-      (kind === "pdf" && !isElectron);
+    // The browser's PDF viewer has its own Save.
+    const rendersOwnSave = kind === "pdf" && !isElectron;
     const largeText = isLargeText(props.relativePath, file);
     const tips: Tips<FilePreviewMessage> = {
       openId: model.tooltip,
@@ -1228,7 +1222,7 @@ export const FilePreviewNoDeps = Html.component({
             })
           : null,
         // apps/web's Save file, and a large file's Copy that reads it whole. Documents and
-        // binaries save from their own bar, and the browser's PDF viewer has its own.
+        // binaries keep theirs here too, with no second header row of their own.
         rendersOwnSave
           ? null
           : FileSaveActions(h, {
@@ -1325,40 +1319,6 @@ export const FilePreviewNoDeps = Html.component({
           return PdfPage(h, props.relativePath, url);
       }
     };
-    // apps/web's WorkspaceDocumentPreview: the file's own "File › name" bar, with its Save.
-    const workspaceFileBar = (
-      body: ReturnType<typeof mediaOf> | ReturnType<typeof UnsupportedFile<FilePreviewMessage>>,
-    ) =>
-      h.div.class("flex min-h-0 flex-1 flex-col overflow-hidden bg-background").children(
-        h.div
-          .attr("data-surface-subheader", "")
-          .class(SUBHEADER_CLASS)
-          .children(
-            h.div.class("flex min-w-0 flex-1 items-center text-xs").children(
-              h.span
-                .class("shrink-0 px-0.5 text-muted-foreground")
-                .children(m(msg({ context: "label for a file opened from the workspace" })`File`)),
-              LucideIcon(h, ChevronRight, { size: 14 }).attr(
-                "class",
-                "mx-1 size-3.5 shrink-0 text-muted-foreground/60",
-              ),
-              h.span
-                .attr("aria-current", "page")
-                .class("min-w-0 truncate px-0.5 font-medium text-foreground")
-                .children(props.relativePath.split(/[\\/]/).at(-1) || props.relativePath),
-            ),
-            FileSaveActions(h, {
-              key: "document-save",
-              props: {
-                threadId: props.threadId ?? null,
-                cwd: props.cwd,
-                relativePath: props.relativePath,
-                copyUrl: null,
-              },
-            }),
-          ),
-        body,
-      );
     const largeMarkdown =
       rendered === "markdown" &&
       !sourceShown &&
@@ -1387,9 +1347,7 @@ export const FilePreviewNoDeps = Html.component({
                 ...(props.threadId ? { threadId: props.threadId } : {}),
               },
             })
-          : documentPreview
-            ? workspaceFileBar(mediaOf(model.mediaUrl))
-            : mediaOf(model.mediaUrl);
+          : mediaOf(model.mediaUrl);
 
     // Rendered views that replace a large file's text view: the page loads from its URL, and a
     // diagram draws from the first megabyte, as apps/web's.
@@ -1460,7 +1418,7 @@ export const FilePreviewNoDeps = Html.component({
                         )
                         .children(Spinner(h))
                     : file.binary
-                      ? workspaceFileBar(UnsupportedFile(h, m, props.relativePath))
+                      ? UnsupportedFile(h, m, props.relativePath)
                       : rendered === "table" && !sourceShown
                         ? LargeTextPreview(h, {
                             fallback: () => SurfaceLoading(h, m),

@@ -18,7 +18,13 @@ import { buildFileReviewComment } from "../panel/reviewCommentContext.ts";
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { FocusFileCommentField, RenderEditableFile } from "./editableFile.ts";
-import { FilePreviewEvents, FilePreviewNoDeps, RecordFileEdit } from "./FilePreview.ts";
+import {
+  CreateFileUrl,
+  FilePreviewEvents,
+  FilePreviewMessage,
+  FilePreviewNoDeps,
+  RecordFileEdit,
+} from "./FilePreview.ts";
 import { OpenRemoteEditorUrl } from "./remoteOpen.ts";
 
 const props = {
@@ -165,5 +171,24 @@ it.effect("file comments sit under their lines, follow edits above them, and eac
     s.click(Locator.inside(slot(2), HtmlLocator.role("button", { name: "Delete comment" })));
     assert.deepStrictEqual(argsOf(RemoveReviewComment.name), { key, id: "saved-1" });
     s.resolve(RemoveReviewComment, Component.noop);
+  }),
+);
+
+it.effect("a document keeps its Save in the file header, with no second header row", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(FilePreviewNoDeps, {
+      ...props,
+      relativePath: "docs/report.docx",
+    });
+    s.shared(DraftReviewComments, [])
+      .loaded("config", ServerConfigFixtures.serverConfig())
+      .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+      .loaded("remoteEditors", [])
+      .keepPending("writeAccess")
+      .resolve(CreateFileUrl, FilePreviewMessage.SucceededCreateFileUrl({ url: "/files/report" }))
+      .expect(Locator.text("File"))
+      .toBeAbsent()
+      .expect(Locator.attr("data-surface-subheader"))
+      .toHaveCount(1);
   }),
 );
