@@ -1369,6 +1369,99 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
+  it.effect.each([
+    {
+      name: "sends a one-time code only to the connection it was typed for",
+      sshPrompt: "(julius@devbox) Verification code: ",
+      singleUse: true,
+      expectedPrompts: 6,
+    },
+    {
+      name: "asks for a password once across a connect, disconnect and reconnect",
+      sshPrompt: "julius@devbox's password: ",
+      singleUse: false,
+      expectedPrompts: 1,
+    },
+  ])("$name", ({ sshPrompt, singleUse, expectedPrompts }) =>
+    Effect.gen(function* () {
+      let prompts = 0;
+      const received: Array<string> = [];
+      let forwardOpen = false;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => {
+          const args = commandArgs(command);
+          if (args.includes("-G")) return makeSuccessfulProcess("");
+          const env = command._tag === "StandardCommand" ? command.options.env : undefined;
+          const envString = (name: string) => {
+            const value = env?.[name];
+            return typeof value === "string" ? value : undefined;
+          };
+          const secret = envString("T3_SSH_AUTH_SECRET");
+          const accepted =
+            secret !== undefined && (singleUse ? !received.includes(secret) : secret === "typed-1");
+          if (secret !== undefined) {
+            // What the askpass helper does when ssh asks it for this response.
+            received.push(secret);
+            const answeredPrompts = envString("T3_SSH_AUTH_ANSWERED_PROMPTS");
+            if (answeredPrompts !== undefined) {
+              NodeFS.appendFileSync(answeredPrompts, `${sshPrompt}\n`);
+            }
+          }
+          if (!accepted) {
+            return {
+              ...makeSuccessfulProcess(""),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+              stderr: Stream.make(
+                new TextEncoder().encode(
+                  "julius@devbox: Permission denied (publickey,keyboard-interactive).\n",
+                ),
+              ),
+            };
+          }
+          if (!args.includes("-N")) {
+            return makeSuccessfulProcess('{"remotePort":3773,"credential":"pairing"}\n');
+          }
+          forwardOpen = true;
+          return makeRunningProcess(() => {
+            forwardOpen = false;
+          });
+        }),
+      );
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            forwardOpen ? testHttpClient.execute(request) : Effect.never,
+          ),
+        ),
+        Layer.succeed(NetService.NetService, testNetService),
+        Layer.succeed(
+          SshAuth.SshPasswordPrompt,
+          SshAuth.SshPasswordPrompt.of({
+            isAvailable: true,
+            request: () => Effect.sync(() => `typed-${++prompts}`),
+          }),
+        ),
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+        const added = yield* manager.ensureEnvironment(target, { issuePairingToken: true });
+        yield* manager.disconnectEnvironment(added.target);
+        yield* manager.ensureEnvironment(added.target);
+
+        assert.strictEqual(prompts, expectedPrompts);
+        if (singleUse) {
+          assert.deepEqual(received, [...new Set(received)]);
+        }
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
   it.live("concurrent launches on one remote home record the server that owns it", () =>
     // The second row's server never publishes server-runtime.json.
     Effect.forEach([1_500, null, "wrapper"] as const, (variant) =>

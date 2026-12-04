@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - Runs the askpass helper as ssh would.
+import * as NodeChildProcess from "node:child_process";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 
@@ -14,25 +17,13 @@ import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
-import { buildSshChildEnvironment, isSshAgentSigningFailure, isSshAuthFailure } from "./auth.ts";
+import {
+  answeredOnlyReusableSecretPrompts,
+  buildSshChildEnvironment,
+  isSshAgentSigningFailure,
+} from "./auth.ts";
 
 describe("ssh auth", () => {
-  it.effect("detects ssh auth failures from common permission denied messages", () =>
-    Effect.sync(() => {
-      assert.equal(
-        isSshAuthFailure(
-          new Error(
-            "julius@100.65.180.100: Permission denied (publickey,password,keyboard-interactive).",
-          ),
-        ),
-        true,
-      );
-      assert.equal(isSshAuthFailure(new Error("Permission denied (publickey).")), true);
-      assert.equal(isSshAuthFailure(new Error("Connection timed out")), false);
-      assert.equal(isSshAuthFailure(new Error("mkdir: Permission denied")), false);
-    }),
-  );
-
   it.effect("detects agent signing failures from current and pre-8.2 OpenSSH", () =>
     Effect.sync(() => {
       const denied = "julius@devbox: Permission denied (publickey,password).";
@@ -89,6 +80,55 @@ describe("ssh auth", () => {
       Effect.provide(Layer.merge(NodeServices.layer, Layer.succeed(HostProcess.Platform, "linux"))),
     ),
   );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "the askpass helper records the prompt it answered",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-askpass-test-" });
+        const answeredPromptsPath = path.join(directory, "answered");
+        const env = yield* buildSshChildEnvironment({
+          interactiveAuth: true,
+          authSecret: "123456",
+          answeredPromptsPath,
+          askpassDirectory: directory,
+          baseEnv: {},
+        });
+        const prompt = "(julius@devbox) Verification code: ";
+
+        const answer = NodeChildProcess.execFileSync(env.SSH_ASKPASS!, [prompt], {
+          env,
+          encoding: "utf8",
+        });
+
+        assert.equal(answer, "123456\n");
+        const answered = yield* fs.readFileString(answeredPromptsPath);
+        assert.equal(answered, `${prompt}\n`);
+        assert.isFalse(answeredOnlyReusableSecretPrompts(answered));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it("reuses a response only when every prompt it answered asked for a password", () => {
+    for (const prompt of [
+      "julius@devbox's password: ",
+      "(julius@devbox) Password: ",
+      "Password for julius@devbox: ",
+      "Enter passphrase for key '/home/julius/code/id_ed25519': ",
+    ]) {
+      assert.isTrue(answeredOnlyReusableSecretPrompts(`${prompt}\n`), prompt);
+    }
+    for (const answered of [
+      "",
+      "(julius@devbox) Verification code: \n",
+      "(julius@devbox) One-time password: \n",
+      "Duo two-factor login for julius\n\nPasscode or option (1-1): \n",
+      "(julius@devbox) Password: \n(julius@devbox) Verification code: \n",
+    ]) {
+      assert.isFalse(answeredOnlyReusableSecretPrompts(answered), answered);
+    }
+  });
 
   it.effect("picks the Windows askpass helper that the installed ssh client can start", () =>
     Effect.gen(function* () {
@@ -173,7 +213,6 @@ describe("ssh auth", () => {
       }
 
       assert.equal(yield* fs.exists(`${dir}\\ssh-askpass.cmd`), false);
-      assert.notInclude(yield* fs.readFileString(`${dir}\\ssh-askpass.cjs`), "process.argv");
       assert.include(
         yield* fs.readFileString(`${dir}\\ssh-askpass.sh`),
         'printf "%s\\n" "$T3_SSH_AUTH_SECRET"',

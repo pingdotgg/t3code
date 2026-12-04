@@ -252,6 +252,9 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
   const environment = yield* buildSshChildEnvironment({
     ...(input.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
     ...(input.authSecret === undefined ? {} : { authSecret: input.authSecret }),
+    ...(input.answeredPromptsPath === undefined
+      ? {}
+      : { answeredPromptsPath: input.answeredPromptsPath }),
   }).pipe(
     Effect.mapError(
       (cause) =>

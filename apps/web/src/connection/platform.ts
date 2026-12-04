@@ -34,6 +34,7 @@ import {
   type EnvironmentId,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts";
+import { isSshAuthFailure } from "@t3tools/shared/sshAuthFailure";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -195,10 +196,11 @@ function sshPreparationError(cause: unknown) {
       detail: message,
     });
   }
-  return new ConnectionTransientError({
-    reason: "remote-unavailable",
-    detail: m(msg`Could not prepare the SSH environment: ${{ message }}`),
-  });
+  const detail = m(msg`Could not prepare the SSH environment: ${{ message }}`);
+  // A refused login cannot succeed without the user, and retrying it can lock the account.
+  return isSshAuthFailure(message)
+    ? new ConnectionBlockedError({ reason: "authentication", detail })
+    : new ConnectionTransientError({ reason: "remote-unavailable", detail });
 }
 
 // IPC keeps running after its waiter is interrupted. A retry can adopt only
