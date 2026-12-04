@@ -44,7 +44,12 @@ effectIt.layer(NodeServices.layer)("case-sensitive Windows PATH directories", (i
             filePath === directory ? "Directory" : entries[filePath.slice(directory.length + 1)];
           return type === undefined
             ? missing.stat(filePath)
-            : Effect.succeed({ type, mtime: MTIME } as FileSystem.File.Info);
+            : Effect.succeed({
+                type,
+                mtime: MTIME,
+                dev: 1,
+                ino: Option.some(1),
+              } as FileSystem.File.Info);
         },
         readDirectory: () => Effect.succeed(Object.keys(entries)),
       });
