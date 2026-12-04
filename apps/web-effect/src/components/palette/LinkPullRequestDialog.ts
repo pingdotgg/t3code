@@ -39,7 +39,7 @@ const LinkPullRequestDialogModel = Schema.Struct({
   submitError: Schema.NullOr(Schema.String),
 });
 
-const LinkPullRequestDialogMessage = UiSchema.TaggedEnum({
+export const LinkPullRequestDialogMessage = UiSchema.TaggedEnum({
   UpdatedReference: { value: Schema.String },
   PressedLink: {},
   PressedCancel: {},
@@ -63,7 +63,7 @@ const errorText = (error: unknown) =>
     ? String(error.message)
     : String(error);
 
-class LinkThreadPullRequest extends Command.Service<LinkThreadPullRequest>()(
+export class LinkThreadPullRequest extends Command.Service<LinkThreadPullRequest>()(
   "palette/LinkThreadPullRequest",
   {
     args: { thread: ScopedThreadRef, link: ResolvedLink },
@@ -136,7 +136,8 @@ const LinkPullRequestDialogDef = Html.component({
 export const LinkPullRequestDialogNoDeps = LinkPullRequestDialogDef.make({
   init: () => ({ reference: "", dirty: false, pending: false, submitError: null }),
   update: {
-    UpdatedReference: ($, { value }) => $.evolve({ reference: value, dirty: true }),
+    UpdatedReference: ($, { value }) =>
+      $.evolve({ reference: value, dirty: true, submitError: null }),
     PressedLink: ($) => {
       if ($.model.pending) return $.model;
       const resolved = resolveReference(
