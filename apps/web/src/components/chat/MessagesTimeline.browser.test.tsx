@@ -199,6 +199,7 @@ function baseProps(): Omit<TimelineProps, "timelineEntries"> {
     emptyPlaceholderInset: 0,
     liveFollowEnabled: true,
     onIsAtEndChange: () => {},
+    onScrollToEnd: () => {},
   };
 }
 
@@ -1331,6 +1332,34 @@ describe("MessagesTimeline messages", () => {
       );
       expect(screen.button("Next turn")).not.toBeDisabled();
     });
+  });
+
+  it("jumps from the minimap to the top of the thread and hands the bottom to scroll-to-end", async () => {
+    setup();
+    const onScrollToEnd = vi.fn();
+    const props = { ...baseProps(), onScrollToEnd };
+    const entries = Array.from({ length: 16 }, (_, index) => [
+      message(`Question ${index}`, {}, `user-${index}`),
+      message(`Answer ${index}`, { role: "assistant" }, `assistant-${index}`),
+    ]).flat();
+    await using screen = await renderTimeline(entries, props);
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(0);
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+      expect(screen.button("Jump to top")).not.toBeDisabled();
+      expect(screen.button("Jump to bottom")).toBeDisabled();
+    });
+
+    await click(screen.button("Jump to top"));
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeLessThanOrEqual(1);
+      expect(screen.button("Jump to top")).toBeDisabled();
+      expect(screen.button("Jump to bottom")).not.toBeDisabled();
+    });
+
+    await click(screen.button("Jump to bottom"));
+    expect(onScrollToEnd).toHaveBeenCalledExactlyOnceWith(true);
   });
 
   it("keeps minimap marks apart in a thread with many user messages", async () => {
