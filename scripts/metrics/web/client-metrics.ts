@@ -1419,9 +1419,11 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
     ] as const) {
       yield* onThread(h, thread);
       const before = yield* seeded.workingStatus;
+      const loggedBefore = h.probeLog.length;
       const sample = yield* idleCpu(h, cdp, label);
       const after = yield* seeded.workingStatus;
       if (before !== "running" || after !== "running") {
+        h.probeLog.splice(loggedBefore);
         const reason = `renderer CPU ${label}: the working thread was ${before === "running" ? after : before}, not streaming`;
         skipped.push({ case: "working", reason });
         yield* Console.error(`skipping ${reason}`);
@@ -1594,7 +1596,7 @@ const measureFlags = {
   renders: Flag.Boolean("renders").pipe(
     Flag.withDefault(false),
     Flag.withDescription(
-      "Count React commits and component renders per measured step and per window that samples renderer CPU while a thread streams, with their top components and causes. Near-deterministic, so compare gates on them; the probe slows commits a little, so compare like with like. Pair with --unminified for readable names.",
+      "Count React commits and component renders per measured step and per window that samples renderer CPU while a thread streams, with their top components and causes. Step and switch counts are near-deterministic, so compare gates on them; a window's count varies with the replay's bursts. The probe slows commits a little, so compare like with like. Pair with --unminified for readable names.",
     ),
   ),
   slotDiff: Flag.String("slot-diff").pipe(
