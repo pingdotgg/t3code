@@ -704,7 +704,7 @@ describe("resolveProjectDisplayTitle", () => {
     const identitylessSubfolder = makeProject("web-newer", "/work/t3code/apps/web", {
       title: "web",
       repositoryIdentity: null,
-      updatedAt: "2026-01-02T00:00:00.000Z",
+      updatedAt: "2026-07-02T00:00:00.000Z",
     });
     expect(
       resolveProjectDisplayTitle(
@@ -721,7 +721,7 @@ describe("resolveProjectDisplayTitle", () => {
         title: "Web",
         hasCustomTitle: true,
         repositoryIdentity: null,
-        updatedAt: "2026-01-02T00:00:00.000Z",
+        updatedAt: "2026-07-02T00:00:00.000Z",
       },
     );
     const subfolderRenameGroupProjects = [joined, renamedSubfolder, identitylessRenamedSubfolder];
