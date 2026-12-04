@@ -20,6 +20,7 @@ import {
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
+import { makeKeyringCliProcess } from "@t3tools/source-control-core/server/keyringCliProcess";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import {
   decodeGitLabMergeRequestJson,
@@ -521,6 +522,7 @@ export const hostOf = (value: string) =>
 /** @public */
 export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
+  const glabProcess = yield* makeKeyringCliProcess;
   const fileSystem = yield* FileSystem.FileSystem;
   const environment = yield* HostProcess.Environment;
   const defaultGitLabHost = defaultHost(environment);
@@ -556,7 +558,7 @@ export const make = Effect.gen(function* () {
       namedHosts.length > 0
         ? namedHosts.some((host) => hostOf(host) !== defaultGitLabHost)
         : hasEnvironmentToken(environment) && (yield* checkoutHasOtherHost(input.cwd));
-    return yield* process
+    return yield* glabProcess
       .run({
         operation: "GitLabCli.execute",
         command: "glab",

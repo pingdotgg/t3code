@@ -76,7 +76,7 @@ import {
 } from "@t3tools/source-control-core/shared/definition";
 
 import * as GitHubClient from "../shared/definition.ts";
-import { makeGhProcess } from "./gitHubCliProcess.ts";
+import { makeKeyringCliProcess } from "@t3tools/source-control-core/server/keyringCliProcess";
 import {
   PullRequestByNumber,
   PullRequestNode,
@@ -224,7 +224,7 @@ function environmentTokenVariable(environment: NodeJS.ProcessEnv): string | null
 export const makeDiscovery = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
   const sourceControlHost = yield* SourceControlHost.SourceControlHost;
-  const process = yield* makeGhProcess;
+  const process = yield* makeKeyringCliProcess;
   const environment = yield* HostProcess.Environment;
   const appSignIn = yield* GitHubAppSignIn.GitHubAppSignIn;
   const offerAppSignIn = <A extends SourceControlProviderDiscoveryItem>(item: A): A =>

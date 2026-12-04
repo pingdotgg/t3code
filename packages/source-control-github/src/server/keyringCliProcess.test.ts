@@ -8,7 +8,7 @@ import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
-import { makeGhProcess } from "./gitHubCliProcess.ts";
+import { makeKeyringCliProcess } from "@t3tools/source-control-core/server/keyringCliProcess";
 
 function spawnedBusAddress(input: {
   readonly platform?: NodeJS.Platform;
@@ -42,7 +42,7 @@ function spawnedBusAddress(input: {
       };
     });
   return Effect.gen(function* () {
-    const gh = yield* makeGhProcess;
+    const gh = yield* makeKeyringCliProcess;
     yield* gh.run({
       operation: "test",
       command: "gh",
@@ -74,7 +74,7 @@ function spawnedBusAddress(input: {
   );
 }
 
-describe("makeGhProcess", () => {
+describe("makeKeyringCliProcess", () => {
   it.effect("turns the bus off when godbus would have to autolaunch one", () =>
     Effect.gen(function* () {
       expect(yield* spawnedBusAddress({})).toBe("disabled:");
