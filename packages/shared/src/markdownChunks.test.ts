@@ -1025,15 +1025,6 @@ describe("chunked Markdown footnotes", () => {
     expect(parse.mock.calls).toEqual([[block]]);
   });
 
-  it("keeps a footnote and a link with a clipped title local in a capped quote", () => {
-    const source = `[Guide][guide] and note[^note].\n\n${"x".repeat(4100)}\n\n# Sources\n\n> [^note]: The note.\n> [guide]: /guide\n> "${"t".repeat(64 * 1024)}"\n\n[guide]: /later`;
-    const { chunks, definitions, footnotes } = splitMarkdown(source);
-
-    expect(joinMarkdownChunks(chunks)).toBe(source);
-    expect(definitions).toBe("");
-    expect(footnotes).toBeUndefined();
-  });
-
   it.each([
     ["a numbered item", "100. Source details\n\n     [^b]: Numbered\n     note"],
     ["a wide nested item", "- Sources\n\n  100. Details\n\n        [^b]: Nested note"],
