@@ -7,6 +7,7 @@ import {
   GuestShareId,
   GuestStreamEvent,
   MessageId,
+  OrchestrationV2ThreadHistoryPage,
   ProviderDriverKind,
   RunId,
   TurnItemId,
@@ -16,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "@t3tools/client-runtime/state/thread-history-merge";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -27,6 +29,9 @@ import { GuestPage } from "./GuestPage";
 
 const SHARE_ID = "share-1";
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(Schema.toCodecJson(GuestStreamEvent)));
+const encodeHistoryPage = Schema.encodeSync(
+  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage)),
+);
 
 const fixture = makeThreadProjectionFixture();
 const threadId = fixture.thread.id;
@@ -120,6 +125,7 @@ const view: GuestShareView = {
 const opening = (
   runs: ReadonlyArray<OrchestrationV2Run>,
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+  historyCursor?: string,
 ): ReadonlyArray<GuestStreamEvent> => [
   { type: "view", view },
   {
@@ -127,6 +133,7 @@ const opening = (
     item: {
       kind: "snapshot",
       snapshotSequence: 1,
+      ...(historyCursor === undefined ? {} : { historyCursor, hasMoreHistory: true }),
       projection: {
         ...fixture,
         runs,
@@ -470,5 +477,293 @@ describe("GuestPage", () => {
       await expectAtEnd();
       await expect.element(screen.getByText("Logout reply")).toBeInTheDocument();
     }
+  });
+
+  it("loads earlier guest turns past notifications until reaching the earlier user message", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const notice: OrchestrationV2TurnItem = {
+      ...itemBase("notice-1", 1),
+      type: "notification",
+      source: { kind: "monitor" },
+      outcome: "completed",
+      summary: "Checks finished",
+    };
+    const prompt: OrchestrationV2TurnItem = {
+      ...itemBase("prompt-0", 0),
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "web",
+      messageId: MessageId.make("prompt-0"),
+      inputIntent: "turn_start",
+      text: "Original user request",
+      attachments: [],
+    };
+    const row = (item: OrchestrationV2TurnItem) => ({
+      position: 0,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+    });
+    const cursors: string[] = [];
+    using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith(`${GUEST_HISTORY_ROUTE}?`)) {
+        const cursor = new URL(url, window.location.origin).searchParams.get("cursor")!;
+        cursors.push(cursor);
+        const page: OrchestrationV2ThreadHistoryPage =
+          cursor === "cursor-2"
+            ? {
+                snapshotSequence: 1,
+                items: [row(notice)],
+                nextCursor: "cursor-1",
+                hasMoreHistory: true,
+                hasEarlierUserMessage: true,
+              }
+            : {
+                snapshotSequence: 1,
+                items: [row(prompt)],
+                nextCursor: null,
+                hasMoreHistory: false,
+              };
+        return new Response(encodeHistoryPage(page), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(null, { status: 204 });
+    });
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(
+        fakeEventSource(
+          opening([run("run-1", 1, "completed")], [reply("tail", 2, "Latest reply")], "cursor-2"),
+        ) as never,
+      );
+    await using screen = await render(<GuestPage />);
+    await expect.element(screen.getByText("Latest reply")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Load earlier turns" }));
+    await expect.element(screen.getByText("Original user request")).toBeInTheDocument();
+    expect(cursors).toEqual(["cursor-2", "cursor-1"]);
+  });
+
+  it("clears pending history loading when a reconnect snapshot keeps the same cursor", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const prompt: OrchestrationV2TurnItem = {
+      ...itemBase("prompt-0", 0),
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "web",
+      messageId: MessageId.make("prompt-0"),
+      inputIntent: "turn_start",
+      text: "Recovered earlier prompt",
+      attachments: [],
+    };
+    const row = (item: OrchestrationV2TurnItem) => ({
+      position: 0,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+    });
+    const staleRequest = Promise.withResolvers<Response>();
+    let requests = 0;
+    using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith(`${GUEST_HISTORY_ROUTE}?`)) {
+        requests += 1;
+        if (requests === 1) return staleRequest.promise;
+        return new Response(
+          encodeHistoryPage({
+            snapshotSequence: 2,
+            items: [row(prompt)],
+            nextCursor: null,
+            hasMoreHistory: false,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+    const sources: Array<EventTarget> = [];
+    const snap = opening(
+      [run("run-1", 1, "completed")],
+      [reply("tail", 2, "Latest reply")],
+      "cursor-1",
+    );
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource(snap, sources) as never);
+    await using screen = await render(<GuestPage />);
+    await expect.element(screen.getByText("Latest reply")).toBeInTheDocument();
+
+    const loadButton = screen.getByRole("button", { name: "Load earlier turns" });
+    await userEvent.click(loadButton);
+    await vi.waitFor(() => expect(requests).toBe(1));
+
+    // Reconnect snapshot arrives with the same historyCursor while the first request is in flight.
+    for (const event of snap) {
+      sources.at(-1)!.dispatchEvent(new MessageEvent("message", { data: encodeEvent(event) }));
+    }
+    staleRequest.resolve(
+      new Response(
+        encodeHistoryPage({
+          snapshotSequence: 1,
+          items: [row(reply("stale", 1, "Stale reply"))],
+          nextCursor: null,
+          hasMoreHistory: false,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await expect.element(loadButton).toBeEnabled();
+    await userEvent.click(loadButton);
+    await expect.element(screen.getByText("Recovered earlier prompt")).toBeInTheDocument();
+    expect(requests).toBe(2);
+    expect(screen.container.textContent).not.toContain("Stale reply");
+  });
+
+  it("reports an error when a guest history page does not advance the cursor", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const prompt: OrchestrationV2TurnItem = {
+      ...itemBase("prompt-0", 0),
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "web",
+      messageId: MessageId.make("prompt-0"),
+      inputIntent: "turn_start",
+      text: "Recovered earlier prompt",
+      attachments: [],
+    };
+    const row = (item: OrchestrationV2TurnItem) => ({
+      position: 0,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+    });
+    let requests = 0;
+    using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith(`${GUEST_HISTORY_ROUTE}?`)) {
+        requests += 1;
+        const page: OrchestrationV2ThreadHistoryPage =
+          requests === 1
+            ? {
+                snapshotSequence: 1,
+                items: [],
+                nextCursor: "cursor-1",
+                hasMoreHistory: true,
+              }
+            : {
+                snapshotSequence: 1,
+                items: [row(prompt)],
+                nextCursor: null,
+                hasMoreHistory: false,
+              };
+        return new Response(encodeHistoryPage(page), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(null, { status: 204 });
+    });
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(
+        fakeEventSource(
+          opening([run("run-1", 1, "completed")], [reply("tail", 2, "Latest reply")], "cursor-1"),
+        ) as never,
+      );
+    await using screen = await render(<GuestPage />);
+    await expect.element(screen.getByText("Latest reply")).toBeInTheDocument();
+
+    const loadButton = screen.getByRole("button", { name: "Load earlier turns" });
+    await userEvent.click(loadButton);
+    await expect
+      .element(screen.getByText("Could not load earlier turns. Try again."))
+      .toBeInTheDocument();
+    await expect.element(loadButton).toBeEnabled();
+
+    await userEvent.click(loadButton);
+    await expect.element(screen.getByText("Recovered earlier prompt")).toBeInTheDocument();
+    expect(requests).toBe(2);
+  });
+
+  it("caps guest loadEarlier auto-continuation per click and resumes on the next click", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const totalPages = MAX_AUTO_CONTINUE_HISTORY_PAGES + 2;
+    const prompt: OrchestrationV2TurnItem = {
+      ...itemBase("prompt-0", 0),
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "web",
+      messageId: MessageId.make("prompt-0"),
+      inputIntent: "turn_start",
+      text: "Deep earlier prompt",
+      attachments: [],
+    };
+    const row = (item: OrchestrationV2TurnItem) => ({
+      position: 0,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+    });
+    const cursors: string[] = [];
+    using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith(`${GUEST_HISTORY_ROUTE}?`)) {
+        const cursor = new URL(url, window.location.origin).searchParams.get("cursor")!;
+        cursors.push(cursor);
+        const step = Number(cursor.replace("cursor-", ""));
+        const page: OrchestrationV2ThreadHistoryPage =
+          step === 1
+            ? {
+                snapshotSequence: 1,
+                items: [row(prompt)],
+                nextCursor: null,
+                hasMoreHistory: false,
+              }
+            : {
+                snapshotSequence: 1,
+                items: [row(reply(`step-${step}`, step, `Step ${step}`))],
+                nextCursor: `cursor-${step - 1}`,
+                hasMoreHistory: true,
+                hasEarlierUserMessage: true,
+              };
+        return new Response(encodeHistoryPage(page), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(null, { status: 204 });
+    });
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(
+        fakeEventSource(
+          opening(
+            [run("run-1", 1, "completed")],
+            [reply("tail", totalPages + 1, "Latest reply")],
+            `cursor-${totalPages}`,
+          ),
+        ) as never,
+      );
+    await using screen = await render(<GuestPage />);
+    await expect.element(screen.getByText("Latest reply")).toBeInTheDocument();
+
+    const expectedFirst = Array.from(
+      { length: MAX_AUTO_CONTINUE_HISTORY_PAGES },
+      (_, index) => `cursor-${totalPages - index}`,
+    );
+    const loadButton = screen.getByRole("button", { name: "Load earlier turns" });
+    await userEvent.click(loadButton);
+    await vi.waitFor(() => expect(cursors).toEqual(expectedFirst));
+    await expect.element(loadButton).toBeEnabled();
+
+    await userEvent.click(loadButton);
+    await expect.element(screen.getByText("Deep earlier prompt")).toBeInTheDocument();
+    expect(cursors).toEqual([...expectedFirst, "cursor-2", "cursor-1"]);
   });
 });

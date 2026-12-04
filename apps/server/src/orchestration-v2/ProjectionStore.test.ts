@@ -55,6 +55,7 @@ import {
   buildBoundedThreadProjection,
   decodeThreadHistoryCursor,
   encodeThreadHistoryCursor,
+  OLDER_THREAD_HISTORY_PAGE_POLICY,
   selectHistoryPageFromCursor,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
@@ -4824,12 +4825,26 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         sourceItemId: TurnItemId.make("turn-item:bounded-sql-history:71"),
         position: 70,
       });
-      const bytePage = yield* historyPage(threadId, byteCursor);
+      let bytePageMaterializedRows = 0;
+      const bytePage = yield* historyPage(threadId, byteCursor).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          const [query, params] = statement.compile();
+          if (
+            query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json") &&
+            typeof params[0] === "string"
+          ) {
+            bytePageMaterializedRows += (JSON.parse(params[0]) as ReadonlyArray<unknown>).length;
+          }
+          return Effect.succeed(statement);
+        }),
+      );
       assert.isAbove(bytePage.items.length, 0);
       assert.isBelow(bytePage.items.length, 70);
+      // Ordinary history pages bound payload_json decoding before hitting the byte cap.
+      assert.isAtMost(bytePageMaterializedRows, bytePage.items.length + 2);
       assert.isAtMost(
         Buffer.byteLength(JSON.stringify(bytePage.items), "utf8"),
-        THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+        OLDER_THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
       );
       const byteIds = bytePage.items.map((row) => String(row.sourceItemId));
       let byteNext = bytePage.nextCursor;
@@ -4931,23 +4946,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         WHERE thread_id = ${threadId} AND ordinal BETWEEN 2 AND 70
       `;
 
-      // A targeted page that needs more than 20 human turns must still reach its target
-      // after the byte pass re-bounds it.
+      // A targeted page that needs more than OLDER_THREAD_USER_TURN_LIMIT human turns must still
+      // reach its target after the byte pass re-bounds it.
       yield* sql`
         UPDATE orchestration_v2_projection_turn_items
         SET type = 'user_message', payload_json = json_set(payload_json,
           '$.type', 'user_message', '$.createdBy', 'user', '$.creationSource', 'web',
           '$.inputIntent', 'turn_start', '$.messageId', turn_item_id, '$.text', 'Turn',
           '$.attachments', json('[]'))
-        WHERE thread_id = ${threadId} AND ordinal BETWEEN 600 AND 624
+        WHERE thread_id = ${threadId} AND ordinal BETWEEN 600 AND 644
       `;
       const targetedPage = yield* historyPage(
         threadId,
         encodeThreadHistoryCursor({
           snapshotSequence: 0,
           sourceThreadId: threadId,
-          sourceItemId: TurnItemId.make("turn-item:bounded-sql-history:625"),
-          position: 624,
+          sourceItemId: TurnItemId.make("turn-item:bounded-sql-history:645"),
+          position: 644,
         }),
         "turn-item:bounded-sql-history:600",
       );
@@ -4958,18 +4973,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       yield* sql`
         UPDATE orchestration_v2_projection_turn_items
         SET type = 'command_execution', payload_json = json_set(payload_json, '$.type', 'command_execution')
-        WHERE thread_id = ${threadId} AND ordinal BETWEEN 600 AND 624
+        WHERE thread_id = ${threadId} AND ordinal BETWEEN 600 AND 644
       `;
 
       // A turn split by the row budget keeps an interrupt result's request on the same page.
       yield* sql`
         UPDATE orchestration_v2_projection_turn_items
-        SET run_id = 'run:bounded-sql-history:500',
-          type = CASE ordinal WHEN 500 THEN 'run_interrupt_request' ELSE 'run_interrupt_result' END,
+        SET type = 'command_execution', payload_json = json_set(payload_json, '$.type', 'command_execution')
+        WHERE thread_id = ${threadId} AND ordinal = 1
+      `;
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET run_id = 'run:bounded-sql-history:400',
+          type = CASE ordinal WHEN 400 THEN 'run_interrupt_request' ELSE 'run_interrupt_result' END,
           payload_json = json_set(payload_json,
-            '$.runId', 'run:bounded-sql-history:500', '$.message', 'Stop',
-            '$.type', CASE ordinal WHEN 500 THEN 'run_interrupt_request' ELSE 'run_interrupt_result' END)
-        WHERE thread_id = ${threadId} AND ordinal IN (500, 580)
+            '$.runId', 'run:bounded-sql-history:400', '$.message', 'Stop',
+            '$.type', CASE ordinal WHEN 400 THEN 'run_interrupt_request' ELSE 'run_interrupt_result' END)
+        WHERE thread_id = ${threadId} AND ordinal IN (400, 580)
       `;
       const interruptPage = yield* historyPage(
         threadId,
@@ -4982,14 +5002,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       );
       const interruptIds = interruptPage.items.map((row) => String(row.sourceItemId));
       assert.include(interruptIds, "turn-item:bounded-sql-history:580");
-      assert.include(interruptIds, "turn-item:bounded-sql-history:500");
-      assert.notInclude(interruptIds, "turn-item:bounded-sql-history:501");
+      assert.include(interruptIds, "turn-item:bounded-sql-history:400");
+      assert.notInclude(interruptIds, "turn-item:bounded-sql-history:401");
       yield* sql`
         UPDATE orchestration_v2_projection_turn_items
         SET run_id = 'run:bounded-sql-history:' || ordinal, type = 'command_execution',
           payload_json = json_set(payload_json,
             '$.runId', 'run:bounded-sql-history:' || ordinal, '$.type', 'command_execution')
-        WHERE thread_id = ${threadId} AND ordinal IN (500, 580)
+        WHERE thread_id = ${threadId} AND ordinal IN (400, 580)
+      `;
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET type = 'user_message', payload_json = json_set(payload_json, '$.type', 'user_message')
+        WHERE thread_id = ${threadId} AND ordinal = 1
       `;
 
       // A settled subagent of an old run is outside the window; its page carries its record.
@@ -5059,6 +5084,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
       // Older pages and timeline pages read the rows near the page, not the whole history. A
       // full index that another read left cached gives the same page.
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET type = 'command_execution', payload_json = json_set(payload_json, '$.type', 'command_execution')
+        WHERE thread_id = ${threadId} AND ordinal = 1
+      `;
       const pageStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
       const recordPageStatements = <A, E, R>(read: Effect.Effect<A, E, R>) =>
         committed(
@@ -5089,9 +5119,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const page = yield* recordPageStatements(read());
         assert.deepEqual(
           page.items.map((row) => row.item.ordinal),
-          ordinalsFrom(915, 75),
+          ordinalsFrom(
+            990 - OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems,
+            OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems,
+          ),
         );
-        assert.strictEqual(decodeThreadHistoryCursor(page.nextCursor!).p, 914);
+        assert.strictEqual(
+          decodeThreadHistoryCursor(page.nextCursor!).p,
+          989 - OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems,
+        );
         // A jump to an entry reads the full index and leaves it cached. The index says which
         // rows hold inline output, so no run is scanned for it.
         let outputScans = 0;
@@ -5163,7 +5199,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         WHERE thread_id = ${threadId} AND ordinal BETWEEN 100 AND 109`;
       yield* setOldRunStatus("rolled_back");
       const shiftedPage = yield* historyPage(threadId, olderCursor);
-      assert.strictEqual(decodeThreadHistoryCursor(shiftedPage.nextCursor!).p, 904);
+      assert.strictEqual(
+        decodeThreadHistoryCursor(shiftedPage.nextCursor!).p,
+        989 - OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems - 10,
+      );
       const shiftedTimeline = yield* committed(
         projectionStore.getTimelinePage(threadId, {
           afterPosition: 900,
@@ -5176,6 +5215,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         [990, 912],
       );
       yield* setOldRunStatus("completed");
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET type = 'user_message', payload_json = json_set(payload_json, '$.type', 'user_message')
+        WHERE thread_id = ${threadId} AND ordinal = 1
+      `;
 
       const retainedRequestPlan = yield* sql<{ readonly detail: string }>`
         EXPLAIN QUERY PLAN
@@ -5230,11 +5274,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       );
       let cursor = initialPage.historyCursor;
       let pageCount = 1;
+      const olderSqlPageLimit = OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems + 2;
       while (cursor !== null) {
         const anchorItemId = TurnItemId.make(decodeThreadHistoryCursor(cursor).si);
         const snapshot = yield* projectionStore.getThreadSnapshotWindow(threadId, {
-          rowLimit: sqlPageLimit,
-          userTurnLimit: 20,
+          rowLimit: olderSqlPageLimit,
+          userTurnLimit: OLDER_THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
           anchorItemId,
         });
         assert.isAtMost(
@@ -5310,7 +5355,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           false,
           "work",
         );
-        assert.isAtMost(page.items.length, 75);
+        assert.isAtMost(page.items.length, OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems);
         for (const row of page.items) workIds.add(row.sourceItemId);
         workCursor = page.nextCursor;
       }
@@ -6525,7 +6570,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const nowIso = DateTime.formatIso(now);
       const threadId = ThreadId.make("thread:paged-scrollback");
       const runId = RunId.make("run:paged-scrollback");
-      const itemCount = 600;
+      const itemCount = 1_200;
       yield* projectionStore.apply({
         id: EventId.make("event:paged-scrollback:thread"),
         type: "thread.created",
@@ -6784,6 +6829,123 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         )
       `;
       assert.strictEqual((yield* forkPage()).totalItems, forkTotal + 2);
+
+      // A page split by the row/byte budget before an earlier human user turn reports
+      // `hasEarlierUserMessage: true`, including across inherited fork ancestry.
+      const forkedHumanThreadId = ThreadId.make("thread:paged-scrollback:fork-earlier-user");
+      yield* projectionStore.apply({
+        id: EventId.make("event:paged-scrollback:fork-earlier-user"),
+        type: "thread.created",
+        threadId: forkedHumanThreadId,
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: forkedHumanThreadId,
+          projectId: ProjectId.make("project:paged-scrollback"),
+          title: "Fork earlier user check",
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: {
+            parentThreadId: threadId,
+            relationshipToParent: "fork",
+            rootThreadId: threadId,
+          },
+          forkedFrom: { type: "run", threadId, runId },
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+      const localRunId = RunId.make("run:paged-scrollback:fork-local");
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, provider_thread_id, status,
+          requested_at, completed_at, payload_json
+        ) VALUES (
+          ${localRunId}, ${forkedHumanThreadId}, 1, 'codex', NULL, 'completed', ${nowIso}, ${nowIso},
+          ${encodeUnknownJsonString({
+            id: localRunId,
+            threadId: forkedHumanThreadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: "message:fork-local",
+            rootNodeId: "node:fork-local",
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: nowIso,
+            startedAt: nowIso,
+            completedAt: nowIso,
+            checkpointId: null,
+            contextHandoffId: null,
+          })}
+        )
+      `;
+      const localRowCount = OLDER_THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 20;
+      for (let ordinal = 0; ordinal < localRowCount; ordinal += 1) {
+        const id = `turn-item:fork-local:${ordinal}`;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+            parent_item_id, ordinal, type, status, updated_at, payload_json
+          ) VALUES (
+            ${id}, ${forkedHumanThreadId}, ${localRunId}, NULL, NULL, NULL, NULL, ${ordinal},
+            'notification', 'completed', ${nowIso},
+            ${encodeUnknownJsonString({
+              id,
+              threadId: forkedHumanThreadId,
+              runId: localRunId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal,
+              status: "completed",
+              title: null,
+              startedAt: nowIso,
+              completedAt: nowIso,
+              updatedAt: nowIso,
+              type: "notification",
+              source: { kind: "monitor" },
+              outcome: "completed",
+              summary: `Notice ${ordinal}`,
+            })}
+          )
+        `;
+      }
+      const forkCursor = encodeThreadHistoryCursor({
+        snapshotSequence: 0,
+        sourceThreadId: forkedHumanThreadId,
+        sourceItemId: `turn-item:fork-local:${localRowCount - 1}`,
+        position: 0,
+      });
+      const forkFirst = yield* projectionStore.getThreadHistoryPage(
+        forkedHumanThreadId,
+        forkCursor,
+      );
+      assert.strictEqual(forkFirst.hasEarlierUserMessage, true);
+      const forkSecond = yield* projectionStore.getThreadHistoryPage(
+        forkedHumanThreadId,
+        forkFirst.nextCursor!,
+      );
+      assert.isUndefined(forkSecond.hasEarlierUserMessage);
+      assert.isTrue(
+        forkSecond.items.some(
+          (row) => row.item.type === "user_message" && row.item.createdBy === "user",
+        ),
+      );
 
       // An agent started this thread, so the snapshot folds no work. Its cursor then names a
       // command that an older page folds into the run's one work group.

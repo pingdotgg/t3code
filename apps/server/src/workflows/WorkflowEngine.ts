@@ -981,7 +981,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   );
   const snapshot = Effect.all({
     workflows: Effect.succeed(summaries),
-    runs: Effect.map(store.runs(undefined), (rows) => rows.map(toRun)),
+    runs: Effect.flatMap(store.runs(undefined), (rows) =>
+      Effect.map(store.progress(rows.map((row) => row.run_id)), (progress) =>
+        rows.map((row) => {
+          const found = progress.get(row.run_id);
+          return found === undefined ? toRun(row) : { ...toRun(row), progress: found };
+        }),
+      ),
+    ),
     questions,
   });
   const watch: Workflows["Service"]["watch"] = Stream.unwrap(
@@ -1127,12 +1134,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       // Refused for its id: the same signal, sent again at once, woke a wait.
       if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
     }
-    const expiresAt = DateTime.formatIso(
-      DateTime.addDuration(
-        yield* DateTime.now,
-        Duration.fromInputUnsafe(options.ttl ?? DEFAULT_SIGNAL_TTL),
-      ),
-    );
+    const ttl = Duration.fromInputUnsafe(options.ttl ?? DEFAULT_SIGNAL_TTL);
+    const now = yield* DateTime.now;
+    // Expiries compare as ISO text; an infinite ttl keeps the signal until the end of year 9999.
+    const expiresAt = Duration.isFinite(ttl)
+      ? DateTime.formatIso(DateTime.addDuration(now, ttl))
+      : Duration.isNegative(ttl)
+        ? DateTime.formatIso(now)
+        : "9999-12-31T23:59:59.999Z";
     if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
     yield* store.mailPut({ signalId: options.id, address, valueJson, expiresAt, sender });
     // A copy the same signal kept first, while this one looked for a wait, is the one that stays.

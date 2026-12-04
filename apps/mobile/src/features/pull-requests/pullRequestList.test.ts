@@ -490,6 +490,28 @@ describe("pullRequestFilterChoices", () => {
     expect(rows).toHaveLength(100);
     expect(rows[50]).toBe("label-from-host");
   });
+
+  it("matches loaded values when the search types accents as combining marks", () => {
+    expect(
+      pullRequestFilterChoices({
+        selected: [],
+        suggestions: ["am\u00e9lioration", "bug"],
+        hosted: [],
+        query: "ame\u0301lioration",
+      }),
+    ).toEqual(["am\u00e9lioration"]);
+  });
+
+  it("keeps matching a decomposed loaded value by the letters before its combining mark", () => {
+    expect(
+      pullRequestFilterChoices({
+        selected: [],
+        suggestions: ["cafe\u0301"],
+        hosted: [],
+        query: "cafe",
+      }),
+    ).toEqual(["cafe\u0301"]);
+  });
 });
 
 describe("pullRequestProjectChoices", () => {
