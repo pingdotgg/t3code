@@ -84,6 +84,7 @@ const SQL_SHELL = {
     "--user",
     "--username",
     "-separator",
+    "-newline",
     "-nullvalue",
     "-init",
   ]),
@@ -204,8 +205,6 @@ const INTERPRETERS: Record<string, Interpreter> = {
   duckdb: {
     ...SQL_SHELL,
     inline: flagIn("-c", "-cmd", "-s"),
-    // -newline takes a value, so an -s after it is the row separator, not a script.
-    valueOptions: new Set([...SQL_SHELL.valueOptions, "-newline"]),
     scriptFileOptions: new Set(["-f"]),
     positionalScript: 1,
   },
