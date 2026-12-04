@@ -210,6 +210,7 @@ async function install(name, version, entry) {
   // A hub recorded without a token predates --require-token and is replaced.
   if (!hub || hub.owner !== owner || !hub.token || hub.entryPath !== hubEntry || hub.platform !== hubPlatform || hub.emulatorExtraArgs !== emulatorExtraArgs || !await healthy(hub.port, '/readyz')) {
     stopHub(hub);
+    if (ios) reclaimEmptyServeSimLocks();
     for (let attempt = 0; attempt < 5; attempt++) {
       const hubPort = await port();
       // The hub prints the session token it generates, so its log is private and read from here on.

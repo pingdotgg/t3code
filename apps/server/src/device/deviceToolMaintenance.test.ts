@@ -9,7 +9,13 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
-import { pruneLocalDeviceTools, deviceToolMaintenanceScript } from "./deviceToolMaintenance.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Layer from "effect/Layer";
+import {
+  pruneLocalDeviceTools,
+  deviceToolMaintenanceScript,
+  reclaimLocalServeSimLocks,
+} from "./deviceToolMaintenance.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
@@ -158,3 +164,28 @@ it("serializes competing maintenance processes after reclaiming a stale lock", a
     await NodeFSP.rm(root, { recursive: true, force: true });
   }
 });
+
+// regression: #31730 serve-sim never reclaims an empty launch lock, so the simulator never opens
+it.effect("reclaims only old empty serve-sim launch locks in the hub's state folder", () =>
+  Effect.gen(function* () {
+    const dir = yield* Effect.promise(() =>
+      NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-serve-sim-locks-")),
+    );
+    const file = (name: string) => NodePath.join(dir, name);
+    const old = 1_577_836_800;
+    yield* Effect.promise(async () => {
+      for (const name of ["launch-A.lock", "launch-B.lock", "launch-C.lock", "launch-D.json"]) {
+        await NodeFSP.writeFile(file(name), name === "launch-B.lock" ? "12345" : "");
+        if (name !== "launch-C.lock") await NodeFSP.utimes(file(name), old, old);
+      }
+    });
+    yield* reclaimLocalServeSimLocks(process.execPath, {
+      ...process.env,
+      SERVE_SIM_STATE_DIR: dir,
+    });
+    const remaining = yield* Effect.promise(() => NodeFSP.readdir(dir));
+    yield* Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true }));
+    // A held lock carries a pid, and a just-created one gets its pid at once.
+    expect(remaining.toSorted()).toEqual(["launch-B.lock", "launch-C.lock", "launch-D.json"]);
+  }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer)))),
+);
