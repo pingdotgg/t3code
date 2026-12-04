@@ -74,6 +74,7 @@ export * from "./milestones.ts";
 export * from "./workflow.ts";
 export * from "./worktreeMcp.ts";
 export * from "./resourceTelemetry.ts";
+export * from "./dispatchPair.ts";
 export * from "./pluginCards.ts";
 export * from "./cliSessions.ts";
 export * from "./iter8.ts";

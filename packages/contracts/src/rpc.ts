@@ -519,6 +519,25 @@ import {
   PluginThreadCards,
 } from "./pluginCards.ts";
 import {
+  DispatchPairActionResult,
+  DispatchPairAnswerDecisionInput,
+  DispatchPairDeclineInput,
+  DispatchPairPackInput,
+  DispatchPairPackResult,
+  DispatchPairRaiseCeilingInput,
+  DispatchPairReleaseInput,
+  DispatchPairReleaseResult,
+  DispatchPairRpcError,
+  DispatchPairSetNotNowInput,
+  DispatchPairSetSupervisionInput,
+  DispatchPairSlugInput,
+  DispatchPairSnapshot,
+  DispatchPairStartInput,
+  DispatchPairStopInput,
+  DispatchPairUnpackInput,
+  DispatchPairUnpackResult,
+} from "./dispatchPair.ts";
+import {
   Iter8CreateNoteInput,
   Iter8DeleteNoteInput,
   Iter8ReviewError,
@@ -759,6 +778,20 @@ export const WS_METHODS = {
   pluginCardsMoveBoardInitiative: "pluginCards.moveBoardInitiative",
   pluginCardsRefreshDispatchReadiness: "pluginCards.refreshDispatchReadiness",
   pluginCardsListRunSessions: "pluginCards.listRunSessions",
+  dispatchPairSubscribe: "dispatchPair.subscribe",
+  dispatchPairAuthorize: "dispatchPair.authorize",
+  dispatchPairDecline: "dispatchPair.decline",
+  dispatchPairSetNotNow: "dispatchPair.setNotNow",
+  dispatchPairStart: "dispatchPair.start",
+  dispatchPairSetSupervision: "dispatchPair.setSupervision",
+  dispatchPairCheckIn: "dispatchPair.checkIn",
+  dispatchPairStop: "dispatchPair.stop",
+  dispatchPairSettle: "dispatchPair.settle",
+  dispatchPairRaiseCeiling: "dispatchPair.raiseCeiling",
+  dispatchPairAnswerDecision: "dispatchPair.answerDecision",
+  dispatchPairPackInitiative: "dispatchPair.packInitiative",
+  dispatchPairUnpackInitiative: "dispatchPair.unpackInitiative",
+  dispatchPairReleaseInitiative: "dispatchPair.releaseInitiative",
   iter8SubscribeReview: "iter8.subscribeReview",
   iter8CreateNote: "iter8.createNote",
   iter8UpdateNote: "iter8.updateNote",
@@ -2809,6 +2842,91 @@ const WsPluginCardsListRunSessionsRpc = Rpc.make(WS_METHODS.pluginCardsListRunSe
   error: PluginCardsRpcError,
 });
 
+const WsDispatchPairSubscribeRpc = Rpc.make(WS_METHODS.dispatchPairSubscribe, {
+  payload: Schema.Struct({}),
+  success: DispatchPairSnapshot,
+  error: DispatchPairRpcError,
+  stream: true,
+});
+
+const WsDispatchPairAuthorizeRpc = Rpc.make(WS_METHODS.dispatchPairAuthorize, {
+  payload: DispatchPairSlugInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairDeclineRpc = Rpc.make(WS_METHODS.dispatchPairDecline, {
+  payload: DispatchPairDeclineInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairSetNotNowRpc = Rpc.make(WS_METHODS.dispatchPairSetNotNow, {
+  payload: DispatchPairSetNotNowInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairStartRpc = Rpc.make(WS_METHODS.dispatchPairStart, {
+  payload: DispatchPairStartInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairSetSupervisionRpc = Rpc.make(WS_METHODS.dispatchPairSetSupervision, {
+  payload: DispatchPairSetSupervisionInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairCheckInRpc = Rpc.make(WS_METHODS.dispatchPairCheckIn, {
+  payload: DispatchPairSlugInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairStopRpc = Rpc.make(WS_METHODS.dispatchPairStop, {
+  payload: DispatchPairStopInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairSettleRpc = Rpc.make(WS_METHODS.dispatchPairSettle, {
+  payload: DispatchPairSlugInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairRaiseCeilingRpc = Rpc.make(WS_METHODS.dispatchPairRaiseCeiling, {
+  payload: DispatchPairRaiseCeilingInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairAnswerDecisionRpc = Rpc.make(WS_METHODS.dispatchPairAnswerDecision, {
+  payload: DispatchPairAnswerDecisionInput,
+  success: DispatchPairActionResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairPackInitiativeRpc = Rpc.make(WS_METHODS.dispatchPairPackInitiative, {
+  payload: DispatchPairPackInput,
+  success: DispatchPairPackResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairUnpackInitiativeRpc = Rpc.make(WS_METHODS.dispatchPairUnpackInitiative, {
+  payload: DispatchPairUnpackInput,
+  success: DispatchPairUnpackResult,
+  error: DispatchPairRpcError,
+});
+
+const WsDispatchPairReleaseInitiativeRpc = Rpc.make(WS_METHODS.dispatchPairReleaseInitiative, {
+  payload: DispatchPairReleaseInput,
+  success: DispatchPairReleaseResult,
+  error: DispatchPairRpcError,
+});
+
 const Iter8ReviewRpcError = Schema.Union([Iter8ReviewError, EnvironmentAuthorizationError]);
 
 const WsIter8SubscribeReviewRpc = Rpc.make(WS_METHODS.iter8SubscribeReview, {
@@ -3045,6 +3163,20 @@ export const WsRpcGroup = RpcGroup.make(
   WsPluginCardsMoveBoardInitiativeRpc,
   WsPluginCardsRefreshDispatchReadinessRpc,
   WsPluginCardsListRunSessionsRpc,
+  WsDispatchPairSubscribeRpc,
+  WsDispatchPairAuthorizeRpc,
+  WsDispatchPairDeclineRpc,
+  WsDispatchPairSetNotNowRpc,
+  WsDispatchPairStartRpc,
+  WsDispatchPairSetSupervisionRpc,
+  WsDispatchPairCheckInRpc,
+  WsDispatchPairStopRpc,
+  WsDispatchPairSettleRpc,
+  WsDispatchPairRaiseCeilingRpc,
+  WsDispatchPairAnswerDecisionRpc,
+  WsDispatchPairPackInitiativeRpc,
+  WsDispatchPairUnpackInitiativeRpc,
+  WsDispatchPairReleaseInitiativeRpc,
   WsIter8SubscribeReviewRpc,
   WsIter8CreateNoteRpc,
   WsIter8UpdateNoteRpc,

@@ -148,6 +148,9 @@ import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import * as PluginCards from "./pluginCards/core/PluginCards.ts";
 import * as InitiativeBoard from "./pluginCards/live/InitiativeBoard.ts";
+import * as DispatchPairActions from "./dispatchPair/DispatchPairActions.ts";
+import * as DispatchPairBridge from "./dispatchPair/DispatchPairBridge.ts";
+import * as DispatchPairStore from "./dispatchPair/DispatchPairStore.ts";
 import * as Iter8Review from "./iter8/Iter8Review.ts";
 import * as JarvisToday from "./jarvis/JarvisToday.ts";
 import * as CliSessionHandOff from "./cliSessions/CliSessionHandOff.ts";
@@ -1658,6 +1661,19 @@ export const layerWsRpc = (
         ),
       );
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+      const dispatchPairHandlers = DispatchPairBridge.rpcHandlers({
+        bridge: yield* Effect.serviceOption(DispatchPairBridge.DispatchPairBridge),
+        actions: yield* Effect.serviceOption(DispatchPairActions.DispatchPairActions),
+        store: yield* Effect.serviceOption(DispatchPairStore.DispatchPairStore),
+        actor: serverAuth.listClientSessions(currentSessionId).pipe(
+          Effect.map((sessions) => sessions.find((session) => session.current)?.client),
+          Effect.orElseSucceed(() => undefined),
+          Effect.map((client) => ({
+            subject: currentSession.subject,
+            label: EnvironmentAuth.clientSessionLabel(client),
+          })),
+        ),
+      });
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
@@ -2562,6 +2578,7 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "dispatch.initiative_slug": input.slug }).pipe(
             Effect.andThen(pluginCards.listRunSessions(input)),
           ),
+        ...dispatchPairHandlers,
         [WS_METHODS.iter8SubscribeReview]: () => iter8Review.subscribe,
         [WS_METHODS.iter8CreateNote]: (input) => iter8Review.createNote(input),
         [WS_METHODS.iter8UpdateNote]: (input) => iter8Review.updateNote(input),

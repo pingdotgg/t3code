@@ -126,6 +126,12 @@ import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as PluginCards from "./pluginCards/core/PluginCards.ts";
 import * as InitiativeBoard from "./pluginCards/live/InitiativeBoard.ts";
+import * as DispatchPairActions from "./dispatchPair/DispatchPairActions.ts";
+import * as DispatchPairBridge from "./dispatchPair/DispatchPairBridge.ts";
+import * as DispatchPairState from "./dispatchPair/DispatchPairState.ts";
+import * as DispatchPairStore from "./dispatchPair/DispatchPairStore.ts";
+import * as IntentExecutor from "./dispatchPair/IntentExecutor.ts";
+import * as RestartGuard from "./dispatchPair/RestartGuard.ts";
 import * as Iter8Review from "./iter8/Iter8Review.ts";
 import * as JarvisCli from "./jarvis/JarvisCli.ts";
 import * as JarvisToday from "./jarvis/JarvisToday.ts";
@@ -599,6 +605,15 @@ const layerPluginCards = PluginCards.layer.pipe(
 
 const layerInitiativeBoard = InitiativeBoard.layer.pipe(Layer.provide(ProcessRunner.layer));
 
+const layerDispatchPair = Layer.mergeAll(DispatchPairBridge.layer, RestartGuard.layer).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(DispatchPairState.layer, DispatchPairActions.layer, IntentExecutor.layer),
+  ),
+  Layer.provideMerge(DispatchPairStore.layer),
+  Layer.provide(ProcessRunner.layer),
+  Layer.provide(ProjectionStoreV2.layer),
+);
+
 const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));
 
 const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
@@ -810,6 +825,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerIdleCompactionWorker,
   layerPluginCards,
   layerInitiativeBoard,
+  layerDispatchPair,
   Iter8Review.layer,
   // Its morning task and launches need the orchestration runtime merged in below.
   layerJarvisToday,
