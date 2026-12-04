@@ -50,9 +50,7 @@ export interface FilterVisibleThreadListOptions {
 const EMPTY_KEYS: ReadonlySet<string> = new Set();
 const EMPTY_THREADS: ReadonlyArray<never> = [];
 
-function firstValidTimestampMs(
-  ...candidates: ReadonlyArray<string | null | undefined>
-): number {
+function firstValidTimestampMs(...candidates: ReadonlyArray<string | null | undefined>): number {
   for (const candidate of candidates) {
     if (candidate == null) continue;
     const parsed = Date.parse(candidate);
