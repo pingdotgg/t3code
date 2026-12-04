@@ -5,6 +5,7 @@ import {
   generateSpreadPinOrderKeys,
   pinOrderKeyBetween,
   planPinnedReorder,
+  planSingleActiveReorder,
   resolveSettledThreadTimestamp,
   sortActiveThreadsByOrderKey,
   sortSettledThreads,
@@ -230,6 +231,55 @@ describe("planPinnedReorder with hidden rows", () => {
     expect(new Set(keys).size).toBe(3);
     expect(keys.every((key) => !reserved.includes(key))).toBe(true);
   });
+});
+
+describe("planSingleActiveReorder", () => {
+  it.each([
+    {
+      currentIds: ["a", "b", "c"],
+      orderedIds: ["a", "c", "b"],
+      keys: [null, null, null],
+      movedId: "c",
+      writes: "b",
+    },
+    {
+      currentIds: ["a", "b", "c"],
+      orderedIds: ["c", "a", "b"],
+      keys: [null, null, null],
+      movedId: "c",
+      writes: null,
+    },
+    {
+      currentIds: ["a", "b", "c"],
+      orderedIds: ["a", "c", "b"],
+      keys: [null, "g", "t"],
+      movedId: "c",
+      writes: "c",
+    },
+    {
+      currentIds: ["a", "b", "c"],
+      orderedIds: ["a", "c", "b"],
+      keys: [null, null, "t"],
+      movedId: "c",
+      writes: "b",
+    },
+  ])(
+    "applies the requested order with at most one compatible write ($keys, $orderedIds)",
+    (input) => {
+      const { currentIds, orderedIds, keys, movedId, writes } = input;
+      const keysById = new Map(currentIds.map((id, index) => [id, keys[index]]));
+      const assignment = planSingleActiveReorder({ currentIds, orderedIds, movedId, keysById });
+      expect(assignment?.id ?? null).toBe(writes);
+      if (assignment === null) return;
+      keysById.set(assignment.id, assignment.orderKey);
+      const threads = currentIds.map((id, index) => ({
+        id,
+        createdAt: `2026-03-09T0${8 - index}:00:00.000Z`,
+        activeOrderKey: keysById.get(id),
+      }));
+      expect(sortActiveThreadsByOrderKey(threads).map((thread) => thread.id)).toEqual(orderedIds);
+    },
+  );
 });
 
 describe("generateSpreadPinOrderKeys", () => {

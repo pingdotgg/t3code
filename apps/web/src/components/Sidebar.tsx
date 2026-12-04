@@ -1307,6 +1307,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     archiveThread,
     deleteThread,
   } = useThreadActions();
+  const reorderProjectThreads = useOrchestrationCommand(threadEnvironment.reorderProject, {
+    reportFailure: false,
+  });
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -2095,8 +2098,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const sortableFolderKeysByThread = new Map<string, readonly string[]>();
+  const atomicReorderFolders = new Set<readonly string[]>();
   for (const folder of projectFolders ?? []) {
-    for (const key of folder.sortableKeys) sortableFolderKeysByThread.set(key, folder.sortableKeys);
+    const { sortableKeys } = folder;
+    for (const key of sortableKeys) sortableFolderKeysByThread.set(key, sortableKeys);
+    const first = threadByKey.get(sortableKeys[0] ?? "");
+    if (
+      first !== undefined &&
+      serverConfigs.get(first.environmentId)?.environment.capabilities.projectThreadReorder &&
+      sortableKeys.every((key) => {
+        const thread = threadByKey.get(key);
+        return (
+          thread?.environmentId === first.environmentId && thread.projectId === first.projectId
+        );
+      })
+    ) {
+      atomicReorderFolders.add(sortableKeys);
+    }
   }
   const isContextDrag =
     (projectFolders !== null &&
@@ -2494,6 +2512,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       };
     }
     if (target === null) return null;
+    const atomicProjectReorder = folderKeys !== undefined && atomicReorderFolders.has(folderKeys);
     const plan = planSidebarThreadDrop({
       activeKey,
       activeSection,
@@ -2508,8 +2527,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeKeysById,
       activeReorderableKeys: activeReorderableThreadKeys,
       activeTimeOrdered: workingShelfEnabled,
+      ...(folderKeys === undefined
+        ? {}
+        : { projectReorder: atomicProjectReorder ? "atomic" : "single" }),
     });
-    return plan.kind === "none" ? null : { activeSection, activeThread, folderKeys, target, plan };
+    return plan.kind === "none"
+      ? null
+      : { activeSection, activeThread, folderKeys, target, plan, atomicProjectReorder };
   };
   const dndCollisionDetection = (() => {
     if (projectFolders !== null && isContextDrag) return () => [];
@@ -2525,7 +2549,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (optimisticDrop !== null) return;
     const dropPlan = resolveThreadDrop(activeKey, overId);
     if (dropPlan === null) return;
-    const { activeSection, activeThread, folderKeys, target, plan } = dropPlan;
+    const { activeSection, activeThread, folderKeys, target, plan, atomicProjectReorder } =
+      dropPlan;
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     if (plan.kind === "settle" && settlingThreadKeysRef.current.has(activeKey)) return;
     const assignments =
@@ -2630,6 +2655,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           break;
         case "reorder-pinned":
           break;
+      }
+      if (atomicProjectReorder && folderKeys !== undefined) {
+        const rows = folderKeys.flatMap((key) => {
+          const thread = threadByKey.get(key);
+          if (thread === undefined) return [];
+          const orderKey = drop.assignedKeys.get(key);
+          return [
+            {
+              threadId: thread.id,
+              expectedOrderKey: activeKeysById.get(key) ?? null,
+              ...(orderKey === undefined ? {} : { orderKey }),
+            },
+          ];
+        });
+        const [first, ...rest] = rows;
+        if (first !== undefined) {
+          await run(
+            reorderProjectThreads({
+              environmentId: activeThread.environmentId,
+              input: {
+                projectId: activeThread.projectId,
+                threadId: activeThread.id,
+                rows: [first, ...rest],
+              },
+            }),
+            gt("Failed to reorder active threads"),
+          );
+        }
+        return;
       }
       const keyWrites = plan.kind === "pin" ? plan.extraAssignments : plan.assignments;
       for (const assignment of keyWrites) {
