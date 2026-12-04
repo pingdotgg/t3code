@@ -1,5 +1,5 @@
 import { StrictMode, useRef, useState } from "react";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
@@ -54,15 +54,17 @@ function Composer({
         <p role="status">{answer ? `Selected: ${answer}` : "Choose an answer"}</p>
       </form>
       <input aria-label="Search threads" />
-      <button
-        type="button"
-        data-prompt-stash-badge="true"
-        aria-label={`Stashed prompts: ${entries.length}. Open stash.`}
-        onPointerDown={(event) => event.preventDefault()}
-        onClick={() => setOpen((current) => !current)}
-      >
-        Open stash
-      </button>
+      {entries.length > 0 && (
+        <button
+          type="button"
+          data-prompt-stash-badge="true"
+          aria-label={`Stashed prompts: ${entries.length}. Open stash.`}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => setOpen((current) => !current)}
+        >
+          Open stash
+        </button>
+      )}
       {open && (
         <ComposerStashMenu
           composerFormRef={composerFormRef}
@@ -309,4 +311,164 @@ it("does not restore on Shift+Enter when a stash restore button is focused", asy
   await expect.element(editor()).toHaveValue("Unsent draft");
   await expect.element(stash().getByText("first prompt")).toBeVisible();
   await expect.element(stash().getByText("second prompt")).toBeVisible();
+});
+
+it("keeps keyboard focus when closing from the header or deleting stashed prompts", async () => {
+  {
+    await using _screen = await render(
+      <StrictMode>
+        <Composer initialOpen={false} />
+      </StrictMode>,
+    );
+    const badge = page.getByRole("button", { name: /Open stash/ });
+    await focus(badge.element());
+    await press("{Enter}");
+    await expect.element(stash()).toBeInTheDocument();
+
+    await focus(page.getByRole("button", { name: "Close stash" }).element());
+    await press("{Enter>3/}");
+    await expect.element(stash()).not.toBeInTheDocument();
+    await expect.element(badge).toHaveFocus();
+
+    await press("{Enter}");
+    await expect.element(stash()).toBeInTheDocument();
+
+    await focus(page.getByRole("button", { name: "Delete stashed prompt" }).first().element());
+    await press("{Enter}");
+    const remainingRestore = stash().getByRole("button", {
+      name: "Restore stashed prompt: second prompt",
+    });
+    await expect.element(remainingRestore).toHaveFocus();
+
+    await focus(page.getByRole("button", { name: "Delete stashed prompt" }).element());
+    await press("{Enter>3/}");
+    await expect.element(stash()).not.toBeInTheDocument();
+    await expect.element(badge).not.toBeInTheDocument();
+    await expect.element(editor()).toHaveFocus();
+    await expect.element(editor()).toHaveValue("Unsent draft");
+    await press("{Enter}");
+    expect((editor().element() as HTMLTextAreaElement).value).toContain("\n");
+  }
+
+  {
+    await using _screen = await render(<Composer initialOpen={false} />);
+    const timelineButton = page.getByRole("button", { name: "Fork from this response" });
+    await focus(timelineButton.element());
+    await press("{Control>}s{/Control}");
+    await expect.element(stash()).toBeInTheDocument();
+    await expect.element(editor()).toHaveFocus();
+
+    await userEvent.click(page.getByRole("button", { name: "Close stash" }));
+    await expect.element(stash()).not.toBeInTheDocument();
+    await expect.element(editor()).toHaveFocus();
+
+    await focus(timelineButton.element());
+    await press("{Control>}s{/Control}");
+    await expect.element(stash()).toBeInTheDocument();
+    const search = page.getByRole("textbox", { name: "Search threads" });
+    await userEvent.click(search);
+    await expect.element(stash()).not.toBeInTheDocument();
+    await expect.element(search).toHaveFocus();
+
+    await focus(timelineButton.element());
+    await press("{Control>}s{/Control}");
+    await expect.element(stash()).toBeInTheDocument();
+    await focus(
+      stash().getByRole("button", { name: "Restore stashed prompt: first prompt" }).element(),
+    );
+    await press("{Control>}{Backspace}{/Control}");
+    await expect
+      .element(stash().getByRole("button", { name: "Restore stashed prompt: second prompt" }))
+      .toHaveFocus();
+    await focus(page.getByRole("button", { name: "Delete stashed prompt" }).element());
+    await press("{Enter}");
+    await expect.element(stash()).not.toBeInTheDocument();
+    await expect.element(timelineButton).toHaveFocus();
+  }
+
+  {
+    await using _screen = await render(<Composer initialOpen={false} />);
+    const timelineButton = page.getByRole("button", { name: "Fork from this response" });
+    await focus(timelineButton.element());
+    await press("{Control>}s{/Control}");
+    await expect.element(editor()).toHaveFocus();
+    await userEvent.click(page.getByRole("button", { name: "Delete stashed prompt" }).first());
+    await expect.element(editor()).toHaveFocus();
+    await userEvent.click(page.getByRole("button", { name: "Delete stashed prompt" }));
+    await expect.element(stash()).not.toBeInTheDocument();
+    await expect.element(editor()).toHaveFocus();
+  }
+
+  {
+    await using _screen = await render(<Composer initialOpen={false} />);
+    const timelineButton = page.getByRole("button", { name: "Fork from this response" });
+    await focus(timelineButton.element());
+    await press("{Control>}s{/Control}");
+    await expect.element(editor()).toHaveFocus();
+    await press("{Control>}{Backspace}{/Control}");
+    await press("{Control>}{Backspace}{/Control}");
+    await expect.element(stash()).not.toBeInTheDocument();
+    await expect.element(editor()).toHaveFocus();
+  }
+
+  {
+    await using _screen = await render(<Composer initialOpen={false} disabled />);
+    const badge = page.getByRole("button", { name: /Open stash/ });
+    await focus(badge.element());
+    await press("{Enter}");
+    await expect.element(stash()).toBeInTheDocument();
+    await press("{Control>}{Backspace}{/Control}");
+    await press("{Control>}{Backspace}{/Control}");
+    await expect.element(stash()).not.toBeInTheDocument();
+    await expect.element(badge).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Continue", exact: true })).toHaveFocus();
+  }
+
+  {
+    await using _screen = await render(<Composer initialOpen={false} />);
+    const badge = page.getByRole("button", { name: /Open stash/ });
+    expect(document.activeElement).toBe(document.body);
+
+    await userEvent.click(badge);
+    await expect.element(stash()).toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Close stash" }));
+    await expect.element(stash()).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(document.body);
+
+    await userEvent.click(badge);
+    await expect.element(stash()).toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Delete stashed prompt" }).first());
+    await userEvent.click(page.getByRole("button", { name: "Delete stashed prompt" }));
+    await expect.element(stash()).not.toBeInTheDocument();
+    await expect.element(badge).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(document.body);
+  }
+
+  {
+    const realMatchMedia = window.matchMedia.bind(window);
+    using _mm = vi.spyOn(window, "matchMedia").mockImplementation((query) =>
+      query === "(pointer: coarse)"
+        ? ({
+            matches: true,
+            media: query,
+            onchange: null,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            addListener: () => {},
+            removeListener: () => {},
+            dispatchEvent: () => false,
+          } as MediaQueryList)
+        : realMatchMedia(query),
+    );
+    await using _screen = await render(<Composer initialOpen={false} />);
+    const badge = page.getByRole("button", { name: /Open stash/ });
+    await focus(badge.element());
+    await press("{Enter}");
+    await expect.element(stash()).toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Delete stashed prompt" }).first());
+    await userEvent.click(page.getByRole("button", { name: "Delete stashed prompt" }));
+    await expect.element(stash()).not.toBeInTheDocument();
+    await expect.element(badge).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(document.body);
+  }
 });

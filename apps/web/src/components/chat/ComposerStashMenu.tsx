@@ -17,7 +17,7 @@ const COMPOSER_TEXTBOX_SELECTOR = 'textarea, [role="textbox"]';
 const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 // A stash action can close the menu before the held key stops repeating.
-function suppressHeldKey(key: "Backspace" | "Enter", composerForm: HTMLFormElement | null) {
+function suppressHeldKey(key: "Backspace" | "Enter", composerForm: Element | null) {
   const heldKey = new AbortController();
   const capture = { capture: true, signal: heldKey.signal };
   const onKey = (event: KeyboardEvent) => {
@@ -102,7 +102,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   onDelete: (entry: PromptStashEntry) => void;
   onClose: () => void;
 }) {
-  const { entries, stashShortcutLabel, composerFormRef, onRestore, onDelete, onClose } = props;
+  const { entries, stashShortcutLabel, composerFormRef, onRestore, onClose } = props;
   const gt = useGT();
   const m = useMessages();
   const [highlightedId, setHighlightedId] = useState<string | null>(entries[0]?.id ?? null);
@@ -110,6 +110,18 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   const highlightedEntry = entries.find((entry) => entry.id === highlightedId) ?? entries[0];
   const drawerRef = useRef<HTMLDivElement>(null);
   const focusBeforeOpenRef = useRef<HTMLElement | null>(null);
+  const restoreFocusRef = useRef(false);
+  const focus = (el?: HTMLElement | null) => el?.focus({ preventScroll: true });
+  const onDelete = (entry: PromptStashEntry) => {
+    const el = document.activeElement;
+    const row = drawerRef.current?.contains(el) ? el?.closest("[data-stash-entry]") : null;
+    if (row?.getAttribute("data-stash-entry") === entry.id)
+      focus((row.nextElementSibling ?? row.previousElementSibling)?.querySelector("button"));
+    if (entries.length === 1 && drawerRef.current?.contains(el)) restoreFocusRef.current = true;
+    if (entries.length === 1 && el?.closest('[data-prompt-stash-badge="true"]'))
+      restoreFocusRef.current = true;
+    props.onDelete(entry);
+  };
 
   // Both listeners read entries, highlight and callbacks at event time, so they subscribe
   // once for the menu's lifetime instead of on every highlight change.
@@ -231,6 +243,14 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown, true);
+      if (!restoreFocusRef.current || document.activeElement !== document.body) return;
+      if (window.matchMedia("(pointer: coarse)").matches) return;
+      const form = composerFormRef.current;
+      const opener = focusBeforeOpenRef.current?.isConnected ? focusBeforeOpenRef.current : null;
+      focus(opener ?? form?.querySelector<HTMLElement>(COMPOSER_TEXTBOX_SELECTOR));
+      if (document.activeElement === document.body)
+        focus(form?.querySelector<HTMLElement>('button:not(:disabled,[aria-disabled="true"])'));
+      suppressHeldKey("Enter", opener?.contains(document.activeElement) ? opener : form);
     };
   }, []);
 
@@ -246,7 +266,10 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
         aria-label={gt`Close stash`}
         aria-expanded="true"
         onPointerDown={(event) => event.preventDefault()}
-        onClick={onClose}
+        onClick={() => {
+          restoreFocusRef.current = Boolean(drawerRef.current?.contains(document.activeElement));
+          onClose();
+        }}
       >
         <ComposerBanner.Icon>
           <BookmarkIcon />
