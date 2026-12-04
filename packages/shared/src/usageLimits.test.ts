@@ -210,6 +210,47 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+  it.each([
+    ["3p-5h", "gemini-4-carbon", false],
+    ["gemini-5h", "gemini-4-carbon", true],
+    ["3p-5h", "claude-opus-5-5", true],
+    ["gemini-5h", "claude-opus-5-5", false],
+    ["3p-5h", undefined, true],
+  ] as const)(
+    "matches the antigravity pool %s to a default alias for %s",
+    (id, defaultSlug, usesFallback) => {
+      const defaultSelection = { ...selection, model: "antigravity-default" };
+      expect(
+        resolveNewThreadModelSelection({
+          ...defaults,
+          defaultSelection,
+          providers: [
+            provider({
+              driver: ProviderDriverKind.make("antigravity"),
+              models:
+                defaultSlug === undefined
+                  ? []
+                  : [
+                      {
+                        slug: defaultSlug,
+                        name: defaultSlug,
+                        isCustom: false,
+                        isDefault: true,
+                        aliases: [defaultSelection.model],
+                        capabilities: null,
+                      },
+                    ],
+              usageLimits: {
+                checkedAt: limited.checkedAt,
+                windows: [{ ...window, id, usedPercent: 100 }],
+              },
+            }),
+            available,
+          ],
+        }).selection,
+      ).toEqual(usesFallback ? fallback : defaultSelection);
+    },
+  );
 });
 
 describe("pace", () => {

@@ -533,6 +533,33 @@ describe("mobile model options", () => {
       ).toBeUndefined();
     });
 
+    it("keeps a saved default alias on the catalog row that carries it", () => {
+      const saved = { ...selection, model: "antigravity-default" };
+      const aliasConfig = {
+        ...config,
+        providers: config.providers.map((provider) => ({
+          ...provider,
+          models: provider.models.flatMap((entry) => [
+            { ...entry, slug: "gemini-3.1-pro-low", isDefault: false },
+            { ...entry, aliases: [saved.model] },
+          ]),
+        })),
+      };
+
+      expect(isModelSelectionUnavailable(aliasConfig, saved, null)).toBe(false);
+      const options = buildModelOptions(aliasConfig, saved, undefined, null);
+      expect(options.map((option) => option.key)).toEqual([
+        "google_work:gemini-3.1-pro-low",
+        `google_work:${model.slug}`,
+      ]);
+      expect(options[1]).toMatchObject({ label: model.name, isDefault: true });
+      expect(options[1]?.isUnavailable).not.toBe(true);
+      expect(options[1]?.selection).toBe(saved);
+
+      // A catalog with no row for the alias still reports the selection as missing.
+      expect(isModelSelectionUnavailable(config, saved, null)).toBe(true);
+    });
+
     it("uses configured instance metadata when provider status is missing", () => {
       const missingStatusConfig = {
         providers: [],

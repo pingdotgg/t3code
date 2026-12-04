@@ -43,6 +43,7 @@ import {
 } from "../antigravityAuthSupport.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import * as ModelManifest from "../ModelManifest.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -106,6 +107,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly installState?: ProviderInstallState;
     /** The states an install started by `start` passes through, the first one included. */
     readonly installSteps?: ReadonlyArray<ProviderInstallState>;
+    /** Replaces the chat default that the bundled manifest names. */
+    readonly defaultChatModel?: string;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -114,6 +117,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const nodePath = yield* HostProcess.ExecutablePath;
   const baseEnv = yield* HostProcess.Environment;
+  const bundledCatalog = yield* ModelCatalog.ModelCatalog;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-driver-" });
   const instanceId = ProviderInstanceId.make(path.basename(root));
   const mockAgentPath = yield* path.fromFileUrl(
@@ -305,6 +309,16 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   }).pipe(
     Effect.provide(layerInstallation),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observedSpawner),
+    Effect.provideService(
+      ModelCatalog.ModelCatalog,
+      options.defaultChatModel === undefined
+        ? bundledCatalog
+        : ModelCatalog.ModelCatalog.of({
+            ...bundledCatalog,
+            current: () =>
+              Effect.succeed({ models: [], defaultChatModel: options.defaultChatModel }),
+          }),
+    ),
   );
   const refresh = instance.refreshModels;
   if (!refresh) return yield* Effect.die("Antigravity does not expose model refresh.");
@@ -972,6 +986,126 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(yield* fs.exists(legacyRoot)).toBe(false);
       }),
   );
+
+  // The mock agent starts on `gemini-test-low` and also lists `gemini-test-high`.
+  for (const [name, defaultChatModel, advertised, other] of [
+    [
+      "the listed family of a manifest default from runtime 1.3",
+      "gemini-test-high-high",
+      "gemini-test-high",
+      "gemini-test-low",
+    ],
+    [
+      "the account default when the manifest default is not offered",
+      undefined,
+      "gemini-test-low",
+      "gemini-test-high",
+    ],
+  ] as const) {
+    it.effect.skipIf(windowsHost)(`shows and requests ${name} for the default alias`, () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness(defaultChatModel === undefined ? {} : { defaultChatModel });
+        yield* h.refresh();
+        const advertisedDefault = h.instance.snapshot.getSnapshot.pipe(
+          Effect.map((snapshot) =>
+            snapshot.models
+              .filter((model) => model.isDefault || model.aliases !== undefined)
+              .map((model) => [model.slug, model.aliases]),
+          ),
+        );
+        expect(yield* advertisedDefault).toEqual([[advertised, [ANTIGRAVITY_DEFAULT_MODEL]]]);
+
+        const threadId = ThreadId.make("thread-antigravity-default-alias");
+        const selected = { instanceId: h.instance.instanceId, model: other };
+        const modelSelection = { ...selected, model: ANTIGRAVITY_DEFAULT_MODEL };
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-default-" });
+            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: workspace,
+            });
+            const session = yield* h.instance.orchestrationAdapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make("provider-session-default-alias"),
+              modelSelection: selected,
+              runtimePolicy,
+            });
+            const providerThread = yield* session.ensureThread({
+              threadId,
+              modelSelection: selected,
+              runtimePolicy,
+            });
+            // The session is now warm on the other model; the next turn goes back to Default.
+            const now = yield* DateTime.now;
+            yield* session.startTurn({
+              appThread: {
+                createdBy: "user",
+                creationSource: "web",
+                id: threadId,
+                projectId: ProjectId.make("project-antigravity-default-alias"),
+                title: "Antigravity default alias",
+                providerInstanceId: h.instance.instanceId,
+                modelSelection,
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                branch: null,
+                worktreePath: null,
+                activeProviderThreadId: providerThread.id,
+                lineage: {
+                  parentThreadId: null,
+                  relationshipToParent: null,
+                  rootThreadId: threadId,
+                },
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+                archivedAt: null,
+                settledOverride: null,
+                settledAt: null,
+                lastVisitedAt: null,
+                deletedAt: null,
+              },
+              threadId,
+              runId: RunId.make("run-antigravity-default-alias"),
+              runOrdinal: 1,
+              providerTurnOrdinal: 1,
+              attemptId: RunAttemptId.make("attempt-antigravity-default-alias"),
+              rootNodeId: NodeId.make("node-antigravity-default-alias"),
+              providerThread,
+              message: {
+                createdBy: "user",
+                creationSource: "web",
+                messageId: MessageId.make("message-antigravity-default-alias"),
+                text: "Say ok.",
+                attachments: [],
+              },
+              modelSelection,
+              runtimePolicy,
+            });
+            yield* session.events.pipe(
+              Stream.takeUntil((event) => event.type === "turn.terminal"),
+              Stream.runDrain,
+            );
+          }),
+        );
+
+        expect(
+          (yield* h.readRequests)
+            .filter(
+              (request) =>
+                request.method === "session/set_config_option" &&
+                request.params?.configId === "model",
+            )
+            .map((request) => request.params?.value)
+            .at(-1),
+        ).toBe(advertised);
+        expect(yield* advertisedDefault).toEqual([[advertised, [ANTIGRAVITY_DEFAULT_MODEL]]]);
+        yield* h.assertClosed;
+      }),
+    );
+  }
 
   it.effect.skipIf(windowsHost)(
     "keeps catalog default thinking levels when a chat session selects another level",

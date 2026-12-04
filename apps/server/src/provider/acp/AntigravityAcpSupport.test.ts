@@ -262,6 +262,40 @@ describe("applyAntigravityAcpModelSelection", () => {
     }),
   );
 
+  it.effect("selects the listed family for the alias, and the 1.3 ID only when it is saved", () =>
+    Effect.gen(function* () {
+      const configOptions = [
+        {
+          ...modelConfig,
+          currentValue: "gemini-4-carbon",
+          options: [
+            { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+            { value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+          ],
+        },
+      ];
+      const { runtime, selections } = makeModelRuntime(configOptions);
+      const model = yield* applyAntigravityAcpModelSelection({
+        runtime,
+        model: ANTIGRAVITY_DEFAULT_MODEL,
+        defaultModel: "gemini-3.8-flash-high",
+        mapError: (cause) => cause,
+      });
+      expect(model).toBe("gemini-3.8-flash");
+      expect(selections).toEqual(["gemini-3.8-flash"]);
+
+      const { runtime: saved, selections: savedSelections } = makeModelRuntime(configOptions);
+      const savedModel = yield* applyAntigravityAcpModelSelection({
+        runtime: saved,
+        model: "gemini-3.8-flash-high",
+        defaultModel: "gemini-3.8-flash-high",
+        mapError: (cause) => cause,
+      });
+      expect(savedModel).toBe("gemini-3.8-flash");
+      expect(savedSelections).toEqual(["model=gemini-3.8-flash-high (unlisted)"]);
+    }),
+  );
+
   it.effect.each(["gemini-removed", "Gemini saved", "gemini-saved[reasoning=high]"])(
     "rejects unavailable or non-native model ID %s without selecting a fallback",
     (model) =>
