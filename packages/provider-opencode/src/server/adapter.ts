@@ -1130,6 +1130,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         );
         // Busy children outlive parent settlement; keep their server open.
         const busySessionIds = new Set<string>();
+        // Re-adding T3's server replaces OpenCode's MCP client and drops calls busy sessions or an
+        // offered wake have in flight. Called only after the session is set up.
+        const mcpClientInUse = () =>
+          busySessionIds.size > 0 ||
+          Array.from(threads.values()).some((state) => state.wake?.offered === true);
         let appliedMcpAuthorization: string | undefined;
         const syncT3Mcp = Effect.fnUntraced(function* (mcp: typeof mcpSession) {
           if (
@@ -1139,6 +1144,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           ) {
             return;
           }
+          // A session can turn busy after the manager chose to rotate; keep the held token then.
+          if (appliedMcpAuthorization !== undefined && mcpClientInUse()) return;
           const added = yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({
               name: "t3-code",
@@ -3736,13 +3743,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           instanceId: options.instanceId,
           driver: OPENCODE_PROVIDER,
           providerSessionId: input.providerSessionId,
-          // Re-adding T3's server replaces OpenCode's MCP client and drops calls busy sessions or an
-          // offered wake have in flight, so a new token waits until they settle.
           get mcpCredentialRotation() {
-            return busySessionIds.size > 0 ||
-              Array.from(threads.values()).some((state) => state.wake?.offered === true)
-              ? ("none" as const)
-              : ("live" as const);
+            return mcpClientInUse() ? ("none" as const) : ("live" as const);
           },
           providerSession: sessionEntity,
           events: Stream.fromEffectRepeat(Queue.take(events)),
