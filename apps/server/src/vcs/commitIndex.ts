@@ -53,7 +53,7 @@ export const prepareCommitAllIndex = Effect.fn("GitVcsDriver.commit.prepareIndex
       execute({
         operation,
         cwd,
-        args: index ? [...privateIndexConfig, "-c", "core.hooksPath=/dev/null", ...args] : args,
+        args: index ? [...privateIndexConfig, ...args] : args,
         ...(index === undefined ? {} : { env: { GIT_INDEX_FILE: index } }),
       });
     const location = (yield* git(["rev-parse", "--git-path", "index"])).stdout.replace(/\n$/, "");
