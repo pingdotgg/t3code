@@ -910,11 +910,13 @@ describe("sortSidebarV2ProjectGroups", () => {
       {
         ...makeProject({ id: olderProjectId, title: "A older project" }),
         projectKey: "logical-older",
+        memberProjects: [],
         memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: olderProjectId }],
       },
       {
         ...makeProject({ id: newerProjectId, title: "Z newer project" }),
         projectKey: "logical-newer",
+        memberProjects: [],
         memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: newerProjectId }],
       },
     ];
@@ -946,6 +948,41 @@ describe("sortSidebarV2ProjectGroups", () => {
         (project) => project.projectKey,
       ),
     ).toEqual(["logical-newer", "logical-older"]);
+  });
+
+  it("keeps pinned projects in pin order as project activity changes", () => {
+    const firstPin = "2026-03-09T10:01:00.000Z";
+    const secondPin = "2026-03-09T10:02:00.000Z";
+    const projects = [
+      { key: "A", pins: [null, firstPin] },
+      { key: "B", pins: [secondPin] },
+      { key: "C", pins: [null] },
+      { key: "D", pins: [null] },
+    ].map(({ key, pins }) => {
+      const id = ProjectId.make(key);
+      return {
+        ...makeProject({ id, title: key }),
+        projectKey: key,
+        memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: id }],
+        memberProjects: pins.map((pinnedAt) => ({ pinnedAt })),
+      };
+    });
+    const order = (keys: string[]) =>
+      sortSidebarV2ProjectGroups(
+        projects,
+        keys.map((key, index) =>
+          makeThread({
+            id: ThreadId.make(`thread-${key}`),
+            projectId: ProjectId.make(key),
+            updatedAt: `2026-03-09T10:0${index}:00.000Z`,
+          }),
+        ),
+        "updated_at",
+        new Set(),
+      ).map(({ projectKey }) => projectKey);
+
+    expect(order(["A", "B", "C", "D"])).toEqual(["A", "B", "D", "C"]);
+    expect(order(["B", "A", "D", "C"])).toEqual(["A", "B", "C", "D"]);
   });
 });
 
