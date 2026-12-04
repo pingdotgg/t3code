@@ -437,6 +437,12 @@ export interface ThreadFeedProps {
   readonly usesAutomaticContentInsets?: boolean;
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
+  /** How far the list rests from its end, in points; 0 while it follows the end. */
+  readonly onDistanceFromEndChange?: (distance: number) => void;
+  /** The list's height minus its content's: positive for a thread too short to fill the screen. */
+  readonly onContentSlackChange?: (slack: number) => void;
+  /** How far the content can go up before its first row crosses the list's top edge. */
+  readonly onTopRoomChange?: (room: number) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
@@ -3202,7 +3208,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const locale = useLocale();
   const m = useMessages();
   const formatMessageTime = useMessageTimeFormatter();
-  const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
+  const {
+    listRef,
+    onIsAtEndChange,
+    onDistanceFromEndChange,
+    onContentSlackChange,
+    onTopRoomChange,
+    onHeaderMaterialVisibilityChange,
+  } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);
   const guestShare = useThreadGuestShare(props.detailRef);
   const deviceType = useDeviceType();
@@ -3885,6 +3898,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The content's real height, as the scroll view lays it out, rows and padding included.
+  const nativeContentHeight = useRef<number | null>(null);
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
@@ -3898,8 +3913,31 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
     onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    onDistanceFromEndChange?.(
+      settling || state.isFollowingEnd ? 0 : Math.max(0, state.distanceFromEnd),
+    );
+    // How much taller the list is than its content; a short thread has the difference to spare.
+    const contentHeight = nativeContentHeight.current;
+    onContentSlackChange?.(
+      settling || contentHeight === null ? 0 : state.scrollLength - contentHeight,
+    );
+    // All the content can be raised before its first row leaves the list: the scroll offset plus
+    // what lies above that row, which is the top clearance and, in a short thread, the room the
+    // list adds to sit the rows at the end.
+    const itemsEnd = feedContentEnd(state);
+    const aboveFirstRow =
+      contentHeight !== null && itemsEnd !== undefined
+        ? Math.max(0, contentHeight - itemsEnd)
+        : topContentInset + FEED_PADDING_TOP;
+    onTopRoomChange?.(
+      settling ? Number.POSITIVE_INFINITY : Math.max(0, state.scroll) + aboveFirstRow,
+    );
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
+  const handleContentSizeChange = (_width: number, height: number) => {
+    nativeContentHeight.current = height;
+    handleMetricsChange();
+  };
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     reportHeaderMaterialVisibility(
       event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
@@ -4519,6 +4557,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
             }}
             onLayout={handleMetricsChange}
+            onContentSizeChange={handleContentSizeChange}
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
             scrollEventThrottle={16}

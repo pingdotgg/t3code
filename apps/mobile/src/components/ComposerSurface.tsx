@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { I18nManager, Platform, type ViewStyle } from "react-native";
+import { I18nManager, Platform, useWindowDimensions, type ViewStyle } from "react-native";
 import Animated, {
+  Easing,
   FadeIn,
   type LayoutAnimationFunction,
   ReduceMotion,
@@ -26,6 +27,9 @@ import { MOBILE_TYPOGRAPHY } from "../lib/typography";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { GlassSurface } from "./ui/GlassSurface";
 
+/** Whether the composer eases its own height, so the screen has to follow it on the UI thread. */
+export const COMPOSER_EASES_HEIGHT = Platform.OS === "android";
+
 const COLLAPSED_EDITOR_DEFAULT_INSET = 6;
 // iOS puts line-height slack above glyphs. DM Sans's lowercase midline is
 // descender (0.31em) + half x-height (0.504em) above the line bottom.
@@ -43,41 +47,86 @@ function collapsedEditorInset(text: ScaledTextRole): number {
 const EXPANDED_EDITOR_INSET = 14;
 // Room under the expanded editor for the toolbar row.
 const EXPANDED_EDITOR_BOTTOM = 52;
+// The toolbar row under the stacked editor, and the height the text row is centred in. Giving both
+// rows the same height makes the text and the controls sit the same distance from the surface
+// edges at every density, font scale and form factor, with no per-device offsets.
+const STACKED_ROW_HEIGHT = 44;
+// Material "emphasized decelerate": the field leaves quickly and settles softly, as in Telegram's
+// and Claude's input rows.
+const STACKED_HEIGHT_TIMING = {
+  duration: 180,
+  easing: Easing.bezier(0.2, 0, 0, 1),
+  reduceMotion: ReduceMotion.System,
+} as const;
 
-export function useCompactComposerEditor(text: ScaledTextRole, value: string, animate: boolean) {
+export function useCompactComposerEditor(
+  text: ScaledTextRole,
+  value: string,
+  animate: boolean,
+  stacked = false,
+) {
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [compactWidth, setCompactWidth] = useState(0);
   const contentHeight = contentSize.height;
   const rowWidth = useSharedValue(0);
   const editorX = useSharedValue(0);
   const editorWidth = useSharedValue(0);
-  const inset =
-    Platform.OS === "android" ? COLLAPSED_EDITOR_DEFAULT_INSET : collapsedEditorInset(text);
-  const minimum = Math.max(INLINE_EDITOR_HEIGHT, Math.ceil(text.lineHeight) + 2 * inset);
-  const height = Math.max(
-    minimum,
-    Math.min(text.lineHeight * 4 + 2 * inset, contentHeight + 2 * inset),
-  );
+  const lineBox = Math.ceil(text.lineHeight);
+  const inset = stacked
+    ? // Centre one line in the toolbar-height row; a taller line keeps the regular inset. The
+      // native side takes whole dp, so round down instead of letting it truncate.
+      Math.max(COLLAPSED_EDITOR_DEFAULT_INSET, Math.floor((STACKED_ROW_HEIGHT - lineBox) / 2))
+    : Platform.OS === "android"
+      ? COLLAPSED_EDITOR_DEFAULT_INSET
+      : collapsedEditorInset(text);
+  const minimum = Math.max(INLINE_EDITOR_HEIGHT, lineBox + 2 * inset);
+  const maxLines = stacked && windowWidth > windowHeight && windowHeight < 500 ? 3 : 4;
+  const maxHeight = Math.max(minimum, text.lineHeight * maxLines + 2 * inset);
+  const height = Math.max(minimum, Math.min(maxHeight, contentHeight + 2 * inset));
   // A line that fits the expanded editor may still overflow its compact slot.
   // Compare its measured width too so widening cannot trigger a collapse loop.
   const isExpanded =
-    value.length > 0 &&
-    (contentHeight > text.lineHeight * 1.5 ||
-      (compactWidth > 0 && contentSize.width > compactWidth));
+    stacked ||
+    (value.length > 0 &&
+      (contentHeight > text.lineHeight * 1.5 ||
+        (compactWidth > 0 && contentSize.width > compactWidth)));
   const compactRowHeight = Math.max(44, minimum);
   const compactBottom = (compactRowHeight - minimum) / 2;
   const isRTL = I18nManager.isRTL;
   const expandedRowHeight = height + EXPANDED_EDITOR_BOTTOM;
   const expansion = useDerivedValue(() => {
     const target = isExpanded ? 1 : 0;
-    return animate
+    return animate && !stacked
       ? withTiming(target, {
           duration: COMPOSER_TRANSITION_DURATION_MS,
           reduceMotion: ReduceMotion.System,
         })
       : target;
   });
+  const viewportHeight = useDerivedValue(() =>
+    stacked && animate ? withTiming(height, STACKED_HEIGHT_TIMING) : height,
+  );
+  // True while the height is still moving; the screen follows it on the UI thread meanwhile.
+  const isResizing = useDerivedValue(
+    () => stacked && animate && Math.abs(viewportHeight.value - height) > 0.5,
+  );
+  // How much taller than its one-line minimum the editor is right now, frame by frame.
+  const growth = useDerivedValue(() => (stacked ? viewportHeight.value - minimum : 0));
   const editorStyle = useAnimatedStyle(() => {
+    if (stacked) {
+      // Keep room for the next line in the native editor: Android can scroll
+      // to the new caret before the animated viewport receives the size event.
+      return {
+        position: "absolute",
+        overflow: "hidden",
+        opacity: 1,
+        height: viewportHeight.value,
+        top: 0,
+        left: EXPANDED_EDITOR_INSET,
+        right: EXPANDED_EDITOR_INSET,
+      };
+    }
     const compactInsets = compactEditorInsets({
       slotX: editorX.value,
       slotWidth: editorWidth.value,
@@ -101,15 +150,19 @@ export function useCompactComposerEditor(text: ScaledTextRole, value: string, an
     };
   });
   const containerStyle = useAnimatedStyle(() => ({
-    height: compactRowHeight + (expandedRowHeight - compactRowHeight) * expansion.value,
+    height: stacked
+      ? viewportHeight.value + STACKED_ROW_HEIGHT
+      : compactRowHeight + (expandedRowHeight - compactRowHeight) * expansion.value,
   }));
   return {
     isExpanded,
+    isResizing,
+    growth,
     containerStyle,
     // The expanded toolbar takes the row the text is leaving; reveal it once the text has lifted.
     // An entering animation hides it from its first frame, which a shared-value opacity cannot.
     toolbarControlsEntering:
-      animate && isExpanded
+      animate && isExpanded && !stacked
         ? FadeIn.delay(COMPOSER_TRANSITION_DURATION_MS / 2)
             .duration(COMPOSER_TRANSITION_DURATION_MS / 2)
             .reduceMotion(ReduceMotion.System)
@@ -134,9 +187,21 @@ export function useCompactComposerEditor(text: ScaledTextRole, value: string, an
       onContentSizeChange: (size: { width: number; height: number }) => {
         setContentSize(size);
       },
-      style: { flex: 1 },
+      style: stacked
+        ? ({ position: "absolute", top: 0, left: 0, right: 0, height: maxHeight } as const)
+        : { flex: 1 },
     },
   };
+}
+
+/** The thread composer's editor: it animates while focused on iOS and Android, and is stacked on Android. */
+export function useThreadComposerEditor(text: ScaledTextRole, value: string, focused: boolean) {
+  return useCompactComposerEditor(
+    text,
+    value,
+    focused && (Platform.OS === "ios" || COMPOSER_EASES_HEIGHT),
+    COMPOSER_EASES_HEIGHT,
+  );
 }
 
 export const COMPOSER_TRANSITION_DURATION_MS = 220;
@@ -234,6 +299,9 @@ export function ComposerSurface(props: {
 
 /** Space below the composer pill, inside the bottom inset it is given. */
 export const COMPOSER_BOTTOM_GUTTER = 6;
+// Android gesture navigation insets stay at or under this; three-button navigation is taller.
+const GESTURE_NAV_MAX_INSET = 32;
+const GESTURE_NAV_COMPOSER_TUCK = 8;
 
 /** Control size and pill shape: larger beside a sidebar tab picker and on iPad. */
 export function useComposerChrome() {
@@ -270,12 +338,18 @@ export function useComposerBottomInset() {
     (Platform.OS === "ios" && Platform.isPad
       ? Math.max(bottomSafeArea, 12) - (layout.usesSplitView ? 5 : 0)
       : undefined);
+  // Gesture navigation reserves a strip that only the thin pill uses, so the composer sits lower.
+  // A three-button bar is taller and opaque, so its full inset stays.
+  const gestureNavTuck =
+    Platform.OS === "android" && bottomSafeArea > 0 && bottomSafeArea <= GESTURE_NAV_MAX_INSET
+      ? GESTURE_NAV_COMPOSER_TUCK
+      : 0;
   // The Duo's floating sidebar pill ends three points below the composer's usual gutter.
   return Math.max(
     0,
     (alignedBottomInset !== undefined
       ? alignedBottomInset - COMPOSER_BOTTOM_GUTTER
-      : Math.max(bottomSafeArea, 12)) - (hasSidebarTabBar ? 3 : 0),
+      : Math.max(bottomSafeArea - gestureNavTuck, 12)) - (hasSidebarTabBar ? 3 : 0),
   );
 }
 
