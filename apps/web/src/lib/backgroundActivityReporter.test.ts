@@ -87,45 +87,6 @@ describe("wasRecentlyInteracted", () => {
 });
 
 describe("layer", () => {
-  const channels = new Map<string, Set<FakeBroadcastChannel>>();
-
-  class FakeBroadcastChannel {
-    private readonly listeners = new Set<(event: MessageEvent) => void>();
-    readonly name: string;
-
-    constructor(name: string) {
-      this.name = name;
-      let group = channels.get(name);
-      if (!group) {
-        group = new Set();
-        channels.set(name, group);
-      }
-      group.add(this);
-    }
-
-    addEventListener(type: string, listener: (event: MessageEvent) => void) {
-      if (type === "message") this.listeners.add(listener);
-    }
-
-    removeEventListener(type: string, listener: (event: MessageEvent) => void) {
-      if (type === "message") this.listeners.delete(listener);
-    }
-
-    postMessage(data: unknown) {
-      for (const peer of channels.get(this.name) ?? []) {
-        if (peer === this) continue;
-        for (const listener of peer.listeners) {
-          listener({ data } as MessageEvent);
-        }
-      }
-    }
-
-    close() {
-      channels.get(this.name)?.delete(this);
-      this.listeners.clear();
-    }
-  }
-
   let windowTarget: EventTarget;
   let documentTarget: EventTarget;
   let visibilityState: "visible" | "hidden";
@@ -133,7 +94,6 @@ describe("layer", () => {
 
   beforeEach(() => {
     reports.length = 0;
-    channels.clear();
     windowTarget = new EventTarget();
     documentTarget = new EventTarget();
     visibilityState = "visible";
@@ -151,7 +111,6 @@ describe("layer", () => {
       },
       hasFocus: () => focused,
     });
-    vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
   });
 
   afterEach(() => {
@@ -241,39 +200,71 @@ describe("layer", () => {
       }),
   );
 
-  it.effect("stops periodic heartbeats while hidden and resumes immediately when visible", () =>
-    Effect.gen(function* () {
-      const entries = yield* SubscriptionRef.make(
-        new Map([[EnvironmentId.make("environment-hidden-test"), {}]]),
-      );
-      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
-        entries,
-        run: () => Effect.void,
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+  it.effect(
+    "keeps renewing hidden tab leases within the 120s TTL while reporting visibility changes immediately",
+    () =>
+      Effect.gen(function* () {
+        const entries = yield* SubscriptionRef.make(
+          new Map([[EnvironmentId.make("environment-hidden-test"), {}]]),
+        );
+        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
+          run: () => Effect.void,
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
 
-      yield* Layer.build(
-        layer.pipe(Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry))),
-      );
-      yield* TestClock.adjust("1 second");
-      expect(reports).toHaveLength(1);
+        yield* Layer.build(
+          layer.pipe(
+            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+          ),
+        );
+        yield* TestClock.adjust("1 second");
+        expect(reports).toHaveLength(1);
 
-      visibilityState = "hidden";
-      focused = false;
-      documentTarget.dispatchEvent(new Event("visibilitychange"));
-      yield* TestClock.adjust("1 second");
-      expect(reports).toHaveLength(2);
-      expect(reports.at(-1)).toMatchObject({ visible: false, appState: "background" });
+        visibilityState = "hidden";
+        focused = false;
+        documentTarget.dispatchEvent(new Event("visibilitychange"));
+        yield* TestClock.adjust("1 second");
+        expect(reports).toHaveLength(2);
+        expect(reports.at(-1)).toMatchObject({
+          visible: false,
+          focused: false,
+          appState: "background",
+          ttlMs: 120_000,
+        });
 
-      yield* TestClock.adjust("200 seconds");
-      expect(reports).toHaveLength(2);
+        // Duplicate unchanged hidden triggers within 25s are skipped.
+        yield* TestClock.adjust("5 seconds");
+        windowTarget.dispatchEvent(new Event("blur"));
+        yield* TestClock.adjust("1 second");
+        expect(reports).toHaveLength(2);
 
-      visibilityState = "visible";
-      focused = true;
-      documentTarget.dispatchEvent(new Event("visibilitychange"));
-      yield* TestClock.adjust("1 second");
-      expect(reports).toHaveLength(3);
-      expect(reports.at(-1)).toMatchObject({ visible: true, focused: true, appState: "active" });
-    }),
+        // Hidden tabs still renew on the 75s cadence so server leases stay active under "performance".
+        yield* TestClock.adjust("225 seconds");
+        expect(reports.length).toBeGreaterThanOrEqual(5);
+        for (let index = 2; index < reports.length; index += 1) {
+          expect(reports[index]).toMatchObject({
+            visible: false,
+            focused: false,
+            appState: "background",
+            ttlMs: 120_000,
+          });
+          const previousAt = DateTime.toEpochMillis(reports[index - 1]!.observedAt);
+          const currentAt = DateTime.toEpochMillis(reports[index]!.observedAt);
+          expect(currentAt - previousAt).toBeLessThan(reports[index - 1]!.ttlMs!);
+        }
+
+        const countBeforeVisible = reports.length;
+        visibilityState = "visible";
+        focused = true;
+        documentTarget.dispatchEvent(new Event("visibilitychange"));
+        yield* TestClock.adjust("1 second");
+        expect(reports).toHaveLength(countBeforeVisible + 1);
+        expect(reports.at(-1)).toMatchObject({
+          visible: true,
+          focused: true,
+          appState: "active",
+        });
+      }),
   );
 
   it.effect(
@@ -311,125 +302,6 @@ describe("layer", () => {
         expect(reports.map((report) => report.environmentId)).toEqual([envA]);
 
         yield* release;
-      }),
-  );
-
-  it.effect(
-    "dedupes unfocused visible tabs against a live peer tab and takes over on scope change or release",
-    () =>
-      Effect.gen(function* () {
-        focused = false;
-        const environmentId = EnvironmentId.make("environment-peer-test");
-        const entries = yield* SubscriptionRef.make(new Map([[environmentId, {}]]));
-        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
-          entries,
-          run: () => Effect.void,
-        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
-
-        yield* Layer.build(
-          layer.pipe(
-            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
-          ),
-        );
-        yield* TestClock.adjust("1 second");
-        expect(reports).toHaveLength(1);
-
-        const peer = new FakeBroadcastChannel("t3.backgroundActivity");
-        peer.postMessage({
-          type: "reported",
-          peerId: "peer-focused-tab",
-          environmentId,
-          scopesKey: JSON.stringify([{ type: "provider-status" }]),
-          sentAtMs: 70_000,
-        });
-        yield* TestClock.adjust("75 seconds");
-        expect(reports).toHaveLength(1);
-
-        // When the peer moves to different scopes, its server lease drops our scopes; take over now.
-        peer.postMessage({
-          type: "reported",
-          peerId: "peer-focused-tab",
-          environmentId,
-          scopesKey: JSON.stringify([
-            { type: "provider-status" },
-            { type: "vcs-status", cwd: "/other-repo" },
-          ]),
-          sentAtMs: 76_000,
-        });
-        yield* TestClock.adjust("1 second");
-        expect(reports).toHaveLength(2);
-
-        peer.postMessage({
-          type: "reported",
-          peerId: "peer-focused-tab",
-          environmentId,
-          scopesKey: JSON.stringify([{ type: "provider-status" }]),
-          sentAtMs: 145_000,
-        });
-        yield* TestClock.adjust("75 seconds");
-        expect(reports).toHaveLength(2);
-
-        peer.postMessage({ type: "released", peerId: "peer-focused-tab" });
-        yield* TestClock.adjust("1 second");
-        expect(reports).toHaveLength(3);
-        peer.close();
-      }),
-  );
-
-  it.effect(
-    "broadcasts per-environment release when a foreground tab hides or drops an environment",
-    () =>
-      Effect.gen(function* () {
-        const envA = EnvironmentId.make("environment-release-a");
-        const envB = EnvironmentId.make("environment-release-b");
-        const entryA = {};
-        const entryB = {};
-        const entries = yield* SubscriptionRef.make(
-          new Map([
-            [envA, entryA],
-            [envB, entryB],
-          ]),
-        );
-        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
-          entries,
-          run: () => Effect.void,
-        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
-
-        const peerMessages: Array<unknown> = [];
-        const observer = new FakeBroadcastChannel("t3.backgroundActivity");
-        observer.addEventListener("message", (event) => {
-          peerMessages.push(event.data);
-        });
-
-        yield* Layer.build(
-          layer.pipe(
-            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
-          ),
-        );
-        yield* TestClock.adjust("1 second");
-        expect([...peerMessages]).toEqual([
-          expect.objectContaining({ type: "reported", environmentId: envA }),
-          expect.objectContaining({ type: "reported", environmentId: envB }),
-        ]);
-
-        // Removing envB releases peer coverage for envB immediately without affecting envA.
-        peerMessages.length = 0;
-        yield* SubscriptionRef.set(entries, new Map([[envA, entryA]]));
-        yield* TestClock.adjust("1 second");
-        expect([...peerMessages]).toEqual([
-          expect.objectContaining({ type: "released", environmentId: envB }),
-        ]);
-
-        // Hiding the tab revokes the server foreground lease and releases peer coverage for envA.
-        peerMessages.length = 0;
-        visibilityState = "hidden";
-        focused = false;
-        documentTarget.dispatchEvent(new Event("visibilitychange"));
-        yield* TestClock.adjust("1 second");
-        expect([...peerMessages]).toEqual([
-          expect.objectContaining({ type: "released", environmentId: envA }),
-        ]);
-        observer.close();
       }),
   );
 

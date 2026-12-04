@@ -23,7 +23,6 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { randomUUID } from "./utils";
 
 const CLIENT_ID_STORAGE_KEY = "t3.backgroundActivity.clientId";
-const ACTIVITY_CHANNEL_NAME = "t3.backgroundActivity";
 const REPORT_INTERVAL_MS = 75_000;
 // Shorter than the interval, so a report that never settles cannot hold up the next one.
 const REPORT_TIMEOUT_MS = 15_000;
@@ -34,29 +33,10 @@ const UNCHANGED_SKIP_WINDOW_MS = 25_000;
 const RECENT_INTERACTION_WINDOW_MS = LEASE_TTL_MS;
 const BASELINE_SCOPES: ReadonlyArray<BackgroundScope> = [{ type: "provider-status" }];
 
-type ActivityChannelMessage =
-  | {
-      readonly type: "reported";
-      readonly peerId: string;
-      readonly environmentId: EnvironmentId;
-      readonly scopesKey: string;
-      readonly sentAtMs: number;
-    }
-  | {
-      readonly type: "released";
-      readonly peerId: string;
-      readonly environmentId?: EnvironmentId;
-    };
-
 interface LastSentReport {
   readonly entry: unknown;
   readonly generation: number | undefined;
   readonly fingerprint: string;
-  readonly sentAtMs: number;
-}
-
-interface PeerLease {
-  readonly scopesKey: string;
   readonly sentAtMs: number;
 }
 
@@ -148,10 +128,6 @@ function createActivityReport(
   };
 }
 
-function scopesFingerprint(scopes: ReadonlyArray<BackgroundScope>): string {
-  return JSON.stringify(scopes);
-}
-
 function reportFingerprint(report: ClientActivityReportInput): string {
   return JSON.stringify([
     report.clientId,
@@ -162,40 +138,6 @@ function reportFingerprint(report: ClientActivityReportInput): string {
     report.appState,
     report.scopes,
   ]);
-}
-
-function isForegroundReport(report: ClientActivityReportInput): boolean {
-  return report.visible && (report.focused || report.recentlyInteracted);
-}
-
-function parseChannelMessage(data: unknown): ActivityChannelMessage | null {
-  if (typeof data !== "object" || data === null) return null;
-  const record = data as Record<string, unknown>;
-  if (typeof record.peerId !== "string") return null;
-  if (record.type === "released") {
-    return typeof record.environmentId === "string"
-      ? {
-          type: "released",
-          peerId: record.peerId,
-          environmentId: record.environmentId as EnvironmentId,
-        }
-      : { type: "released", peerId: record.peerId };
-  }
-  if (
-    record.type === "reported" &&
-    typeof record.environmentId === "string" &&
-    typeof record.scopesKey === "string" &&
-    typeof record.sentAtMs === "number"
-  ) {
-    return {
-      type: "reported",
-      peerId: record.peerId,
-      environmentId: record.environmentId as EnvironmentId,
-      scopesKey: record.scopesKey,
-      sentAtMs: record.sentAtMs,
-    };
-  }
-  return null;
 }
 
 function scopeForSubscription(
@@ -272,29 +214,8 @@ export const layer = Layer.effectDiscard(
     const layerScope = yield* Effect.scope;
     const reportRequests = yield* Queue.sliding<void>(1);
     const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
-    const peerId = randomUUID();
     const lastSentByEnvironment = new Map<EnvironmentId, LastSentReport>();
-    const advertisedForegroundEnvs = new Set<EnvironmentId>();
-    const peerLeases = new Map<string, Map<EnvironmentId, PeerLease>>();
     const stateWatchers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
-    let channel: BroadcastChannel | null = null;
-    const postChannelMessage = (message: ActivityChannelMessage) => {
-      try {
-        channel?.postMessage(message);
-      } catch {}
-    };
-    const releaseAdvertisedEnvironment = (environmentId: EnvironmentId) => {
-      if (advertisedForegroundEnvs.delete(environmentId)) {
-        postChannelMessage({ type: "released", peerId, environmentId });
-      }
-    };
-    const clearPeerLeasesForEnvironment = (environmentId: EnvironmentId) => {
-      for (const [remotePeerId, leases] of peerLeases) {
-        if (leases.delete(environmentId) && leases.size === 0) {
-          peerLeases.delete(remotePeerId);
-        }
-      }
-    };
     const readGeneration = (environmentId: EnvironmentId): Effect.Effect<number | undefined> =>
       typeof registry.state === "function"
         ? registry.state(environmentId).pipe(
@@ -302,71 +223,9 @@ export const layer = Layer.effectDiscard(
             Effect.orElseSucceed(() => undefined),
           )
         : Effect.undefined;
-    const hasPeerCoverage = (
-      environmentId: EnvironmentId,
-      scopesKey: string,
-      observedAtMs: number,
-    ): boolean => {
-      let covered = false;
-      for (const [remotePeerId, leases] of peerLeases) {
-        for (const [leaseEnvId, lease] of leases) {
-          if (observedAtMs - lease.sentAtMs >= REPORT_INTERVAL_MS) {
-            leases.delete(leaseEnvId);
-            continue;
-          }
-          if (
-            leaseEnvId === environmentId &&
-            lease.scopesKey === scopesKey &&
-            observedAtMs >= lease.sentAtMs
-          ) {
-            covered = true;
-          }
-        }
-        if (leases.size === 0) {
-          peerLeases.delete(remotePeerId);
-        }
-      }
-      return covered;
-    };
-    const handleChannelMessage = (event: MessageEvent) => {
-      const message = parseChannelMessage(event.data);
-      if (message === null || message.peerId === peerId) return;
-      if (message.type === "released") {
-        if (message.environmentId === undefined) {
-          if (peerLeases.delete(message.peerId)) {
-            requestReport();
-          }
-          return;
-        }
-        const leases = peerLeases.get(message.peerId);
-        if (leases?.delete(message.environmentId)) {
-          if (leases.size === 0) peerLeases.delete(message.peerId);
-          requestReport();
-        }
-        return;
-      }
-      let leases = peerLeases.get(message.peerId);
-      if (leases === undefined) {
-        leases = new Map();
-        peerLeases.set(message.peerId, leases);
-      }
-      const previous = leases.get(message.environmentId);
-      leases.set(message.environmentId, {
-        scopesKey: message.scopesKey,
-        sentAtMs: message.sentAtMs,
-      });
-      if (previous !== undefined && previous.scopesKey !== message.scopesKey) {
-        requestReport();
-      }
-    };
     const handleOnline = () => {
       lastSentByEnvironment.clear();
-      peerLeases.clear();
       requestReport();
-    };
-    const handlePageHide = () => {
-      advertisedForegroundEnvs.clear();
-      postChannelMessage({ type: "released", peerId });
     };
     let lastInteractionAtMs = clock.currentTimeMillisUnsafe();
     const recordInteraction = () => {
@@ -382,11 +241,6 @@ export const layer = Layer.effectDiscard(
     const syncStateWatchers = Effect.fn("BackgroundActivityReporter.syncStateWatchers")(function* (
       entries: ReadonlyMap<EnvironmentId, unknown>,
     ) {
-      for (const environmentId of advertisedForegroundEnvs) {
-        if (!entries.has(environmentId)) {
-          releaseAdvertisedEnvironment(environmentId);
-        }
-      }
       for (const [environmentId, fiber] of stateWatchers) {
         if (!entries.has(environmentId)) {
           stateWatchers.delete(environmentId);
@@ -403,12 +257,10 @@ export const layer = Layer.effectDiscard(
               if (state.phase === "connected") {
                 if (lastSentByEnvironment.get(environmentId)?.generation !== state.generation) {
                   lastSentByEnvironment.delete(environmentId);
-                  clearPeerLeasesForEnvironment(environmentId);
                   requestReport();
                 }
               } else {
                 lastSentByEnvironment.delete(environmentId);
-                releaseAdvertisedEnvironment(environmentId);
               }
             }),
           ),
@@ -427,11 +279,6 @@ export const layer = Layer.effectDiscard(
           lastSentByEnvironment.delete(environmentId);
         }
       }
-      for (const environmentId of advertisedForegroundEnvs) {
-        if (!entries.has(environmentId)) {
-          releaseAdvertisedEnvironment(environmentId);
-        }
-      }
       yield* Effect.forEach(
         entries.entries(),
         ([environmentId, entry]) =>
@@ -439,24 +286,13 @@ export const layer = Layer.effectDiscard(
             const generation = yield* readGeneration(environmentId);
             const payload = createActivityReport(environmentId, lastInteractionAtMs, observedAtMs);
             const fingerprint = reportFingerprint(payload);
-            const scopesKey = scopesFingerprint(payload.scopes);
             const previous = lastSentByEnvironment.get(environmentId);
             const unchanged =
               previous !== undefined &&
               previous.entry === entry &&
               previous.generation === generation &&
               previous.fingerprint === fingerprint;
-            if (
-              unchanged &&
-              (!payload.visible || observedAtMs - previous.sentAtMs < UNCHANGED_SKIP_WINDOW_MS)
-            ) {
-              return;
-            }
-            if (
-              !payload.focused &&
-              payload.visible &&
-              hasPeerCoverage(environmentId, scopesKey, observedAtMs)
-            ) {
+            if (unchanged && observedAtMs - previous.sentAtMs < UNCHANGED_SKIP_WINDOW_MS) {
               return;
             }
             yield* (
@@ -475,18 +311,6 @@ export const layer = Layer.effectDiscard(
                         fingerprint,
                         sentAtMs: observedAtMs,
                       });
-                      if (isForegroundReport(payload)) {
-                        advertisedForegroundEnvs.add(environmentId);
-                        postChannelMessage({
-                          type: "reported",
-                          peerId,
-                          environmentId,
-                          scopesKey,
-                          sentAtMs: observedAtMs,
-                        });
-                      } else {
-                        releaseAdvertisedEnvironment(environmentId);
-                      }
                     }),
                   ),
                   Effect.ignoreCause,
@@ -499,20 +323,11 @@ export const layer = Layer.effectDiscard(
 
     yield* Effect.acquireRelease(
       Effect.sync(() => {
-        if (typeof BroadcastChannel === "function") {
-          try {
-            channel = new BroadcastChannel(ACTIVITY_CHANNEL_NAME);
-            channel.addEventListener("message", handleChannelMessage);
-          } catch {
-            channel = null;
-          }
-        }
         retainedScopeListeners.add(requestReport);
         document.addEventListener("visibilitychange", requestReport);
         window.addEventListener("focus", requestReport);
         window.addEventListener("blur", requestReport);
         window.addEventListener("online", handleOnline);
-        window.addEventListener("pagehide", handlePageHide);
         window.addEventListener("pointermove", recordInteraction);
         window.addEventListener("keydown", recordInteraction);
         window.addEventListener("wheel", recordInteraction, passiveListenerOptions);
@@ -520,19 +335,11 @@ export const layer = Layer.effectDiscard(
       }),
       () =>
         Effect.sync(() => {
-          advertisedForegroundEnvs.clear();
-          postChannelMessage({ type: "released", peerId });
-          if (channel !== null) {
-            channel.removeEventListener("message", handleChannelMessage);
-            channel.close();
-            channel = null;
-          }
           retainedScopeListeners.delete(requestReport);
           document.removeEventListener("visibilitychange", requestReport);
           window.removeEventListener("focus", requestReport);
           window.removeEventListener("blur", requestReport);
           window.removeEventListener("online", handleOnline);
-          window.removeEventListener("pagehide", handlePageHide);
           window.removeEventListener("pointermove", recordInteraction);
           window.removeEventListener("keydown", recordInteraction);
           window.removeEventListener("wheel", recordInteraction);
@@ -552,12 +359,9 @@ export const layer = Layer.effectDiscard(
       Stream.runForEach(() => report),
       Effect.forkScoped,
     );
-    let started = false;
-    yield* Effect.sync(() => {
-      if (!started || document.visibilityState === "visible") {
-        started = true;
-        requestReport();
-      }
-    }).pipe(Effect.repeat(Schedule.spaced(`${REPORT_INTERVAL_MS} millis`)), Effect.forkScoped);
+    yield* Effect.sync(requestReport).pipe(
+      Effect.repeat(Schedule.spaced(`${REPORT_INTERVAL_MS} millis`)),
+      Effect.forkScoped,
+    );
   }),
 );

@@ -11,7 +11,7 @@ import type { VisitThreadInput } from "../operations/commands.ts";
 // second, and every server-side visit is a full command dispatch plus a
 // broadcast to all shell subscribers. Unseen completions and wakes still send at once.
 export const VISIT_DISPATCH_THROTTLE_MS = 60_000;
-const VISIT_RETRY_THROTTLE_MS = 10_000;
+export const VISIT_RETRY_THROTTLE_MS = 10_000;
 
 const IDLE_TRACKER: Atom.Atom<void> = Atom.make(undefined).pipe(
   Atom.withLabel("thread-visit-tracker:idle"),
@@ -281,7 +281,12 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         const hasUnseenCompletion =
           !Number.isNaN(completedAtMs) &&
           (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs);
-        if (hasUnseenCompletion || wakeIsLatest || elapsed >= VISIT_DISPATCH_THROTTLE_MS) {
+        if (
+          retryPending ||
+          hasUnseenCompletion ||
+          wakeIsLatest ||
+          elapsed >= VISIT_DISPATCH_THROTTLE_MS
+        ) {
           dispatch(shell, visitedAt, false);
           return;
         }
