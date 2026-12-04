@@ -33,7 +33,7 @@ import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Text } from "../ui/text";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { ContextWindowSegments } from "./ContextWindowMeter";
 import { contextWindowSegments } from "./compaction.logic";
@@ -376,21 +376,24 @@ export function ThreadDetailsContext({
             </span>
           </CollapsibleTrigger>
           {onCompact ? (
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="secondary"
-                  aria-label={gt`Compact context`}
-                  aria-disabled={compactUnavailableReason ? true : undefined}
-                  onClick={compactUnavailableReason ? undefined : onCompact}
-                />
-              }
-              label={compactUnavailableReason ?? gt`Compact context`}
-              side="top"
-            >
-              <Minimize2Icon className="size-[13px]" />
-            </SharedTooltipTrigger>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="secondary"
+                    aria-label={gt`Compact context`}
+                    aria-disabled={compactUnavailableReason ? true : undefined}
+                    onClick={compactUnavailableReason ? undefined : onCompact}
+                  />
+                }
+              >
+                <Minimize2Icon className="size-[13px]" />
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                {compactUnavailableReason ?? gt`Compact context`}
+              </TooltipPopup>
+            </Tooltip>
           ) : null}
         </div>
         <CollapsiblePanel>
@@ -514,24 +517,37 @@ function LimitTile({
     .join(", ");
   return (
     <div className={cn("min-w-0", wide && "col-span-2")}>
-      <SharedTooltipTrigger
-        render={
-          <Link
-            to="/usage"
-            aria-label={ariaLabel}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Link
+              to="/usage"
+              aria-label={ariaLabel}
+              className={cn(
+                "relative flex h-7 w-full min-w-0 items-center justify-between gap-1 rounded-row px-1.5 text-meta outline-none transition-shadow focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring",
+                tone === "error"
+                  ? "bg-error-tint text-error-foreground hover:brightness-95 dark:hover:brightness-110"
+                  : tone === "warning"
+                    ? "bg-warning-tint text-warning-foreground hover:brightness-95 dark:hover:brightness-110"
+                    : "hover:surface-ghost-hover",
+              )}
+            />
+          }
+        >
+          <span className={cn("truncate", tone === null && "text-foreground")}>{displayLabel}</span>
+          <span
             className={cn(
-              "relative flex h-7 w-full min-w-0 items-center justify-between gap-1 rounded-row px-1.5 text-meta outline-none transition-shadow focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring",
-              tone === "error"
-                ? "bg-error-tint text-error-foreground hover:brightness-95 dark:hover:brightness-110"
-                : tone === "warning"
-                  ? "bg-warning-tint text-warning-foreground hover:brightness-95 dark:hover:brightness-110"
-                  : "hover:surface-ghost-hover",
+              "inline-flex shrink-0 items-center gap-0.5 tabular-nums",
+              tone === null && "text-strong-foreground",
             )}
-          />
-        }
-        side="left"
-        sideOffset={12}
-        label={
+          >
+            {runsOutBeforeReset ? <TrendingUpIcon className="size-3 shrink-0" aria-hidden /> : null}
+            <Text variant="meta" tone="inherit" numeric emphasis>
+              {left}%
+            </Text>
+          </span>
+        </TooltipTrigger>
+        <TooltipPopup side="left" sideOffset={12}>
           <div className="flex flex-col gap-0.5 text-muted-foreground">
             <span className="text-foreground">
               {gt`${{ label: window.label }}: ${{ left }}% left`}
@@ -572,21 +588,8 @@ function LimitTile({
             {sources.length > 0 ? <span>{gt`From ${{ sources: sources.join(", ") }}`}</span> : null}
             <span>{gt`Open usage`}</span>
           </div>
-        }
-      >
-        <span className={cn("truncate", tone === null && "text-foreground")}>{displayLabel}</span>
-        <span
-          className={cn(
-            "inline-flex shrink-0 items-center gap-0.5 tabular-nums",
-            tone === null && "text-strong-foreground",
-          )}
-        >
-          {runsOutBeforeReset ? <TrendingUpIcon className="size-3 shrink-0" aria-hidden /> : null}
-          <Text variant="meta" tone="inherit" numeric emphasis>
-            {left}%
-          </Text>
-        </span>
-      </SharedTooltipTrigger>
+        </TooltipPopup>
+      </Tooltip>
     </div>
   );
 }
@@ -612,37 +615,37 @@ function StatusRow({
   const ariaLabel = gt`${{ label }}: ${{ value }}`;
   const describedBy = description ? descriptionId : undefined;
   return (
-    <SharedTooltipTrigger
-      render={
-        <ThreadDetailsControl
-          part="row"
-          className={cn(!opensUsage && "cursor-default")}
-          render={
-            opensUsage ? (
-              <Link to="/usage" aria-label={ariaLabel} aria-describedby={describedBy} />
-            ) : (
-              <span tabIndex={0} aria-label={ariaLabel} aria-describedby={describedBy} />
-            )
-          }
-        />
-      }
-      side="left"
-      sideOffset={12}
-      label={
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <ThreadDetailsControl
+            part="row"
+            className={cn(!opensUsage && "cursor-default")}
+            render={
+              opensUsage ? (
+                <Link to="/usage" aria-label={ariaLabel} aria-describedby={describedBy} />
+              ) : (
+                <span tabIndex={0} aria-label={ariaLabel} aria-describedby={describedBy} />
+              )
+            }
+          />
+        }
+      >
+        {icon}
+        <span className="min-w-0 truncate">{label}</span>
+        <span className="ms-auto shrink-0 text-muted-foreground tabular-nums">{value}</span>
+        {description ? (
+          <span id={descriptionId} hidden>
+            {description}
+          </span>
+        ) : null}
+      </TooltipTrigger>
+      <TooltipPopup side="left" sideOffset={12}>
         <div className="flex flex-col gap-0.5 text-muted-foreground">
           {tooltip}
           {opensUsage ? <span>{gt`Open usage`}</span> : null}
         </div>
-      }
-    >
-      {icon}
-      <span className="min-w-0 truncate">{label}</span>
-      <span className="ms-auto shrink-0 text-muted-foreground tabular-nums">{value}</span>
-      {description ? (
-        <span id={descriptionId} hidden>
-          {description}
-        </span>
-      ) : null}
-    </SharedTooltipTrigger>
+      </TooltipPopup>
+    </Tooltip>
   );
 }

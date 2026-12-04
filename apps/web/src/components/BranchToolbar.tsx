@@ -88,6 +88,7 @@ import {
   MenuTrigger,
 } from "./ui/menu";
 import { MiddleTruncate } from "./ui/middle-truncate";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { measureRestingComposerControls } from "./chat/restingComposerControlsMeasurement";
 import { contextStripGroupWidth } from "./contextStripMeasurement";
@@ -833,14 +834,16 @@ const RunContextSelector = memo(function RunContextSelector({
         )}
         onContextMenu={handleContextMenu}
         aria-label={isPanel ? runContextLabel : undefined}
-        tabIndex={isPanel ? -1 : undefined}
         data-composer-context-control
       >
         {triggerContent}
       </span>
     );
     return isPanel ? (
-      <SharedTooltipTrigger render={row} label={workspacePath ?? workspaceLabel} />
+      <Tooltip>
+        <TooltipTrigger render={row} tabIndex={-1} />
+        <TooltipPopup>{workspacePath ?? workspaceLabel}</TooltipPopup>
+      </Tooltip>
     ) : (
       row
     );

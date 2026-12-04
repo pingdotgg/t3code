@@ -67,6 +67,7 @@ import {
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { StatusDot } from "./ui/status-dot";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 export type { NewProjectScriptInput, ProjectScriptActionResult };
 
@@ -492,41 +493,47 @@ export default function ProjectScriptsControl({
             </ThreadDetailsControl>
           )}
           {supportsStop && runningScriptServer?.pid != null ? (
-            <SharedTooltipTrigger
-              render={
-                <ThreadDetailsControl
-                  part="icon"
-                  aria-label={gt`Stop ${{ name: primaryScript?.name ?? "" }}`}
-                  disabled={!canStopServer || stoppingServer}
-                  onClick={async () => {
-                    setStoppingServer(true);
-                    await stopServer({
-                      environmentId,
-                      input: { pid: runningScriptServer.pid!, port: runningScriptServer.port },
-                    });
-                    setStoppingServer(false);
-                  }}
-                />
-              }
-              label={gt`Stop ${{ name: primaryScript?.name ?? "" }}`}
-            >
-              <SquareIcon />
-            </SharedTooltipTrigger>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <ThreadDetailsControl
+                    part="icon"
+                    aria-label={gt`Stop ${{ name: primaryScript?.name ?? "" }}`}
+                    disabled={!canStopServer || stoppingServer}
+                    onClick={async () => {
+                      setStoppingServer(true);
+                      await stopServer({
+                        environmentId,
+                        input: { pid: runningScriptServer.pid!, port: runningScriptServer.port },
+                      });
+                      setStoppingServer(false);
+                    }}
+                  />
+                }
+              >
+                <SquareIcon />
+              </TooltipTrigger>
+              <TooltipPopup>{gt`Stop ${{ name: primaryScript?.name ?? "" }}`}</TooltipPopup>
+            </Tooltip>
           ) : null}
           <Menu
             open={actionsMenuOpen.scripts}
             onOpenChange={(open) => openActionsMenu({ scripts: open, imports: false })}
           >
-            <SharedTooltipTrigger
-              render={
-                <MenuTrigger
-                  render={<ThreadDetailsControl part="icon" aria-label={gt`Project actions`} />}
-                />
-              }
-              label={<T>Project actions</T>}
-            >
-              <ChevronDownIcon />
-            </SharedTooltipTrigger>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <MenuTrigger
+                    render={<ThreadDetailsControl part="icon" aria-label={gt`Project actions`} />}
+                  />
+                }
+              >
+                <ChevronDownIcon />
+              </TooltipTrigger>
+              <TooltipPopup>
+                <T>Project actions</T>
+              </TooltipPopup>
+            </Tooltip>
             <MenuPopup side="bottom" align="end">
               {scriptItems}
             </MenuPopup>

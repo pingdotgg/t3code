@@ -14,7 +14,7 @@ import { useHostPressure } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { Meter } from "../ui/meter";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 
@@ -155,37 +155,42 @@ function LoadRow(props: {
   const gt = useGT();
   const forms = typeof props.value === "string" ? [props.value] : props.value;
   return (
-    <SharedTooltipTrigger
-      render={
-        <ThreadDetailsControl
-          part="row"
-          className="col-span-full grid cursor-default grid-cols-subgrid"
-          render={
-            <span tabIndex={0} aria-label={gt`${{ label: props.label }}: ${{ value: forms[0] }}`} />
-          }
-        />
-      }
-      side="left"
-      sideOffset={12}
-      label={<span className="text-foreground">{props.tooltip}</span>}
-    >
-      {props.icon}
-      <span className="min-w-0 truncate">{props.label}</span>
-      {props.fill !== null ? (
-        <Meter value={props.fill} max={100} tone={props.tone ?? "neutral"} aria-hidden />
-      ) : null}
-      <span
-        aria-hidden
-        className={cn(
-          // The Context row keeps 6px between meter and value; a text-only row spans the meter column.
-          "-ms-1 flex min-w-0 justify-end tabular-nums text-muted-foreground",
-          props.fill === null && "col-span-2 ms-0",
-          props.tone === "destructive" && "text-error-foreground",
-          props.tone === "warning" && "text-warning-foreground",
-        )}
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <ThreadDetailsControl
+            part="row"
+            className="col-span-full grid cursor-default grid-cols-subgrid"
+            render={
+              <span
+                tabIndex={0}
+                aria-label={gt`${{ label: props.label }}: ${{ value: forms[0] }}`}
+              />
+            }
+          />
+        }
       >
-        <FittedValue forms={forms} />
-      </span>
-    </SharedTooltipTrigger>
+        {props.icon}
+        <span className="min-w-0 truncate">{props.label}</span>
+        {props.fill !== null ? (
+          <Meter value={props.fill} max={100} tone={props.tone ?? "neutral"} aria-hidden />
+        ) : null}
+        <span
+          aria-hidden
+          className={cn(
+            // The Context row keeps 6px between meter and value; a text-only row spans the meter column.
+            "-ms-1 flex min-w-0 justify-end tabular-nums text-muted-foreground",
+            props.fill === null && "col-span-2 ms-0",
+            props.tone === "destructive" && "text-error-foreground",
+            props.tone === "warning" && "text-warning-foreground",
+          )}
+        >
+          <FittedValue forms={forms} />
+        </span>
+      </TooltipTrigger>
+      <TooltipPopup side="left" sideOffset={12}>
+        <span className="text-foreground">{props.tooltip}</span>
+      </TooltipPopup>
+    </Tooltip>
   );
 }

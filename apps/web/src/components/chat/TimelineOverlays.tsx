@@ -2,7 +2,7 @@ import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ShieldIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 /**
  * Sits `bottom` pixels up, clear of the composer and its attached banners. The summary names
@@ -55,14 +55,16 @@ export function ScrollToEndButton(props: {
       style={{ bottom: props.bottom }}
     >
       {props.summary.length > 0 ? (
-        <SharedTooltipTrigger
-          render={button}
-          label={props.summary.map((part) => (
-            <span className="block" key={part}>
-              {part}
-            </span>
-          ))}
-        />
+        <Tooltip>
+          <TooltipTrigger render={button} />
+          <TooltipPopup>
+            {props.summary.map((part) => (
+              <span className="block" key={part}>
+                {part}
+              </span>
+            ))}
+          </TooltipPopup>
+        </Tooltip>
       ) : (
         button
       )}

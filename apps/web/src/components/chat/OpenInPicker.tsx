@@ -1,3 +1,4 @@
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -314,17 +315,21 @@ export const OpenInPicker = memo(function OpenInPicker({
           <MenuItemLabel>{primaryLabel}</MenuItemLabel>
         </ThreadDetailsControl>
         <Menu open={menuOpen} onOpenChange={setMenuOpen}>
-          <SharedTooltipTrigger
-            render={
-              <MenuTrigger
-                disabled={isHostEditorDenied}
-                render={<ThreadDetailsControl part="icon" aria-label={gt`Choose editor`} />}
-              />
-            }
-            label={<T>Choose editor</T>}
-          >
-            <ChevronDownIcon />
-          </SharedTooltipTrigger>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <MenuTrigger
+                  disabled={isHostEditorDenied}
+                  render={<ThreadDetailsControl part="icon" aria-label={gt`Choose editor`} />}
+                />
+              }
+            >
+              <ChevronDownIcon />
+            </TooltipTrigger>
+            <TooltipPopup>
+              <T>Choose editor</T>
+            </TooltipPopup>
+          </Tooltip>
           <MenuPopup side="bottom" align="end">
             {editorItems}
           </MenuPopup>
