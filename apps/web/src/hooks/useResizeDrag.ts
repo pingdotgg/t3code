@@ -1,5 +1,7 @@
 import { type PointerEvent, useState } from "react";
 
+import { isEditableFocused } from "~/lib/editableFocus";
+
 export interface ResizeBounds {
   readonly min: number;
   readonly max: number;
@@ -23,6 +25,8 @@ function clampToBounds(width: number, bounds: ResizeBounds): number {
 interface ActiveDrag<T extends HTMLElement> {
   session: ResizeSession;
   target: T;
+  previousCursor: string;
+  previousCursorPriority: string;
   pointerId: number;
   startX: number;
   pendingX: number;
@@ -34,6 +38,17 @@ interface ActiveDrag<T extends HTMLElement> {
 
 function createResizeDrag<T extends HTMLElement>() {
   let drag: ActiveDrag<T> | null = null;
+
+  const preventSelection = (event: Event) => {
+    const target =
+      event.target instanceof Element
+        ? event.target
+        : event.target instanceof Node
+          ? event.target.parentElement
+          : null;
+    // Focused editors could still select their own text with body user-select: none.
+    if (!isEditableFocused(target)) event.preventDefault();
+  };
 
   const flush = () => {
     const active = drag;
@@ -49,6 +64,7 @@ function createResizeDrag<T extends HTMLElement>() {
     if (!active) return;
     if (active.frame !== null) cancelAnimationFrame(active.frame);
     window.removeEventListener("blur", active.onBlur);
+    window.removeEventListener("selectstart", preventSelection, true);
     if (commit) flush();
     // Release can synchronously dispatch lostpointercapture.
     drag = null;
@@ -57,8 +73,7 @@ function createResizeDrag<T extends HTMLElement>() {
         active.target.releasePointerCapture(active.pointerId);
       }
     } catch {}
-    document.body.style.removeProperty("cursor");
-    document.body.style.removeProperty("user-select");
+    active.target.style.setProperty("cursor", active.previousCursor, active.previousCursorPriority);
     active.session.cleanup?.(commit);
     if (commit) active.session.finish(active.width, active.moved);
   };
@@ -83,8 +98,9 @@ function createResizeDrag<T extends HTMLElement>() {
       if (event.button !== 0 || drag) return;
       const session = start(event);
       if (!session) return;
+      const target = event.currentTarget;
       try {
-        event.currentTarget.setPointerCapture(event.pointerId);
+        target.setPointerCapture(event.pointerId);
       } catch {
         session.cleanup?.(false);
         return;
@@ -93,9 +109,13 @@ function createResizeDrag<T extends HTMLElement>() {
       event.stopPropagation();
       const onBlur = () => finish(!session.cancelOnInterrupt);
       window.addEventListener("blur", onBlur);
+      window.addEventListener("selectstart", preventSelection, true);
+      const previousCursorPriority = target.style.getPropertyPriority("cursor");
       drag = {
         session,
-        target: event.currentTarget,
+        target,
+        previousCursor: target.style.cursor,
+        previousCursorPriority,
         pointerId: event.pointerId,
         startX: event.clientX,
         pendingX: event.clientX,
@@ -104,8 +124,8 @@ function createResizeDrag<T extends HTMLElement>() {
         frame: null,
         onBlur,
       };
-      document.body.style.cursor = "col-resize";
-      document.body.style.userSelect = "none";
+      // Not on body: body style writes restyle the whole document on every drag.
+      target.style.setProperty("cursor", "col-resize", previousCursorPriority);
     },
     onPointerMove(event: PointerEvent<T>) {
       const active = drag;

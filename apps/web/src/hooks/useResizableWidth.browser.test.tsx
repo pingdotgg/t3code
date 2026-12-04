@@ -71,13 +71,27 @@ describe("useResizableWidth", () => {
       // Synthetic drag events have no active browser pointer to capture.
       using _capture = vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
       const pointer = { bubbles: true, pointerId: 1, button: 0 };
+      const bodyStyle = document.body.getAttribute("style");
+      const startSelection = (target: Node = screen.container) =>
+        target.dispatchEvent(new Event("selectstart", { bubbles: true, cancelable: true }));
+      const editor = document.createElement("div");
+      editor.contentEditable = "true";
+      editor.append("composer text");
+      screen.container.append(editor);
       await act(() => {
         handle.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, clientX: 500 }));
       });
+      expect(document.body.getAttribute("style")).toBe(bodyStyle);
+      expect(handle.style.cursor).toBe("col-resize");
+      expect(startSelection()).toBe(false);
+      expect(startSelection(editor.firstChild!)).toBe(true);
+      editor.remove();
       await screen.rerender(<Panel defaultWidth={280} />);
       await act(() => {
         handle.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: 500 }));
       });
+      expect(handle.style.cursor).toBe("");
+      expect(startSelection()).toBe(true);
       expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
       expect(screen.container.style.getPropertyValue(RESIZABLE_WIDTH_PROPERTY)).toBe("280px");
 
