@@ -48,6 +48,10 @@ describe("truncate", () => {
     }
   });
 
+  it("keeps conjoining Hangul syllables whole at the title cutoff", () => {
+    expect(truncate(`${"a".repeat(48)} ᄒᆞᆫ글 follows`)).toBe(`${"a".repeat(48)}...`);
+  });
+
   it("keeps Thai and Lao AM vowels with their consonant", () => {
     expect(truncate("Go \u0e01\u0e33 notes", 4)).toBe("Go...");
     expect(truncate("Go \u0e81\u0eb3 notes", 4)).toBe("Go...");
