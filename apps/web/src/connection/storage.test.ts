@@ -37,7 +37,11 @@ describe("ConnectionStorage.makeCatalogStore", () => {
       const quarantined: string[] = [];
       const store = yield* ConnectionStorage.makeCatalogStore({
         read: Effect.succeed("{not-json"),
-        write: (raw) => Effect.sync(() => writes.push(raw)),
+        compareAndSet: (_, raw) =>
+          Effect.sync(() => {
+            writes.push(raw);
+            return true;
+          }),
         quarantine: (raw) => Effect.sync(() => quarantined.push(raw)),
       });
 
@@ -56,7 +60,7 @@ describe("ConnectionStorage.makeCatalogStore", () => {
       });
       const store = yield* ConnectionStorage.makeCatalogStore({
         read: Effect.fail(failure),
-        write: () => Effect.void,
+        compareAndSet: () => Effect.succeed(true),
       });
 
       expect(yield* Effect.flip(store.read)).toBe(failure);
@@ -75,12 +79,18 @@ describe("ConnectionStorage.makeCatalogBackend", () => {
       vi.stubGlobal("window", {});
       const transaction = Object.assign(new EventTarget(), {
         error: null as DOMException | null,
+        onabort: null as (() => void) | null,
         objectStore: () => ({
+          get: () => {
+            const request = { result: undefined, onsuccess: () => {} };
+            queueMicrotask(() => request.onsuccess());
+            return request;
+          },
           put: () => {
             // A failed commit aborts the transaction without an "error" event.
             queueMicrotask(() => {
               transaction.error = new DOMException("Quota exceeded", "QuotaExceededError");
-              transaction.dispatchEvent(new Event("abort"));
+              transaction.onabort?.();
             });
           },
         }),
@@ -89,7 +99,7 @@ describe("ConnectionStorage.makeCatalogBackend", () => {
         fixedHandle({ transaction: () => transaction } as unknown as IDBDatabase),
       );
 
-      const error = yield* backend.write("{}").pipe(Effect.flip);
+      const error = yield* backend.compareAndSet(null, "{}").pipe(Effect.flip);
 
       expect(error.message).toContain("QuotaExceededError");
     }),
@@ -246,7 +256,7 @@ describe("browser GitHub routing permissions", () => {
         read: Effect.succeed(
           encodeCatalog({ ...emptyCatalog, githubRoutingPermissions: oldPermissions }),
         ),
-        write: () => Effect.void,
+        compareAndSet: () => Effect.succeed(true),
       });
       yield* staleCatalog.read;
       const listening = yield* Deferred.make<void>();

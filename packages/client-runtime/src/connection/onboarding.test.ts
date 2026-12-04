@@ -681,43 +681,28 @@ describe("connection onboarding", () => {
     ),
   );
 
-  it.effect("keeps the pairing code for retry when the device proof cannot be created", () =>
+  it.effect("uses the pairing code once for bearer when the local device cannot sign", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
-      let canSign = false;
       const signer = Layer.mock(ManagedRelay.ManagedRelayDpopSigner)({
         createProof: (input) =>
-          canSign
-            ? Effect.succeed("device-proof")
-            : Effect.fail(
-                new ManagedRelay.ManagedRelayDpopProofCreationError({
-                  ...input,
-                  cause: new Error("Device key unavailable"),
-                }),
-              ),
+          Effect.fail(
+            new ManagedRelay.ManagedRelayDpopProofCreationError({
+              ...input,
+              cause: new Error("Device key unavailable"),
+            }),
+          ),
       });
-      const pair = preparePairingRegistration(PAIRING_INPUT).pipe(
+      const registration = yield* preparePairingRegistration(PAIRING_INPUT).pipe(
         Effect.provide(
           Layer.merge(layerPairingOnboarding({ accessTokenRenewal: true }, calls), signer),
         ),
       );
 
-      const error = yield* Effect.flip(pair);
-      expect(error).toMatchObject({
-        _tag: "ConnectionBlockedError",
-        reason: "authentication",
-        hop: "device",
-      });
-      expect(calls.map((call) => call.url)).toEqual([
-        "https://remote.example.test/.well-known/t3/environment",
-      ]);
-
-      canSign = true;
-      const registration = yield* pair;
-      expect(registration.credential._tag).toBe("DpopConnectionCredential");
+      expect(registration.credential._tag).toBe("BearerConnectionCredential");
       const exchanges = calls.filter((call) => call.url.endsWith("/oauth/token"));
       expect(exchanges).toHaveLength(1);
-      expect(new Headers(exchanges[0]!.init.headers).get("dpop")).toBe("device-proof");
+      expect(new Headers(exchanges[0]!.init.headers).has("dpop")).toBe(false);
     }),
   );
 

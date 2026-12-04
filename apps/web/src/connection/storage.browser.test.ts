@@ -1,3 +1,7 @@
+import {
+  RelayConnectionRegistration,
+  RelayConnectionTarget,
+} from "@t3tools/client-runtime/connection";
 import { Persistence } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -9,6 +13,50 @@ import * as Option from "effect/Option";
 import { TestClock } from "effect/testing";
 
 import * as ConnectionStorage from "./storage";
+
+it.effect("keeps both registrations when two tabs save from the same catalog snapshot", () =>
+  Effect.gen(function* () {
+    const openTab = Layer.build(Layer.fresh(ConnectionStorage.layer));
+    const first = yield* openTab;
+    const second = yield* openTab;
+    const firstTarget = new RelayConnectionTarget({
+      environmentId: EnvironmentId.make("catalog-host-a"),
+      label: "Host A",
+    });
+    const secondTarget = new RelayConnectionTarget({
+      environmentId: EnvironmentId.make("catalog-host-b"),
+      label: "Host B",
+    });
+    const targets = (tab: typeof first) => Context.get(tab, Persistence.ConnectionTargetStore).list;
+    const registrations = (tab: typeof first) =>
+      Context.get(tab, Persistence.ConnectionRegistrationStore);
+    yield* targets(first);
+    yield* targets(second);
+    yield* Effect.all(
+      [
+        registrations(first).register(new RelayConnectionRegistration({ target: firstTarget }), [
+          firstTarget,
+        ]),
+        registrations(second).register(new RelayConnectionRegistration({ target: secondTarget }), [
+          secondTarget,
+        ]),
+      ],
+      { concurrency: "unbounded" },
+    );
+    expect(yield* targets(yield* openTab)).toEqual(
+      expect.arrayContaining([firstTarget, secondTarget]),
+    );
+
+    yield* registrations(first).remove(firstTarget.environmentId);
+    yield* registrations(second).setEnabled(secondTarget.environmentId, false);
+    const reopened = yield* openTab;
+    expect(yield* targets(reopened)).not.toContainEqual(firstTarget);
+    expect(yield* targets(reopened)).toContainEqual(secondTarget);
+    expect(yield* Context.get(reopened, Persistence.ConnectionTargetStore).listDisabled).toContain(
+      secondTarget.environmentId,
+    );
+  }).pipe(Effect.scoped),
+);
 
 describe("IndexedDB query cache", () => {
   it.effect("round trips per environment and clears with the environment", () =>

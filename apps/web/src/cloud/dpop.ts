@@ -37,11 +37,13 @@ function dpopError(message: string, cause?: unknown) {
 }
 
 function openDpopDatabase(): Effect.Effect<IDBDatabase, BrowserDpopError> {
-  if (typeof indexedDB === "undefined") {
-    return Effect.fail(dpopError(m(msg("Could not open DPoP key storage."))));
-  }
   return Effect.callback<IDBDatabase, BrowserDpopError>((resume) => {
-    const request = indexedDB.open(DPOP_DATABASE_NAME, DPOP_DATABASE_VERSION);
+    let request: IDBOpenDBRequest;
+    try {
+      request = indexedDB.open(DPOP_DATABASE_NAME, DPOP_DATABASE_VERSION);
+    } catch (cause) {
+      return resume(Effect.fail(dpopError(m(msg("Could not open DPoP key storage.")), cause)));
+    }
     request.addEventListener("error", () =>
       resume(
         Effect.fail(
@@ -166,6 +168,10 @@ export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(funct
     publicJwk: browserKey.publicJwk,
     sign: (signingInput) =>
       signature.sign(privateKey, signingInput).pipe(
+        // Web Crypto can reject with a DOMException outside Signature's typed errors.
+        Effect.catchDefect((cause) =>
+          cause instanceof DOMException ? Effect.fail(cause) : Effect.die(cause),
+        ),
         Effect.mapError(
           (cause) =>
             new DpopProof.DpopProofError({
