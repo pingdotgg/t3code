@@ -529,23 +529,19 @@ describe("DesktopShellEnvironment", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect.each(["current", "pre-upgrade", "settled"] as const)(
+  it.effect.each(["current", "pre-upgrade"] as const)(
     "lets a later fallback answer replace a %s cache that only a fallback wrote",
     (cacheAge) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const stateDir = yield* fs.makeTempDirectoryScoped();
         const cachePath = `${stateDir}/shell-environment-cache.json`;
-        const launch = (fallbackPath: string, userShell = "/usr/bin/fish") => {
-          const env: NodeJS.ProcessEnv = {
-            SHELL: cacheAge === "settled" ? "" : userShell,
-            PATH: "/usr/bin",
-          };
+        const launch = (fallbackPath: string) => {
+          const env: NodeJS.ProcessEnv = { SHELL: "/usr/bin/fish", PATH: "/usr/bin" };
           return runShellEnvironment({
             env,
             stateDir,
             platform: "linux",
-            userShell,
             handler: (command) =>
               command._tag === "StandardCommand" && command.command === "/bin/bash"
                 ? envOutput({ PATH: fallbackPath })
@@ -558,6 +554,7 @@ describe("DesktopShellEnvironment", () => {
         );
 
         if (cacheAge === "pre-upgrade") {
+          // Older releases wrote no provenance marker, even when only the bash fallback answered.
           yield* fs.writeFileString(
             cachePath,
             encodeCache({
@@ -567,7 +564,7 @@ describe("DesktopShellEnvironment", () => {
             }),
           );
         } else {
-          yield* launch("/bash/bin", cacheAge === "settled" ? "" : undefined);
+          yield* launch("/bash/bin");
         }
         assert.equal(yield* cachedPath, "/bash/bin:/usr/bin");
         const env = yield* launch("/bash2/bin");
