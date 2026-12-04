@@ -564,6 +564,14 @@ function rankPaletteItem(
   readonly pickedAt?: number;
   readonly pickedExactly?: boolean;
 } | null {
+  if (item.value === "github-repositories:error" || item.value === "github-repositories:none") {
+    return {
+      score: 0,
+      quality: 0,
+      strong: false,
+      ranges: [],
+    };
+  }
   const match = scorePaletteItem(item, normalizedQuery, now, options);
   // A row listed last in its group (a keybinding setting, the open thread)
   // does not decide where the group sits.
