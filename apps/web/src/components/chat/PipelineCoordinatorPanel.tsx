@@ -73,7 +73,7 @@ export const PipelineCoordinatorPanel = memo(function PipelineCoordinatorPanel(p
   if (run === null || parentRef === null) {
     return (
       <p className="p-4 text-sm text-muted-foreground">
-        {query.error ?? gt("Loading pipeline run...")}
+        {query.error ?? gt`Loading pipeline run...`}
       </p>
     );
   }

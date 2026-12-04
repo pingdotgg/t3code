@@ -106,13 +106,13 @@ function runTone(
   switch (run.status) {
     case "running":
       return {
-        label: resolve(msg("Running", { $context: "pipeline run status" })),
+        label: resolve(msg({ context: "pipeline run status" })`Running`),
         ...STEP_TONES.active,
       };
     case "paused":
       if (!pipelineRunNeedsAttention(run, wait)) {
         return {
-          label: resolve(msg("Waiting", { $context: "pipeline run status" })),
+          label: resolve(msg({ context: "pipeline run status" })`Waiting`),
           ...STEP_TONES.active,
         };
       }
@@ -121,18 +121,18 @@ function runTone(
       return {
         label:
           run.pauseReason === "awaiting_continue"
-            ? resolve(msg("Paused", { $context: "pipeline run status" }))
-            : resolve(msg("Needs attention", { $context: "pipeline run status" })),
+            ? resolve(msg({ context: "pipeline run status" })`Paused`)
+            : resolve(msg({ context: "pipeline run status" })`Needs attention`),
         ...ATTENTION_TONE,
       };
     case "completed":
       return {
-        label: resolve(msg("Completed", { $context: "pipeline run status" })),
+        label: resolve(msg({ context: "pipeline run status" })`Completed`),
         ...STEP_TONES.success,
       };
     default:
       return {
-        label: resolve(msg("Cancelled", { $context: "pipeline run status" })),
+        label: resolve(msg({ context: "pipeline run status" })`Cancelled`),
         ...STEP_TONES.muted,
       };
   }
@@ -141,9 +141,7 @@ function runTone(
 /** Compact "Step n/N" label for the step the run is at. */
 function runProgressLabel(run: PipelineRun, resolve: MessageResolver = m): string {
   const total = run.definition.steps.length;
-  return resolve(
-    msg("Step {number}/{total}", { number: Math.min(run.currentStepIndex + 1, total), total }),
-  );
+  return resolve(msg`Step ${{ number: Math.min(run.currentStepIndex + 1, total) }}/${{ total }}`);
 }
 
 const noop = () => {};
@@ -319,10 +317,10 @@ export function PipelineRunPanel(props: {
     return wrap(
       <View className="gap-3 p-4">
         <Text textRole="body" className="text-foreground-muted">
-          {runQuery.error ?? gt("Loading pipeline…")}
+          {runQuery.error ?? gt`Loading pipeline…`}
         </Text>
         {runQuery.error !== null ? (
-          <Button label={gt("Try again")} onPress={runQuery.refresh} />
+          <Button label={gt`Try again`} onPress={runQuery.refresh} />
         ) : null}
       </View>,
     );
@@ -348,7 +346,7 @@ export function PipelineRunPanel(props: {
     <>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("Show pipeline steps")}
+        accessibilityLabel={gt`Show pipeline steps`}
         onPress={() =>
           navigation.navigate("PipelineRun", {
             environmentId: String(environmentId),
@@ -382,7 +380,7 @@ export function PipelineRunPanel(props: {
           </Text>
           {needsYouThreadId !== null ? (
             <Button
-              label={gt("Open {name}", { name: needsYou.stepName })}
+              label={gt`Open ${{ name: needsYou.stepName }}`}
               onPress={() =>
                 openThread({
                   environmentId: String(environmentId),
@@ -402,13 +400,13 @@ export function PipelineRunPanel(props: {
         <View className="flex-row flex-wrap items-center gap-2 px-4">
           {actions.continue ? (
             <Button
-              label={gt("Continue", { $context: "verb, resumes a paused pipeline" })}
+              label={gt({ context: "verb, resumes a paused pipeline" })`Continue`}
               tone="primary"
-              accessibilityHint={gt("Runs {name}", { name: currentStepName })}
+              accessibilityHint={gt`Runs ${{ name: currentStepName }}`}
               disabled={!canContinue || busy !== null}
               loading={busy === "continue"}
               onPress={() =>
-                void perform("continue", gt("Could not continue the pipeline"), () =>
+                void perform("continue", gt`Could not continue the pipeline`, () =>
                   continueRun({ environmentId, input: stepInput }),
                 )
               }
@@ -416,13 +414,13 @@ export function PipelineRunPanel(props: {
           ) : null}
           {actions.retry ? (
             <Button
-              label={gt("Retry step")}
-              accessibilityHint={gt("Runs {name} again", { name: currentStepName })}
+              label={gt`Retry step`}
+              accessibilityHint={gt`Runs ${{ name: currentStepName }} again`}
               disabled={!canRetry || busy !== null}
               loading={busy === "retry"}
               onPress={() => {
                 const retry = (restoreWorkspace: boolean) =>
-                  void perform("retry", gt("Could not retry the step"), () =>
+                  void perform("retry", gt`Could not retry the step`, () =>
                     retryStep({
                       environmentId,
                       input: restoreWorkspace ? { ...stepInput, restoreWorkspace } : stepInput,
@@ -433,15 +431,13 @@ export function PipelineRunPanel(props: {
                   return;
                 }
                 Dialog.alert(
-                  gt("Retry {name}", { name: currentStepName }),
-                  gt(
-                    "Retry from step start undoes this step's file changes, then runs it again. Commits stay on the branch.",
-                  ),
+                  gt`Retry ${{ name: currentStepName }}`,
+                  gt`Retry from step start undoes this step's file changes, then runs it again. Commits stay on the branch.`,
                   [
-                    { text: gt("Retry from step start"), onPress: () => retry(true) },
-                    { text: gt("Retry with current files"), onPress: () => retry(false) },
+                    { text: gt`Retry from step start`, onPress: () => retry(true) },
+                    { text: gt`Retry with current files`, onPress: () => retry(false) },
                     {
-                      text: gt("Cancel", { $context: "dismiss a dialog" }),
+                      text: gt({ context: "dismiss a dialog" })`Cancel`,
                       style: "cancel",
                     },
                   ],
@@ -451,14 +447,12 @@ export function PipelineRunPanel(props: {
           ) : null}
           {actions.skip ? (
             <Button
-              label={gt("Skip step")}
-              accessibilityHint={gt("Moves past {name} without running it", {
-                name: currentStepName,
-              })}
+              label={gt`Skip step`}
+              accessibilityHint={gt`Moves past ${{ name: currentStepName }} without running it`}
               disabled={!canSkip || busy !== null}
               loading={busy === "skip"}
               onPress={() =>
-                void perform("skip", gt("Could not skip the step"), () =>
+                void perform("skip", gt`Could not skip the step`, () =>
                   skipStep({ environmentId, input: stepInput }),
                 )
               }
@@ -466,21 +460,19 @@ export function PipelineRunPanel(props: {
           ) : null}
           {actions.cancel ? (
             <Button
-              label={gt("Cancel run")}
+              label={gt`Cancel run`}
               tone="text"
               disabled={!canCancel || busy !== null}
               loading={busy === "cancel"}
               onPress={() =>
                 Dialog.confirm({
-                  title: gt("Cancel this pipeline?"),
-                  message: gt(
-                    "The current step is stopped and the remaining steps will not run. Finished steps keep their threads.",
-                  ),
-                  confirmText: gt("Cancel run"),
-                  cancelText: gt("Keep running"),
+                  title: gt`Cancel this pipeline?`,
+                  message: gt`The current step is stopped and the remaining steps will not run. Finished steps keep their threads.`,
+                  confirmText: gt`Cancel run`,
+                  cancelText: gt`Keep running`,
                   destructive: true,
                   onConfirm: () =>
-                    void perform("cancel", gt("Could not cancel the pipeline"), () =>
+                    void perform("cancel", gt`Could not cancel the pipeline`, () =>
                       cancelRun({ environmentId, input: { runId: run.id } }),
                     ),
                 })
@@ -561,7 +553,7 @@ export function PipelineRunDetails(props: {
             })
           }
           onTogglePauseBefore={(pauseBefore) =>
-            void perform(`pause:${step.stepId}`, gt("Could not update the pipeline"), () =>
+            void perform(`pause:${step.stepId}`, gt`Could not update the pipeline`, () =>
               setPauseBefore({
                 environmentId,
                 input: { runId: run.id, stepId: step.stepId, pauseBefore },
@@ -575,7 +567,7 @@ export function PipelineRunDetails(props: {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={
-              promptExpanded ? gt("Collapse starting prompt") : gt("Expand starting prompt")
+              promptExpanded ? gt`Collapse starting prompt` : gt`Expand starting prompt`
             }
             onPress={() => setPromptExpanded((value) => !value)}
             className="gap-1 px-1 active:opacity-70"
@@ -662,13 +654,13 @@ function PipelineStepRow(props: {
     awaitsHandoff && props.wait !== null
       ? pipelineStepWaitLabel(props.wait, resolve)
       : props.needsYou && awaitsHandoff
-        ? gt("No handoff", { $context: "pipeline step status" })
+        ? gt({ context: "pipeline step status" })`No handoff`
         : pipelineStepStatusLabel(step, resolve);
   const revisions = stepRevisions(run, step.index);
   const needsInput = childShell?.runtime?.status === "waiting";
   const details = [
     definition ? formatModelSlugName(definition.modelSelection.model) : null,
-    step.attempt > 1 ? gt("Attempt {attempt}", { attempt: step.attempt }) : null,
+    step.attempt > 1 ? gt`Attempt ${{ attempt: step.attempt }}` : null,
   ].filter((detail): detail is string => detail !== null);
 
   const header = (
@@ -709,7 +701,7 @@ function PipelineStepRow(props: {
       ) : (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Open {name} thread", { name })}
+          accessibilityLabel={gt`Open ${{ name }} thread`}
           onPress={() => props.onOpenThread(childThreadId)}
           className="flex-row items-center gap-2 active:opacity-70"
         >
@@ -725,12 +717,12 @@ function PipelineStepRow(props: {
       {step.outputPreview ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={outputExpanded ? gt("Collapse output") : gt("Expand output")}
+          accessibilityLabel={outputExpanded ? gt`Collapse output` : gt`Expand output`}
           onPress={() => setOutputExpanded((expanded) => !expanded)}
           className="gap-1 active:opacity-70"
         >
           <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-            {outputExpanded ? gt("Output") : gt("Output preview")}
+            {outputExpanded ? gt`Output` : gt`Output preview`}
           </Text>
           <Text
             textRole="footnote"
@@ -771,10 +763,10 @@ function PipelineStepRow(props: {
       {props.canSendFeedback ? (
         <View className="flex-row">
           <Button
-            label={gt("Send feedback")}
+            label={gt`Send feedback`}
             tone="secondary"
             icon="text.bubble"
-            accessibilityHint={gt("Later steps redo their work after {name}", { name })}
+            accessibilityHint={gt`Later steps redo their work after ${{ name }}`}
             onPress={props.onSendFeedback}
           />
         </View>
@@ -785,7 +777,7 @@ function PipelineStepRow(props: {
             <T>Pause before this step</T>
           </Text>
           <ThemedSwitch
-            accessibilityLabel={gt("Pause before {name}", { name })}
+            accessibilityLabel={gt`Pause before ${{ name }}`}
             value={step.pauseBefore}
             disabled={!props.pauseBeforeEditable}
             onValueChange={props.onTogglePauseBefore}
@@ -857,11 +849,8 @@ export function PipelineStepParentBar(props: {
   const position = run === null ? null : pipelineStepPosition(run, props.stepId, resolve);
   const label =
     position === null
-      ? gt("Pipeline")
-      : gt("Pipeline · step {number}/{total}", {
-          number: position.number,
-          total: position.total,
-        });
+      ? gt`Pipeline`
+      : gt`Pipeline · step ${{ number: position.number }}/${{ total: position.total }}`;
 
   return (
     <View className="flex-row items-center gap-2 rounded-[20px] border border-border-subtle bg-card-alt py-2 pe-2 ps-4">
@@ -879,12 +868,12 @@ export function PipelineStepParentBar(props: {
         <>
           <View>
             <Button
-              label={gt("Coordinator", { $context: "pipeline coordinator agent" })}
+              label={gt({ context: "pipeline coordinator agent" })`Coordinator`}
               tone="secondary"
               accessibilityHint={
                 coordinatorUnread
-                  ? gt("The coordinator replied")
-                  : gt("Chat with the pipeline coordinator")
+                  ? gt`The coordinator replied`
+                  : gt`Chat with the pipeline coordinator`
               }
               onPress={() =>
                 navigation.navigate("PipelineCoordinator", {
@@ -902,9 +891,9 @@ export function PipelineStepParentBar(props: {
             ) : null}
           </View>
           <Button
-            label={gt("Open", { $context: "verb, opens a pipeline" })}
+            label={gt({ context: "verb, opens a pipeline" })`Open`}
             tone="text"
-            accessibilityLabel={gt("Open pipeline")}
+            accessibilityLabel={gt`Open pipeline`}
             onPress={() =>
               openThread({
                 environmentId: String(props.environmentId),

@@ -35,7 +35,7 @@ export function PipelineRunSheet({ route }: StaticScreenProps<PipelineRunRoutePa
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
-        title={run?.definition.name ?? gt("Pipeline")}
+        title={run?.definition.name ?? gt`Pipeline`}
         onClose={() => navigation.goBack()}
       />
       <ScreenContent>
@@ -47,7 +47,7 @@ export function PipelineRunSheet({ route }: StaticScreenProps<PipelineRunRoutePa
         >
           {run === null ? (
             <Text className="text-sm text-foreground-muted">
-              {runQuery.error ?? gt("Loading pipeline…")}
+              {runQuery.error ?? gt`Loading pipeline…`}
             </Text>
           ) : (
             <PipelineRunDetails

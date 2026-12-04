@@ -40,18 +40,15 @@ export const ComposerPipelinePicker = memo(function ComposerPipelinePicker(props
   const pending = props.selectedPipelineId !== null && !selected && !props.pipelinesLoaded;
   const label =
     props.selectedPipelineId === null
-      ? gt("Pipeline")
-      : (selected?.name ?? (pending ? gt("Loading pipeline") : gt("Pipeline unavailable")));
+      ? gt`Pipeline`
+      : (selected?.name ?? (pending ? gt`Loading pipeline` : gt`Pipeline unavailable`));
   const tooltip = selected
-    ? gt("{name}: {steps}. The run takes text only.", {
-        name: selected.name,
-        steps: describePipelineSteps(selected.steps, m),
-      })
+    ? gt`${{ name: selected.name }}: ${{ steps: describePipelineSteps(selected.steps, m) }}. The run takes text only.`
     : props.selectedPipelineId === null
-      ? gt("Run a pipeline of agent steps instead of one model")
+      ? gt`Run a pipeline of agent steps instead of one model`
       : pending
-        ? gt("Loading pipelines")
-        : gt("This pipeline no longer exists. Choose another or none.");
+        ? gt`Loading pipelines`
+        : gt`This pipeline no longer exists. Choose another or none.`;
 
   return (
     <div data-resting-controls-fixed className="flex shrink-0 items-center">
@@ -65,7 +62,7 @@ export const ComposerPipelinePicker = memo(function ComposerPipelinePicker(props
                 render={
                   <ComposerControl
                     size={props.size}
-                    aria-label={gt("Pipeline: {label}", { label })}
+                    aria-label={gt`Pipeline: ${{ label }}`}
                     aria-pressed={props.selectedPipelineId !== null}
                     data-composer-pipeline-chip
                   />
@@ -92,7 +89,7 @@ export const ComposerPipelinePicker = memo(function ComposerPipelinePicker(props
             }
           >
             <MenuRadioItem value={NO_PIPELINE_VALUE}>
-              {gt("None", { $context: "no pipeline selected" })}
+              {gt({ context: "no pipeline selected" })`None`}
             </MenuRadioItem>
             {props.pipelines.map((pipeline) => (
               <MenuRadioItem key={pipeline.id} value={pipeline.id}>

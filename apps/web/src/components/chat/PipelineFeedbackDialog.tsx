@@ -73,14 +73,14 @@ export function PipelineFeedbackDialog(props: {
                 <Var>{name}</Var> fixes its work in its own thread, then every later step redoes its
                 work.
               </T>
-              {laterRunning ? ` ${gt("The step that is running now is stopped first.")}` : ""}
+              {laterRunning ? ` ${gt`The step that is running now is stopped first.`}` : ""}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <Textarea
               autoFocus
-              aria-label={gt("Feedback")}
-              placeholder={gt("What should change?")}
+              aria-label={gt`Feedback`}
+              placeholder={gt`What should change?`}
               value={feedback}
               onChange={(event) => setFeedback(event.target.value)}
               rows={5}

@@ -571,7 +571,7 @@ function AssistantFeedbackButton(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt("Send feedback")}
+      accessibilityLabel={gt`Send feedback`}
       onPress={() => {
         void Haptics.selectionAsync();
         props.onSendFeedback(props.text);

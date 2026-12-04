@@ -1674,14 +1674,14 @@ function OpenCommandPaletteDialog(props: {
         kind: "submenu",
         value: "action:start-pipeline",
         searchTerms: ["pipeline", "workflow", "chain", "steps", "run", "start"],
-        title: gt("Start pipeline..."),
-        description: gt("Run a chain of agent steps from a new thread"),
+        title: gt`Start pipeline...`,
+        description: gt`Run a chain of agent steps from a new thread`,
         icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
         addonIcon: <WorkflowIcon className={ADDON_ICON_CLASS} />,
         groups: [
           {
             value: START_PIPELINE_IN_GROUP,
-            label: gt("Projects"),
+            label: gt`Projects`,
             items: startPipelineProjectItems,
           },
         ],
@@ -1691,7 +1691,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:pipelines-settings",
       searchTerms: ["pipeline", "pipelines", "workflow", "settings", "manage", "edit"],
-      title: gt("Pipelines settings"),
+      title: gt`Pipelines settings`,
       icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/settings/pipelines" });
@@ -1929,7 +1929,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:open-pipeline-run",
       searchTerms: ["pipeline", "run", "steps", "prompt", "progress"],
-      title: gt("Show pipeline run"),
+      title: gt`Show pipeline run`,
       icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         useRightPanelStore.getState().open(threadRef, "pipeline-run");
@@ -1943,7 +1943,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:open-pipeline-coordinator",
       searchTerms: ["pipeline", "coordinator", "feedback", "run", "chat"],
-      title: gt("Open pipeline coordinator"),
+      title: gt`Open pipeline coordinator`,
       icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openPipelineCoordinator(threadRef);

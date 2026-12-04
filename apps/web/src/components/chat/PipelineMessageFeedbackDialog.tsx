@@ -91,13 +91,13 @@ export function PipelineMessageFeedbackDialog(props: {
         toastManager.add(
           stackedThreadToast({
             type: "success",
-            title: gt("Feedback sent to {step}", { step: stepName(run, targetStepIndex, m) }),
-            description: gt("It fixes its work, then the later steps redo theirs."),
+            title: gt`Feedback sent to ${{ step: stepName(run, targetStepIndex, m) }}`,
+            description: gt`It fixes its work, then the later steps redo theirs.`,
             ...(revisedThreadId === null
               ? {}
               : {
                   actionProps: {
-                    children: gt("Open", { $context: "verb, opens the step's thread" }),
+                    children: gt({ context: "verb, opens the step's thread" })`Open`,
                     onClick: () => {
                       void navigate({
                         to: "/$environmentId/$threadId",
@@ -146,8 +146,8 @@ export function PipelineMessageFeedbackDialog(props: {
               </blockquote>
               <Textarea
                 autoFocus
-                aria-label={gt("Note", { $context: "noun, feedback note" })}
-                placeholder={gt("What should change?")}
+                aria-label={gt({ context: "noun, feedback note" })`Note`}
+                placeholder={gt`What should change?`}
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
                 rows={4}
@@ -158,7 +158,7 @@ export function PipelineMessageFeedbackDialog(props: {
                 </p>
               )}
               <RadioGroup
-                aria-label={gt("Send to")}
+                aria-label={gt`Send to`}
                 value={route}
                 onValueChange={(value) => setRoute(String(value))}
               >
@@ -189,9 +189,7 @@ export function PipelineMessageFeedbackDialog(props: {
                     <Var>{stepName(run, targetStepIndex, m)}</Var> fixes its work in its own thread,
                     then every later step redoes its work.
                   </T>
-                  {laterStepRunning
-                    ? ` ${gt("The step that is running now is stopped first.")}`
-                    : ""}
+                  {laterStepRunning ? ` ${gt`The step that is running now is stopped first.`}` : ""}
                 </p>
               )}
             </div>
@@ -204,7 +202,7 @@ export function PipelineMessageFeedbackDialog(props: {
               type="submit"
               disabled={sending || note.trim() === "" || lengthMessage !== null}
             >
-              {gt("Send", { $context: "verb, submits feedback" })}
+              {gt({ context: "verb, submits feedback" })`Send`}
             </Button>
           </DialogFooter>
         </form>

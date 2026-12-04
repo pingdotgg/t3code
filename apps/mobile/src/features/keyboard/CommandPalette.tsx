@@ -394,7 +394,7 @@ export function CommandPalette(props: {
       {
         key: "pipelines",
         kind: "action",
-        title: gt("Pipelines"),
+        title: gt`Pipelines`,
         searchTerms: ["workflow", "steps", "chain"],
         run: () => openSettings(navigation, "SettingsPipelines"),
       },

@@ -329,16 +329,10 @@ export function summarizeT3ToolCalls(
       const count = selected.length;
       label = done
         ? resolve(
-            msg(
-              "{count, plural, one {Listed pipelines {count} time} other {Listed pipelines {count} times}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Listed pipelines ${{ count }} time`, other: part`Listed pipelines ${{ count }} times` })}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to list pipelines {count} time} other {Tried to list pipelines {count} times}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Tried to list pipelines ${{ count }} time`, other: part`Tried to list pipelines ${{ count }} times` })}`,
           );
       break;
     }
@@ -346,15 +340,10 @@ export function summarizeT3ToolCalls(
       const count = countEntities(entityIds("pipelineId"));
       label = done
         ? resolve(
-            msg("{count, plural, one {Read {count} pipeline} other {Read {count} pipelines}}", {
-              count,
-            }),
+            msg`${plural({ count }, { one: part`Read ${{ count }} pipeline`, other: part`Read ${{ count }} pipelines` })}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to read {count} pipeline} other {Tried to read {count} pipelines}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Tried to read ${{ count }} pipeline`, other: part`Tried to read ${{ count }} pipelines` })}`,
           );
       break;
     }
@@ -362,15 +351,10 @@ export function summarizeT3ToolCalls(
       const count = countEntities(entityIds("pipelineId"));
       label = done
         ? resolve(
-            msg("{count, plural, one {Saved {count} pipeline} other {Saved {count} pipelines}}", {
-              count,
-            }),
+            msg`${plural({ count }, { one: part`Saved ${{ count }} pipeline`, other: part`Saved ${{ count }} pipelines` })}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to save {count} pipeline} other {Tried to save {count} pipelines}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Tried to save ${{ count }} pipeline`, other: part`Tried to save ${{ count }} pipelines` })}`,
           );
       break;
     }
@@ -378,16 +362,10 @@ export function summarizeT3ToolCalls(
       const count = countEntities(entityIds("pipelineId"));
       label = done
         ? resolve(
-            msg(
-              "{count, plural, one {Deleted {count} pipeline} other {Deleted {count} pipelines}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Deleted ${{ count }} pipeline`, other: part`Deleted ${{ count }} pipelines` })}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to delete {count} pipeline} other {Tried to delete {count} pipelines}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Tried to delete ${{ count }} pipeline`, other: part`Tried to delete ${{ count }} pipelines` })}`,
           );
       break;
     }
@@ -395,16 +373,10 @@ export function summarizeT3ToolCalls(
       const count = countEntities(entityIds("runId"));
       label = done
         ? resolve(
-            msg(
-              "{count, plural, one {Started {count} pipeline} other {Started {count} pipelines}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Started ${{ count }} pipeline`, other: part`Started ${{ count }} pipelines` })}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to start {count} pipeline} other {Tried to start {count} pipelines}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Tried to start ${{ count }} pipeline`, other: part`Tried to start ${{ count }} pipelines` })}`,
           );
       break;
     }
@@ -412,16 +384,10 @@ export function summarizeT3ToolCalls(
       const count = selected.length;
       label = done
         ? resolve(
-            msg(
-              "{count, plural, one {Checked pipeline status {count} time} other {Checked pipeline status {count} times}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Checked pipeline status ${{ count }} time`, other: part`Checked pipeline status ${{ count }} times` })}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to check pipeline status {count} time} other {Tried to check pipeline status {count} times}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Tried to check pipeline status ${{ count }} time`, other: part`Tried to check pipeline status ${{ count }} times` })}`,
           );
       break;
     }
@@ -429,16 +395,10 @@ export function summarizeT3ToolCalls(
       const count = selected.length;
       label = done
         ? resolve(
-            msg(
-              "{count, plural, one {Listed pipeline runs {count} time} other {Listed pipeline runs {count} times}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Listed pipeline runs ${{ count }} time`, other: part`Listed pipeline runs ${{ count }} times` })}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to list pipeline runs {count} time} other {Tried to list pipeline runs {count} times}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Tried to list pipeline runs ${{ count }} time`, other: part`Tried to list pipeline runs ${{ count }} times` })}`,
           );
       break;
     }
@@ -446,16 +406,10 @@ export function summarizeT3ToolCalls(
       const count = countEntities(entityIds("runId"));
       label = done
         ? resolve(
-            msg(
-              "{count, plural, one {Continued {count} pipeline run} other {Continued {count} pipeline runs}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Continued ${{ count }} pipeline run`, other: part`Continued ${{ count }} pipeline runs` })}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to continue {count} pipeline run} other {Tried to continue {count} pipeline runs}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Tried to continue ${{ count }} pipeline run`, other: part`Tried to continue ${{ count }} pipeline runs` })}`,
           );
       break;
     }
@@ -463,16 +417,10 @@ export function summarizeT3ToolCalls(
       const count = selected.length;
       label = done
         ? resolve(
-            msg(
-              "{count, plural, one {Passed a request to the pipeline coordinator} other {Passed {count} requests to the pipeline coordinator}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: "Passed a request to the pipeline coordinator", other: part`Passed ${{ count }} requests to the pipeline coordinator` })}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to pass a request to the pipeline coordinator} other {Tried to pass {count} requests to the pipeline coordinator}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: "Tried to pass a request to the pipeline coordinator", other: part`Tried to pass ${{ count }} requests to the pipeline coordinator` })}`,
           );
       break;
     }
@@ -480,16 +428,10 @@ export function summarizeT3ToolCalls(
       const count = countEntities(entityIds("runId"));
       label = done
         ? resolve(
-            msg(
-              "{count, plural, one {Requested cancellation of {count} pipeline run} other {Requested cancellation of {count} pipeline runs}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Requested cancellation of ${{ count }} pipeline run`, other: part`Requested cancellation of ${{ count }} pipeline runs` })}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Tried to cancel {count} pipeline run} other {Tried to cancel {count} pipeline runs}}",
-              { count },
-            ),
+            msg`${plural({ count }, { one: part`Tried to cancel ${{ count }} pipeline run`, other: part`Tried to cancel ${{ count }} pipeline runs` })}`,
           );
       break;
     }
