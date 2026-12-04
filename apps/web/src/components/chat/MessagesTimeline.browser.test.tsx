@@ -2282,6 +2282,46 @@ describe("MessagesTimeline messages", () => {
     }
   });
 
+  it("lands the minimap's previous turn on its prompt when older turns load during the jump", async () => {
+    const props = baseProps();
+    const reply = (id: string) => message("Reply.\n\n".repeat(60), { role: "assistant" }, id);
+    const turns = (ids: ReadonlyArray<string>) =>
+      ids.flatMap((id) => [message(id, {}, id), reply(`${id}-r`)]);
+    const recent = turns(["turn-5", "turn-6", "turn-7"]);
+    await using screen = await renderTimeline(recent, props);
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const offsetOf = (id: string) => {
+      const row = screen.container.querySelector(`[data-message-id="${id}"]`);
+      return row ? row.getBoundingClientRect().top - viewport.getBoundingClientRect().top : null;
+    };
+    const turnAtTop = () =>
+      ["turn-5", "turn-6", "turn-7"].findLast((id) => (offsetOf(id) ?? Infinity) < 100) ?? null;
+    await vi.waitFor(() =>
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2),
+    );
+    const from = turnAtTop();
+    const target = from === "turn-7" ? "turn-6" : "turn-5";
+    const start = viewport.scrollTop;
+    await click(screen.button("Previous turn"));
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeLessThan(start - 1));
+    // Older turns land above while the jump animates.
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={[...turns(["turn-0", "turn-1", "turn-2", "turn-3", "turn-4"]), ...recent]}
+      />,
+    );
+    await vi.waitFor(
+      () => {
+        const offset = offsetOf(target);
+        expect(offset, `${target} offset from the viewport top`).not.toBeNull();
+        expect(offset!).toBeGreaterThanOrEqual(-2);
+        expect(offset!).toBeLessThan(120);
+      },
+      { timeout: 5000 },
+    );
+  });
+
   it("dismisses the minimap preview card on Escape while keeping focus on the jump button", async () => {
     await using screen = await renderTimeline(
       [0, 1, 2].flatMap((i) => [
