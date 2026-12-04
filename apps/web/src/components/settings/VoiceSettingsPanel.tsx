@@ -848,7 +848,7 @@ function SpeechModelMemoryRow({
       description={<span aria-live="polite">{description}</span>}
       control={
         <Button
-          variant="outline"
+          variant="secondary"
           size="sm"
           disabled={controlsDisabled || loadState !== "loaded"}
           onClick={() => {
