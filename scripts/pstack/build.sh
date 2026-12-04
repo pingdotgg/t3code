@@ -40,18 +40,29 @@ if ! grep -q '"\.\./models\.json"' "$skills/setup-pstack/scripts/t3-sheet.mjs"; 
   echo "t3-sheet.mjs at t3-pstack $commit no longer reads ../../../models.json; update build.sh to its new path." >&2
   exit 1
 fi
-# Neither upstream lands through a Trunk or Graphite merge queue. The rule goes in above Shipping's
-# first step rather than as a patch on its prose, which upstream rewrites too often for a patch to hold.
-shipping="$skills/poteto-mode/playbooks/shipping.md"
-if ! grep -q '^### Shipping$' "$shipping" || ! grep -q '^1\. ' "$shipping"; then
-  echo "shipping.md at t3-pstack $commit lost its '### Shipping' heading or first step; update build.sh's merge-queue rule." >&2
-  exit 1
-fi
-LANDING="$(cat "$here/merge-queue-landing.md")" perl -0pi -e 's/^(?=1\. )/$ENV{LANDING}\n\n/m' "$shipping"
-grep -q '^\*\*Merge queue first\.\*\*' "$shipping" || {
-  echo "build.sh could not place the merge-queue rule in shipping.md at t3-pstack $commit." >&2
-  exit 1
+# This fork's rules go in above a playbook's first step rather than as patches on its prose,
+# which upstream rewrites too often for a patch to hold.
+# usage: insert_rule <playbook> <snippet> <rule name>
+insert_rule() {
+  local playbook="$skills/poteto-mode/playbooks/$1.md" snippet="$here/$2"
+  local heading lead
+  heading="$(head -n1 "$playbook")"
+  lead="$(head -n1 "$snippet" | grep -oE '^\*\*[^*]+\*\*')"
+  if [[ "$heading" != "### "* ]] || ! grep -q '^1\. ' "$playbook"; then
+    echo "$1.md at t3-pstack $commit lost its heading or first step; update build.sh's $3 rule." >&2
+    exit 1
+  fi
+  RULE="$(cat "$snippet")" perl -0pi -e 's/^(?=1\. )/$ENV{RULE}\n\n/m' "$playbook"
+  grep -qF "$lead" "$playbook" || {
+    echo "build.sh could not place the $3 rule in $1.md at t3-pstack $commit." >&2
+    exit 1
+  }
 }
+# Neither upstream lands through a Trunk or Graphite merge queue.
+insert_rule shipping merge-queue-landing.md merge-queue
+# Upstream keeps a change, or promotes a variant, on the same run that picked it.
+insert_rule hillclimb rerun-the-winner.md rerun-the-winner
+insert_rule eval rerun-the-winner.md rerun-the-winner
 cp "$here/github-merge-queue-label.sh" "$skills/poteto-mode/scripts/github-merge-queue-label.sh"
 mkdir "$skills/poteto-mode/licenses"
 cp "$tree"/LICENSE* "$tree"/NOTICE*.md "$skills/poteto-mode/licenses/"
