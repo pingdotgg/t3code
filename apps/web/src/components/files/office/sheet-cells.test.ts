@@ -120,7 +120,7 @@ describe("selectCell", () => {
   const b2c2 = { top: 1, bottom: 1, left: 1, right: 2 };
   const none = { rows: [], columns: [] };
 
-  it("selects the merged cell's first cell unless that cell is hidden", () => {
+  it("selects the merged cell's first visible cell, or the nearest visible cell past a hidden one", () => {
     expect(selectCell({ row: 1, col: 2 }, [b2c2], none)).toEqual(selectionAt({ row: 1, col: 1 }));
     expect(
       selectCell({ row: 1, col: 2 }, [b2c2], { rows: [], columns: [{ start: 1, end: 1 }] }),
