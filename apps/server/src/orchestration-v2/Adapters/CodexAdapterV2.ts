@@ -112,7 +112,6 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { linkedFoldersInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
@@ -828,14 +827,10 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
       input.runtimePolicy.approvalPolicy === undefined
         ? runtimeModeDefaults.approvalPolicy
         : yield* decodeTurnApprovalPolicy(input.runtimePolicy.approvalPolicy);
-    const linkedFolders = input.runtimePolicy.additionalDirectories ?? [];
-    const defaultSandboxPolicy = runtimeModeDefaults.sandboxPolicy;
     const sandboxPolicy =
-      input.runtimePolicy.sandboxPolicy !== undefined
-        ? yield* decodeTurnSandboxPolicy(input.runtimePolicy.sandboxPolicy)
-        : defaultSandboxPolicy.type === "workspaceWrite" && linkedFolders.length > 0
-          ? { ...defaultSandboxPolicy, writableRoots: linkedFolders.map((folder) => folder.path) }
-          : defaultSandboxPolicy;
+      input.runtimePolicy.sandboxPolicy === undefined
+        ? runtimeModeDefaults.sandboxPolicy
+        : yield* decodeTurnSandboxPolicy(input.runtimePolicy.sandboxPolicy);
     const selectedEffort =
       getModelSelectionStringOptionValue(input.modelSelection, "reasoningEffort") ??
       codexDefaultReasoningEffortOverride(input.modelSelection.model);
@@ -870,21 +865,10 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
             },
           )
         : undefined;
-    const linkedFoldersContext =
-      linkedFolders.length === 0
-        ? undefined
-        : {
-            t3_code_linked_folders: {
-              kind: "application" as const,
-              value: linkedFoldersInstructions(linkedFolders),
-            },
-          };
     const additionalContext =
-      t3Context === undefined &&
-      linkedFoldersContext === undefined &&
-      Object.keys(appContext).length === 0
+      t3Context === undefined && Object.keys(appContext).length === 0
         ? undefined
-        : { ...t3Context, ...linkedFoldersContext, ...appContext };
+        : { ...t3Context, ...appContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,

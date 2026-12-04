@@ -380,13 +380,12 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
   });
 
-  it("passes linked folders and every --add-dir and --plugin-dir launch directory to Claude", () => {
+  it("passes every --add-dir and --plugin-dir launch directory to Claude", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-add-dir",
       resume: false,
       cwd: "/workspace",
-      linkedFolders: [{ path: "/worktrees/api/feature", name: "api" }],
       attachmentsDir: "/attachments",
       settings: {
         ...AUTO_COMPACT_CLAUDE_SETTINGS,
@@ -394,13 +393,8 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
           '--add-dir ../apps ../lib --verbose --add-dir=/shared --plugin-dir ./a --plugin-dir=./b.zip --append-system-prompt "--plugin-dir=./prompt"',
       },
     });
-    assert.include(
-      (options.systemPrompt as { readonly append: string }).append,
-      "- api: /worktrees/api/feature",
-    );
     assert.deepEqual(options.additionalDirectories, [
       "/workspace",
-      "/worktrees/api/feature",
       "/attachments",
       "../apps",
       "../lib",
