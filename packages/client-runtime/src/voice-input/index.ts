@@ -28,6 +28,7 @@ export {
   removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
   speechModelDownloadErrorDetail,
+  unloadEnvironmentSpeechModel,
   transcribeEnvironmentPcm,
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,
