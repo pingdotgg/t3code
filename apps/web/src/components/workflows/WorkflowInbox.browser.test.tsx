@@ -445,6 +445,63 @@ describe("WorkflowInbox linked items", () => {
 });
 
 describe("WorkflowInbox keys after ordinary clicks", () => {
+  it("does not move focus out of the filter during IME composition", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = { workflows: [], runs: [run("a", "Crash")], questions: [question("a", 1)] };
+    await using screen = await render(<QueueWithPane />);
+    const filter = screen.getByRole("searchbox", { name: "Filter questions" }).element();
+    filter.focus();
+
+    for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+      const enter = new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+        ...composition,
+      });
+      expect(document.activeElement).toBe(filter);
+      filter.dispatchEvent(enter);
+      expect(document.activeElement).toBe(filter);
+      expect(enter.defaultPrevented).toBe(false);
+    }
+
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByRole("listbox", { name: "Questions" })).toHaveFocus();
+  });
+
+  it("does not send an armed reason during IME composition", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = { workflows: [], runs: [run("a", "Crash")], questions: [question("a", 1)] };
+    await using screen = await render(<QueueWithPane />);
+    await expect.element(screen.getByRole("listbox", { name: "Questions" })).toHaveFocus();
+    await userEvent.keyboard("1");
+    const reason = screen.getByRole("textbox", { name: /Reason for/ });
+    await reason.fill("Still typing");
+
+    for (const composition of [
+      { isComposing: true, ctrlKey: true },
+      { keyCode: 229, metaKey: true },
+    ]) {
+      const enter = new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+        ...composition,
+      });
+      reason.element().dispatchEvent(enter);
+      expect(state.commands).toEqual([]);
+      expect(enter.defaultPrevented).toBe(false);
+    }
+
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await expect.element(screen.getByText("Queue clear.")).toBeVisible();
+    expect(state.commands).toEqual([
+      { runId: "a", name: "triage", choice: "Bug", reason: "Still typing" },
+    ]);
+  });
+
   it("moves with J and K from anywhere they mean nothing else, and never decides there", async () => {
     setup();
     await using _ = await desktop();
