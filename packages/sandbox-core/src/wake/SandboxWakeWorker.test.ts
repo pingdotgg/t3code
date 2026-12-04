@@ -188,6 +188,8 @@ const makeEnsureHarness = (options: {
   readonly provisioning?: boolean;
   /** The create loses to another call, whose sandbox the search then shows. */
   readonly createConflict?: boolean;
+  /** The sandbox holds a credential, so its process needs no approval. */
+  readonly authorized?: boolean;
 }) => {
   const sandboxes = new Map(
     (options.sandboxes ?? []).map((sandbox) => [
@@ -270,9 +272,15 @@ const makeEnsureHarness = (options: {
                 providerInstanceId: SANDBOX_REF.providerInstanceId,
                 labels: { "t3.user_id": userId },
               }),
-              startLink: ({ environmentId, ref }) => {
-                calls.push(`link:${ref.externalId}:${environmentId}`);
-                return Effect.succeed(PROMPT);
+              startLink: ({ userId, environmentId, ref, linked }) => {
+                calls.push(
+                  `link:${ref.externalId}:${environmentId}:${userId}:${linked ? "linked" : "unlinked"}`,
+                );
+                return Effect.succeed(
+                  options.authorized
+                    ? { status: "authorized" as const }
+                    : { status: "needs_approval" as const, ...PROMPT },
+                );
               },
             }),
           ),
@@ -300,21 +308,42 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
       expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(needsApproval);
       expect(calls).toEqual([
         `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
-        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}`,
+        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:unlinked`,
       ]);
     }),
   );
 
-  it.effect("wakes a paused sandbox and answers ready when it is linked", () =>
+  it.effect("wakes a paused linked sandbox, makes sure its server runs, then answers ready", () =>
     Effect.gen(function* () {
       const { calls, ensure } = makeEnsureHarness({
         sandboxes: [{ userId: USER_ID, paused: true }],
+        authorized: true,
       });
       expect(yield* ensure({ userId: USER_ID, linked: true })).toEqual({
         status: "ready",
         environmentId: USER_ENVIRONMENT_ID,
       });
-      expect(calls).toEqual([`wake:sbx-${USER_ID}`]);
+      expect(calls).toEqual([
+        `wake:sbx-${USER_ID}`,
+        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:linked`,
+      ]);
+    }),
+  );
+
+  it.effect("asks for approval again when a linked sandbox lost its credential", () =>
+    Effect.gen(function* () {
+      const { ensure } = makeEnsureHarness({ sandboxes: [{ userId: USER_ID }] });
+      expect(yield* ensure({ userId: USER_ID, linked: true })).toEqual(needsApproval);
+    }),
+  );
+
+  it.effect("answers starting while an authorized sandbox is not linked at the relay yet", () =>
+    Effect.gen(function* () {
+      const { ensure } = makeEnsureHarness({ sandboxes: [{ userId: USER_ID }], authorized: true });
+      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual({
+        status: "starting",
+        environmentId: USER_ENVIRONMENT_ID,
+      });
     }),
   );
 
@@ -322,7 +351,10 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
     Effect.gen(function* () {
       const { calls, ensure } = makeEnsureHarness({ sandboxes: [{ userId: USER_ID }] });
       expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(needsApproval);
-      expect(calls).toEqual([`wake:sbx-${USER_ID}`, `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}`]);
+      expect(calls).toEqual([
+        `wake:sbx-${USER_ID}`,
+        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:unlinked`,
+      ]);
     }),
   );
 
@@ -332,7 +364,7 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
       expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(needsApproval);
       expect(calls).toEqual([
         `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
-        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}`,
+        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}:${USER_ID}:unlinked`,
       ]);
     }),
   );

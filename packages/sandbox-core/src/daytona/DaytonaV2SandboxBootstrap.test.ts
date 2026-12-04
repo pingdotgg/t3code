@@ -133,6 +133,7 @@ describe("DaytonaV2SandboxBootstrap", () => {
         expect(linked).toEqual({
           environmentId: EnvironmentId.make("env-acme-1"),
           externalId: "sbx_acme_1",
+          status: "needs_approval",
           linkProcessId: "proc-link-1",
           verificationUri: "https://accounts.clerk.dev/oauth/device?user_code=ABCD-EFGH",
           userCode: "ABCD-EFGH",
@@ -350,6 +351,9 @@ describe("DaytonaV2SandboxBootstrap", () => {
       const execs: Array<string> = [];
       const starts: Array<{ readonly command: ReadonlyArray<string>; readonly env: unknown }> = [];
       let alive = false;
+      // What the next started process prints: a device code, or an authorization without one.
+      let cachedCredential = false;
+      let locked = false;
       const fakeSandbox = {
         sandboxId: "sbx_acme_1",
         files: {
@@ -367,6 +371,14 @@ describe("DaytonaV2SandboxBootstrap", () => {
         },
         exec: (command: ReadonlyArray<string>) =>
           Effect.sync(() => {
+            if (command[2]!.includes("link-then-serve.lock")) {
+              const release = command[2]!.startsWith("rmdir");
+              // The lock is held from before the check until the process is recorded.
+              expect(locked).toBe(release);
+              locked = !release;
+              return { exitCode: 0, stdout: "", stderr: "", result: "" };
+            }
+            expect(locked).toBe(true);
             const stop = command[2]!.includes("kill");
             execs.push(stop ? "stop" : "check");
             if (stop) {
@@ -385,7 +397,9 @@ describe("DaytonaV2SandboxBootstrap", () => {
               output: Stream.make({
                 stream: "stdout" as const,
                 data: encoder.encode(
-                  `  https://clerk.example/device?user_code=${code}\nCode: ${code}\n`,
+                  cachedCredential
+                    ? "T3 Connect\n\n✓ Authorized as owner@example.com\n"
+                    : `  https://clerk.example/device?user_code=${code}\nCode: ${code}\n`,
                 ),
               }),
             };
@@ -400,23 +414,32 @@ describe("DaytonaV2SandboxBootstrap", () => {
 
       return Effect.gen(function* () {
         const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
-        const link = bootstrapper
-          .bootstrapAndStartLink({
-            target: { providerInstanceId: "plana-daytona", externalId: "sbx_acme_1" },
-            environmentId: EnvironmentId.make("env-acme-1"),
-            orgId: "plana",
-            relayUrl: "https://relay.planasolutions.ai",
-            extraEnv: { ANTHROPIC_API_KEY: "anthropic-secret" },
-            thenServe: true,
-          })
-          .pipe(Effect.map((result) => `${result.linkProcessId}:${result.userCode}`));
+        const linkWith = (linked: boolean) =>
+          bootstrapper
+            .bootstrapAndStartLink({
+              target: { providerInstanceId: "plana-daytona", externalId: "sbx_acme_1" },
+              environmentId: EnvironmentId.make("env-acme-1"),
+              orgId: "plana",
+              relayUrl: "https://relay.planasolutions.ai",
+              extraEnv: { T3CODE_HOSTED_APP_URL: "https://app.example" },
+              thenServe: { ownerUserId: "user_owner", linked },
+            })
+            .pipe(
+              Effect.map((result) =>
+                result.status === "needs_approval"
+                  ? `${result.linkProcessId}:${result.userCode}`
+                  : result.status,
+              ),
+            );
+        const link = linkWith(false);
 
         expect(yield* link).toBe("proc-1:CODE-1");
         expect(starts[0]?.command.slice(0, 2)).toEqual(["bash", "-lc"]);
         expect(starts[0]?.command[2]).toContain("'connect' 'link' '--headless'");
-        expect(starts[0]?.command[2]).toContain("&& exec 't3' '--host' '127.0.0.1'");
+        expect(starts[0]?.command[2]).toContain("T3_SANDBOX_OWNER_USER_ID='user_owner' node -e");
+        expect(starts[0]?.command[2]).toContain("fi; exec 't3' '--host' '127.0.0.1'");
         expect(starts[0]?.env).toMatchObject({
-          ANTHROPIC_API_KEY: "anthropic-secret",
+          T3CODE_HOSTED_APP_URL: "https://app.example",
           T3CODE_RELAY_URL: "https://relay.planasolutions.ai",
         });
 
@@ -433,6 +456,25 @@ describe("DaytonaV2SandboxBootstrap", () => {
         yield* TestClock.adjust("16 minutes");
         expect(yield* link).toBe("proc-3:CODE-3");
         expect(execs).toEqual(["check", "stop", "check", "check", "stop", "check", "stop"]);
+
+        // The sandbox already holds a credential: no code is shown, the process is not killed
+        // and later polls leave it running.
+        alive = false;
+        cachedCredential = true;
+        expect(yield* link).toBe("authorized");
+        expect(starts).toHaveLength(4);
+        expect(alive).toBe(true);
+        expect(yield* link).toBe("authorized");
+        expect(starts).toHaveLength(4);
+
+        // Linked: a live server is left alone however old it is, a dead one is started again.
+        yield* TestClock.adjust("2 hours");
+        expect(yield* linkWith(true)).toBe("authorized");
+        expect(starts).toHaveLength(4);
+        alive = false;
+        expect(yield* linkWith(true)).toBe("authorized");
+        expect(starts).toHaveLength(5);
+        expect(locked).toBe(false);
       }).pipe(Effect.provide(layer));
     },
   );

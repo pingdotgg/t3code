@@ -15,9 +15,9 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useRelayEnvironmentDiscovery } from "../state/environments";
 import { useAtomCommand } from "../state/use-atom-command";
 import {
+  INITIAL_SANDBOX_SETUP_STATE,
   nextSandboxSetupStep,
-  SANDBOX_SETUP_POLL_INTERVAL_MS,
-  type SandboxApproval,
+  type SandboxSetupCard,
 } from "./HostedEmptyState.logic";
 import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
@@ -80,8 +80,9 @@ export function HostedEmptyState() {
 }
 
 /**
- * Asks the relay once after sign-in to create or wake the account's cloud workspace. Shows the
- * device code to approve while the workspace waits for it, and nothing otherwise.
+ * Asks the relay after sign-in to create or wake the account's cloud workspace. Shows the device
+ * code to approve while the workspace waits for it, the card alone while it starts without one,
+ * and nothing otherwise.
  */
 function SandboxSetupCard() {
   const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
@@ -90,22 +91,29 @@ function SandboxSetupCard() {
     reportDefect: false,
   });
   const ensure = useEffectEvent((id: string) => ensureSandbox({ accountId: id }));
-  const [approval, setApproval] = useState<SandboxApproval | null>(null);
+  // Kept with the account it was fetched for, so one account's code is never shown to another.
+  const [shown, setShown] = useState<{
+    readonly accountId: string;
+    readonly card: SandboxSetupCard;
+  } | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Runs a relay command on a timer while this screen is mounted. The call creates the workspace, so it is not a query an atom can refetch.
   useEffect(() => {
     if (accountId === null) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let shown: SandboxApproval | null = null;
+    let state = INITIAL_SANDBOX_SETUP_STATE;
     const run = async () => {
       const result = await ensure(accountId);
       if (!active) return;
-      const step = nextSandboxSetupStep(shown, result._tag === "Success" ? result.value : null);
-      shown = step.approval;
-      setApproval(shown);
-      if (step.pollAgain) {
-        timer = setTimeout(() => void run(), SANDBOX_SETUP_POLL_INTERVAL_MS);
+      const step = nextSandboxSetupStep(state, result._tag === "Success" ? result.value : null);
+      if (step.state.card !== state.card) {
+        const card = step.state.card;
+        setShown(card === null ? null : { accountId, card });
+      }
+      state = step.state;
+      if (step.askAgainInMs !== null) {
+        timer = setTimeout(() => void run(), step.askAgainInMs);
       }
     };
     void run();
@@ -115,28 +123,33 @@ function SandboxSetupCard() {
     };
   }, [accountId]);
 
-  if (accountId === null || approval === null) return null;
+  if (accountId === null || shown === null || shown.accountId !== accountId) return null;
+  const { approval } = shown.card;
   return (
     <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
       <p className="font-medium">
         <T>Your workspace is being prepared</T>
       </p>
-      <p className="mt-1 text-xs text-muted-foreground">
-        <T>
-          Approve it to finish. The page shows the code{" "}
-          <code className="font-mono text-foreground">
-            <Var>{approval.userCode}</Var>
-          </code>
-          .
-        </T>
-      </p>
-      <Button
-        size="sm"
-        className="mt-3"
-        render={<a href={approval.verificationUri} target="_blank" rel="noreferrer noopener" />}
-      >
-        <T>Approve workspace</T>
-      </Button>
+      {approval === null ? null : (
+        <>
+          <p className="mt-1 text-xs text-muted-foreground">
+            <T>
+              Approve it to finish. The page shows the code{" "}
+              <code className="font-mono text-foreground">
+                <Var>{approval.userCode}</Var>
+              </code>
+              .
+            </T>
+          </p>
+          <Button
+            size="sm"
+            className="mt-3"
+            render={<a href={approval.verificationUri} target="_blank" rel="noreferrer noopener" />}
+          >
+            <T>Approve workspace</T>
+          </Button>
+        </>
+      )}
     </div>
   );
 }

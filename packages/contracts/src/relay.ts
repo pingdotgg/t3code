@@ -1145,7 +1145,7 @@ const RelayClientGroup = HttpApiGroup.make("client")
       .annotate(OpenApi.Summary, "Ensure the account's cloud sandbox")
       .annotate(
         OpenApi.Description,
-        "Creates or wakes the signed-in account's own sandbox where the relay runs one. `needs_approval` carries the T3 Connect device code the account approves to link it.",
+        "Creates or wakes the signed-in account's own sandbox where the relay runs one. `needs_approval` carries the T3 Connect device code the account approves to link it; `starting` means ask again.",
       ),
     HttpApiEndpoint.get("getT3ChatLink", "/v1/client/t3chat-link", {
       headers: RelayBearerRequestHeaders,

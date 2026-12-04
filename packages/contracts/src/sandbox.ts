@@ -182,11 +182,13 @@ export type SandboxEnsureRequest = typeof SandboxEnsureRequest.Type;
 
 /**
  * `unavailable`: this deployment creates no sandboxes. `needs_approval`: the sandbox waits for
- * the account to approve its T3 Connect device code at `verificationUri`.
+ * the account to approve its T3 Connect device code at `verificationUri`. `starting`: the sandbox
+ * needs no approval and its server is registering with the relay; ask again until `ready`.
  */
 export const SandboxEnsureResult = Schema.Union([
   Schema.Struct({ status: Schema.Literal("unavailable") }),
   Schema.Struct({ status: Schema.Literal("ready"), environmentId: EnvironmentId }),
+  Schema.Struct({ status: Schema.Literal("starting"), environmentId: EnvironmentId }),
   Schema.Struct({
     status: Schema.Literal("needs_approval"),
     environmentId: EnvironmentId,

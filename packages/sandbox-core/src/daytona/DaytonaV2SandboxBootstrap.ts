@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -20,7 +21,9 @@ import {
   buildT3ConnectLinkArgv,
   buildT3LinkThenServeArgv,
   buildT3LinkThenServeCheckArgv,
+  buildT3LinkThenServeLockArgv,
   buildT3ServerArgv,
+  isConnectLinkAuthorizedWithoutPrompt,
   linkThenServePromptPath,
   parseConnectLinkPrompt,
   sandboxStateBaseDir,
@@ -59,12 +62,15 @@ export class DaytonaV2BootstrapError extends Schema.TaggedError<DaytonaV2Bootstr
 
 const isDaytonaV2BootstrapError = Schema.is(DaytonaV2BootstrapError);
 
-/** The approval prompt of a running link-then-serve process, kept in the sandbox for later calls. */
+/**
+ * What a running link-then-serve process told its first caller, kept in the sandbox for later
+ * calls: its approval prompt, or neither field when it was authorized without one.
+ */
 const StoredLinkPrompt = Schema.Struct({
   createdAtMs: Schema.Number,
   linkProcessId: Schema.String,
-  verificationUri: Schema.String,
-  userCode: Schema.String,
+  verificationUri: Schema.optional(Schema.String),
+  userCode: Schema.optional(Schema.String),
 });
 const StoredLinkPromptJson = Schema.fromJsonString(StoredLinkPrompt);
 const decodeStoredLinkPrompt = Schema.decodeUnknownOption(StoredLinkPromptJson);
@@ -75,6 +81,10 @@ const encodeStoredLinkPrompt = Schema.encodeEffect(StoredLinkPromptJson);
  * so an account that removed its link gets a new code instead of the old one forever.
  */
 const STORED_LINK_PROMPT_MAX_AGE_MS = 15 * 60_000;
+
+const LINK_LOCK_BUSY_DETAIL = "another call is starting the link process";
+/** A call holds the lock for the prompt wait (15 s by default) plus a few sandbox calls. */
+const LINK_LOCK_WAIT_SECONDS = 30;
 
 export interface DaytonaV2SandboxTarget {
   readonly providerInstanceId: string;
@@ -91,15 +101,35 @@ export interface DaytonaV2SandboxLinkRequest extends SandboxContainerEnvInput {
    * server. A call while that process is alive returns its prompt again and starts nothing, so a
    * caller can poll; a dead or expired one is replaced.
    */
-  readonly thenServe?: boolean;
+  readonly thenServe?: {
+    /** The only account whose approval may start the server. */
+    readonly ownerUserId: string;
+    /**
+     * The relay holds this sandbox's link, so a live process is the server: it is left alone
+     * however old it is, and only a dead one is started again.
+     */
+    readonly linked?: boolean;
+  };
 }
 
-export interface DaytonaV2SandboxLinkResult extends ConnectLinkPrompt {
+interface DaytonaV2SandboxLinkBase {
   readonly environmentId: EnvironmentId;
   readonly externalId: string;
-  readonly linkProcessId: string;
   readonly archilMounted: boolean;
 }
+
+/**
+ * `needs_approval`: the link process waits for its device code to be approved. `authorized`
+ * (only with `thenServe`): the sandbox already held a credential, so no code was shown and the
+ * process is the server or about to become it.
+ */
+export type DaytonaV2SandboxLinkResult =
+  | (DaytonaV2SandboxLinkBase &
+      ConnectLinkPrompt & {
+        readonly status: "needs_approval";
+        readonly linkProcessId: string;
+      })
+  | (DaytonaV2SandboxLinkBase & { readonly status: "authorized" });
 
 export interface DaytonaV2StartT3Request extends SandboxContainerEnvInput {
   readonly target: DaytonaV2SandboxTarget;
@@ -303,123 +333,174 @@ const makeBootstrap = Effect.gen(function* () {
             ),
           );
 
-        if (input.thenServe) {
-          const alive = yield* runLinkStep(
-            sandbox.exec(buildT3LinkThenServeCheckArgv(processInput)),
-          );
-          if (alive.exitCode === 0) {
-            const stored = yield* runLinkStep(
-              sandbox.files
-                .readText(linkThenServePromptPath(processInput))
-                .pipe(
-                  Effect.map(decodeStoredLinkPrompt),
-                  Effect.catchTags({ FileNotFound: () => Effect.succeedNone }),
-                ),
+        const base = { environmentId: input.environmentId, externalId, archilMounted };
+        const thenServe = input.thenServe;
+
+        const startLink = Effect.gen(function* () {
+          if (thenServe) {
+            const alive = yield* runLinkStep(
+              sandbox.exec(buildT3LinkThenServeCheckArgv(processInput)),
             );
-            const now = yield* Clock.currentTimeMillis;
-            if (
-              Option.isSome(stored) &&
-              now - stored.value.createdAtMs < STORED_LINK_PROMPT_MAX_AGE_MS
-            ) {
-              return {
-                environmentId: input.environmentId,
-                externalId,
-                linkProcessId: stored.value.linkProcessId,
-                verificationUri: stored.value.verificationUri,
-                userCode: stored.value.userCode,
-                archilMounted,
-              };
+            if (alive.exitCode === 0) {
+              if (thenServe.linked) {
+                return { ...base, status: "authorized" as const };
+              }
+              const stored = yield* runLinkStep(
+                sandbox.files
+                  .readText(linkThenServePromptPath(processInput))
+                  .pipe(
+                    Effect.map(decodeStoredLinkPrompt),
+                    Effect.catchTags({ FileNotFound: () => Effect.succeedNone }),
+                  ),
+              );
+              const now = yield* Clock.currentTimeMillis;
+              if (
+                Option.isSome(stored) &&
+                now - stored.value.createdAtMs < STORED_LINK_PROMPT_MAX_AGE_MS
+              ) {
+                const { linkProcessId, verificationUri, userCode } = stored.value;
+                return verificationUri === undefined || userCode === undefined
+                  ? { ...base, status: "authorized" as const }
+                  : {
+                      ...base,
+                      status: "needs_approval" as const,
+                      linkProcessId,
+                      verificationUri,
+                      userCode,
+                    };
+              }
             }
+            yield* runLinkStep(
+              sandbox.exec(buildT3LinkThenServeCheckArgv({ ...processInput, stop: true })),
+            );
           }
-          yield* runLinkStep(
-            sandbox.exec(buildT3LinkThenServeCheckArgv({ ...processInput, stop: true })),
-          );
-        }
 
-        // On success, closing the scope detaches from the stream while `t3 connect link --headless`
-        // keeps polling. On failure the process is killed so a retry does not race it.
-        const { linkProcessId, prompt } = yield* Effect.scoped(
-          Effect.gen(function* () {
-            const proc = yield* sandbox.start(
-              input.thenServe
-                ? buildT3LinkThenServeArgv(processInput)
-                : buildT3ConnectLinkArgv(processInput),
-              {
-                env: {
-                  ...buildSandboxContainerEnv({
-                    ...input,
-                    sharedMountPath: mountPath,
-                  }),
+          // On success, closing the scope detaches from the stream while the process keeps
+          // running. On failure the process is killed so a retry does not race it.
+          const { linkProcessId, prompt } = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const proc = yield* sandbox.start(
+                thenServe
+                  ? buildT3LinkThenServeArgv({
+                      ...processInput,
+                      ownerUserId: thenServe.ownerUserId,
+                    })
+                  : buildT3ConnectLinkArgv(processInput),
+                {
+                  env: {
+                    ...buildSandboxContainerEnv({
+                      ...input,
+                      sharedMountPath: mountPath,
+                    }),
+                  },
                 },
-              },
-            );
-            yield* Effect.addFinalizer((exit) =>
-              Exit.isFailure(exit) ? Effect.ignore(proc.kill()) : Effect.void,
-            );
+              );
+              yield* Effect.addFinalizer((exit) =>
+                Exit.isFailure(exit) ? Effect.ignore(proc.kill()) : Effect.void,
+              );
 
-            let accumulated = "";
-            const parsedOption = yield* proc.output.pipe(
-              Stream.map((chunk) => {
-                accumulated += decoder.decode(chunk.data, { stream: true });
-                return parseConnectLinkPrompt(accumulated);
-              }),
-              Stream.filter((prompt): prompt is ConnectLinkPrompt => prompt !== undefined),
-              Stream.runHead,
-              Effect.timeoutOption(Duration.millis(promptTimeoutMs)),
-            );
+              let accumulated = "";
+              const parsedOption = yield* proc.output.pipe(
+                Stream.map((chunk) => {
+                  accumulated += decoder.decode(chunk.data, { stream: true });
+                  // With a credential already in the state dir the CLI prints no prompt and the
+                  // process goes straight on to serve.
+                  return (
+                    parseConnectLinkPrompt(accumulated) ??
+                    (thenServe && isConnectLinkAuthorizedWithoutPrompt(accumulated)
+                      ? ("authorized" as const)
+                      : undefined)
+                  );
+                }),
+                Stream.filter(
+                  (outcome): outcome is ConnectLinkPrompt | "authorized" => outcome !== undefined,
+                ),
+                Stream.runHead,
+                Effect.timeoutOption(Duration.millis(promptTimeoutMs)),
+              );
 
-            if (Option.isNone(parsedOption)) {
-              return yield* new DaytonaV2BootstrapError({
-                step: "connect_link",
-                providerInstanceId,
-                externalId,
-                detail: `timed out after ${promptTimeoutMs}ms waiting for t3 connect link approval URL`,
-              });
-            }
-            if (Option.isNone(parsedOption.value)) {
-              return yield* new DaytonaV2BootstrapError({
-                step: "connect_link",
-                providerInstanceId,
-                externalId,
-                detail: "t3 connect link exited before emitting a device-authorization URL",
-              });
-            }
+              if (Option.isNone(parsedOption)) {
+                return yield* new DaytonaV2BootstrapError({
+                  step: "connect_link",
+                  providerInstanceId,
+                  externalId,
+                  detail: `timed out after ${promptTimeoutMs}ms waiting for t3 connect link approval URL`,
+                });
+              }
+              if (Option.isNone(parsedOption.value)) {
+                return yield* new DaytonaV2BootstrapError({
+                  step: "connect_link",
+                  providerInstanceId,
+                  externalId,
+                  detail: "t3 connect link exited before emitting a device-authorization URL",
+                });
+              }
 
-            return { linkProcessId: proc.id, prompt: parsedOption.value.value };
-          }).pipe(
-            Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
-            Effect.mapError((cause) =>
-              isDaytonaV2BootstrapError(cause)
-                ? cause
-                : new DaytonaV2BootstrapError({
-                    step: "connect_link",
-                    providerInstanceId,
-                    externalId,
-                    cause,
-                  }),
-            ),
-          ),
-        );
-
-        if (input.thenServe) {
-          const createdAtMs = yield* Clock.currentTimeMillis;
-          yield* runLinkStep(
-            encodeStoredLinkPrompt({ createdAtMs, linkProcessId, ...prompt }).pipe(
-              Effect.flatMap((json) =>
-                sandbox.files.write(linkThenServePromptPath(processInput), json),
+              const outcome = parsedOption.value.value;
+              return { linkProcessId: proc.id, prompt: outcome === "authorized" ? null : outcome };
+            }).pipe(
+              Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+              Effect.mapError((cause) =>
+                isDaytonaV2BootstrapError(cause)
+                  ? cause
+                  : new DaytonaV2BootstrapError({
+                      step: "connect_link",
+                      providerInstanceId,
+                      externalId,
+                      cause,
+                    }),
               ),
             ),
           );
-        }
 
-        return {
-          environmentId: input.environmentId,
-          externalId,
-          linkProcessId,
-          verificationUri: prompt.verificationUri,
-          userCode: prompt.userCode,
-          archilMounted,
-        };
+          if (thenServe) {
+            const createdAtMs = yield* Clock.currentTimeMillis;
+            yield* runLinkStep(
+              encodeStoredLinkPrompt({ createdAtMs, linkProcessId, ...prompt }).pipe(
+                Effect.flatMap((json) =>
+                  sandbox.files.write(linkThenServePromptPath(processInput), json),
+                ),
+              ),
+            );
+          }
+
+          return prompt === null
+            ? { ...base, status: "authorized" as const }
+            : { ...base, status: "needs_approval" as const, linkProcessId, ...prompt };
+        });
+
+        if (!thenServe) {
+          return yield* startLink;
+        }
+        // One call at a time checks, starts and records the process. Without the lock two calls
+        // could both find none running, and each would stop the other's.
+        const takeLock = runLinkStep(sandbox.exec(buildT3LinkThenServeLockArgv(processInput))).pipe(
+          Effect.filterOrFail(
+            (taken) => taken.exitCode === 0,
+            () =>
+              new DaytonaV2BootstrapError({
+                step: "connect_link",
+                providerInstanceId,
+                externalId,
+                detail: LINK_LOCK_BUSY_DETAIL,
+              }),
+          ),
+          Effect.retry({
+            times: LINK_LOCK_WAIT_SECONDS,
+            schedule: Schedule.spaced(Duration.seconds(1)),
+            while: (error) => error.detail === LINK_LOCK_BUSY_DETAIL,
+          }),
+        );
+        return yield* Effect.acquireUseRelease(
+          takeLock,
+          () => startLink,
+          () =>
+            Effect.ignore(
+              runLinkStep(
+                sandbox.exec(buildT3LinkThenServeLockArgv({ ...processInput, release: true })),
+              ),
+            ),
+        );
       },
     ),
 
@@ -510,15 +591,16 @@ export const layerProvisioner = (options: {
             relayUrl: options.relayUrl,
             ...(options.image === undefined ? {} : { image: options.image }),
           }),
-        startLink: Effect.fn("SandboxProvisioner.startLink")(({ environmentId, ref }) =>
-          bootstrap.bootstrapAndStartLink({
-            target: ref,
-            environmentId,
-            orgId: options.orgId,
-            relayUrl: options.relayUrl,
-            thenServe: true,
-            ...(options.processEnv === undefined ? {} : { extraEnv: options.processEnv }),
-          }),
+        startLink: Effect.fn("SandboxProvisioner.startLink")(
+          ({ userId, environmentId, ref, linked }) =>
+            bootstrap.bootstrapAndStartLink({
+              target: ref,
+              environmentId,
+              orgId: options.orgId,
+              relayUrl: options.relayUrl,
+              thenServe: { ownerUserId: userId, linked },
+              ...(options.processEnv === undefined ? {} : { extraEnv: options.processEnv }),
+            }),
         ),
       });
     }),

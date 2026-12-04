@@ -62,13 +62,21 @@ export class SandboxProvisioner extends Context.Service<
       readonly environmentId: EnvironmentId;
     }) => SandboxCreateRequest;
     /**
-     * Starts the link-then-serve process in the sandbox, or returns the prompt of the one already
-     * waiting, so repeated calls keep one device code.
+     * Makes sure the sandbox runs its link-then-serve process and says where that process is.
+     * `needs_approval`: it waits for `userId` to approve its device code; repeated calls keep one
+     * code. `authorized`: the sandbox holds a credential, so the process is the server or about
+     * to be. With `linked`, a live process is left alone and only a dead one is started again.
      */
     readonly startLink: (input: {
+      readonly userId: string;
       readonly environmentId: EnvironmentId;
       readonly ref: SandboxProviderRef;
-    }) => Effect.Effect<ConnectLinkPrompt, Error>;
+      readonly linked: boolean;
+    }) => Effect.Effect<
+      | ({ readonly status: "needs_approval" } & ConnectLinkPrompt)
+      | { readonly status: "authorized" },
+      Error
+    >;
   }
 >()("@t3tools/sandbox-core/wake/SandboxWakeWorker/SandboxProvisioner") {}
 
@@ -132,13 +140,19 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
 
         if (Option.isSome(existing)) {
           yield* provider.wake({ environmentId, ref }).pipe(Effect.mapError(failed("wake_failed")));
-          if (request.linked) {
-            return { status: "ready" as const, environmentId };
-          }
         }
+        // Also for a linked sandbox: its server does not survive a stop and start, so it is
+        // started again here before the answer says `ready`.
         const prompt = yield* provisioner.value
-          .startLink({ environmentId, ref })
+          .startLink({ userId: request.userId, environmentId, ref, linked: request.linked })
           .pipe(Effect.mapError(failed("link_failed")));
+        if (prompt.status === "authorized") {
+          // Without the relay's link the server is still registering; the caller asks again.
+          return {
+            status: request.linked ? ("ready" as const) : ("starting" as const),
+            environmentId,
+          };
+        }
         return {
           status: "needs_approval" as const,
           environmentId,
