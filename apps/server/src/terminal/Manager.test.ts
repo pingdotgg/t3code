@@ -44,6 +44,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { expect, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -1896,6 +1897,38 @@ it.layer(
         expect(ptyAdapter.processes[0]!.killed).toBe(false);
         yield* manager.close({ threadId: "thread-1" });
       }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("writes no span per chunk of terminal output", () =>
+    Effect.gen(function* () {
+      const spanNames: Array<string> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          spanNames.push(options.name);
+          return new Tracer.NativeSpan(options);
+        },
+      });
+      const { manager, ptyAdapter } = yield* createManager().pipe(Effect.withTracer(tracer));
+      const lastSeen = yield* Deferred.make<void>();
+      const unsubscribe = yield* manager.subscribe((event) =>
+        event.type === "output" && event.data === "chunk 20\n"
+          ? Deferred.succeed(lastSeen, undefined).pipe(Effect.asVoid)
+          : Effect.void,
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
+      spanNames.length = 0;
+
+      for (let chunk = 1; chunk <= 20; chunk++) process.emitData(`chunk ${chunk}\n`);
+      yield* Deferred.await(lastSeen);
+
+      const names = [...spanNames];
+      const perChunk = [...new Set(names)].filter(
+        (name) => names.filter((other) => other === name).length >= 20,
+      );
+      expect(perChunk).toEqual([]);
+    }),
   );
 
   it.effect("keeps terminals that get input or output while closeIdle checks them", () =>
