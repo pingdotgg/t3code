@@ -1580,7 +1580,7 @@ export const make = Effect.gen(function* () {
     if (configured.length > 0) {
       return path.resolve(expandHomePath(configured, homeDir));
     }
-    const fromEnvironment = environmentHome?.trim() ?? "";
+    const fromEnvironment = environmentHome ?? "";
     if (fromEnvironment.length > 0) {
       return path.resolve(expandHomePath(fromEnvironment, homeDir));
     }

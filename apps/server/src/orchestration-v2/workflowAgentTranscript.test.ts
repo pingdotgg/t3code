@@ -26,7 +26,9 @@ it.layer(NodeServices.layer)("readWorkflowAgentTranscript", (it) => {
   it.effect("reads complete lines from its cursor and starts over on a new file", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "wf-transcript-" });
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "wf-transcript-" });
+      // Claude reads CLAUDE_CONFIG_DIR verbatim, so a trailing space is part of the folder name.
+      const configDir = NodePath.join(root, "claude home ");
       const transcriptDir = NodePath.join(configDir, "projects", "test");
       yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
       const file = NodePath.join(transcriptDir, "agent-a1.jsonl");

@@ -143,7 +143,7 @@ export const claudeUsageReader: ProviderUsageReader<ClaudeSettings, Path.Path> =
     const configured = config.homePath.trim();
     const home = configured
       ? expandHomePath(configured, homeDirectory)
-      : environment.CLAUDE_CONFIG_DIR?.trim() || path.join(homeDirectory, ".claude");
+      : environment.CLAUDE_CONFIG_DIR || path.join(homeDirectory, ".claude");
     return [{ dir: path.resolve(home, "projects") }];
   }),
 };

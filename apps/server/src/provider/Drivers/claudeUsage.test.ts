@@ -1,7 +1,14 @@
-import { describe, expect, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, expect, it } from "@effect/vitest";
+import { ClaudeSettings, ProviderInstanceId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
-import { claudeUsageFormat, parseClaudeLine } from "./claudeUsage.ts";
+import { claudeUsageFormat, claudeUsageReader, parseClaudeLine } from "./claudeUsage.ts";
+
+const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
 function claudeLine(overrides: {
   messageId: string;
@@ -30,6 +37,26 @@ function claudeLine(overrides: {
     },
   });
 }
+
+it.layer(NodeServices.layer)("claudeUsageReader", (it) => {
+  it.effect("reads history from CLAUDE_CONFIG_DIR verbatim, trailing space included", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const home = path.resolve("claude home ");
+      assert(claudeUsageReader.kind === "transcripts");
+      const directories = yield* claudeUsageReader.directories(
+        {
+          config: decodeClaudeSettings({ homePath: "" }),
+          environment: { CLAUDE_CONFIG_DIR: home },
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          configured: true,
+        },
+        { awaitRefresh: false },
+      );
+      expect(directories).toEqual([{ dir: path.join(home, "projects") }]);
+    }),
+  );
+});
 
 describe("parseClaudeLine", () => {
   it("extracts token totals and a dedupe key", () => {

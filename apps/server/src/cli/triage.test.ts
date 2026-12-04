@@ -201,19 +201,22 @@ const FAILING_AGENT_WINDOWS = `@echo Error: There is not enough space on the dis
 @exit /b 1
 `;
 
-it.live("a failed agent launch points at the prompt it could not run", () =>
+it.live.each([
+  { agent: "codex", label: "Codex", variable: "CODEX_HOME", suffix: "" },
+  { agent: "claude", label: "Claude Code", variable: "CLAUDE_CONFIG_DIR", suffix: " " },
+])("a failed agent launch reports the prompt and $variable", ({ agent, label, variable, suffix }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-triage-cli-" });
     const binDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-triage-bin-" });
-    const codexHome = NodePath.join(baseDir, "codex-home");
-    NodeFS.writeFileSync(NodePath.join(binDir, "codex"), FAILING_AGENT_POSIX, { mode: 0o755 });
-    NodeFS.writeFileSync(NodePath.join(binDir, "codex.cmd"), FAILING_AGENT_WINDOWS);
+    const agentHome = NodePath.join(baseDir, `${agent}-home${suffix}`);
+    NodeFS.writeFileSync(NodePath.join(binDir, agent), FAILING_AGENT_POSIX, { mode: 0o755 });
+    NodeFS.writeFileSync(NodePath.join(binDir, `${agent}.cmd`), FAILING_AGENT_WINDOWS);
     yield* Effect.acquireRelease(
       // PATH holds only the fake agent, so a broken fixture can never fall through to a real codex.
       Effect.sync(() => {
         vi.stubEnv("PATH", binDir);
-        vi.stubEnv("CODEX_HOME", codexHome);
+        vi.stubEnv(variable, agentHome);
       }),
       () => Effect.sync(() => vi.unstubAllEnvs()),
     );
@@ -227,7 +230,7 @@ it.live("a failed agent launch points at the prompt it could not run", () =>
     yield* Command.runWith(cli, { version: "0.0.0" })([
       "triage",
       "--agent",
-      "codex",
+      agent,
       "--base-dir",
       baseDir,
     ]);
@@ -241,8 +244,8 @@ it.live("a failed agent launch points at the prompt it could not run", () =>
     assert.include(output, promptFilePath);
     assert.include(output, buildTriageLaunchPrompt(promptFilePath));
     assert.include(output, NodePath.join(NodePath.dirname(promptFilePath), "context.md"));
-    assert.include(output, `Codex keeps its state in ${codexHome}.`);
-    assert.include(output, "set CODEX_HOME to a folder on another drive");
+    assert.include(output, `${label} keeps its state in ${agentHome}.`);
+    assert.include(output, `set ${variable} to a folder on another drive`);
   }).pipe(
     Effect.provide(
       Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, TestConsole.layer),

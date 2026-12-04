@@ -13,7 +13,7 @@ export interface WorkflowFileIdentity {
 }
 
 function workflowFilesRoot(home: string, configDir?: string): string {
-  return NodePath.join(configDir?.trim() || NodePath.join(home, ".claude"), "projects");
+  return NodePath.join(configDir || NodePath.join(home, ".claude"), "projects");
 }
 
 export const readContainedWorkflowFile = Effect.fn("orchestration.readContainedWorkflowFile")(
