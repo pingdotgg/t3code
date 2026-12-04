@@ -8,6 +8,7 @@ export const tr: Messages = {
     socialImageAlt:
       "T3 Code, Claude Code, Codex, OpenCode, Grok Build ve Antigravity gibi kodlama ajanları için açık kaynaklı bir kontrol merkezi.",
     homeLabel: "T3 Code ana sayfası",
+    docs: "Belgeler",
     download: "İndir",
     starsLabel: "GitHub'da T3 Code'a yıldız verin. Şu anda {stars} yıldızı var.",
     githubStars: "GitHub'da {stars} yıldız",

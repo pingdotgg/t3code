@@ -37,8 +37,9 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
-import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
+import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
 import { PanelLayoutControls } from "../chat/PanelLayoutControls";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
 import { PreviewPanelShell } from "../preview/PreviewPanelShell";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -84,10 +85,12 @@ export function WorkflowsPage() {
     workflowIds.includes(environment.environmentId),
   );
   const asked = search.env === undefined ? null : EnvironmentId.make(search.env);
+  const starting = useWorkflowsStarting(asked);
   const turnedOff =
-    asked === null
+    !starting &&
+    (asked === null
       ? workflowIds.length === 0 && connectedIds.length > 0
-      : connectedIds.includes(asked) && !workflowIds.includes(asked);
+      : connectedIds.includes(asked) && !workflowIds.includes(asked));
   // An environment the address names is kept while it is away: its run and file mean nothing on
   // another server.
   const environmentId =
@@ -106,7 +109,7 @@ export function WorkflowsPage() {
   const pinned = environmentId ?? search.env;
   const env = pinned === undefined ? {} : { env: pinned };
   const away =
-    asked !== null && environmentId === null && !turnedOff
+    asked !== null && environmentId === null && !turnedOff && !starting
       ? (environments.find((environment) => environment.environmentId === asked)?.label ?? asked)
       : null;
   const run = search.run === undefined ? {} : { run: search.run };
@@ -200,6 +203,7 @@ export function WorkflowsPage() {
     if (command === "rightPanel.close" && !runPanelOpen) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
+    if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
@@ -296,6 +300,7 @@ export function WorkflowsPage() {
               >
                 <SelectTrigger
                   size="sm"
+                  className="w-auto max-w-72"
                   aria-label={gt({ context: "a T3 Code server to pick" })`Environment`}
                 >
                   <SelectValue>
@@ -372,6 +377,10 @@ export function WorkflowsPage() {
                 actions={fileActions}
               />
             </Suspense>
+          ) : starting ? (
+            <p className="p-6 text-sm text-muted-foreground" role="status">
+              {editing ? <T>Loading the workflow files…</T> : <T>Loading workflow runs…</T>}
+            </p>
           ) : away !== null ? (
             <WorkflowsEmpty
               title={gt`${{ name: away }} is not connected`}
