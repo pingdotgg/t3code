@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
 import { isGuestPage } from "../guestPage";
+import { isLanGroupBrowserPage } from "../lanGroup/browserPage";
 
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
@@ -60,7 +61,7 @@ const layerConnection = BackgroundActivityReporter.layer.pipe(
  */
 const layerForPage = Layer.unwrap(
   Effect.suspend((): Effect.Effect<typeof layerConnection> =>
-    isGuestPage()
+    isGuestPage() || isLanGroupBrowserPage()
       ? Effect.die(new Error("The guest page has no environment connection."))
       : Effect.succeed(layerConnection),
   ),
