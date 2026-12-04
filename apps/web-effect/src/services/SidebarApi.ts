@@ -118,6 +118,8 @@ export type ThreadMessageMatch = typeof ThreadMessageMatch.Type;
 export const ThreadSearchResults = Schema.Struct({
   matches: Schema.Array(ThreadMessageMatch),
   threads: Schema.Array(ThreadItem),
+  /** With `titlesOnly`: matching side chats, subagents and workflow steps, for a link picker. */
+  unlistedThreads: Schema.optional(Schema.Array(ThreadItem)),
 });
 export type ThreadSearchResults = typeof ThreadSearchResults.Type;
 
@@ -557,16 +559,22 @@ const make = Effect.gen(function* () {
         ),
       );
       const environmentId = yield* rpc.environmentId;
-      const threads =
+      const found =
         result.threads === undefined || result.threads.length === 0
-          ? []
+          ? null
           : projectShellSnapshot(environmentId, {
               schemaVersion: 1,
               snapshotSequence: result.snapshotSequence ?? 0,
               projects: [],
               threads: result.threads,
               archivedThreads: [],
-            }).threads;
+            });
+      const threads = found?.threads ?? [];
+      // A link picker searches titles only and offers unlisted threads too; lists never see them.
+      const unlisted =
+        options?.titlesOnly === true && found !== null && (found.unlistedThreads ?? []).length > 0
+          ? { unlistedThreads: found.unlistedThreads }
+          : {};
       return {
         matches: result.matches.map((match) => ({
           thread: { environmentId, threadId: match.threadId },
@@ -575,6 +583,7 @@ const make = Effect.gen(function* () {
           ...(match.messageId === undefined ? {} : { messageId: match.messageId }),
         })),
         threads,
+        ...unlisted,
       };
     }),
     copyText: copyToClipboard,

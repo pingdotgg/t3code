@@ -69,6 +69,7 @@ export * as Breadcrumb from "./Breadcrumb.ts";
 export * as Card from "./Card.ts";
 export * as Collapsible from "./Collapsible.ts";
 export * as Combobox from "./Combobox.ts";
+export * as Command from "./Command.ts";
 export * as ConfirmDialog from "./ConfirmDialog.ts";
 export * as ContextMenu from "./ContextMenu.ts";
 export * as Dialog from "./Dialog.ts";

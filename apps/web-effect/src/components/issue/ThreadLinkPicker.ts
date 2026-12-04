@@ -19,14 +19,7 @@ import type { ThreadItem } from "../../model.ts";
 import { LiveConnectedEnvironments } from "../../queries/LiveConnectedEnvironments.ts";
 import { LiveShells } from "../../queries/LiveShells.ts";
 import { SearchThreadMessages } from "../../queries/SearchThreadMessages.ts";
-import {
-  Dialog,
-  LucideIcon,
-  PickerRowContent,
-  PlainButton,
-  SearchInput,
-  Spinner,
-} from "../../ui/index.ts";
+import { Command, Dialog, LucideIcon, PickerRowContent, Spinner } from "../../ui/index.ts";
 
 /** What a picked thread gets linked to, so rows that already link it show as Linked. */
 export const ThreadLinkTarget = Schema.Union([
@@ -144,9 +137,11 @@ export const ThreadLinkPickerNoDeps = Html.component({
     );
     const threads = new Map<string, ThreadItem>();
     for (const thread of [
-      ...shells.flatMap((shell) => shell.threads),
+      ...shells.flatMap((shell) => [...shell.threads, ...(shell.unlistedThreads ?? [])]),
       ...h.queries.search.flatMap(({ result }) =>
-        AsyncResult.isSuccess(result) ? result.value.threads : [],
+        AsyncResult.isSuccess(result)
+          ? [...result.value.threads, ...(result.value.unlistedThreads ?? [])]
+          : [],
       ),
     ]) {
       threads.set(projectKey(thread.environmentId, thread.id), thread);
@@ -191,65 +186,67 @@ export const ThreadLinkPickerNoDeps = Html.component({
           return m(msg("No active threads found."));
       }
     };
-    return h.div
-      .attr("aria-label", m(msg("Choose a thread")))
-      .class("flex min-h-0 flex-col")
-      .children(
-        h.div.class("px-2 py-1.5").children(
-          SearchInput(h, {
-            label: m(msg("Choose a thread")),
-            placeholder: m(msg("Search threads or projects...")),
-            value: model.query,
-            disabled: linking,
-            onUpdate: (value) => ThreadLinkPickerMessage.UpdatedQuery({ value }),
-          }),
+    return Command.Root(h, {
+      key: "thread-link-command",
+      props: {
+        ...Command.props,
+        value: model.query,
+        items: Command.itemsOf(
+          candidates.map((thread) => ({
+            value: thread.id,
+            disabled: linking || links(thread, target),
+          })),
         ),
-        h.div.class("max-h-80 overflow-y-auto p-2").children(
-          !localShellLoaded
-            ? h.div.class("flex justify-center px-3 py-6").children(Spinner(h))
-            : candidates.length === 0
-              ? h.div
-                  .attr("role", "status")
-                  .class("px-3 py-6 text-center text-sm text-muted-foreground")
-                  .children(status())
-              : candidates.map((thread) => {
-                  const linked = links(thread, target);
-                  const disabled = linking || linked;
-                  const projectName = projectNameFor(thread);
-                  return PlainButton(h, {
-                    onPress: disabled
-                      ? undefined
-                      : ThreadLinkPickerMessage.PickedThread({ threadId: thread.id }),
-                  })
-                    .attr("disabled", disabled ? "" : undefined)
-                    .key(thread.id)
-                    .class(
-                      "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-64",
-                    )
-                    .children(
-                      PickerRowContent(h, {
-                        icon: LucideIcon(h, MessageSquare, { size: 16 }),
-                        title: h.span
-                          .class("truncate")
-                          .children(thread.title || m(msg("Untitled thread"))),
-                        description: projectName
-                          ? h.span
-                              .class("truncate text-xs text-muted-foreground")
-                              .children(projectName)
-                          : undefined,
-                      }),
-                      linked
-                        ? [
-                            LucideIcon(h, Check, { size: 14 }),
-                            h.span
-                              .class("text-xs text-muted-foreground")
-                              .children(m(msg({ context: "thread is linked" })`Linked`)),
-                          ]
-                        : null,
-                    );
-                }),
-        ),
-      );
+        disabled: linking,
+      },
+      onEmit: Command.events(h, {
+        onUpdate: (value) => ThreadLinkPickerMessage.UpdatedQuery({ value }),
+        onPick: (value) => ThreadLinkPickerMessage.PickedThread({ threadId: ThreadId.make(value) }),
+      }),
+      view: (command) =>
+        h.div
+          .attr("aria-label", m(msg("Choose a thread")))
+          .class("flex min-h-0 flex-col")
+          .children(
+            Command.Input(h, command, {
+              placeholder: m(msg("Search threads or projects...")),
+            }),
+            Command.List(h, command).children(
+              !localShellLoaded
+                ? h.div.class("flex justify-center px-3 py-6").children(Spinner(h))
+                : candidates.length === 0
+                  ? h.div
+                      .attr("role", "status")
+                      .class("px-3 py-6 text-center text-sm text-muted-foreground")
+                      .children(status())
+                  : candidates.map((thread) => {
+                      const linked = links(thread, target);
+                      const projectName = projectNameFor(thread);
+                      return Command.Item(h, command, { value: thread.id }).children(
+                        PickerRowContent(h, {
+                          icon: LucideIcon(h, MessageSquare, { size: 16 }),
+                          title: h.span
+                            .class("truncate")
+                            .children(thread.title || m(msg("Untitled thread"))),
+                          description: projectName
+                            ? h.span
+                                .class("truncate text-xs text-muted-foreground")
+                                .children(projectName)
+                            : undefined,
+                        }),
+                        linked
+                          ? [
+                              LucideIcon(h, Check, { size: 14 }),
+                              h.span
+                                .class("text-xs text-muted-foreground")
+                                .children(m(msg({ context: "thread is linked" })`Linked`)),
+                            ]
+                          : null,
+                      );
+                    }),
+            ),
+          ),
+    });
   },
 });
 
@@ -280,6 +277,7 @@ export function ThreadLinkPickerDialog<Msg>(
     view: (dialog) =>
       Dialog.Content(h, dialog, {
         size: "md",
+        showClose: false,
         resolve: options.m,
         children: [
           Dialog.Title(h, dialog).class("sr-only").children(options.title),

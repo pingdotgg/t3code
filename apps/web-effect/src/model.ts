@@ -371,6 +371,8 @@ export const ShellState = Schema.Struct({
   projects: Schema.Array(ProjectItem),
   threads: Schema.Array(ThreadItem),
   archivedThreads: Schema.optional(Schema.Array(ThreadItem)),
+  /** Active side chats, subagents and workflow steps, which lists leave out; link pickers offer them. */
+  unlistedThreads: Schema.optional(Schema.Array(ThreadItem)),
   /** The settled threads a shell sent with `omitOlderSettled` left out: the cut and their count. */
   olderSettled: Schema.optional(Schema.NullOr(OlderSettledCut)),
 });
@@ -560,7 +562,7 @@ export function makeShellProjector(
   environmentId: EnvironmentId,
 ): (snapshot: OrchestrationV2ShellSnapshot) => ShellState {
   const projects = new WeakMap<ShellProject, ProjectItem>();
-  const threads = new WeakMap<ShellThread, ThreadItem | null>();
+  const threads = new WeakMap<ShellThread, ThreadItem>();
   const project = (source: ShellProject) => {
     let row = projects.get(source);
     if (row === undefined) projects.set(source, (row = projectShellProject(environmentId, source)));
@@ -568,20 +570,19 @@ export function makeShellProjector(
   };
   const thread = (source: ShellThread) => {
     let row = threads.get(source);
-    if (row === undefined) {
-      row = isListedThreadLineage(source.lineage)
-        ? projectShellThread(environmentId, source)
-        : null;
-      threads.set(source, row);
-    }
+    if (row === undefined) threads.set(source, (row = projectShellThread(environmentId, source)));
     return row;
   };
-  const mapThreads = (list: ReadonlyArray<ShellThread>) =>
-    list.flatMap((source) => thread(source) ?? []).toSorted(byNewest);
+  const mapThreads = (list: ReadonlyArray<ShellThread>, listed = true) =>
+    list
+      .filter((source) => isListedThreadLineage(source.lineage) === listed)
+      .map(thread)
+      .toSorted(byNewest);
   return (snapshot) => ({
     projects: snapshot.projects.map(project),
     threads: mapThreads(snapshot.threads),
     archivedThreads: mapThreads(snapshot.archivedThreads),
+    unlistedThreads: mapThreads(snapshot.threads, false),
     olderSettled:
       snapshot.olderSettled === undefined
         ? null

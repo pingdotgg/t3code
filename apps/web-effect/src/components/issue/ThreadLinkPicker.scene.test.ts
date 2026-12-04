@@ -11,6 +11,7 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { Command } from "../../ui/index.ts";
 import { SidebarRequestError } from "../../services/SidebarApi.ts";
 import type { ShellState, ThreadItem } from "../../model.ts";
 import { ThreadLinkPickerNoDeps } from "./ThreadLinkPicker.ts";
@@ -76,7 +77,6 @@ const search = (environmentId: EnvironmentId, query: string) => ({
   olderSettledBefore: BEFORE,
   titlesOnly: true,
 });
-
 it.effect(
   "keeps searching until the other environment answers, then says why its match can't be linked",
   () =>
@@ -96,7 +96,7 @@ it.effect(
         ])
         .expect(Locator.text("Release notes"))
         .toExist()
-        .type(HtmlLocator.placeholder("Search threads or projects..."), "deployment notes")
+        .childEmit(Command.Root, "thread-link-command", Command.typed("deployment notes"))
         .keepPending("search")
         .expect(status)
         .toHaveText("Searching…")
@@ -119,7 +119,7 @@ it.effect("finds an older settled thread here that the shell left out, and links
     s.shared(I18n, { locale: "en" })
       .loaded("environments", [{ environmentId: here, label: "Laptop" }])
       .loadedMany("shells", [{ args: { environmentId: here }, value: shell(here, [], true) }])
-      .type(HtmlLocator.placeholder("Search threads or projects..."), "older")
+      .childEmit(Command.Root, "thread-link-command", Command.typed("older"))
       .keepPending("search")
       .expect(status)
       .toHaveText("Searching…")
@@ -130,13 +130,76 @@ it.effect("finds an older settled thread here that the shell left out, and links
       )
       .expect(status)
       .toHaveText("Search failed")
-      .type(HtmlLocator.placeholder("Search threads or projects..."), "older plan")
+      .childEmit(Command.Root, "thread-link-command", Command.typed("older plan"))
       .keepPending("search")
       .loaded("search", search(here, "older plan"), {
         matches: [],
         threads: [thread(here, "older", "Older plan")],
       })
-      .click(Locator.text("Older plan"))
+      .expect(HtmlLocator.role("option", { name: /Older plan/ }))
+      .toExist()
+      .childEmit(Command.Root, "thread-link-command", Command.picked("older"))
       .emitted({ _tag: "RequestedLink", threadId: ThreadId.make("older") });
+  }),
+);
+
+it.effect(
+  "offers side chats, subagents and workflow steps beside listed threads, newest first",
+  () =>
+    Effect.gen(function* () {
+      const at = (item: ThreadItem, updatedAt: string): ThreadItem => ({ ...item, updatedAt });
+      const s = yield* HtmlScene.make(ThreadLinkPickerNoDeps, props);
+      s.shared(I18n, { locale: "en" })
+        .loaded("environments", [{ environmentId: here, label: "Laptop" }])
+        .loadedMany("shells", [
+          {
+            args: { environmentId: here },
+            value: {
+              ...shell(
+                here,
+                [at(thread(here, "listed", "Release notes"), "2026-10-02T00:00:00.000Z")],
+                false,
+              ),
+              unlistedThreads: [
+                at(thread(here, "side", "Side chat about the release"), "2026-10-03T00:00:00.000Z"),
+                at(thread(here, "step", "Workflow step: test"), "2026-10-01T00:00:00.000Z"),
+              ],
+            },
+          },
+        ])
+        .expect(HtmlLocator.role("option"))
+        .toHaveCount(3)
+        .expect(
+          Locator.and(
+            HtmlLocator.role("option", { name: /Side chat about the release/ }),
+            Locator.attr("data-highlighted"),
+          ),
+        )
+        .toExist()
+        .childEmit(Command.Root, "thread-link-command", Command.typed("workflow"))
+        .expect(HtmlLocator.role("option"))
+        .toHaveCount(1)
+        .childEmit(Command.Root, "thread-link-command", Command.picked("step"))
+        .emitted({ _tag: "RequestedLink", threadId: ThreadId.make("step") });
+    }),
+);
+
+it.effect("offers an older settled side chat the search found", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(ThreadLinkPickerNoDeps, props);
+    s.shared(I18n, { locale: "en" })
+      .loaded("environments", [{ environmentId: here, label: "Laptop" }])
+      .loadedMany("shells", [{ args: { environmentId: here }, value: shell(here, [], true) }])
+      .childEmit(Command.Root, "thread-link-command", Command.typed("old side chat"))
+      .keepPending("search")
+      .loaded("search", search(here, "old side chat"), {
+        matches: [],
+        threads: [],
+        unlistedThreads: [thread(here, "old-side", "Old side chat")],
+      })
+      .expect(HtmlLocator.role("option", { name: /Old side chat/ }))
+      .toExist()
+      .childEmit(Command.Root, "thread-link-command", Command.picked("old-side"))
+      .emitted({ _tag: "RequestedLink", threadId: ThreadId.make("old-side") });
   }),
 );
