@@ -141,7 +141,7 @@ describe("provider compatibility", () => {
       ["1.4.9", "broken"],
       ["agy_acp_server_1.4.5", "broken"],
       ["1.4.5-beta", "broken"],
-      // Not `broken`: releases through 0.1.12 read this manifest, still run 1.5.0, and refuse `broken`.
+      // Not `broken`: the driver refuses 1.5.0 with its own message about allowlisted editors.
       ["1.5.0", "unsupported"],
       ["v1.5.0", "unsupported"],
       ["agy_acp_server_1.5.0", "unsupported"],
@@ -158,6 +158,16 @@ describe("provider compatibility", () => {
     }
     const supported = resolveProviderCompatibility(policies, antigravity, "1.5.11");
     assert.strictEqual(supported?.recommendedRange, ">=1.5.22 <2");
+    // 0.1.13 is the first release that refuses 1.5.0. Earlier ones still run it, and their managed
+    // install refuses a runtime rated `unsupported` or `broken`.
+    for (const [t3CodeVersion, expected] of [
+      ["0.1.12", "supported"],
+      ["0.1.13", "unsupported"],
+    ] as const) {
+      const advisory = resolveProviderCompatibility(policies, antigravity, "1.5.0", t3CodeVersion);
+      assert.strictEqual(advisory?.status, expected, t3CodeVersion);
+      assert.strictEqual(advisory?.recommendedRange, ">=1.5.22 <2", t3CodeVersion);
+    }
     // Stable releases before 0.1.10 cannot install the CLI, so they keep the policy they shipped with.
     assert.strictEqual(
       resolveProviderCompatibility(policies, antigravity, "1.4.5", "0.1.9")?.status,
