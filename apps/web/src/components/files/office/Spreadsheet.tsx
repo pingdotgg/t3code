@@ -50,6 +50,7 @@ type Opened = {
   layout: SheetLayout;
   target?: CellAddr | undefined;
   focusGrid?: boolean | undefined;
+  selection?: Selection | undefined;
 };
 export default function Spreadsheet(props: {
   bytes: ArrayBuffer;
@@ -62,6 +63,7 @@ export default function Spreadsheet(props: {
   const [preview, setPreview] = useState<{ opened: Opened; error?: string | undefined }>();
   const picking = useRef<AbortController | null>(null);
   const sheetView = useRef<HTMLDivElement>(null);
+  const selectedRef = useRef<{ sheet: number; selection: Selection }>(undefined);
   // A sheet switch that stopped the worker reopens the workbook in a new one, on the sheet to show.
   const [restart, setRestart] = useState<{
     source: ArrayBuffer;
@@ -107,11 +109,14 @@ export default function Spreadsheet(props: {
           }
         }
         if (controller.signal.aborted) return;
-        // A reopened workbook keeps the sheet still on screen where the reader has scrolled it.
+        // A reopened workbook keeps the sheet still on screen where the reader has scrolled and selected it.
         const root = sheetView.current;
-        if (resume && !opened.target && root?.dataset.sheet === `${opened.layout.info.activeSheet}`)
+        const sheet = opened.layout.info.activeSheet;
+        if (resume && !opened.target && root?.dataset.sheet === `${sheet}`)
           opened = {
             ...opened,
+            selection:
+              selectedRef.current?.sheet === sheet ? selectedRef.current.selection : undefined,
             layout: {
               ...opened.layout,
               info: {
@@ -121,7 +126,8 @@ export default function Spreadsheet(props: {
               },
             },
           };
-        setPreview({ opened, error });
+        const focusGrid = opened.target !== undefined && root?.ownerDocument.activeElement === root;
+        setPreview({ opened: { ...opened, focusGrid }, error });
         onDetails(
           m(
             msg("{count, plural, one {{count} sheet} other {{count} sheets}}", {
@@ -156,8 +162,8 @@ export default function Spreadsheet(props: {
       .then((layout) => {
         if (!controller.signal.aborted) {
           const root = sheetView.current;
-          const focusGrid = target !== undefined && document.activeElement === root;
-          setPreview({ opened: { ...opened, layout, target, focusGrid } });
+          const focusGrid = target !== undefined && root?.ownerDocument.activeElement === root;
+          setPreview({ opened: { ...opened, layout, target, selection: undefined, focusGrid } });
         }
       })
       .catch(() => {
@@ -180,6 +186,8 @@ export default function Spreadsheet(props: {
         initialCell={opened.target}
         initialFocus={opened.focusGrid}
         scroller={sheetView}
+        initialSelection={opened.selection}
+        selectedRef={selectedRef}
         onNavigate={(name, cell) => {
           const tab = opened.tabs.find((tab) => tab.name.toLowerCase() === name.toLowerCase());
           if (tab) show(tab.index, cell);
@@ -235,9 +243,20 @@ function SpreadsheetGrid(props: {
   initialCell: CellAddr | undefined;
   initialFocus: boolean | undefined;
   scroller: RefObject<HTMLDivElement | null>;
+  initialSelection: Selection | undefined;
+  selectedRef: RefObject<{ sheet: number; selection: Selection } | undefined>;
   onNavigate: (sheet: string, cell: CellAddr) => void;
 }) {
-  const { onNavigate, layout, engine, initialCell, initialFocus, scroller } = props;
+  const {
+    onNavigate,
+    layout,
+    engine,
+    initialCell,
+    initialSelection,
+    initialFocus,
+    selectedRef,
+    scroller,
+  } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const columnHeaderBand = useRef<HTMLDivElement>(null);
@@ -296,7 +315,7 @@ function SpreadsheetGrid(props: {
     let reachY = 0;
     let readController: AbortController | undefined;
     const at = (cell: CellAddr) => selectCell(cell, layout.merges, layout.hidden);
-    let selection = at(initialCell ?? { row: 0, col: 0 });
+    let selection = initialCell ? at(initialCell) : (initialSelection ?? at({ row: 0, col: 0 }));
     const range = () => coverMerges(normalizeRange(selection), layout.merges);
     const extend = (from: Selection, cell: CellAddr) => extendSelection(from, cell, layout.merges);
     const schedule = () => {
@@ -448,6 +467,7 @@ function SpreadsheetGrid(props: {
       }
     };
     const read = () => {
+      selectedRef.current = { sheet, selection };
       const focus = selection.focus;
       setActive(focus);
       readController?.abort();
@@ -813,7 +833,7 @@ function SpreadsheetGrid(props: {
       root.removeEventListener("lostpointercapture", cancel);
       root.removeEventListener("pointerleave", leave);
     };
-  }, [engine, layout, initialCell, initialFocus, scroller]);
+  }, [engine, layout, initialCell, initialSelection, initialFocus, selectedRef, scroller]);
   return (
     <div className="relative flex min-h-0 flex-1">
       <div
