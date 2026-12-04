@@ -764,6 +764,61 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
       }),
   );
 
+  it.effect.each(["1.x", "2.x"] as const)(
+    "keeps a Default reasoning choice for a %s model whose default T3 can infer",
+    (generation) =>
+      Effect.gen(function* () {
+        const variants = ["low", "high", "max"];
+        runtimeMock.state.versionStdout =
+          generation === "2.x" ? "opencode v2.0.18\n" : DEFAULT_VERSION_STDOUT;
+        runtimeMock.state.inventory = {
+          providerList: {
+            connected: ["opencode-go"],
+            all: [
+              {
+                id: "opencode-go",
+                name: "OpenCode Go",
+                models: {
+                  "deepseek-v4.1-flash": {
+                    id: "deepseek-v4.1-flash",
+                    name: "DeepSeek V4.1 Flash",
+                    variants: Object.fromEntries(variants.map((id) => [id, {}])),
+                  },
+                },
+              },
+            ],
+            default: {},
+          },
+          agents: [],
+        };
+
+        const snapshot = yield* checkProvider(
+          makeOpenCodeSettings(),
+          process.cwd(),
+          undefined,
+          undefined,
+          Effect.succeed([
+            {
+              providerID: "opencode-go",
+              id: "deepseek-v4.1-flash",
+              name: "DeepSeek V4.1 Flash",
+              variants: variants.map((id) => ({ id })),
+            },
+          ]),
+        );
+        const variant = snapshot.models
+          .find((model) => model.slug === "opencode-go/deepseek-v4.1-flash")
+          ?.capabilities?.optionDescriptors?.find((descriptor) => descriptor.id === "variant");
+
+        NodeAssert.ok(variant?.type === "select");
+        NodeAssert.deepEqual(
+          variant.options.find((option) => option.id === DEFAULT_VARIANT_CHOICE_ID),
+          { id: DEFAULT_VARIANT_CHOICE_ID, label: "Default" },
+          "after picking a level, the picker needs a choice that goes back to sending no variant",
+        );
+      }),
+  );
+
   it.effect("keeps Agent without inventing Reasoning for models with no variants", () =>
     Effect.gen(function* () {
       runtimeMock.state.inventory = {
