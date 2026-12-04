@@ -78,7 +78,7 @@ import {
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import { isInsideRestingComposerControlScope } from "./composerEventScope";
 import { isEditableFocused } from "../../lib/editableFocus";
-import { isSideChatShortcutTarget } from "./useChatShortcuts";
+import { isSideChatCommandTarget, isSideChatShortcutTarget } from "./useChatShortcuts";
 import { useStableCallback } from "../../hooks/useStableCallback";
 
 const OPEN_MODAL_DIALOG_SELECTOR =
@@ -460,9 +460,9 @@ export function useComposerStash(input: {
       // and no longer counted as preparing, and files restored above are already in it too.
       const attachmentDraft = getComposerDraft(composerDraftTarget) ?? { images: [], files: [] };
       const existingIds = new Set(attachmentDraft.images.map((image) => image.id));
-      // Filter on the draft store's dedupe key here. Counting a duplicate
-      // against capacity would burn a slot the store then refuses to fill,
-      // pushing a genuinely unique image into the overflow list for nothing.
+      // Filter on the draft store's dedupe key, against the draft and earlier stashed images
+      // alike. Counting a duplicate against capacity would burn a slot the store then refuses
+      // to fill, pushing a genuinely unique image into the overflow list for nothing.
       const existingDedupKeys = new Set(attachmentDraft.images.map(composerImageDedupKey));
       const capacity = remainingComposerAttachmentSlots(
         attachmentDraft.images.length +
@@ -470,10 +470,12 @@ export function useComposerStash(input: {
           countPreparingComposerImages(attachmentTargetKey),
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
-      const pending = hydrateImagesFromPersisted(entry.attachments).filter(
-        (image) =>
-          !existingIds.has(image.id) && !existingDedupKeys.has(composerImageDedupKey(image)),
-      );
+      const pending = hydrateImagesFromPersisted(entry.attachments).filter((image) => {
+        const key = composerImageDedupKey(image);
+        if (existingIds.has(image.id) || existingDedupKeys.has(key)) return false;
+        existingDedupKeys.add(key);
+        return true;
+      });
       const skippedImages = pending.slice(capacity);
       const restoredImages = pending.slice(0, capacity);
       if (restoredImages.length > 0) {
@@ -883,6 +885,7 @@ export function useComposerStash(input: {
     if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
     if (isContextMenuOpen() || document.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null) return;
     if (!embedded && document.querySelector(OPEN_SHEET_SELECTOR) !== null) return;
+    if (embedded && !isSideChatCommandTarget(event.target)) return;
     if (
       event.target instanceof Element &&
       isEditableFocused(event.target) &&
@@ -918,7 +921,7 @@ export function useComposerStash(input: {
       {
         capture: true,
         context: readShortcutContext,
-        // A side chat's composer takes the keys pressed in its pane or its popups; the main one takes the rest.
+        // A side chat's composer claims the keys pressed in its pane or its popups; the main one takes the rest.
         // T3 Learn's panel has no stash: the lesson's handler claims the chord there and does nothing.
         when: (event) =>
           eventPathContainsSelector(event, SIDE_CHAT_PANEL_SELECTOR)

@@ -247,6 +247,39 @@ it.effect("discovers on the reader worker and deletes on the writer", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("does not reread receipts an earlier pass found nothing to prune in", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const filename = path.join(yield* fs.makeTempDirectoryScoped(), "fixture.sqlite");
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`WITH RECURSIVE receipts(n) AS (
+        SELECT 1 UNION ALL SELECT n + 1 FROM receipts WHERE n < 120
+      ) INSERT INTO orchestration_command_receipts (
+        command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, command_type
+      ) SELECT 'command-' || n, 'thread', 'thread', '2026-10-17', 0, 'accepted', 'thread.turn.start'
+        FROM receipts`;
+      yield* sql`SELECT 1`.pipe(NodeSqliteClient.readOnly);
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      yield* maintenance.pruneEventStore();
+      workerStatements.length = 0;
+      yield* maintenance.pruneEventStore();
+      const receiptPages = workerStatements.filter(
+        ({ readOnly, sql }) =>
+          readOnly && sql.includes("FROM orchestration_command_receipts AS receipt"),
+      );
+      assert.isAtMost(receiptPages.length, 1);
+    }).pipe(
+      Effect.provide(
+        ProjectionMaintenance.layer.pipe(
+          Layer.provideMerge(SqlitePersistence.layerFromPath(filename)),
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("paces scheduled compaction while preserving retention state and fixed scan bounds", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -1587,6 +1620,20 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         remainingReceipts.map((row) => row.command_id),
         ["command:foundation-compact:pending"],
       );
+
+      // A later pass still reaches a kept legacy receipt once its thread is imported.
+      yield* sql`
+        INSERT INTO orchestration_command_receipts (
+          command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, command_type
+        )
+        VALUES ('command:foundation-compact:ordinary', 'thread', ${threadId}, ${nowIso}, 1, 'accepted', 'thread.turn.start')
+      `;
+      yield* sql`
+        UPDATE orchestration_v2_legacy_imports SET transcript_imported_at = ${nowIso}
+        WHERE thread_id = ${pendingV1ThreadId}
+      `;
+      const afterImport = yield* maintenance.pruneEventStore();
+      assert.equal(afterImport.deletedReceiptCount, 1);
 
       assert.deepEqual(yield* projections.getThreadProjection(threadId), beforeCompaction);
     }),
