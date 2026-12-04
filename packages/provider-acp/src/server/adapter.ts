@@ -137,6 +137,7 @@ import {
 import {
   ACP_EMPTY_OPTION_VALUE,
   ACP_LITERAL_EMPTY_OPTION_VALUE,
+  acpChoiceId,
   ACP_SESSION_MODE_OPTION_ID,
   flattenSelectChoices,
 } from "./sessionConfig.ts";
@@ -2930,16 +2931,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const configuredModes = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
         const readModes = Effect.gen(function* () {
           const modes = new Map<string, string>();
+          let hasNativeSessionModeOption = false;
           for (const option of yield* runtime.getConfigOptions) {
             if (
               option.type === "select" &&
               (option.category === "mode" || option.category === "collaboration_mode")
             ) {
-              modes.set(option.id, option.currentValue);
+              if (option.id === ACP_SESSION_MODE_OPTION_ID) hasNativeSessionModeOption = true;
+              const value = acpChoiceId(option.currentValue);
+              if (value !== undefined) modes.set(option.id, value);
             }
           }
-          const modeId = (yield* runtime.getModeState)?.currentModeId;
-          if (modeId !== undefined && !modes.has(ACP_SESSION_MODE_OPTION_ID)) {
+          const currentModeId = (yield* runtime.getModeState)?.currentModeId;
+          const modeId = currentModeId === undefined ? undefined : acpChoiceId(currentModeId);
+          if (modeId !== undefined && !hasNativeSessionModeOption) {
             modes.set(ACP_SESSION_MODE_OPTION_ID, modeId);
           }
           return modes;

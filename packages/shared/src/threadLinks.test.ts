@@ -709,6 +709,26 @@ describe("hosted thread links", () => {
       [`[Example](https://example.com/?next=${hosted})`],
       [`[ ${hosted} ](https://example.com)`],
       [`[${hosted}](<https://example.com/a b> "Title")`],
+      [`[${hosted}]( https://example.com "Example")`],
+      [`[${hosted}](\n<https://example.com>)`],
+      [`[${hosted}]( "two words")`],
+      [`[${hosted}](<https://example.com/a\\>b>)`],
+      [
+        `[${hosted}]( https://example.com/a(b(c))) ${hosted}`,
+        `[${hosted}]( https://example.com/a(b(c))) ${relabeled}`,
+      ],
+      [
+        `[${hosted}](https://example.com/a\\(b) ${hosted}`,
+        `[${hosted}](https://example.com/a\\(b) ${relabeled}`,
+      ],
+      [
+        `[${hosted}](https://example.com/a(b ${hosted})`,
+        `[${relabeled}](https://example.com/a(b ${relabeled})`,
+      ],
+      [
+        `[${hosted}]( https://example.com) ${hosted}`,
+        `[${hosted}]( https://example.com) ${relabeled}`,
+      ],
       [`[${hosted}](t3-thread://v2/local/id "Title")`],
       [`[a](https://example.com/x_(y)) ${hosted}`, `[a](https://example.com/x_(y)) ${relabeled}`],
       [`(${hosted}) **${hosted}**`, `(${relabeled}) **${relabeled}**`],
@@ -724,6 +744,13 @@ describe("hosted thread links", () => {
         expected === undefined ? [] : [ref("there", "t1")],
       );
     }
+  });
+
+  it("rewrites a hosted link after many unclosed website links", () => {
+    const openers = "[x](".repeat(50_000);
+    expect(replaceThreadLinks(`${openers} <t3-thread://v2/local/prose>`, () => "linked")).toBe(
+      `${openers} linked`,
+    );
   });
 
   it("keeps Markdown reference link definitions intact when relabeling", () => {
