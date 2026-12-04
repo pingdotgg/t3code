@@ -11,16 +11,77 @@ import {
 } from "@t3tools/contracts";
 import { resolveSelectableModel, type SelectableModelOption } from "@t3tools/shared/model";
 import type { AsyncResult } from "effect/reactivity";
-import type { PromptLinkPullRequest, PromptLinkRepository } from "@t3tools/shared/promptLinks";
+import type {
+  NewThreadLink,
+  PromptLinkPullRequest,
+  PromptLinkRepository,
+  PromptLinkResult,
+  PromptLinkSourceControl,
+} from "@t3tools/shared/promptLinks";
+import { parseNewThreadLink as parseNewThreadLinkWith } from "@t3tools/shared/promptLinksCopy";
+import { mFallback, type M } from "gt-i18n";
+import { sourceControlClients } from "./sourceControlClients.ts";
 import {
   threadPullRequestKeyOf,
   threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "./threadPullRequests.ts";
 
-// A link's `owner/name` is GitHub's. GitCafe syncs a repository two-way with GitHub under the
-// same path, so a checkout cloned from git.cafe counts as the linked repository.
-const PROMPT_LINK_REPOSITORY_HOSTS = ["github.com", "git.cafe", "staging.git.cafe"];
+function readRepository(value: string): PromptLinkRepository | null {
+  const page = sourceControlClients.repositoryUrlFromPage(value) ?? value;
+  let url: URL;
+  try {
+    url = new URL(page);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  // A link may only clone from a host T3 Code knows.
+  if ((sourceControlClients.recognizeRemote(url.href)?.kind ?? "unknown") === "unknown")
+    return null;
+  const path = url.pathname
+    .replace(/\/+$/u, "")
+    .replace(/\.git$/iu, "")
+    .replace(/^\/+/u, "");
+  const segments = path.split("/");
+  if (segments.length < 2 || segments.some((segment) => /^(?:\.+)?$/u.test(segment))) return null;
+  return { host: url.hostname.toLowerCase(), path, url: `${url.origin}/${path}` };
+}
+
+/** Reads a link's repository and pull request URLs with every built-in source control host. */
+export const promptLinkSourceControl: PromptLinkSourceControl = {
+  repository: readRepository,
+  pullRequest: (value) => {
+    const parsed = sourceControlClients.parseChangeRequestUrl(value);
+    if (parsed === null) return null;
+    const { definition, link } = parsed;
+    const repository = readRepository(link.repositoryUrl);
+    if (repository === null) return null;
+    const url = definition.changeRequestUrl({
+      host: link.host,
+      repository: repository.path,
+      number: link.number,
+      webUrl: repository.url,
+    });
+    return { repository, number: link.number, url: url ?? value };
+  },
+};
+
+export function parseNewThreadLink(
+  search: string,
+  resolve: M = mFallback,
+): PromptLinkResult<NewThreadLink> {
+  return parseNewThreadLinkWith(search, promptLinkSourceControl, resolve);
+}
+
+// GitCafe syncs a repository two-way with GitHub under the same path, so a checkout cloned from
+// git.cafe counts as the linked GitHub repository.
+const PROMPT_LINK_REPOSITORY_MIRRORS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "github.com": ["git.cafe", "staging.git.cafe"],
+};
+
+const repositoryKey = (key: string) =>
+  sourceControlClients.canonicalRepositoryKey(key.toLowerCase());
 
 /**
  * The repository's projects in the order given. Callers pass projects most recently active
@@ -29,12 +90,12 @@ const PROMPT_LINK_REPOSITORY_HOSTS = ["github.com", "git.cafe", "staging.git.caf
 export function findPromptLinkProjects<
   P extends { readonly repositoryIdentity?: RepositoryIdentity | null | undefined },
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
-  const path = `${repository.owner}/${repository.name}`.toLowerCase();
-  const keys = new Set(PROMPT_LINK_REPOSITORY_HOSTS.map((host) => `${host}/${path}`));
+  const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
+  const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
   return projects.filter(
     (project) =>
       project.repositoryIdentity != null &&
-      keys.has(repositoryGroupingKeyOf(project.repositoryIdentity).toLowerCase()),
+      keys.has(repositoryKey(repositoryGroupingKeyOf(project.repositoryIdentity))),
   );
 }
 
@@ -47,8 +108,8 @@ export function findPromptLinkPullRequestThread<
   },
 >(threads: ReadonlyArray<T>, pullRequest: PromptLinkPullRequest): T | undefined {
   const key = threadPullRequestKeyOf({
-    host: "github.com",
-    repository: `${pullRequest.owner}/${pullRequest.name}`,
+    host: pullRequest.repository.host,
+    repository: pullRequest.repository.path,
     number: pullRequest.number,
   });
   let latest: T | undefined;
