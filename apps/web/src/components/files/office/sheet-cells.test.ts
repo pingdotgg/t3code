@@ -82,6 +82,15 @@ describe("skipHidden", () => {
     ).toEqual(selectionAt({ row: 0, col: 1 }));
   });
 
+  it("steps down in the visible grid from a linked merge with every column hidden", () => {
+    const a1a2 = { top: 0, bottom: 1, left: 0, right: 0 };
+    const hidden = { columns: [span(0)] };
+    const { focus } = selectCell({ row: 0, col: 0 }, [a1a2], { rows: [], ...hidden });
+    expect(move(focus, { row: focus.row + 1, col: focus.col }, hidden, [a1a2])).toEqual(
+      selectionAt({ row: 1, col: 1 }),
+    );
+  });
+
   it("lands on the nearest visible cell when a jump reaches hidden edge rows or columns", () => {
     expect(
       move(
@@ -111,7 +120,7 @@ describe("selectCell", () => {
   const b2c2 = { top: 1, bottom: 1, left: 1, right: 2 };
   const none = { rows: [], columns: [] };
 
-  it("selects the merged cell's first cell unless that cell is hidden", () => {
+  it("selects the merged cell's first visible cell, or the nearest visible cell past a hidden one", () => {
     expect(selectCell({ row: 1, col: 2 }, [b2c2], none)).toEqual(selectionAt({ row: 1, col: 1 }));
     expect(
       selectCell({ row: 1, col: 2 }, [b2c2], { rows: [], columns: [{ start: 1, end: 1 }] }),
@@ -122,6 +131,33 @@ describe("selectCell", () => {
         columns: [],
       }),
     ).toEqual(selectionAt({ row: 2, col: 1 }));
+    expect(
+      selectCell({ row: 1, col: 1 }, [b2c2], { rows: [], columns: [{ start: 1, end: 1 }] }),
+    ).toEqual(selectionAt({ row: 1, col: 2 }));
+    expect(
+      selectCell({ row: 1, col: 1 }, [{ top: 1, bottom: 3, left: 1, right: 1 }], {
+        rows: [{ start: 1, end: 2 }],
+        columns: [],
+      }),
+    ).toEqual(selectionAt({ row: 3, col: 1 }));
+    expect(
+      selectCell({ row: 1, col: 1 }, [b2c2], { rows: [], columns: [{ start: 1, end: 2 }] }),
+    ).toEqual(selectionAt({ row: 1, col: 3 }));
+    expect(
+      selectCell({ row: 0, col: 0 }, [{ top: 0, bottom: 1, left: 0, right: 0 }], {
+        rows: [],
+        columns: [{ start: 0, end: 0 }],
+      }),
+    ).toEqual(selectionAt({ row: 0, col: 1 }));
+    expect(
+      selectCell({ row: 1, col: lastCell.col }, [], {
+        rows: [],
+        columns: [{ start: lastCell.col - 1, end: lastCell.col }],
+      }),
+    ).toEqual(selectionAt({ row: 1, col: lastCell.col - 2 }));
+    expect(
+      selectCell({ row: 0, col: 0 }, [], { rows: [{ start: 0, end: lastCell.row }], columns: [] }),
+    ).toEqual(selectionAt({ row: 0, col: 0 }));
     expect(selectCell({ row: 2, col: 2 }, [b2c2], none)).toEqual(selectionAt({ row: 2, col: 2 }));
     expect(selectCell({ row: 2, col: 2 }, [], none)).toEqual(selectionAt({ row: 2, col: 2 }));
   });
