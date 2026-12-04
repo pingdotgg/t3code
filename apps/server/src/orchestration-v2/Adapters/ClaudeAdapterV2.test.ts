@@ -20481,6 +20481,241 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect.each([
+    { scenario: "a successful user turn", expectedStatus: "completed" },
+    { scenario: "a local rename", expectedStatus: "failed" },
+    { scenario: "a successful reply held for a discarded steer", expectedStatus: "completed" },
+    { scenario: "a successful user turn followed by an API failure", expectedStatus: "completed" },
+    { scenario: "an API failure on a replacement query", expectedStatus: "completed" },
+    { scenario: "a newer wake starting with an assistant frame", expectedStatus: "completed" },
+    { scenario: "a newer wake starting with an init frame", expectedStatus: "completed" },
+  ] as const)(
+    "replays a buffered wake limit after $scenario as $expectedStatus",
+    ({ scenario, expectedStatus }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({ freshQueueOnReopen: true });
+        const startTurn = (ordinal: number, text: string, continuation = false) =>
+          Effect.gen(function* () {
+            const input = makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`attempt-claude-stale-wake-${ordinal}`),
+              providerTurnOrdinal: ordinal,
+              text,
+              attachments: [],
+              ...(scenario === "an API failure on a replacement query" && ordinal === 3
+                ? { runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, runtimeMode: "auto" } }
+                : {}),
+              ...(continuation
+                ? { messageCreatedBy: "agent", messageCreationSource: "provider" }
+                : {}),
+            });
+            yield* harness.runtime.startTurn(input);
+            return input;
+          });
+
+        const modelUsage = (inputTokens: number, outputTokens: number) => ({
+          [CLAUDE_TEST_MODEL_SELECTION.model]: {
+            inputTokens,
+            outputTokens,
+            cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 0,
+            webSearchRequests: 0,
+            costUSD: 0,
+            contextWindow: 200_000,
+            maxOutputTokens: 32_000,
+          },
+        });
+        yield* startTurn(1, "Run the build in the background.");
+        yield* Queue.offer(harness.sdkMessages, wakeTaskStarted);
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({ ...turnOneResult, modelUsage: modelUsage(1, 1) }),
+        );
+        yield* harness.awaitTerminal(1);
+
+        yield* harness.offerAndWait(wakeNotification);
+        yield* harness.offerAndWait(wakeTurnInit);
+        const now = yield* DateTime.now;
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "rate_limit_event",
+            rate_limit_info: {
+              status: "rejected",
+              rateLimitType: "five_hour",
+              resetsAt: DateTime.toEpochMillis(now) / 1_000 + 3_600,
+            },
+            uuid: "00000000-0000-4000-8000-000000000636",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        const rejectedText = "You've hit your session limit";
+        yield* harness.offerAndWait(
+          makeAssistantErrorFrame({
+            uuid: "00000000-0000-4000-8000-000000000639",
+            error: "rate_limit",
+            text: rejectedText,
+          }),
+        );
+        yield* harness.offerAndWait(
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000637",
+            result: rejectedText,
+            isError: true,
+            apiErrorStatus: 429,
+            terminalReason: "api_error",
+            origin: { kind: "task-notification" },
+            usage: {
+              input_tokens: 7,
+              output_tokens: 3,
+              cache_creation_input_tokens: 0,
+              cache_read_input_tokens: 0,
+            },
+            modelUsage: modelUsage(11, 7),
+          }),
+        );
+        yield* harness.awaitContinuation(1);
+
+        yield* TestClock.adjust("1 second");
+        const rename = scenario === "a local rename";
+        const input = yield* startTurn(2, rename ? "/rename New title" : "How is the build going?");
+        const rootResult = makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000638",
+          result: "The build passed.",
+          modelUsage: modelUsage(12, 8),
+        });
+        if (rename) {
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              ...makeResultFrame({
+                uuid: "00000000-0000-4000-8000-000000000640",
+                result: "Session renamed to: New title",
+                numTurns: 0,
+                terminalReason: null,
+              }),
+              local_command: "rename",
+            }),
+          );
+        } else if (scenario === "a successful reply held for a discarded steer") {
+          const idAllocator = yield* IdAllocator.IdAllocatorV2;
+          yield* harness.runtime.steerTurn({
+            threadId: harness.threadId,
+            runId: input.runId,
+            providerThread: harness.providerThread,
+            providerTurnId: idAllocator.derive.providerTurn({
+              driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+              nativeTurnId: "turn:attempt-claude-stale-wake-2",
+            }),
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("message-claude-stale-wake-steer"),
+              text: "Include the test output.",
+              attachments: [],
+            },
+          });
+          yield* harness.offerAndWait(
+            claudeSdkFrame({ ...rootResult, user_message_uuid: harness.promptUuid(1) }),
+          );
+          assert.lengthOf(harness.terminalEvents(), 1);
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "command_lifecycle",
+              command_uuid: harness.promptUuid(2),
+              state: "discarded",
+              uuid: "00000000-0000-4000-8000-000000000641",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+        } else {
+          yield* harness.offerAndWait(rootResult);
+        }
+        yield* harness.awaitTerminal(2);
+        assert.equal(harness.terminalEvents()[1]?.status, "completed");
+
+        let continuationOrdinal = 3;
+        const replacesQuery = scenario === "an API failure on a replacement query";
+        if (scenario === "a successful user turn followed by an API failure" || replacesQuery) {
+          yield* startTurn(3, "Show me the test output.");
+          assert.lengthOf(harness.processQueues, replacesQuery ? 2 : 1);
+          yield* harness.offerAndWait(liveProcessFailedResult);
+          yield* harness.awaitTerminal(3);
+          assert.equal(harness.terminalEvents()[2]?.status, "failed");
+          continuationOrdinal = 4;
+        }
+
+        const startsWithAssistant = scenario === "a newer wake starting with an assistant frame";
+        const startsWithInit = scenario === "a newer wake starting with an init frame";
+        const newerWake = startsWithAssistant || startsWithInit;
+        if (startsWithAssistant) {
+          yield* harness.offerAndWait(
+            makeAssistantTextFrame({
+              uuid: "00000000-0000-4000-8000-000000000642",
+              text: "The second build passed.",
+            }),
+          );
+        } else if (startsWithInit) {
+          yield* harness.offerAndWait(
+            claudeSdkFrame({ ...wakeTurnInit, uuid: "00000000-0000-4000-8000-000000000643" }),
+          );
+        }
+
+        const promptCount = harness.offeredMessages.length;
+        yield* startTurn(continuationOrdinal, "Background task completed.", true);
+        if (newerWake) {
+          assert.lengthOf(harness.terminalEvents(), continuationOrdinal - 1);
+          yield* harness.offerAndWait(
+            makeResultFrame({
+              uuid: "00000000-0000-4000-8000-000000000644",
+              result: "The second build passed.",
+              origin: { kind: "task-notification" },
+              modelUsage: modelUsage(15, 11),
+            }),
+          );
+        }
+        yield* harness.awaitTerminal(continuationOrdinal);
+        const terminal = harness.terminalEvents().at(-1);
+        assert.equal(terminal?.status, expectedStatus);
+        if (terminal?.status === "failed") {
+          assert.equal(terminal.failure.class, "usage_limit");
+        }
+        const settledWake = harness.events.findLast(
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.id === terminal?.providerTurnId,
+        );
+        assert.equal(settledWake?.type, "provider_turn.updated");
+        if (settledWake?.type === "provider_turn.updated") {
+          assert.deepInclude(settledWake.providerTurn.turnTokenUsage, {
+            inputTokens: newerWake ? 8 : 7,
+            outputTokens: newerWake ? 4 : 3,
+            otherUsage: newerWake
+              ? { inputTokens: 5, outputTokens: 5 }
+              : { inputTokens: 3, outputTokens: 3 },
+          });
+        }
+        assert.lengthOf(harness.offeredMessages, promptCount);
+        assert.equal(
+          harness.events.some(
+            (event) =>
+              (event.type === "turn_item.updated" && event.turnItem.type === "system_notice") ||
+              (event.type === "message.updated" && event.message.text === rejectedText),
+          ),
+          expectedStatus === "failed",
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect("leaves buffered wake messages for the continuation queued behind a user turn", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

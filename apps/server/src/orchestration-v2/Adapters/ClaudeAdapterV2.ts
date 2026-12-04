@@ -5928,6 +5928,7 @@ interface ClaudeLiveQueryContext {
   readonly startedWithApiModelId: string;
   readonly closed: Deferred.Deferred<void, never>;
   lastTurn: ActiveClaudeTurnContext | null;
+  lastSuccessfulRootResult: SDKResultMessage | undefined;
   // "early" echoes on the first frame; "acknowledged" confirms uuid acceptance, but resume turns can still precede the prompt.
   promptEchoMode: "unknown" | "acknowledged" | "early" | "result_only";
   // What the CLI was asked for; launch arguments can make it differ from the thread's mode.
@@ -6868,7 +6869,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           new Map<string, ReadonlyArray<SDKMessage>>(),
         );
         // A gateway's relative reset counts from the result's arrival, not its replay.
-        const bufferedResultArrivals = new WeakMap<SDKMessage, DateTime.Utc>();
+        const bufferedResultArrivals = new WeakMap<
+          SDKMessage,
+          {
+            readonly time: DateTime.Utc;
+            readonly lastSuccessfulRootResult: SDKResultMessage | undefined;
+          }
+        >();
         const wakeBuffers = yield* Ref.make(
           new Map<
             string,
@@ -10444,6 +10451,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly failure?: OrchestrationV2ProviderFailure;
           readonly threadDisposition?: "reusable" | "broken";
           readonly result?: SDKResultMessage;
+          readonly usageResult?: SDKResultMessage;
         }) {
           // A turn stopped by the retry budget settles as failed with the retry's error.
           const retryBudgetFailure = requested.context.retryBudgetFailure;
@@ -10661,6 +10669,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           const threadDisposition = input.threadDisposition ?? "reusable";
+          const usageResult = input.usageResult ?? input.result;
           const terminalEvent: ProviderAdapter.ProviderAdapterV2Event =
             input.status === "failed"
               ? {
@@ -10705,19 +10714,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     completedAt: input.completedAt,
                   }),
                   turnTokenUsage: normalizeClaudeTurnTokenUsage(
-                    input.result,
+                    usageResult,
                     input.context.subagentsByTaskId.size > 0 ||
                       input.context.subagentsByToolUseId.size > 0,
                     input.status,
                     input.context.steeredSegmentUsage,
                     {
                       rootModels: input.context.rootModels,
-                      ...(input.result === undefined
+                      ...(usageResult === undefined
                         ? {}
                         : {
                             ledger: addClaudeLedgerUsage(
                               input.context.steeredLedgerUsage,
-                              resultLedgerUsage.get(input.result),
+                              resultLedgerUsage.get(usageResult),
                             ),
                           }),
                     },
@@ -11206,7 +11215,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             });
           }
           if (message.type === "result") {
-            bufferedResultArrivals.set(message, yield* DateTime.now);
+            const live = yield* Ref.get(queryContext);
+            bufferedResultArrivals.set(message, {
+              time: yield* DateTime.now,
+              lastSuccessfulRootResult:
+                live?.nativeThreadId === wakeInput.nativeThreadId
+                  ? live.lastSuccessfulRootResult
+                  : undefined,
+            });
           }
           if (isClaudeRootTurnFrame(message)) {
             yield* forgetAbsorbedWake(wakeInput.nativeThreadId);
@@ -13282,7 +13298,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 yield* updateClaudeSubagentNode({ context, taskId, model, status });
               }
             }
-            if (!isClaudeProviderContinuationTurn(context.input)) {
+            const continuation = isClaudeProviderContinuationTurn(context.input);
+            if (!continuation) {
               yield* markAbsorbedWake(liveQuery.nativeThreadId);
             }
             const usageLimited =
@@ -13337,7 +13354,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   })
                 : providerFailureFromResult(
                     message,
-                    bufferedResultArrivals.get(message) ?? completedAt,
+                    bufferedResultArrivals.get(message)?.time ?? completedAt,
                     failureHint,
                     usageLimited,
                   );
@@ -13372,6 +13389,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : limitedCompaction !== null
                 ? "failed"
                 : terminalStatusFromResult(message, failureHint);
+            // A successful native turn shows recovery as soon as its result arrives, even
+            // while a steer is pending. Local acknowledgements and failures leave it intact.
+            if (
+              !continuation &&
+              status === "completed" &&
+              terminalFailure === null &&
+              message.subtype === "success" &&
+              !(message.num_turns === 0 && message.local_command != null)
+            ) {
+              liveQuery.lastSuccessfulRootResult = message;
+            }
             // Claude answers a steer it has not read yet as the next native turn, which echoes
             // the steer. A result without echoes cannot prove that turn will come.
             if (
@@ -14676,6 +14704,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             startedWithApiModelId: compiledSelection.apiModelId,
             closed,
             lastTurn: null,
+            lastSuccessfulRootResult:
+              existing?.nativeThreadId === nativeThreadId
+                ? existing.lastSuccessfulRootResult
+                : undefined,
             promptEchoMode: "unknown",
             requestedPermissionMode: queryOptions.permissionMode,
             openedPermissionMode: queryOptions.permissionMode,
@@ -15224,8 +15256,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   (entry) =>
                     entry.type === "result" && !isClaudeEmptyTaskNotificationSuccess(entry),
                 );
-                const lastResult =
-                  drained[replayResultIndex === -1 ? lastResultIndex : replayResultIndex];
+                const resultIndex = replayResultIndex === -1 ? lastResultIndex : replayResultIndex;
+                const lastResult = drained[resultIndex];
+                const arrival =
+                  lastResult === undefined ? undefined : bufferedResultArrivals.get(lastResult);
+                // A successful root result since buffering this 429 supersedes the rejection,
+                // even if the previously advertised reset time has not arrived.
+                const supersededRateLimit =
+                  isClaudeProviderContinuationTurn(turnInput) &&
+                  lastResult?.type === "result" &&
+                  lastResult.subtype === "success" &&
+                  lastResult.api_error_status === 429 &&
+                  arrival !== undefined &&
+                  querySession.lastSuccessfulRootResult !== undefined &&
+                  arrival.lastSuccessfulRootResult !== querySession.lastSuccessfulRootResult;
                 const opaqueReplayTombstones = taskIdSetForNativeThread(
                   yield* Ref.get(opaqueBackgroundTaskReplayTombstonesByNativeThread),
                   nativeThreadId,
@@ -15236,13 +15280,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     entry.subtype === "task_notification" &&
                     opaqueReplayTombstones.has(entry.task_id),
                 );
-                for (const entry of drained) {
+                for (const [index, entry] of drained.entries()) {
                   if (
                     !(yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages.includes(entry)
                   ) {
                     continue;
                   }
-                  if (entry.type !== "result") {
+                  const supersededLimitFrame =
+                    supersededRateLimit &&
+                    index < resultIndex &&
+                    ((entry.type === "rate_limit_event" &&
+                      entry.rate_limit_info?.status === "rejected") ||
+                      (entry.type === "assistant" &&
+                        entry.parent_tool_use_id == null &&
+                        entry.error === "rate_limit"));
+                  if (entry.type !== "result" && !supersededLimitFrame) {
                     yield* handleSdkMessage({ query: querySession.query, message: entry });
                   }
                   yield* Ref.update(wakeBuffers, (current) => {
@@ -15260,14 +15312,36 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     return next;
                   });
                 }
-                if (lastResult !== undefined && !emptyTurnBeforeNextTurn) {
+                if (lastResult !== undefined && !emptyTurnBeforeNextTurn && !supersededRateLimit) {
                   yield* handleSdkMessage({ query: querySession.query, message: lastResult });
                   if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
                   return;
                 }
-                if (wakeAbsorbed || (hasOpaqueTaskNotification && !context.nativeWakeStarted)) {
+                // An earlier root frame belongs to the rejected wake. Only frames after
+                // its result can show that a newer wake is still running.
+                const newerWakeStarted =
+                  supersededRateLimit && drained.slice(resultIndex + 1).some(isClaudeRootTurnFrame);
+                if (newerWakeStarted) {
+                  context.steeredSegmentUsage.push(lastResult.usage);
+                  context.steeredLedgerUsage = addClaudeLedgerUsage(
+                    context.steeredLedgerUsage,
+                    resultLedgerUsage.get(lastResult),
+                  );
+                }
+                const wakeLimitRecovered = supersededRateLimit && !newerWakeStarted;
+                if (
+                  wakeAbsorbed ||
+                  wakeLimitRecovered ||
+                  (hasOpaqueTaskNotification && !context.nativeWakeStarted)
+                ) {
                   const completedAt = yield* DateTime.now;
-                  yield* finalizeActiveTurn({ context, status: "completed", completedAt });
+                  yield* finalizeActiveTurn({
+                    context,
+                    status: "completed",
+                    completedAt,
+                    // Keep metering from the 429 without using it as the turn's outcome.
+                    ...(wakeLimitRecovered ? { usageResult: lastResult } : {}),
+                  });
                   if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
                 } else if (!context.nativeWakeStarted && !turnInput.resume) {
                   yield* Effect.sleep(CLAUDE_WAKE_TURN_START_DEADLINE).pipe(
