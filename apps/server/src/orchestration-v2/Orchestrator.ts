@@ -101,6 +101,7 @@ import {
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
+import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -512,6 +513,12 @@ export interface OrchestratorV2Shape {
     fields: ReadonlyArray<K>,
     filter?: ProjectionRecordFilter,
   ) => Effect.Effect<ProjectionRecords<K>, OrchestratorV2Error>;
+  readonly getWorkspaceMoveBlocker: (
+    records: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
+  ) => Effect.Effect<"unfinished-work" | "checkpoint-capture" | null, OrchestratorProjectionError>;
+  readonly hasUnsettledCheckpointCapture: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, OrchestratorProjectionError>;
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
@@ -1339,7 +1346,7 @@ function queuedRunCancellationEvents(
 
 function latestStartedRun(runs: ReadonlyArray<OrchestrationV2Run>): OrchestrationV2Run | undefined {
   return runs
-    .filter((run) => run.status !== "queued")
+    .filter((run) => run.status !== "queued" && !cancelledBeforeStart(run))
     .reduce<OrchestrationV2Run | undefined>(
       (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
       undefined,
@@ -2653,6 +2660,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
+        omitOlderCompletedRuns: true,
         keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
           (runId) => (runId === undefined ? [] : [runId]),
         ),
@@ -3690,6 +3698,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
           Effect.orElseSucceed(() => false),
         );
+
+  const hasUnsettledCheckpointCapture = Effect.fn("Orchestrator.hasUnsettledCheckpointCapture")(
+    (threadId: ThreadId) =>
+      effectOutbox
+        .hasUnsettledCheckpointCapture(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+  );
+
+  const getWorkspaceMoveBlocker: OrchestratorV2Shape["getWorkspaceMoveBlocker"] = Effect.fn(
+    "Orchestrator.getWorkspaceMoveBlocker",
+  )(function* (records) {
+    if (threadHasUnfinishedWork(records)) return "unfinished-work" as const;
+    return (yield* hasUnsettledCheckpointCapture(records.thread.id))
+      ? ("checkpoint-capture" as const)
+      : null;
+  });
 
   const awaitLatestRunCapture = Effect.fn("Orchestrator.awaitLatestRunCapture")(
     function* (threadId: ThreadId) {
@@ -5005,13 +5029,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const records = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
         turnItemTypes: [],
       });
-      // A completed run's turn-end capture still reads the thread's folders.
-      const latest = latestStartedRun(records.runs);
-      if (
-        threadHasUnfinishedWork(records) ||
-        (latest !== undefined && (yield* awaitsCheckpointCapture(latest)))
-      ) {
-        return yield* reject("Finish or stop the thread's current work before moving it.");
+      const blocker = yield* getWorkspaceMoveBlocker(records);
+      if (blocker !== null) {
+        return yield* reject(
+          blocker === "unfinished-work"
+            ? "Finish or stop the thread's current work before moving it."
+            : "This thread is still saving a checkpoint. Try again after it finishes.",
+        );
       }
       const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
       if (
@@ -7638,26 +7662,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
-    // Every run is read, but attempts, nodes, messages, provider turns and prompts only for the
-    // live, latest and named runs. An idle compaction reads in full:
-    // its busy check below looks for a delegated result's message under any old run.
+    const keepRunIds = [
+      command.manualContinuationOfRunId,
+      command.restartContinuationOfRunId,
+      command.usageLimitContinuationOfRunId,
+      command.steerFollowUpOfRunId,
+      command.delegatedCompletion?.parentRunId,
+      ...(command.dispatchMode.type === "steer_active" ||
+      command.dispatchMode.type === "restart_active"
+        ? [command.dispatchMode.targetRunId]
+        : []),
+    ].flatMap((runId) => (runId === undefined ? [] : [runId]));
+    // Idle compaction's busy check looks for a delegated result's message under any old run.
     let projection = yield* getProjectionWithPendingEvents(
       command.threadId,
       events,
       command.idleCompaction === undefined
         ? {
-            keepRunIds: [
-              command.manualContinuationOfRunId,
-              command.restartContinuationOfRunId,
-              command.usageLimitContinuationOfRunId,
-              command.steerFollowUpOfRunId,
-              command.delegatedCompletion?.parentRunId,
-              ...(command.dispatchMode.type === "steer_active" ||
-              command.dispatchMode.type === "restart_active"
-                ? [command.dispatchMode.targetRunId]
-                : []),
-            ].flatMap((runId) => (runId === undefined ? [] : [runId])),
+            keepRunIds,
             keepMessageId: command.messageId,
+            ...(command.createdBy === "user" &&
+            command.dispatchMode.type === "start_immediately" &&
+            (command.deliveryIntent === undefined || command.deliveryIntent === "auto") &&
+            command.notification === undefined &&
+            keepRunIds.length === 0
+              ? { omitOlderCompletedRuns: true }
+              : {}),
           }
         : undefined,
     );
@@ -9384,6 +9414,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               "attempts",
               "providerThreads",
               "providerTurns",
+              "providerSessions",
             ])
             .pipe(
               Effect.mapError(
@@ -9489,6 +9520,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : sourceProjection.runs.filter(
             (candidate) => sourceRun === null || candidate.ordinal > sourceRun.ordinal,
           );
+    const sourceProviderTurn = sourceProjection?.providerTurns.find(
+      (turn) => turn.id === sourceProviderTurnId,
+    );
+    // A fork from the provider thread's newest turn forks the session head, which every native fork supports.
+    const rolledBackRunIds = new Set(
+      sourceRunsAfterFork.filter((run) => run.status === "rolled_back").map((run) => run.id),
+    );
+    const forkFromSpecificTurn =
+      sourceProviderTurn === undefined
+        ? sourceRunsAfterFork.length > 0
+        : (sourceProjection?.providerTurns.some(
+            (turn) =>
+              turn.providerThreadId === sourceProviderTurn.providerThreadId &&
+              turn.ordinal > sourceProviderTurn.ordinal &&
+              !sourceProjection.attempts.some(
+                (attempt) =>
+                  attempt.id === turn.runAttemptId && rolledBackRunIds.has(attempt.runId),
+              ),
+          ) ?? false);
+    // Agents can advertise native forks only when a session negotiates them.
+    const forkCapabilities =
+      sourceProjection?.providerSessions.find(
+        (session) =>
+          session.id === sourceProviderThread?.providerSessionId &&
+          session.providerInstanceId === modelSelection.instanceId,
+      )?.capabilities ?? capabilities;
+    // Without truncation, rolling back a later run swaps in an empty native session.
+    const sourceSessionLostForkHistory =
+      !forkCapabilities.checkpointing.providerCanRollbackConversation &&
+      sourceRunsAfterFork.some((run) => run.status === "rolled_back");
     const forkExecution =
       pendingForkTransfer === undefined || sourceRun === null
         ? null
@@ -9497,15 +9558,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               commandId: command.commandId,
               threadId: command.threadId,
               providerInstanceId: modelSelection.instanceId,
-              capabilities,
+              capabilities: forkCapabilities,
               sameProvider:
                 pendingForkTransfer.sourceProviderInstanceId === modelSelection.instanceId,
-              hasStrongNativeSource: sourceProviderThread?.nativeThreadRef?.strength === "strong",
-              hasNativeTurnBoundary:
-                sourceProjection?.providerTurns.find((turn) => turn.id === sourceProviderTurnId)
-                  ?.nativeTurnRef != null,
+              hasStrongNativeSource:
+                sourceProviderThread?.nativeThreadRef?.strength === "strong" &&
+                !sourceSessionLostForkHistory,
+              hasNativeTurnBoundary: sourceProviderTurn?.nativeTurnRef != null,
               sourceRunStatus: sourceRun.status,
-              fromSpecificTurn: sourceRun !== null,
+              fromSpecificTurn: forkFromSpecificTurn,
               sourceBusy: sourceRunsAfterFork.some(isActiveRun),
             }),
           );
@@ -9518,8 +9579,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           threadId: command.threadId,
           providerInstanceId: modelSelection.instanceId,
-          capabilities,
-          fromSpecificTurn: sourceRun !== null,
+          capabilities: forkCapabilities,
+          fromSpecificTurn: forkFromSpecificTurn,
         }),
       );
     }
@@ -17461,7 +17522,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadId: commandThreadId(command),
               commandType: command.type,
               rejectedAt,
-              error: cause instanceof Error ? cause.message : String(cause),
+              error:
+                userFacingDispatchErrorMessage(cause) ??
+                (cause instanceof Error ? cause.message : String(cause)),
             })
             .pipe(
               Effect.mapError(
@@ -18441,6 +18504,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
+    getWorkspaceMoveBlocker,
+    hasUnsettledCheckpointCapture,
     listAppOwnedChildThreadIds: Effect.fn("OrchestratorV2.listAppOwnedChildThreadIds")(
       function (threadId) {
         return projectionStore
