@@ -775,6 +775,31 @@ describe("withMarkdownDefinitions", () => {
     ["a label wrapped across quoted lines", "> [\n> release]: /wrapped", 'href="/wrapped"'],
     ["a quote indented in a list item", "10. Intro\n\n    > [release]: /item", 'href="/item"'],
     [
+      "a list item after its closed fence",
+      "100. Example\n     ```text\n     sample\n     ```\n\n     [release]: /item",
+      'href="/item"',
+    ],
+    [
+      "a list item directly after its closed fence",
+      "100. ```\n     x\n     ```\n     [release]: /item",
+      'href="/item"',
+    ],
+    [
+      "a quote after a long list fence",
+      `- \`\`\`\n${`  ${"y".repeat(60)}\n`.repeat(1100)}  \`\`\`\n\n> [release]: /quote`,
+      'href="/quote"',
+    ],
+    [
+      "a sibling list item after a long list fence",
+      `- \`\`\`\n${`  ${"y".repeat(60)}\n`.repeat(1100)}  \`\`\`\n- [release]: /sibling`,
+      'href="/sibling"',
+    ],
+    [
+      "a quote directly after a long list fence",
+      `- \`\`\`\n${`  ${"y".repeat(60)}\n`.repeat(1100)}  \`\`\`\n> [release]: /quote`,
+      'href="/quote"',
+    ],
+    [
       "a title with encoded line endings",
       '> [release]: /quoted "a&#10;&#10;[release]: /wrong"',
       'href="/quoted" title="a\n\n[release]: /wrong"',
@@ -849,7 +874,7 @@ describe("chunked Markdown footnotes", () => {
     expect(splitMarkdown(small).footnotes).toBeUndefined();
 
     const unreferenced = [
-      "Intro paragraph.",
+      "Intro paragraph with <https://example.com/[^unused]>.",
       "",
       ...Array.from({ length: 40 }, (_, i) => `Paragraph ${i}. ${"Lorem ipsum. ".repeat(12)}`),
       "",
@@ -934,6 +959,7 @@ describe("chunked Markdown footnotes", () => {
     { firstLabel: "ς", secondLabel: "Σ", definitionLabel: "σ" },
     { firstLabel: "ß", secondLabel: "ẞ", definitionLabel: "ss" },
     { firstLabel: "ı", secondLabel: "I", definitionLabel: "i" },
+    { firstLabel: "a\u00a0b", secondLabel: "a\u00a0b", definitionLabel: "a\u00a0b" },
   ])(
     "matches footnote citations $firstLabel and $secondLabel to $definitionLabel across chunks",
     ({ firstLabel, secondLabel, definitionLabel }) => {
@@ -1007,6 +1033,16 @@ describe("chunked Markdown footnotes", () => {
     ["a second paragraph", "100. Sources\n\n     [^b]: First\n\n         Second"],
     ["trailing item text", "100. Sources\n\n     [^b]: Note\n\n     More item text"],
     ["sibling definitions", "100. Sources\n\n     [^b]: First\n     [^c]: Second"],
+    ["a tab-indented paragraph", "10. Source details\n\n\t[^b]: Tab\n\tnote"],
+    ["a paragraph indented by spaces and a tab", "1. Sources\n\n  \t[^b]: Mixed\n\tnote"],
+    ["tab-indented siblings", "10. Sources\n\n\t[^b]: First\n\t[^c]: Second"],
+    ["a tab past a narrow item", "1. Sources\n\n\t[^b]: First\n\n       Second"],
+    ["spaces past a narrow item", "1. Sources\n\n    [^b]: First\n\n       Second"],
+    [
+      "a very deep item",
+      "- a\n  - b\n    - c\n      - d\n\n        1000. e\n\n\t\t\t   [^b]: Deeper note",
+    ],
+    ["a nested narrow item", "- a\n\n  1. b\n\n\t  [^b]: First\n\n         Second"],
   ])("collects a footnote definition from a later paragraph of %s", (_name, list) => {
     const source = `Real[^b][^c]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${list}`;
     const { chunks, definitions, footnotes } = splitMarkdown(source);
@@ -1015,6 +1051,10 @@ describe("chunked Markdown footnotes", () => {
     const section = buildMarkdownFootnotesSection(definitions, footnotes)!;
     const definitionStart = section.text.indexOf("[^b]:");
     expect(section.fileOffset(definitionStart)).toBe(source.indexOf("[^b]:"));
+    const lastWord = section.text.slice(section.text.lastIndexOf(" ") + 1);
+    expect(section.fileOffset(section.text.length - lastWord.length)).toBe(
+      source.lastIndexOf(lastWord),
+    );
     const parser = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
     const footnotesHtml = (text: string) =>
       /<section data-footnotes[\s\S]*/.exec(toHtml(parser.runSync(parser.parse(text))))?.[0];

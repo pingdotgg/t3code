@@ -10,6 +10,7 @@ import {
   type WorkflowBeat,
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
+  withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowQuestion } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -299,7 +300,8 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     </Card>
   );
   const ended = run.endedAt !== null;
-  const resultLines = workflowResultLines(run.result);
+  // A list sends a large result cut short; the run itself has all of it.
+  const resultLines = workflowResultLines(detail.data?.run.result ?? run.result);
   // A result worth showing says more than the last answer it may only repeat.
   const lastAnswer = beats.findLast((beat) => beat.kind === "ask" && beat.status === "completed");
   const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);
@@ -412,7 +414,16 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
 export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunParams>) {
   const environmentId = EnvironmentId.make(route.params.environmentId);
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
-  const snapshot = live.data;
+  const { runId } = route.params;
+  // A run the list leaves out is read on its own: the list holds only the newest runs.
+  const lookUp = live.data !== null && !live.data.runs.some((run) => run.runId === runId);
+  const unlisted = useEnvironmentQuery(
+    lookUp ? serverEnvironment.workflowRun({ environmentId, input: { runId } }) : null,
+  );
+  const snapshot =
+    live.data === null || (lookUp && unlisted.data === null && unlisted.error === null)
+      ? null
+      : withWorkflowRun(live.data, unlisted.data);
   const gt = useGT();
   const navigation = useNavigation();
   const groups =
@@ -422,7 +433,7 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
   const node =
     groups === null
       ? undefined
-      : allWorkflowRunNodes(groups).find((candidate) => candidate.run.runId === route.params.runId);
+      : allWorkflowRunNodes(groups).find((candidate) => candidate.run.runId === runId);
   return (
     <View className="flex-1 bg-screen">
       <AppBar
@@ -441,7 +452,7 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
         <EmptyState
           variant="plain"
           title={gt`This run is not in the list`}
-          detail={gt`It may be older than the runs this server still lists.`}
+          detail={unlisted.error ?? gt`It may be older than the runs this server still lists.`}
         />
       ) : (
         <RunBody key={node.run.runId} environmentId={environmentId} node={node} />
