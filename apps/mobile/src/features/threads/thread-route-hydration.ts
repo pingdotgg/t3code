@@ -110,13 +110,15 @@ export function threadDetailErrorIsCurrent<E>(input: {
 }
 
 /**
- * What the screen of a chat the workspace reopened by itself does while no shell row proves the
- * chat. Only its detail can say it was archived or deleted, and cached detail can predate an
- * unarchive on another client, so that closes the chat only when no synced read is coming. A chat
- * with a page the user opened on it or in it is left alone: closing would take that page along.
+ * What a chat the workspace reopened by itself does while no shell row proves it. A removal the
+ * shell applied, or its detail, says it is archived or deleted. Cached detail can predate an
+ * unarchive elsewhere, so it closes the chat only when no synced read is coming. A chat with a
+ * page the user opened on it or in it is left alone: closing would take that page along.
  */
 export function reopenedThreadOutcome(input: {
   readonly alone: boolean;
+  /** The shell applied the chat's removal in this session, after the app reopened it. */
+  readonly removed: boolean;
   readonly isLoadingConnections: boolean;
   readonly environmentRegistered: boolean;
   readonly connectionState: EnvironmentConnectionPhase;
@@ -131,7 +133,9 @@ export function reopenedThreadOutcome(input: {
     input.thread === null
       ? input.detailStatus === "deleted"
       : input.thread.archivedAt !== null || input.thread.deletedAt !== null;
-  if (!gone || !input.alone) return "keep";
+  if (!input.alone) return "keep";
+  if (input.removed) return "close";
+  if (!gone) return "keep";
   const synced = input.thread === null || input.detailStatus === "live";
   const syncComing =
     !input.detailHasError &&

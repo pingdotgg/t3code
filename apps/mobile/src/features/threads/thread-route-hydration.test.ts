@@ -144,6 +144,7 @@ describe("reopenedThreadOutcome", () => {
   const archived = { ...open, archivedAt: "2026-01-01" };
   const synced = {
     alone: true,
+    removed: false,
     isLoadingConnections: false,
     environmentRegistered: true,
     connectionState: "connected" as const,
@@ -164,6 +165,20 @@ describe("reopenedThreadOutcome", () => {
     for (const detailStatus of ["empty", "cached", "synchronizing", "live"] as const) {
       expect(reopenedThreadOutcome({ ...synced, detailStatus, thread: null })).toBe("keep");
     }
+  });
+
+  it("closes a reopened chat whose removal the shell applied, whatever its cached detail says", () => {
+    // A thread deleted while the app was closed keeps its cached detail and never reads as deleted.
+    expect(reopenedThreadOutcome({ ...synced, removed: true })).toBe("close");
+    expect(
+      reopenedThreadOutcome({
+        ...synced,
+        removed: true,
+        detailStatus: "cached",
+        detailHasError: true,
+      }),
+    ).toBe("close");
+    expect(reopenedThreadOutcome({ ...synced, removed: true, alone: false })).toBe("keep");
   });
 
   it("keeps a chat still being created, whose first read can miss", () => {

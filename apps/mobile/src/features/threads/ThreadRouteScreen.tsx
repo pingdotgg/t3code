@@ -45,7 +45,7 @@ import {
 } from "@t3tools/shared/projectScripts";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useConnectionsReady } from "../../state/workspace";
-import { useEnvironmentShellReadiness } from "../../state/shell";
+import { useEnvironmentShellReadiness, useShellRemovedThread } from "../../state/shell";
 import { restoredNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { clearPendingThreadCreationOutcome } from "../../state/pending-thread-creation";
 import { recoverFailedThreadDraft } from "../../state/recover-failed-thread-draft";
@@ -502,6 +502,10 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     setProvenReopening(reopening);
   }
   const reopenedUnproven = reopening !== null && provenReopening !== reopening;
+  const removedByShell = useShellRemovedThread(
+    environmentId,
+    threadIdRaw === null ? null : ThreadId.make(threadIdRaw),
+  );
   const [shownThreadKey, setShownThreadKey] = useState<string | null>(null);
   // The screen is reused across threads, so a thread shown on an earlier visit doesn't count.
   const nextShownThreadKey =
@@ -562,6 +566,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     ? reopenedThreadOutcome({
         // A subagent opened beside the chat lives in this route's params, not on a route above.
         alone: focused && params.inspector === undefined,
+        removed: removedByShell,
         isLoadingConnections: !connectionsReady,
         environmentRegistered: routeEnvironmentRuntime !== null,
         connectionState: routeConnectionState,
