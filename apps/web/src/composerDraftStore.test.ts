@@ -1302,29 +1302,45 @@ describe("composerDraftStore project draft thread mapping", () => {
     });
   });
 
-  it("clears stale upload metadata when retargeting a draft to another environment", () => {
-    const store = useComposerDraftStore.getState();
-    const hydratedFile: ComposerFileAttachment = {
-      ...makeFile("file-cross-environment"),
-      file: null,
-      uploadedAttachmentId: "local-environment-upload",
-      uploadEnvironmentId: TEST_ENVIRONMENT_ID,
-    };
+  it.each(["setProjectDraftThreadId", "setDraftThreadContext"] as const)(
+    "clears stale upload metadata when retargeting a draft to another environment via %s",
+    (method) => {
+      const store = useComposerDraftStore.getState();
+      const hydratedFile: ComposerFileAttachment = {
+        ...makeFile("file-cross-environment"),
+        file: null,
+        uploadedAttachmentId: "local-environment-upload",
+        uploadEnvironmentId: TEST_ENVIRONMENT_ID,
+      };
+      const retarget = (target: typeof projectRef) => {
+        if (method === "setProjectDraftThreadId") {
+          store.setProjectDraftThreadId(target, draftId, { threadId });
+        } else {
+          store.setDraftThreadContext(draftId, { projectRef: target });
+        }
+      };
 
-    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-    store.addFiles(draftId, [hydratedFile]);
+      store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+      store.addFiles(draftId, [hydratedFile]);
 
-    store.setProjectDraftThreadId(remoteProjectRef, draftId, { threadId });
+      retarget(otherProjectRef);
+      expect(store.getComposerDraft(draftId)?.files[0]).toMatchObject({
+        uploadedAttachmentId: "local-environment-upload",
+        uploadEnvironmentId: TEST_ENVIRONMENT_ID,
+      });
 
-    const file = store.getComposerDraft(draftId)?.files[0];
-    expect(file).toMatchObject({
-      id: hydratedFile.id,
-      file: null,
-    });
-    expect(file?.uploadedAttachmentId).toBeUndefined();
-    expect(file?.uploadEnvironmentId).toBeUndefined();
-    expect(file && composerFileNeedsReattach(file)).toBe(true);
-  });
+      retarget(remoteProjectRef);
+
+      const file = store.getComposerDraft(draftId)?.files[0];
+      expect(file).toMatchObject({
+        id: hydratedFile.id,
+        file: null,
+      });
+      expect(file?.uploadedAttachmentId).toBeUndefined();
+      expect(file?.uploadEnvironmentId).toBeUndefined();
+      expect(file && composerFileNeedsReattach(file)).toBe(true);
+    },
+  );
 
   it("rechecks balancing when an empty draft is remapped to another project member", () => {
     const store = useComposerDraftStore.getState();

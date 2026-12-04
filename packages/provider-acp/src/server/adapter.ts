@@ -643,6 +643,7 @@ export interface AcpAdapterV2Flavor {
    * Reads projected timeline entries for a subagent whose provider writes child work to a local
    * transcript instead of streaming child ACP notifications. Called periodically while active and
    * once more with `finalize: true` before transitioning the subagent to a terminal or idle state.
+   * `model` is the model the child reports it ran, when its transcript names one.
    */
   readonly readSubagentTranscript?: (input: {
     readonly sessionId: string;
@@ -655,7 +656,10 @@ export interface AcpAdapterV2Flavor {
       readonly prompt: string;
     }>;
     readonly finalize: boolean;
-  }) => Effect.Effect<ReadonlyArray<AcpSubagentTranscriptEntry>>;
+  }) => Effect.Effect<{
+    readonly entries: ReadonlyArray<AcpSubagentTranscriptEntry>;
+    readonly model?: string | undefined;
+  }>;
   readonly supportsCompaction?: boolean;
   /** Sends `/compact` as a prompt, only to sessions whose advertised commands include `compact`. */
   readonly compactViaAdvertisedCommand?: boolean;
@@ -4753,19 +4757,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const nativeTaskId =
                 subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
               const siblings = yield* subagentSiblings(subagent);
-              const entries = yield* readTranscript({
+              const { entries, model } = yield* readTranscript({
                 sessionId: subagent.rootSessionId,
                 nativeTaskId,
                 childSessionId: subagent.childSessionId,
                 launch: { title: subagent.task.title, prompt: subagent.task.prompt },
                 siblings,
                 finalize,
-              }).pipe(
-                Effect.catchCause(() =>
-                  Effect.succeed([] as ReadonlyArray<AcpSubagentTranscriptEntry>),
-                ),
-              );
+              }).pipe(Effect.catchCause(() => Effect.succeed({ entries: [], model: undefined })));
               if (stop !== undefined && (yield* Deferred.isDone(stop))) return false;
+              if (model !== undefined && model !== subagent.task.model) {
+                subagent.task = { ...subagent.task, model, updatedAt: yield* DateTime.now };
+                yield* emitProviderEvent({
+                  type: "subagent.updated",
+                  driver,
+                  subagent: subagent.task,
+                });
+              }
               let changed = false;
               const seenIds = new Set<string>();
               for (const entry of entries) {
