@@ -67,6 +67,7 @@ import {
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { layerNoTaskFolders, layerRealGit } from "./ProviderTurnStartService.testkit.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -505,6 +506,46 @@ effectIt.effect("runs a shared checkout's restored setup once at a time", () =>
       yield* runSetupOnce(worktreePath, Effect.succeed("fourth"), { recreated: false }),
     ).toBeUndefined();
   }).pipe(Effect.provide(layerRestoreLeaseTest())),
+);
+
+effectIt.effect.each([{ restored: true }, { restored: false }])(
+  "runs setup for a task folder only when its restore put something back: restored=$restored",
+  ({ restored }) => {
+    const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
+    const project = { id: "project_task_folder_restore", workspaceRoot: "/tmp/shop" };
+    return Effect.gen(function* () {
+      const { restore, takeRecreated } = yield* ThreadWorktreeRestore;
+      const threadId = ThreadId.make("thread_task_folder_restore");
+      yield* restore({
+        id: threadId,
+        projectId: ProjectId.make(project.id),
+        worktreePath,
+        branch: "feature/restore",
+      });
+      expect(yield* takeRecreated(threadId)).toEqual(
+        restored ? { project, worktreePath } : undefined,
+      );
+    }).pipe(
+      Effect.provide(
+        layerThreadWorktreeRestore.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(TaskFolders.TaskFolders)({
+                find: () => Effect.succeed({ projectPath: worktreePath } as never),
+                restore: () => Effect.succeed(restored),
+              }),
+              Layer.succeed(FileSystem.FileSystem, {} as never),
+              layerWorktreeLocation(),
+              Layer.mock(GitWorkflow.GitWorkflowService)({}),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: () => Effect.succeedSome(project as never),
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+  },
 );
 
 effectIt.effect("restores into a leftover worktree folder that cannot itself be removed", () => {

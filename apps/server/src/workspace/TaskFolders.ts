@@ -224,7 +224,8 @@ export class TaskFolders extends Context.Service<
     }) => Effect.Effect<{ readonly branch: string }, TaskFolderError>;
     /**
      * Puts back whatever is missing; `recreate` checks a branch out again at a path. When the
-     * project's layout command may not run, every missing checkout comes back plain.
+     * project's layout command may not run, every missing checkout comes back plain. Succeeds with
+     * whether anything was rebuilt, so the caller knows to prepare the folder again.
      */
     readonly restore: <E>(input: {
       readonly taskFolder: TaskFolder;
@@ -232,7 +233,7 @@ export class TaskFolders extends Context.Service<
       /** The thread's branch, for a project that lays its folder out with its own command. */
       readonly branch: string;
       readonly recreate: (checkout: TaskFolderCheckout) => Effect.Effect<void, E>;
-    }) => Effect.Effect<void, TaskFolderError | TaskFolderCheckoutBlockedError | E>;
+    }) => Effect.Effect<boolean, TaskFolderError | TaskFolderCheckoutBlockedError | E>;
     /** The project's layout commands as its `t3.json` holds them now, and whether each is approved. */
     readonly layoutCommands: (
       projectId: ProjectId,
@@ -1752,6 +1753,7 @@ const make = Effect.gen(function* () {
         repositories.map((repository) => repository.repositoryPath),
       ).pipe(Effect.ignoreCause({ log: true }));
     }
+    let rebuilt = present.includes(false);
     const recreateMissing = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
       if (yield* isRepository(checkout.worktreePath)) {
         // Another checkout in its place is not the thread's: resuming there would work on it.
@@ -1767,6 +1769,7 @@ const make = Effect.gen(function* () {
         .makeDirectory(path.dirname(checkout.worktreePath), { recursive: true })
         .pipe(Effect.mapError(restoreFailed));
       yield* recreate(checkout);
+      rebuilt = true;
     });
     if (taskFolder.projectIsWorktree) {
       yield* recreateMissing({
@@ -1790,6 +1793,7 @@ const make = Effect.gen(function* () {
     )) {
       yield* recreateMissing(repository);
     }
+    return rebuilt;
   });
 
   const layoutCommands: TaskFolders["Service"]["layoutCommands"] = Effect.fn(
