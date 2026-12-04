@@ -1,0 +1,364 @@
+import Foundation
+
+// Reduce every server event in order off the main actor. UIKit only needs the newest completed
+// projection, including when the main thread is busy tracking a gesture or resizing the window.
+actor WorkspaceData {
+    private let rpc: RPCClient
+    private let environmentID: String
+    private let cacheOwner: WorkspaceCache.Owner
+    private var shellState: ShellProjection?
+    private let shellFeed = Feed<ShellSnapshot>()
+    private var threads: [String: ThreadProjection] = [:]
+    private var feeds: [String: Feed<ThreadDetail>] = [:]
+    private var recent: [String] = []
+    private struct HistoryLoad: Hashable {
+        let snapshot: UUID
+        let workAnchor: String?
+    }
+    private var loadingHistory: Set<HistoryLoad> = []
+    private var archiveRequested = false
+    private var archiveRefresh: Task<Void, Never>?
+
+    init(rpc: RPCClient, environmentID: String) {
+        self.rpc = rpc
+        self.environmentID = environmentID
+        cacheOwner = WorkspaceCache.Owner(environmentID)
+    }
+
+    static func purgeCache(environmentID: String) async throws {
+        try await WorkspaceCache.shared.purge(environmentID)
+    }
+
+    func flushCache() async {
+        if let shellState { await WorkspaceCache.shared.save(.shell(shellState.snapshot), owner: cacheOwner) }
+        for id in feeds.keys {
+            if let detail = threads[id]?.detail { await WorkspaceCache.shared.save(.thread(detail), owner: cacheOwner) }
+        }
+        await WorkspaceCache.shared.flushPending(cacheOwner)
+    }
+
+    func releaseRecentThreads() async {
+        for id in recent { threads[id] = nil }
+        recent.removeAll()
+        // Pending writes can hold the last published transcript until the next cache flush.
+        await WorkspaceCache.shared.flushPending(cacheOwner)
+    }
+
+    func shell() -> AsyncThrowingStream<ShellSnapshot, Error> {
+        let token = UUID()
+        let stream = shellFeed.observe(token, initial: shellState?.snapshot) { [weak self] in
+            Task { await self?.stopShell(token) }
+        }
+        if shellState == nil {
+            Task {
+                guard let saved = await WorkspaceCache.shared.shell(cacheOwner), shellState == nil else { return }
+                shellFeed.observers[token]?.yield(saved)
+            }
+        }
+        if shellFeed.worker == nil {
+            shellFeed.worker = Task { await followShell() }
+        }
+        return stream
+    }
+
+    private func stopShell(_ token: UUID) {
+        shellFeed.remove(token)
+        if shellFeed.worker == nil {
+            archiveRefresh?.cancel()
+            archiveRefresh = nil
+        }
+    }
+
+    private func followShell() async {
+        do {
+            var input: JSON = ["omitIdleSubagents": true, "omitOlderSettled": true]
+            if let shellState { input["afterSequence"] = .number(Double(shellState.sequence)) }
+            let updates = try await rpc.stream("orchestration.subscribeShell", input)
+            for try await update in updates {
+                try Task.checkCancellation()
+                let snapshot = update["kind"] == "snapshot" && update["resolvedRepositoryIdentityRoots"] == .null
+                if snapshot {
+                    let state = try ShellProjection(snapshot: update["snapshot"])
+                    shellState = state
+                    publishShell(state)
+                } else {
+                    guard shellState?.apply(update) == true else { continue }
+                    scheduleShell()
+                }
+                if update["kind"] == "thread.removed", let id = update["threadId"].string {
+                    if feeds[id] == nil {
+                        recent.removeAll { $0 == id }
+                        threads[id] = nil
+                    }
+                    Task { await WorkspaceCache.shared.removeThread(id, owner: cacheOwner) }
+                }
+                if archiveRequested && (snapshot || update["kind"] == "thread.removed") {
+                    archiveRefresh?.cancel()
+                    archiveRefresh = Task { try? await loadArchive() }
+                }
+            }
+            if !Task.isCancelled { shellFeed.finish() }
+        } catch {
+            if !Task.isCancelled { shellFeed.finish(error) }
+        }
+    }
+
+    private func scheduleShell() {
+        guard shellFeed.flush == nil else { return }
+        shellFeed.flush = Task {
+            do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+            guard !Task.isCancelled, let shellState else { return }
+            publishShell(shellState)
+        }
+    }
+
+    private func publishShell(_ state: ShellProjection) {
+        let value = state.snapshot
+        shellFeed.publish(value)
+        Task { await WorkspaceCache.shared.save(.shell(value), owner: cacheOwner) }
+        for (id, feed) in feeds {
+            if let thread = threads[id], thread.setShellTasks(shellTasks(id)) { publishThread(thread, to: feed) }
+        }
+    }
+
+    private func shellTasks(_ id: String) -> [JSON]? {
+        shellState?.threads[id].map { $0.raw["pendingBackgroundTasks"].array ?? [] }
+    }
+
+    func loadArchive() async throws {
+        archiveRequested = true
+        guard let state = shellState else { return }
+        let result = try await rpc.call("orchestration.getArchivedShellSnapshot")
+        try Task.checkCancellation()
+        guard state === shellState else { return }
+        try state.addPage(result, archive: true)
+        publishShell(state)
+    }
+
+    func loadOlderSettled() async throws {
+        guard let state = shellState, let before = state.olderBefore else { return }
+        let result = try await rpc.call("orchestration.getOlderSettledThreads", [
+            "before": before, "limit": .number(Double(ShellProjection.pageSize))
+        ])
+        try Task.checkCancellation()
+        guard state === shellState, state.olderBefore == before else { return }
+        try state.addPage(result, archive: false)
+        publishShell(state)
+    }
+
+    func search(_ query: String) async throws -> [ThreadSummary] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else { return [] }
+        var input: JSON = ["query": .string(String(trimmed.prefix(200)))]
+        if let before = shellState?.searchBefore { input["olderSettledBefore"] = .string(before) }
+        let result = try await rpc.call("orchestration.searchThreads", input)
+        try Task.checkCancellation()
+        return shellState?.matches(result) ?? []
+    }
+
+    func lookupThread(_ id: String) async throws -> ThreadSummary {
+        if let thread = shellState?.threads[id] { return thread }
+        if feeds[id] != nil, let state = threads[id] { return state.detail.thread }
+        // Family queries exclude archived threads. This bounded read also seeds the subscription
+        // cursor, so opening a deep link does not download the same transcript twice.
+        let path = try Self.threadPath(id) + "/bounded?compactTurnItems=1&dedupeBodies=1&compactIds=1&deferWork=1"
+        let bytes: Data
+        do {
+            bytes = try await EnvironmentAuth.shared.data(for: environmentID, path: path)
+        } catch EnvironmentAuthError.http(404) {
+            throw WorkspaceReadError.deletedThread
+        }
+        try Task.checkCancellation()
+        let state = try ThreadProjection(snapshot: JSON(data: bytes))
+        guard state.detail.thread.id == id else { throw WorkspaceReadError.invalidSnapshot }
+        guard state.detail.thread.raw["deletedAt"] == .null else { throw WorkspaceReadError.deletedThread }
+        if let thread = shellState?.threads[id] { return thread }
+        if let current = threads[id], current.sequence >= state.sequence { return current.detail.thread }
+        if feeds[id] == nil {
+            threads[id] = state
+            recent.removeAll { $0 == id }
+            retire(id)
+        }
+        return state.detail.thread
+    }
+
+    func thread(_ id: String) -> AsyncThrowingStream<ThreadDetail, Error> {
+        recent.removeAll { $0 == id }
+        let feed = feeds[id] ?? Feed<ThreadDetail>()
+        feeds[id] = feed
+        _ = threads[id]?.setShellTasks(shellTasks(id))
+        let token = UUID()
+        let stream = feed.observe(token, initial: threads[id]?.detail) { [weak self] in
+            Task { await self?.stopThread(id, token: token) }
+        }
+        if let detail = threads[id]?.detail {
+            Task { await WorkspaceCache.shared.save(.thread(detail), owner: cacheOwner) }
+        } else {
+            Task {
+                guard let saved = await WorkspaceCache.shared.thread(id, owner: cacheOwner), threads[id] == nil else { return }
+                feed.observers[token]?.yield(saved)
+            }
+        }
+        if feed.worker == nil {
+            feed.worker = Task { await followThread(id, feed: feed) }
+        }
+        return stream
+    }
+
+    private func stopThread(_ id: String, token: UUID) {
+        guard let feed = feeds[id], feed.observers[token] != nil else { return }
+        feed.remove(token)
+        if feed.worker == nil { retire(id) }
+    }
+
+    private func retire(_ id: String) {
+        feeds[id] = nil
+        guard let state = threads[id] else { return }
+        if state.detail.items.count > 2_000 {
+            threads[id] = nil
+            return
+        }
+        recent.append(id)
+        while recent.count > 4 { threads[recent.removeFirst()] = nil }
+    }
+
+    private func followThread(_ id: String, feed: Feed<ThreadDetail>) async {
+        var failure: Error?
+        do {
+            var input: JSON = [
+                "threadId": .string(id), "acceptBoundedSnapshot": true,
+                "acceptCompactTurnItems": true, "acceptDedupedBodies": true,
+                "acceptCompactIds": true, "acceptDeferredWork": true, "requestCompletionMarker": true
+            ]
+            if let sequence = threads[id]?.resumeSequence { input["afterSequence"] = .number(Double(sequence)) }
+            let updates = try await rpc.stream("orchestration.subscribeThread", input)
+            for try await update in updates {
+                try Task.checkCancellation()
+                if update["kind"] == "snapshot" {
+                    let state = try ThreadProjection(snapshot: update)
+                    guard state.detail.thread.id == id else { throw WorkspaceReadError.invalidSnapshot }
+                    _ = state.setShellTasks(shellTasks(id))
+                    threads[id] = state
+                    publishThread(state, to: feed)
+                } else if let state = threads[id], try state.apply(update), feed.flush == nil {
+                    feed.flush = Task {
+                        do { try await Task.sleep(for: .milliseconds(32)) } catch { return }
+                        if !Task.isCancelled { publishThread(state, to: feed) }
+                    }
+                }
+            }
+        } catch {
+            failure = error
+        }
+        guard !Task.isCancelled, feeds[id] === feed else { return }
+        if let state = threads[id] { feed.publish(state.detail) }
+        if failure as? WorkspaceReadError == .deletedThread {
+            Task { await WorkspaceCache.shared.removeThread(id, owner: cacheOwner) }
+        }
+        if failure != nil { threads[id] = nil }
+        feed.finish(failure)
+        retire(id)
+    }
+
+    private func publishThread(_ state: ThreadProjection, to feed: Feed<ThreadDetail>) {
+        let value = state.detail
+        feed.publish(value)
+        Task { await WorkspaceCache.shared.save(.thread(value), owner: cacheOwner) }
+    }
+
+    func item(threadID: String, itemID: String) async throws -> JSON {
+        let source = threads[threadID]?.sourceThreadID(of: itemID) ?? threadID
+        let result = try await rpc.call("orchestration.getTurnItem", [
+            "threadId": .string(source), "itemId": .string(itemID)
+        ])
+        guard result["item"]["id"].string == itemID else { throw WorkspaceReadError.missingItem }
+        return result["item"]
+    }
+
+    private static let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+
+    private static func threadPath(_ id: String) throws -> String {
+        guard !id.isEmpty, id != ".", id != "..",
+              let thread = id.addingPercentEncoding(withAllowedCharacters: Self.unreserved) else {
+            throw WorkspaceReadError.invalidSnapshot
+        }
+        return "/api/orchestration/threads/" + thread
+    }
+
+    static func historyPath(_ id: String, cursor: String, throughEntryID: String?, workAnchor: String?) throws -> String {
+        func encode(_ value: String) throws -> String {
+            guard !value.isEmpty, let encoded = value.addingPercentEncoding(withAllowedCharacters: unreserved)
+            else { throw WorkspaceReadError.invalidPage }
+            return encoded
+        }
+        let path = try threadPath(id) + "/history?compactIds=1&cursor=" + encode(cursor)
+        if let workAnchor { return try path + "&view=work&throughEntryId=" + encode(workAnchor) }
+        let history = path + "&deferWork=1"
+        if let throughEntryID { return try history + "&detach=1&throughEntryId=" + encode(throughEntryID) }
+        return history
+    }
+
+    func loadOlder(_ id: String, throughEntryID: String? = nil, gapBefore: String? = nil,
+                   workAnchor: String? = nil) async throws {
+        guard let state = threads[id] else { return }
+        let load = HistoryLoad(snapshot: state.detail.timelineSnapshot, workAnchor: workAnchor)
+        guard loadingHistory.insert(load).inserted else { return }
+        var pages = Set<String>()
+        var itemCount = 0
+        var byteCount = 0
+        defer {
+            loadingHistory.remove(load)
+            if byteCount > 0, threads[id] === state, let feed = feeds[id] { publishThread(state, to: feed) }
+        }
+        let target = throughEntryID == "" ? nil : throughEntryID
+        var next = state.historyCursor(throughEntryID: target, gapBefore: gapBefore, workAnchor: workAnchor)
+        // Use the shared client's per-action limits, including for servers that cannot detach a fork.
+        while let cursor = next, pages.count < 16, itemCount < 4_000, byteCount < 8 * 1_048_576 {
+            try Task.checkCancellation()
+            guard pages.insert(cursor).inserted else { throw WorkspaceReadError.invalidPage }
+            let path = try Self.historyPath(id, cursor: cursor, throughEntryID: target, workAnchor: workAnchor)
+            let bytes = try await EnvironmentAuth.shared.data(for: environmentID, path: path)
+            try Task.checkCancellation()
+            guard threads[id] === state else { return }
+            let page = try JSON(data: bytes)
+            next = try state.prepend(page, requestedCursor: cursor, throughEntryID: target, workAnchor: workAnchor)
+            itemCount += page["items"].array?.count ?? 0
+            byteCount += bytes.count
+        }
+    }
+}
+
+private final class Feed<Value: Sendable> {
+    typealias Stream = AsyncThrowingStream<Value, Error>
+    var observers: [UUID: Stream.Continuation] = [:]
+    var worker: Task<Void, Never>?
+    var flush: Task<Void, Never>?
+
+    func observe(_ token: UUID, initial: Value?, onStop: @escaping @Sendable () -> Void) -> Stream {
+        let (stream, observer) = Stream.makeStream(bufferingPolicy: .bufferingNewest(1))
+        observers[token] = observer
+        observer.onTermination = { _ in onStop() }
+        if let initial { observer.yield(initial) }
+        return stream
+    }
+
+    func publish(_ value: Value) {
+        flush?.cancel()
+        flush = nil
+        for observer in observers.values { observer.yield(value) }
+    }
+
+    func remove(_ token: UUID) {
+        observers[token] = nil
+        if observers.isEmpty { finish() }
+    }
+
+    func finish(_ error: Error? = nil) {
+        worker?.cancel()
+        worker = nil
+        flush?.cancel()
+        flush = nil
+        for observer in observers.values { observer.finish(throwing: error) }
+        observers.removeAll()
+    }
+}

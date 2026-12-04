@@ -1,0 +1,139 @@
+import UIKit
+
+struct TimelineMetrics: Equatable {
+    let width: CGFloat
+    let category: UIContentSizeCategory
+    let sizes: ReadingSizes
+    let line: CGFloat
+    let actionHeight: CGFloat
+    let previews: Bool
+    let workspacePreviews: Bool
+
+    var bodyFont: UIFont { sizes.bodyFont(for: category) }
+    var headerFont: UIFont { sizes.font(.subheadline, for: category) }
+
+    init(width: CGFloat, category: UIContentSizeCategory, previews: Bool = false, workspacePreviews: Bool = false,
+         sizes: ReadingSizes = .current) {
+        self.previews = previews
+        self.workspacePreviews = workspacePreviews
+        self.width = max(1, min(760, floor(width) - 36))
+        self.category = category
+        self.sizes = sizes
+        line = ceil(sizes.bodyFont(for: category).lineHeight) + 3
+        // Attachment buttons share this height and keep the system text size.
+        let actions = sizes.text < ReadingSizes.standardText ? ReadingSizes() : sizes
+        actionHeight = max(44, ceil(actions.font(.subheadline, for: category).lineHeight) + 14)
+    }
+
+    func textWidth(user: Bool) -> CGFloat {
+        user ? max(1, width - min(44, floor(width * 0.12)) - 26) : width
+    }
+
+    var foldedHeight: CGFloat { max(176, line * 6) }
+
+    func attachmentHeight(_ file: JSON) -> CGFloat {
+        let image = file["type"].string == "image" || file["mimeType"].string?.hasPrefix("image/") == true
+            || file["_tag"].string == "tool-output-image" || file["resource"]["_tag"].string == "tool-output-image"
+        return previews && image ? max(actionHeight, min(224, width * 0.62)) : actionHeight
+    }
+}
+
+final class TimelineText {
+    let revision: UInt64
+    let metrics: TimelineMetrics
+    let string: NSAttributedString
+    let accessories: [MarkdownAccessory]
+    let size: CGSize
+    let unchangedPrefix: (revision: UInt64, length: Int)?
+    private let liveLayout: TextMeasurement?
+
+    init(item: TimelineItem, metrics: TimelineMetrics, previous: TimelineText? = nil) {
+        revision = item.revision
+        self.metrics = metrics
+        let width = metrics.textWidth(user: item.kind == .user)
+        let rendered: NSAttributedString
+        switch item.kind {
+        case .user, .assistant, .plan, .reasoning:
+            rendered = ChatMarkdown.render(
+                item.text, category: metrics.category, width: width, streamingID: item.isStreaming ? item.id : nil,
+                interactive: true, previews: metrics.workspacePreviews, sizes: metrics.sizes
+            )
+        default:
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineSpacing = 3
+            let font = item.kind == .tool
+                ? metrics.sizes.codeFont(for: metrics.category, base: 13, style: .footnote)
+                : metrics.bodyFont
+            rendered = NSAttributedString(string: item.text, attributes: [
+                .font: font,
+                .foregroundColor: UIColor.label,
+                .paragraphStyle: paragraph
+            ])
+        }
+        accessories = MarkdownAccessory.collect(in: rendered)
+        let reusable = previous?.metrics == metrics ? previous?.liveLayout : nil
+        if let previous, previous.string.length == rendered.length, previous.string.isEqual(to: rendered) {
+            string = previous.string
+            if previous.metrics == metrics {
+                size = previous.size
+                unchangedPrefix = nil
+                liveLayout = item.isStreaming ? reusable : nil
+                return
+            }
+        } else {
+            string = rendered
+        }
+        if let previous, previous.metrics == metrics, let length = Self.stablePrefix(previous.string, string) {
+            unchangedPrefix = (previous.revision, length)
+        } else {
+            unchangedPrefix = nil
+        }
+        let layout = reusable ?? TextMeasurement(width: width)
+        size = layout.measure(string, previous: previous?.string, prefix: unchangedPrefix?.length)
+        liveLayout = item.isStreaming ? layout : nil
+    }
+
+    // A closing delimiter can restyle earlier text. Compare attributes off
+    // the main thread before letting TextKit keep the existing paragraphs.
+    private static func stablePrefix(_ old: NSAttributedString, _ next: NSAttributedString) -> Int? {
+        if old.length > 0, old.length < next.length, old.isEqual(to: next.keepingPrefix(old.length)) {
+            return old.length
+        }
+        let length = (old.string as NSString).range(of: "\n", options: .backwards).location
+        guard length > 0, length <= next.length else { return nil }
+        return old.keepingPrefix(length).isEqual(to: next.keepingPrefix(length)) ? length : nil
+    }
+}
+
+// Only streaming rows retain this private TextKit stack. A cancelled worker may
+// finish late, so serialize edits and check which text the stack actually holds.
+private final class TextMeasurement {
+    private let lock = NSLock()
+    private let storage = NSTextStorage()
+    private let manager = NSLayoutManager()
+    private let container: NSTextContainer
+    private var measured: NSAttributedString?
+
+    init(width: CGFloat) {
+        container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+    }
+
+    func measure(_ next: NSAttributedString, previous: NSAttributedString?, prefix: Int?) -> CGSize {
+        lock.lock()
+        defer { lock.unlock() }
+        if let prefix, previous === measured {
+            let remove = NSRange(location: prefix, length: storage.length - prefix)
+            let insert = NSRange(location: prefix, length: next.length - prefix)
+            storage.replaceCharacters(in: remove, with: next.attributedSubstring(from: insert))
+        } else {
+            storage.setAttributedString(next)
+        }
+        measured = next
+        manager.ensureLayout(for: container)
+        let bounds = manager.usedRect(for: container)
+        return CGSize(width: min(container.size.width, ceil(bounds.maxX) + 1), height: ceil(bounds.maxY) + 1)
+    }
+}

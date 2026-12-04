@@ -1,0 +1,103 @@
+name: T3Code
+options:
+  deploymentTarget:
+    iOS: "18.0"
+packages:
+  Clerk:
+    url: https://github.com/clerk/clerk-ios.git
+    exactVersion: 1.7.5
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: 0.1
+targetTemplates:
+  NativeApp:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+        type: syncedFolder
+      - path: Shared
+        type: syncedFolder
+      - path: ../../assets/prod/app-icon.icon
+        buildPhase: resources
+      - path: ../../assets/prod/t3-black-web-icon-512x512.png
+        buildPhase: resources
+      - ../mobile/modules/t3-terminal/ios/VTTerminalViewport.swift
+      - ../mobile/modules/t3-terminal/ios/TerminalTextSelectionViewController.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.t3tools.t3code.native
+        ASSETCATALOG_COMPILER_APPICON_NAME: app-icon
+        INFOPLIST_FILE: Resources/Info.plist
+        CODE_SIGN_STYLE: Automatic
+    dependencies:
+      - package: Clerk
+        product: ClerkKit
+      - framework: ../mobile/modules/t3-terminal/Vendor/libghostty-vt/ghostty-vt.xcframework
+        embed: false
+targets:
+  T3Code:
+    templates: [NativeApp]
+    settings:
+      base:
+        T3_SHARE_GROUP: group.com.t3tools.t3code.native
+        CODE_SIGN_ENTITLEMENTS: Resources/Sharing.entitlements
+    dependencies:
+      - target: ShareExtension
+        embed: true
+  T3CodePersonal:
+    templates: [NativeApp]
+  ShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+        excludes: [Info.plist]
+      - path: Shared
+        type: syncedFolder
+      - path: Sources/Localization
+        type: syncedFolder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.t3tools.t3code.native.share
+        INFOPLIST_FILE: ShareExtension/Info.plist
+        T3_SHARE_GROUP: group.com.t3tools.t3code.native
+        CODE_SIGN_ENTITLEMENTS: Resources/Sharing.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+  T3CodeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+        type: syncedFolder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.t3tools.t3code.native.tests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: T3Code
+schemes:
+  T3CodePersonal:
+    build:
+      targets:
+        T3CodePersonal: all
+    run:
+      config: Release
+      debugEnabled: false
+  T3Code:
+    build:
+      targets:
+        T3Code: all
+    run:
+      config: Release
+      debugEnabled: false
+    test:
+      config: Debug
+      targets:
+        - T3CodeTests

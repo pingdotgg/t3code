@@ -1,0 +1,196 @@
+import UIKit
+
+// Both the label and the switch toggle the setting. Give VoiceOver the same target.
+private final class RowSwitch: UISwitch {
+    weak var row: UITableViewCell?
+
+    override var accessibilityFrame: CGRect {
+        get {
+            guard let row else { return super.accessibilityFrame }
+            return UIAccessibility.convertToScreenCoordinates(row.bounds, in: row)
+        }
+        set { super.accessibilityFrame = newValue }
+    }
+}
+
+@MainActor
+class SettingsList: UITableViewController {
+    struct Section {
+        let title: String?
+        var rows: [Row]
+        let footer: String?
+
+        init(_ title: String? = nil, _ rows: [Row], footer: String? = nil) {
+            self.title = title
+            self.rows = rows
+            self.footer = footer
+        }
+    }
+
+    struct Row {
+        enum Accessory {
+            case none
+            case disclosure
+            case toggle(Bool, ((Bool) -> Void)?)
+            case menu(String, UIMenu?)
+            case meter(Double, quota: Bool = false)
+        }
+
+        let title: String
+        let detail: String?
+        let symbol: String?
+        var thumbnail: UIImage?
+        let color: UIColor
+        let accessory: Accessory
+        let action: (() -> Void)?
+
+        init(_ title: String, detail: String? = nil, symbol: String? = nil, color: UIColor = .label,
+             accessory: Accessory = .none, action: (() -> Void)? = nil) {
+            self.title = title
+            self.detail = detail
+            self.symbol = symbol
+            self.color = color
+            self.accessory = accessory
+            self.action = action
+        }
+    }
+
+    var sections: [Section] = [] {
+        didSet { if isViewLoaded { tableView.reloadData() } }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tableView.backgroundColor = .black
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 52
+        navigationItem.largeTitleDisplayMode = .never
+    }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        sections[section].rows.count
+    }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        sections[section].title
+    }
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        sections[section].footer
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let row = sections[indexPath.section].rows[indexPath.row]
+        let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
+        var content = cell.defaultContentConfiguration()
+        content.text = row.title
+        content.textProperties.color = row.color
+        content.textProperties.numberOfLines = 0
+        content.secondaryText = row.detail
+        content.secondaryTextProperties.color = .secondaryLabel
+        content.secondaryTextProperties.numberOfLines = 0
+        content.image = row.thumbnail ?? row.symbol.flatMap(UIImage.init(systemName:))
+        if row.thumbnail != nil {
+            content.imageProperties.maximumSize = CGSize(width: 44, height: 44)
+            content.imageProperties.cornerRadius = 4
+        }
+        content.imageProperties.tintColor = row.color
+        content.imageProperties.reservedLayoutSize = CGSize(width: row.thumbnail == nil ? 24 : 44, height: 0)
+        cell.selectionStyle = row.action == nil ? .none : .default
+        cell.accessoryView = nil
+        cell.accessoryType = .none
+        cell.accessibilityTraits = row.action == nil ? [] : .button
+        switch row.accessory {
+        case .none: break
+        case .disclosure: cell.accessoryType = .disclosureIndicator
+        case let .toggle(enabled, change):
+            let control = RowSwitch()
+            control.row = cell
+            control.isOn = enabled
+            control.isEnabled = change != nil
+            control.accessibilityLabel = row.title
+            control.addAction(UIAction { action in
+                guard let toggle = action.sender as? UISwitch else { return }
+                change?(toggle.isOn)
+            }, for: .valueChanged)
+            cell.accessoryView = control
+        case let .menu(value, menu):
+            let button = UIButton(type: .system)
+            var configuration = UIButton.Configuration.plain()
+            configuration.title = value
+            configuration.image = menu == nil ? nil : UIImage(systemName: "chevron.up.chevron.down")
+            configuration.preferredSymbolConfigurationForImage = .init(textStyle: .caption2)
+            configuration.imagePlacement = .trailing
+            configuration.imagePadding = 6
+            configuration.titleLineBreakMode = .byTruncatingTail
+            button.configuration = configuration
+            button.menu = menu
+            button.showsMenuAsPrimaryAction = true
+            button.isEnabled = menu != nil
+            button.accessibilityLabel = row.title
+            button.accessibilityValue = value
+            button.sizeToFit()
+            button.frame.size.width = min(button.frame.width, tableView.bounds.width * 0.45)
+            button.frame.size.height = max(44, button.frame.height)
+            cell.accessoryView = button
+            cell.selectionStyle = menu == nil ? .none : .default
+        case let .meter(percent, quota):
+            if !traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
+                let bar = UIProgressView(frame: CGRect(x: 0, y: 0, width: 82, height: 4))
+                bar.progress = Float(min(1, max(0, percent / 100)))
+                bar.progressTintColor = !quota ? .systemBlue : percent >= 95 ? .systemRed : percent >= 80 ? .systemOrange : .systemBlue
+                bar.isAccessibilityElement = false
+                cell.accessoryView = bar
+            }
+        }
+        cell.contentConfiguration = content
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let row = sections[indexPath.section].rows[indexPath.row]
+        if case .toggle = row.accessory {
+            guard let control = tableView.cellForRow(at: indexPath)?.accessoryView as? UISwitch,
+                  control.isEnabled else { return }
+            control.setOn(!control.isOn, animated: true)
+            control.sendActions(for: .valueChanged)
+        } else if case let .menu(_, menu) = row.accessory, menu != nil {
+            (tableView.cellForRow(at: indexPath)?.accessoryView as? UIButton)?.performPrimaryAction()
+        } else {
+            row.action?()
+        }
+    }
+
+    func failure(_ message: String) {
+        let alert = UIAlertController(title: String(localized: "Couldn’t complete this request"),
+                                      message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+        present(alert, animated: true)
+    }
+
+    static func date(_ field: JSON) -> String? {
+        guard let value = field.string else { return nil }
+        let parsed = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value)
+        guard let date = parsed ?? (try? Date.ISO8601FormatStyle().parse(value)) else { return nil }
+        return date.formatted(date: .abbreviated, time: .shortened)
+    }
+}
+
+final class SettingsPane: SettingsList, UISearchResultsUpdating {
+    var build: (String) -> [Section] = { _ in [] }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        rebuild()
+    }
+
+    func rebuild() {
+        sections = build(navigationItem.searchController?.searchBar.text ?? "")
+    }
+
+    func updateSearchResults(for searchController: UISearchController) { rebuild() }
+}

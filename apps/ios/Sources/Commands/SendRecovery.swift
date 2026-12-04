@@ -1,0 +1,78 @@
+import Foundation
+
+struct PendingSend: Codable, Equatable, Sendable {
+    var messageID = UUID().uuidString
+    let threadID: String
+    let workspace: JSON?
+    let message: DraftMessage
+
+    func wasAccepted(detail: ThreadDetail?, call: (String, JSON) async throws -> JSON) async throws -> Bool {
+        // A queued run has a message ID before it has a timeline item.
+        if let detail, !detail.isCached, detail.thread.id == threadID,
+           detail.queuedRuns.contains(where: { $0["userMessageId"].string == messageID }) {
+            return true
+        }
+        // IdAllocator.userTurnItem derives this key from the client UUID, even outside the loaded window.
+        let itemID = "turn-item:message:" + messageID
+        let response = try await call("orchestration.getTurnItem", [
+            "threadId": .string(threadID), "itemId": .string(itemID)
+        ])
+        if response.object?["item"] == .null { return false }
+        let item = response["item"]
+        guard item["type"] == "user_message", item["id"].string == itemID,
+              item["threadId"].string == threadID, item["messageId"].string == messageID else {
+            throw ComposerProblem("Could not confirm the previous send. Check the thread and try again.")
+        }
+        return true
+    }
+}
+
+extension ChatCommands {
+    func launchWorkspace(_ selected: JSON?, project: Project, catalog: ProviderCatalog?, permissions: Set<String>) async throws -> JSON {
+        guard let selected else {
+            guard let catalog else { throw WorkspaceError.noModel }
+            let target = try await defaultWorkspace(project: project, catalog: catalog)
+            guard !catalog.prefersWorktree(for: project) || target["type"] == "worktree" else {
+                throw ComposerProblem("This project cannot create a worktree. Choose a workspace before sending.")
+            }
+            return target
+        }
+        if selected["type"] == "pull_request" {
+            guard permissions.isSuperset(of: ["orchestration:operate", "source-control:write"]) else { throw WorkspaceError.readOnly }
+            return try await ReviewTriage.checkout(selected, cwd: project.workspaceRoot) {
+                try await rpc.call("git.preparePullRequestThread", $0)
+            }
+        }
+        return try await Self.validateWorkspace(selected, project: project) { try await rpc.call("vcs.listRefs", $0) }
+    }
+
+    static func validateWorkspace(_ workspace: JSON, project: Project, listRefs: (JSON) async throws -> JSON) async throws -> JSON {
+        if workspace["type"] == "root" { return workspace }
+        let unavailable = ComposerProblem("This workspace is no longer available. Choose a workspace before sending.")
+        let existing = workspace["type"] == "existing_worktree"
+        let ref = workspace[existing ? "branch" : "baseRef"].string
+        guard existing || (workspace["type"] == "worktree" && ref != nil) else { throw unavailable }
+        var input: JSON = [
+            "cwd": .string(project.workspaceRoot), "includeMatchingRemoteRefs": true, "refresh": true
+        ]
+        if let ref { input["query"] = .string(ref) }
+        while true {
+            let page = try await listRefs(input)
+            if !existing, ref == "HEAD", page["isRepo"] == true || project.raw["trackedFolders"].array?.isEmpty == false {
+                return workspace
+            }
+            guard page["isRepo"] == true else { throw unavailable }
+            for branch in page["refs"].array ?? [] {
+                if let ref, branch["name"].string != ref { continue }
+                if existing {
+                    if let path = workspace["worktreePath"].string, branch["worktreePath"].string == path { return workspace }
+                } else if workspace["startFromOrigin"] != true || branch["isRemote"] == true || page["hasPrimaryRemote"] == true {
+                    return workspace
+                }
+            }
+            guard let cursor = page["nextCursor"].int, cursor > (input["cursor"].int ?? 0) else { throw unavailable }
+            input["cursor"] = .number(Double(cursor))
+            input["refresh"] = false
+        }
+    }
+}

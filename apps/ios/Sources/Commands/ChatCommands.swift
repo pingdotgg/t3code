@@ -1,0 +1,326 @@
+import Foundation
+
+enum MessageDelivery: String, Codable, CaseIterable, Sendable {
+    case auto, queue, steer, restart
+}
+
+struct ChatTurn: Sendable {
+    // The other clients hide this exact marker when displaying attachment-only messages.
+    static let attachmentPrompt = "[User attached one or more files without additional text. Respond using the conversation context and the attached files.]"
+
+    let messageID: String
+    let text: String
+    let selection: ChatSelection
+    var attachments: [JSON] = []
+
+    private var title: String {
+        let words = text.prefix(240).split(whereSeparator: \.isWhitespace)
+        if !words.isEmpty { return String(words.joined(separator: " ").prefix(120)) }
+        return attachments.first?["name"].string ?? String(localized: "New thread")
+    }
+
+    private var message: JSON {
+        let needsPrompt = !attachments.isEmpty && text.allSatisfy(\.isWhitespace)
+        return ["messageId": .string(messageID), "text": .string(needsPrompt ? Self.attachmentPrompt : text),
+                "attachments": .array(attachments)]
+    }
+
+    func launch(projectID: String, threadID: String, workspace: JSON, generateTitle: Bool) -> JSON {
+        [
+            "commandId": .string(messageID), "creationSource": "mobile",
+            "threadId": .string(threadID), "projectId": .string(projectID),
+            "title": .string(title), "generateTitle": .bool(generateTitle),
+            "modelSelection": selection.modelSelection,
+            "runtimeMode": .string(selection.runtimeMode),
+            "interactionMode": .string(selection.interactionMode),
+            "workspaceStrategy": workspace, "initialMessage": message
+        ]
+    }
+
+    func dispatch(threadID: String, delivery: MessageDelivery?, planID: String? = nil, freshContext: Bool = false) -> JSON {
+        var result = message
+        result["type"] = "message.dispatch"
+        result["commandId"] = .string(messageID)
+        result["createdBy"] = "user"
+        result["creationSource"] = "mobile"
+        result["threadId"] = .string(threadID)
+        result["modelSelection"] = selection.modelSelection
+        result["titleSeed"] = .string(title)
+        if freshContext { result["freshContext"] = true }
+        // The server resolves delivery against the run that is active when the command commits.
+        if delivery == .queue {
+            result["dispatchMode"] = ["type": "queue_after_active"]
+        } else {
+            result["dispatchMode"] = ["type": "start_immediately"]
+            if let delivery { result["deliveryIntent"] = .string(delivery.rawValue) }
+        }
+        if let planID {
+            result["sourcePlanRef"] = ["threadId": .string(threadID), "planId": .string(planID)]
+        }
+        return result
+    }
+}
+
+struct ChatCommands: Sendable {
+    let rpc: RPCClient
+
+    func catalog() async throws -> ProviderCatalog {
+        ProviderCatalog(config: try await rpc.call("server.getConfig", [:]))
+    }
+
+    func catalogUpdates() -> AsyncThrowingStream<ProviderCatalog, Error> {
+        AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let task = Task {
+                do {
+                    let stream = try await rpc.stream("subscribeServerConfig", [
+                        "omitKeybindings": true, "workspaceSnapshotsOnDemand": true,
+                        "providerCatalogsOnDemand": true
+                    ])
+                    var config: JSON = [:]
+                    var previous: ProviderCatalog?
+                    for try await event in stream {
+                        switch event["type"].string {
+                        case "snapshot":
+                            let snapshot = event["config"]
+                            config = ["providers": snapshot["providers"], "settings": snapshot["settings"],
+                                      "environment": snapshot["environment"],
+                                      "managedPolicy": snapshot["managedPolicy"], "newProjectsRoot": snapshot["newProjectsRoot"],
+                                      "scratchWorkspaceRoot": snapshot["scratchWorkspaceRoot"]]
+                        case "providerStatuses": config["providers"] = event["payload"]["providers"]
+                        case "settingsUpdated": config["settings"] = event["payload"]["settings"]
+                        default: continue
+                        }
+                        let next = ProviderCatalog(config: config)
+                        if previous != next {
+                            previous = next
+                            continuation.yield(next)
+                        }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    @discardableResult
+    func createProject(path: String, title: String? = nil) async throws -> String {
+        let root = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let fallback = root.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? root
+        let id = UUID().uuidString
+        let project = try await rpc.call("projects.mutate", [
+            "type": "project.create", "commandId": .string(UUID().uuidString), "projectId": .string(id),
+            "title": .string(name.isEmpty ? fallback : name), "workspaceRoot": .string(root),
+            "createWorkspaceRootIfMissing": true
+        ])
+        return project["id"].string ?? id
+    }
+
+    func defaultWorkspace(project: Project, catalog: ProviderCatalog) async throws -> JSON {
+        guard catalog.prefersWorktree(for: project) else { return ["type": "root"] }
+        let refs = try await rpc.call("vcs.listRefs", [
+            "cwd": .string(project.workspaceRoot), "includeMatchingRemoteRefs": true
+        ])
+        return catalog.worktreeBase(project: project, refs: refs)
+    }
+
+    func launch(projectID: String, text: String, selection: ChatSelection, attachments: [JSON] = [],
+                workspace: JSON = ["type": "root"], threadID: String = UUID().uuidString,
+                messageID: String = UUID().uuidString, generateTitle: Bool = true) async throws -> String {
+        let turn = ChatTurn(messageID: messageID, text: text, selection: selection, attachments: attachments)
+        let payload = turn.launch(projectID: projectID, threadID: threadID, workspace: workspace, generateTitle: generateTitle)
+        let result = try await rpc.call("orchestration.launchThread", payload)
+        return result["threadId"].string ?? threadID
+    }
+
+    func send(thread: ThreadSummary, text: String, selection: ChatSelection,
+              attachments: [JSON] = [], delivery: MessageDelivery? = .auto,
+              freshContext: Bool = false, messageID: String = UUID().uuidString, planID: String? = nil) async throws {
+        let turn = ChatTurn(messageID: messageID, text: text, selection: selection, attachments: attachments)
+        try await applyModes(thread: thread, selection: selection, commandID: messageID)
+        let payload = turn.dispatch(threadID: thread.id, delivery: delivery, planID: planID, freshContext: freshContext)
+        _ = try await rpc.call("orchestration.dispatchCommand", payload)
+    }
+
+    func setSelection(thread: ThreadSummary, selection: ChatSelection) async throws {
+        try await applyModes(thread: thread, selection: selection, commandID: UUID().uuidString)
+        if thread.modelSelection != selection.modelSelection {
+            try await dispatch("thread.model-selection.set", thread.id, ["modelSelection": selection.modelSelection])
+        }
+    }
+
+    private func applyModes(thread: ThreadSummary, selection: ChatSelection, commandID: String) async throws {
+        if thread.runtimeMode != selection.runtimeMode {
+            try await dispatch("thread.runtime-mode.set", thread.id,
+                               ["runtimeMode": .string(selection.runtimeMode)], id: commandID + ":runtime")
+        }
+        if thread.interactionMode != selection.interactionMode {
+            try await dispatch("thread.interaction-mode.set", thread.id,
+                               ["interactionMode": .string(selection.interactionMode)], id: commandID + ":interaction")
+        }
+    }
+
+    func implementPlan(thread: ThreadSummary, planID: String, text: String, selection: ChatSelection) async throws {
+        var build = selection
+        build.interactionMode = "default"
+        try await send(thread: thread, text: text, selection: build, planID: planID)
+    }
+
+    func stop(threadID: String) async throws {
+        try await dispatch("thread.stop", threadID)
+    }
+
+    func rewind(_ item: TimelineItem, target: RewindTarget, catalog: ProviderCatalog?, restoreFiles: Bool,
+                updates: AsyncThrowingStream<ThreadDetail, Error>) async throws -> [String] {
+        let requestID = UUID().uuidString
+        let unknown = RPCError(String(localized: "The server did not confirm the rewind. Check the chat before you try again."))
+        return try await withThrowingTaskGroup(of: [String].self) { group in
+            defer { group.cancelAll() }
+            group.addTask {
+                var submitted = false
+                for try await detail in updates {
+                    if submitted {
+                        if let skipped = try target.completion(in: detail, requestID: requestID) { return skipped }
+                        continue
+                    }
+                    guard RewindTarget(item, detail: detail, catalog: catalog) == target else {
+                        throw RPCError(String(localized: "The chat changed. Select the message again."))
+                    }
+                    try Task.checkCancellation()
+                    try await dispatch("checkpoint.rollback", target.threadID, [
+                        "scopeId": .string(target.scopeID), "checkpointId": .string(target.checkpointID),
+                        "restoreFiles": .bool(restoreFiles)
+                    ], id: requestID)
+                    submitted = true
+                }
+                throw unknown
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(120))
+                throw unknown
+            }
+            guard let result = try await group.next() else { throw unknown }
+            return result
+        }
+    }
+
+    func interrupt(threadID: String, runID: String) async throws {
+        try await dispatch("run.interrupt", threadID, ["runId": .string(runID), "holdQueue": true])
+    }
+
+    func cancelQueued(threadID: String, runID: String) async throws {
+        try await dispatch("queued-run.cancel", threadID, ["runId": .string(runID)])
+    }
+
+    func resumeQueue(threadID: String) async throws {
+        try await dispatch("queue.resume", threadID)
+    }
+
+    func steerQueued(threadID: String, runID: String, targetRunID: String) async throws {
+        try await dispatch("queued-message.promote-to-steer", threadID,
+                           ["queuedRunId": .string(runID), "targetRunId": .string(targetRunID)])
+    }
+
+    func respond(threadID: String, requestID: String, decision: String, feedback: String? = nil) async throws {
+        var fields: [String: JSON] = ["requestId": .string(requestID), "decision": .string(decision)]
+        fields["feedback"] = feedback.map(JSON.string)
+        try await dispatch("runtime-request.respond", threadID, fields)
+    }
+
+    func answer(threadID: String, requestID: String, answers: [String: JSON],
+                attachmentsByQuestionID: [String: JSON] = [:]) async throws {
+        var fields: [String: JSON] = ["requestId": .string(requestID), "answers": .object(answers)]
+        if !attachmentsByQuestionID.isEmpty { fields["attachmentsByQuestionId"] = .object(attachmentsByQuestionID) }
+        try await dispatch("runtime-request.respond", threadID, fields)
+    }
+
+    func dismiss(threadID: String, requestID: String) async throws {
+        try await dispatch("thread.user-input.dismiss", threadID, ["requestId": .string(requestID)])
+    }
+
+    func rename(threadID: String, title: String) async throws {
+        try await dispatch("thread.metadata.update", threadID, ["title": .string(title.trimmingCharacters(in: .whitespacesAndNewlines))])
+    }
+
+    func setBranch(threadID: String, branch: String) async throws {
+        try await dispatch("thread.metadata.update", threadID, ["branch": .string(branch)])
+    }
+
+    func setArchived(threadID: String, archived: Bool) async throws {
+        try await dispatch(archived ? "thread.archive" : "thread.unarchive", threadID)
+    }
+
+    // Undo passes the original row. Restore its position when returning to the original state.
+    func setPinned(_ thread: ThreadSummary, pinned: Bool, newOrder: String? = nil) async throws {
+        let order = pinned ? (thread.isPinned ? thread.raw["pinOrderKey"].string : newOrder) : nil
+        try await dispatch(pinned ? "thread.pin" : "thread.unpin", thread.id,
+                           order.map { ["orderKey": .string($0)] } ?? [:])
+    }
+
+    func setSettled(_ thread: ThreadSummary, settled: Bool) async throws {
+        if settled {
+            let date = thread.isSettled ? thread.raw["settledAt"].string : nil
+            try await dispatch("thread.settle", thread.id, date.map { ["settledAt": .string($0)] } ?? [:])
+        } else if thread.isSettled {
+            try await dispatch("thread.unsettle", thread.id, ["reason": "user"])
+        } else {
+            try await dispatch("thread.unsettle", thread.id,
+                               ["reason": "user", "restoreUnsettledAt": thread.raw["unsettledAt"]])
+            if let key = thread.raw["activeOrderKey"].string {
+                try await dispatch("thread.active.reorder", thread.id, ["orderKey": .string(key)])
+            }
+        }
+    }
+
+    func reorder(threadID: String, pinned: Bool, orderKey: String) async throws {
+        try await dispatch(pinned ? "thread.pin.reorder" : "thread.active.reorder", threadID, ["orderKey": .string(orderKey)])
+    }
+
+    func visit(threadID: String, opened: Bool = true) async throws {
+        try await dispatch("thread.visit", threadID, [
+            "visitedAt": .string(Date().ISO8601Format(.iso8601(timeZone: .gmt, includingFractionalSeconds: true))),
+            "opened": .bool(opened)
+        ])
+    }
+
+    func markUnread(threadID: String) async throws {
+        try await dispatch("thread.mark-unread", threadID)
+    }
+
+    func snooze(threadID: String, until: Date?) async throws {
+        if let until {
+            try await dispatch("thread.snooze", threadID, ["snoozedUntil": .string(until.ISO8601Format())])
+        } else {
+            try await dispatch("thread.unsnooze", threadID, ["reason": "user"])
+        }
+    }
+
+    func fork(threadID: String, sideChat: Bool = false, runID: String? = nil) async throws -> String {
+        let target = UUID().uuidString
+        let command = Self.forkCommand(threadID: threadID, targetID: target, sideChat: sideChat, runID: runID)
+        _ = try await rpc.call("orchestration.dispatchCommand", command)
+        return target
+    }
+
+    static func forkCommand(threadID: String, targetID: String, sideChat: Bool, runID: String?) -> JSON {
+        let point: JSON = runID.map { ["type": "run", "runId": .string($0)] } ?? ["type": "latest_stable"]
+        return [
+            "type": "thread.fork", "commandId": .string(UUID().uuidString),
+            "createdBy": "user", "creationSource": "mobile",
+            "sourceThreadId": .string(threadID), "targetThreadId": .string(targetID),
+            "sourcePoint": point, "sideChat": .bool(sideChat)
+        ]
+    }
+
+    private func dispatch(_ type: String, _ threadID: String, _ fields: [String: JSON] = [:],
+                          id: String = UUID().uuidString) async throws {
+        var payload = fields
+        payload["type"] = .string(type)
+        payload["threadId"] = .string(threadID)
+        payload["commandId"] = .string(id)
+        _ = try await rpc.call("orchestration.dispatchCommand", .object(payload))
+    }
+}

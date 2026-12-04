@@ -1,0 +1,293 @@
+import AuthenticationServices
+import UIKit
+
+final class ConnectViewController: UITableViewController {
+    private enum Row {
+        case signIn
+        case provider(name: String, strategy: String)
+        case email
+        case code
+        case environment(LinkedEnvironment)
+    }
+
+    private let onConnected: (SavedEnvironment) -> Void
+    private let onSignOut: () -> Void
+    private let onChangedAccount: () -> Void
+    private let client = ConnectClient.shared
+    private var rows: [Row] = []
+    private var operation: Task<Void, Never>?
+    private var started = false
+    private var connectingID: String?
+    private var pendingEmail: String?
+
+    init(onConnected: @escaping (SavedEnvironment) -> Void, onSignOut: @escaping () -> Void,
+         onChangedAccount: @escaping () -> Void) {
+        self.onConnected = onConnected
+        self.onSignOut = onSignOut
+        self.onChangedAccount = onChangedAccount
+        super.init(style: .plain)
+        title = "T3 Connect"
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tableView.backgroundColor = .black
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
+        tableView.estimatedRowHeight = 54
+        let refresh = UIRefreshControl()
+        refresh.addTarget(self, action: #selector(reloadList), for: .valueChanged)
+        refreshControl = refresh
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !started else { return }
+        started = true
+        run(String(localized: "Opening T3 Connect…")) { controller in
+            if try await !controller.client.isSignedIn() {
+                try await controller.client.signIn()
+            }
+            try await controller.loadEnvironments()
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
+            operation?.cancel()
+        }
+    }
+
+    @objc private func reloadList() {
+        refreshControl?.endRefreshing()
+        run(String(localized: "Loading servers…")) { controller in
+            if try await controller.client.isSignedIn() {
+                try await controller.loadEnvironments()
+            } else {
+                await controller.showSignInOptions()
+            }
+        }
+    }
+
+    private func loadEnvironments() async throws {
+        if try await client.removePreviousAccountIfNeeded() {
+            onChangedAccount()
+            return
+        }
+        if case .signIn = rows.first {
+            rows = []
+            tableView.reloadData()
+            emptyState(String(localized: "Loading servers…"))
+        }
+        let environments = try await client.environments()
+        try Task.checkCancellation()
+        rows = environments.map(Row.environment)
+        render()
+        if rows.isEmpty {
+            emptyState(
+                String(localized: "No linked servers"),
+                detail: String(localized: "Turn on T3 Connect in Sharing & access on your computer."),
+                retry: true
+            )
+        }
+    }
+
+    private func showSignInOptions() async {
+        let providers = await client.socialProviders()
+        guard !Task.isCancelled else { return }
+        rows = [.signIn] + providers.map { .provider(name: $0.name, strategy: $0.strategy) }
+        if client.supportsEmailCode {
+            rows.append(.email)
+            if pendingEmail != nil { rows.append(.code) }
+        }
+        render()
+    }
+
+    private func run(_ message: String, _ action: @escaping (ConnectViewController) async throws -> Void) {
+        guard operation == nil else { return }
+        if rows.isEmpty { emptyState(message) }
+        tableView.allowsSelection = false
+        navigationItem.rightBarButtonItem?.isEnabled = false
+        operation = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.operation = nil
+                self.connectingID = nil
+                self.tableView.allowsSelection = true
+                self.navigationItem.rightBarButtonItem?.isEnabled = true
+                self.tableView.reloadData()
+            }
+            do {
+                try await action(self)
+            } catch {
+                guard !Task.isCancelled else { return }
+                if !self.client.hasSession {
+                    await self.showSignInOptions()
+                } else if self.rows.isEmpty {
+                    self.render()
+                    self.emptyState(String(localized: "Could not load servers"), retry: true)
+                }
+                guard !Task.isCancelled, !(error is CancellationError),
+                      (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin else { return }
+                let alert = UIAlertController(title: "T3 Connect", message: error.localizedDescription, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+                self.present(alert, animated: true)
+            }
+        }
+    }
+
+    private func render() {
+        contentUnavailableConfiguration = nil
+        navigationItem.rightBarButtonItem = client.hasSession ? UIBarButtonItem(
+            title: String(localized: "Sign Out"),
+            primaryAction: UIAction { [weak self] _ in self?.confirmSignOut() }
+        ) : nil
+        tableView.reloadData()
+    }
+
+    private func confirmSignOut() {
+        let alert = UIAlertController(
+            title: String(localized: "Sign out of T3 Connect?"),
+            message: String(localized: "This removes T3 Connect sessions and their drafts from this device."),
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Sign Out"), style: .destructive) { [weak self] _ in
+            self?.run(String(localized: "Signing out…")) { controller in
+                try await controller.client.signOut()
+                controller.pendingEmail = nil
+                controller.onSignOut()
+                await controller.showSignInOptions()
+            }
+        })
+        present(alert, animated: true)
+    }
+
+    private func emptyState(_ title: String, detail: String? = nil, retry: Bool = false) {
+        var state = UIContentUnavailableConfiguration.empty()
+        state.text = title
+        state.secondaryText = detail
+        if retry {
+            state.button.title = String(localized: "Refresh")
+            state.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.reloadList() }
+        }
+        contentUnavailableConfiguration = state
+    }
+
+    private func signIn(provider: String? = nil) {
+        run(String(localized: "Signing in…")) { controller in
+            try await controller.client.signIn(provider: provider)
+            try await controller.loadEnvironments()
+        }
+    }
+
+    private func enterEmailOrCode(isCode: Bool) {
+        let alert = UIAlertController(
+            title: isCode ? String(localized: "Enter the code") : String(localized: "Sign in with email"),
+            message: isCode ? pendingEmail : nil, preferredStyle: .alert
+        )
+        alert.addTextField { field in
+            field.placeholder = isCode ? String(localized: "Verification code") : String(localized: "Email address")
+            field.keyboardType = isCode ? .numberPad : .emailAddress
+            field.textContentType = isCode ? .oneTimeCode : .emailAddress
+            field.autocapitalizationType = .none
+            field.autocorrectionType = .no
+        }
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Continue"), style: .default) { [weak self, weak alert] _ in
+            guard let value = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !value.isEmpty else { return }
+            self?.run(String(localized: "Signing in…")) { controller in
+                if isCode {
+                    try await controller.client.verifyCode(value)
+                    controller.pendingEmail = nil
+                    try await controller.loadEnvironments()
+                } else {
+                    try await controller.client.sendCode(to: value)
+                    controller.pendingEmail = value
+                    await controller.showSignInOptions()
+                    if !Task.isCancelled { controller.enterEmailOrCode(isCode: true) }
+                }
+            }
+        })
+        present(alert, animated: true)
+    }
+
+    private func connect(_ environment: LinkedEnvironment) {
+        connectingID = environment.environmentId
+        tableView.reloadData()
+        run(String(localized: "Connecting…")) { controller in
+            do {
+                let saved = try await controller.client.connect(environmentID: environment.environmentId)
+                try Task.checkCancellation()
+                controller.onConnected(saved)
+            } catch EnvironmentAuthError.approvalPending {
+                let code = ConnectRelay.verificationCode(try await EnvironmentAuth.shared.thumbprint())
+                try Task.checkCancellation()
+                let alert = UIAlertController(
+                    title: code,
+                    message: String(localized: "In Sharing & access on \(environment.label), approve this device if the code matches."),
+                    preferredStyle: .alert
+                )
+                alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+                alert.addAction(UIAlertAction(title: String(localized: "Continue"), style: .default) { [weak controller] _ in
+                    controller?.connect(environment)
+                })
+                controller.present(alert, animated: true)
+            }
+        }
+    }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        rows.isEmpty ? nil : client.email
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
+        cell.backgroundColor = .black
+        cell.accessoryType = .disclosureIndicator
+        cell.accessibilityTraits = .button
+        var content = cell.defaultContentConfiguration()
+        content.directionalLayoutMargins.top = 14
+        content.directionalLayoutMargins.bottom = 14
+        content.imageProperties.tintColor = .label
+        switch rows[indexPath.row] {
+        case .signIn:
+            content.text = String(localized: "Sign in with T3 Connect")
+            content.image = UIImage(systemName: "person.crop.circle")
+        case .provider(let name, _):
+            content.text = String(localized: "Continue with \(name)")
+            content.image = UIImage(systemName: "arrow.up.right.square")
+        case .email:
+            content.text = String(localized: "Continue with email")
+            content.image = UIImage(systemName: "envelope")
+        case .code:
+            content.text = String(localized: "Enter the code")
+            content.secondaryText = pendingEmail
+            content.image = UIImage(systemName: "number")
+        case .environment(let environment):
+            content.text = environment.label
+            content.image = UIImage(systemName: "desktopcomputer")
+            if connectingID == environment.environmentId {
+                content.secondaryText = String(localized: "Connecting…")
+            }
+        }
+        cell.contentConfiguration = content
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        switch rows[indexPath.row] {
+        case .signIn: signIn()
+        case .provider(_, let strategy): signIn(provider: strategy)
+        case .email: enterEmailOrCode(isCode: false)
+        case .code: enterEmailOrCode(isCode: true)
+        case .environment(let environment): connect(environment)
+        }
+    }
+}

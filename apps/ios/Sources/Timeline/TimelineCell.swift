@@ -1,0 +1,302 @@
+import AVFoundation
+import UIKit
+
+private final class AttachmentButton: UIButton {
+    private var preview: UIImageView?
+
+    func show(_ image: UIImage) {
+        configuration = .plain()
+        let view = UIImageView(image: image)
+        view.clipsToBounds = true
+        view.layer.cornerRadius = 12
+        view.layer.cornerCurve = .continuous
+        addSubview(view)
+        preview = view
+        setNeedsLayout()
+    }
+
+    override var isHighlighted: Bool {
+        didSet { preview?.alpha = isHighlighted ? 0.7 : 1 }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let preview, let size = preview.image?.size, bounds.height > 8 else { return }
+        preview.frame = AVMakeRect(aspectRatio: size, insideRect: bounds.insetBy(dx: 0, dy: 4))
+    }
+}
+
+final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
+    var activate: (() -> Void)?
+    var openSender: (() -> Void)?
+    var openURL: ((URL) -> Void)?
+    var quote: ((String) -> Void)?
+    var openAttachment: ((JSON, [JSON]) -> Void)?
+    var thumbnail: ((JSON) async -> UIImage?)?
+    var workspaceThumbnail: ((URL) async -> UIImage?)?
+
+    private let bubble = UIView()
+    private let headerButton = UIButton(type: .system)
+    private let chevron = UIImageView()
+    private let body = MarkdownTextView()
+    private var more: UIButton?
+    private var userExpansion: Bool?
+    private var files: [UIButton] = []
+    private var downloads: [Task<Void, Never>] = []
+    private var metrics = TimelineMetrics(width: 0, category: .large)
+    private var header: TimelineRow.Header?
+    private var item: TimelineItem?
+    private var text: TimelineText?
+    private var highlight: NSRange?
+    private var originalMatch: NSAttributedString?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.clipsToBounds = true
+        bubble.backgroundColor = UIColor(white: 0.14, alpha: 1)
+        bubble.layer.cornerRadius = 19
+        bubble.layer.cornerCurve = .continuous
+        bubble.isUserInteractionEnabled = false
+        contentView.addSubview(bubble)
+        headerButton.contentHorizontalAlignment = .leading
+        headerButton.addAction(UIAction { [weak self] _ in (self?.openSender ?? self?.activate)?() }, for: .touchUpInside)
+        contentView.addSubview(headerButton)
+        chevron.contentMode = .scaleAspectFit
+        chevron.tintColor = .tertiaryLabel
+        contentView.addSubview(chevron)
+        body.delegate = self
+        body.backgroundColor = .clear
+        body.isEditable = false
+        body.isSelectable = true
+        body.textContainerInset = .zero
+        body.textContainer.lineFragmentPadding = 0
+        body.linkTextAttributes = [.foregroundColor: UIColor.systemBlue]
+        contentView.addSubview(body)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        showMatch(nil)
+        body.selectedRange = NSRange(location: 0, length: 0)
+        if text?.accessories.isEmpty == false {
+            body.updateAccessories([])
+            body.isHidden = true
+            text = nil
+            item = nil
+        }
+        if !files.isEmpty {
+            updateFiles([])
+            item = nil
+        }
+    }
+
+    func configure(header: TimelineRow.Header?, item: TimelineItem?, text: TimelineText?, metrics: TimelineMetrics, userExpansion: Bool?) {
+        guard self.item !== item || self.text !== text || self.metrics != metrics || self.header != header || self.userExpansion != userExpansion else { return }
+        let fontChanged = self.metrics.category != metrics.category || self.metrics.sizes != metrics.sizes
+        let previewsChanged = self.metrics.previews != metrics.previews
+        self.metrics = metrics
+        if self.userExpansion != userExpansion {
+            self.userExpansion = userExpansion
+            more?.removeFromSuperview()
+            more = nil
+            if let expanded = userExpansion {
+                let button = UIButton(type: .system)
+                button.contentHorizontalAlignment = .trailing
+                button.setTitle(expanded ? String(localized: "Show less") : String(localized: "Show full message"), for: .normal)
+                button.addAction(UIAction { [weak self] _ in self?.activate?() }, for: .touchUpInside)
+                contentView.addSubview(button)
+                more = button
+            }
+        }
+        if self.header != header || fontChanged {
+            self.header = header
+            if let header {
+                var config = UIButton.Configuration.plain()
+                config.contentInsets = .zero
+                config.image = UIImage(systemName: header.failed ? "exclamationmark.circle" : header.icon)
+                config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
+                config.imagePadding = 9
+                config.titleLineBreakMode = .byTruncatingTail
+                config.attributedTitle = AttributedString(header.title, attributes: AttributeContainer().font(metrics.headerFont))
+                config.baseForegroundColor = header.failed ? .systemRed : header.action ? .systemBlue : header.active ? .label : .secondaryLabel
+                headerButton.contentHorizontalAlignment = item?.kind == .user ? .trailing : .leading
+                headerButton.configuration = config
+                let labelOnly = item?.sender != nil && !header.enabled
+                headerButton.isEnabled = header.enabled || labelOnly
+                headerButton.isUserInteractionEnabled = !labelOnly
+                headerButton.accessibilityTraits = labelOnly ? .staticText : .button
+                headerButton.accessibilityValue = header.disclosure.map { $0 ? String(localized: "Expanded") : String(localized: "Collapsed") }
+                chevron.image = header.disclosure.map { UIImage(systemName: $0 ? "chevron.down" : "chevron.right") } ?? nil
+            }
+        }
+        headerButton.isHidden = header == nil
+        chevron.isHidden = header?.disclosure == nil
+        if previewsChanged || self.item?.attachments != item?.attachments { updateFiles(item?.attachments ?? []) }
+        if self.text?.string !== text?.string || (text == nil && (self.item !== item || fontChanged)) {
+            showMatch(nil)
+            let selection = self.item?.id == item?.id ? body.selectedRange : NSRange(location: 0, length: 0)
+            if let text, self.text?.metrics == text.metrics, let prefix = text.unchangedPrefix, self.text?.revision == prefix.revision,
+               body.textStorage.length >= prefix.length {
+                let removed = NSRange(location: prefix.length, length: body.textStorage.length - prefix.length)
+                let added = NSRange(location: prefix.length, length: text.string.length - prefix.length)
+                body.textStorage.replaceCharacters(in: removed, with: text.string.attributedSubstring(from: added))
+            } else if let text {
+                body.attributedText = text.string
+            } else {
+                // During a fast fling, show a bounded preview until the worker catches up.
+                body.text = item.map { String($0.text.prefix(384)) } ?? ""
+                body.font = metrics.bodyFont
+                body.textColor = .label
+            }
+            body.updateAccessories(text?.accessories ?? [], thumbnail: workspaceThumbnail, open: openURL)
+            if selection.length > 0, NSMaxRange(selection) <= body.textStorage.length { body.selectedRange = selection }
+        }
+        self.item = item
+        self.text = text
+        body.isHidden = item?.text.isEmpty != false
+        bubble.isHidden = item?.kind != .user
+        setNeedsLayout()
+    }
+
+    func selectMessage() {
+        body.becomeFirstResponder()
+        body.selectAll(nil)
+    }
+
+    func showMatch(_ range: NSRange?) {
+        guard highlight != range else { return }
+        if let highlight, let originalMatch {
+            body.textStorage.replaceCharacters(in: highlight, with: originalMatch)
+            self.highlight = nil
+            self.originalMatch = nil
+        }
+        guard let range, range.length > 0, NSMaxRange(range) <= body.textStorage.length else { return }
+        highlight = range
+        originalMatch = body.textStorage.attributedSubstring(from: range)
+        body.textStorage.addAttributes([.backgroundColor: UIColor.systemYellow, .foregroundColor: UIColor.black], range: range)
+    }
+
+    var matchTop: CGFloat? {
+        guard let highlight else { return nil }
+        layoutIfNeeded()
+        let manager = body.layoutManager
+        let glyph = manager.glyphIndexForCharacter(at: highlight.location)
+        return body.frame.minY + manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
+    }
+
+    struct ReadingLine: Codable, Equatable {
+        let character: Int
+        let offset: CGFloat
+    }
+
+    // Look up a glyph only when saving a position or changing width. A fraction
+    // of the message height drifts when prose wraps but code keeps its lines.
+    func readingLine(at offset: CGFloat) -> ReadingLine? {
+        guard text != nil, !body.isHidden, offset >= body.frame.minY, offset < body.frame.maxY else { return nil }
+        let y = offset - body.frame.minY + body.bounds.minY
+        let manager = body.layoutManager
+        let glyphs = manager.glyphRange(forBoundingRect: CGRect(x: 0, y: y, width: body.bounds.width, height: 1),
+                                        in: body.textContainer)
+        guard glyphs.length > 0 else { return nil }
+        let top = manager.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
+        return ReadingLine(character: manager.characterIndexForGlyph(at: glyphs.location), offset: y - top)
+    }
+
+    var overflowHeight: CGFloat {
+        userExpansion == false ? 0 : max(0, ceil(body.contentSize.height - body.bounds.height))
+    }
+
+    func offset(for line: ReadingLine) -> CGFloat? {
+        guard !body.isHidden, (0..<body.textStorage.length).contains(line.character) else { return nil }
+        layoutIfNeeded()
+        body.layoutIfNeeded()
+        let manager = body.layoutManager
+        let glyph = manager.glyphIndexForCharacter(at: line.character)
+        let top = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
+        return body.frame.minY - body.bounds.minY + top + line.offset
+    }
+
+    private func updateFiles(_ attachments: [JSON]) {
+        downloads.forEach { $0.cancel() }
+        downloads.removeAll()
+        files.forEach { $0.removeFromSuperview() }
+        files = attachments.map { file in
+            var config = UIButton.Configuration.plain()
+            config.title = file["name"].string ?? String(localized: "Attachment")
+            let symbol = file["mimeType"].string == "text/html" ? "doc.richtext" : "doc"
+            config.image = UIImage(systemName: file["type"].string == "image" ? "photo" : symbol)
+            config.imagePadding = 8
+            config.contentInsets = .zero
+            config.titleLineBreakMode = .byTruncatingMiddle
+            let button = AttachmentButton(configuration: config)
+            button.addAction(UIAction { [weak self] _ in self?.openAttachment?(file, attachments) }, for: .touchUpInside)
+            button.contentHorizontalAlignment = .leading
+            button.accessibilityLabel = config.title
+            if metrics.attachmentHeight(file) > metrics.actionHeight, let thumbnail {
+                downloads.append(Task { [weak button] in
+                    guard let image = await thumbnail(file), !Task.isCancelled, let button else { return }
+                    button.show(image)
+                })
+            }
+            contentView.addSubview(button)
+            return button
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let left = floor((contentView.bounds.width - metrics.width) / 2)
+        let right = left + metrics.width
+        let headerHeight = header == nil ? 0 : metrics.actionHeight
+        headerButton.frame = CGRect(x: left, y: 0, width: metrics.width - (chevron.isHidden ? 0 : 22), height: headerHeight)
+        chevron.frame = CGRect(x: right - 14, y: 0, width: 11, height: headerHeight)
+        guard let item else { return }
+        let user = item.kind == .user
+        let maxWidth = metrics.textWidth(user: user)
+        let singleLine = (text?.size.height ?? .infinity) <= metrics.line * 1.5
+        let width = user && files.isEmpty && singleLine ? min(maxWidth, text?.size.width ?? maxWidth) : maxWidth
+        let x = user ? right - width - 13 : left
+        let y = headerHeight + (user ? 19 : 10)
+        let attachments = item.attachments.reduce(CGFloat.zero) { $0 + metrics.attachmentHeight($1) }
+        let footer = more == nil ? 0 : metrics.actionHeight
+        let height = max(0, contentView.bounds.height - y - (user ? 19 : 10) - attachments - footer)
+        bubble.frame = CGRect(x: x - 13, y: headerHeight + 9, width: width + 26, height: max(0, contentView.bounds.height - headerHeight - 18))
+        body.frame = CGRect(x: x, y: y, width: width, height: height)
+        more?.frame = CGRect(x: x, y: y + height, width: width, height: footer)
+        var next = y + height + footer
+        for (button, file) in zip(files, item.attachments) {
+            let fileHeight = metrics.attachmentHeight(file)
+            button.frame = CGRect(x: x, y: next, width: width, height: fileHeight)
+            next += fileHeight
+        }
+    }
+
+    func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
+        guard case .link(let url) = textItem.content, let openURL else { return defaultAction }
+        return UIAction { _ in openURL(url) }
+    }
+
+    func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard range.length > 0, NSMaxRange(range) <= textView.textStorage.length else { return nil }
+        var actions = suggestedActions
+        if let quote {
+            let selection = textView.textStorage.attributedSubstring(from: range).string
+            actions.append(UIAction(title: String(localized: "Quote"), image: UIImage(systemName: "text.quote")) { _ in quote(selection) })
+        }
+        if let block = MarkdownCodeBlock(body.textStorage, at: range.location) {
+            actions.insert(UIAction(title: String(localized: "Copy code")) { _ in UIPasteboard.general.string = block.source }, at: 0)
+            actions.append(UIAction(title: String(localized: "Copy as Markdown")) { _ in UIPasteboard.general.string = block.markdown })
+        }
+        return UIMenu(children: actions)
+    }
+
+    func code(at point: CGPoint) -> String? {
+        let local = body.convert(point, from: self)
+        guard !body.isHidden, body.bounds.contains(local),
+              let position = body.closestPosition(to: local) else { return nil }
+        let index = body.offset(from: body.beginningOfDocument, to: position)
+        return MarkdownCodeBlock(body.textStorage, at: index)?.source
+    }
+}

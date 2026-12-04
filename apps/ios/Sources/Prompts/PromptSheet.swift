@@ -1,0 +1,339 @@
+import UIKit
+
+final class PromptSheet: UIViewController, UITextViewDelegate {
+    let prompt: ThreadPrompt
+    let draft: PromptDraft
+    let enabled: Bool
+    let allowsFiles: Bool
+    var savePlan: ((_ path: String, _ markdown: String) async throws -> Void)?
+    var openURL: ((URL) -> Void)?
+    var openThread: ((String, String) -> Void)?
+    var dismissFailedMove: (() -> Void)?
+    var moveOptions: (() async throws -> [JSON])?
+    private let submit: (ThreadPrompt.Response) async throws -> Void
+    let stack = UIStackView()
+    private var submitting = false
+    private var planView: UITextView?
+    private var renderedWidth: CGFloat = 0
+    private var planRender: Task<Void, Never>?
+
+    init(prompt: ThreadPrompt, draft: PromptDraft, enabled: Bool, allowsFiles: Bool,
+         submit: @escaping (ThreadPrompt.Response) async throws -> Void) {
+        self.prompt = prompt
+        self.draft = draft
+        self.enabled = enabled && prompt.actionable
+        self.allowsFiles = allowsFiles
+        self.submit = submit
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = prompt.title
+        view.backgroundColor = .black
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction {
+            [weak self] _ in self?.dismiss(animated: true)
+        })
+        if prompt.kind == .plan {
+            showPlan()
+            return
+        }
+        let scroll = UIScrollView()
+        scroll.keyboardDismissMode = .interactive
+        scroll.alwaysBounceVertical = true
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll)
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: view.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40),
+        ])
+        switch prompt.kind {
+        case .feedback: showFeedback(); return
+        case .handoff: showMove(); return
+        case .usage: showRecovery(); return
+        default: break
+        }
+        if !enabled {
+            let reason: String
+            if prompt.item == .null {
+                reason = String(localized: "Request details are unavailable. Load earlier messages and try again.")
+            } else if !prompt.actionable {
+                reason = prompt.request["responseCapability"]["reason"].string
+                    ?? String(localized: "The agent can no longer receive this response. Restart the run to continue.")
+            } else {
+                reason = String(localized: "This connection cannot respond to requests.")
+            }
+            stack.addArrangedSubview(promptLabel(reason, color: .systemOrange))
+        }
+        if prompt.kind == .approval { showApproval() } else { showQuestions() }
+    }
+
+    private func showApproval() {
+        let item = prompt.item
+        let hooks = item["pushHooks"]
+        if let branch = hooks["branch"].string {
+            stack.addArrangedSubview(promptLabel(String(localized: "Run this repository’s push hooks?"), style: .headline))
+            addCode(branch, label: String(localized: "Branch"))
+            for file in hooks["files"].array ?? [] {
+                if let path = file.string { addCode(path, label: String(localized: "Hook file")) }
+            }
+            for hook in hooks["commands"].array ?? [] {
+                if let command = hook["command"].string { addCode(command, label: hook["name"].string) }
+            }
+        } else {
+            let name = item["appName"].string ?? prompt.request["kind"].string?.replacingOccurrences(of: "-", with: " ").capitalized
+            if let name { stack.addArrangedSubview(promptLabel(visibleApprovalText(name), style: .headline)) }
+            if let text = item["prompt"].string { addCode(text) }
+        }
+        if let reason = item["reason"].string {
+            stack.addArrangedSubview(promptLabel(visibleApprovalText(reason), color: .systemOrange))
+        }
+        if let reason = item["fullAccessOverride"].string {
+            let explanation = reason == "ask_rule"
+                ? String(localized: "A rule in the agent’s settings requires approval even with full access.")
+                : String(localized: "The agent requires approval for this action even with full access.")
+            stack.addArrangedSubview(promptLabel(explanation, style: .footnote, color: .secondaryLabel))
+        }
+        guard enabled else { return }
+        let options: [JSON] = item["options"].array ?? [
+            ["decision": "accept", "label": .string(String(localized: "Allow once"))],
+            ["decision": "acceptForSession", "label": .string(String(localized: "Allow for this session"))],
+            ["decision": "decline", "label": .string(String(localized: "Decline"))],
+        ]
+        for option in options {
+            guard let decision = option["decision"].string, let label = option["label"].string else { continue }
+            if let warning = option["warning"].string {
+                stack.addArrangedSubview(promptLabel(visibleApprovalText(warning), style: .footnote, color: .systemOrange))
+            }
+            if decision == "decline", prompt.request["responseCapability"]["supportsFeedback"].bool == true {
+                let hint = String(localized: "Feedback if you decline (optional)")
+                stack.addArrangedSubview(promptLabel(hint, style: .subheadline, color: .secondaryLabel))
+                stack.addArrangedSubview(PromptEditor(label: hint, text: draft.feedback) { [draft] in draft.feedback = $0 })
+            }
+            let button = promptButton(visibleApprovalText(label), primary: decision == "accept") { [weak self] in
+                guard let self else { return }
+                let feedback = self.draft.feedback.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.send(.approve(decision, feedback: decision == "decline" && !feedback.isEmpty ? feedback : nil))
+            }
+            if decision == "decline" || decision == "cancel" { button.tintColor = .systemRed }
+            stack.addArrangedSubview(button)
+        }
+    }
+
+    private func addCode(_ text: String, label: String? = nil) {
+        if let label {
+            stack.addArrangedSubview(promptLabel(visibleApprovalText(label), style: .caption1, color: .secondaryLabel))
+        }
+        let code = readableText(visibleApprovalText(text))
+        code.isScrollEnabled = text.utf8.count > 4_096
+        if code.isScrollEnabled { code.heightAnchor.constraint(equalToConstant: 280).isActive = true }
+        code.font = ReadingSizes.current.codeFont(for: traitCollection.preferredContentSizeCategory, base: 15, style: .callout)
+        code.adjustsFontForContentSizeCategory = true
+        code.textColor = .label
+        stack.addArrangedSubview(code)
+    }
+
+    func readableText(_ text: String, style: UIFont.TextStyle = .body) -> UITextView {
+        let reader = UITextView()
+        reader.backgroundColor = .clear
+        reader.isEditable = false
+        reader.isScrollEnabled = false
+        reader.textContainerInset = .zero
+        reader.textContainer.lineFragmentPadding = 0
+        reader.font = ReadingSizes.current.font(style, for: traitCollection.preferredContentSizeCategory)
+        reader.adjustsFontForContentSizeCategory = true
+        reader.textColor = .label
+        reader.delegate = self
+        reader.dataDetectorTypes = [.link]
+        reader.text = text
+        return reader
+    }
+
+    func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
+        guard case .link(let url) = textItem.content else { return defaultAction }
+        guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto", "t3-thread", "t3-file", "file"].contains(scheme),
+              url.user == nil, url.password == nil, let openURL else { return nil }
+        return UIAction { [weak self] _ in self?.dismiss(animated: true) { openURL(url) } }
+    }
+
+    func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem,
+                  defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
+        guard case .link(let url) = textItem.content else { return nil }
+        let copy = UIAction(title: String(localized: "Copy link"), image: UIImage(systemName: "doc.on.doc")) { _ in
+            UIPasteboard.general.url = url
+        }
+        return .init(menu: UIMenu(children: [copy]))
+    }
+
+    private var answers: [String: JSON]? {
+        PromptAnswer.collect(prompt.item["questions"].array ?? [], drafts: draft.answers,
+                             withFiles: Set(draft.files.filter { !$0.value.isEmpty }.keys))
+    }
+
+    private func showQuestions() {
+        for question in prompt.item["questions"].array ?? [] {
+            guard let id = question["id"].string else { continue }
+            let field = QuestionView(question: question, id: id, owner: self)
+            stack.addArrangedSubview(field)
+            stack.setCustomSpacing(28, after: field)
+        }
+        guard enabled else { return }
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            title: String(localized: "Send"), style: .done, target: self, action: #selector(sendAnswers)
+        )
+        if prompt.request["responseCapability"]["type"].string == "message" {
+            let dismiss = promptButton(String(localized: "Dismiss without answering")) { [weak self] in self?.send(.dismiss) }
+            stack.addArrangedSubview(dismiss)
+        }
+        refreshSend()
+    }
+
+    func refreshSend() {
+        let importing = stack.arrangedSubviews.contains { ($0 as? QuestionView)?.importing == true }
+        navigationItem.rightBarButtonItem?.isEnabled = !submitting && !importing && answers != nil
+    }
+
+    @objc private func sendAnswers() {
+        if let answers { send(.answer(answers)) }
+    }
+
+    private func showPlan() {
+        let text = prompt.item["markdown"].string ?? ""
+        let reader = UITextView()
+        reader.isEditable = false
+        reader.delegate = self
+        reader.backgroundColor = .clear
+        reader.textContainerInset = UIEdgeInsets(top: 10, left: 15, bottom: 32, right: 15)
+        reader.frame = view.bounds
+        reader.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(reader)
+        planView = reader
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (sheet: PromptSheet, _) in
+            sheet.renderedWidth = 0
+            sheet.view.setNeedsLayout()
+        }
+        var actions = [UIAction(title: String(localized: "Copy plan"), image: UIImage(systemName: "doc.on.doc")) { _ in
+            UIPasteboard.general.string = text
+            UIAccessibility.post(notification: .announcement, argument: String(localized: "Plan copied"))
+        }]
+        if savePlan != nil {
+            actions.append(UIAction(title: String(localized: "Save to workspace…"), image: UIImage(systemName: "folder")) {
+                [weak self] _ in self?.choosePlanPath(markdown: text)
+            })
+        }
+        actions.append(UIAction(title: String(localized: "Share…"), image: UIImage(systemName: "square.and.arrow.up")) {
+            [weak self] _ in
+            guard let self else { return }
+            let share = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+            share.popoverPresentationController?.barButtonItem = self.navigationItem.rightBarButtonItems?.last
+            self.present(share, animated: true)
+        })
+        let menu = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: actions))
+        menu.accessibilityLabel = String(localized: "Plan actions")
+        navigationItem.rightBarButtonItems = [menu]
+        if enabled && !text.isEmpty {
+            title = String(localized: "Plan")
+            let implement = UIBarButtonItem(primaryAction: UIAction(title: String(localized: "Implement")) {
+                [weak self] _ in self?.send(.implement("Implement this plan.\n\n" + text))
+            })
+            navigationItem.rightBarButtonItems = [implement, menu]
+        }
+    }
+
+    private func choosePlanPath(markdown: String) {
+        guard let savePlan else { return }
+        let alert = UIAlertController(
+            title: String(localized: "Save plan to workspace"),
+            message: String(localized: "Enter a path relative to the workspace. Saving replaces any file at that path."),
+            preferredStyle: .alert
+        )
+        alert.addTextField { field in
+            field.text = "plan.md"
+            field.autocapitalizationType = .none
+            field.autocorrectionType = .no
+            field.accessibilityLabel = String(localized: "File path")
+        }
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Save"), style: .default) { [weak self, weak alert] _ in
+            guard let self, let path = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !path.isEmpty else { return }
+            self.setSubmitting(true)
+            self.navigationItem.prompt = String(localized: "Saving…")
+            Task {
+                do {
+                    try await savePlan(path, markdown)
+                    self.setSubmitting(false)
+                    self.navigationItem.prompt = String(localized: "Saved \(path)")
+                } catch {
+                    self.setSubmitting(false)
+                    self.showError(error)
+                }
+            }
+        })
+        present(alert, animated: true)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard let reader = planView, let markdown = prompt.item["markdown"].string else { return }
+        let width = reader.bounds.width - 40
+        guard width > 0, width != renderedWidth else { return }
+        renderedWidth = width
+        let category = traitCollection.preferredContentSizeCategory
+        planRender?.cancel()
+        planRender = Task.detached(priority: .userInitiated) { [weak self] in
+            let text = ChatMarkdown.render(markdown, category: category, width: width)
+            await self?.displayPlan(text)
+        }
+    }
+
+    private func displayPlan(_ text: NSAttributedString) {
+        guard !Task.isCancelled else { return }
+        planView?.attributedText = text
+    }
+
+    func send(_ response: ThreadPrompt.Response) {
+        guard enabled, !submitting else { return }
+        view.endEditing(true)
+        setSubmitting(true)
+        Task {
+            do {
+                try await submit(response)
+                if presentingViewController != nil { dismiss(animated: true) }
+            } catch {
+                setSubmitting(false)
+                if presentingViewController != nil { showError(error) }
+            }
+        }
+    }
+
+    private func setSubmitting(_ busy: Bool) {
+        submitting = busy
+        navigationController?.isModalInPresentation = busy
+        navigationItem.prompt = busy ? String(localized: "Sending…") : nil
+        navigationItem.leftBarButtonItem?.isEnabled = !busy
+        navigationItem.rightBarButtonItems?.forEach { $0.isEnabled = !busy }
+        stack.isUserInteractionEnabled = !busy
+        if prompt.kind == .questions { refreshSend() }
+    }
+
+    func showError(_ error: Error) {
+        let alert = UIAlertController(title: String(localized: "Could not complete request"),
+                                      message: error.localizedDescription, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+        present(alert, animated: true)
+    }
+}

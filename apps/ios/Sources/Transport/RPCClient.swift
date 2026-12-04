@@ -1,0 +1,331 @@
+import Foundation
+import Network
+
+actor RPCClient {
+    enum Status: Equatable, Sendable {
+        case connecting, connected, disconnected(String, needsAccount: Bool), closed
+    }
+
+    private let environmentID: String
+    private let session = URLSession(configuration: .ephemeral, delegate: RejectRedirects(), delegateQueue: nil)
+    private let network = NWPathMonitor()
+    private var socket: URLSessionWebSocketTask?
+    private var outbox: AsyncStream<JSON>.Continuation?
+    private var workers: [Task<Void, Never>] = []
+    private var connectionAttempt: Task<Void, Never>?
+    private var backoff = 0.5
+    private var openedAt = ContinuousClock.now
+    private var lastFrame = ContinuousClock.now
+    private var probe: Task<Void, Never>?
+
+    private var nextID = 0
+    private var requests: [Int: RPCRequest] = [:]
+    private var observers: [UUID: AsyncStream<Status>.Continuation] = [:]
+    private var status: Status = .connecting {
+        didSet {
+            guard status != oldValue else { return }
+            for observer in observers.values { observer.yield(status) }
+        }
+    }
+
+    init(environmentID: String) {
+        self.environmentID = environmentID
+        network.pathUpdateHandler = { [weak self] path in
+            if path.status == .satisfied { Task { await self?.networkChanged() } }
+        }
+        network.start(queue: .global(qos: .utility))
+    }
+
+    deinit {
+        network.cancel()
+        connectionAttempt?.cancel()
+        probe?.cancel()
+        for worker in workers { worker.cancel() }
+        session.invalidateAndCancel()
+        for request in requests.values { request.results.finish(throwing: CancellationError()) }
+        for observer in observers.values { observer.finish() }
+    }
+
+    func statusUpdates(connect: Bool = true) -> AsyncStream<Status> {
+        let (updates, observer) = AsyncStream<Status>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        observer.yield(status)
+        if status == .closed {
+            observer.finish()
+        } else {
+            let id = UUID()
+            observers[id] = observer
+            observer.onTermination = { [weak self] _ in Task { await self?.removeObserver(id) } }
+            if connect { connectIfNeeded() }
+        }
+        return updates
+    }
+
+    private func removeObserver(_ id: UUID) {
+        observers[id] = nil
+    }
+
+    func call(_ method: String, _ payload: JSON = [:]) async throws -> JSON {
+        for try await result in try start(method, payload, isStream: false) { return result }
+        throw CancellationError()
+    }
+
+    func stream(_ method: String, _ payload: JSON = [:]) async throws -> AsyncThrowingStream<JSON, Error> {
+        try start(method, payload, isStream: true)
+    }
+
+    private func start(_ method: String, _ payload: JSON, isStream: Bool) throws -> AsyncThrowingStream<JSON, Error> {
+        try Task.checkCancellation()
+        guard status != .closed else { throw CancellationError() }
+        nextID += 1
+        let id = nextID
+        let (stream, results) = AsyncThrowingStream<RPCRequest.Delivery, Error>.makeStream()
+        let request = RPCRequest(id: id, method: method, payload: payload, isStream: isStream, results: results)
+        if case .disconnected(let reason, _) = status, !request.canResume { throw RPCError(reason) }
+        results.onTermination = { [weak self] reason in
+            if case .cancelled = reason { Task { await self?.cancel(id) } }
+        }
+        requests[id] = request
+        outbox?.yield(request.envelope)
+        connectIfNeeded()
+        // Acknowledge only after the reader takes the chunk. The server then bounds the backlog
+        // independently for each stream, including busy terminals while the main thread is occupied.
+        return AsyncThrowingStream(unfolding: { [weak self] in
+            var iterator = stream.makeAsyncIterator()
+            while let delivery = try await iterator.next() {
+                switch delivery {
+                case .value(let value): return value
+                case .endOfChunk(let socketID): await self?.acknowledge(id, on: socketID)
+                }
+            }
+            return nil
+        })
+    }
+
+    private func acknowledge(_ id: Int, on socketID: Int) {
+        guard socket?.taskIdentifier == socketID, requests[id] != nil else { return }
+        outbox?.yield(["_tag": "Ack", "requestId": .string(String(id))])
+    }
+
+    private func cancel(_ id: Int) {
+        guard requests.removeValue(forKey: id) != nil else { return }
+        outbox?.yield(["_tag": "Interrupt", "requestId": .string(String(id))])
+    }
+
+    private func networkChanged() {
+        guard status != .connecting else { return }
+        if socket != nil || connectionAttempt != nil { wake() }
+    }
+
+    func wake() {
+        guard status != .closed else { return }
+        if case .disconnected(_, true) = status { return }
+        if let socket {
+            guard probe == nil else { return }
+            lastFrame = .now
+            outbox?.yield(["_tag": "Ping"])
+            probe = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                await self?.probeExpired(socket)
+            }
+        } else if case .disconnected = status {
+            connectionAttempt?.cancel()
+            connectionAttempt = nil
+            status = .connecting
+            connectIfNeeded()
+        } else {
+            connectIfNeeded()
+        }
+    }
+
+    private func probeExpired(_ socket: URLSessionWebSocketTask) {
+        guard !Task.isCancelled else { return }
+        failed(socket, URLError(.timedOut))
+    }
+
+    func close() {
+        status = .closed
+        network.cancel()
+        connectionAttempt?.cancel()
+        connectionAttempt = nil
+        stopSocket()
+        session.invalidateAndCancel()
+        for request in requests.values { request.results.finish(throwing: CancellationError()) }
+        requests.removeAll()
+        for observer in observers.values { observer.finish() }
+        observers.removeAll()
+    }
+
+    private func connectIfNeeded(after delay: Double = 0) {
+        guard socket == nil, connectionAttempt == nil, status != .closed else { return }
+        if case .disconnected = status, delay == 0 { return }
+        connectionAttempt = Task { [weak self, environmentID] in
+            do {
+                if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+                let request = try await EnvironmentAuth.shared.webSocketRequest(for: environmentID)
+                await self?.open(request)
+            } catch {
+                await self?.connectionFailed(error)
+            }
+        }
+    }
+
+    private func connectionFailed(_ error: Error) {
+        guard !Task.isCancelled else { return }
+        connectionAttempt = nil
+        disconnected(error)
+    }
+
+    private func open(_ request: URLRequest) {
+        guard !Task.isCancelled else { return }
+        connectionAttempt = nil
+        var request = request
+        request.url?.append(queryItems: [URLQueryItem(name: "frameParts", value: "1")])
+        let socket = session.webSocketTask(with: request)
+        socket.maximumMessageSize = RPCFrames.maximumSize
+        self.socket = socket
+        openedAt = .now
+        lastFrame = .now
+        status = .connecting
+
+        // A single writer keeps requests, acknowledgements and interrupts in issue order.
+        let (outgoing, outbox) = AsyncStream<JSON>.makeStream()
+        self.outbox = outbox
+        workers = [
+            Task { [weak self] in
+                do {
+                    let encoder = JSONEncoder()
+                    for await value in outgoing {
+                        let bytes = try encoder.encode(value)
+                        try await socket.send(.string(String(decoding: bytes, as: UTF8.self)))
+                    }
+                } catch { await self?.failed(socket, error) }
+            },
+            Task { [weak self] in
+                do {
+                    var frames = RPCFrames()
+                    while !Task.isCancelled {
+                        let message = try await socket.receive()
+                        let batch = try frames.decode(message)
+                        try await self?.received(batch, on: socket)
+                    }
+                } catch { await self?.failed(socket, error) }
+            },
+            Task { [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                    await self?.heartbeat(socket)
+                }
+            },
+            Task { [environmentID] in
+                while !Task.isCancelled {
+                    let delay: TimeInterval
+                    do {
+                        guard let next = try await EnvironmentAuth.shared.renewSession(for: environmentID) else { return }
+                        delay = max(1, next.timeIntervalSinceNow)
+                    } catch {
+                        // A failed HTTP refresh does not invalidate a working socket.
+                        delay = 30
+                    }
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                }
+            }
+        ]
+        socket.resume()
+        outbox.yield(["_tag": "Ping"])
+        for request in requests.values.sorted(by: { $0.id < $1.id }) { outbox.yield(request.envelope) }
+    }
+
+    private func received(_ batch: [JSON], on source: URLSessionWebSocketTask) throws {
+        guard socket === source else { return }
+        lastFrame = .now
+        probe?.cancel()
+        probe = nil
+        if status != .connected { status = .connected }
+
+        for message in batch {
+            switch message["_tag"] {
+            case "Pong": continue
+            case "Defect": throw RPCError(String(localized: "The server could not process the request."))
+            case "Exit", "Chunk": break
+            default: throw RPCError(String(localized: "The server sent an unknown RPC message."))
+            }
+            guard let id = message["requestId"].string.flatMap(Int.init) ?? message["requestId"].int else {
+                throw RPCError(String(localized: "The response has no request ID."))
+            }
+            guard let request = requests[id] else { continue }
+            if message["_tag"] == "Exit" {
+                requests[id] = nil
+                request.finish(message["exit"])
+            } else {
+                guard request.isStream, let values = message["values"].array else {
+                    throw RPCError(String(localized: "The server sent an invalid stream update."))
+                }
+                requests[id]?.enqueue(values, socketID: source.taskIdentifier)
+            }
+        }
+    }
+
+    private func heartbeat(_ source: URLSessionWebSocketTask) {
+        guard socket === source else { return }
+        let idle = lastFrame.duration(to: .now)
+        if idle >= .seconds(15) {
+            failed(source, URLError(.timedOut))
+        } else if idle >= .seconds(5) {
+            outbox?.yield(["_tag": "Ping"])
+        }
+    }
+
+    private func failed(_ source: URLSessionWebSocketTask, _ error: Error) {
+        guard socket === source else { return }
+        if status == .connected, openedAt.duration(to: .now) >= .seconds(15) { backoff = 0.5 }
+        stopSocket()
+        disconnected(error)
+    }
+
+    private func stopSocket() {
+        probe?.cancel()
+        probe = nil
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+        outbox?.finish()
+        outbox = nil
+        for worker in workers { worker.cancel() }
+        workers.removeAll()
+    }
+
+    private func disconnected(_ error: Error) {
+        // Never surface a URLSession error's userInfo. The failed URL can contain a socket ticket.
+        let message: String
+        switch error {
+        case let error as EnvironmentAuthError: message = error.localizedDescription
+        case let error as ConnectError: message = error.localizedDescription
+        case let error as RPCError: message = error.message
+        case let error as URLError where [.serverCertificateUntrusted, .serverCertificateHasBadDate,
+            .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot, .secureConnectionFailed,
+            .appTransportSecurityRequiresSecureConnection].contains(error.code):
+            message = URLError(error.code).localizedDescription
+        default: message = String(localized: "Reconnecting…")
+        }
+        let needsAccount: Bool
+        switch error {
+        case ConnectError.signedOut, ConnectError.unavailable, EnvironmentAuthError.unauthorized,
+             EnvironmentAuthError.approvalPending, EnvironmentAuthError.notPaired:
+            needsAccount = true
+        default: needsAccount = false
+        }
+        status = .disconnected(message, needsAccount: needsAccount)
+        for (id, request) in requests where !request.canResume {
+            requests[id] = nil
+            request.results.finish(throwing: RPCError(message))
+        }
+        if needsAccount { return }
+        if let authError = error as? EnvironmentAuthError {
+            switch authError {
+            case .differentEnvironment, .incompatibleServer: return
+            default: break
+            }
+        }
+        connectIfNeeded(after: .random(in: (backoff / 2)...backoff))
+        backoff = min(30, backoff * 2)
+    }
+}

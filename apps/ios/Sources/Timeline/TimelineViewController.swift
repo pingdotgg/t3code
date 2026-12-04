@@ -1,0 +1,946 @@
+import UIKit
+
+final class TimelineViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
+    var onReadingStopped: (() -> Void)?
+    var onLoadEarlier: ((TimelineRequest) -> Void)?
+    var forkAction: ((TimelineItem) -> UIAction?)?
+    var senderTitle: ((AgentThread) -> String?)?
+    var onOpenSender: ((AgentThread) -> Void)?
+    var onOpenURL: ((URL) -> Void)?
+    var onSelectItem: ((TimelineItem) -> Void)?
+    var onRetry: ((TimelineItem) -> Void)?
+    var canRewind: ((TimelineItem) -> Bool)?
+    var onRewind: ((TimelineItem) -> Void)?
+    var onOpenAttachment: ((JSON, [JSON]) -> Void)?
+    var loadItem: ((String) async throws -> JSON)?
+    var thumbnail: ((JSON) async -> UIImage?)? {
+        didSet { viewIfLoaded?.setNeedsLayout() }
+    }
+    var workspaceThumbnail: ((URL) async -> UIImage?)? {
+        didSet { viewIfLoaded?.setNeedsLayout() }
+    }
+    var onQuote: ((String) -> Void)?
+    var onFindVisibility: ((Bool) -> Void)?
+    var findEntry: ((String) async throws -> String?)?
+    var scrollView: UIScrollView { list }
+
+    private let layout = TimelineLayout()
+    private lazy var list = UICollectionView(frame: .zero, collectionViewLayout: layout)
+    private let jump = UIButton(type: .system)
+    private weak var messageIndex: MessageIndexController?
+    private lazy var find = UIFindInteraction(sessionDelegate: self)
+    private weak var findSession: TimelineFindSession?
+    private var pendingFind: (query: String, messageID: String?)?
+    private var moreResults: UIButton?
+    private var match: TimelineMatch?
+    private var jumpingToMatch = false
+    private var items: [TimelineItem] = []
+    private var filter = TimelineFilter()
+    private var activeRun: String?
+    private var visibilityRevision = TimelineVisibilityRevision()
+    private var order: UUID?
+    private var snapshot: UUID?
+    private var rows: [TimelineRow] = []
+    private var indices: [TimelineRow.ID: Int] = [:]
+    private var open: Set<TimelineRow.ID> = []
+    private var pages = TimelinePages()
+    private var loading: TimelineRequest?
+    private var openingSteps: (id: String, cursor: String)?
+    private var isCached = false
+    private var requestedEarlier = false
+    private var sizes = ReadingSizes()
+    private var metrics = TimelineMetrics(width: 0, category: .large)
+    private var viewport = CGSize.zero
+    private var texts: [String: TimelineText] = [:]
+    private var evictedHeights: [String: CGFloat] = [:]
+    private var readyWindow: Range<Int>?
+    private(set) var rendering: Task<Void, Never>?
+    private var followsEnd = true
+    private var jumping = false
+    private var updating = false
+
+    fileprivate struct Anchor: Codable, Equatable {
+        let id: TimelineRow.ID
+        let offset: CGFloat
+        let fraction: CGFloat
+        var line: TimelineCell.ReadingLine?
+    }
+    private var anchor: Anchor?
+    private var recordedOffset: CGFloat?
+    private var reflow: Anchor?
+    private var restoring: Bookmark?
+    private var requestedPages: TimelinePages?
+
+    struct Bookmark: Codable, Equatable {
+        fileprivate let anchor: Anchor?
+        fileprivate let entryID: String?
+        fileprivate var ordinal: Int?
+        fileprivate var run: String?
+        fileprivate let width: CGFloat
+        fileprivate let open: Set<TimelineRow.ID>
+    }
+
+    var historyTarget: String? { findSession?.historyTarget ?? restoring?.entryID }
+
+    private var readingAnchor: Anchor? {
+        if let reflow { return reflow }
+        guard var position = anchor else { return nil }
+        if let index = indices[position.id],
+           let cell = list.cellForItem(at: IndexPath(item: index, section: 0)) as? TimelineCell {
+            position.line = cell.readingLine(at: position.offset)
+        }
+        return position
+    }
+
+    var bookmark: Bookmark? {
+        if let restoring { return restoring }
+        let position = followsEnd ? nil : readingAnchor
+        guard position != nil || !open.isEmpty else { return nil }
+        let row = position.flatMap { index(for: $0.id) }.map { rows[$0] }
+        let item = row.map { items[$0.range.lowerBound] }
+        var expanded = open
+        if let row, case .item = row.id, let item, item.isStep {
+            // The first page after reopening may omit the group's original first step.
+            if let group = open.first(where: { id in
+                guard case .group = id, let index = indices[id] else { return false }
+                return rows[index].range.contains(row.range.lowerBound)
+            }) { expanded.remove(group) }
+            expanded.insert(.group(item.id))
+        }
+        return Bookmark(anchor: position, entryID: item?.raw["messageId"].string ?? item?.id,
+                        ordinal: item?.raw["ordinal"].int, run: item?.runId, width: metrics.width, open: expanded)
+    }
+
+    func restore(_ bookmark: Bookmark?) {
+        reflow = nil
+        restoring = bookmark?.anchor == nil ? nil : bookmark
+        requestedPages = nil
+        open = bookmark?.open ?? []
+        followsEnd = true
+        jumping = false
+        guard viewport != .zero else { return }
+        rebuild()
+        applyPosition()
+    }
+
+    @objc private func updateReadingSizes() {
+        sizes = .current
+        view.setNeedsLayout()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        sizes = .current
+        filter = TimelineFilter(.current, items: items, activeRun: activeRun)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateVisibility), name: ToolVisibility.didChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateReadingSizes), name: ReadingSizes.didChange, object: nil)
+        view.backgroundColor = .black
+        view.addInteraction(find)
+        list.backgroundColor = .clear
+        list.accessibilityIdentifier = "thread.timeline"
+        list.alwaysBounceVertical = true
+        list.keyboardDismissMode = .interactive
+        list.contentInsetAdjustmentBehavior = .never
+        list.automaticallyAdjustsScrollIndicatorInsets = false
+        list.register(TimelineCell.self, forCellWithReuseIdentifier: "message")
+        list.dataSource = self
+        list.delegate = self
+        list.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(list)
+
+        var config: UIButton.Configuration
+        if #available(iOS 26.0, *) {
+            config = .glass()
+        } else {
+            config = .filled()
+            config.baseBackgroundColor = .secondarySystemBackground
+        }
+        config.baseForegroundColor = .label
+        config.cornerStyle = .capsule
+        config.image = UIImage(systemName: "arrow.down")
+        jump.configuration = config
+        jump.isHidden = true
+        jump.accessibilityLabel = String(localized: "Jump to latest message")
+        jump.addAction(UIAction { [weak self] _ in self?.scrollToBottom() }, for: .touchUpInside)
+        jump.menu = UIMenu(children: [UIAction(title: String(localized: "Your messages"), image: UIImage(systemName: "list.bullet")) { [weak self] _ in
+            self?.showMessageIndex()
+        }])
+        jump.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(jump)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            list.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            list.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            list.topAnchor.constraint(equalTo: view.topAnchor),
+            list.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            jump.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            jump.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -10),
+            jump.widthAnchor.constraint(equalToConstant: 44),
+            jump.heightAnchor.constraint(equalToConstant: 44)
+        ])
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
+            self.view.setNeedsLayout()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let size = list.bounds.size
+        let category = traitCollection.preferredContentSizeCategory
+        let insets = UIEdgeInsets(top: view.safeAreaInsets.top + 6, left: 0, bottom: view.safeAreaInsets.bottom + 10, right: 0)
+        let remeasure = viewport.width != size.width || metrics.category != category || metrics.sizes != sizes
+            || metrics.previews != (thumbnail != nil) || metrics.workspacePreviews != (workspaceThumbnail != nil)
+        guard !updating, size.width > 0, size.height > 0,
+              viewport != size || remeasure || list.contentInset != insets else { return }
+        let initial = viewport == .zero
+        viewport = size
+        updating = true
+        list.contentInset = insets
+        list.verticalScrollIndicatorInsets = insets
+        updating = false
+        if remeasure {
+            reflow = followsEnd || restoring != nil ? nil : readingAnchor
+            metrics = TimelineMetrics(width: size.width, category: category, previews: thumbnail != nil,
+                                      workspacePreviews: workspaceThumbnail != nil, sizes: sizes)
+            updateSearch()
+            readyWindow = nil
+        }
+        if initial { rebuild(); return }
+        applyPosition()
+        if remeasure { refresh() }
+    }
+
+    func reset() {
+        pendingFind = nil
+        find.dismissFindNavigator()
+        restoring = nil
+        rendering?.cancel()
+        rendering = nil
+        texts.removeAll()
+        evictedHeights.removeAll()
+        readyWindow = nil
+        open.removeAll()
+        anchor = nil
+        reflow = nil
+        followsEnd = true
+        jumping = false
+        requestedEarlier = false
+        openingSteps = nil
+        display([])
+    }
+
+    @objc private func updateVisibility() {
+        filter.mode = .current
+        rebuild()
+    }
+
+    func display(_ detail: ThreadDetail, loading: TimelineRequest? = nil) {
+        display(detail.items, hasEarlier: detail.hasMoreHistory, cursor: detail.historyCursor, gaps: detail.historyGaps,
+                loading: loading, isCached: detail.isCached,
+                order: detail.timelineOrder, snapshot: detail.timelineSnapshot, visibilityRevision: detail.visibilityRevision,
+                activeRun: detail.thread.isRunning ? detail.thread.activeRunId : nil)
+    }
+
+    func display(_ items: [TimelineItem], hasEarlier: Bool = false, cursor: String? = nil,
+                 gaps: [HistoryGap] = [], loading: TimelineRequest? = nil,
+                 isCached: Bool = false, order: UUID? = nil, snapshot: UUID? = nil,
+                 visibilityRevision: TimelineVisibilityRevision = .init(), activeRun: String? = nil) {
+        // Reconnecting can replace pages already read with just the newest
+        // messages. Capture the old entry before replacing its index.
+        if let snapshot, self.snapshot != nil, self.snapshot != snapshot {
+            requestedPages = nil
+            if !followsEnd, findSession?.isSeeking != true, let saved = bookmark, saved.anchor != nil {
+                restoring = saved
+            }
+        }
+        let previousCount = self.items.count
+        let top = hasEarlier ? (cursor ?? items.first?.id ?? "") : nil
+        let samePrefix = order != nil && self.order == order && pages.top == top && pages.gaps == gaps &&
+            previousCount > 0 && previousCount <= items.count
+        let updateIndex = messageIndex != nil && (!samePrefix || previousCount != items.count ||
+            self.loading != loading || self.isCached != isCached)
+        let visibilityChanged = visibilityRevision.changed(from: self.visibilityRevision, in: filter.mode)
+        let answersChanged = filter.mode == .zen && (self.activeRun != activeRun ||
+            (previousCount < items.count && items[previousCount...].contains { $0.kind == .assistant && ($0.runId == nil || $0.runId != activeRun) }))
+        self.visibilityRevision = visibilityRevision
+        self.activeRun = activeRun
+        if pages.top != top || (self.loading != nil && loading == nil) { requestedEarlier = false }
+        // Only snapshots and history pages carry deferred work. Live appends and
+        // token edits can keep the same boundaries without scanning the thread.
+        if !samePrefix { pages = TimelinePages(items: items, top: top, gaps: gaps) }
+        self.items = items
+        self.order = order
+        self.snapshot = snapshot
+        self.loading = loading
+        self.isCached = isCached
+        defer { if updateIndex { updateMessageIndex() } }
+        updateSearch()
+        readyWindow = nil
+        guard viewport != .zero else { return }
+        if !samePrefix || visibilityChanged || answersChanged {
+            rebuild()
+        } else if previousCount < items.count {
+            appendRows(from: previousCount)
+        } else {
+            refresh()
+        }
+    }
+
+    private func appendRows(from offset: Int) {
+        let count = rows.count
+        let last = rows.last?.id
+        let insertedHeader = TimelineRow.append(items, from: offset, open: &open, to: &rows, filter: filter, pages: pages)
+        if let last, rows[count - 1].id != last {
+            indices[last] = nil
+            indices[rows[count - 1].id] = count - 1
+            layout.frames.resize([count - 1: height(for: rows[count - 1])])
+        }
+        installRows(from: count, insertedHeader: insertedHeader)
+    }
+
+    private func installRows(from count: Int, insertedHeader: Bool = false) {
+        var inserted: [IndexPath] = []
+        for index in count..<rows.count {
+            indices[rows[index].id] = index
+            layout.frames.append(height(for: rows[index]))
+            let position = insertedHeader && index == count ? index - 1 : index
+            inserted.append(IndexPath(item: position, section: 0))
+        }
+        if !inserted.isEmpty { applyPosition(.insert(inserted)) }
+        refresh()
+    }
+
+    private func rebuild() {
+        readyWindow = nil
+        if let pending = openingSteps, let first = items.firstIndex(where: { $0.id == pending.id }),
+           items[first].raw["deferredWork"]["cursor"].string != pending.cursor {
+            openingSteps = nil
+            // A partial page still has a control after the first step. The new
+            // group starts on the other side of that control.
+            let start = pages.controls[first + 1] == nil ? first : first + 1
+            if items.indices.contains(start), items[start].isStep {
+                open.insert(.group(items[start].id))
+            }
+        }
+        filter = TimelineFilter(filter.mode, items: items, activeRun: activeRun, revealed: filter.revealed)
+        let next = TimelineRow.build(items, earlier: pages.top != nil, open: &open, filter: filter, pages: pages)
+        let oldCount = rows.count
+        var start = 0
+        while start < min(oldCount, next.count), rows[start].id == next[start].id { start += 1 }
+        if start == oldCount, start > 0 {
+            rows = next
+            installRows(from: oldCount)
+            return
+        }
+        // Keep both sides of a filled gap alive, including any selected text.
+        var end = oldCount
+        var nextEnd = next.count
+        while end > start, nextEnd > start, rows[end - 1].id == next[nextEnd - 1].id {
+            end -= 1
+            nextEnd -= 1
+        }
+        rows = next
+        indices = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
+        layout.frames = TimelineFrames(heights: rows.map { height(for: $0) })
+        if (start > 0 || end < oldCount), end - start <= 3 {
+            applyPosition(.history(remove: start..<end, insert: start..<nextEnd))
+            configureVisibleCells()
+        } else {
+            applyPosition(.reload)
+        }
+    }
+
+    private func height(for row: TimelineRow) -> CGFloat {
+        let item = row.body(in: items)
+        let text = item.flatMap { texts[$0.id] }
+        // Reverting a tall row to its estimate during a cache miss would clamp
+        // the reading offset before the worker can restore the measured height.
+        if text == nil, let item, !item.text.isEmpty, let height = evictedHeights[item.id] { return height }
+        return row.height(in: items, metrics: metrics, text: text)
+    }
+
+    private var bottom: CGFloat {
+        max(-list.contentInset.top, layout.frames.height + list.contentInset.bottom - viewport.height)
+    }
+
+    private func rememberPosition(at requested: CGFloat? = nil) {
+        recordedOffset = list.contentOffset.y
+        let offset = (requested ?? list.contentOffset.y) + list.contentInset.top
+        let rect = CGRect(x: 0, y: offset, width: 1, height: viewport.height)
+        if let index = layout.frames.rows(in: rect).first(where: { !rows[$0].range.isEmpty }) {
+            let distance = offset - layout.frames.top(index)
+            anchor = Anchor(id: rows[index].id, offset: distance, fraction: distance / layout.frames.height(index))
+        } else {
+            anchor = nil
+        }
+        jump.isHidden = followsEnd || bottom - list.contentOffset.y < 64
+    }
+
+    private func index(for id: TimelineRow.ID, nearest: Bool = false) -> Int? {
+        if let index = indices[id] { return index }
+        // Prepending can merge adjacent work groups and replace their IDs.
+        switch id {
+        case .history, .gap, .work: return nil
+        case .item(let item), .group(let item):
+            guard let position = items.firstIndex(where: { $0.id == item }) else { return nil }
+            if let exact = rows.firstIndex(where: { $0.range.contains(position) }) { return exact }
+            guard nearest else { return nil }
+            return rows.firstIndex { !$0.range.isEmpty && $0.range.lowerBound > position }
+                ?? rows.lastIndex { !$0.range.isEmpty }
+        }
+    }
+
+    private enum Changes {
+        case reload
+        case insert([IndexPath])
+        case history(remove: Range<Int>, insert: Range<Int>)
+    }
+
+    // A reader owns the first visible row. Only an explicit move back to the
+    // end restores following. Never infer intent from a measurement correction.
+    private func applyPosition(_ changes: Changes? = nil) {
+        updating = true
+        var target = list.contentOffset.y
+        var lineTarget: (Int, TimelineCell.ReadingLine)?
+        let saved = restoring?.anchor
+        let position = saved ?? reflow ?? anchor
+        if saved == nil && followsEnd {
+            if !jumping { target = bottom }
+        } else if let position, let index = index(for: position.id, nearest: true) {
+            followsEnd = false
+            let row = rows[index]
+            let height = layout.frames.height(index)
+            let proportional = restoring.map { $0.width != metrics.width } ?? (reflow != nil)
+            let distance = proportional && position.offset > 0 ? position.fraction * height : position.offset
+            let sameRow = row.matchesAnchor(position.id, in: items)
+            target = layout.frames.top(index) + (sameRow ? min(distance, height - 1) : 0) - list.contentInset.top
+            if saved != nil || reflow != nil {
+                let body = row.body(in: items)
+                let measured = body.flatMap { texts[$0.id] }
+                // TextKit has already rewrapped the visible text. Anchor that first frame too.
+                if sameRow, measured != nil, let line = position.line { lineTarget = (index, line) }
+                if body?.text.isEmpty != false || (measured?.metrics == metrics && measured?.revision == body?.revision) {
+                    if !isCached { restoring = nil }
+                    reflow = nil
+                }
+            }
+        } else {
+            reflow = nil
+            if followsEnd && !jumping { target = bottom }
+        }
+        // Dismissing the keyboard can move the bottom above the requested line.
+        // Keep that line for the next resize, even while UIKit clamps the offset.
+        var requested = target
+        let top = -list.contentInset.top
+        if list.isDragging || list.isDecelerating {
+            // A streamed token can change the content size mid-bounce. Preserve
+            // UIKit's elastic distance until the user's gesture settles.
+            let previousBottom = max(top, list.contentSize.height + list.contentInset.bottom - viewport.height)
+            let stretch = followsEnd ? max(0, list.contentOffset.y - previousBottom) : 0
+            target = max(min(top, list.contentOffset.y), min(bottom, target)) + stretch
+        } else {
+            target = max(top, min(bottom, target))
+        }
+        UIView.performWithoutAnimation {
+            switch changes {
+            case .reload:
+                list.reloadData()
+            case .insert(let paths):
+                list.insertItems(at: paths)
+            case .history(let remove, let insert):
+                // Give UIKit the final viewport before it requests cells for the new page.
+                layout.historyOffset = target
+                list.performBatchUpdates {
+                    list.deleteItems(at: remove.map { IndexPath(item: $0, section: 0) })
+                    list.insertItems(at: insert.map { IndexPath(item: $0, section: 0) })
+                }
+                layout.historyOffset = nil
+            case nil:
+                // UIKit applies this delta to the in-flight pan or deceleration.
+                layout.adjustOffset(by: target - list.contentOffset.y)
+            }
+            list.layoutIfNeeded()
+            if (changes != nil || !jumping), abs(list.contentOffset.y - target) > 0.5 {
+                list.contentOffset.y = target
+                list.layoutIfNeeded()
+            }
+            if let (index, line) = lineTarget,
+               let cell = list.cellForItem(at: IndexPath(item: index, section: 0)) as? TimelineCell {
+                configure(cell, at: index)
+                if let offset = cell.offset(for: line) {
+                    // Narrowing can put this line below the old cell's bottom. Let the
+                    // rewrapped text extend the row until the worker returns its final size.
+                    let extra = reflow == nil ? 0 : cell.overflowHeight
+                    if extra > 0 { layout.frames.resize([index: layout.frames.height(index) + extra]) }
+                    requested = layout.frames.top(index) + offset - list.contentInset.top
+                    let delta = max(top, min(bottom, requested)) - list.contentOffset.y
+                    if extra > 0 || abs(delta) > 0.5 {
+                        layout.adjustOffset(by: delta)
+                        list.layoutIfNeeded()
+                    }
+                }
+            }
+        }
+        updating = false
+        rememberPosition(at: !followsEnd && requested > bottom ? requested : nil)
+        renderNearby()
+        if !isCached, !items.isEmpty, let saved = restoring, let id = saved.anchor?.id, index(for: id, nearest: true) == nil {
+            guard let request = pages.request(for: saved.entryID, ordinal: saved.ordinal, run: saved.run) else {
+                restoring = nil
+                return
+            }
+            if loading == nil, requestedPages != pages {
+                requestedPages = pages
+                load(request)
+            }
+        }
+    }
+
+    func showMessageIndex() {
+        guard presentedViewController == nil else { return }
+        let index = MessageIndexController(style: .plain)
+        messageIndex = index
+        index.select = { [weak self] id in
+            if let id { self?.jumpToMessage(id) }
+            else { self?.scrollToBottom() }
+        }
+        index.loadEarlier = { [weak self] in self?.load($0) }
+        updateMessageIndex()
+        let nav = UINavigationController(rootViewController: index)
+        nav.sheetPresentationController?.detents = [.medium(), .large()]
+        nav.sheetPresentationController?.prefersGrabberVisible = true
+        present(nav, animated: true)
+    }
+
+    private func updateMessageIndex() {
+        guard let messageIndex else { return }
+        let row = followsEnd ? nil : anchor.flatMap { index(for: $0.id) }
+        let end = row.map { rows[$0].range.upperBound } ?? items.count
+        let current = items[..<end].last { $0.kind == .user }
+        messageIndex.update(items, current: current?.id, pages: isCached ? TimelinePages() : pages, loading: loading)
+    }
+
+    func jumpToMessage(_ id: String) {
+        guard let index = indices[.item(id)] else { return }
+        restoring = nil
+        reflow = nil
+        jumpingToMatch = false
+        jumping = false
+        followsEnd = false
+        list.setContentOffset(CGPoint(x: 0, y: min(bottom, layout.frames.top(index) - list.contentInset.top)), animated: false)
+        list.layoutIfNeeded()
+        rememberPosition()
+        renderNearby()
+        onReadingStopped?()
+        UIAccessibility.post(notification: .layoutChanged, argument: list.cellForItem(at: IndexPath(item: index, section: 0)))
+    }
+
+    func followAfterSend() {
+        // An acknowledgement can arrive after the reader has moved into history.
+        guard followsEnd, restoring == nil, !list.isTracking, !list.isDecelerating else { return }
+        scrollToBottom()
+    }
+
+    func scrollToBottom(animated: Bool = true) {
+        jumpingToMatch = false
+        restoring = nil
+        followsEnd = true
+        reflow = nil
+        jumping = animated && !UIAccessibility.isReduceMotionEnabled && bottom - list.contentOffset.y > 1
+        if jumping && bottom - list.contentOffset.y > viewport.height * 2 {
+            list.contentOffset.y = bottom - viewport.height
+        }
+        list.setContentOffset(CGPoint(x: 0, y: bottom), animated: jumping)
+        jump.isHidden = true
+        onReadingStopped?()
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        beginReading()
+    }
+
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        beginReading()
+        return true
+    }
+
+    private func beginReading() {
+        jumpingToMatch = false
+        restoring = nil
+        jumping = false
+        followsEnd = false
+        reflow = nil
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !updating, viewport != .zero, viewport == list.bounds.size, list.contentOffset.y != recordedOffset else { return }
+        if list.isDragging || list.isDecelerating || (!jumping && !list.isTracking) {
+            reflow = nil
+            followsEnd = bottom - list.contentOffset.y <= 1
+        }
+        rememberPosition()
+        renderNearby()
+        if !followsEnd, list.contentOffset.y + list.contentInset.top < viewport.height * 0.45,
+           !requestedEarlier, (list.isDragging || list.isDecelerating) {
+            load(.earlier)
+        }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { onReadingStopped?() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { onReadingStopped?() }
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { onReadingStopped?() }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        guard jumping else { return }
+        jumping = false
+        applyPosition()
+    }
+
+    private func load(_ request: TimelineRequest) {
+        guard !isCached, loading == nil else { return }
+        if request == .earlier {
+            guard pages.top != nil else { return }
+            requestedEarlier = true
+        }
+        onLoadEarlier?(request)
+    }
+
+    private var nearby: Range<Int> {
+        layout.frames.rows(in: list.bounds.insetBy(dx: 0, dy: -viewport.height * 2))
+    }
+
+    private func refresh(measured: [Int] = []) {
+        var heights: [Int: CGFloat] = [:]
+        let window = nearby
+        for index in measured where !window.contains(index) {
+            let height = height(for: rows[index])
+            if height != layout.frames.height(index) { heights[index] = height }
+        }
+        for index in window {
+            let height = height(for: rows[index])
+            if height != layout.frames.height(index) { heights[index] = height }
+        }
+        if !heights.isEmpty || restoring != nil || reflow != nil {
+            layout.frames.resize(heights)
+            applyPosition()
+        }
+        configureVisibleCells()
+        jumpToMatchIfReady()
+        renderNearby()
+    }
+
+    private func configureVisibleCells() {
+        for case let cell as TimelineCell in list.visibleCells {
+            if let index = list.indexPath(for: cell)?.item { configure(cell, at: index) }
+        }
+    }
+
+    // One worker drains the latest viewport, visible rows first. If a token
+    // arrives during layout, show the completed version and skip superseded edits.
+    private func renderNearby() {
+        guard rendering == nil, !rows.isEmpty else { return }
+        let window = nearby
+        guard readyWindow != window else { return }
+        let visible = layout.frames.rows(in: list.bounds)
+        var batch: [TimelineItem] = []
+        for prioritizeVisible in [true, false] {
+            for index in window where visible.contains(index) == prioritizeVisible {
+                guard let item = rows[index].body(in: items), !item.text.isEmpty else {
+                    // A collapsed step has no text measurement to refresh its Dynamic Type height.
+                    if height(for: rows[index]) != layout.frames.height(index) { refresh(); return }
+                    continue
+                }
+                if let text = texts[item.id], text.revision == item.revision, text.metrics == metrics { continue }
+                batch.append(item)
+                if batch.count == 4 { break }
+            }
+            if batch.count == 4 { break }
+        }
+        guard !batch.isEmpty else { readyWindow = window; return }
+        if texts.count > 192 { trimTextCache(keeping: window) }
+        let metrics = self.metrics
+        let work = batch.map { ($0, texts[$0.id]) }
+        rendering = Task { [weak self] in
+            let results = await Task.detached(priority: .userInitiated) {
+                work.map { item, previous in
+                    autoreleasepool { (item.id, TimelineText(item: item, metrics: metrics, previous: previous)) }
+                }
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            rendering = nil
+            guard self.metrics == metrics else { renderNearby(); return }
+            for (id, text) in results {
+                evictedHeights[id] = nil
+                texts[id] = text
+            }
+            refresh(measured: results.compactMap { self.indices[.item($0.0)] })
+        }
+    }
+
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        trimTextCache(keeping: nearby, count: texts.count)
+    }
+
+    private func trimTextCache(keeping window: Range<Int>, count: Int = 16) {
+        let middle = window.lowerBound + window.count / 2
+        let candidates = texts.keys.compactMap { id -> (String, Int)? in
+            guard let index = indices[.item(id)] else { return (id, .max) }
+            return window.contains(index) ? nil : (id, abs(index - middle))
+        }
+        for (id, _) in candidates.sorted(by: { $0.1 > $1.1 }).prefix(count) {
+            if let index = indices[.item(id)] { evictedHeights[id] = layout.frames.height(index) }
+            texts[id] = nil
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { rows.count }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "message", for: indexPath) as! TimelineCell
+        configure(cell, at: indexPath.item)
+        return cell
+    }
+
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if let cell = cell as? TimelineCell { configure(cell, at: indexPath.item) }
+    }
+
+    private func configure(_ cell: TimelineCell, at index: Int) {
+        let row = rows[index]
+        let item = row.body(in: items)
+        cell.openURL = onOpenURL
+        cell.openAttachment = onOpenAttachment
+        cell.thumbnail = thumbnail
+        cell.workspaceThumbnail = workspaceThumbnail
+        cell.quote = onQuote
+        cell.activate = { [weak self] in self?.activate(row.id) }
+        let text = item.flatMap { texts[$0.id] }
+        var header = row.header(in: items, loading: loading != nil && loading == row.id.request)
+        if row.id.request != nil { header?.enabled = loading == nil && !isCached }
+        cell.openSender = nil
+        if let sender = item?.sender, let source = sender.source {
+            header = sender.header(threadTitle: senderTitle?(source))
+            header?.enabled = onOpenSender != nil
+            cell.openSender = { [weak self] in self?.onOpenSender?(source) }
+        }
+        cell.configure(header: header, item: item,
+                       text: text, metrics: metrics, userExpansion: row.userExpansion(in: items, metrics: metrics, text: text))
+        cell.showMatch(item?.id == match?.id ? match?.range : nil)
+    }
+
+    private func activate(_ id: TimelineRow.ID) {
+        guard let index = indices[id] else { return }
+        if let request = id.request {
+            if case .work(let anchor) = id, loading == nil,
+               let cursor = items[rows[index].range.lowerBound - 1].raw["deferredWork"]["cursor"].string {
+                openingSteps = (anchor, cursor)
+            }
+            load(request)
+            return
+        }
+        let row = rows[index]
+        let item = items[row.range.lowerBound]
+        if case .item = id {
+            if item.raw["type"] == "subagent" {
+                onSelectItem?(item)
+                return
+            }
+            if !row.expanded, ["command_execution", "dynamic_tool", "file_change", "web_search", "file_search"].contains(item.raw["type"].string) {
+                showDetails(item)
+                return
+            }
+        }
+        guard item.kind == .user || row.header(in: items, loading: false)?.disclosure != nil else {
+            onSelectItem?(item)
+            return
+        }
+        if !open.insert(id).inserted { open.remove(id) }
+        followsEnd = false
+        rebuild()
+    }
+
+    private func showDetails(_ item: TimelineItem) {
+        let detail = TimelineToolController(item: item, load: loadItem)
+        detail.openAttachment = onOpenAttachment
+        present(UINavigationController(rootViewController: detail), animated: true)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
+        let row = rows[indexPath.item]
+        guard case .item = row.id else { return nil }
+        let item = items[row.range.lowerBound]
+        let cell = collectionView.cellForItem(at: indexPath) as? TimelineCell
+        let code = cell?.code(at: point)
+        let selectable = row.body(in: items) != nil
+        let title = item.createdAt?.formatted(date: .abbreviated, time: .shortened) ?? ""
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            var actions: [UIAction] = []
+            if item.kind == .tool || item.raw["type"] == "dynamic_tool" {
+                actions.append(UIAction(title: String(localized: "Details"), image: UIImage(systemName: "info.circle")) { [weak self] _ in
+                    self?.showDetails(item)
+                })
+            }
+            if let code {
+                actions.append(UIAction(title: String(localized: "Copy code"), image: UIImage(systemName: "chevron.left.forwardslash.chevron.right")) { _ in
+                    UIPasteboard.general.string = code
+                })
+            }
+            if !item.text.isEmpty {
+                actions.append(UIAction(title: String(localized: "Copy message"), image: UIImage(systemName: "doc.on.doc")) { _ in
+                    UIPasteboard.general.string = item.text
+                })
+                if selectable {
+                    actions.append(UIAction(title: String(localized: "Select text"), image: UIImage(systemName: "character.cursor.ibeam")) { [weak cell] _ in
+                        cell?.selectMessage()
+                    })
+                }
+                if let quote = self?.onQuote {
+                    actions.append(UIAction(title: String(localized: "Quote"), image: UIImage(systemName: "text.quote")) { _ in quote(item.text) })
+                }
+                actions.append(UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self, weak cell] _ in
+                    guard let self, let cell else { return }
+                    let sheet = UIActivityViewController(activityItems: [item.text], applicationActivities: nil)
+                    sheet.popoverPresentationController?.sourceView = cell
+                    sheet.popoverPresentationController?.sourceRect = cell.bounds
+                    present(sheet, animated: true)
+                })
+            }
+            if item.status == "failed", let retry = self?.onRetry {
+                actions.append(UIAction(title: String(localized: "Retry"), image: UIImage(systemName: "arrow.clockwise")) { _ in retry(item) })
+            }
+            if let action = self?.forkAction?(item) { actions.append(action) }
+            if item.kind == .user, self?.canRewind?(item) == true, let rewind = self?.onRewind {
+                actions.append(UIAction(title: String(localized: "Edit from here"), image: UIImage(systemName: "arrow.uturn.backward")) { _ in rewind(item) })
+            }
+            return UIMenu(title: title, children: actions)
+        }
+    }
+}
+
+extension TimelineViewController: UIFindInteractionDelegate {
+    func findInThread() {
+        loadViewIfNeeded()
+        find.presentFindNavigator(showingReplace: false)
+    }
+
+    func findInThread(_ query: String, messageID: String? = nil) {
+        loadViewIfNeeded()
+        restoring = nil
+        pendingFind = (query, messageID)
+        find.searchText = query
+        find.presentFindNavigator(showingReplace: false)
+        startPendingFind()
+    }
+
+    private func startPendingFind() {
+        guard let pendingFind, let findSession else { return }
+        self.pendingFind = nil
+        findSession.seek(pendingFind.query, messageID: pendingFind.messageID)
+    }
+
+    private func updateSearch() {
+        findSession?.update(items: items, metrics: metrics, pages: pages,
+                            loadingEarlier: loading != nil, isCached: isCached)
+    }
+
+    private func showMoreResults(_ visible: Bool) {
+        guard visible else {
+            moreResults?.removeFromSuperview()
+            moreResults = nil
+            return
+        }
+        guard moreResults == nil else { return }
+        var config = UIButton.Configuration.filled()
+        config.title = String(localized: "Search older messages")
+        config.image = UIImage(systemName: "arrow.up")
+        config.imagePadding = 6
+        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            self?.findSession?.continueSearch()
+        })
+        button.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            button.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            button.widthAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.widthAnchor, constant: -24),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        ])
+        moreResults = button
+    }
+
+    func findInteraction(_ interaction: UIFindInteraction, sessionFor view: UIView) -> UIFindSession? {
+        let session = TimelineFindSession()
+        session.interaction = interaction
+        session.findEntry = findEntry
+        session.loadEarlier = { [weak self, weak session] in
+            guard let self, let request = pages.request(for: session?.historyTarget) ?? pages.next else { return }
+            load(request)
+        }
+        session.showMore = { [weak self] in self?.showMoreResults($0) }
+        session.onHighlight = { [weak self] in self?.reveal($0, itemID: $1) }
+        findSession = session
+        updateSearch()
+        return session
+    }
+
+    func findInteraction(_ interaction: UIFindInteraction, didBegin session: UIFindSession) {
+        onFindVisibility?(true)
+        startPendingFind()
+    }
+
+    func findInteraction(_ interaction: UIFindInteraction, didEnd session: UIFindSession) {
+        session.invalidateFoundResults()
+        findSession = nil
+        if filter.revealed != nil {
+            filter.revealed = nil
+            rebuild()
+        }
+        onFindVisibility?(false)
+    }
+
+    private func reveal(_ result: TimelineMatch?, itemID: String?) {
+        match = result
+        jumpingToMatch = false
+        let target = result?.id ?? itemID
+        if filter.mode != .showAll, filter.revealed != target {
+            filter.revealed = target
+            rebuild()
+        }
+        guard let id = target, let index = index(for: .item(id)) else { configureVisibleCells(); return }
+        restoring = nil
+        reflow = nil
+        jumping = false
+        followsEnd = false
+        let row = rows[index]
+        var changed = false
+        if case .group = row.id { changed = open.insert(row.id).inserted }
+        if let item = items[row.range].first(where: { $0.id == id }), [.user, .tool, .reasoning].contains(item.kind) {
+            changed = open.insert(.item(item.id)).inserted || changed
+        }
+        if changed { rebuild() }
+        guard let destination = indices[.item(id)] else { return }
+        list.contentOffset.y = min(bottom, layout.frames.top(destination) - list.contentInset.top)
+        list.layoutIfNeeded()
+        configureVisibleCells()
+        jumpingToMatch = result != nil
+        jumpToMatchIfReady()
+        renderNearby()
+    }
+
+    private func jumpToMatchIfReady() {
+        guard jumpingToMatch, let match, let index = indices[.item(match.id)],
+              texts[match.id]?.metrics == metrics,
+              let cell = list.cellForItem(at: IndexPath(item: index, section: 0)) as? TimelineCell,
+              let top = cell.matchTop else { return }
+        jumpingToMatch = false
+        let visibleHeight = viewport.height - list.contentInset.top - list.contentInset.bottom
+        let target = layout.frames.top(index) + top - list.contentInset.top - visibleHeight / 3
+        list.contentOffset.y = max(-list.contentInset.top, min(bottom, target))
+        followsEnd = false
+        rememberPosition()
+    }
+}

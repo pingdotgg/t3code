@@ -1,0 +1,781 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		01EDB66A8AFD6641E55B8CFF /* app-icon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 37787CCB5ADB76807B55807E /* app-icon.icon */; };
+		20B475925811560CEABA5D44 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF95A41B5BA111371975632E /* ShareViewController.swift */; };
+		309F30DEAF94B21035BAD9F0 /* TerminalTextSelectionViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF559DB1DACED294A66C4D5F /* TerminalTextSelectionViewController.swift */; };
+		44744B01E611DD00DE2E02A6 /* ghostty-vt.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 63119D8B7501D5ABCF6BACF1 /* ghostty-vt.xcframework */; };
+		61BA4F51292D920853EFAC4D /* t3-black-web-icon-512x512.png in Resources */ = {isa = PBXBuildFile; fileRef = FD7E42B1CD08328E7E642EEC /* t3-black-web-icon-512x512.png */; };
+		70CFF573FABC2CEDA0458519 /* VTTerminalViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C451E7378EEF6B0F5B4F15 /* VTTerminalViewport.swift */; };
+		81020F9D5736A8306A1F4F4C /* TerminalTextSelectionViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF559DB1DACED294A66C4D5F /* TerminalTextSelectionViewController.swift */; };
+		898E85CF7D88CCBF22205647 /* t3-black-web-icon-512x512.png in Resources */ = {isa = PBXBuildFile; fileRef = FD7E42B1CD08328E7E642EEC /* t3-black-web-icon-512x512.png */; };
+		8BE51E30F337CDC2CA963E93 /* VTTerminalViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C451E7378EEF6B0F5B4F15 /* VTTerminalViewport.swift */; };
+		A2C74D2DADEE3C976EFFEA8E /* ClerkKit in Frameworks */ = {isa = PBXBuildFile; productRef = 30B95289916206D383796EC1 /* ClerkKit */; };
+		A3922F197E91FE59C957B7DE /* ghostty-vt.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 63119D8B7501D5ABCF6BACF1 /* ghostty-vt.xcframework */; };
+		C23007FAA655E6508483257E /* ClerkKit in Frameworks */ = {isa = PBXBuildFile; productRef = 184A5866DDA81202E430D949 /* ClerkKit */; };
+		D85E0BECECEF5760CC7018B3 /* app-icon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 37787CCB5ADB76807B55807E /* app-icon.icon */; };
+		E22881838CD458296090E0DE /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 280C8804CB2EB270F4D0B166 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		361E7685A22AC58457874D5E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A060CA24E5DB388234972713 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AFAB080F69F230CB7547CA0B;
+			remoteInfo = ShareExtension;
+		};
+		B8717FFEC79A0F6C5120843D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A060CA24E5DB388234972713 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 6A28137574E5FE8053FC045F;
+			remoteInfo = T3Code;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		EE2DA65694FB8C9CD4BA88A9 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				E22881838CD458296090E0DE /* ShareExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		280C8804CB2EB270F4D0B166 /* ShareExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		28C451E7378EEF6B0F5B4F15 /* VTTerminalViewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VTTerminalViewport.swift; sourceTree = "<group>"; };
+		37787CCB5ADB76807B55807E /* app-icon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = "app-icon.icon"; sourceTree = "<group>"; };
+		63119D8B7501D5ABCF6BACF1 /* ghostty-vt.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = "ghostty-vt.xcframework"; path = "../mobile/modules/t3-terminal/Vendor/libghostty-vt/ghostty-vt.xcframework"; sourceTree = "<group>"; };
+		6C2E439D4294F9ADBAAFF849 /* T3Code.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = T3Code.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA4C5728CFFBAF7D9BDD43F1 /* T3CodeTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = T3CodeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AC416987D26CF26968D15432 /* T3CodePersonal.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = T3CodePersonal.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BF559DB1DACED294A66C4D5F /* TerminalTextSelectionViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalTextSelectionViewController.swift; sourceTree = "<group>"; };
+		DF95A41B5BA111371975632E /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
+		FD7E42B1CD08328E7E642EEC /* t3-black-web-icon-512x512.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "t3-black-web-icon-512x512.png"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		1DA59966E252C4B34E886E08 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		32322F6606D783A07A34C484 /* Sources/Localization */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = Sources/Localization;
+			sourceTree = "<group>";
+		};
+		9F98890FD2C896400BF26A51 /* Tests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		F7C98985A2C6A7BDF8DDC10B /* Sources */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		1352AE5242BBA5613892014E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C23007FAA655E6508483257E /* ClerkKit in Frameworks */,
+				A3922F197E91FE59C957B7DE /* ghostty-vt.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2108388F383776C1297406BE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A2C74D2DADEE3C976EFFEA8E /* ClerkKit in Frameworks */,
+				44744B01E611DD00DE2E02A6 /* ghostty-vt.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0B723E0A440BC325A611E311 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				63119D8B7501D5ABCF6BACF1 /* ghostty-vt.xcframework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		46CFABC4C4FC80619921335F /* ShareExtension */ = {
+			isa = PBXGroup;
+			children = (
+				DF95A41B5BA111371975632E /* ShareViewController.swift */,
+			);
+			path = ShareExtension;
+			sourceTree = "<group>";
+		};
+		6AFFBC4EE7E09EBB4022914C /* prod */ = {
+			isa = PBXGroup;
+			children = (
+				37787CCB5ADB76807B55807E /* app-icon.icon */,
+				FD7E42B1CD08328E7E642EEC /* t3-black-web-icon-512x512.png */,
+			);
+			name = prod;
+			path = ../../assets/prod;
+			sourceTree = "<group>";
+		};
+		7CFE6D09F5A2F799372594F8 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				280C8804CB2EB270F4D0B166 /* ShareExtension.appex */,
+				6C2E439D4294F9ADBAAFF849 /* T3Code.app */,
+				AC416987D26CF26968D15432 /* T3CodePersonal.app */,
+				AA4C5728CFFBAF7D9BDD43F1 /* T3CodeTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		8CA83B85BE186420C3E438D7 /* ios */ = {
+			isa = PBXGroup;
+			children = (
+				BF559DB1DACED294A66C4D5F /* TerminalTextSelectionViewController.swift */,
+				28C451E7378EEF6B0F5B4F15 /* VTTerminalViewport.swift */,
+			);
+			name = ios;
+			path = "../mobile/modules/t3-terminal/ios";
+			sourceTree = "<group>";
+		};
+		8FA5DBD69DFE698E78E4F75C = {
+			isa = PBXGroup;
+			children = (
+				8CA83B85BE186420C3E438D7 /* ios */,
+				6AFFBC4EE7E09EBB4022914C /* prod */,
+				1DA59966E252C4B34E886E08 /* Shared */,
+				46CFABC4C4FC80619921335F /* ShareExtension */,
+				F7C98985A2C6A7BDF8DDC10B /* Sources */,
+				32322F6606D783A07A34C484 /* Sources/Localization */,
+				9F98890FD2C896400BF26A51 /* Tests */,
+				0B723E0A440BC325A611E311 /* Frameworks */,
+				7CFE6D09F5A2F799372594F8 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		6A28137574E5FE8053FC045F /* T3Code */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3DDD7AE25585C35AAA0B822B /* Build configuration list for PBXNativeTarget "T3Code" */;
+			buildPhases = (
+				8B2C9B791F8C203B4259C7C1 /* Sources */,
+				8BD204B7D5C77D48EA454F46 /* Resources */,
+				1352AE5242BBA5613892014E /* Frameworks */,
+				EE2DA65694FB8C9CD4BA88A9 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5D001B5A9EB5BF68396139B8 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				1DA59966E252C4B34E886E08 /* Shared */,
+				F7C98985A2C6A7BDF8DDC10B /* Sources */,
+			);
+			name = T3Code;
+			packageProductDependencies = (
+				184A5866DDA81202E430D949 /* ClerkKit */,
+			);
+			productName = T3Code;
+			productReference = 6C2E439D4294F9ADBAAFF849 /* T3Code.app */;
+			productType = "com.apple.product-type.application";
+		};
+		AFAB080F69F230CB7547CA0B /* ShareExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 02EC1AEB412C7FBD25D8EDF0 /* Build configuration list for PBXNativeTarget "ShareExtension" */;
+			buildPhases = (
+				42AA8B871F9884F7F567F8EC /* Sources */,
+				9BD310D262704C663616F442 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				32322F6606D783A07A34C484 /* Sources/Localization */,
+				1DA59966E252C4B34E886E08 /* Shared */,
+			);
+			name = ShareExtension;
+			packageProductDependencies = (
+			);
+			productName = ShareExtension;
+			productReference = 280C8804CB2EB270F4D0B166 /* ShareExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		E8CF2139E98D59796EDFF885 /* T3CodePersonal */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2022A33597376906ECBFE87D /* Build configuration list for PBXNativeTarget "T3CodePersonal" */;
+			buildPhases = (
+				6355A210359BB3A3C76F88E9 /* Sources */,
+				341FF15CBDA299F07141550A /* Resources */,
+				2108388F383776C1297406BE /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				1DA59966E252C4B34E886E08 /* Shared */,
+				F7C98985A2C6A7BDF8DDC10B /* Sources */,
+			);
+			name = T3CodePersonal;
+			packageProductDependencies = (
+				30B95289916206D383796EC1 /* ClerkKit */,
+			);
+			productName = T3CodePersonal;
+			productReference = AC416987D26CF26968D15432 /* T3CodePersonal.app */;
+			productType = "com.apple.product-type.application";
+		};
+		FB0FF8FC43E209BC11A39290 /* T3CodeTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 27DBB6416E34C1E6DA14829B /* Build configuration list for PBXNativeTarget "T3CodeTests" */;
+			buildPhases = (
+				182CE30108F3C4259FB8ED88 /* Sources */,
+				33A03F71FC54A756D19FFAB0 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				FFC0EC1F7709D493E2B5667D /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				9F98890FD2C896400BF26A51 /* Tests */,
+			);
+			name = T3CodeTests;
+			packageProductDependencies = (
+			);
+			productName = T3CodeTests;
+			productReference = AA4C5728CFFBAF7D9BDD43F1 /* T3CodeTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A060CA24E5DB388234972713 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					6A28137574E5FE8053FC045F = {
+						ProvisioningStyle = Automatic;
+					};
+					E8CF2139E98D59796EDFF885 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 2A6F9D488BB7B7D03A3A9904 /* Build configuration list for PBXProject "T3Code" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 8FA5DBD69DFE698E78E4F75C;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				FF41A151B0843D40142CAF9A /* XCRemoteSwiftPackageReference "clerk-ios" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 7CFE6D09F5A2F799372594F8 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				6A28137574E5FE8053FC045F /* T3Code */,
+				E8CF2139E98D59796EDFF885 /* T3CodePersonal */,
+				AFAB080F69F230CB7547CA0B /* ShareExtension */,
+				FB0FF8FC43E209BC11A39290 /* T3CodeTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		33A03F71FC54A756D19FFAB0 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		341FF15CBDA299F07141550A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				01EDB66A8AFD6641E55B8CFF /* app-icon.icon in Resources */,
+				898E85CF7D88CCBF22205647 /* t3-black-web-icon-512x512.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8BD204B7D5C77D48EA454F46 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D85E0BECECEF5760CC7018B3 /* app-icon.icon in Resources */,
+				61BA4F51292D920853EFAC4D /* t3-black-web-icon-512x512.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9BD310D262704C663616F442 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		182CE30108F3C4259FB8ED88 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		42AA8B871F9884F7F567F8EC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				20B475925811560CEABA5D44 /* ShareViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6355A210359BB3A3C76F88E9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				81020F9D5736A8306A1F4F4C /* TerminalTextSelectionViewController.swift in Sources */,
+				70CFF573FABC2CEDA0458519 /* VTTerminalViewport.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8B2C9B791F8C203B4259C7C1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				309F30DEAF94B21035BAD9F0 /* TerminalTextSelectionViewController.swift in Sources */,
+				8BE51E30F337CDC2CA963E93 /* VTTerminalViewport.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		5D001B5A9EB5BF68396139B8 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AFAB080F69F230CB7547CA0B /* ShareExtension */;
+			targetProxy = 361E7685A22AC58457874D5E /* PBXContainerItemProxy */;
+		};
+		FFC0EC1F7709D493E2B5667D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 6A28137574E5FE8053FC045F /* T3Code */;
+			targetProxy = B8717FFEC79A0F6C5120843D /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		284C8969EDDE081E5BCE286E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Resources/Sharing.entitlements;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.t3code.native.share;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				T3_SHARE_GROUP = group.com.t3tools.t3code.native;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		3606D22C907837849D1519ED /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.t3code.native.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/T3Code.app/T3Code";
+			};
+			name = Debug;
+		};
+		37FE85580145B935880DAAEB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.t3code.native.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/T3Code.app/T3Code";
+			};
+			name = Release;
+		};
+		6345FB3D1FF125DCAFD164CE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "app-icon";
+				CODE_SIGN_ENTITLEMENTS = Resources/Sharing.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"../mobile/modules/t3-terminal/Vendor/libghostty-vt\"",
+				);
+				INFOPLIST_FILE = Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.t3code.native;
+				SDKROOT = iphoneos;
+				T3_SHARE_GROUP = group.com.t3tools.t3code.native;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		954AB933D9D4ECC869933E43 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 0.1;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		BAC2CD38FEAD700C54168141 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "app-icon";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"../mobile/modules/t3-terminal/Vendor/libghostty-vt\"",
+				);
+				INFOPLIST_FILE = Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.t3code.native;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C03817931416B495243CDB19 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Resources/Sharing.entitlements;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.t3code.native.share;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				T3_SHARE_GROUP = group.com.t3tools.t3code.native;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		CDFFC8AB3C87FB12C076B256 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 0.1;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		E089DF6F2B0288236809E09D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "app-icon";
+				CODE_SIGN_ENTITLEMENTS = Resources/Sharing.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"../mobile/modules/t3-terminal/Vendor/libghostty-vt\"",
+				);
+				INFOPLIST_FILE = Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.t3code.native;
+				SDKROOT = iphoneos;
+				T3_SHARE_GROUP = group.com.t3tools.t3code.native;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		E5FBCD0C8FF510A702362E7B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "app-icon";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"../mobile/modules/t3-terminal/Vendor/libghostty-vt\"",
+				);
+				INFOPLIST_FILE = Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.t3code.native;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		02EC1AEB412C7FBD25D8EDF0 /* Build configuration list for PBXNativeTarget "ShareExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				284C8969EDDE081E5BCE286E /* Debug */,
+				C03817931416B495243CDB19 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		2022A33597376906ECBFE87D /* Build configuration list for PBXNativeTarget "T3CodePersonal" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BAC2CD38FEAD700C54168141 /* Debug */,
+				E5FBCD0C8FF510A702362E7B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		27DBB6416E34C1E6DA14829B /* Build configuration list for PBXNativeTarget "T3CodeTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3606D22C907837849D1519ED /* Debug */,
+				37FE85580145B935880DAAEB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		2A6F9D488BB7B7D03A3A9904 /* Build configuration list for PBXProject "T3Code" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CDFFC8AB3C87FB12C076B256 /* Debug */,
+				954AB933D9D4ECC869933E43 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		3DDD7AE25585C35AAA0B822B /* Build configuration list for PBXNativeTarget "T3Code" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E089DF6F2B0288236809E09D /* Debug */,
+				6345FB3D1FF125DCAFD164CE /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		FF41A151B0843D40142CAF9A /* XCRemoteSwiftPackageReference "clerk-ios" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/clerk/clerk-ios.git";
+			requirement = {
+				kind = exactVersion;
+				version = 1.7.5;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		184A5866DDA81202E430D949 /* ClerkKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = FF41A151B0843D40142CAF9A /* XCRemoteSwiftPackageReference "clerk-ios" */;
+			productName = ClerkKit;
+		};
+		30B95289916206D383796EC1 /* ClerkKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = FF41A151B0843D40142CAF9A /* XCRemoteSwiftPackageReference "clerk-ios" */;
+			productName = ClerkKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = A060CA24E5DB388234972713 /* Project object */;
+}

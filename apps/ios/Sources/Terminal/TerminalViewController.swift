@@ -1,0 +1,440 @@
+import UIKit
+
+final class TerminalViewController: UIViewController {
+    private let rpc: RPCClient
+    private let cwd: String
+    private let worktreePath: String?
+    private let canRead: Bool
+    private let canOperate: Bool
+    private var sessions: TerminalTabs
+    private var selection: String?
+    private var opened = false
+    private var stopped = false
+    private var writer: TerminalWriter?
+    private var metadata: Task<Void, Never>?
+    private var attachment: Task<Void, Never>?
+    private var connection: Task<Void, Never>?
+    private var resizing: Task<Void, Never>?
+    private var sentGrid: TerminalGrid?
+
+    private let surface = TerminalSurface()
+    private lazy var keyboard = UIBarButtonItem(
+        image: UIImage(systemName: "keyboard"),
+        primaryAction: UIAction { [weak self] _ in self?.surface.focus() }
+    )
+    private let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: nil)
+    private let status = UILabel()
+    private let retry = UIButton(configuration: .plain())
+    private lazy var notice = UIStackView(arrangedSubviews: [status, retry])
+
+    init(rpc: RPCClient, environment: SavedEnvironment, cwd: String, threadID: String, worktreePath: String? = nil) {
+        self.rpc = rpc
+        self.cwd = cwd
+        self.worktreePath = worktreePath
+        canRead = environment.permissions.contains("terminal:read")
+        canOperate = environment.permissions.contains("terminal:operate")
+        sessions = TerminalTabs(threadID: threadID)
+        super.init(nibName: nil, bundle: nil)
+        title = String(localized: "Terminal")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    deinit {
+        metadata?.cancel()
+        attachment?.cancel()
+        connection?.cancel()
+        resizing?.cancel()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged),
+                                               name: ReadingPreferences.didChange, object: nil)
+        surface.fontSize = ReadingPreferences().terminalSize
+        keyboard.accessibilityLabel = String(localized: "Show keyboard")
+        more.accessibilityLabel = String(localized: "Terminal actions")
+        navigationItem.largeTitleDisplayMode = .never
+        navigationItem.rightBarButtonItems = canOperate ? [more, keyboard] : [more]
+
+        status.font = .preferredFont(forTextStyle: .subheadline)
+        status.adjustsFontForContentSizeCategory = true
+        status.textColor = .secondaryLabel
+        status.numberOfLines = 0
+        retry.addAction(UIAction { [weak self] _ in self?.retryConnection() }, for: .touchUpInside)
+        retry.setContentCompressionResistancePriority(.required, for: .horizontal)
+        notice.isLayoutMarginsRelativeArrangement = true
+        notice.directionalLayoutMargins = .init(top: 0, leading: 10, bottom: 0, trailing: 10)
+
+        surface.alpha = 0
+        surface.onInput = { [weak self] text, reply in self?.writer?.write(text, reply: reply) }
+        surface.onPaste = { [weak self] in self?.pasteText() }
+        surface.onSelectText = { [weak self] text in
+            guard let self else { return }
+            let controller = TerminalTextSelectionViewController(
+                text: text, font: .monospacedSystemFont(ofSize: max(14, surface.fontSize), weight: .regular))
+            present(UINavigationController(rootViewController: controller), animated: true)
+        }
+        surface.onResize = { [weak self] _ in self?.sendSizeIfNeeded() }
+        let stack = UIStackView(arrangedSubviews: [notice, surface])
+        stack.axis = .vertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 6),
+            stack.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -6),
+            stack.topAnchor.constraint(equalTo: safe.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+        ])
+        show(String(localized: "Connecting…"))
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        connect()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        disconnect()
+    }
+
+    private func connect() {
+        disconnect()
+        guard canRead || canOperate else {
+            show(String(localized: "You do not have terminal access."))
+            return
+        }
+        connection = Task { [weak self, rpc] in
+            for await event in await rpc.statusUpdates() {
+                guard !Task.isCancelled else { return }
+                if case .disconnected = event {
+                    self?.writer = nil
+                    self?.show(String(localized: "Reconnecting…"))
+                }
+            }
+        }
+        guard canRead else {
+            attach(selection ?? "term-1")
+            return
+        }
+        metadata = Task { [weak self, rpc] in
+            do {
+                for try await event in try await rpc.stream("subscribeTerminalMetadata", [:]) {
+                    guard !Task.isCancelled else { return }
+                    self?.receiveMetadata(event)
+                }
+            } catch {
+                if !Task.isCancelled { self?.show(error.localizedDescription, action: String(localized: "Retry")) }
+            }
+        }
+    }
+
+    private func disconnect() {
+        metadata?.cancel()
+        connection?.cancel()
+        detach()
+    }
+
+    private func detach() {
+        attachment?.cancel()
+        attachment = nil
+        resizing?.cancel()
+        resizing = nil
+        writer = nil
+        surface.isWritable = false
+        stopped = false
+        sentGrid = nil
+    }
+
+    private func receiveMetadata(_ event: JSON) {
+        guard sessions.receive(event) else { return }
+        if event["type"] == "remove", event["terminalId"].string == selection {
+            closed()
+        } else if attachment == nil {
+            if let selection, sessions.tabs.contains(where: { $0.id == selection }) {
+                attach(selection)
+            } else if let id = sessions.preferred {
+                attach(id)
+            } else if !opened && canOperate {
+                attach(sessions.nextID, start: true)
+            } else {
+                selection = nil
+                surface.alpha = 0
+                show(String(localized: "No open terminals."), action: canOperate ? String(localized: "New Terminal") : nil)
+            }
+        } else {
+            updateControls()
+        }
+    }
+
+    private func target(_ id: String) -> JSON {
+        ["threadId": .string(sessions.threadID), "terminalId": .string(id)]
+    }
+
+    private func attach(_ id: String, start: Bool = false) {
+        detach()
+        opened = true
+        selection = id
+        surface.alpha = 0
+        show(String(localized: "Connecting…"))
+        var parameters = target(id)
+        if canOperate {
+            if let tab = sessions.tabs.first(where: { $0.id == id }) {
+                parameters["cwd"] = .string(tab.cwd)
+                parameters["worktreePath"] = tab.worktreePath.map(JSON.string) ?? .null
+            } else {
+                parameters["cwd"] = .string(cwd)
+                parameters["worktreePath"] = worktreePath.map(JSON.string) ?? .null
+            }
+            parameters["restartIfNotRunning"] = .bool(start)
+            parameters["maxHistoryBytes"] = 524288
+            if let grid = surface.grid { parameters = grid.applying(to: parameters) }
+        }
+        let method = canOperate ? "terminal.attach" : "terminal.observe"
+        attachment = Task { [weak self, rpc, parameters] in
+            do {
+                for try await event in try await rpc.stream(method, parameters) {
+                    guard !Task.isCancelled else { return }
+                    self?.receive(event, id: id)
+                }
+            } catch {
+                if !Task.isCancelled {
+                    self?.writer = nil
+                    self?.show(error.localizedDescription, action: String(localized: "Retry"))
+                }
+            }
+        }
+    }
+
+    private func receive(_ event: JSON, id: String) {
+        switch event["type"] {
+        case "snapshot", "restarted":
+            let snapshot = event["snapshot"]
+            writer = nil
+            sentGrid = nil
+            resizing?.cancel()
+            resizing = nil
+            view.layoutIfNeeded()
+            guard surface.reset(history: snapshot["history"].string ?? "", size: snapshot) else {
+                show(String(localized: "Could not start the terminal display."), action: String(localized: "Retry"))
+                return
+            }
+            surface.alpha = 1
+            stopped = snapshot["status"] == "exited" || snapshot["status"] == "error"
+            if stopped {
+                show(
+                    snapshot["error"].string ?? String(localized: "The shell exited."),
+                    action: canOperate ? String(localized: "Restart") : nil)
+            } else if canOperate {
+                var destination = target(id)
+                if snapshot["supportsConditionalWrites"].bool == true, snapshot["pid"].int != nil {
+                    destination["expectedPid"] = snapshot["pid"]
+                }
+                writer = TerminalWriter(rpc: rpc, target: destination) { [weak self] error in
+                    self?.show(error.localizedDescription, action: String(localized: "Retry"))
+                }
+                show(nil)
+                sendSizeIfNeeded()
+            } else {
+                show(String(localized: "Read only"))
+            }
+        case "output":
+            if let data = event["data"].string { surface.feed(data) }
+        case "activity":
+            surface.updateSharedGrid(event)
+        case "cleared":
+            _ = surface.reset(history: event["pendingControlSequence"].string ?? "")
+        case "closed":
+            closed()
+        case "exited", "error":
+            writer = nil
+            stopped = true
+            let exit = event["exitCode"].int.map { String(localized: "The shell exited with code \($0).") }
+            show(
+                event["message"].string ?? exit ?? String(localized: "The shell exited."),
+                action: canOperate ? String(localized: "Restart") : nil)
+        default:
+            break
+        }
+    }
+
+    private func closed() {
+        let previous = selection
+        detach()
+        selection = nil
+        surface.alpha = 0
+        if let next = sessions.tabs.first(where: { $0.id != previous }) {
+            attach(next.id)
+        } else {
+            show(String(localized: "Terminal closed."), action: canOperate ? String(localized: "New Terminal") : nil)
+        }
+    }
+
+    private func retryConnection() {
+        if stopped, canOperate, let selection {
+            attach(selection, start: true)
+        } else if selection == nil, opened, canOperate {
+            attach(sessions.nextID, start: true)
+        } else {
+            connect()
+        }
+    }
+
+    private func sendSizeIfNeeded() {
+        guard writer != nil, resizing == nil, let id = selection, let grid = surface.grid, grid != sentGrid else { return }
+        sentGrid = grid
+        let payload = grid.applying(to: target(id))
+        resizing = Task { [weak self, rpc] in
+            do {
+                _ = try await rpc.call("terminal.resize", payload)
+            } catch {
+                if !Task.isCancelled { self?.show(error.localizedDescription, action: String(localized: "Retry")) }
+            }
+            guard !Task.isCancelled else { return }
+            self?.resizing = nil
+            self?.sendSizeIfNeeded()
+        }
+    }
+
+    private func show(_ message: String?, action: String? = nil) {
+        status.text = message
+        notice.isHidden = message == nil && action == nil
+        status.isHidden = message == nil
+        retry.configuration?.title = action
+        retry.isHidden = action == nil
+        updateControls()
+    }
+
+    @objc private func preferencesChanged() {
+        surface.fontSize = ReadingPreferences().terminalSize
+        updateControls()
+    }
+
+    private func updateControls() {
+        surface.isWritable = writer != nil
+        keyboard.isEnabled = writer != nil
+        navigationItem.title = sessions.tabs.first(where: { $0.id == selection })?.label ?? String(localized: "Terminal")
+        var choices = sessions.tabs.map { tab in
+            UIAction(
+                title: tab.label, subtitle: tab.running ? tab.cwd : String(localized: "Exited"),
+                state: tab.id == selection ? .on : .off
+            ) { [weak self] _ in
+                if self?.selection != tab.id { self?.attach(tab.id) }
+            }
+        }
+        if canOperate {
+            choices.append(
+                UIAction(title: String(localized: "New Terminal"), image: UIImage(systemName: "plus")) { [weak self] _ in
+                    guard let self else { return }
+                    self.attach(self.sessions.nextID, start: true)
+                })
+        }
+        navigationItem.titleMenuProvider = choices.isEmpty ? nil : { _ in UIMenu(children: choices) }
+
+        let range = ReadingPreferences.terminalRange
+        let step = ReadingPreferences.terminalStep
+        let smaller = max(range.lowerBound, surface.fontSize - step)
+        let larger = min(range.upperBound, surface.fontSize + step)
+        let automatic = ReadingPreferences().terminal == nil
+        var actions: [UIMenuElement] = [
+            UIMenu(
+                title: String(localized: "Text size"), options: .displayInline,
+                children: [
+                    UIAction(
+                        title: String(localized: "Smaller"), subtitle: ReadingPreferences.points(smaller),
+                        image: UIImage(systemName: "textformat.size.smaller"),
+                        attributes: surface.fontSize <= range.lowerBound ? .disabled : []
+                    ) { _ in
+                        ReadingPreferences.update { $0.terminal = smaller }
+                    },
+                    UIAction(
+                        title: String(localized: "Larger"), subtitle: ReadingPreferences.points(larger),
+                        image: UIImage(systemName: "textformat.size.larger"),
+                        attributes: surface.fontSize >= range.upperBound ? .disabled : []
+                    ) { _ in
+                        ReadingPreferences.update { $0.terminal = larger }
+                    },
+                    UIAction(
+                        title: String(localized: "Follow text size"), state: automatic ? .on : .off
+                    ) { _ in
+                        ReadingPreferences.update { $0.terminal = nil }
+                    },
+                ]),
+            UIAction(title: String(localized: "Select Text"), image: UIImage(systemName: "text.cursor")) { [weak self] _ in
+                self?.surface.selectText()
+            },
+        ]
+        if writer != nil {
+            actions.append(
+                UIAction(title: String(localized: "Paste"), image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in
+                    self?.pasteText()
+                })
+            actions.append(
+                UIAction(title: String(localized: "Interrupt"), image: UIImage(systemName: "stop")) { [weak self] _ in
+                    self?.surface.send("\u{3}")
+                })
+        }
+        if canOperate, let selection {
+            actions.append(
+                UIAction(title: String(localized: "Clear History"), image: UIImage(systemName: "eraser")) { [weak self] _ in
+                    self?.confirm(
+                        String(localized: "Clear terminal history?"),
+                        message: String(localized: "This clears the shared scrollback."), action: String(localized: "Clear")
+                    ) { owner in
+                        owner.mutate("terminal.clear", id: selection)
+                    }
+                })
+            actions.append(
+                UIAction(
+                    title: String(localized: "Close Terminal"), image: UIImage(systemName: "xmark.circle"),
+                    attributes: .destructive
+                ) { [weak self] _ in
+                    self?.confirm(
+                        String(localized: "Close terminal?"),
+                        message: String(localized: "This stops its processes on all devices."), action: String(localized: "Close")
+                    ) { owner in
+                        owner.mutate("terminal.close", id: selection)
+                    }
+                })
+        }
+        more.menu = UIMenu(children: actions)
+        more.isEnabled = selection != nil && surface.alpha > 0
+    }
+
+    private func mutate(_ method: String, id: String) {
+        let payload = target(id)
+        Task { [weak self, rpc] in
+            do { _ = try await rpc.call(method, payload) } catch {
+                self?.show(error.localizedDescription, action: String(localized: "Retry"))
+            }
+        }
+    }
+
+    private func pasteText() {
+        guard let writer, let raw = UIPasteboard.general.string else { return }
+        let text = TerminalInput.paste(raw)
+        if text.contains("\r") {
+            confirm(
+                String(localized: "Paste multiple lines?"), message: String(localized: "Each line can run a command."),
+                action: String(localized: "Paste")
+            ) { [weak writer] owner in
+                if owner.writer === writer { owner.surface.send(text) }
+            }
+        } else {
+            surface.send(text)
+        }
+    }
+
+    private func confirm(_ title: String, message: String, action: String, perform: @escaping (TerminalViewController) -> Void) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(
+            UIAlertAction(title: action, style: .destructive) { [weak self] _ in
+                if let self { perform(self) }
+            })
+        present(alert, animated: true)
+    }
+}

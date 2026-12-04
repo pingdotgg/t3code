@@ -16,11 +16,11 @@ final class TerminalTextSelectionViewController: UIViewController {
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    title = "Terminal text"
+    title = String(localized: "Terminal output")
     view.backgroundColor = .systemBackground
 
     navigationItem.leftBarButtonItem = UIBarButtonItem(
-      title: "Copy All", style: .plain, target: self, action: #selector(copyAll))
+      title: String(localized: "Copy All"), style: .plain, target: self, action: #selector(copyAll))
     navigationItem.rightBarButtonItem = UIBarButtonItem(
       barButtonSystemItem: .done, target: self, action: #selector(close))
 
@@ -33,7 +33,7 @@ final class TerminalTextSelectionViewController: UIViewController {
     textView.isSelectable = true
     // Login flows print auth URLs; tapping one opens it.
     textView.dataDetectorTypes = .link
-    textView.accessibilityLabel = "Terminal output"
+    textView.accessibilityLabel = String(localized: "Terminal output")
     textView.textContainerInset = UIEdgeInsets(top: 16, left: 12, bottom: 16, right: 12)
     textView.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(textView)

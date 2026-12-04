@@ -1,0 +1,171 @@
+import Foundation
+
+struct TerminalTab: Equatable {
+    let id: String
+    let label: String
+    let cwd: String
+    let worktreePath: String?
+    let running: Bool
+
+    init?(_ value: JSON, threadID: String) {
+        guard value["threadId"].string == threadID,
+            let id = value["terminalId"].string,
+            let cwd = value["cwd"].string
+        else { return nil }
+        self.id = id
+        label = value["label"].string ?? id
+        self.cwd = cwd
+        worktreePath = value["worktreePath"].string
+        running = value["status"] == "running" || value["status"] == "starting"
+    }
+}
+
+struct TerminalTabs {
+    let threadID: String
+    private(set) var tabs: [TerminalTab] = []
+
+    var preferred: String? {
+        tabs.first(where: \.running)?.id ?? tabs.first?.id
+    }
+
+    var nextID: String {
+        let used = Set(
+            tabs.compactMap { tab -> Int? in
+                let parts = tab.id.split(separator: "-", maxSplits: 2)
+                guard parts.count >= 2, parts[0] == "term" || parts[0] == "terminal" else { return nil }
+                return Int(parts[1])
+            })
+        var number = 1
+        while used.contains(number) { number += 1 }
+        return "term-\(number)"
+    }
+
+    mutating func receive(_ event: JSON) -> Bool {
+        switch event["type"] {
+        case "snapshot":
+            tabs = (event["terminals"].array ?? []).compactMap { TerminalTab($0, threadID: threadID) }
+        case "upsert":
+            guard let tab = TerminalTab(event["terminal"], threadID: threadID) else { return false }
+            if let index = tabs.firstIndex(where: { $0.id == tab.id }) {
+                guard tabs[index] != tab else { return false }
+                tabs[index] = tab
+                return true
+            }
+            tabs.append(tab)
+        case "remove":
+            guard event["threadId"].string == threadID else { return false }
+            tabs.removeAll { $0.id == event["terminalId"].string }
+            return true
+        default:
+            return false
+        }
+        tabs.sort { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+        return true
+    }
+}
+
+enum TerminalInput {
+    static func paste(_ text: String) -> String {
+        text.replacingOccurrences(of: #"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\r\n", with: "\r")
+            .replacingOccurrences(of: "\n", with: "\r")
+    }
+
+    static func control(_ input: String) -> String {
+        if input.hasPrefix("\u{1B}["), input.count == 3, let last = input.last, "ABCD".contains(last) {
+            return "\u{1B}[1;5\(last)"
+        }
+        if input == "?" { return "\u{7F}" }
+        if input == " " { return "\0" }
+        if input == "-" { return "\u{1F}" }
+        guard let ascii = input.uppercased().first?.asciiValue, input.count == 1,
+            (64...95).contains(ascii)
+        else { return input }
+        return String(UnicodeScalar(ascii - 64))
+    }
+
+    // The RPC limit counts JavaScript UTF-16 units. Splitting on a scalar keeps pairs intact.
+    static func chunks(_ text: String) -> [String] {
+        let limit = 65_536
+        guard text.utf16.count > limit else { return [text] }
+        var result: [String] = []
+        var chunk = ""
+        var count = 0
+        for scalar in text.unicodeScalars {
+            let length = scalar.value > 0xFFFF ? 2 : 1
+            if count + length > limit {
+                result.append(chunk)
+                chunk = ""
+                count = 0
+            }
+            chunk.unicodeScalars.append(scalar)
+            count += length
+        }
+        result.append(chunk)
+        return result
+    }
+}
+
+// One writer per live PTY. Batch pending keystrokes while the last write crosses the network.
+@MainActor
+final class TerminalWriter {
+    private let rpc: RPCClient
+    private let target: JSON
+    private let onError: (Error) -> Void
+    private var pending: [(text: String, reply: Bool)] = []
+    private var task: Task<Void, Never>?
+
+    init(rpc: RPCClient, target: JSON, onError: @escaping (Error) -> Void) {
+        self.rpc = rpc
+        self.target = target
+        self.onError = onError
+    }
+
+    deinit { task?.cancel() }
+
+    func write(_ text: String, reply: Bool = false) {
+        guard !text.isEmpty else { return }
+        if !reply, pending.last?.reply == false {
+            pending[pending.count - 1].text += text
+        } else {
+            pending.append((text, reply))
+        }
+        guard task == nil else { return }
+        task = Task { [weak self, rpc, target] in
+            defer { self?.task = nil }
+            do {
+                while self?.pending.isEmpty == false, let next = self?.pending.removeFirst() {
+                    try await Self.send(next.text, reply: next.reply, rpc: rpc, target: target)
+                }
+            } catch {
+                self?.pending.removeAll()
+                if !Task.isCancelled { self?.onError(error) }
+            }
+        }
+    }
+
+    private nonisolated static func send(_ text: String, reply: Bool, rpc: RPCClient, target: JSON) async throws {
+        try Task.checkCancellation()
+        let chunks = TerminalInput.chunks(text)
+        var request = target
+        if reply { request["reply"] = true }
+        do {
+            for (index, chunk) in chunks.enumerated() {
+                try Task.checkCancellation()
+                request["data"] = .string(chunk)
+                if chunks.count > 1 {
+                    request["plainWrite"] = index == 0 ? "start" : index == chunks.count - 1 ? "end" : "continue"
+                }
+                _ = try await rpc.call("terminal.write", request)
+            }
+        } catch {
+            if request["plainWrite"] != .null {
+                // Release the server's exclusive paste even if switching tabs canceled this task.
+                request["plainWrite"] = "abort"
+                request["data"] = ""
+                Task { _ = try? await rpc.call("terminal.write", request) }
+            }
+            throw error
+        }
+    }
+}

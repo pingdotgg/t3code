@@ -1,0 +1,456 @@
+import UIKit
+import XCTest
+@testable import T3Code
+
+final class ScrollPerformanceTests: XCTestCase {
+    @MainActor
+    func testScrollWhileNewStepsArrive() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let timeline = TimelineViewController()
+        window.rootViewController = timeline
+        window.isHidden = false
+        defer { window.isHidden = true }
+        timeline.view.layoutIfNeeded()
+        let order = UUID()
+        var items = Self.history(turns: 1_000)
+        timeline.display(items, order: order)
+        await drain(timeline)
+        let list = try XCTUnwrap(timeline.scrollView as? UICollectionView)
+        timeline.scrollViewWillBeginDragging(list)
+        let start = list.contentOffset.y
+        let finished = expectation(description: "Scroll through live history")
+        let sampler = FrameSampler { frame in
+            list.contentOffset.y -= 36
+            if frame.isMultiple(of: 24) {
+                items.append(TimelineItem(id: "step\(frame)", kind: .tool, title: "Read file", text: "Done"))
+                items.append(TimelineItem(id: "answer\(frame)", kind: .assistant, text: "Checking", isStreaming: true))
+            }
+            if frame.isMultiple(of: 3), let last = items.last {
+                items[items.count - 1] = TimelineItem(id: last.id, kind: .assistant, text: last.text + " more",
+                                                       isStreaming: frame % 24 != 21)
+                timeline.display(items, order: order)
+            }
+            if frame == 180 { finished.fulfill() }
+        }
+        let link = CADisplayLink(target: sampler, selector: #selector(FrameSampler.tick))
+        let rate = Float(scene.screen.maximumFramesPerSecond)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, rate), maximum: rate, preferred: rate)
+        link.add(to: .main, forMode: .common)
+        await fulfillment(of: [finished], timeout: 20)
+        link.invalidate()
+        await drain(timeline)
+        XCTAssertLessThan(list.contentOffset.y, start - 3000)
+        XCTAssertFalse(list.visibleCells.isEmpty)
+        XCTAssertEqual(sampler.intervals.count, 180)
+        guard sampler.intervals.count == 180 else { return }
+        let values = sampler.intervals.sorted()
+        let summary = String(format: "Timeline display link (180 intervals) ms p50 %.3f p95 %.3f max %.3f",
+                             values[89], values[170], values[179])
+        print(summary)
+        let attachment = XCTAttachment(string: summary)
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    // Display-link timing includes main run loop stalls. Only a device trace
+    // can establish which frames the compositor actually presented.
+    @MainActor
+    private final class FrameSampler: NSObject {
+        private let update: (Int) -> Void
+        private var last: CFTimeInterval?
+        var intervals: [Double] = []
+
+        init(update: @escaping (Int) -> Void) { self.update = update }
+
+        @objc func tick(_ link: CADisplayLink) {
+            if let last { intervals.append((link.timestamp - last) * 1000) }
+            last = link.timestamp
+            update(intervals.count)
+            if intervals.count == 180 { link.invalidate() }
+        }
+    }
+
+    @MainActor
+    func testLongConversation() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        host.view.layoutIfNeeded()
+
+        // Fit both sizes inside the test phone's safe area without changing the
+        // dimensions that UIKit uses for cell layout and text wrapping.
+        let canvas = UIView(frame: CGRect(x: 0, y: 0, width: 720, height: 720))
+        let safe = host.view.safeAreaLayoutGuide.layoutFrame
+        canvas.center = CGPoint(x: safe.midX, y: safe.midY)
+        let scale = min(1, min(safe.width, safe.height) / 720)
+        canvas.transform = CGAffineTransform(scaleX: scale, y: scale)
+        host.view.addSubview(canvas)
+        let controller = TimelineViewController()
+        host.addChild(controller)
+        canvas.addSubview(controller.view)
+        controller.didMove(toParent: host)
+        let compact = CGRect(x: 0, y: 0, width: 390, height: 700)
+        let wide = CGRect(x: 0, y: 0, width: 700, height: 390)
+        controller.view.frame = compact
+        controller.view.layoutIfNeeded()
+
+        let list = try XCTUnwrap(controller.scrollView as? UICollectionView)
+        var order = UUID()
+        var items = Self.history(turns: 1_000)
+        var answer = "I reviewed the changes.\n"
+        items.append(TimelineItem(id: "live", kind: .assistant, text: answer, isStreaming: true))
+        controller.display(items, order: order)
+        await drain(controller)
+        XCTAssertFalse(list.visibleCells.isEmpty)
+        XCTAssertGreaterThan(list.contentSize.height, 100 * compact.height)
+
+        func advance(_ step: Int) {
+            answer += step.isMultiple(of: 5) ? "\n- Updated `File\(step).swift`." : " The tests passed."
+            items[items.count - 1] = TimelineItem(id: "live", kind: .assistant, text: answer, isStreaming: true)
+        }
+
+        await sample("follow", count: 80, controller: controller, prepare: advance) { _ in
+            controller.display(items, order: order)
+        } check: {
+            XCTAssertEqual(list.contentOffset.y + list.bounds.height,
+                           list.contentSize.height + list.adjustedContentInset.bottom, accuracy: 1)
+        }
+
+        let start = list.contentOffset.y
+        controller.scrollViewWillBeginDragging(list)
+        await sample("scroll", count: 120, controller: controller, prepare: { step in
+            if step.isMultiple(of: 4) { advance(step) }
+        }) { step in
+            list.contentOffset.y -= 88
+            if step.isMultiple(of: 4) { controller.display(items, order: order) }
+        } check: {
+            XCTAssertFalse(list.visibleCells.isEmpty)
+        }
+        XCTAssertLessThan(list.contentOffset.y, start - 5 * compact.height)
+
+        func readingRow() -> IndexPath? {
+            let point = CGPoint(x: list.bounds.midX, y: list.contentOffset.y + list.adjustedContentInset.top + 0.25)
+            return list.indexPathForItem(at: point)
+        }
+        order = UUID()
+        items = Self.history(turns: 5_000)
+        controller.display(items, order: order)
+        let initialRows = list.numberOfItems(inSection: 0)
+        let row = IndexPath(item: initialRows / 2, section: 0)
+        let frame = try XCTUnwrap(list.layoutAttributesForItem(at: row)).frame
+        list.contentOffset.y = frame.midY - list.adjustedContentInset.top
+        await drain(controller)
+        let before = try XCTUnwrap(list.layoutAttributesForItem(at: row)).frame.minY - list.contentOffset.y
+        await sample("append while reading 20k items", count: 60, controller: controller, prepare: { step in
+            let run = "burst-\(step / 4)"
+            switch step % 4 {
+            case 0, 1:
+                items.append(TimelineItem(id: "step-\(step)", kind: .tool, text: "Read file", runId: run))
+            case 2:
+                for index in 0..<12 {
+                    items.append(TimelineItem(id: "step-\(step)-\(index)", kind: .tool, text: "Edit file", runId: run))
+                }
+            default:
+                items.append(TimelineItem(id: "reply-\(step)", kind: .assistant, text: "The changes are ready.", runId: run))
+            }
+        }) { _ in
+            controller.display(items, order: order)
+        } check: {
+            XCTAssertEqual(list.layoutAttributesForItem(at: row).map { $0.frame.minY - list.contentOffset.y } ?? .infinity,
+                           before, accuracy: 1)
+        }
+        XCTAssertEqual(list.numberOfItems(inSection: 0), initialRows + 30)
+        await sample("resize", count: 20, controller: controller) { step in
+            controller.view.frame = step.isMultiple(of: 2) ? wide : compact
+        } check: {
+            XCTAssertEqual(list.bounds.width, controller.view.bounds.width, accuracy: 1)
+            XCTAssertEqual(readingRow(), row)
+        }
+    }
+
+    @MainActor
+    func testLoadingEarlierPagesWhileReading() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = TimelineViewController()
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { window.isHidden = true }
+        controller.view.layoutIfNeeded()
+        let list = try XCTUnwrap(controller.scrollView as? UICollectionView)
+        let history = Self.history(turns: 680)
+        var items = Array(history.suffix(160))
+        controller.display(items, hasEarlier: true)
+        await drain(controller)
+        controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = 300
+        await drain(controller)
+        let point = CGPoint(x: list.bounds.midX, y: list.bounds.midY)
+        let cell = try XCTUnwrap(list.indexPathForItem(at: point).flatMap(list.cellForItem))
+        let offset = cell.frame.minY - list.contentOffset.y
+        await sample("prepend 64 older items", count: 40, controller: controller, prepare: { _ in
+            items = Array(history.suffix(items.count + 64))
+        }) { _ in
+            controller.display(items, hasEarlier: items.count < history.count)
+        } check: {
+            XCTAssertNotNil(list.indexPath(for: cell))
+            XCTAssertEqual(cell.frame.minY - list.contentOffset.y, offset, accuracy: 1)
+        }
+    }
+
+    @MainActor
+    func testFillingAGapWhileReadingLongHistory() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = TimelineViewController()
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { window.isHidden = true }
+        controller.view.layoutIfNeeded()
+        let list = try XCTUnwrap(controller.scrollView as? UICollectionView)
+        let history = Self.history(turns: 5_320)
+        var items = Array(history.prefix(10_000) + history.suffix(10_000))
+        func show() {
+            let seam = items[10_000].id
+            controller.display(items, gaps: items.count == history.count ? [] : [HistoryGap(seamItemID: seam, cursor: seam)])
+        }
+        show()
+        controller.jumpToMessage("u3000")
+        await drain(controller)
+        let point = CGPoint(x: list.bounds.midX, y: list.bounds.midY)
+        let cell = try XCTUnwrap(list.indexPathForItem(at: point).flatMap(list.cellForItem))
+        let offset = cell.frame.minY - list.contentOffset.y
+        await sample("fill gap in 20k items", count: 20, controller: controller, prepare: { _ in
+            items = Array(history.prefix(10_000) + history.suffix(items.count - 10_000 + 64))
+        }) { _ in
+            show()
+        } check: {
+            XCTAssertNotNil(list.indexPath(for: cell))
+            XCTAssertEqual(cell.frame.minY - list.contentOffset.y, offset, accuracy: 1)
+        }
+    }
+
+    @MainActor
+    func testHiddenToolCompletionsInLongHistory() async throws {
+        let key = "chat.toolVisibility"
+        let old = UserDefaults.standard.string(forKey: key)
+        UserDefaults.standard.set(ToolVisibility.zen.rawValue, forKey: key)
+        defer { UserDefaults.standard.set(old, forKey: key) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = TimelineViewController()
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { window.isHidden = true }
+        controller.view.layoutIfNeeded()
+
+        var tool: JSON = ["id": "command", "threadId": "t", "ordinal": 1, "type": "command_execution", "status": "running"]
+        let state = try ThreadProjection(snapshot: [
+            "snapshotSequence": 1, "projection": [
+                "thread": ["id": "t", "projectId": "p", "title": "Long history"],
+                "visibleTurnItems": [["item": tool]]
+            ]
+        ])
+        var detail = state.detail
+        detail.items = Self.history(turns: 5_000) + detail.items
+        controller.display(detail)
+        await drain(controller)
+        let list = try XCTUnwrap(controller.scrollView as? UICollectionView)
+        XCTAssertEqual(list.numberOfItems(inSection: 0), 10_000)
+        controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = list.contentSize.height / 2
+        await drain(controller)
+        let offset = list.contentOffset.y
+        // Apply real projection updates before timing the UIKit work for each completion.
+        var changes: [ThreadDetail] = []
+        for step in 0..<40 {
+            tool["status"] = step.isMultiple(of: 2) ? "completed" : "running"
+            try state.apply(["kind": "event", "sequence": .number(Double(step + 2)),
+                             "event": ["threadId": "t", "type": "turn-item.updated", "payload": tool]])
+            changes.append(state.detail)
+        }
+        await sample("hidden tool updates in Zen (20k items)", count: changes.count, controller: controller, prepare: { step in
+            detail.items[detail.items.count - 1] = changes[step].items[0]
+            detail.visibilityRevision = changes[step].visibilityRevision
+        }) { _ in
+            controller.display(detail)
+        } check: {
+            XCTAssertEqual(list.numberOfItems(inSection: 0), 10_000)
+            XCTAssertEqual(list.contentOffset.y, offset, accuracy: 1)
+        }
+    }
+
+    @MainActor
+    func testLargeStreamingCodeFence() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = TimelineViewController()
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { window.isHidden = true }
+        controller.view.layoutIfNeeded()
+
+        let order = UUID()
+        let prompt = TimelineItem(id: "prompt", kind: .user, text: "Generate the report catalog.")
+        var answer = "Here is the complete catalog.\n\n```swift\nfunc catalog() -> [Report] {\n    var reports: [Report] = []\n"
+        for id in 0..<120 {
+            answer += """
+                // Include the source path so readers can open report \(id) in the editor.
+                reports.append(Report(
+                    id: \(id),
+                    title: "Report \(id)",
+                    path: "Sources/Projects/Project\(id % 7)/Reports/File\(id).swift"
+                ))
+
+            """
+        }
+        var reply = TimelineItem(id: "reply", kind: .assistant, text: answer, isStreaming: true)
+        controller.display([prompt, reply], order: order)
+        await drain(controller)
+
+        let list = try XCTUnwrap(controller.scrollView as? UICollectionView)
+        let path = IndexPath(item: 1, section: 0)
+        let cell = try XCTUnwrap(list.cellForItem(at: path))
+        let body = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UITextView }.first)
+        var viewport = CGRect.zero
+        var visible = NSRange()
+        func layoutCode() {
+            cell.layoutIfNeeded()
+            body.layoutIfNeeded()
+            let rect = list.bounds.inset(by: list.adjustedContentInset)
+            viewport = body.convert(rect, from: list).intersection(body.bounds)
+                .offsetBy(dx: -body.textContainerInset.left, dy: -body.textContainerInset.top)
+            let glyphs = body.layoutManager.glyphRange(forBoundingRect: viewport, in: body.textContainer)
+            visible = body.layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        }
+        func visibleCode() -> String {
+            XCTAssertTrue(list.cellForItem(at: path) === cell)
+            XCTAssertFalse(body.isHidden)
+            XCTAssertGreaterThan(visible.length, 0)
+            return body.textStorage.mutableString.substring(with: visible)
+        }
+        var lastLine = ""
+        func advance(_ step: Int) {
+            let id = 120 + step / 2
+            let chunk = step.isMultiple(of: 2)
+                ? "\n    reports.append(Report(id: \(id),"
+                : " title: \"Report \(id)\", path: \"Sources/Reports/File\(id).swift\"))"
+            answer += chunk
+            lastLine = step.isMultiple(of: 2) ? String(chunk.dropFirst()) : lastLine + chunk
+            reply = TimelineItem(id: "reply", kind: .assistant, text: answer, isStreaming: true)
+        }
+        func checkBottom() {
+            XCTAssertEqual(list.contentOffset.y + list.bounds.height,
+                           list.contentSize.height + list.adjustedContentInset.bottom, accuracy: 1)
+            XCTAssertTrue(visibleCode().contains(lastLine))
+            guard body.textStorage.length > 0 else { return }
+            let last = body.layoutManager.glyphIndexForCharacter(at: body.textStorage.length - 1)
+            let line = body.layoutManager.lineFragmentUsedRect(forGlyphAt: last, effectiveRange: nil)
+            XCTAssertGreaterThan(line.height, 0)
+            XCTAssertLessThanOrEqual(line.maxY, viewport.maxY + 1)
+            XCTAssertGreaterThanOrEqual(line.minY, viewport.minY - 1)
+        }
+
+        await sample("stream visible Swift fence", count: 60, controller: controller, prepare: advance) { _ in
+            controller.display([prompt, reply], order: order)
+        } layout: {
+            layoutCode()
+        } check: {
+            checkBottom()
+        }
+
+        controller.scrollViewWillBeginDragging(list)
+        let distance = floor(list.contentOffset.y * 0.65 / 80)
+        var target = list.contentOffset.y
+        var previous = visible.location
+        await sample("scroll streaming Swift fence", count: 80, controller: controller, prepare: { step in
+            if step.isMultiple(of: 4) { advance(60 + step / 4) }
+        }) { step in
+            target -= distance
+            list.contentOffset.y = target
+            if step.isMultiple(of: 4) { controller.display([prompt, reply], order: order) }
+        } layout: {
+            layoutCode()
+        } check: {
+            XCTAssertEqual(list.contentOffset.y, target, accuracy: 1)
+            XCTAssertLessThan(visible.location, previous)
+            XCTAssertTrue(visibleCode().contains("Report"))
+            previous = visible.location
+        }
+
+        controller.scrollToBottom(animated: false)
+        await drain(controller)
+        layoutCode()
+        checkBottom()
+        answer += "\n    return reports\n}\n```"
+        lastLine = "return reports\n}"
+        reply = TimelineItem(id: "reply", kind: .assistant, text: answer)
+        controller.display([prompt, reply], order: order)
+        await drain(controller)
+        layoutCode()
+        checkBottom()
+    }
+
+    @MainActor
+    private func drain(_ controller: TimelineViewController) async {
+        controller.view.layoutIfNeeded()
+        controller.scrollView.layoutIfNeeded()
+        while let work = controller.rendering {
+            await work.value
+            controller.view.layoutIfNeeded()
+            controller.scrollView.layoutIfNeeded()
+        }
+    }
+
+    // Elapsed time includes the wait for background measurements. Neither
+    // clock measures which frames the compositor presented.
+    @MainActor
+    private func sample(_ name: String, count: Int, controller: TimelineViewController,
+                        prepare: (Int) -> Void = { _ in },
+                        update: (Int) -> Void, layout: () -> Void = {}, check: () -> Void) async {
+        var costs: [Double] = []
+        var elapsed: [Double] = []
+        for step in 0..<count {
+            prepare(step)
+            let wall = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
+            let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            update(step)
+            await drain(controller)
+            layout()
+            let end = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            elapsed.append(Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - wall) / 1_000_000)
+            costs.append(Double(end - start) / 1_000_000)
+            check()
+        }
+        func percentiles(_ samples: [Double]) -> String {
+            let values = samples.sorted()
+            return String(format: "ms p50 %.3f p95 %.3f max %.3f",
+                          values[count / 2 - 1], values[count * 95 / 100 - 1], values[count - 1])
+        }
+        let summary = "Timeline \(name) (\(count) steps) main CPU \(percentiles(costs)), elapsed \(percentiles(elapsed))"
+        print(summary)
+        let result = XCTAttachment(string: summary)
+        result.name = name
+        result.lifetime = .keepAlways
+        add(result)
+    }
+
+    private static func history(turns: Int) -> [TimelineItem] {
+        (0..<turns).flatMap { turn -> [TimelineItem] in
+            let id = String(turn)
+            let code = turn.isMultiple(of: 3) ? "\n\n```swift\nlet value = items[\(turn)]\n```" : ""
+            return [
+                TimelineItem(id: "u\(id)", kind: .user, text: "Can you check the changes in File\(id).swift?"),
+                TimelineItem(id: "r\(id)", kind: .reasoning, text: "Checking callers.", runId: id),
+                TimelineItem(id: "t\(id)", kind: .tool, title: "Read File\(id).swift", text: "Done", runId: id),
+                TimelineItem(id: "a\(id)", kind: .assistant,
+                             text: "**Review \(id)**\n\nI checked the callers of `value`. The new branch handles an empty list and keeps the previous selection. [Details](https://example.org/\(id))\(code)")
+            ]
+        }
+    }
+}

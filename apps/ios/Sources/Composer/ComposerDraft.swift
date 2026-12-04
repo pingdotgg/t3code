@@ -1,0 +1,145 @@
+import Foundation
+
+struct ComposerSubmission: Sendable {
+    let text: String
+    let attachments: [JSON]
+    let selection: ChatSelection
+}
+
+struct DraftSubmission: Sendable {
+    let message: DraftMessage
+    let workspace: JSON?
+    let text: String
+    let selection: ChatSelection
+    let delivery: MessageDelivery
+}
+
+struct DraftMessage: Codable, Equatable, Sendable {
+    let text: String
+    let attachments: [ComposerAttachment]
+    let freshContext: Bool
+}
+
+struct ComposerDraft: Codable, Equatable {
+    static let maxInputLength = 120_000
+
+    var text = ""
+    var attachments: [ComposerAttachment] = []
+    var choice: ChatSelection?
+    var freshContext: Bool?
+    var edit: QueuedEdit?
+    var workspace: JSON?
+    var initialWorkspace: JSON?
+    var reviewOrigin: ReviewItem?
+    var pendingSend: PendingSend?
+    var message: DraftMessage {
+        DraftMessage(text: text, attachments: attachments, freshContext: freshContext == true)
+    }
+    var hasContent: Bool {
+        !attachments.isEmpty || edit?.files.isEmpty == false || text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted) != nil
+    }
+
+    func quoteInsertion(_ quote: String, replacing selection: NSRange) throws -> String {
+        guard let range = Range(selection, in: text) else { throw CancellationError() }
+        let before = text[..<range.lowerBound]
+        let separator = before.isEmpty || before.hasSuffix("\n\n") ? "" : before.hasSuffix("\n") ? "\n" : "\n\n"
+        let lines = quote.trimmingCharacters(in: .newlines).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        let insertion = separator + lines.map { "> " + $0 }.joined(separator: "\n") + "\n\n"
+        guard text.utf16.count - selection.length + insertion.utf16.count <= Self.maxInputLength else {
+            throw ComposerProblem("This quote would make the message too long. Shorten the draft or select less text.")
+        }
+        return insertion
+    }
+
+    func pastedFileName(_ paste: String, replacing selection: NSRange, maxBytes: Int?, pending: Set<String>) throws -> String? {
+        let tooLong = text.utf16.count - selection.length + paste.utf16.count > Self.maxInputLength
+        let bytes = paste.utf8.count
+        guard bytes > 0, tooLong || bytes >= 32 * 1024 else { return nil }
+        let existing = edit?.files ?? []
+        guard let maxBytes, bytes <= min(maxBytes, ComposerAttachment.maxFileBytes),
+              existing.count + attachments.count + pending.count < 100 else {
+            if tooLong { throw ComposerProblem("Pasted text is too large for this message. Remove some text or an attachment, then paste again.") }
+            return nil
+        }
+        var names = pending
+        for file in attachments { names.insert(file.name.lowercased()) }
+        for file in existing { if let name = file["name"].string { names.insert(name.lowercased()) } }
+        var name = "pasted-text.txt"
+        var number = 2
+        while names.contains(name) {
+            name = "pasted-text-\(number).txt"
+            number += 1
+        }
+        return name
+    }
+
+    mutating func prefill(_ prompt: String, selection: ChatSelection?) throws {
+        guard self == Self(workspace: workspace, initialWorkspace: initialWorkspace) else { throw ComposerProblem("This draft already has changes. Send or clear it before opening the prompt.") }
+        text = prompt
+        choice = selection
+    }
+
+    mutating func append(_ message: String, files: [ComposerAttachment]) throws {
+        try ComposerAttachment.validate(attachments + files)
+        text = [text, message].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        attachments += files
+    }
+
+    mutating func acknowledge(_ submitted: DraftMessage) {
+        if text.hasPrefix(submitted.text) { text.removeFirst(submitted.text.count) }
+        if submitted.freshContext { freshContext = nil }
+        let sent = Set(submitted.attachments.map(\.id))
+        attachments.removeAll { sent.contains($0.id) }
+    }
+}
+
+@MainActor enum ComposerDrafts {
+    private static let prefix = "composer.draft."
+    private static var changes: [String: ComposerDraft] = [:]
+    private static var flush: Task<Void, Never>?
+
+    static func keys(startingWith start: String) -> [String] {
+        let saved = UserDefaults.standard.dictionaryRepresentation().keys
+            .filter { $0.hasPrefix(prefix + start) }.map { String($0.dropFirst(prefix.count)) }
+        return Array(Set(saved).union(changes.keys.filter { $0.hasPrefix(start) }))
+    }
+
+    static func read(_ key: String) -> ComposerDraft {
+        readIfValid(key) ?? .init()
+    }
+
+    static func readIfValid(_ key: String) -> ComposerDraft? {
+        if let draft = changes[key] { return draft }
+        guard let value = UserDefaults.standard.object(forKey: prefix + key) else { return .init() }
+        guard let data = value as? Data else { return nil }
+        return try? JSONDecoder().decode(ComposerDraft.self, from: data)
+    }
+
+    static func save(_ draft: ComposerDraft, for key: String) {
+        changes[key] = draft
+        guard flush == nil else { return }
+        flush = Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            persist()
+            flush = nil
+        }
+    }
+
+    static func persist() {
+        for (key, draft) in changes {
+            let value = draft == ComposerDraft() ? nil : try? JSONEncoder().encode(draft)
+            UserDefaults.standard.set(value, forKey: prefix + key)
+        }
+        changes.removeAll()
+    }
+
+    static func remove(environmentID: String) {
+        persist()
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix + environmentID + "/") {
+            let draft = read(String(key.dropFirst(prefix.count)))
+            draft.attachments.forEach { $0.remove() }
+            defaults.removeObject(forKey: key)
+        }
+    }
+}

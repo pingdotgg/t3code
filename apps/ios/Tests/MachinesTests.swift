@@ -1,0 +1,80 @@
+import UIKit
+import XCTest
+@testable import T3Code
+
+final class MachinesTests: XCTestCase {
+    @MainActor
+    func testSearchFitsTheHeaderWhenTheSheetGetsItsWidthAfterLoading() throws {
+        let host = machine("layout")
+        let rpc = RPCClient(environmentID: host.id)
+        let data = WorkspaceData(rpc: rpc, environmentID: host.id)
+        let list = MachinesViewController(active: host, data: data, rpc: rpc) { _, _, _, _ in }
+        let header = try XCTUnwrap(list.tableView.tableHeaderView)
+        let field = try XCTUnwrap(header.subviews.first { $0.accessibilityIdentifier == "machines.search" })
+        for width: CGFloat in [0, 390, 700, 320] {
+            header.frame.size.width = width
+            guard width > 0 else { continue }
+            header.layoutIfNeeded()
+            XCTAssertEqual(field.frame, header.bounds.insetBy(dx: 16, dy: 8))
+        }
+    }
+
+    private func machine(_ id: String, port: Int = 4100, readable: Bool = true) -> SavedEnvironment {
+        SavedEnvironment(id: id, name: "Mac", baseURL: URL(string: "http://localhost:\(port)")!,
+                         isCloud: false, permissions: readable ? ["orchestration:read"] : [])
+    }
+
+    func testSameThreadAndMachineNamesStayDistinctAcrossServers() async throws {
+        let machines = [machine("a"), machine("b", port: 4200)]
+        var slices: [MachineInbox] = []
+        for machine in machines {
+            let name = MachineInbox.name(machine, among: machines)
+            let thread = ThreadSummary(id: "same", projectId: "p", title: "Build",
+                                       isRunning: true, needsAttention: machine.id == "a")
+            let result = await MachineInbox.build(machine: machine, shell: ShellSnapshot(threads: [thread]),
+                                                  tags: SidebarTags(environmentID: machine.id, hidden: []),
+                                                  query: "", matches: [], name: name)
+            slices.append(result)
+        }
+        let groups = await MachineInbox.grouped(slices)
+        let attention = try XCTUnwrap(groups[.attention]?.first)
+        let working = try XCTUnwrap(groups[.working]?.first)
+        XCTAssertNotEqual(attention.id, working.id)
+        XCTAssertTrue(attention.label.detail.hasPrefix("localhost:4100"))
+        XCTAssertTrue(working.label.detail.hasPrefix("localhost:4200"))
+    }
+
+    func testSavedPreviewsRequireReadAccessKnownTagsAndSavedMessages() async {
+        let shell = ShellSnapshot(threads: [
+            ThreadSummary(id: "allowed", projectId: "p", title: "Saved", raw: ["tags": []]),
+            ThreadSummary(id: "hidden", projectId: "p", title: "Hidden", raw: ["tags": ["quiet"]]),
+            ThreadSummary(id: "unknown", projectId: "p", title: "Old cache"),
+            ThreadSummary(id: "empty", projectId: "p", title: "No preview", raw: ["tags": []])
+        ], isCached: true, cachedThreadIDs: ["allowed", "hidden", "unknown"])
+        let tags = SidebarTags(environmentID: "a", hidden: ["quiet"])
+        let result = await MachineInbox.build(machine: machine("a"), shell: shell, tags: tags, query: "", matches: [])
+        XCTAssertEqual(result.entries.map(\.id.thread), ["allowed"])
+        XCTAssertEqual(result.entries.first?.section, .saved)
+        let denied = await MachineInbox.build(machine: machine("a", readable: false), shell: shell, tags: tags, query: "", matches: [])
+        XCTAssertTrue(denied.entries.isEmpty)
+        let unknown = await MachineInbox.build(machine: machine("a"), shell: shell, tags: SidebarTags(environmentID: "a"),
+                                               query: "", matches: [])
+        XCTAssertTrue(unknown.entries.isEmpty)
+    }
+
+    func testSearchPassesFindTargetOnlyForMessageHitsAndHonorsLiveTags() async {
+        let title = ThreadSummary(id: "title", projectId: "p", title: "Needle")
+        let privateRow = ThreadSummary(id: "private", projectId: "p", title: "Needle", raw: ["tags": ["quiet"]])
+        var body = ThreadSummary(id: "body", projectId: "p", title: "Older thread", isSettled: true)
+        body.searchSnippet = "Needle"
+        body.searchMessageID = "message"
+        let stale = ThreadSummary(id: "private", projectId: "p", title: "Needle")
+        let result = await MachineInbox.build(machine: machine("a"), shell: ShellSnapshot(threads: [title, privateRow]),
+                                              tags: SidebarTags(environmentID: "a", hidden: ["quiet"]),
+                                              query: "needle", matches: [stale, body])
+        XCTAssertEqual(Set(result.entries.map(\.id.thread)), ["body", "title"])
+        XCTAssertNil(result.entries.first { $0.id.thread == "title" }?.query)
+        XCTAssertEqual(result.entries.first { $0.id.thread == "body" }?.query, "needle")
+        XCTAssertEqual(result.entries.first { $0.id.thread == "body" }?.messageID, "message")
+    }
+}

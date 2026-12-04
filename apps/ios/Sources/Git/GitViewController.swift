@@ -1,0 +1,560 @@
+import UIKit
+
+final class GitViewController: UITableViewController {
+    var onQuote: ((String) -> Void)?
+    var isRunning = false {
+        didSet { if oldValue != isRunning, isViewLoaded { render() } }
+    }
+    private let rpc: RPCClient
+    private var cwd: String
+    private let project: Project?
+    private var reviewProjectID: String?
+    private let threadID: String?
+    private let environment: SavedEnvironment
+    private var permissions: Set<String> { environment.permissions }
+    private var turns: [GitTurn]
+    private var local: JSON = .null
+    private var remote: JSON = .null
+    private var subscription: Task<Void, Never>?
+    private var folderRequest: Task<Void, Never>?
+    private var taskFolder: JSON = .null
+    private var statusError: String?
+    private var activity: String?
+    private var result: String?
+    private var failedCommit: (branch: String?, draft: GitCommitDraft)?
+    private var summary: [Row] = []
+
+    private struct Row {
+        var title: String
+        var detail: String?
+        var symbol: String
+        var action: (() -> Void)?
+    }
+
+    init(
+        rpc: RPCClient, environment: SavedEnvironment, cwd: String, threadID: String? = nil,
+        checkpoints: [JSON] = [], project: Project? = nil
+    ) {
+        self.rpc = rpc
+        self.cwd = cwd
+        self.project = project
+        reviewProjectID = project?.id
+        self.threadID = threadID
+        self.environment = environment
+        turns = GitTurn.summaries(checkpoints)
+        super.init(style: .plain)
+        title = String(localized: "Changes")
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    deinit {
+        subscription?.cancel()
+        folderRequest?.cancel()
+    }
+
+    func update(cwd: String) {
+        guard self.cwd != cwd else { return }
+        self.cwd = cwd
+        subscription?.cancel()
+        folderRequest?.cancel()
+        taskFolder = .null
+        local = .null
+        remote = .null
+        statusError = nil
+        result = nil
+        failedCommit = nil
+        if isViewLoaded {
+            render()
+            if view.window != nil { observe() }
+        }
+    }
+
+    func update(checkpoints: [JSON]) {
+        let next = GitTurn.summaries(checkpoints)
+        guard next != turns else { return }
+        turns = next
+        if isViewLoaded { tableView.reloadData() }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        navigationItem.largeTitleDisplayMode = .never
+        tableView.backgroundColor = .black
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
+        refreshControl = UIRefreshControl()
+        refreshControl?.addTarget(self, action: #selector(refresh), for: .valueChanged)
+        render()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        observe()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        subscription?.cancel()
+        subscription = nil
+        folderRequest?.cancel()
+    }
+
+    private func observe() {
+        loadTaskFolder()
+        subscription?.cancel()
+        subscription = Task { [weak self, rpc, cwd] in
+            do {
+                let updates = try await rpc.stream("subscribeVcsStatus", ["cwd": .string(cwd)])
+                for try await event in updates {
+                    guard let self, !Task.isCancelled else { return }
+                    switch event["_tag"].string {
+                    case "snapshot":
+                        local = event["local"]
+                        remote = event["remote"]
+                    case "localUpdated": local = event["local"]
+                    case "remoteUpdated": remote = event["remote"]
+                    default: continue
+                    }
+                    statusError = nil
+                    render()
+                }
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                statusError = error.localizedDescription
+                render()
+            }
+        }
+    }
+
+    private var trackedFolders: [JSON] { project?.raw["trackedFolders"].array ?? [] }
+
+    private func loadTaskFolder() {
+        folderRequest?.cancel()
+        guard let project, cwd != project.workspaceRoot, !trackedFolders.isEmpty,
+            permissions.contains("filesystem:read")
+        else { return }
+        folderRequest = Task { [weak self, rpc, cwd] in
+            do {
+                let response = try await rpc.call("workspace.taskFolder", ["worktreePath": .string(cwd)])
+                guard let self, !Task.isCancelled else { return }
+                taskFolder = response["taskFolder"]
+                render()
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                result = error.localizedDescription
+                render()
+            }
+        }
+    }
+
+    @objc private func refresh() {
+        if statusError != nil { observe() } else { loadTaskFolder() }
+        Task { [cwd] in
+            defer { refreshControl?.endRefreshing() }
+            do {
+                // The subscription also receives the refresh. Do not overwrite newer events.
+                _ = try await rpc.call("vcs.refreshStatus", ["cwd": .string(cwd)])
+            } catch {
+                guard self.cwd == cwd else { return }
+                statusError = error.localizedDescription
+                render()
+            }
+        }
+    }
+
+    private var branch: String? { local["refName"].string }
+    private var canWrite: Bool { permissions.contains("source-control:write") }
+    private var canSwitch: Bool {
+        canWrite && !isRunning && (threadID == nil || permissions.contains("orchestration:operate"))
+    }
+
+    private func render() {
+        summary = []
+        if let statusError {
+            summary.append(
+                Row(
+                    title: String(localized: "Retry"), detail: statusError, symbol: "arrow.clockwise",
+                    action: { [weak self] in self?.refresh() }))
+        } else if local == .null {
+            summary.append(Row(title: String(localized: "Reading repository…"), symbol: "folder"))
+        } else if local["isRepo"].bool != true {
+            summary.append(Row(title: String(localized: "No repository"), detail: cwd, symbol: "folder"))
+            if !trackedFolders.isEmpty, threadID != nil, canSwitch {
+                summary.append(
+                    Row(
+                        title: String(localized: "Worktrees"), detail: result, symbol: "folder",
+                        action: activity == nil ? { [weak self] in self?.chooseBranch() } : nil))
+            } else if canWrite && trackedFolders.isEmpty {
+                summary.append(
+                    Row(
+                        title: activity ?? String(localized: "Initialize Git repository"), detail: result,
+                        symbol: "plus", action: activity == nil ? { [weak self] in self?.initializeRepository() } : nil))
+            }
+        } else {
+            var branchRow = Row(title: branch ?? "HEAD", detail: trackingStatus, symbol: "arrow.triangle.branch")
+            if canSwitch && activity == nil { branchRow.action = { [weak self] in self?.chooseBranch() } }
+            summary.append(branchRow)
+            if canWrite {
+                summary.append(
+                    Row(
+                        title: activity ?? String(localized: "Git actions"), detail: result,
+                        symbol: "ellipsis.circle", action: activity == nil ? { [weak self] in self?.showActions() } : nil))
+            }
+            let request = remote["pr"]
+            if let url = ReviewItem.webURL(request["url"]), let title = request["title"].string {
+                let item = reviewProjectID.flatMap { GitRepository.review(request, url: url, projectID: $0) }
+                    .flatMap { ReviewItem($0, kind: .pullRequest) }
+                summary.append(
+                    Row(
+                        title: title, detail: request["state"].string,
+                        symbol: item == nil ? "arrow.up.right.square" : "arrow.triangle.pull",
+                        action: { [weak self] in
+                            guard let self else { return }
+                            guard let item else {
+                                UIApplication.shared.open(url)
+                                return
+                            }
+                            let detail = ReviewDetailViewController(rpc: rpc, environment: environment, item: item)
+                            detail.onChange = { [weak self] in self?.refresh() }
+                            navigationController?.pushViewController(detail, animated: true)
+                        }))
+            }
+            if permissions.contains("filesystem:read") {
+                let tree = local["workingTree"]
+                summary.append(review(.workingTree, String(localized: "Uncommitted"), "doc.on.doc", counts(tree)))
+                let changes = local["branchChanges"]
+                let title =
+                    changes["baseRef"].string.map { String(localized: "Changes since \($0)") }
+                    ?? String(localized: "Branch changes")
+                summary.append(review(.branch, title, "plus.forwardslash.minus", changes == .null ? nil : counts(changes)))
+                summary.append(review(.commits, String(localized: "Branch commits"), "clock.arrow.circlepath"))
+            } else {
+                summary.append(
+                    Row(title: String(localized: "File access is required to review the working tree."), symbol: "lock"))
+            }
+        }
+        if let project, permissions.contains("filesystem:read") {
+            let repositories = GitRepository.tracked(
+                trackedFolders, inWorktree: cwd != project.workspaceRoot, taskFolder: taskFolder)
+            for repository in repositories where repository.path != cwd {
+                summary.append(
+                    Row(
+                        title: repository.name, detail: repository.path, symbol: "folder",
+                        action: { [weak self] in
+                            guard let self else { return }
+                            let child = GitViewController(rpc: rpc, environment: environment, cwd: repository.path)
+                            child.title = repository.name
+                            child.reviewProjectID = reviewProjectID
+                            child.isRunning = isRunning
+                            if let quote = onQuote { child.onQuote = { quote(repository.path + "/" + $0) } }
+                            navigationController?.pushViewController(child, animated: true)
+                        }))
+            }
+        }
+        tableView.reloadData()
+    }
+
+    private func counts(_ value: JSON) -> String {
+        "+\((value["insertions"].int ?? 0).formatted())  −\((value["deletions"].int ?? 0).formatted())"
+    }
+
+    private var trackingStatus: String? {
+        guard remote != .null else { return nil }
+        guard remote["hasUpstream"].bool == true else { return String(localized: "No upstream") }
+        let ahead = remote["aheadCount"].int ?? 0
+        let behind = remote["behindCount"].int ?? 0
+        return ahead == 0 && behind == 0
+            ? String(localized: "Up to date") : String(localized: "\(ahead) ahead, \(behind) behind")
+    }
+
+    private func review(_ page: GitReviewViewController.Page, _ title: String, _ symbol: String, _ detail: String? = nil)
+        -> Row
+    {
+        Row(
+            title: title, detail: detail, symbol: symbol,
+            action: { [weak self] in
+                guard let self else { return }
+                let list = GitReviewViewController(rpc: rpc, cwd: cwd, page: page, title: title, quote: onQuote)
+                list.workspace = WorkspaceFiles(
+                    rpc: rpc, environment: environment, cwd: local["workingTree"]["rootPath"].string ?? cwd)
+                navigationController?.pushViewController(list, animated: true)
+            })
+    }
+
+    private func checkpoint(_ threadID: String, _ turn: Int, full: Bool) -> Row {
+        let title = full ? String(localized: "All changes") : String(localized: "Turn \(turn)")
+        return Row(
+            title: title, symbol: full ? "text.bubble" : "clock",
+            action: { [weak self] in
+                guard let self else { return }
+                let diff = GitDiffViewController(title: title) { [rpc] ignoreWhitespace in
+                    var input: JSON = [
+                        "threadId": .string(threadID), "toTurnCount": .number(Double(turn)),
+                        "ignoreWhitespace": .bool(ignoreWhitespace),
+                    ]
+                    if !full { input["fromTurnCount"] = .number(Double(turn - 1)) }
+                    let method = full ? "orchestration.getFullThreadDiff" : "orchestration.getTurnDiff"
+                    let result = try await rpc.call(method, input)
+                    var patches = GitPatch.parse(result["diff"].string ?? "")
+                    for repo in result["repositories"].array ?? [] {
+                        patches += GitPatch.parse(repo["diff"].string ?? "", folder: repo["relativePath"].string ?? "")
+                    }
+                    return patches
+                }
+                diff.onQuote = onQuote
+                if permissions.contains("filesystem:read") {
+                    diff.workspace = WorkspaceFiles(rpc: rpc, environment: environment, cwd: cwd)
+                }
+                navigationController?.pushViewController(diff, animated: true)
+            })
+    }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { threadID == nil || turns.isEmpty ? 1 : 2 }
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        section == 0 ? nil : String(localized: "Thread")
+    }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        section == 0 ? summary.count : turns.count + 1
+    }
+
+    private func row(at indexPath: IndexPath) -> Row {
+        guard indexPath.section > 0, let threadID else { return summary[indexPath.row] }
+        if indexPath.row == 0 { return checkpoint(threadID, turns[0].ordinal, full: true) }
+        let turn = turns[indexPath.row - 1]
+        var item = checkpoint(threadID, turn.ordinal, full: false)
+        item.detail = "+\(turn.additions.formatted())  −\(turn.deletions.formatted())"
+        return item
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
+        let row = row(at: indexPath)
+        var config = UIListContentConfiguration.subtitleCell()
+        config.image = UIImage(systemName: row.symbol)
+        config.imageProperties.reservedLayoutSize = CGSize(width: 26, height: 0)
+        config.text = row.title
+        config.secondaryText = row.detail
+        config.secondaryTextProperties.color = .secondaryLabel
+        cell.backgroundColor = .black
+        cell.contentConfiguration = config
+        cell.selectionStyle = row.action == nil ? .none : .default
+        cell.accessoryView = nil
+        cell.accessoryType = row.action == nil ? .none : .disclosureIndicator
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        row(at: indexPath).action?()
+        tableView.deselectRow(at: indexPath, animated: true)
+    }
+}
+
+extension GitViewController {
+    private func initializeRepository() {
+        confirm(String(localized: "Initialize Git here?"), cwd) {
+            self.run(String(localized: "Initializing…")) {
+                _ = try await self.rpc.call("vcs.init", ["cwd": .string(self.cwd), "kind": "git"])
+                return String(localized: "Repository initialized")
+            }
+        }
+    }
+
+    private func showActions() {
+        guard canWrite, activity == nil else { return }
+        let sheet = UIAlertController(title: branch ?? "HEAD", message: nil, preferredStyle: .actionSheet)
+        func add(_ title: String, _ run: @escaping () -> Void) {
+            sheet.addAction(
+                UIAlertAction(title: title, style: .default) { [weak self, cwd] _ in
+                    if self?.cwd == cwd { run() }
+                })
+        }
+        if !(local["workingTree"]["files"].array ?? []).isEmpty {
+            add(GitCommitAction.commit.title + "…") { self.chooseFiles(.commit) }
+            if branch != nil, local["hasPrimaryRemote"].bool == true {
+                add(GitCommitAction.push.title + "…") { self.chooseFiles(.push) }
+                if remote["pr"]["state"].string != "open", local["isDefaultRef"].bool != true || canSwitch {
+                    add(GitCommitAction.request.title + "…") { self.chooseFiles(.request) }
+                }
+            }
+        }
+        if let branch, local["hasPrimaryRemote"].bool == true {
+            add(String(localized: "Pull…")) {
+                self.confirm(String(localized: "Pull into \(branch)?"), self.cwd) {
+                    guard self.branch == branch else { return }
+                    self.run(String(localized: "Pulling…")) {
+                        let response = try await self.rpc.call("vcs.pull", ["cwd": .string(self.cwd)])
+                        return response["status"].string == "pulled"
+                            ? String(localized: "Pulled changes") : String(localized: "Up to date")
+                    }
+                }
+            }
+            add(String(localized: "Push…")) {
+                let warning =
+                    self.local["isDefaultRef"].bool == true
+                    ? String(localized: "This updates the default branch on the remote.") : self.cwd
+                self.confirm(String(localized: "Push \(branch)?"), warning) { self.runGitAction("push", branch: branch) }
+            }
+            if local["isDefaultRef"].bool != true && remote["pr"]["state"].string != "open" {
+                add(String(localized: "Create pull request…")) {
+                    self.confirm(
+                        String(localized: "Create a pull request for \(branch)?"),
+                        String(localized: "T3 Code will push the branch if needed and generate the description.")
+                    ) {
+                        self.runGitAction("create_pr", branch: branch)
+                    }
+                }
+            }
+        }
+        if canSwitch { add(String(localized: "Branches and worktrees…")) { self.chooseBranch() } }
+        sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        if let path = tableView.indexPathForSelectedRow,
+            let cell = tableView.cellForRow(at: path)
+        {
+            sheet.popoverPresentationController?.sourceView = cell
+            sheet.popoverPresentationController?.sourceRect = cell.bounds
+        } else {
+            sheet.popoverPresentationController?.sourceView = view
+        }
+        present(sheet, animated: true)
+    }
+
+    private func confirm(_ title: String, _ message: String, action: @escaping () -> Void) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(
+            UIAlertAction(title: String(localized: "Continue"), style: .default) { [weak self, cwd] _ in
+                if self?.cwd == cwd { action() }
+            })
+        present(alert, animated: true)
+    }
+
+    private func chooseBranch() {
+        guard canSwitch, activity == nil else { return }
+        let picker = GitBranchViewController(
+            rpc: rpc, cwd: cwd, projectRoot: threadID == nil ? nil : project?.workspaceRoot,
+            currentBranch: branch, isRepo: local["isRepo"].bool == true
+        ) { [weak self, cwd] choice in
+            guard let self, canSwitch, self.cwd == cwd else { return }
+            run(String(localized: "Changing checkout…")) { try await self.changeCheckout(choice) }
+        }
+        present(UINavigationController(rootViewController: picker), animated: true)
+    }
+
+    private func changeCheckout(_ choice: GitBranchChoice) async throws -> String {
+        let original = cwd
+        let root = project?.workspaceRoot ?? cwd
+        let target: GitWorkspace
+        switch choice {
+        case .checkout(let name), .create(let name):
+            let create = choice == .create(name)
+            var input: JSON = ["cwd": .string(cwd), "refName": .string(name)]
+            if create { input["switchRef"] = true }
+            let result = try await rpc.call(create ? "vcs.createRef" : "vcs.switchRef", input)
+            guard original == cwd else { return String(localized: "The thread moved during checkout.") }
+            return await recordBranch(result["refName"].string ?? name)
+        case .worktree(let base, let branch):
+            let created = try await rpc.call(
+                "vcs.createWorktree",
+                [
+                    "cwd": .string(root), "refName": .string(base), "newRefName": .string(branch), "path": .null,
+                ])
+            guard let path = created["worktree"]["path"].string, !path.isEmpty else { throw URLError(.cannotParseResponse) }
+            target = GitWorkspace(branch: created["worktree"]["refName"].string ?? branch, worktreePath: path)
+        case .projectRoot:
+            let status = try await rpc.call("vcs.refreshStatus", ["cwd": .string(root), "localOnly": true])
+            target = GitWorkspace(branch: status["refName"].string, worktreePath: nil)
+        case .move(let branch, let path):
+            target = GitWorkspace(branch: branch, worktreePath: path == root ? nil : path)
+        }
+        let path = target.worktreePath ?? root
+        guard let threadID, original == cwd, canSwitch else {
+            return String(localized: "The thread changed. Select \(path) again when the thread is idle.")
+        }
+        do {
+            _ = try await rpc.call("orchestration.dispatchCommand", target.command(threadID: threadID))
+        } catch {
+            return String(localized: "Could not move the thread to \(path). \(error.localizedDescription)")
+        }
+        if cwd == original { update(cwd: path) }
+        return String(localized: "Using \(path)")
+    }
+
+    private func recordBranch(_ branch: String) async -> String {
+        if let threadID {
+            do {
+                try await ChatCommands(rpc: rpc).setBranch(threadID: threadID, branch: branch)
+            } catch {
+                return String(localized: "Switched to \(branch). The thread could not update. \(error.localizedDescription)")
+            }
+        }
+        return String(localized: "Switched to \(branch)")
+    }
+
+    private func chooseFiles(_ action: GitCommitAction) {
+        let paths = (local["workingTree"]["files"].array ?? []).compactMap { $0["path"].string }
+        let draft = failedCommit?.branch == branch ? failedCommit?.draft : nil
+        let picker = GitCommitViewController(
+            branch: branch, paths: paths, action: action,
+            isDefault: local["isDefaultRef"].bool == true, canCreateBranch: canSwitch,
+            draft: draft
+        ) { [weak self, branch, cwd] draft in
+            guard let self, self.cwd == cwd, self.branch == branch, !draft.newBranch || canSwitch else { return }
+            failedCommit = (branch, draft)
+            runGitAction(action.rawValue, branch: branch, draft: draft)
+        }
+        present(UINavigationController(rootViewController: picker), animated: true)
+    }
+
+    private func runGitAction(_ action: String, branch: String?, draft: GitCommitDraft? = nil) {
+        var input: JSON = ["cwd": .string(cwd), "action": .string(action), "actionId": .string(UUID().uuidString)]
+        if let branch { input["expectedBranch"] = .string(branch) }
+        if let threadID { input["threadId"] = .string(threadID) }
+        if let draft {
+            input["featureBranch"] = .bool(draft.newBranch)
+            if !draft.paths.isEmpty { input["filePaths"] = .array(draft.paths.map(JSON.string)) }
+            if !draft.message.isEmpty { input["commitMessage"] = .string(draft.message) }
+        }
+        run(String(localized: "Working…")) { [cwd] in
+            let progress = try await self.rpc.stream("git.runStackedAction", input)
+            // The server links the pull request to the thread after the final progress event.
+            var outcome: String?
+            for try await event in progress {
+                switch event["kind"].string {
+                case "phase_started":
+                    self.activity = event["label"].string ?? self.activity
+                    self.render()
+                case "action_failed":
+                    outcome = event["message"].string ?? String(localized: "Git action failed")
+                    if self.cwd == cwd, let name = event["createdBranch"].string, let draft {
+                        self.failedCommit = (
+                            name, GitCommitDraft(message: draft.message, paths: draft.paths, newBranch: false)
+                        )
+                        _ = await self.recordBranch(name)
+                    }
+                case "action_finished":
+                    let toast = event["result"]["toast"]
+                    outcome = [toast["title"].string, toast["description"].string].compactMap { $0 }.joined(separator: "\n")
+                    if draft != nil { self.failedCommit = nil }
+                    if self.cwd == cwd, let name = event["result"]["branch"]["name"].string {
+                        outcome = [outcome, await self.recordBranch(name)].compactMap { $0 }.joined(separator: "\n")
+                    }
+                default: break
+                }
+            }
+            return outcome ?? String(localized: "Connection closed. Check the repository before trying again.")
+        }
+    }
+
+    private func run(_ label: String, operation: @escaping () async throws -> String) {
+        guard canWrite, activity == nil else { return }
+        activity = label
+        result = nil
+        render()
+        Task {
+            do { result = try await operation() } catch { result = error.localizedDescription }
+            activity = nil
+            render()
+            refresh()
+        }
+    }
+}

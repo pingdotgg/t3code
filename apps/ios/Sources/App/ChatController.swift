@@ -1,0 +1,630 @@
+import UIKit
+
+final class ChatController: UIViewController {
+    weak var workspace: WorkspaceController?
+    private(set) var project: Project
+    let environment: SavedEnvironment
+    let commands: ChatCommands
+    let rpc: RPCClient
+    let data: WorkspaceData
+    private(set) var thread: ThreadSummary?
+    var reviewOrigin: ReviewItem?
+    var threadID: String? { thread?.id }
+    var cwd: String {
+        if let thread { return thread.worktreePath ?? project.workspaceRoot }
+        return composer.selectedWorkspace?["worktreePath"].string ?? project.workspaceRoot
+    }
+    var canWrite: Bool { workspace?.canWrite == true }
+    private(set) var detail: ThreadDetail?
+    let timeline = TimelineViewController()
+    let composer = ComposerViewController()
+    let prompts = PromptBar()
+    let agents = AgentBar()
+    var canCompose: Bool {
+        guard canWrite, thread?.isProviderAgent != true else { return false }
+        let state = thread?.raw["handoff"]["state"].string
+        return state != "departing" && state != "departed"
+    }
+    private var canOperate: Bool { canWrite && !showingCache && workspace?.connected == true }
+    var canManageGoal: Bool { canOperate && canCompose && streamError == nil && connectionMessage == nil }
+    private lazy var goal = ThreadGoalBar(chat: self)
+    private let guest = GuestStatusButton()
+    private lazy var rewind = ThreadRewind(commands: commands, data: data, environment: environment, composer: composer)
+    private let banner = UIButton(type: .system)
+    private let queue = UIButton(type: .system)
+    private let start = UIButton(type: .system)
+    private let empty = UILabel()
+    private let heading = UIButton(type: .system)
+    weak var git: GitViewController?
+    weak var settings: ThreadSettingsViewController?
+    private var pendingSearch: (query: String, messageID: String?)?
+    var selectedWorkspace: JSON? {
+        get {
+            loadViewIfNeeded()
+            return composer.selectedWorkspace
+        }
+        set {
+            loadViewIfNeeded()
+            composer.selectedWorkspace = newValue
+            composer.cwd = cwd
+            updateWorkspaceTitle()
+        }
+    }
+    private var subscription: Task<Void, Never>?
+    private var history: Task<Void, Never>?
+    private var loadingHistory: TimelineRequest?
+    private var streamError: String?
+    private(set) var connectionMessage: String?
+    private var focusOnAppear: Bool
+    private var bottomClearance: NSLayoutConstraint!
+    private var keyboardBottom: NSLayoutConstraint!
+    private weak var otherPaneInput: UIView?
+    private var finding = false
+    private var controlsCenter: NSLayoutConstraint!
+    private var controlsWidth: NSLayoutConstraint!
+    private var preferredWidth: NSLayoutConstraint!
+    private lazy var returnButton = workspace?.visitCloseButton()
+    var sideClose: UIBarButtonItem? { didSet { viewIfLoaded?.setNeedsLayout() } }
+    private lazy var composeButton = UIBarButtonItem(systemItem: .compose, primaryAction: UIAction { [weak self] _ in
+        if let self { workspace?.startFreshDraft(project) }
+    })
+
+    init(workspace: WorkspaceController, project: Project, thread: ThreadSummary?) {
+        self.workspace = workspace
+        self.project = project
+        self.thread = thread
+        environment = workspace.environment
+        commands = workspace.commands
+        rpc = workspace.rpc
+        data = workspace.data
+        focusOnAppear = thread == nil
+        super.init(nibName: nil, bundle: nil)
+        navigationItem.largeTitleDisplayMode = .never
+        navigationItem.backButtonDisplayMode = .minimal
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    deinit { subscription?.cancel(); history?.cancel() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        workspace?.restoreReadingPosition(of: self)
+        view.backgroundColor = .black
+        heading.accessibilityTraits.insert(.header)
+        heading.addAction(UIAction { [weak self] _ in self?.timeline.showMessageIndex() }, for: .touchUpInside)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateHeading() }
+        navigationItem.titleView = heading
+        let actions = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] done in done(self?.actions() ?? []) }
+        ]))
+        actions.accessibilityLabel = String(localized: "Thread actions")
+        actions.accessibilityIdentifier = "thread.actions"
+        let tools = UIBarButtonItem(image: UIImage(systemName: "sidebar.right"), menu: UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] done in done(self?.tools() ?? []) }
+        ]))
+        tools.accessibilityLabel = String(localized: "Workspace tools")
+        tools.accessibilityIdentifier = "thread.tools"
+        navigationItem.rightBarButtonItems = [actions, tools]
+
+        addChild(timeline)
+        addChild(composer)
+        view.addSubview(timeline.view)
+        timeline.view.translatesAutoresizingMaskIntoConstraints = false
+        timeline.didMove(toParent: self)
+        setContentScrollView(timeline.scrollView, for: .top)
+        if #available(iOS 26, *) { timeline.scrollView.topEdgeEffect.style = .hard }
+        empty.font = .preferredFont(forTextStyle: .title3)
+        empty.adjustsFontForContentSizeCategory = true
+        empty.textAlignment = .center
+        empty.numberOfLines = 2
+        empty.textColor = .secondaryLabel
+        empty.isUserInteractionEnabled = false
+        empty.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(empty)
+
+        banner.isHidden = true
+        banner.addAction(UIAction { [weak self] _ in self?.workspace?.retry() }, for: .touchUpInside)
+        queue.isHidden = true
+        queue.showsMenuAsPrimaryAction = true
+        start.addAction(UIAction { [weak self] _ in self?.chooseWorkspace() }, for: .touchUpInside)
+        guest.addAction(UIAction { [weak self] _ in self?.shareThread() }, for: .touchUpInside)
+        let controls = UIStackView(arrangedSubviews: [banner, guest, agents, queue, goal, prompts, start, composer.view])
+        controls.axis = .vertical
+        controls.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(controls)
+        composer.didMove(toParent: self)
+        let safe = view.safeAreaLayoutGuide
+        controlsCenter = controls.centerXAnchor.constraint(equalTo: safe.centerXAnchor)
+        controlsWidth = controls.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor)
+        preferredWidth = controls.widthAnchor.constraint(equalTo: safe.widthAnchor)
+        preferredWidth.priority = .defaultHigh
+        keyboardBottom = controls.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+        keyboardBottom.priority = .init(999)
+        keyboardBottom.identifier = "chat.followKeyboard"
+        let restingBottom = controls.bottomAnchor.constraint(equalTo: safe.bottomAnchor)
+        restingBottom.priority = .init(998)
+        let center = NotificationCenter.default
+        for name in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification] {
+            center.addObserver(self, selector: #selector(editingBegan(_:)), name: name, object: nil)
+        }
+        bottomClearance = controls.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor)
+        let chatBottom = timeline.view.bottomAnchor.constraint(equalTo: controls.topAnchor)
+        // The system Find toolbar floats above the keyboard, outside the keyboard guide.
+        let findBottom = timeline.view.bottomAnchor.constraint(equalTo: controls.bottomAnchor, constant: -68)
+        timeline.onFindVisibility = { [weak self, weak controls] searching in
+            self?.finding = searching
+            self?.updateKeyboardAnchor()
+            controls?.isHidden = searching
+            (searching ? chatBottom : findBottom).isActive = false
+            (searching ? findBottom : chatBottom).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            timeline.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            timeline.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            timeline.view.topAnchor.constraint(equalTo: view.topAnchor),
+            chatBottom,
+            empty.centerYAnchor.constraint(equalTo: timeline.view.safeAreaLayoutGuide.centerYAnchor),
+            empty.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 20),
+            empty.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -20),
+            controlsCenter, controlsWidth, preferredWidth,
+            controls.widthAnchor.constraint(lessThanOrEqualToConstant: 960),
+            keyboardBottom, restingBottom, bottomClearance
+        ])
+        composer.view.isHidden = !canCompose
+        composer.configure(draftID: draftID, rpc: rpc, baseURL: environment.baseURL)
+        if threadID == nil { reviewOrigin = composer.reviewOrigin }
+        wireActions()
+        updateHeading()
+        setConnectionMessage(workspace?.connectionMessage)
+    }
+
+    @objc private func editingBegan(_ notification: Notification) {
+        guard let input = notification.object as? UIView, let window = view.window, input.window === window else { return }
+        otherPaneInput = input.isDescendant(of: view) ? nil : input
+        updateKeyboardAnchor()
+    }
+
+    private func updateKeyboardAnchor() {
+        // A search in the adjacent pane shares the window's keyboard guide.
+        let follow = finding || splitViewController?.isCollapsed != false || otherPaneInput?.window == nil
+        if keyboardBottom.isActive != follow { keyboardBottom.isActive = follow }
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        updateKeyboardAnchor()
+        // The Duo can float its system bar above the ordinary bottom safe area.
+        #if canImport(UIKit, _version: 9127.0.85)
+        if #available(iOS 27.1, *) {
+            let safe = view.safeAreaInsets
+            let regions = view.reservedRegions(kind: .occlusion).filter(\.isActive).map(\.frame)
+            let extra = WorkspaceGeometry.clearance(bounds: view.bounds, safe: safe, divisions: [], occlusions: regions)
+            let center = (extra.left - extra.right) / 2
+            let width = -extra.left - extra.right
+            if controlsCenter.constant != center { controlsCenter.constant = center }
+            if controlsWidth.constant != width {
+                controlsWidth.constant = width
+                preferredWidth.constant = width
+            }
+            let inset = max(safe.bottom + extra.bottom, view.edgeInsets(for: .bar(onEdge: UIRectEdge.bottom, extent: 48)).bottom)
+            if bottomClearance.constant != -inset { bottomClearance.constant = -inset }
+        }
+        #endif
+        let showCompose = canWrite && thread != nil && view.bounds.width >= 500 && splitViewController?.isCollapsed == false
+        let mainRoot = workspace?.isMainRoot(self) == true
+        let closeVisit = mainRoot ? returnButton : nil
+        let leading = workspace?.sideChat === self ? sideClose : closeVisit ?? (showCompose ? composeButton : nil)
+        if navigationItem.leftBarButtonItem !== leading {
+            navigationItem.leftItemsSupplementBackButton = closeVisit == nil
+            navigationItem.leftBarButtonItem = leading
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        subscribeIfNeeded()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        workspace?.showing(self)
+        if focusOnAppear { focusOnAppear = false; composer.focus() }
+        markVisited()
+        revealSearchIfReady()
+    }
+
+    func find(_ query: String, messageID: String?) {
+        pendingSearch = (query, messageID)
+        revealSearchIfReady()
+    }
+
+    private func revealSearchIfReady() {
+        guard let pendingSearch, detail != nil, viewIfLoaded?.window != nil else { return }
+        self.pendingSearch = nil
+        timeline.findInThread(pendingSearch.query, messageID: pendingSearch.messageID)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        workspace?.saveReadingPosition(of: self)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if view.window == nil && presentedViewController == nil && workspace?.presentedViewController == nil {
+            stop()
+            workspace?.returnedToList(from: self)
+        }
+    }
+
+    func stop() {
+        subscription?.cancel()
+        subscription = nil
+        history?.cancel()
+        history = nil
+        loadingHistory = nil
+    }
+
+    var newDraftKey: String?
+    var draftID: String { environment.id + "/" + (threadID.map { "thread/" + $0 } ?? newDraftKey ?? "new/" + project.id) }
+
+    func insert(_ text: String) {
+        loadViewIfNeeded()
+        composer.insert(text)
+    }
+
+    private func wireActions() {
+        timeline.onReadingStopped = { [weak self] in
+            guard let self else { return }
+            workspace?.saveReadingPosition(of: self)
+        }
+        timeline.onLoadEarlier = { [weak self] in self?.loadEarlier($0) }
+        timeline.senderTitle = { [weak self] in self?.senderTitle($0) }
+        timeline.onOpenSender = { [weak self] in self?.openSender($0) }
+        timeline.forkAction = { [weak self] in self?.forkAction($0) }
+        timeline.findEntry = { [weak self] query in
+            guard let self, let id = threadID, !showingCache else { return nil }
+            let result = try await rpc.call("orchestration.searchThread", [
+                "threadId": .string(id), "query": .string(String(query.prefix(200))), "theme": "dark"
+            ])
+            return result["match"]["entryId"].string
+        }
+        timeline.onOpenURL = { [weak self] in self?.openURL($0) }
+        timeline.thumbnail = { [rpc, environment] in
+            await AttachmentPreview.thumbnail($0, rpc: rpc, environment: environment)
+        }
+        if environment.permissions.contains("filesystem:read") {
+            timeline.workspaceThumbnail = { [weak self] url in
+                guard let self else { return nil }
+                let files = WorkspaceFiles(rpc: rpc, environment: environment, cwd: cwd)
+                return await AttachmentPreview.workspaceThumbnail(url, files: files)
+            }
+        }
+        timeline.loadItem = { [weak self] itemID in
+            guard let self, let threadID else { throw WorkspaceError.unavailable }
+            return try await data.item(threadID: threadID, itemID: itemID)
+        }
+        timeline.onOpenAttachment = { [weak self] item, siblings in
+            guard let self else { return }
+            RichToolOutput.present(item, siblings: siblings, rpc: rpc, environment: environment,
+                                   from: self, conversation: outputConversation)
+        }
+        timeline.onSelectItem = { [weak self] item in
+            if item.raw["type"] == "proposed_plan", let id = item.raw["planId"].string { self?.prompts.presentPlan(id) }
+            else if item.raw["type"] == "subagent" { self?.agents.open(item) }
+            else { self?.prompts.presentRequest(item) }
+        }
+        agents.configure(rpc: rpc, host: self) { [weak workspace] id in workspace?.openThread(id, linked: true) }
+        prompts.workspace = data
+        prompts.onOpenURL = { [weak self] in self?.openURL($0) }
+        prompts.onOpenThread = { [weak workspace] host, id in workspace?.openThread(id, environmentID: host, linked: true) }
+        prompts.commands = commands
+        if environment.permissions.contains("filesystem:write") {
+            prompts.writableWorkspace = { [weak self] in self?.cwd }
+        }
+        prompts.canOperate = canOperate
+        guard canWrite else { return }
+        timeline.canRewind = { [weak self] item in
+            guard let self, !showingCache, workspace?.connected == true else { return false }
+            return rewind.canRewind(item, detail: detail, catalog: workspace?.catalog)
+        }
+        timeline.onRewind = { [weak self] item in
+            guard let self else { return }
+            rewind.present(item, detail: detail, catalog: workspace?.catalog, from: self)
+        }
+        timeline.onQuote = { [weak self] in self?.composer.insertQuote($0) }
+        composer.onOpenAttachment = { [weak self] item, siblings in
+            guard let self else { return }
+            AttachmentPreview.present(item, siblings: siblings, rpc: rpc, environment: environment, from: self)
+        }
+        prompts.onRedirectChange = { [weak self] in self?.refreshComposer() }
+        timeline.onRetry = { [weak self] item in
+            guard let self, let previous = detail?.items.last(where: { $0.kind == .user && $0.runId == item.runId }) else { return }
+            insert(previous.text)
+        }
+        prompts.upload = { [rpc, environment] in try await ComposerAttachment.upload($0, rpc: rpc, baseURL: environment.baseURL) }
+        prompts.onImplementPlan = { [weak self] threadID, planID, text in
+            guard let self, let thread, thread.id == threadID else { throw WorkspaceError.unavailable }
+            guard let selection = composer.selection else { throw WorkspaceError.noModel }
+            try await commands.implementPlan(thread: thread, planID: planID, text: text, selection: selection)
+            composer.setInteractionMode("default")
+            timeline.followAfterSend()
+        }
+        composer.onUsage = { [weak self] in
+            guard let self, let workspace else { return }
+            workspace.moveToMain(self) {
+                workspace.showInspector(ServerSettingsViewController(rpc: self.rpc, environment: self.environment))
+            }
+        }
+        composer.onSideChat = { [weak self] submission in
+            guard let self, let threadID else { throw WorkspaceError.unavailable }
+            try await startSideChat(from: threadID, submission: submission)
+        }
+        composer.onInterrupt = { [weak self] in
+            guard let self, let threadID else { throw WorkspaceError.unavailable }
+            try await commands.stop(threadID: threadID)
+        }
+        composer.onSubmit = { [weak self] submission in
+            guard let self else { throw WorkspaceError.unavailable }
+            try await send(submission)
+        }
+    }
+
+    private func send(_ submission: DraftSubmission) async throws {
+        guard canCompose, canOperate else { throw WorkspaceError.readOnly }
+        let attempt: PendingSend
+        let created: ThreadSummary?
+        if let pending = composer.pendingSend,
+           try await pending.wasAccepted(detail: detail, call: { [rpc] in try await rpc.call($0, $1) }) {
+            attempt = pending
+            created = thread == nil ? try await data.lookupThread(pending.threadID) : nil
+        } else {
+            let message = submission.message
+            if try await prompts.handleApprovalBeforeSend(text: submission.text, hasAttachments: !message.attachments.isEmpty) {
+                try composer.acknowledge(message)
+                return
+            }
+            let uploads = try await composer.upload(message.attachments)
+            let target: JSON? = thread == nil
+                ? try await commands.launchWorkspace(submission.workspace, project: project, catalog: workspace?.catalog,
+                                                     permissions: environment.permissions)
+                : nil
+            guard canCompose, canOperate else { throw WorkspaceError.readOnly }
+            guard selectedWorkspace == submission.workspace else {
+                throw ComposerProblem("The workspace changed. Check it before sending.")
+            }
+            // A reopened composer owns the saved draft and can reconcile any earlier attempt.
+            if workspace?.hasReplacement(for: self) == true { throw CancellationError() }
+            attempt = try composer.beginSend(message, threadID: threadID, workspace: target)
+            if let thread {
+                try await commands.send(thread: thread, text: submission.text, selection: submission.selection,
+                    attachments: uploads, delivery: submission.delivery, freshContext: message.freshContext, messageID: attempt.messageID)
+                created = nil
+            } else if let target {
+                updateWorkspaceTitle()
+                let id = try await commands.launch(projectID: project.id, text: submission.text, selection: submission.selection,
+                    attachments: uploads, workspace: target, threadID: attempt.threadID, messageID: attempt.messageID,
+                    generateTitle: submission.selection.instanceId != "devReplay")
+                var summary = ThreadSummary(id: id, projectId: project.id, title: String(submission.text.prefix(70)))
+                summary.modelSelection = submission.selection.modelSelection
+                summary.runtimeMode = submission.selection.runtimeMode
+                summary.interactionMode = submission.selection.interactionMode
+                summary.branch = target["branch"].string
+                summary.worktreePath = target["worktreePath"].string
+                summary.isRunning = true
+                created = summary
+            } else { throw WorkspaceError.unavailable }
+        }
+        if workspace?.hasReplacement(for: self, sentTo: attempt.threadID) == true { return }
+        try composer.acknowledge(attempt.message)
+        if let created {
+            guard selectedWorkspace == attempt.workspace else {
+                throw ComposerProblem("The previous message was sent. Check the new workspace before sending again.")
+            }
+            thread = created
+            composer.promoteDraft(to: draftID)
+            linkReviewAfterSend(attempt.message.text)
+            workspace?.selectCreated(created.id, from: self)
+            updateHeading()
+            refreshComposer()
+            if viewIfLoaded?.window != nil { subscribeIfNeeded() }
+            markVisited()
+        }
+        timeline.followAfterSend()
+    }
+
+    private var outputConversation: OutputConversation? {
+        guard let id = threadID, canCompose, canOperate, thread?.archivedAt == nil else { return nil }
+        return OutputConversation(threadID: id) { [weak self] text in
+            guard let self, workspace?.chat === self || workspace?.sideChat === self, canCompose, canOperate,
+                  let thread, thread.id == id, thread.archivedAt == nil else { throw WorkspaceError.readOnly }
+            guard let selection = composer.selection else { throw WorkspaceError.noModel }
+            try await commands.send(thread: thread, text: text, selection: selection, delivery: .queue)
+            timeline.followAfterSend()
+        }
+    }
+
+    private func markVisited() {
+        guard canWrite, !showingCache, let threadID, viewIfLoaded?.window != nil else { return }
+        Task { [commands] in try? await commands.visit(threadID: threadID) }
+    }
+
+    private func subscribeIfNeeded() {
+        guard let id = threadID, subscription == nil else { return }
+        streamError = nil
+        updateBanner()
+        subscription = Task { [weak self, data] in
+            do {
+                for try await next in await data.thread(id) {
+                    guard !Task.isCancelled, let self, threadID == id else { return }
+                    apply(next)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.streamError = error.localizedDescription
+                self?.updateBanner()
+            }
+        }
+    }
+
+    func retryIfNeeded() {
+        guard streamError != nil else { return }
+        stop()
+        subscribeIfNeeded()
+    }
+
+    private func apply(_ next: ThreadDetail) {
+        let old = detail
+        let wasWritable = canCompose
+        detail = next
+        thread = next.thread
+        if old?.isCached != next.isCached { updateBanner() }
+        let runningChanged = old?.thread.isRunning != next.thread.isRunning
+        if runningChanged || old?.thread.title != next.thread.title || old?.thread.branch != next.thread.branch {
+            updateHeading()
+        }
+        if wasWritable != canCompose || runningChanged || old?.supportsSteer != next.supportsSteer || old?.isCached != next.isCached ||
+            old?.thread.modelSelection != next.thread.modelSelection || old?.thread.runtimeMode != next.thread.runtimeMode ||
+            old?.thread.interactionMode != next.thread.interactionMode || old?.thread.archivedAt != next.thread.archivedAt ||
+            old?.thread.worktreePath != next.thread.worktreePath {
+            refreshComposer()
+        } else {
+            agents.update(detail: next, canOperate: canOperate, catalog: workspace?.catalog)
+        }
+        if old?.isCached == true || (old?.thread.isRunning == true && !next.thread.isRunning) { markVisited() }
+        if wasWritable != canCompose || old?.isCached != next.isCached || old?.supportsSteer != next.supportsSteer ||
+            old?.queuedRuns != next.queuedRuns || old?.queuedItems != next.queuedItems || old?.thread.activeRunId != next.thread.activeRunId {
+            updateQueue(queue, detail: next)
+        }
+        if old?.thread.worktreePath != next.thread.worktreePath { git?.update(cwd: cwd) }
+        if runningChanged { git?.isRunning = next.thread.isRunning }
+        if old?.checkpoints != next.checkpoints { git?.update(checkpoints: next.checkpoints) }
+        settings?.update(next.thread, sequence: next.sequence)
+        guest.display(next.thread)
+        goal.update()
+        prompts.display(next)
+        empty.isHidden = !next.items.isEmpty
+        if !empty.isHidden { empty.text = next.thread.isRunning ? String(localized: "Working…") : String(localized: "No messages yet") }
+        timeline.display(next, loading: loadingHistory)
+        revealSearchIfReady()
+    }
+
+    private func loadEarlier(_ request: TimelineRequest) {
+        guard history == nil, let id = threadID, let detail, !showingCache else { return }
+        loadingHistory = request
+        history = Task { [weak self, data] in
+            do {
+                switch request {
+                case .earlier: try await data.loadOlder(id)
+                case .entry(let target): try await data.loadOlder(id, throughEntryID: target)
+                case .gap(let seam): try await data.loadOlder(id, gapBefore: seam)
+                case .work(let anchor): try await data.loadOlder(id, workAnchor: anchor)
+                }
+            } catch {
+                if !Task.isCancelled { self?.reportFailure(error) }
+            }
+            guard !Task.isCancelled, let self else { return }
+            history = nil
+            loadingHistory = nil
+            if let latest = self.detail { timeline.display(latest) }
+        }
+        timeline.display(detail, loading: request)
+    }
+
+    private func updateHeading() {
+        let title = thread?.title ?? String(localized: "New thread")
+        let branch = thread?.branch.map { " · " + $0 } ?? ""
+        let subtitle = project.title + branch + (thread?.isRunning == true ? " · " + String(localized: "Working") : "")
+        var config = UIButton.Configuration.plain()
+        config.contentInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
+        config.titleAlignment = .center
+        config.titleLineBreakMode = .byTruncatingTail
+        config.subtitleLineBreakMode = .byTruncatingTail
+        config.attributedTitle = AttributedString(title, attributes: AttributeContainer()
+            .font(UIFont.preferredFont(forTextStyle: .headline)).foregroundColor(UIColor.label))
+        config.attributedSubtitle = AttributedString(subtitle, attributes: AttributeContainer()
+            .font(UIFont.preferredFont(forTextStyle: .caption1)).foregroundColor(UIColor.secondaryLabel))
+        heading.configuration = config
+        // The navigation bar can keep the narrow draft title's frame after the first send.
+        heading.sizeToFit()
+        navigationController?.navigationBar.setNeedsLayout()
+        heading.isUserInteractionEnabled = thread != nil
+        heading.accessibilityTraits = thread == nil ? .header : [.button, .header]
+        heading.accessibilityLabel = [title, subtitle].joined(separator: ", ")
+        heading.accessibilityHint = thread == nil ? nil : String(localized: "Your messages")
+        if detail == nil {
+            empty.text = String(localized: "Loading thread…")
+            empty.isHidden = thread == nil
+        }
+    }
+
+    var showingCache: Bool { detail?.isCached == true || workspace?.showingCache == true }
+
+    func updateProject(_ value: Project) {
+        guard project != value else { return }
+        project = value
+        updateHeading()
+        refreshComposer()
+    }
+
+    func setConnectionMessage(_ message: String?) {
+        connectionMessage = message
+        guard isViewLoaded else { return }
+        updateBanner()
+        refreshComposer()
+    }
+
+    private func updateBanner() {
+        goal.update()
+        navigationItem.rightBarButtonItems?.last?.isEnabled = !showingCache
+        let message = streamError ?? connectionMessage ?? (showingCache ? String(localized: "Showing saved messages") : nil)
+        banner.isHidden = message == nil
+        guard let message else { return }
+        var config = UIButton.Configuration.plain()
+        config.title = message
+        config.image = UIImage(systemName: "arrow.clockwise")
+        config.imagePadding = 8
+        config.titleLineBreakMode = .byTruncatingTail
+        config.baseForegroundColor = .systemOrange
+        banner.configuration = config
+        banner.accessibilityHint = String(localized: "Retry connection")
+    }
+
+    func refreshComposer() {
+        guard isViewLoaded else { return }
+        agents.update(detail: detail, canOperate: canOperate, catalog: workspace?.catalog)
+        prompts.canOperate = canOperate
+        composer.view.isHidden = !canCompose
+        let catalog = workspace?.catalog?.forProject(project)
+        goal.catalog = catalog
+        let choice = catalog?.selection(modelSelection: thread?.modelSelection,
+                                        runtimeMode: thread?.runtimeMode, interactionMode: thread?.interactionMode)
+        composer.threadID = threadID
+        composer.cwd = cwd
+        composer.update(catalog: catalog, selection: choice, isRunning: thread?.isRunning == true,
+                        canSend: canCompose && canOperate && thread?.archivedAt == nil && (thread == nil || detail != nil),
+                        supportsSteer: detail?.supportsSteer, redirectingApproval: prompts.redirectingApproval)
+        updateWorkspaceTitle()
+    }
+
+    private func updateWorkspaceTitle() {
+        start.isHidden = thread != nil || !canWrite || project.isScratch(root: workspace?.catalog?.scratchWorkspaceRoot)
+        guard !start.isHidden else { return }
+        let useWorktree = workspace?.catalog?.prefersWorktree(for: project) == true
+        var config = UIButton.Configuration.plain()
+        config.title = selectedWorkspace.map(NewWorkspacePicker.title(for:)) ?? (useWorktree ? String(localized: "New worktree") : String(localized: "Current checkout"))
+        config.image = UIImage(systemName: "folder")
+        config.imagePadding = 6
+        config.baseForegroundColor = .secondaryLabel
+        start.configuration = config
+    }
+
+    func chooseWorkspace() {
+        let useWorktree = workspace?.catalog?.prefersWorktree(for: project) == true
+        let selection: JSON = selectedWorkspace ?? ["type": useWorktree ? "worktree" : "root"]
+        let picker = NewWorkspacePicker(rpc: rpc, project: project, selection: selection) { [weak self] in
+            self?.selectedWorkspace = $0
+        }
+        present(UINavigationController(rootViewController: picker), animated: true)
+    }
+}
