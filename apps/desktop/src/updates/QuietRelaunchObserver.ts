@@ -369,10 +369,9 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
           }
         }
 
-        // Also re-evaluate any pending Phase 1 quiet relaunch waiting on server idle.
-        if (yield* deps.isOccluded) {
-          yield* evaluate;
-        }
+        // Also re-check any pending Phase 1 quiet relaunch waiting on server idle, through the
+        // settle countdown so a window that was just hidden or locked still waits it out.
+        yield* scheduleCheck;
       },
     );
 
