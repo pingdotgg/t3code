@@ -103,6 +103,7 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.provider-switched":
     case "run.created":
     case "run.updated":
+    case "run.notify-user-updated":
     case "runtime-request.updated":
     case "subagent.updated":
     case "provider-thread.updated":

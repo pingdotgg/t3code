@@ -22457,5 +22457,81 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "8b9188d0410071da": "Cleared user notification",
+  "58cad1fc3bc524d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to clear user notification ", ["count"], " time"],
+        "other": ["Tried to clear user notification ", ["count"], " times"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to notify the user ", ["count"], " time"],
+        "other": ["Tried to notify the user ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6a63259c90bf3e3a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update user notification ", ["count"], " time"],
+        "other": ["Tried to update user notification ", ["count"], " times"]
+      }
+    ]
+  ],
+  "af920e1b6e30bf63": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Cleared user notification ", ["count"], " time"],
+        "other": ["Cleared user notification ", ["count"], " times"]
+      }
+    ]
+  ],
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Notified the user ", ["count"], " time"],
+        "other": ["Notified the user ", ["count"], " times"]
+      }
+    ]
+  ],
+  "119717ec7032587a": [
+    [
+      "notified",
+      "plural",
+      {
+        "one": ["Notified the user ", ["notified"], " time, cleared ", ["cleared"]],
+        "other": ["Notified the user ", ["notified"], " times, cleared ", ["cleared"]]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Notified the user",
+        "declined": "Declined to notify the user",
+        "failed": "Failed to notify the user",
+        "inProgress": "Notifying the user",
+        "other": "Notifying the user",
+        "stopped": "Stopped notifying the user"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Notify the user"
 }

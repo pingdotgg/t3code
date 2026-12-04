@@ -148,17 +148,19 @@ const WorkflowStopTool = Tool.make("t3_workflow_stop", {
 
 const BackgroundWaitTool = Tool.make("t3_background_wait", {
   description:
-    "Keep thread Working for a background shell/Monitor: pass `taskIds` once started (not subagents, delegates, dev servers). `waiting=false` clears.",
+    "Hold Working for background shells/Monitors via `taskIds` (wakes happen on their own; not subagents, delegates, dev servers). Pass `notifyUser: true` to move this turn to Active and notify the user while keeping the wait. `waiting=false` clears.",
   parameters: Schema.Struct({
     taskIds: Schema.Array(TrimmedNonEmptyString).check(
       Schema.isMinLength(1),
       Schema.isMaxLength(20),
     ),
     waiting: Schema.optional(Schema.Boolean),
+    notifyUser: Schema.optional(Schema.Boolean),
   }),
   success: Schema.Struct({
     matched: Schema.Array(Schema.String),
     unmatched: Schema.Array(Schema.String),
+    notifyUser: Schema.optional(Schema.Boolean),
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -171,6 +173,29 @@ const BackgroundWaitTool = Tool.make("t3_background_wait", {
   // Claude Code defers MCP tools behind ToolSearch; agents that call this without loading guess `taskId`.
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBackgroundWait);
+
+const NotifyUserTool = Tool.make("notify_user", {
+  description:
+    "Move this thread to Active and notify the user when this turn ends, even while background work (watchers, Monitors, subagents, PR watches) runs. Call whenever the user must act or read your reply before awaited work finishes; `notify=false` clears.",
+  parameters: Schema.Struct({
+    notify: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({
+    notifyUser: Schema.Boolean,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Notify the user")
+  // Only controls Working/notification visibility for this turn; allow in Plan mode.
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  // Claude Code defers MCP tools behind ToolSearch; on follow-up turns with an already-awaited task,
+  // agents that never load this stay stuck in Working.
+  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const ScheduleTaskTool = Tool.make("schedule_task", {
   description:
@@ -388,6 +413,7 @@ export const OrchestratorToolkit = Toolkit.make(
   TaskCancelTool,
   WorkflowStopTool,
   BackgroundWaitTool,
+  NotifyUserTool,
   ScheduleTaskTool,
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,

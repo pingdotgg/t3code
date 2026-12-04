@@ -72,6 +72,7 @@ const handlers = {
           threadId: caller.thread.threadId,
           taskIds: input.taskIds,
           awaited: input.waiting ?? true,
+          ...(input.notifyUser === undefined ? {} : { notifyUser: input.notifyUser }),
         })
         .pipe(
           Effect.mapError(
@@ -83,6 +84,26 @@ const handlers = {
                     : cause.reason === "unsupported"
                       ? "invalid_request"
                       : "orchestration_error",
+                message: cause.message,
+              }),
+          ),
+        );
+    }),
+  ),
+  notify_user: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const { scope, threads } = yield* readCaller();
+      const caller = yield* McpInvocationContext.requireThreadScope(scope, "notify_user");
+      return yield* threads
+        .setRunNotifyUser({
+          threadId: caller.thread.threadId,
+          notifyUser: input.notify ?? true,
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
                 message: cause.message,
               }),
           ),

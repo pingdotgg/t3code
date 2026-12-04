@@ -70,6 +70,7 @@ import {
   latestNativeContextUsage,
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
+  activeBackgroundHoldNote,
   deliverContextHandoffs,
   isSlashCommandMessage,
   withInlineContext,
@@ -2310,20 +2311,21 @@ export const layer: Layer.Layer<
         budget,
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
+      const isNativeResume = manualResume && unsentResumeMessage === undefined;
+      const initialBackgroundHoldNote =
+        slashCommand || isNativeResume || projection.thread.lineage.parentThreadId !== null
+          ? ""
+          : activeBackgroundHoldNote(loadedProviderThread.pendingBackgroundTasks ?? []);
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
-        noteContinuation;
+        noteContinuation ||
+        initialBackgroundHoldNote !== "";
       // Pending context turns the resume into a prompted turn, which needs no native resume.
-      if (
-        manualResume &&
-        unsentResumeMessage === undefined &&
-        session.resumeTurn === undefined &&
-        !carriesPendingContext
-      ) {
+      if (isNativeResume && session.resumeTurn === undefined && !carriesPendingContext) {
         yield* settleStartFailure({
           signal: "resume-unsupported",
           title: "Native resume is unavailable",
@@ -2550,7 +2552,14 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          const backgroundHoldNote =
+            compact ||
+            slashCommand ||
+            turnInput.resume ||
+            projection.thread.lineage.parentThreadId !== null
+              ? ""
+              : activeBackgroundHoldNote(targetThread.pendingBackgroundTasks ?? []);
+          const context = [delivery.context, sideChatContext, restartNote, backgroundHoldNote]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

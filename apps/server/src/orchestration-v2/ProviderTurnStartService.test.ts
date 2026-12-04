@@ -569,6 +569,7 @@ function makeLocalCommandHarness(input: {
    * the provider, or an earlier run that delivered it. `nativeForkFrom` plans a native fork of the
    * parent. `switchedProvider` puts the earlier run and its context on another provider thread.
    */
+  readonly pendingBackgroundTasks?: OrchestrationV2ThreadProjection["providerThreads"][number]["pendingBackgroundTasks"];
   readonly sideChat?: {
     readonly contextRun: "current" | "failed" | "cancelled" | "delivered";
     readonly unsentResume?: boolean;
@@ -629,6 +630,9 @@ function makeLocalCommandHarness(input: {
     lastRunOrdinal: 2,
     handoffIds: [],
     forkedFrom: null,
+    ...(input.pendingBackgroundTasks === undefined
+      ? {}
+      : { pendingBackgroundTasks: input.pendingBackgroundTasks }),
     createdAt: now,
     updatedAt: now,
   };
@@ -1245,7 +1249,7 @@ function makeLocalCommandHarness(input: {
           startTurn(ProviderAdapter.resumeTurnInput(input)),
   };
   const open = vi.fn(() =>
-    input.sideChat !== undefined
+    input.sideChat !== undefined || input.pendingBackgroundTasks !== undefined
       ? Effect.succeed(sideChatSession as never)
       : input.interruptOpen === true
         ? Effect.interrupt
@@ -1281,7 +1285,7 @@ function makeLocalCommandHarness(input: {
       input: RunExecutionService.RunExecutionServiceV2StartRootRunInput,
     ) => Effect.Effect<void, RunExecutionService.RunExecutionServiceV2Error>
   >((runInput) =>
-    input.sideChat !== undefined
+    input.sideChat !== undefined || input.pendingBackgroundTasks !== undefined
       ? (runInput.resume
           ? runInput.session.resumeTurn!({
               ...runInput,
@@ -2226,6 +2230,43 @@ effectIt.effect("sends new steering text when restarting a manual continuation",
     expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe("New steering instruction");
     expect(harness.startRootRun.mock.calls[0]?.[0].resume).toBe(false);
   }),
+);
+
+effectIt.effect(
+  "delivers the active background hold note on an ordinary follow-up with no other pending context",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Still watching?",
+        pendingBackgroundTasks: [
+          { taskId: "bw1a2b3c4", kind: "command", awaited: true },
+          { taskId: "dev-server", kind: "command" },
+        ],
+      });
+      yield* harness.start;
+      const deliveredText = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+      expect(deliveredText).toContain("bw1a2b3c4");
+      expect(deliveredText).toContain("`notify_user`");
+      expect(deliveredText).not.toContain("dev-server");
+      expect(deliveredText).toContain("Still watching?");
+    }),
+);
+
+effectIt.effect(
+  "does not let awaited background work bypass unsupported native resume checks",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "",
+        manualContinuation: true,
+        nativeResumeUnsupported: true,
+        pendingBackgroundTasks: [{ taskId: "bw1a2b3c4", kind: "command", awaited: true }],
+      });
+      yield* harness.start;
+      expect(harness.startTurn).not.toHaveBeenCalled();
+      expect(harness.startRootRun).not.toHaveBeenCalled();
+      expect(harness.settledRuns).toEqual(["failed"]);
+    }),
 );
 
 effectIt.effect("refuses unsupported resume instead of manufacturing a user prompt", () =>

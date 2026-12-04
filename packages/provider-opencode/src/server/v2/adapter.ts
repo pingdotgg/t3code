@@ -4730,7 +4730,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }),
         t3OrchestrationSystemPrompt(mcpAvailable, mcpSession?.capabilities?.has("device") === true),
         mcpAvailable
-          ? 'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. Do not mark work you leave running, or PRs.'
+          ? 'Background shells wake you when they exit; call `t3_background_wait` with `taskIds: ["<shellId>"]` to hold Working for autonomous work (tests, builds, scripts; not dev servers or PRs). Pass `notifyUser: true` or call `notify_user` if the user must act.'
           : undefined,
       ]
         .filter((part) => part !== undefined && part.length > 0)

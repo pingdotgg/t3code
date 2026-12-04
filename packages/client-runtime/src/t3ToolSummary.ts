@@ -80,11 +80,19 @@ export function t3ToolOutcomeLabel(
     action !== "create-pr" &&
     action !== "merge-pr" &&
     action !== "write-pr-guides" &&
-    action !== "ci-rerun"
+    action !== "ci-rerun" &&
+    action !== "notify-user"
   ) {
     return undefined;
   }
   const output = readResult(call.output).data;
+  if (action === "notify-user") {
+    const cleared =
+      output?.notifyUser === undefined
+        ? readInput(call.input)?.notify === false
+        : output.notifyUser === false;
+    return cleared ? resolve(msg("Cleared user notification")) : undefined;
+  }
   const contradicted =
     action === "create-pr"
       ? output?.created === false
@@ -1226,6 +1234,74 @@ export function summarizeT3ToolCalls(
               },
             )}`,
           );
+      break;
+    }
+    case "notify-user": {
+      const cleared = selected.filter((call) =>
+        call.output?.notifyUser === undefined
+          ? call.input?.notify === false
+          : call.output.notifyUser === false,
+      ).length;
+      const notified = selected.length - cleared;
+      label = !done
+        ? notified === 0
+          ? resolve(
+              msg`${plural(
+                { count: cleared },
+                {
+                  one: part`Tried to clear user notification ${{ count: cleared }} time`,
+                  other: part`Tried to clear user notification ${{ count: cleared }} times`,
+                },
+              )}`,
+            )
+          : cleared === 0
+            ? resolve(
+                msg`${plural(
+                  { count: notified },
+                  {
+                    one: part`Tried to notify the user ${{ count: notified }} time`,
+                    other: part`Tried to notify the user ${{ count: notified }} times`,
+                  },
+                )}`,
+              )
+            : resolve(
+                msg`${plural(
+                  { count: selected.length },
+                  {
+                    one: part`Tried to update user notification ${{ count: selected.length }} time`,
+                    other: part`Tried to update user notification ${{ count: selected.length }} times`,
+                  },
+                )}`,
+              )
+        : notified === 0
+          ? resolve(
+              msg`${plural(
+                { count: cleared },
+                {
+                  one: part`Cleared user notification ${{ count: cleared }} time`,
+                  other: part`Cleared user notification ${{ count: cleared }} times`,
+                },
+              )}`,
+            )
+          : cleared === 0
+            ? resolve(
+                msg`${plural(
+                  { count: notified },
+                  {
+                    one: part`Notified the user ${{ count: notified }} time`,
+                    other: part`Notified the user ${{ count: notified }} times`,
+                  },
+                )}`,
+              )
+            : resolve(
+                msg`${plural(
+                  { notified },
+                  {
+                    one: part`Notified the user ${{ notified }} time, cleared ${{ cleared }}`,
+                    other: part`Notified the user ${{ notified }} times, cleared ${{ cleared }}`,
+                  },
+                )}`,
+              );
       break;
     }
     case "schedule-list": {

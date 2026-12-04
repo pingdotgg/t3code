@@ -13539,5 +13539,81 @@
   "83eb023509d8d7e6": "Los videos de más de 50 MB no se pueden compartir directamente. Guárdalo en Fotos o comparte un enlace temporal (los destinatarios deben poder acceder a este servidor).",
   "9c628cb3fde9da73": "Los videos de más de 50 MB no se pueden compartir directamente. Guárdalo en tu dispositivo o comparte un enlace temporal (los destinatarios deben poder acceder a este servidor).",
   "c8e72948aaef7156": "Guardado",
-  "d7607321ec3bd1a8": "Guardar"
+  "d7607321ec3bd1a8": "Guardar",
+  "8b9188d0410071da": "Se borró la notificación al usuario",
+  "58cad1fc3bc524d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó borrar la notificación al usuario ", ["count"], " vez"],
+        "other": ["Intentó borrar la notificación al usuario ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó notificar al usuario ", ["count"], " vez"],
+        "other": ["Intentó notificar al usuario ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "6a63259c90bf3e3a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó actualizar la notificación al usuario ", ["count"], " vez"],
+        "other": ["Intentó actualizar la notificación al usuario ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "af920e1b6e30bf63": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Borró la notificación al usuario ", ["count"], " vez"],
+        "other": ["Borró la notificación al usuario ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Notificó al usuario ", ["count"], " vez"],
+        "other": ["Notificó al usuario ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "119717ec7032587a": [
+    [
+      "notified",
+      "plural",
+      {
+        "one": ["Notificó al usuario ", ["notified"], " vez, borró ", ["cleared"]],
+        "other": ["Notificó al usuario ", ["notified"], " veces, borró ", ["cleared"]]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Notificó al usuario",
+        "declined": "Se rechazó notificar al usuario",
+        "failed": "No se pudo notificar al usuario",
+        "inProgress": "Notificando al usuario",
+        "other": "Notificando al usuario",
+        "stopped": "Se dejó de notificar al usuario"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Notificar al usuario"
 }

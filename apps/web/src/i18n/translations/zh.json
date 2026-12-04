@@ -21215,5 +21215,75 @@
   "8a7fde7c3ead39fc": "审查导览已就绪",
   "6d7f7e9d1c304fbf": "审查导览生成失败",
   "3c0251c48f1b09b1": "打开导览",
-  "f105ebba00bd4f07": "无法开始生成审查导览"
+  "f105ebba00bd4f07": "无法开始生成审查导览",
+  "8b9188d0410071da": "已取消用户通知",
+  "58cad1fc3bc524d3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试取消用户通知 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试通知用户 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "6a63259c90bf3e3a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试更新用户通知 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "af920e1b6e30bf63": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已取消用户通知 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已通知用户 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "119717ec7032587a": [
+    [
+      "notified",
+      "plural",
+      {
+        "other": ["已通知用户 ", ["notified"], " 次，取消 ", ["cleared"], " 次"]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已通知用户",
+        "declined": "已拒绝通知用户",
+        "failed": "通知用户失败",
+        "inProgress": "正在通知用户",
+        "other": "正在通知用户",
+        "stopped": "已停止通知用户"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "通知用户"
 }

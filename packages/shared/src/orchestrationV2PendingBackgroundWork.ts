@@ -107,6 +107,19 @@ export function backgroundWorkHoldsCompletion(
   );
 }
 
+/**
+ * Whether awaited background work holds the thread in Working and suppresses completion
+ * notifications. Stays false when the agent asked to notify the user on the latest run.
+ */
+export function backgroundWorkHoldsUserCompletion(
+  thread: Pick<OrchestrationV2ThreadShell, "pendingBackgroundTasks" | "latestRunNotifyUser">,
+): boolean {
+  return (
+    thread.latestRunNotifyUser !== true &&
+    backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
+  );
+}
+
 // Commands and monitors are as often a dev server or its watchdog as a wait, so they hold
 // only when the agent marks them awaited.
 function backgroundWorkKindHoldsCompletion(kind: PendingBackgroundWorkTask["kind"]): boolean {
@@ -130,9 +143,13 @@ export const isPullRequestWatchTask = (task: Pick<PendingBackgroundWorkTask, "ta
  * monitor to end. A pull request watch wakes only on news and holds while its checks run.
  */
 export function monitorHoldsWakeCompletion(
-  thread: Pick<OrchestrationV2ThreadShell, "latestRunBackgroundWake" | "pendingBackgroundTasks">,
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "latestRunBackgroundWake" | "latestRunNotifyUser" | "pendingBackgroundTasks"
+  >,
 ): boolean {
   return (
+    thread.latestRunNotifyUser !== true &&
     thread.latestRunBackgroundWake === true &&
     (thread.pendingBackgroundTasks ?? []).some(
       (task) => task.kind === "monitor" && !isPullRequestWatchTask(task),

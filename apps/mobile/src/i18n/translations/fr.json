@@ -13584,5 +13584,85 @@
   "83eb023509d8d7e6": "Les vidéos de plus de 50 Mo ne peuvent pas être partagées directement. Enregistrez-la dans Photos ou partagez un lien temporaire (les destinataires doivent pouvoir accéder à ce serveur).",
   "9c628cb3fde9da73": "Les vidéos de plus de 50 Mo ne peuvent pas être partagées directement. Enregistrez-la sur votre appareil ou partagez un lien temporaire (les destinataires doivent pouvoir accéder à ce serveur).",
   "c8e72948aaef7156": "Enregistré",
-  "d7607321ec3bd1a8": "Enregistrer"
+  "d7607321ec3bd1a8": "Enregistrer",
+  "8b9188d0410071da": "Notification de l’utilisateur annulée",
+  "58cad1fc3bc524d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d’annuler la notification de l’utilisateur ", ["count"], " fois"],
+        "other": ["Tentative d’annuler la notification de l’utilisateur ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de notifier l’utilisateur ", ["count"], " fois"],
+        "other": ["Tentative de notifier l’utilisateur ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "6a63259c90bf3e3a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de mettre à jour la notification de l’utilisateur ", ["count"], " fois"],
+        "other": [
+          "Tentative de mettre à jour la notification de l’utilisateur ",
+          ["count"],
+          " fois"
+        ]
+      }
+    ]
+  ],
+  "af920e1b6e30bf63": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Notification de l’utilisateur annulée ", ["count"], " fois"],
+        "other": ["Notification de l’utilisateur annulée ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Utilisateur notifié ", ["count"], " fois"],
+        "other": ["Utilisateur notifié ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "119717ec7032587a": [
+    [
+      "notified",
+      "plural",
+      {
+        "one": ["Utilisateur notifié ", ["notified"], " fois, annulée ", ["cleared"]],
+        "other": ["Utilisateur notifié ", ["notified"], " fois, annulée ", ["cleared"]]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Utilisateur notifié",
+        "declined": "Refus de notifier l’utilisateur",
+        "failed": "Impossible de notifier l’utilisateur",
+        "inProgress": "Notification de l’utilisateur",
+        "other": "Notification de l’utilisateur",
+        "stopped": "Arrêt de la notification de l’utilisateur"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Notifier l’utilisateur"
 }

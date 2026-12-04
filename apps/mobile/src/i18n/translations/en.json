@@ -13324,5 +13324,81 @@
   "83eb023509d8d7e6": "Videos over 50 MB cannot be shared directly. Save it to Photos instead, or share a temporary link (recipients must be able to reach this server).",
   "9c628cb3fde9da73": "Videos over 50 MB cannot be shared directly. Save it to your device instead, or share a temporary link (recipients must be able to reach this server).",
   "c8e72948aaef7156": "Saved",
-  "d7607321ec3bd1a8": "Save"
+  "d7607321ec3bd1a8": "Save",
+  "8b9188d0410071da": "Cleared user notification",
+  "58cad1fc3bc524d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to clear user notification ", ["count"], " time"],
+        "other": ["Tried to clear user notification ", ["count"], " times"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to notify the user ", ["count"], " time"],
+        "other": ["Tried to notify the user ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6a63259c90bf3e3a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update user notification ", ["count"], " time"],
+        "other": ["Tried to update user notification ", ["count"], " times"]
+      }
+    ]
+  ],
+  "af920e1b6e30bf63": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Cleared user notification ", ["count"], " time"],
+        "other": ["Cleared user notification ", ["count"], " times"]
+      }
+    ]
+  ],
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Notified the user ", ["count"], " time"],
+        "other": ["Notified the user ", ["count"], " times"]
+      }
+    ]
+  ],
+  "119717ec7032587a": [
+    [
+      "notified",
+      "plural",
+      {
+        "one": ["Notified the user ", ["notified"], " time, cleared ", ["cleared"]],
+        "other": ["Notified the user ", ["notified"], " times, cleared ", ["cleared"]]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Notified the user",
+        "declined": "Declined to notify the user",
+        "failed": "Failed to notify the user",
+        "inProgress": "Notifying the user",
+        "other": "Notifying the user",
+        "stopped": "Stopped notifying the user"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Notify the user"
 }

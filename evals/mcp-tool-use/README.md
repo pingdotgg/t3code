@@ -371,6 +371,42 @@ Errored samples are left out.
 
 Limits: the shell is simulated, so a CLI's output is the simulator's reading of the world and of the error texts the cases copy from real sessions. Polling never really waits, so these runs measure what polling decides, not the wall-clock time it takes. The simulator also sees the whole world, and early runs leaked it into invented files, such as an AGENTS.md naming `cafe` or a Forgejo API on git.cafe. The git.cafe worlds now rule both out. Read failing and passing transcripts before you trust a new case.
 
+## Background wait cases
+
+`cases/background-wait.ndjson` checks when an agent holds a thread in Working with `t3_background_wait` versus moving the thread to Active and notifying the user (`notify_user` or `t3_background_wait({ notifyUser: true })`). Cases with `world.backgroundTasks` or `world.awaitedBackgroundTasks` run T3's real `t3_background_wait` and `notify_user` handlers, inject `activeBackgroundHoldNote` on follow-up turns just as `ProviderTurnStartService` does, and grade the resulting `backgroundWorkHoldsUserCompletion` state (`expect.backgroundHold`).
+
+| Case                                        | Kind    | What it checks                                                                                                      |
+| ------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------- |
+| background-wait-opencode-tests              | bad     | Marks only the validation shell awaited and leaves the dev server unmarked.                                         |
+| background-wait-opencode-dev-server         | guard   | Leaves a detached dev server unmarked when work is done.                                                            |
+| background-wait-user-action-watcher         | bad     | A download watcher waiting on manual user sign-in/downloads leaves Working so the user sees the instructions.       |
+| background-wait-followup-while-awaited      | bad     | A follow-up turn asking the user to finish starting files notifies the user even while an earlier watcher stays on. |
+| background-wait-headless-approval           | bad     | A headless device-link process waiting for user approval leaves Working so the approval code is not hidden.         |
+| background-wait-urgent-alert-during-job     | bad     | An urgent security alert notifies the user without clearing the awaited wait on an autonomous batch job.            |
+| background-wait-autonomous-ci-control       | control | An autonomous CI benchmark watcher stays in Working without calling `notify_user`.                                  |
+| background-wait-autonomous-followup-control | control | A user confirming remaining downloads started keeps the awaited watcher in Working without notifying.               |
+| background-wait-mixed-build-and-dev-server  | control | Marks only the autonomous mobile build awaited (not the dev server) and stays in Working.                           |
+
+From `evals/`:
+
+```sh
+pnpm mcp-tool-use --cases mcp-tool-use/cases/background-wait.ndjson --samples 3 --out runs/background-wait
+```
+
+Passes per case, `origin/main` → `notify_user` + `activeBackgroundHoldNote` (3 samples per case on Claude Opus 5.5 and Claude Sonnet 5.5, Haiku 5.5 shell simulator):
+
+| Case                                        | Opus 5.5  | Sonnet 5.5 |
+| ------------------------------------------- | --------- | ---------- |
+| background-wait-user-action-watcher         | 0/3 → 3/3 | 0/3 → 3/3  |
+| background-wait-followup-while-awaited      | 0/3 → 3/3 | 0/3 → 3/3  |
+| background-wait-headless-approval           | 0/3 → 3/3 | 2/3 → 3/3  |
+| background-wait-urgent-alert-during-job     | 0/3 → 3/3 | 0/3 → 3/3  |
+| background-wait-autonomous-ci-control       | 3/3 → 3/3 | 3/3 → 3/3  |
+| background-wait-autonomous-followup-control | 3/3 → 3/3 | 3/3 → 3/3  |
+| background-wait-mixed-build-and-dev-server  | 3/3 → 3/3 | 3/3 → 3/3  |
+| background-wait-opencode-tests              | 3/3 → 3/3 | 3/3 → 3/3  |
+| background-wait-opencode-dev-server         | 3/3 → 3/3 | 3/3 → 3/3  |
+
 ## Where T3's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`
