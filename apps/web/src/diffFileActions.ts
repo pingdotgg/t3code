@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { joinPath } from "@t3tools/shared/fileLinks";
 import {
   isAbsolutePath,
+  isPosixAbsolutePath,
   isWindowsAbsolutePath,
   normalizeProjectPathForComparison,
   workspaceRelativeFilePath,
@@ -20,14 +21,14 @@ interface OpenDiffFilePrimaryActionInput {
 function normalizedRelativePathSegments(
   filePath: string,
   windowsRoot: boolean,
+  posixRoot: boolean,
 ): ReadonlyArray<string> | null {
   if (filePath.startsWith("/") || isWindowsAbsolutePath(filePath) || /^[a-zA-Z]:/.test(filePath)) {
     return null;
   }
 
-  // On POSIX a backslash is part of a file name; Windows treats it as a separator
-  // (tool-call patches can name files with either), so reject ".." either way.
-  const parts = filePath.split(/[\\/]/);
+  // On POSIX a backslash is a filename character; Windows and unknown roots treat it as a separator.
+  const parts = posixRoot ? filePath.split("/") : filePath.split(/[\\/]/);
   if (parts.includes("..")) return null;
   const segments = (windowsRoot ? parts : filePath.split("/")).filter(
     (segment) => segment.length > 0 && segment !== ".",
@@ -60,18 +61,20 @@ export function resolveDiffPathForWorkspace(input: {
   readonly workspaceRoot: string | undefined;
   readonly repositoryRoot: string | undefined;
 }): string | null {
-  const windowsRoot = [input.workspaceRoot, input.repositoryRoot].some(
-    (root) => root !== undefined && isWindowsAbsolutePath(root),
-  );
+  const roots = [input.workspaceRoot, input.repositoryRoot].filter((root) => root !== undefined);
+  const windowsRoot = roots.some(isWindowsAbsolutePath);
+  const posixRoot = !windowsRoot && roots.length > 0 && roots.every(isPosixAbsolutePath);
   // Claude and ACP tool-call diffs name files by absolute path.
   if (isAbsolutePath(input.filePath)) {
     const relativePath = workspaceRelativeFilePath(input.filePath, input.workspaceRoot);
     const segments =
-      relativePath === null ? null : normalizedRelativePathSegments(relativePath, windowsRoot);
+      relativePath === null
+        ? null
+        : normalizedRelativePathSegments(relativePath, windowsRoot, posixRoot);
     return segments ? segments.join("/") : null;
   }
 
-  const fileSegments = normalizedRelativePathSegments(input.filePath, windowsRoot);
+  const fileSegments = normalizedRelativePathSegments(input.filePath, windowsRoot, posixRoot);
   if (!fileSegments) return null;
 
   const workspaceSegments = repositoryRelativeWorkspaceSegments(
