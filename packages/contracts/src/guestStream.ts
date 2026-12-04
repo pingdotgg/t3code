@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { GuestShareId, IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { GuestId, GuestShareId, IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ThreadGuestMessage } from "./guestShare.ts";
 import { OrchestrationV2ThreadStreamItem } from "./orchestrationV2.ts";
 import { ProviderDriverKind } from "./providerInstance.ts";
@@ -22,8 +22,13 @@ export type GuestThreadModel = typeof GuestThreadModel.Type;
 export const GuestShareView = Schema.Struct({
   shareId: GuestShareId,
   title: Schema.String,
+  /** The guest whose session reads the view. The id is absent for a session from before links
+      had several guests. */
+  guestId: Schema.optional(GuestId),
   guestName: TrimmedNonEmptyString,
   expiresAt: IsoDateTime,
+  /** Messages go to the agent at once instead of waiting for the owner. */
+  autoSend: Schema.optional(Schema.Boolean),
   messages: Schema.Array(ThreadGuestMessage),
   model: GuestThreadModel,
 });

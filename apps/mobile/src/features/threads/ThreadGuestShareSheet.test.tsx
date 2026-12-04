@@ -1,4 +1,10 @@
-import { EnvironmentId, GuestShareId, ThreadId, type ThreadGuestShare } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  GuestId,
+  GuestShareId,
+  ThreadId,
+  type ThreadGuestShare,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -18,6 +24,21 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   ScrollView: Slot,
   View: Slot,
+  TextInput: ({
+    value,
+    onChangeText,
+    accessibilityLabel,
+  }: {
+    value: string;
+    onChangeText: (text: string) => void;
+    accessibilityLabel: string;
+  }) => (
+    <input
+      aria-label={accessibilityLabel}
+      value={value}
+      onChange={(event) => onChangeText(event.currentTarget.value)}
+    />
+  ),
   Share: {},
 }));
 vi.mock("@react-navigation/native", () => ({
@@ -72,6 +93,24 @@ vi.mock("../../components/ui/Button", () => ({
   ),
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../components/ui/ListSection", () => ({ ListSection: Slot }));
+vi.mock("../../components/ui/ListToggleRow", () => ({
+  ListToggleRow: ({
+    description,
+    disabled,
+    onValueChange,
+  }: {
+    description: string;
+    disabled?: boolean;
+    onValueChange: (value: boolean) => void;
+  }) => (
+    <span data-auto-send={disabled ? "disabled" : "enabled"} onClick={() => onValueChange(true)}>
+      {description}
+    </span>
+  ),
+}));
+vi.mock("../../components/ui/NumberField", () => ({ NumberField: () => null }));
+vi.mock("../../components/ui/SegmentedControl", () => ({ SegmentedControl: () => null }));
 vi.mock("../../components/ui/AppBar", () => ({ AppBar: () => null }));
 vi.mock("../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
 vi.mock("../../components/ui/ScreenContent", () => ({ ScreenContent: Slot }));
@@ -188,3 +227,142 @@ it.each(["expired", "stopped", "replaced", "redeemed"] as const)(
     }
   },
 );
+
+it("creates a link with the chosen options and keeps it shown until every guest joined", async () => {
+  created.share = undefined;
+  created.updatedAt = "1970-01-01T00:00:00.000Z";
+  sharing.messages = [];
+  const share: ThreadGuestShare = {
+    id: GuestShareId.make("pair"),
+    host: "env.t3.test",
+    createdAt: "1970-01-01T00:00:00.100Z",
+    expiresAt: "1970-01-02T00:00:00.000Z",
+    guestName: null,
+    messages: [],
+    maxGuests: 2,
+  };
+  const url = "https://env.t3.test/guest#pair";
+  created.command.mockResolvedValue({ _tag: "Success", value: { url, share } });
+  vi.useFakeTimers();
+  vi.setSystemTime(0);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const renderSheet = () =>
+    root.render(
+      <ThreadGuestShareSheet
+        route={{
+          params: { environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("thread") },
+        }}
+      />,
+    );
+  try {
+    await act(renderSheet);
+    await act(async () => container.querySelector("button")!.click());
+    expect(created.command).toHaveBeenCalledWith({
+      environmentId: EnvironmentId.make("test"),
+      input: {
+        threadId: ThreadId.make("thread"),
+        ttlMs: 86_400_000,
+        maxGuests: 1,
+        autoSend: false,
+      },
+    });
+    const joined = (names: ReadonlyArray<string>): ThreadGuestShare => ({
+      ...share,
+      guestName: names[0] ?? null,
+      guests: names.map((name) => ({
+        id: GuestId.make(name),
+        name,
+        joinedAt: "1970-01-01T00:00:00.200Z",
+      })),
+    });
+    created.updatedAt = "1970-01-01T00:00:00.200Z";
+    created.share = joined(["Ann"]);
+    await act(renderSheet);
+    expect(container.textContent).toContain(url);
+    created.share = joined(["Ann", "Bea"]);
+    await act(renderSheet);
+    expect(container.textContent).not.toContain(url);
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    created.command.mockReset();
+    created.share = undefined;
+  }
+});
+
+it("blocks an invalid token budget and allows auto-send only with a budget", async () => {
+  created.share = null;
+  sharing.messages = [];
+  created.command.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      url: "https://env.t3.test/guest#auto",
+      share: {
+        id: GuestShareId.make("auto"),
+        host: "env.t3.test",
+        createdAt: "1970-01-01T00:00:00.100Z",
+        expiresAt: "2999-01-01T00:00:00.000Z",
+        guestName: null,
+        messages: [],
+      },
+    },
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const type = async (text: string) => {
+    const input = container.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const autoSend = () => container.querySelector<HTMLElement>("[data-auto-send]")!;
+  const create = () => container.querySelector("button")!;
+  try {
+    await act(() =>
+      root.render(
+        <ThreadGuestShareSheet
+          route={{
+            params: {
+              environmentId: EnvironmentId.make("test"),
+              threadId: ThreadId.make("thread"),
+            },
+          }}
+        />,
+      ),
+    );
+    expect(autoSend().dataset.autoSend).toBe("disabled");
+    expect(autoSend().textContent).toContain("Set a token budget");
+
+    for (const invalid of ["0", "-5", "1.5", "9007199254740992"]) {
+      await type(invalid);
+      expect(create().disabled).toBe(true);
+      expect(container.textContent).toContain("Enter a whole number of tokens");
+    }
+
+    await type("5000");
+    expect(create().disabled).toBe(false);
+    expect(autoSend().dataset.autoSend).toBe("enabled");
+    await act(async () => autoSend().click());
+    await act(async () => create().click());
+    expect(created.command).toHaveBeenCalledWith({
+      environmentId: EnvironmentId.make("test"),
+      input: {
+        threadId: ThreadId.make("thread"),
+        ttlMs: 86_400_000,
+        maxGuests: 1,
+        autoSend: true,
+        tokenBudget: 5000,
+      },
+    });
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+    created.command.mockReset();
+    created.share = undefined;
+  }
+});

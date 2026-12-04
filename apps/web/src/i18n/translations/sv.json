@@ -9503,7 +9503,6 @@
   "f6c27c57a1184b52": "Gästlänk",
   "f6d06308dde2a062": "Kopiera",
   "738d62a1279097dd": "En ny länk avslutar den nuvarande.",
-  "790f22fda326432d": "Länken fungerar en gång och går ut om 24 timmar.",
   "22b64f4a5b05269d": "Skapar...",
   "ec5e89ce54bc1048": "Skapa länk",
   "e2b5f170e6809236": [["guestName"], " är gäst"],
@@ -9522,7 +9521,6 @@
   "ff14af278ec777a8": ["Avvisa meddelande från ", ["guestName"]],
   "8f08cbfce09b2162": ["Skicka meddelande från ", ["guestName"]],
   "1b8e5125412bfefb": "Dela med gäst",
-  "356ec2ce33231586": "Gästen ser tråden som du gör, inklusive kommandoutdata och agentens resonemang. Varje meddelande gästen skickar väntar på dig.",
   "abd89e9eefedf11b": "Klar",
   "18d166056c1ab6ff": "Sluta dela",
   "7a2d510eac9e4587": "Gästlänken har gått ut",
@@ -12333,7 +12331,6 @@
   "0f6d03b1323bca27": "Något gick fel. Försök igen.",
   "7227c80299491e90": "Skickat",
   "480022a9b9a61408": "Den här länken har upphört eller är ogiltig",
-  "514428a5026a2e75": "Be ägaren om en ny länk. Varje länk fungerar i en webbläsare.",
   "df5572b5037fcc00": "Den här länken har upphört",
   "b9c414af6d2a3ed0": "Ägaren har slutat dela den här tråden.",
   "f6edcb17e2af24fe": "Ditt namn",
@@ -12345,7 +12342,6 @@
   "da213f610a6cea88": "Skicka",
   "cca4308fd3271348": "Gå med i en delad tråd",
   "5ff008032f77bf33": "Gå med",
-  "bbdf85f06b8cc315": "Ägaren ser ditt namn och godkänner varje meddelande innan agenten får det.",
   "dc1543f009a27f50": "Ägaren godkänner varje meddelande",
   "adbd941b0bcc0657": [["hours"], " h kvar"],
   "ef237bd6b17dbad7": [["minutes"], " min kvar"],
@@ -15109,14 +15105,28 @@
     "+ resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3a11ba8042e776cd": [
     ["results"],
     " resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3f7cc599f76d9a2b": "Kontrollerar filåtkomst…",
   "1dba319be363366f": "Inga resultat hittades.",
@@ -22268,5 +22278,26 @@
         "other": [["count"], " till väntar utanför det här filtret."]
       }
     ]
-  ]
+  ],
+  "4b366daf5c435c17": "Länken upphör om",
+  "494141002af52df9": "Antal gäster",
+  "ff6c86918e54371e": "Tokenbudget",
+  "796b72fd9d29c489": "Gästmeddelanden körs utan din granskning, i trådens behörighetsläge.",
+  "4f2054ded227b581": "Varje meddelande väntar tills du skickar eller avvisar det.",
+  "ea2c7b88e83438b1": [["count"], " gäster har anslutit"],
+  "51bc0e376d49308f": "1 timme",
+  "c02262bdf4551355": "24 timmar",
+  "c7e43bbfea0fd611": [["days"], " dagar"],
+  "17278edff8802e66": "Gäster ser tråden som du gör, inklusive kommandoutdata och agentens resonemang.",
+  "c2376c37834f68c6": "Upphör om",
+  "168f27c3fc977989": "Gäster",
+  "75e2a6dd1e031508": "Hur många webbläsare som kan ansluta, var och en med eget namn.",
+  "e0b55da126a6d6f8": "Tokenbudget",
+  "da128678ad975496": "Valfritt. Gäster kan inte skicka när tråden har använt så här många tokens.",
+  "5d23305ab4773bdd": "Skicka gästmeddelanden automatiskt",
+  "66ce0aa53d43d069": "Be ägaren om en ny länk.",
+  "8e91f5c635449966": "Ägaren ser ditt namn och kan granska varje meddelande innan agenten får det.",
+  "29b525e34e2387c4": "Meddelanden går direkt till agenten",
+  "dbda895142f388c2": "Ange ett heltal tokens större än noll, eller lämna fältet tomt.",
+  "fbb6183ecd26b56a": "Ange en tokenbudget för att skicka gästmeddelanden automatiskt."
 }

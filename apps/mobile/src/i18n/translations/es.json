@@ -11246,9 +11246,6 @@
   "6c334e6bf0ceb470": "Creando enlace…",
   "d0d9c69b2d8345d7": "Crear enlace nuevo",
   "ec5e89ce54bc1048": "Crear enlace",
-  "c0a91279ab9b7a3e": "Envíalo a una persona. Solo se puede usar una vez y caduca en 24 horas.",
-  "356ec2ce33231586": "El invitado ve el hilo tal como lo ves tú, incluidas la salida de los comandos y el razonamiento del agente. Cada mensaje que envía queda en espera hasta que lo revises.",
-  "11bb30071c8d00e4": "El enlace solo se puede usar una vez y caduca en 24 horas.",
   "f98692d4248cd7c5": "No se pudo convertir en un hilo normal",
   "54636ba8f7b5d514": "Este hilo se movió aquí a través de un vínculo limitado",
   "e12d120334726a46": [
@@ -12822,5 +12819,27 @@
   "0ee67c40e79362f8": "Falta la carpeta de trabajo",
   "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
   "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
-  "6837963e9a802a65": "Carpeta actual"
+  "6837963e9a802a65": "Carpeta actual",
+  "ea2c7b88e83438b1": [["count"], " invitados se unieron"],
+  "7e86d086e3a56034": [
+    "Pueden unirse hasta ",
+    ["count"],
+    " personas, cada una con su propio nombre."
+  ],
+  "c0230fd5decca673": "Envíalo a una persona. Funciona una sola vez.",
+  "ed9b0417d0176057": "Caduca en",
+  "494141002af52df9": "Número de invitados",
+  "ff6c86918e54371e": "Presupuesto de tokens",
+  "cc84de5aae856d4e": "Sin límite",
+  "dc66c78c2257f3f2": "Enviar mensajes de invitados automáticamente",
+  "7deacdf6b04df68d": "Los mensajes se ejecutan sin tu revisión, en el modo de permisos de este hilo.",
+  "4f2054ded227b581": "Cada mensaje espera a que lo envíes o lo descartes.",
+  "c02262bdf4551355": "24 horas",
+  "c7e43bbfea0fd611": [["days"], " días"],
+  "17278edff8802e66": "Los invitados ven el hilo como tú, incluida la salida de los comandos y el razonamiento del agente.",
+  "168f27c3fc977989": "Invitados",
+  "aa4aebffc3ae2b15": "Cuántas personas pueden unirse, cada una con su propio nombre.",
+  "e0b55da126a6d6f8": "Presupuesto de tokens",
+  "dbda895142f388c2": "Introduce un número entero de tokens mayor que cero o déjalo vacío.",
+  "fbb6183ecd26b56a": "Define un presupuesto de tokens para enviar automáticamente los mensajes de invitados."
 }

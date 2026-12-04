@@ -9,11 +9,14 @@ import {
   GuestShareId,
   type GuestStreamEvent,
   MessageId,
+  NodeId,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
+  ProviderTurnId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -45,6 +48,7 @@ import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -52,6 +56,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -143,6 +148,8 @@ const layerAnalytics = Layer.effectContext(
   }),
 );
 const layerTest = GuestShareService.layer.pipe(
+  // Auto-send dispatches through message intake, as the owner's Send does.
+  Layer.provideMerge(ThreadManagementService.layer.pipe(Layer.provide(CommandReceiptStore.layer))),
   Layer.provideMerge(
     CommandOutputHub.layer.pipe(
       Layer.provideMerge(layerOrchestration.pipe(Layer.provide(layerCleanup))),
@@ -1514,4 +1521,143 @@ it.effect("keeps a connected guest's images while other shares come and go", () 
     yield* Stream.runDrain(Stream.take(yield* guestShares.stream(next.token), 2));
     assert.equal((yield* guestShares.media(next.token, shot)).mimeType, "image/png");
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("keeps the link lifetime the owner picks between 1 hour and 30 days", () =>
+  Effect.gen(function* () {
+    const { guestShares } = yield* shareThread;
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const expiresIn = (ttlMs?: number) =>
+      guestShares
+        .create(ttlMs === undefined ? { threadId } : { threadId, ttlMs })
+        .pipe(Effect.map(({ share }) => Date.parse(share.expiresAt) - now));
+    const hour = 60 * 60 * 1000;
+    assert.equal(yield* expiresIn(), GUEST_SHARE_TTL_MS);
+    assert.equal(yield* expiresIn(7 * 24 * hour), 7 * 24 * hour);
+    assert.equal(yield* expiresIn(60 * 1000), hour);
+    assert.equal(yield* expiresIn(365 * 24 * hour), 30 * 24 * hour);
+
+    const { url } = yield* guestShares.create({ threadId, ttlMs: hour });
+    const joined = yield* guestShares.redeem({
+      credential: url.slice(url.indexOf("#") + 1),
+      name: "Sam",
+    });
+    assert.equal(Date.parse(joined.expiresAt) - now, hour);
+    yield* TestClock.adjust("61 minutes");
+    assert.equal((yield* Effect.flip(guestShares.check(joined.token))).reason, "inactive");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("lets as many browsers join as the owner allows, each under its own name", () =>
+  Effect.gen(function* () {
+    const { guestShares } = yield* shareThread;
+    const { url } = yield* guestShares.create({ threadId, maxGuests: 2 });
+    const credential = url.slice(url.indexOf("#") + 1);
+    const ann = yield* guestShares.redeem({ credential, name: "Ann" });
+    const bea = yield* guestShares.redeem({ credential, name: "Bea" });
+    assert.equal(
+      (yield* Effect.flip(guestShares.redeem({ credential, name: "Cy" }))).reason,
+      "used",
+    );
+    const viewOf = (session: string) =>
+      Effect.gen(function* () {
+        const [first] = Array.from(
+          yield* Stream.runCollect(Stream.take(yield* guestShares.stream(session), 1)),
+        );
+        return first?.type === "view" ? first.view : assert.fail("Expected the view first.");
+      });
+    assert.equal((yield* viewOf(ann.token)).guestName, "Ann");
+    assert.equal((yield* viewOf(bea.token)).guestName, "Bea");
+
+    yield* guestShares.submit(bea.token, { shareId: bea.shareId, text: "From Bea" }, []);
+    const { thread } = yield* Orchestrator.OrchestratorV2.use((orchestrator) =>
+      orchestrator.getThreadRecords(threadId, []),
+    );
+    assert.deepEqual(
+      thread.guestShare?.messages.map((message) => [message.guestName, message.text]),
+      [["Bea", "From Bea"]],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("sends a guest message to the agent at once on a link with auto-send", () =>
+  Effect.gen(function* () {
+    const { guestShares } = yield* shareThread;
+    const { url } = yield* guestShares.create({ threadId, autoSend: true, tokenBudget: 1_000 });
+    const { token, shareId } = yield* guestShares.redeem({
+      credential: url.slice(url.indexOf("#") + 1),
+      name: "Sam",
+    });
+    yield* guestShares.submit(token, { shareId, text: "Run the tests" }, []);
+    const { thread, messages } = yield* Orchestrator.OrchestratorV2.use((orchestrator) =>
+      orchestrator.getThreadRecords(threadId, ["messages"]),
+    );
+    assert.deepEqual(
+      thread.guestShare?.messages.map((message) => message.status),
+      ["sent"],
+    );
+    assert.include(
+      messages.map((message) => message.text),
+      "Message from guest Sam, sent automatically without the owner's review:\n\nRun the tests",
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("refuses guest messages once the link's token budget is used up", () =>
+  Effect.gen(function* () {
+    const { guestShares } = yield* shareThread;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const writeTurn = (id: string, ordinal: number, startedAt: DateTime.Utc, tokens: number) =>
+      eventSink.write({
+        events: [
+          {
+            id: EventId.make(`event:${id}`),
+            type: "provider-turn.updated",
+            threadId,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: instanceId,
+            occurredAt: startedAt,
+            payload: {
+              id: ProviderTurnId.make(id),
+              providerThreadId: ProviderThreadId.make("provider-thread:budget"),
+              nodeId: NodeId.make("node:budget"),
+              runAttemptId: null,
+              nativeTurnRef: null,
+              ordinal,
+              status: "completed",
+              startedAt,
+              completedAt: startedAt,
+              turnTokenUsage: {
+                usageScope: "main_agent",
+                usageStatus: "complete",
+                inputTokens: tokens / 2,
+                outputTokens: tokens / 2,
+                hasSubagents: false,
+              },
+            },
+          },
+        ],
+      });
+    // Turns before the link was created do not count against it.
+    yield* writeTurn("turn:before", 1, yield* DateTime.now, 10_000);
+    yield* TestClock.adjust("1 second");
+    const { url } = yield* guestShares.create({ threadId, tokenBudget: 100 });
+    const { token, shareId } = yield* guestShares.redeem({
+      credential: url.slice(url.indexOf("#") + 1),
+      name: "Sam",
+    });
+    yield* guestShares.submit(token, { shareId, text: "First" }, []);
+    yield* writeTurn("turn:after", 2, yield* DateTime.now, 100);
+    const refused = yield* Effect.flip(guestShares.submit(token, { shareId, text: "More" }, []));
+    assert.equal(refused.reason, "budget");
+    assert.equal(refused.message, "This link's token budget is used up.");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("refuses an auto-send link without a token budget", () =>
+  Effect.gen(function* () {
+    const { guestShares } = yield* shareThread;
+    const refused = yield* Effect.flip(guestShares.create({ threadId, autoSend: true }));
+    assert.equal(refused.reason, "auto_send_needs_budget");
+  }).pipe(Effect.provide(layerTest)),
 );

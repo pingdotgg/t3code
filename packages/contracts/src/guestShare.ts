@@ -2,20 +2,33 @@ import * as Schema from "effect/Schema";
 
 import { ChatAttachment } from "./chatAttachment.ts";
 import {
+  GuestId,
   GuestMessageId,
   GuestShareId,
   IsoDateTime,
+  PositiveInt,
   ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
 
 /**
- * A guest share lets one unauthenticated browser watch a thread over T3 Connect and propose
- * messages the owner must send or dismiss. The thread projection holds this public state; the
- * credentials are derived from the share id with a server key and never stored.
+ * A guest share lets up to `maxGuests` unauthenticated browsers watch a thread over T3 Connect
+ * and propose messages the owner sends or dismisses, or that go out at once with `autoSend`. The
+ * thread projection holds this public state; the credentials are derived from the share id with a
+ * server key and never stored.
  */
 export const GUEST_SHARE_TTL_MS = 24 * 60 * 60 * 1000;
+export const GUEST_SHARE_MIN_TTL_MS = 60 * 60 * 1000;
+export const GUEST_SHARE_MAX_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** The lifetimes the owner picks from when creating a link. */
+export const GUEST_SHARE_TTL_OPTIONS_MS = [
+  GUEST_SHARE_MIN_TTL_MS,
+  GUEST_SHARE_TTL_MS,
+  7 * 24 * 60 * 60 * 1000,
+  GUEST_SHARE_MAX_TTL_MS,
+] as const;
+export const GUEST_SHARE_MAX_GUESTS = 10;
 export const GUEST_MESSAGE_MAX_LENGTH = 4_000;
 export const GUEST_NAME_MAX_LENGTH = 40;
 export const GUEST_PENDING_MESSAGE_LIMIT = 3;
@@ -37,8 +50,36 @@ export const ThreadGuestMessage = Schema.Struct({
   submittedAt: IsoDateTime,
   /** The thread's attachments, deleted if the message is dismissed. Absent on older messages. */
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
+  /** The guest who sent it. Absent on messages from before links could have several guests. */
+  guestId: Schema.optional(GuestId),
+  guestName: Schema.optional(TrimmedNonEmptyString),
 });
 export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
+
+export const ThreadGuestShareGuest = Schema.Struct({
+  id: GuestId,
+  name: TrimmedNonEmptyString,
+  joinedAt: IsoDateTime,
+});
+export type ThreadGuestShareGuest = typeof ThreadGuestShareGuest.Type;
+
+export const GuestShareMaxGuests = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: GUEST_SHARE_MAX_GUESTS }),
+);
+/** A positive whole number of tokens that a JSON number holds exactly. */
+export const GuestShareTokenBudget = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+);
+/** Owner input for a token budget: empty means no budget; anything else must be valid. */
+export const parseGuestShareTokenBudget = (
+  text: string,
+): { readonly ok: true; readonly value: number | undefined } | { readonly ok: false } => {
+  const trimmed = text.trim();
+  if (trimmed === "") return { ok: true, value: undefined };
+  if (!/^[0-9]+$/.test(trimmed)) return { ok: false };
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) && value >= 1 ? { ok: true, value } : { ok: false };
+};
 
 export const ThreadGuestShare = Schema.Struct({
   id: GuestShareId,
@@ -46,16 +87,40 @@ export const ThreadGuestShare = Schema.Struct({
   host: TrimmedNonEmptyString,
   createdAt: IsoDateTime,
   expiresAt: IsoDateTime,
-  /** Set once, when the guest redeems the link. */
+  /** Set once, when the first guest redeems the link. */
   guestName: Schema.NullOr(TrimmedNonEmptyString),
   messages: Schema.Array(ThreadGuestMessage),
+  /** Browsers that may redeem the link. Absent means 1. */
+  maxGuests: Schema.optional(GuestShareMaxGuests),
+  /** Everyone who joined, in order. Absent on links from before several guests could join. */
+  guests: Schema.optional(Schema.Array(ThreadGuestShareGuest)),
+  /** Guest messages go to the agent at once instead of waiting for the owner. */
+  autoSend: Schema.optional(Schema.Boolean),
+  /** Provider tokens the thread may use from `createdAt` on before guest messages are refused. */
+  tokenBudget: Schema.optional(GuestShareTokenBudget),
 });
 export type ThreadGuestShare = typeof ThreadGuestShare.Type;
+
+/** How many browsers joined, counting the guest of a link from before `guests` was recorded. */
+export const joinedGuestCount = (share: ThreadGuestShare): number =>
+  share.guests?.length ?? (share.guestName === null ? 0 : 1);
 
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 
-export const GuestShareCreateInput = Schema.Struct({ threadId: ThreadId });
+export const GuestShareCreateInput = Schema.Struct({
+  threadId: ThreadId,
+  /** Link lifetime. The server keeps it between 1 hour and 30 days; absent means 24 hours. */
+  ttlMs: Schema.optional(PositiveInt),
+  maxGuests: Schema.optional(GuestShareMaxGuests),
+  /** Requires `tokenBudget`, so guests cannot run the agent without limit. */
+  autoSend: Schema.optional(Schema.Boolean),
+  tokenBudget: Schema.optional(GuestShareTokenBudget),
+}).check(
+  Schema.makeFilter((input) => input.autoSend !== true || input.tokenBudget !== undefined, {
+    description: "auto-send needs a token budget",
+  }),
+);
 export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 
 export const GuestShareCreateResult = Schema.Struct({
@@ -70,6 +135,7 @@ const GUEST_SHARE_CREATE_MESSAGES = {
   thread_unavailable: "This thread cannot be shared.",
   read_failed: "Failed to read the shared thread.",
   changed: "The guest link changed while it was being created.",
+  auto_send_needs_budget: "Auto-send needs a token budget.",
 } as const;
 
 export class GuestShareCreateError extends Schema.TaggedError<GuestShareCreateError>()(
@@ -81,6 +147,7 @@ export class GuestShareCreateError extends Schema.TaggedError<GuestShareCreateEr
       "thread_unavailable",
       "read_failed",
       "changed",
+      "auto_send_needs_budget",
     ]),
   },
 ) {

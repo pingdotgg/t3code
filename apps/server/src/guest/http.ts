@@ -9,7 +9,6 @@ import {
   GUEST_SHARE_PARAM,
   GUEST_MESSAGE_MAX_ATTACHMENT_BYTES,
   GUEST_MESSAGE_MAX_ATTACHMENTS,
-  GUEST_SHARE_TTL_MS,
   GuestRedeemRequest,
   GuestStreamEvent,
   GuestSubmitRequest,
@@ -20,6 +19,7 @@ import {
   OrchestrationV2ThreadHistoryPage,
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -113,15 +113,20 @@ const redeemRoute = HttpRouter.add(
     if (body._tag === "None") return yield* badRequest;
     const guestShares = yield* GuestShareService;
     return yield* guestShares.redeem(body.value).pipe(
-      Effect.flatMap(({ token, shareId }) =>
-        HttpServerResponse.empty({ status: 204, headers: NO_STORE }).pipe(
-          HttpServerResponse.setCookie(guestSessionCookieName(shareId), token, {
-            httpOnly: true,
-            secure: true,
-            sameSite: "strict",
-            path: GUEST_ROUTE_PREFIX,
-            maxAge: Duration.millis(GUEST_SHARE_TTL_MS),
-          }),
+      Effect.flatMap(({ token, shareId, expiresAt }) =>
+        Effect.flatMap(DateTime.now, (now) =>
+          HttpServerResponse.empty({ status: 204, headers: NO_STORE }).pipe(
+            HttpServerResponse.setCookie(guestSessionCookieName(shareId), token, {
+              httpOnly: true,
+              secure: true,
+              sameSite: "strict",
+              path: GUEST_ROUTE_PREFIX,
+              // The cookie lives as long as the link the owner chose.
+              maxAge: Duration.millis(
+                Math.max(0, Date.parse(expiresAt) - DateTime.toEpochMillis(now)),
+              ),
+            }),
+          ),
         ),
       ),
       Effect.catchTags({ GuestShareAccessError: errorResponse }),

@@ -6,7 +6,12 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
+  GUEST_SHARE_MAX_GUESTS,
+  GUEST_SHARE_TTL_MS,
+  GUEST_SHARE_TTL_OPTIONS_MS,
   type GuestMessageId,
+  joinedGuestCount,
+  parseGuestShareTokenBudget,
   type ScopedThreadRef,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
@@ -35,6 +40,15 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import {
+  NumberField,
+  NumberFieldDecrement,
+  NumberFieldGroup,
+  NumberFieldIncrement,
+  NumberFieldInput,
+} from "../ui/number-field";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
 import { useAssetUrls } from "~/assets/assetUrls";
 import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -56,6 +70,13 @@ export function GuestShareDialogHost() {
       onClose={() => appAtomRegistry.set(guestShareDialogThreadAtom, null)}
     />
   );
+}
+
+function guestShareTtlLabel(ttlMs: number, gt: ReturnType<typeof useGT>): string {
+  const hours = ttlMs / (60 * 60 * 1000);
+  if (hours === 1) return gt`1 hour`;
+  if (hours === 24) return gt`24 hours`;
+  return gt`${{ days: hours / 24 }} days`;
 }
 
 type CreateState =
@@ -87,12 +108,30 @@ function GuestShareDialog({
     },
   });
   const [state, setState] = useState<CreateState>({ status: "idle" });
+  const [ttlMs, setTtlMs] = useState<number>(GUEST_SHARE_TTL_MS);
+  const [maxGuests, setMaxGuests] = useState(1);
+  const [autoSend, setAutoSend] = useState(false);
+  const [tokenBudgetText, setTokenBudgetText] = useState("");
+  const tokenBudget = parseGuestShareTokenBudget(tokenBudgetText);
+  const budget = tokenBudget.ok ? tokenBudget.value : undefined;
+  // Auto-send lets guests run the agent, so it only counts with a budget.
+  const sendsAutomatically = autoSend && budget !== undefined;
+  const ttlItems = GUEST_SHARE_TTL_OPTIONS_MS.map((value) => ({
+    value: String(value),
+    label: guestShareTtlLabel(value, gt),
+  }));
 
   const create = async () => {
     setState({ status: "creating" });
     const result = await createGuestShare({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
+      input: {
+        threadId: threadRef.threadId,
+        ttlMs,
+        maxGuests,
+        autoSend: sendsAutomatically,
+        ...(budget === undefined ? {} : { tokenBudget: budget }),
+      },
     });
     if (result._tag === "Success") {
       setState({ status: "created", url: result.value.url });
@@ -123,8 +162,8 @@ function GuestShareDialog({
           </DialogTitle>
           <DialogDescription>
             <T>
-              The guest sees the thread as you do, including command output and the agent&apos;s
-              reasoning. Each message they send waits for you.
+              Guests see the thread as you do, including command output and the agent&apos;s
+              reasoning.
             </T>
           </DialogDescription>
         </DialogHeader>
@@ -143,11 +182,110 @@ function GuestShareDialog({
               </Button>
             </div>
           ) : (
-            <p className="text-muted-foreground text-sm">
-              {activeShare !== null
-                ? gt`A new link ends the current one.`
-                : gt`The link works once and expires in 24 hours.`}
-            </p>
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm">
+                  <T>Expires in</T>
+                </span>
+                <Select
+                  value={String(ttlMs)}
+                  onValueChange={(value) => {
+                    if (value) setTtlMs(Number(value));
+                  }}
+                  items={ttlItems}
+                >
+                  <SelectTrigger size="sm" className="w-32" aria-label={gt`Link expires in`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {ttlItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-sm">
+                    <T>Guests</T>
+                  </span>
+                  <span className="text-muted-foreground text-xs">
+                    <T>How many browsers can join, each with its own name.</T>
+                  </span>
+                </span>
+                <NumberField
+                  value={maxGuests}
+                  min={1}
+                  max={GUEST_SHARE_MAX_GUESTS}
+                  size="sm"
+                  className="w-28"
+                  onValueChange={(value) => setMaxGuests(value ?? 1)}
+                >
+                  <NumberFieldGroup>
+                    <NumberFieldDecrement />
+                    <NumberFieldInput aria-label={gt`Number of guests`} />
+                    <NumberFieldIncrement />
+                  </NumberFieldGroup>
+                </NumberField>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-sm">
+                    <T>Token budget</T>
+                  </span>
+                  <span className="text-muted-foreground text-xs">
+                    <T>Optional. Guests can&apos;t send once the thread uses this many tokens.</T>
+                  </span>
+                </span>
+                <Input
+                  size="sm"
+                  className="w-32"
+                  inputMode="numeric"
+                  aria-label={gt`Token budget`}
+                  aria-invalid={!tokenBudget.ok}
+                  placeholder={gt`None`}
+                  value={tokenBudgetText}
+                  onChange={(event) => setTokenBudgetText(event.currentTarget.value)}
+                />
+              </div>
+              {tokenBudget.ok ? null : (
+                <p role="alert" className="-mt-2 text-destructive text-xs">
+                  {gt`Enter a whole number of tokens above zero, or leave it empty.`}
+                </p>
+              )}
+              <label className="flex min-w-0 items-center justify-between gap-3">
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-sm">
+                    <T>Send guest messages automatically</T>
+                  </span>
+                  <span
+                    className={cn(
+                      "text-xs",
+                      sendsAutomatically ? "text-warning-foreground" : "text-muted-foreground",
+                    )}
+                  >
+                    {budget === undefined
+                      ? gt`Set a token budget to send guest messages automatically.`
+                      : sendsAutomatically
+                        ? gt`Guest messages run without your review, in this thread's permission mode.`
+                        : gt`Each message waits for you to send or dismiss it.`}
+                  </span>
+                </span>
+                <Switch
+                  size="sm"
+                  checked={sendsAutomatically}
+                  disabled={budget === undefined}
+                  onCheckedChange={setAutoSend}
+                />
+              </label>
+              {activeShare !== null ? (
+                <p className="text-muted-foreground text-sm">
+                  {gt`A new link ends the current one.`}
+                </p>
+              ) : null}
+            </div>
           )}
           {state.status === "failed" ? (
             <p role="alert" className="text-destructive text-xs">
@@ -173,7 +311,7 @@ function GuestShareDialog({
               <Button
                 size="sm"
                 onClick={() => void create()}
-                disabled={!canCreate || state.status === "creating"}
+                disabled={!canCreate || !tokenBudget.ok || state.status === "creating"}
               >
                 {state.status === "creating" ? gt`Creating...` : gt`Create link`}
               </Button>
@@ -227,11 +365,14 @@ function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
       </span>
     );
   }
+  const joined = joinedGuestCount(share);
   return (
     <span>
-      {share.guestName !== null
-        ? gt`${{ guestName: share.guestName }} is a guest`
-        : gt`Guest link active`}
+      {joined > 1
+        ? gt`${{ count: joined }} guests joined`
+        : share.guestName !== null
+          ? gt`${{ guestName: share.guestName }} is a guest`
+          : gt`Guest link active`}
     </span>
   );
 }
@@ -270,7 +411,7 @@ export function GuestPendingMessages({
     }),
   );
   if (share === null || pending.length === 0) return null;
-  const guestName = share.guestName ?? gt`Guest`;
+  const fallbackName = share.guestName ?? gt`Guest`;
   const openImage = (attachment: ChatAttachment) => {
     const preview = buildExpandedImagePreview(
       images.map((image) => ({ ...image, previewUrl: imageUrlById.get(image.id) ?? "" })),
@@ -306,6 +447,7 @@ export function GuestPendingMessages({
     >
       {pending.map((message) => {
         const busy = busyIds.has(message.id);
+        const guestName = message.guestName ?? fallbackName;
         return (
           <li key={message.id} className="flex flex-col items-end gap-1">
             <GuestMessageName name={guestName} />

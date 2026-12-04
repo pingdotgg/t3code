@@ -4625,7 +4625,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
     const now = yield* DateTime.now;
-    const decided = decideGuestMessageSend({ thread, guestMessageId, now });
+    const decided = decideGuestMessageSend({
+      thread,
+      guestMessageId,
+      // Only the guest share service sends as the server, for a link with auto-send.
+      autoSent: command.creationSource === "server" && thread.guestShare?.autoSend === true,
+      now,
+    });
     if (Result.isFailure(decided)) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,

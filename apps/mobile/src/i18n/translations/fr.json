@@ -11292,9 +11292,6 @@
   "6c334e6bf0ceb470": "Création du lien…",
   "d0d9c69b2d8345d7": "Créer un nouveau lien",
   "ec5e89ce54bc1048": "Créer un lien",
-  "c0a91279ab9b7a3e": "Envoyez-le à une personne. Il est à usage unique et expire dans 24 heures.",
-  "356ec2ce33231586": "L'invité voit le fil comme vous, y compris les sorties des commandes et le raisonnement de l'agent. Chaque message qu'il envoie attend votre intervention.",
-  "11bb30071c8d00e4": "Le lien est à usage unique et expire dans 24 heures.",
   "f98692d4248cd7c5": "Impossible d’en faire un fil normal",
   "54636ba8f7b5d514": "Ce fil a été déplacé ici via un lien limité",
   "e12d120334726a46": [
@@ -12867,5 +12864,27 @@
   "0ee67c40e79362f8": "Dossier de travail introuvable",
   "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
-  "6837963e9a802a65": "Dossier actuel"
+  "6837963e9a802a65": "Dossier actuel",
+  "ea2c7b88e83438b1": [["count"], " invités ont rejoint"],
+  "7e86d086e3a56034": [
+    "Jusqu’à ",
+    ["count"],
+    " personnes peuvent rejoindre, chacune avec son propre nom."
+  ],
+  "c0230fd5decca673": "Envoyez-le à une seule personne. Il ne fonctionne qu’une fois.",
+  "ed9b0417d0176057": "Expire dans",
+  "494141002af52df9": "Nombre d’invités",
+  "ff6c86918e54371e": "Budget de jetons",
+  "cc84de5aae856d4e": "Aucune limite",
+  "dc66c78c2257f3f2": "Envoyer automatiquement les messages des invités",
+  "7deacdf6b04df68d": "Les messages s’exécutent sans votre vérification, dans le mode d’autorisation de ce fil.",
+  "4f2054ded227b581": "Chaque message attend que vous l’envoyiez ou l’ignoriez.",
+  "c02262bdf4551355": "24 heures",
+  "c7e43bbfea0fd611": [["days"], " jours"],
+  "17278edff8802e66": "Les invités voient le fil comme vous, y compris la sortie des commandes et le raisonnement de l’agent.",
+  "168f27c3fc977989": "Invités",
+  "aa4aebffc3ae2b15": "Nombre de personnes pouvant rejoindre, chacune avec son propre nom.",
+  "e0b55da126a6d6f8": "Budget de jetons",
+  "dbda895142f388c2": "Saisissez un nombre entier de jetons supérieur à zéro, ou laissez le champ vide.",
+  "fbb6183ecd26b56a": "Définissez un budget de jetons pour envoyer automatiquement les messages des invités."
 }
