@@ -505,6 +505,7 @@ export function usageLimitSourceCheckStamps(
       if (
         prevAccount !== undefined &&
         prevAccount.id === nextAccount.id &&
+        nextAccount.id.trim().length > 0 &&
         prevAccount.usageLimits.checkedAt !== nextAccount.usageLimits.checkedAt
       ) {
         accounts.push({
@@ -539,15 +540,19 @@ export function applyUsageLimitSourceCheckStamps(
     let accountsChanged = false;
     let accounts = source.accounts;
     if (stamp.accounts !== undefined && stamp.accounts.length > 0) {
+      // Forward-compatible decode can drop earlier accounts and shift indices; match by unique id.
+      const accountIndexById = new Map<string, number>();
+      for (let index = 0; index < source.accounts.length; index += 1) {
+        const { id } = source.accounts[index]!;
+        accountIndexById.set(id, accountIndexById.has(id) ? -1 : index);
+      }
       const updated = [...source.accounts];
       for (const accountStamp of stamp.accounts) {
-        const existing = updated[accountStamp.index];
-        if (
-          existing !== undefined &&
-          existing.id === accountStamp.id &&
-          existing.usageLimits.checkedAt !== accountStamp.checkedAt
-        ) {
-          updated[accountStamp.index] = {
+        const targetIndex = accountIndexById.get(accountStamp.id);
+        if (targetIndex === undefined || targetIndex < 0) continue;
+        const existing = updated[targetIndex]!;
+        if (existing.usageLimits.checkedAt !== accountStamp.checkedAt) {
+          updated[targetIndex] = {
             ...existing,
             usageLimits: { ...existing.usageLimits, checkedAt: accountStamp.checkedAt },
           };

@@ -1559,4 +1559,133 @@ describe("RpcSessionFactory", () => {
         });
       }),
   );
+
+  it.effect(
+    "preserves explicit false opt-outs for discoveryDeltas and checkStampDeltas and replays legacy events",
+    () =>
+      Effect.gen(function* () {
+        const { factory, sockets } = yield* makeFactory({ usageLimitSources: true });
+        const session = yield* factory.connect(PREPARED);
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        yield* completeInitialConfig(
+          socket,
+          encodeServerConfig({ ...SOURCE_SERVER_CONFIG, providers: [PROVIDER] }),
+          {
+            usageLimitSources: true,
+            workspaceSnapshotsOnDemand: true,
+            discoveryDeltas: true,
+            checkStampDeltas: true,
+          },
+        );
+        yield* Fiber.join(readyFiber);
+
+        const optOuts = [
+          {
+            input: { discoveryDeltas: false },
+            expected: {
+              workspaceSnapshotsOnDemand: true,
+              discoveryDeltas: false,
+              checkStampDeltas: true,
+            },
+          },
+          {
+            input: { checkStampDeltas: false },
+            expected: {
+              workspaceSnapshotsOnDemand: true,
+              discoveryDeltas: true,
+              checkStampDeltas: false,
+            },
+          },
+          {
+            input: { discoveryDeltas: false, checkStampDeltas: false },
+            expected: {
+              workspaceSnapshotsOnDemand: true,
+              discoveryDeltas: false,
+              checkStampDeltas: false,
+            },
+          },
+        ] as const;
+
+        for (const [index, { input, expected }] of optOuts.entries()) {
+          const subscriber = yield* session
+            .subscribeServerConfig(input)
+            .pipe(Stream.take(1), Stream.runCollect, Effect.forkChild);
+          const request = yield* awaitRequest(socket, index + 1);
+          expect(request).toMatchObject({
+            _tag: "Request",
+            tag: WS_METHODS.subscribeServerConfig,
+            payload: expected,
+          });
+          socket.serverMessage(
+            encodeJson({
+              _tag: "Chunk",
+              requestId: request.id,
+              values: [{ version: 1, type: "snapshot", config: ENCODED_SERVER_CONFIG }],
+            }),
+          );
+          expect(Array.from(yield* Fiber.join(subscriber))).toHaveLength(1);
+        }
+
+        // Legacy full snapshot, providerStatuses, and usageLimitSourcesUpdated events still replay cleanly.
+        const updatedProvider = { ...PROVIDER, checkedAt: "2026-04-10T00:05:00.000Z" };
+        const updatedSourceEvent: ServerConfigStreamEventType = {
+          version: 1,
+          type: "usageLimitSourcesUpdated",
+          payload: {
+            sources: [
+              {
+                id: UsageLimitSourceId.make("proxy"),
+                kind: "cliproxy",
+                label: "Proxy",
+                checkedAt: "2026-04-10T00:05:00.000Z",
+                accounts: [],
+              },
+            ],
+          },
+        };
+        const legacySnapshot: ServerConfigStreamEventType = {
+          version: 1,
+          type: "snapshot",
+          config: {
+            ...SOURCE_SERVER_CONFIG,
+            providers: [PROVIDER],
+            availableEditors: ["zed"],
+          },
+        };
+        const started = yield* Deferred.make<void>();
+        const liveEvents = yield* session.subscribeServerConfig().pipe(
+          Stream.tap(() => Deferred.succeed(started, undefined)),
+          Stream.take(4),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Deferred.await(started);
+
+        yield* publishConfigEvents(socket, [
+          legacySnapshot,
+          { version: 1, type: "providerStatuses", payload: { providers: [updatedProvider] } },
+          updatedSourceEvent,
+        ]);
+        expect(Array.from(yield* Fiber.join(liveEvents)).map((event) => event.type)).toEqual([
+          "snapshot",
+          "snapshot",
+          "providerStatuses",
+          "usageLimitSourcesUpdated",
+        ]);
+
+        const replayed = Array.from(
+          yield* session.subscribeServerConfig().pipe(Stream.take(2), Stream.runCollect),
+        );
+        expect(replayed[0]).toMatchObject({
+          type: "snapshot",
+          config: {
+            availableEditors: ["zed"],
+            providers: [{ instanceId: "codex", checkedAt: "2026-04-10T00:05:00.000Z" }],
+          },
+        });
+        expect(replayed[1]).toEqual(updatedSourceEvent);
+      }),
+  );
 });

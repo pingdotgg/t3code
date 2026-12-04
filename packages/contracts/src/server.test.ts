@@ -17,7 +17,9 @@ import {
   ServerProviders,
   usageLimitSourceCheckStamps,
 } from "./server.ts";
-import { UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
+import { ProviderDriverKind } from "./providerInstance.ts";
+import { type UsageLimitSourceSnapshot, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
+import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { ServerSettings } from "./settings.ts";
 
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
@@ -190,6 +192,133 @@ describe("provider status deltas", () => {
     expect(rebuiltSources).toEqual(nextSources);
     expect(rebuiltSources[0]?.accounts[0]?.models).toBe(sources[0]?.accounts[0]?.models);
     expect(rebuiltSources[0]?.accounts[1]).toBe(sources[0]?.accounts[1]);
+  });
+
+  it("matches usage-limit account check stamps by unique id even when wire decode drops an empty-id account", () => {
+    const codec = Schema.toCodecJson(ServerConfigStreamEvent);
+    const serverInitialSources: ReadonlyArray<UsageLimitSourceSnapshot> = [
+      {
+        id: UsageLimitSourceId.make("hub"),
+        kind: "cliproxy",
+        label: "Hub",
+        checkedAt: "2026-04-10T00:00:00.000Z",
+        accounts: [
+          {
+            id: "",
+            driver: ProviderDriverKind.make("codex"),
+            usageLimits: {
+              checkedAt: "2026-04-10T00:00:00.000Z",
+              windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 10 }],
+            },
+          },
+          {
+            id: "acc-2",
+            driver: ProviderDriverKind.make("codex"),
+            models: ["gpt-5"],
+            usageLimits: {
+              checkedAt: "2026-04-10T00:00:00.000Z",
+              windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 50 }],
+            },
+          },
+        ],
+      },
+    ];
+    const serverNextSources: ReadonlyArray<UsageLimitSourceSnapshot> = [
+      {
+        ...serverInitialSources[0]!,
+        checkedAt: "2026-04-10T00:05:00.000Z",
+        accounts: serverInitialSources[0]!.accounts.map((account) => ({
+          ...account,
+          usageLimits: { ...account.usageLimits, checkedAt: "2026-04-10T00:05:00.000Z" },
+        })),
+      },
+    ];
+
+    const decodedInitial = Schema.decodeUnknownSync(codec)({
+      version: 1,
+      type: "usageLimitSourcesUpdated",
+      payload: { sources: serverInitialSources },
+    });
+    expect(decodedInitial.type).toBe("usageLimitSourcesUpdated");
+    if (decodedInitial.type !== "usageLimitSourcesUpdated") return;
+    // Empty-id account 0 is dropped on decode, shifting acc-2 from index 1 to index 0.
+    expect(decodedInitial.payload.sources[0]?.accounts.map((account) => account.id)).toEqual([
+      "acc-2",
+    ]);
+
+    const sourceStamps = usageLimitSourceCheckStamps(serverInitialSources, serverNextSources);
+    const decodedStampsEvent = Schema.decodeUnknownSync(codec)(
+      JSON.parse(
+        JSON.stringify(
+          Schema.encodeSync(codec)({
+            version: 1,
+            type: "checkStampsUpdated",
+            payload: { usageLimitSources: sourceStamps },
+          }),
+        ),
+      ),
+    );
+    expect(decodedStampsEvent.type).toBe("checkStampsUpdated");
+    if (decodedStampsEvent.type !== "checkStampsUpdated") return;
+    expect(decodedStampsEvent.payload.usageLimitSources).toEqual([
+      {
+        id: "hub",
+        checkedAt: "2026-04-10T00:05:00.000Z",
+        accounts: [{ index: 1, id: "acc-2", checkedAt: "2026-04-10T00:05:00.000Z" }],
+      },
+    ]);
+
+    const rebuilt = applyUsageLimitSourceCheckStamps(
+      decodedInitial.payload.sources,
+      decodedStampsEvent.payload.usageLimitSources!,
+    );
+    expect(rebuilt[0]?.checkedAt).toBe("2026-04-10T00:05:00.000Z");
+    expect(rebuilt[0]?.accounts).toHaveLength(1);
+    expect(rebuilt[0]?.accounts[0]?.id).toBe("acc-2");
+    expect(rebuilt[0]?.accounts[0]?.usageLimits.checkedAt).toBe("2026-04-10T00:05:00.000Z");
+    expect(rebuilt[0]?.accounts[0]?.models).toBe(
+      decodedInitial.payload.sources[0]?.accounts[0]?.models,
+    );
+
+    // Stamps matching 0 or >1 held accounts are skipped while unique ids still update.
+    const duplicateHeld = decodeUsageLimitSourceSnapshots([
+      {
+        id: "hub",
+        kind: "cliproxy",
+        label: "Hub",
+        checkedAt: "2026-04-10T00:00:00.000Z",
+        accounts: [
+          {
+            id: "dup",
+            driver: "codex",
+            usageLimits: { checkedAt: "2026-04-10T00:00:00.000Z", windows: [] },
+          },
+          {
+            id: "dup",
+            driver: "claudeAgent",
+            usageLimits: { checkedAt: "2026-04-10T00:00:00.000Z", windows: [] },
+          },
+          {
+            id: "unique",
+            driver: "codex",
+            usageLimits: { checkedAt: "2026-04-10T00:00:00.000Z", windows: [] },
+          },
+        ],
+      },
+    ]);
+    const afterAmbiguous = applyUsageLimitSourceCheckStamps(duplicateHeld, [
+      {
+        id: UsageLimitSourceId.make("hub"),
+        accounts: [
+          { index: 0, id: "dup", checkedAt: "2026-04-10T00:05:00.000Z" },
+          { index: 5, id: "missing", checkedAt: "2026-04-10T00:05:00.000Z" },
+          { index: 9, id: "unique", checkedAt: "2026-04-10T00:05:00.000Z" },
+        ],
+      },
+    ]);
+    expect(afterAmbiguous[0]?.accounts[0]).toBe(duplicateHeld[0]?.accounts[0]);
+    expect(afterAmbiguous[0]?.accounts[1]).toBe(duplicateHeld[0]?.accounts[1]);
+    expect(afterAmbiguous[0]?.accounts[2]?.usageLimits.checkedAt).toBe("2026-04-10T00:05:00.000Z");
   });
 });
 

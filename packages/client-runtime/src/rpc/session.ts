@@ -216,8 +216,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   const withSessionConfigDefaults = (input: ServerConfigSubscriptionInput) => ({
     ...input,
     workspaceSnapshotsOnDemand: true,
-    discoveryDeltas: true,
-    checkStampDeltas: true,
+    discoveryDeltas: input?.discoveryDeltas ?? true,
+    checkStampDeltas: input?.checkStampDeltas ?? true,
   });
 
   const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
