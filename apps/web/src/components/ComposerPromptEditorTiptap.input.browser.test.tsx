@@ -231,10 +231,12 @@ it.each([
   { key: "i", caret: 10, expected: "ship it **n*X*ow** done" },
   { key: "i", caret: 9, expected: "ship it *X***now** done" },
   { key: "e", caret: "{ArrowLeft>5/}", expected: "ship it **now**`X` done" },
+  { value: "*hello world*", key: "i", caret: 8, expected: "*hello* X*world*" },
+  { key: "b", caret: 9, move: "{ArrowRight>2/}", expected: "ship it X**now** done" },
 ])(
-  "Mod+$key at $caret in a bold word styles the next typed text",
-  async ({ key, caret, expected }) => {
-    await using screen = await mountEditor("ship it **now** done");
+  "Mod+$key at $caret in a styled word styles the next typed text",
+  async ({ value = "ship it **now** done", key, caret, move, expected }) => {
+    await using screen = await mountEditor(value);
     const { editor } = screen;
     const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
     // ProseMirror rewrites the DOM caret 20ms after focus. Run that now, or it
@@ -249,6 +251,7 @@ it.each([
       vi.runOnlyPendingTimers();
     }
     if (typeof caret === "string") await userEvent.keyboard(caret);
+    if (move) await userEvent.keyboard(move);
     await userEvent.keyboard(`{${mod}>}${key}{/${mod}}`);
     await userEvent.keyboard("X");
     await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
@@ -1337,6 +1340,33 @@ describe("Markdown markers around styled text", () => {
     });
     expect(editor.state.doc.textContent).toBe("bold after?");
     expect(textWithMark(editor, "bold")).toEqual(["bold"]);
+  });
+
+  it("clears redo when toggling a mark in revealed Markdown after undoing the only edit", async () => {
+    await using screen = await mountEditor("**bold** after");
+    const { editor } = screen;
+    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await focusAt(editor, 3);
+    await userEvent.keyboard("x");
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("**boxld** after");
+    await act(async () => {
+      editor.commands.undo();
+    });
+    expect([undoDepth(editor.state), redoDepth(editor.state)]).toEqual([0, 1]);
+    await userEvent.keyboard(`{${mod}>}b{/${mod}}`);
+    expect(redoDepth(editor.state)).toBe(0);
+    await act(async () => {
+      editor.commands.redo();
+    });
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("**bold** after");
+    await userEvent.keyboard("X");
+    await vi.waitFor(() =>
+      expect(serializeEditorDoc(editor.state.doc).value).toBe("**bo**X**ld** after"),
+    );
+    await act(async () => {
+      editor.commands.undo();
+    });
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("**bold** after");
   });
 
   it("keeps text a mouse drag selects still, and shows markers for a click on release", async () => {

@@ -439,6 +439,7 @@ type MarkdownSourceState = {
 };
 
 const markdownSourceKey = new PluginKey<MarkdownSourceState>("composer-markdown-source");
+const skipRevealKey = new PluginKey<boolean>("composer-markdown-source-skip-reveal");
 
 function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
   let view: EditorView | null = null;
@@ -521,7 +522,12 @@ function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
       if (view?.composing || mouseSelecting) return null;
       // Rewrites appended to an undo or redo join its history step, which leaves
       // the other direction unmapped. The dispatch hook normalizes after it instead.
-      if (transactions.some((tr) => isHistoryTransaction(tr) || tr.getMeta(markdownSourceKey))) {
+      if (
+        transactions.some(
+          (tr) =>
+            isHistoryTransaction(tr) || tr.getMeta(markdownSourceKey) || tr.getMeta(skipRevealKey),
+        )
+      ) {
         return null;
       }
       if (!transactions.some((tr) => tr.docChanged || tr.selectionSet)) return null;
@@ -587,25 +593,40 @@ export const ComposerMarkdownSourceExtension = TiptapMark.create({
   },
   addKeyboardShortcuts() {
     // Shown markers are plain text, so toggling a style there would wrap them
-    // in another style. Parse the source first and toggle the result.
+    // in another style or leave stray delimiters. Parse the source first and
+    // toggle the result; keep a collapsed caret collapsed so storedMarks survive.
     const toggle = (name: RichTextMark) => () => {
       const { state } = this.editor;
       const { selection } = state;
-      const touched = sourceRegions(state.doc, this.type).some((region) => {
-        if (!touches(selection, region)) return false;
-        if (!selection.empty) return true;
-        // Turning a style off just inside its own markers would type into them.
-        // Everywhere else Tiptap's own toggle styles the typed text correctly.
-        const { units } = regionUnits(state.doc, region);
-        const offset = selection.from - region.from;
-        const [before, after] = [units[offset - 1], units[offset]];
-        return (
-          (before === null && after?.includes(name) === true) ||
-          (after === null && before?.includes(name) === true)
-        );
-      });
-      if (!touched) return false;
-      return this.editor.chain().command(collapseShownMarkdownSource).toggleMark(name).run();
+      const region = sourceRegions(state.doc, this.type).find((item) => touches(selection, item));
+      if (!region) return false;
+      if (!selection.empty) {
+        return this.editor.chain().command(collapseShownMarkdownSource).toggleMark(name).run();
+      }
+      const extended = withAdjacentDelimiters(state.doc, region);
+      const { units } = regionUnits(state.doc, extended);
+      const offset = selection.from - extended.from;
+      const active =
+        offset > 0 && offset < units.length ? (units[offset - 1] ?? units[offset]) : null;
+      const activeMarks = active
+        ? active.flatMap((mark) => {
+            const markType = state.schema.marks[mark];
+            return markType ? [markType.create()] : [];
+          })
+        : this.type.removeFromSet(state.storedMarks ?? selection.$from.marks());
+      return this.editor
+        .chain()
+        .command(({ tr }) => {
+          collapseMarkdownSource(tr);
+          if (!markdownSourceKey.getState(state)?.detached && undoDepth(state) === 0) {
+            tr.setMeta("addToHistory", false);
+          }
+          tr.setMeta(skipRevealKey, true);
+          tr.setStoredMarks(activeMarks);
+          return true;
+        })
+        .toggleMark(name)
+        .run();
     };
     return {
       "Mod-b": toggle("bold"),
