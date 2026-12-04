@@ -7,6 +7,7 @@ import {
   markdownWithTextDirection,
   parseMarkdownDocument,
 } from "./markdownDocument";
+import { parseEnrichedMarkdown } from "./parseEnrichedMarkdown.test-support";
 
 const BOM = "\uFEFF";
 const render = (markdown: string) =>
@@ -14,6 +15,34 @@ const render = (markdown: string) =>
 const embed = (markdown: string) =>
   markdownWithFileEmbeds(markdown, (href) => (href.endsWith(".pdf") ? "report.pdf" : null))
     .markdown;
+
+it.each([
+  ["LF", "\n"],
+  ["CRLF", "\r\n"],
+])("links an inline file path split by %s", async (_name, separator) => {
+  const markdown = "`/home/alice/my" + separator + "report.pdf`";
+  const tree = await parseEnrichedMarkdown(render(markdown));
+  expect(tree.children?.[0]?.children?.[0]).toMatchObject({
+    type: "Link",
+    attributes: { url: "/home/alice/my report.pdf" },
+  });
+});
+
+it("links an inline file path after an unmatched backtick", async () => {
+  const tree = await parseEnrichedMarkdown(render("a ` b\n\n`/home/alice/my\nreport.pdf`"));
+  expect(tree.children?.[1]?.children?.[0]).toMatchObject({
+    type: "Link",
+    attributes: { url: "/home/alice/my report.pdf" },
+  });
+});
+
+it("links an inline file path split across blockquote lines", async () => {
+  const tree = await parseEnrichedMarkdown(render("> `/home/alice/my\n> report.pdf`"));
+  expect(tree.children?.[0]?.children?.[0]?.children?.[0]).toMatchObject({
+    type: "Link",
+    attributes: { url: "/home/alice/my report.pdf" },
+  });
+});
 
 describe("a leading byte-order mark", () => {
   it.each([

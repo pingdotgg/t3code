@@ -391,16 +391,21 @@ it("does not persist a provisional workspace default after releasing inactive st
 
 it("re-reads tracked folders while a new worktree has no repository to offer", async () => {
   using screen = setup();
+  mocks.projects.mockReturnValue(
+    mocks.projects().map((item: EnvironmentProject) => ({
+      ...item,
+      trackedFolders: [{ name: "service", path: "/service" }],
+    })),
+  );
   await screen.render(true);
   expect(screen.current.workspaceMode).toBe("worktree");
   expect(mocks.refreshRepositoryChoices).toHaveBeenCalledOnce();
 
-  // A repository can get its first commit while the app is in the background.
+  // A repository can get its first commit while the app is in the background, also while the
+  // draft is on its current checkout because nothing offered a worktree yet.
+  act(() => screen.current.setWorkspaceMode("local"));
   act(() => mocks.appActive.forEach((onActive) => onActive()));
   expect(mocks.refreshRepositoryChoices).toHaveBeenCalledTimes(2);
-
-  act(() => screen.current.setWorkspaceMode("local"));
-  expect(mocks.appActive.size).toBe(0);
 });
 
 it("uses cached repository capability and branch defaults while offline", async () => {
