@@ -4557,6 +4557,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         ...key,
         number: 1,
       });
+      assert.isTrue((yield* maintenance.rebuild).valid);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("multi-pr-rediscover-unlinked"),
+        threadId,
+        ...key,
+        number: 1,
+        url: "https://github.com/pingdotgg/t3code/pull/1",
+        source: "created",
+        discovered: true,
+      });
       assert.deepEqual(
         (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.map(({ number, source }) => ({
           number,
@@ -4594,6 +4605,144 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(
         (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.source,
         "manual",
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("multi-pr-relink-unlinked"),
+        threadId,
+        ...key,
+        number: 1,
+        url: "https://github.com/pingdotgg/t3code/pull/1",
+        source: "manual",
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.map(({ number, source }) => ({
+          number,
+          source,
+        })),
+        [2, 1].map((number) => ({ number, source: "manual" })),
+      );
+    }),
+  );
+
+  it.effect("does not restore a dismissed pull request through replacement sync", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const maintenance = yield* ProjectionReplay.ProjectionReplay;
+      const threadId = ThreadId.make("dismissed-pr-replacement-sync");
+      const projectId = ProjectId.make("dismissed-pr-replacement-project");
+      const workspaceRoot = "/workspace/dismissed-pr-replacement";
+      const branch = "feature/dismissed-pr-replacement";
+      yield* seedProject({
+        projectId,
+        title: "Dismissed PR replacement",
+        workspaceRoot,
+        defaultModelSelection: null,
+        createdAt: "2026-09-17T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("dismissed-pr-replacement-create"),
+        threadId,
+        projectId,
+        title: "Dismissed PR replacement",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch,
+        worktreePath: null,
+      });
+      const key = { host: "GitHub.com", repository: "Pingdotgg/T3code" };
+      const dismissed = {
+        projectId,
+        repository: "pingdotgg/t3code",
+        number: 1,
+        url: "https://github.com/pingdotgg/t3code/pull/1",
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("dismissed-pr-replacement-link"),
+        threadId,
+        ...key,
+        number: dismissed.number,
+        url: dismissed.url,
+        source: "manual",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.unlink",
+        commandId: CommandId.make("dismissed-pr-replacement-unlink"),
+        threadId,
+        ...key,
+        number: dismissed.number,
+      });
+      const previous = {
+        projectId,
+        repository: "pingdotgg/t3code",
+        number: 2,
+        url: "https://github.com/pingdotgg/t3code/pull/2",
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("dismissed-pr-replacement-previous"),
+        threadId,
+        linkedPullRequest: previous,
+      });
+      const snapshot = yield* orchestrator.getShellSnapshot();
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.sync",
+        commandId: CommandId.make("dismissed-pr-replacement-sync"),
+        threadId,
+        projectId,
+        snapshotSequence: snapshot.snapshotSequence,
+        expected: {
+          workspaceRoot,
+          branch,
+          worktreePath: null,
+          linkedPullRequest: previous,
+          branchPullRequest: null,
+        },
+        branchPullRequest: dismissed,
+        linkedPullRequest: dismissed,
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(projection.thread.linkedPullRequest);
+      assert.deepEqual(projection.thread.pullRequests, []);
+      assert.isNull(projection.thread.branchPullRequest);
+      assert.isTrue((yield* maintenance.rebuild).valid);
+      const rebuilt = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(rebuilt.thread.linkedPullRequest);
+      assert.deepEqual(rebuilt.thread.pullRequests, []);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("dismissed-pr-replacement-link-other"),
+        threadId,
+        ...key,
+        number: previous.number,
+        url: previous.url,
+        source: "manual",
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.pullRequests?.map(
+          ({ number }) => number,
+        ),
+        [previous.number],
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("dismissed-pr-replacement-relink"),
+        threadId,
+        ...key,
+        number: dismissed.number,
+        url: dismissed.url,
+        source: "manual",
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.pullRequests?.map(
+          ({ number }) => number,
+        ),
+        [previous.number, dismissed.number],
       );
     }),
   );
