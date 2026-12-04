@@ -43,11 +43,6 @@ function isShortInterimNarration(text: string): boolean {
   );
 }
 
-function isSubstantialReply(reply: AssistantReply): boolean {
-  const text = reply.text.trim();
-  return text.length >= 120 && !isShortInterimNarration(text);
-}
-
 /** A short sign-off with no headings, code, tables, or real list. */
 function isThinReply(text: string): boolean {
   return (
@@ -100,8 +95,8 @@ function replyBefore(
 
 /**
  * Replies a collapsed turn keeps visible besides its last one: the reply before
- * an answered question, the substantial replies on either side of a steer, and
- * the answer a short sign-off followed.
+ * an answered question, the reply a steer responded to, and the answer a short
+ * sign-off followed.
  */
 export function selectRetainedTurnFoldAssistantIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
@@ -124,14 +119,10 @@ export function selectRetainedTurnFoldAssistantIds(
         crossedPause ||= pause;
         return pause;
       });
-      if (reply !== null && reply.phase !== "commentary") {
-        if (crossedPause || isSubstantialReply(reply)) retained.add(reply.id);
-      }
-      // A provider that reads a steer only after finishing the earlier prompt
-      // answers that prompt right after the steer bubble.
-      const answer = entries.slice(index + 1).find((next) => next.kind !== "reasoning");
-      if (answer?.kind === "assistant" && answer.phase !== "commentary") {
-        if (isSubstantialReply(answer)) retained.add(answer.id);
+      if (reply === null || reply.phase === "commentary") continue;
+      const text = reply.text.trim();
+      if (crossedPause || (text.length >= 120 && !isShortInterimNarration(text))) {
+        retained.add(reply.id);
       }
     }
   }

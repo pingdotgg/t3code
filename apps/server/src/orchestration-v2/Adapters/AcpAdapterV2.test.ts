@@ -1834,6 +1834,208 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
+  it.live("places a prompt-steer after the answer the agent finished before reading it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-fifo-" });
+      const statusPath = path.join(directory, "status.json");
+      const instanceId = ProviderInstanceId.make("acp-test-prompt-steer-read");
+      const threadId = ThreadId.make("thread-acp-prompt-steer-read");
+      const sessionId = "prompt-steer-read-session";
+      const update = (sessionUpdate: Record<string, unknown>) => ({
+        type: "emit_inbound",
+        frame: {
+          kind: "notification",
+          method: "session/update",
+          params: { sessionId, update: sessionUpdate },
+        },
+      });
+      const transcript = yield* decodeAcpReplayTranscript(
+        {
+          provider: ACP_TEST_DRIVER,
+          protocol: "acp.ndjson-jsonrpc",
+          version: "1",
+          scenario: "prompt-steer-read",
+          entries: [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentCapabilities: { sessionCapabilities: { close: {} } },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            update({
+              sessionUpdate: "agent_message_chunk",
+              messageId: "answer",
+              content: { type: "text", text: "The answer to the first prompt." },
+            }),
+            update({ sessionUpdate: "session_info_update", title: "before steer" }),
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            // The agent ends the first prompt, then reads the steer.
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+            update({
+              sessionUpdate: "agent_message_chunk",
+              messageId: "reply",
+              content: { type: "text", text: "after the steer" },
+            }),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/close", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/close", result: {} },
+            },
+          ],
+        } as never,
+        ACP_TEST_DRIVER,
+      );
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          steersWithPrompt: () => true,
+          makeRuntime: makeAcpReplayRuntime({
+            transcript,
+            statusPath,
+            scriptPath: yield* bundledReplayAgentPath,
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            fileSystem,
+          }),
+          assertComplete: makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: directory,
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-prompt-steer-read"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const until = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+        Effect.gen(function* () {
+          const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+          while (true) {
+            const event = yield* Queue.take(events);
+            seen.push(event);
+            if (predicate(event)) return seen;
+          }
+        });
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 1,
+        }),
+      );
+      const started = yield* until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.nativeMetadata?.title === "before steer",
+      );
+      const running = started.findLast((event) => event.type === "provider_turn.updated");
+      if (running?.type !== "provider_turn.updated") throw new Error("Missing active turn");
+      yield* runtime.steerTurn({
+        threadId,
+        runId: RunId.make(`run:${threadId}:1`),
+        providerThread,
+        providerTurnId: running.providerTurn.id,
+        message: {
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make("steer-prompt-steer-read"),
+          text: "steer message",
+          attachments: [],
+        },
+      });
+      const terminalEvents = yield* until((event) => event.type === "turn.terminal");
+      const steerStatuses = terminalEvents.flatMap((event) =>
+        event.type === "steer.updated" ? [[event.status, event.atPromptStart ?? false]] : [],
+      );
+      assert.deepEqual(steerStatuses, [
+        ["pending", false],
+        ["completed", true],
+      ]);
+      const readAt = terminalEvents.findIndex(
+        (event) => event.type === "steer.updated" && event.status === "completed",
+      );
+      const replies = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+        events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.status === "completed"
+            ? [[event.turnItem.text, event.turnItem.phase ?? null]]
+            : [],
+        );
+      // The answer closes, as the prompt's final answer, before the steer is read.
+      assert.deepEqual(replies(terminalEvents.slice(0, readAt)).at(-1), [
+        "The answer to the first prompt.",
+        "final_answer",
+      ]);
+      assert.deepEqual(replies(terminalEvents.slice(readAt)).at(-1), ["after the steer", null]);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   it.live("retains returned usage when Stop finalizes before the prompt callback", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-test-prompt-usage-stop");

@@ -60,17 +60,17 @@ describe("turnFoldReplies", () => {
     expect([...selectRetainedTurnFoldAssistantIds(noisySteer)]).toEqual([]);
   });
 
-  it("keeps the answer a provider finished after a steer it had not read yet", () => {
-    // Antigravity takes a steer sent mid-reasoning only after answering the earlier prompt.
+  it("keeps the answer a provider finished before it read a steer", () => {
+    // A prompt-steer sent mid-reasoning is read, and placed, after the earlier prompt's answer.
     const entries: TurnFoldReplyEntry[] = [
       { kind: "work" },
       { kind: "reasoning" },
-      { kind: "steer" },
       {
         kind: "assistant",
         id: "answer",
         text: "## Findings\n\nThe session store keeps one entry per thread and rebuilds it on reconnect.\n\n- The cache key is the thread id.\n- Eviction runs when the thread is archived.",
       },
+      { kind: "steer" },
       { kind: "reasoning" },
       { kind: "work" },
       { kind: "work" },
