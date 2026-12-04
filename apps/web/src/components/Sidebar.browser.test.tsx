@@ -557,7 +557,9 @@ describe("sidebar render isolation", () => {
     expect(unaffectedRowRenders() - beforeSwitch, "unaffected row renders").toBe(0);
 
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
-    await userEvent.click(screen.getByText("Thread 3", { exact: true }), { modifiers: [modifier] });
+    // Off the title: a modified click on the title link opens a browser tab instead.
+    const rowHeight = row(3).element().getBoundingClientRect().height;
+    await userEvent.click(row(3), { modifiers: [modifier], position: { x: 4, y: rowHeight / 2 } });
     expect(useThreadSelectionStore.getState().selectedThreadKeys).toEqual(
       new Set([keys[1], keys[3]]),
     );
@@ -689,6 +691,10 @@ describe("sidebar thread click", () => {
     expect(navigate).toHaveBeenCalledWith(
       expect.objectContaining({ params: expect.objectContaining({ threadId: "thread-1" }) }),
     );
+
+    // A pressed link takes focus; the row must keep it so F2 and Enter still reach it.
+    await userEvent.click(title, { modifiers: ["Shift"] });
+    expect(document.activeElement).toBe(titleLink.closest("[data-sidebar-row]"));
   });
 });
 

@@ -52,7 +52,11 @@ export class SidebarPointerSensor {
     this.document.removeEventListener("click", this.suppressClick, { capture: true });
     this.document.removeEventListener("pointerdown", this.clearClickSuppression, { capture: true });
   };
-  private suppressClick = (event: Event) => {
+  private suppressClick = (event: MouseEvent) => {
+    // Keyboard activation (detail 0) can land while a release outside the window keeps this armed.
+    if (event.detail === 0) return;
+    // Rows hold links, which would still follow their href after a drag released on them.
+    event.preventDefault();
     event.stopPropagation();
     this.clearClickSuppression();
   };

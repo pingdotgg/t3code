@@ -1326,6 +1326,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={titleClassName}
       dir={textDirection(thread.title)}
       onClick={handleTitleLinkClick}
+      // A pressed link takes focus, which would cut the row off from F2 and Enter.
+      onFocus={(event) => event.currentTarget.closest<HTMLElement>("[data-sidebar-row]")?.focus()}
     >
       {titleText}
     </a>
