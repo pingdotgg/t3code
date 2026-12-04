@@ -120,7 +120,7 @@ function keepLastGoodReadings(
   });
 }
 
-function samePlainValue(left: unknown, right: unknown, ignoreCheckedAt: boolean): boolean {
+function samePlainValue(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
   if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) {
     return false;
@@ -130,38 +130,23 @@ function samePlainValue(left: unknown, right: unknown, ignoreCheckedAt: boolean)
       return false;
     }
     for (let index = 0; index < left.length; index += 1) {
-      if (!samePlainValue(left[index], right[index], ignoreCheckedAt)) return false;
+      if (!samePlainValue(left[index], right[index])) return false;
     }
     return true;
   }
   const before = left as Record<string, unknown>;
   const after = right as Record<string, unknown>;
   for (const key of Object.keys(before)) {
-    if (ignoreCheckedAt && key === "checkedAt") continue;
-    if (
-      !samePlainValue(
-        before[key],
-        Object.hasOwn(after, key) ? after[key] : undefined,
-        ignoreCheckedAt,
-      )
-    ) {
+    if (!samePlainValue(before[key], Object.hasOwn(after, key) ? after[key] : undefined)) {
       return false;
     }
   }
   for (const key of Object.keys(after)) {
-    if (ignoreCheckedAt && key === "checkedAt") continue;
     if (!Object.hasOwn(before, key) && after[key] !== undefined) {
       return false;
     }
   }
   return true;
-}
-
-function sameUsageLimitSourcesIgnoringCheckedAt(
-  previous: ReadonlyArray<UsageLimitSourceSnapshot>,
-  next: ReadonlyArray<UsageLimitSourceSnapshot>,
-): boolean {
-  return samePlainValue(previous, next, true);
 }
 
 function watchedUsageLimitSettings(
@@ -269,7 +254,7 @@ export const make = Effect.gen(function* () {
     next: ReadonlyArray<UsageLimitSourceSnapshot>,
   ) {
     const changed = yield* Ref.modify(stateRef, (previous) =>
-      sameUsageLimitSourcesIgnoringCheckedAt(previous, next) ? [false, previous] : [true, next],
+      samePlainValue(previous, next) ? [false, previous] : [true, next],
     );
     if (changed) yield* PubSub.publish(changes, next);
   });
@@ -323,6 +308,7 @@ export const make = Effect.gen(function* () {
   const emptyWatchedSettings = {
     usageLimitSources: {} as ServerSettings["usageLimitSources"],
   };
+  const settingsChanges = yield* settingsService.subscribeChanges;
   yield* Stream.concat(
     Stream.fromEffect(
       settingsService.getSettings.pipe(
@@ -330,9 +316,9 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => emptyWatchedSettings),
       ),
     ),
-    settingsService.streamChanges.pipe(Stream.map(watchedUsageLimitSettings)),
+    settingsChanges.pipe(Stream.map(watchedUsageLimitSettings)),
   ).pipe(
-    Stream.changesWith((previous, next) => samePlainValue(previous, next, false)),
+    Stream.changesWith((previous, next) => samePlainValue(previous, next)),
     Stream.drop(1),
     Stream.runForEach(() => refresh),
     Effect.forkScoped,
@@ -370,7 +356,7 @@ export const make = Effect.gen(function* () {
           const subscription = yield* PubSub.subscribe(changes);
           const snapshot = yield* Ref.get(stateRef);
           return Stream.concat(Stream.make(snapshot), Stream.fromSubscription(subscription)).pipe(
-            Stream.changesWith(sameUsageLimitSourcesIgnoringCheckedAt),
+            Stream.changesWith((previous, next) => samePlainValue(previous, next)),
           );
         }),
       );

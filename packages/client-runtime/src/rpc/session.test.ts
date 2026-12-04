@@ -1273,6 +1273,7 @@ describe("RpcSessionFactory", () => {
       yield* completeInitialConfig(socket, ENCODED_SERVER_CONFIG, {
         workspaceSnapshotsOnDemand: true,
         discoveryDeltas: true,
+        checkStampDeltas: true,
       });
       yield* Fiber.join(readyFiber);
 
@@ -1332,6 +1333,7 @@ describe("RpcSessionFactory", () => {
         environmentThemes: true,
         workspaceSnapshotsOnDemand: true,
         discoveryDeltas: true,
+        checkStampDeltas: true,
       });
       yield* Fiber.join(primaryReady);
 
@@ -1356,6 +1358,7 @@ describe("RpcSessionFactory", () => {
         payload: {
           workspaceSnapshotsOnDemand: true,
           discoveryDeltas: true,
+          checkStampDeltas: true,
         },
       });
       expect(
@@ -1418,5 +1421,142 @@ describe("RpcSessionFactory", () => {
         remoteSocket.sent.map((message) => decodeJson(message)).filter(isRpcRequest),
       ).toHaveLength(1);
     }),
+  );
+
+  it.effect(
+    "requests checkStampDeltas and replays checkStampsUpdated into late snapshots and usageLimitSources",
+    () =>
+      Effect.gen(function* () {
+        const { factory, sockets } = yield* makeFactory({
+          usageLimitSources: true,
+          providerStatusDeltas: true,
+        });
+        const session = yield* factory.connect(PREPARED);
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        const initialProvider = {
+          ...PROVIDER,
+          usageLimits: {
+            checkedAt: "2026-04-10T00:00:00.000Z",
+            windows: [
+              { id: "session", kind: "session" as const, label: "Session", usedPercent: 10 },
+            ],
+          },
+        };
+        const initialConfig = encodeServerConfig({
+          ...SOURCE_SERVER_CONFIG,
+          providers: [initialProvider],
+        });
+        yield* completeInitialConfig(socket, initialConfig, {
+          usageLimitSources: true,
+          providerStatusDeltas: true,
+          workspaceSnapshotsOnDemand: true,
+          discoveryDeltas: true,
+          checkStampDeltas: true,
+        });
+        yield* Fiber.join(readyFiber);
+
+        const initialSources: ServerConfigStreamEventType = {
+          version: 1,
+          type: "usageLimitSourcesUpdated",
+          payload: {
+            sources: [
+              {
+                id: UsageLimitSourceId.make("proxy"),
+                kind: "cliproxy",
+                label: "Proxy",
+                checkedAt: "2026-04-10T00:00:00.000Z",
+                accounts: [
+                  {
+                    id: "acc-1",
+                    driver: PROVIDER.driver,
+                    usageLimits: {
+                      checkedAt: "2026-04-10T00:00:00.000Z",
+                      windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 25 }],
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        };
+        const stampEvent: ServerConfigStreamEventType = {
+          version: 1,
+          type: "checkStampsUpdated",
+          payload: {
+            providers: [
+              {
+                instanceId: PROVIDER.instanceId,
+                checkedAt: "2026-04-10T00:05:00.000Z",
+                usageLimitsCheckedAt: "2026-04-10T00:05:00.000Z",
+              },
+            ],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("proxy"),
+                checkedAt: "2026-04-10T00:05:00.000Z",
+                accounts: [{ index: 0, id: "acc-1", checkedAt: "2026-04-10T00:05:00.000Z" }],
+              },
+            ],
+          },
+        };
+
+        const started = yield* Deferred.make<void>();
+        const liveEvents = yield* session
+          .subscribeServerConfig({
+            usageLimitSources: true,
+            providerStatusDeltas: true,
+          })
+          .pipe(
+            Stream.tap(() => Deferred.succeed(started, undefined)),
+            Stream.take(3),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+        yield* Deferred.await(started);
+
+        yield* publishConfigEvents(socket, [initialSources, stampEvent]);
+        const collected = Array.from(yield* Fiber.join(liveEvents));
+        expect(collected[2]).toEqual(stampEvent);
+
+        const replayed = Array.from(
+          yield* session
+            .subscribeServerConfig({
+              usageLimitSources: true,
+              providerStatusDeltas: true,
+            })
+            .pipe(Stream.take(2), Stream.runCollect),
+        );
+        expect(replayed[0]).toMatchObject({
+          type: "snapshot",
+          config: {
+            providers: [
+              {
+                instanceId: "codex",
+                checkedAt: "2026-04-10T00:05:00.000Z",
+                usageLimits: { checkedAt: "2026-04-10T00:05:00.000Z" },
+              },
+            ],
+          },
+        });
+        expect(replayed[1]).toMatchObject({
+          type: "usageLimitSourcesUpdated",
+          payload: {
+            sources: [
+              {
+                id: "proxy",
+                checkedAt: "2026-04-10T00:05:00.000Z",
+                accounts: [
+                  {
+                    id: "acc-1",
+                    usageLimits: { checkedAt: "2026-04-10T00:05:00.000Z" },
+                  },
+                ],
+              },
+            ],
+          },
+        });
+      }),
   );
 });

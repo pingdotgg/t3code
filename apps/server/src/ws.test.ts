@@ -47,6 +47,8 @@ import {
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerProvider,
+  UsageLimitSourceId,
+  type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
@@ -2196,7 +2198,8 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     assert.isBelow(JSON.stringify(light.config.providers).length, 1024);
     yield* server.write(0, { _tag: "Ack", requestId: lightRequest });
 
-    // A checkedAt-only health check sends nothing; the next real status change sends a compact delta.
+    // Clients with providerStatusDeltas (without checkStampDeltas) still receive fresh checkedAt
+    // without resending the model/command/skill lists they already hold.
     yield* Queue.offer(providerChanges, [
       {
         ...heavy,
@@ -2215,7 +2218,8 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     }
     yield* server.write(0, { _tag: "Ack", requestId: lightRequest });
 
-    // Re-stamping only provider.checkedAt and usageLimits.checkedAt emits nothing.
+    // Re-stamping only provider.checkedAt and usageLimits.checkedAt keeps mobile widgets fresh
+    // without resending models, slashCommands, or skills.
     yield* Queue.offer(providerChanges, [
       {
         ...heavy,
@@ -2228,6 +2232,31 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     ]);
     yield* Queue.take(pulled);
     yield* TestClock.adjust("1 second");
+    const stampedDelta = (yield* Queue.take(responses)) as ServerConfigStreamEvent;
+    if (stampedDelta.type !== "providerStatusDeltas") {
+      return yield* Effect.die("Expected provider deltas");
+    }
+    assert.deepEqual(
+      stampedDelta.payload.providers.map((entry) => [
+        entry.checkedAt,
+        entry.usageLimits?.checkedAt,
+        entry.catalogDigest,
+        entry.models,
+        entry.slashCommands,
+        entry.skills,
+      ]),
+      [
+        [
+          "2026-10-25T00:08:00.000Z",
+          "2026-10-25T00:08:00.000Z",
+          digest,
+          undefined,
+          undefined,
+          undefined,
+        ],
+      ],
+    );
+    yield* server.write(0, { _tag: "Ack", requestId: lightRequest });
 
     // A real status change sends the provider without the lists the client already holds.
     yield* Queue.offer(providerChanges, [
@@ -2323,6 +2352,326 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       ),
     ),
   ),
+);
+
+it.effect(
+  "subscribeServerConfig with checkStampDeltas emits compact checkStampsUpdated deltas without resending catalogs",
+  () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const hubId = UsageLimitSourceId.make("hub");
+      const initialProvider: ServerProvider = {
+        instanceId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        models: Array.from({ length: 40 }, (_, index) => ({
+          slug: `model-${index}`,
+          name: `Model ${index}`,
+          isCustom: false,
+          capabilities: null,
+        })),
+        slashCommands: Array.from({ length: 80 }, (_, index) => ({
+          name: `command-${index}`,
+          description: "d".repeat(200),
+        })),
+        skills: Array.from({ length: 60 }, (_, index) => ({
+          name: `skill-${index}`,
+          description: "s".repeat(200),
+          path: `/home/user/.claude/skills/skill-${index}/SKILL.md`,
+          enabled: true,
+        })),
+        usageLimits: {
+          checkedAt: "2026-10-25T00:00:00.000Z",
+          windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 10 }],
+        },
+        versionAdvisory: {
+          status: "current",
+          currentVersion: "1.0.0",
+          latestVersion: "1.0.0",
+          updateCommand: null,
+          canUpdate: false,
+          checkedAt: "2026-10-25T00:00:00.000Z",
+          message: null,
+        },
+      };
+      const initialSource: UsageLimitSourceSnapshot = {
+        id: hubId,
+        kind: "cliproxy",
+        label: "Team Hub",
+        origin: "http://hub.test:8317",
+        endpoint: "http://hub.test:8317",
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        accounts: [
+          {
+            id: "acc-1",
+            driver: ProviderDriverKind.make("codex"),
+            email: "first@example.com",
+            plan: "Pro",
+            models: Array.from({ length: 50 }, (_, index) => `gpt-model-${index}`),
+            usageLimits: {
+              checkedAt: "2026-10-25T00:00:00.000Z",
+              windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 35 }],
+            },
+          },
+          {
+            id: "acc-2",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            email: "second@example.com",
+            plan: "Max",
+            models: Array.from({ length: 50 }, (_, index) => `claude-model-${index}`),
+            usageLimits: {
+              checkedAt: "2026-10-25T00:00:00.000Z",
+              windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 50 }],
+            },
+          },
+        ],
+      };
+
+      const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+      const providerPulled = yield* Queue.unbounded<void>();
+      const sourceChanges = yield* PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
+      const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const configRpcServices = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({
+          resolveAvailableEditors: () => Effect.succeed([]),
+          resolveFileManagerRevealKind: () => Effect.undefined,
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([initialProvider]),
+          streamChanges: Stream.fromQueue(providerChanges).pipe(
+            Stream.tap(() => Queue.offer(providerPulled, undefined)),
+          ),
+        }),
+        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+          listInstances: Effect.succeed([
+            {
+              instanceId,
+              snapshotForCwd: () => Effect.undefined,
+            } as unknown as ProviderInstance,
+          ]),
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({
+          current: Effect.succeed([initialSource]),
+          get streamChanges() {
+            return Stream.unwrap(
+              Effect.map(PubSub.subscribe(sourceChanges), (subscription) =>
+                Stream.concat(Stream.make([initialSource]), Stream.fromSubscription(subscription)),
+              ),
+            );
+          },
+        }),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+          resolveTargets: () => Effect.succeed([]),
+        }),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({
+          resolveAvailable: () => Effect.succeed([]),
+          resolve: () => Effect.succeed([]),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          scratchRoot: Effect.succeedNone,
+          namedProjectsRoot: process.cwd(),
+        }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("check-stamp-delta-test"),
+            label: "Check stamp delta test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.0",
+            capabilities: { repositoryIdentity: false },
+          }),
+        }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          getDescriptor: () =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "check-stamp-delta-test-session",
+            }),
+        }),
+      );
+
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsSubscribeServerConfigRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Chunk"
+              ? Effect.forEach(response.values, (event) => Queue.offer(responses, event), {
+                  discard: true,
+                })
+              : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("check-stamp-delta-test"),
+              subject: "check-stamp-delta-test",
+              method: "browser-session-cookie",
+              scopes: [],
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(Layer.provide(configRpcServices)),
+        ),
+      );
+
+      const requestId = RpcMessage.RequestId("check-stamps");
+      const ack = server.write(0, { _tag: "Ack", requestId });
+      yield* server.write(0, {
+        _tag: "Request",
+        id: requestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: {
+          workspaceSnapshotsOnDemand: true,
+          providerCatalogsOnDemand: true,
+          providerCatalogDigests: true,
+          providerStatusDeltas: true,
+          usageLimitSources: true,
+          discoveryDeltas: true,
+          checkStampDeltas: true,
+        },
+        headers: Headers.empty,
+      });
+
+      const snapshot = yield* Queue.take(responses);
+      assert.equal(snapshot.type, "snapshot");
+      yield* ack;
+      const initialSourcesEvent = yield* Queue.take(responses);
+      assert.equal(initialSourcesEvent.type, "usageLimitSourcesUpdated");
+      const fullSourceEventBytes = JSON.stringify(initialSourcesEvent).length;
+      yield* ack;
+
+      // 1. Provider health tick with only checkedAt changes sends a tiny checkStampsUpdated delta.
+      yield* Queue.offer(providerChanges, [
+        {
+          ...initialProvider,
+          checkedAt: "2026-10-25T00:05:00.000Z",
+          usageLimits: {
+            ...initialProvider.usageLimits!,
+            checkedAt: "2026-10-25T00:05:00.000Z",
+          },
+        },
+      ]);
+      yield* Queue.take(providerPulled);
+      yield* TestClock.adjust("1 second");
+      const providerStampEvent = yield* Queue.take(responses);
+      assert.deepEqual(providerStampEvent, {
+        version: 1,
+        type: "checkStampsUpdated",
+        payload: {
+          providers: [
+            {
+              instanceId,
+              checkedAt: "2026-10-25T00:05:00.000Z",
+              usageLimitsCheckedAt: "2026-10-25T00:05:00.000Z",
+            },
+          ],
+        },
+      });
+      assert.isBelow(JSON.stringify(providerStampEvent).length, 256);
+      yield* ack;
+
+      // 2. Hub poll where acc-1 succeeded and acc-2 kept its last good reading sends only acc-1's stamp.
+      yield* PubSub.publish(sourceChanges, [
+        {
+          ...initialSource,
+          checkedAt: "2026-10-25T00:05:00.000Z",
+          accounts: [
+            {
+              ...initialSource.accounts[0]!,
+              usageLimits: {
+                ...initialSource.accounts[0]!.usageLimits,
+                checkedAt: "2026-10-25T00:05:00.000Z",
+              },
+            },
+            initialSource.accounts[1]!,
+          ],
+        },
+      ]);
+      const sourceStampEvent = yield* Queue.take(responses);
+      assert.deepEqual(sourceStampEvent, {
+        version: 1,
+        type: "checkStampsUpdated",
+        payload: {
+          usageLimitSources: [
+            {
+              id: hubId,
+              checkedAt: "2026-10-25T00:05:00.000Z",
+              accounts: [{ index: 0, id: "acc-1", checkedAt: "2026-10-25T00:05:00.000Z" }],
+            },
+          ],
+        },
+      });
+      assert.isBelow(JSON.stringify(sourceStampEvent).length, fullSourceEventBytes * 0.2);
+      yield* ack;
+
+      // 3. A real quota change still delivers providerStatusDeltas (still omitting unchanged catalogs).
+      yield* Queue.offer(providerChanges, [
+        {
+          ...initialProvider,
+          checkedAt: "2026-10-25T00:10:00.000Z",
+          usageLimits: {
+            checkedAt: "2026-10-25T00:10:00.000Z",
+            windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 25 }],
+          },
+        },
+      ]);
+      yield* Queue.take(providerPulled);
+      yield* TestClock.adjust("1 second");
+      const realProviderDelta = yield* Queue.take(responses);
+      assert.equal(realProviderDelta.type, "providerStatusDeltas");
+      if (realProviderDelta.type === "providerStatusDeltas") {
+        assert.equal(realProviderDelta.payload.providers[0]?.models, undefined);
+        assert.equal(realProviderDelta.payload.providers[0]?.slashCommands, undefined);
+        assert.equal(realProviderDelta.payload.providers[0]?.skills, undefined);
+        assert.equal(
+          realProviderDelta.payload.providers[0]?.usageLimits?.windows[0]?.usedPercent,
+          25,
+        );
+      }
+      yield* ack;
+
+      // 4. A real hub balance change still delivers usageLimitSourcesUpdated.
+      yield* PubSub.publish(sourceChanges, [
+        {
+          ...initialSource,
+          checkedAt: "2026-10-25T00:10:00.000Z",
+          accounts: [
+            {
+              ...initialSource.accounts[0]!,
+              usageLimits: {
+                checkedAt: "2026-10-25T00:10:00.000Z",
+                windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 48 }],
+              },
+            },
+            initialSource.accounts[1]!,
+          ],
+        },
+      ]);
+      const realSourceUpdate = yield* Queue.take(responses);
+      assert.equal(realSourceUpdate.type, "usageLimitSourcesUpdated");
+
+      yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.fresh(layerConfigSources),
+          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+          Layer.mock(ServerBrowser.ServerBrowser)({}),
+        ),
+      ),
+    ),
 );
 
 it.effect("a missing thread worktree gets its project's skills in the cwd snapshot", () =>

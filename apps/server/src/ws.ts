@@ -101,7 +101,10 @@ import {
   type ServerConfigStreamEvent,
   type ServerLifecycleStreamEvent,
   type ServerProvider,
+  serverProviderCheckStamps,
   serverProviderDeltas,
+  type UsageLimitSourceSnapshot,
+  usageLimitSourceCheckStamps,
   type FilesystemBrowseFailure,
   FilesystemBrowseError,
   AssetWorkspaceContextNotFoundError,
@@ -568,31 +571,90 @@ function withoutWorkspaceSnapshots(
   });
 }
 
-// Deltas are taken from the list this client last received, which a late snapshot replaces.
-const withProviderStatusDeltas = (sent: ReadonlyArray<ServerProvider>) =>
+// Deltas are taken from the state this client last received, which a late snapshot replaces for providers.
+const withConfigDeltas = (
+  sentProviders: ReadonlyArray<ServerProvider>,
+  options: {
+    readonly providerStatusDeltas: boolean;
+    readonly checkStampDeltas: boolean;
+  },
+) =>
   Stream.mapAccum(
-    () => sent,
+    () => ({
+      providers: sentProviders,
+      usageLimitSources: undefined as ReadonlyArray<UsageLimitSourceSnapshot> | undefined,
+    }),
     (
-      previous,
+      state,
       event: ServerConfigStreamEvent,
-    ): readonly [ReadonlyArray<ServerProvider>, ReadonlyArray<ServerConfigStreamEvent>] => {
-      if (event.type === "snapshot") return [event.config.providers, [event]];
-      if (event.type !== "providerStatuses") return [previous, [event]];
-      const { providers } = event.payload;
-      return [
-        providers,
-        [
-          {
-            version: 1,
-            type: "providerStatusDeltas",
-            payload: { providers: serverProviderDeltas(previous, providers) },
-          },
-        ],
-      ];
+    ): readonly [
+      {
+        readonly providers: ReadonlyArray<ServerProvider>;
+        readonly usageLimitSources: ReadonlyArray<UsageLimitSourceSnapshot> | undefined;
+      },
+      ReadonlyArray<ServerConfigStreamEvent>,
+    ] => {
+      switch (event.type) {
+        case "snapshot":
+          return [{ ...state, providers: event.config.providers }, [event]];
+        case "providerStatuses": {
+          const { providers } = event.payload;
+          if (
+            options.checkStampDeltas &&
+            sameProvidersIgnoringCheckedAt(state.providers, providers)
+          ) {
+            const stamps = serverProviderCheckStamps(state.providers, providers);
+            return [
+              { ...state, providers },
+              stamps.length === 0
+                ? []
+                : [{ version: 1, type: "checkStampsUpdated", payload: { providers: stamps } }],
+            ];
+          }
+          if (options.providerStatusDeltas) {
+            return [
+              { ...state, providers },
+              [
+                {
+                  version: 1,
+                  type: "providerStatusDeltas",
+                  payload: { providers: serverProviderDeltas(state.providers, providers) },
+                },
+              ],
+            ];
+          }
+          return [{ ...state, providers }, [event]];
+        }
+        case "usageLimitSourcesUpdated": {
+          const { sources } = event.payload;
+          if (
+            options.checkStampDeltas &&
+            state.usageLimitSources !== undefined &&
+            sameUsageLimitSourcesIgnoringCheckedAt(state.usageLimitSources, sources)
+          ) {
+            const stamps = usageLimitSourceCheckStamps(state.usageLimitSources, sources);
+            return [
+              { ...state, usageLimitSources: sources },
+              stamps.length === 0
+                ? []
+                : [
+                    {
+                      version: 1,
+                      type: "checkStampsUpdated",
+                      payload: { usageLimitSources: stamps },
+                    },
+                  ],
+            ];
+          }
+          return [{ ...state, usageLimitSources: sources }, [event]];
+        }
+        default:
+          return [state, [event]];
+      }
     },
   );
 
-function sameJsonValue(left: unknown, right: unknown): boolean {
+function sameJsonValue(left: unknown, right: unknown, ignoreCheckedAt = false): boolean {
   if (Object.is(left, right)) return true;
   if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) {
     return false;
@@ -602,23 +664,38 @@ function sameJsonValue(left: unknown, right: unknown): boolean {
       return false;
     }
     for (let index = 0; index < left.length; index += 1) {
-      if (!sameJsonValue(left[index], right[index])) return false;
+      if (!sameJsonValue(left[index], right[index], ignoreCheckedAt)) return false;
     }
     return true;
   }
   const before = left as Record<string, unknown>;
   const after = right as Record<string, unknown>;
   for (const key of Object.keys(before)) {
-    if (!sameJsonValue(before[key], Object.hasOwn(after, key) ? after[key] : undefined)) {
+    if (ignoreCheckedAt && key === "checkedAt") continue;
+    if (
+      !sameJsonValue(
+        before[key],
+        Object.hasOwn(after, key) ? after[key] : undefined,
+        ignoreCheckedAt,
+      )
+    ) {
       return false;
     }
   }
   for (const key of Object.keys(after)) {
+    if (ignoreCheckedAt && key === "checkedAt") continue;
     if (!Object.hasOwn(before, key) && after[key] !== undefined) {
       return false;
     }
   }
   return true;
+}
+
+function sameUsageLimitSourcesIgnoringCheckedAt(
+  previous: ReadonlyArray<UsageLimitSourceSnapshot>,
+  next: ReadonlyArray<UsageLimitSourceSnapshot>,
+): boolean {
+  return sameJsonValue(previous, next, true);
 }
 
 const PROVIDER_CHECKED_AT_ONLY_KEYS = new Set(["usageLimits", "versionAdvisory"]);
@@ -3914,7 +3991,7 @@ export const layerWsRpc = (
                 ),
                 // Compare initial paired values with the snapshot; blindly dropping them loses changes between snapshot and subscription.
                 (updates) => Stream.concat(rpcInitialItems([config.providers]), updates),
-                Stream.changesWith(sameProvidersIgnoringCheckedAt),
+                Stream.changesWith((previous, next) => sameJsonValue(previous, next)),
                 Stream.drop(1),
                 Stream.map((providers) => ({
                   version: 1 as const,
@@ -4007,8 +4084,13 @@ export const layerWsRpc = (
                 rpcInitialItems([
                   { version: 1 as const, type: "snapshot" as const, config: initialConfig },
                 ]),
-                input.providerStatusDeltas === true
-                  ? updates.pipe(withProviderStatusDeltas(initialConfig.providers))
+                input.providerStatusDeltas === true || input.checkStampDeltas === true
+                  ? updates.pipe(
+                      withConfigDeltas(initialConfig.providers, {
+                        providerStatusDeltas: input.providerStatusDeltas === true,
+                        checkStampDeltas: input.checkStampDeltas === true,
+                      }),
+                    )
                   : updates,
               );
             }),

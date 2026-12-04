@@ -3,20 +3,26 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import {
+  applyServerProviderCheckStamps,
   applyServerProviderDeltas,
+  applyUsageLimitSourceCheckStamps,
   OtlpEndpointCheckInput,
   resolveEnvironmentMachineKind,
   ServerConfigProviderStatusDeltasPayload,
   ServerConfigStreamEvent,
   ServerObservability,
   ServerProvider,
+  serverProviderCheckStamps,
   serverProviderDeltas,
   ServerProviders,
+  usageLimitSourceCheckStamps,
 } from "./server.ts";
+import { UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
 import { ServerSettings } from "./settings.ts";
 
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
 const decodeServerProviders = Schema.decodeUnknownSync(ServerProviders);
+const decodeUsageLimitSourceSnapshots = Schema.decodeSync(UsageLimitSourceSnapshots);
 
 const baseProviderSnapshot = {
   instanceId: "codex",
@@ -75,6 +81,115 @@ describe("provider status deltas", () => {
     expect(applyServerProviderDeltas(previous, received)).toEqual(next);
     // Without the provider the delta builds on, its lists are unknown.
     expect(applyServerProviderDeltas([], received)).toEqual([claude]);
+  });
+
+  it("extracts, round-trips, and reapplies provider and usage-limit check stamps", () => {
+    const codex = decodeServerProvider({
+      ...baseProviderSnapshot,
+      models: [{ slug: "gpt", name: "GPT", isCustom: false, capabilities: null }],
+      usageLimits: {
+        checkedAt: "2026-04-10T00:00:00.000Z",
+        windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 20 }],
+      },
+      versionAdvisory: {
+        status: "current",
+        currentVersion: "1.0.0",
+        latestVersion: "1.0.0",
+        updateCommand: null,
+        canUpdate: false,
+        checkedAt: "2026-04-10T00:00:00.000Z",
+        message: null,
+      },
+    });
+    const claude = decodeServerProvider({ ...baseProviderSnapshot, instanceId: "claudeAgent" });
+    const nextProviders = [
+      {
+        ...codex,
+        checkedAt: "2026-04-10T00:05:00.000Z",
+        usageLimits: { ...codex.usageLimits!, checkedAt: "2026-04-10T00:05:00.000Z" },
+      },
+      claude,
+    ];
+    const providerStamps = serverProviderCheckStamps([codex, claude], nextProviders);
+    expect(providerStamps).toEqual([
+      {
+        instanceId: "codex",
+        checkedAt: "2026-04-10T00:05:00.000Z",
+        usageLimitsCheckedAt: "2026-04-10T00:05:00.000Z",
+      },
+    ]);
+
+    const sources = decodeUsageLimitSourceSnapshots([
+      {
+        id: "hub",
+        kind: "cliproxy",
+        label: "Hub",
+        checkedAt: "2026-04-10T00:00:00.000Z",
+        accounts: [
+          {
+            id: "acc-1",
+            driver: "codex",
+            models: ["gpt-5"],
+            usageLimits: {
+              checkedAt: "2026-04-10T00:00:00.000Z",
+              windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 35 }],
+            },
+          },
+          {
+            id: "acc-2",
+            driver: "codex",
+            usageLimits: {
+              checkedAt: "2026-04-10T00:00:00.000Z",
+              windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 50 }],
+            },
+          },
+        ],
+      },
+    ]);
+    const nextSources = [
+      {
+        ...sources[0]!,
+        checkedAt: "2026-04-10T00:05:00.000Z",
+        accounts: [
+          {
+            ...sources[0]!.accounts[0]!,
+            usageLimits: {
+              ...sources[0]!.accounts[0]!.usageLimits,
+              checkedAt: "2026-04-10T00:05:00.000Z",
+            },
+          },
+          // A refused read retains its prior checkedAt and must stay omitted from the delta.
+          sources[0]!.accounts[1]!,
+        ],
+      },
+    ];
+    const sourceStamps = usageLimitSourceCheckStamps(sources, nextSources);
+    expect(sourceStamps).toEqual([
+      {
+        id: "hub",
+        checkedAt: "2026-04-10T00:05:00.000Z",
+        accounts: [{ index: 0, id: "acc-1", checkedAt: "2026-04-10T00:05:00.000Z" }],
+      },
+    ]);
+
+    const codec = Schema.toCodecJson(ServerConfigStreamEvent);
+    const event = {
+      version: 1 as const,
+      type: "checkStampsUpdated" as const,
+      payload: { providers: providerStamps, usageLimitSources: sourceStamps },
+    };
+    const roundTripped = Schema.decodeSync(codec)(Schema.encodeSync(codec)(event));
+    expect(roundTripped).toEqual(event);
+
+    const rebuiltProviders = applyServerProviderCheckStamps([codex, claude], providerStamps);
+    expect(rebuiltProviders).toEqual(nextProviders);
+    expect(rebuiltProviders[0]?.models).toBe(codex.models);
+    expect(rebuiltProviders[1]).toBe(claude);
+
+    const rebuiltSources = applyUsageLimitSourceCheckStamps(sources, sourceStamps);
+    expect(rebuiltSources).toEqual(nextSources);
+    expect(rebuiltSources[0]?.accounts[0]?.models).toBe(sources[0]?.accounts[0]?.models);
+    expect(rebuiltSources[0]?.accounts[1]).toBe(sources[0]?.accounts[1]);
   });
 });
 

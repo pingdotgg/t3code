@@ -241,7 +241,9 @@ export function createProviderLastCheckedAtAtom(
     const serverCheckedAt = latestProviderCheckedAt(get(providersAtom) ?? EMPTY_SERVER_PROVIDERS);
     if (serverCheckedAt === null) return null;
     const manualRefresh = get(manualRefreshStampAtom);
-    return manualRefresh !== null && manualRefresh.serverCheckedAt === serverCheckedAt
+    return manualRefresh !== null &&
+      manualRefresh.serverCheckedAt === serverCheckedAt &&
+      manualRefresh.refreshedAt > serverCheckedAt
       ? manualRefresh.refreshedAt
       : serverCheckedAt;
   });

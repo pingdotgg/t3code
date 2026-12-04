@@ -667,10 +667,6 @@ export function EnvironmentProviderSettings({
     refreshingRef.current = true;
     setIsRefreshingProviders(true);
     const refreshedEnvironmentId = environmentId;
-    const serverCheckedAt = latestProviderCheckedAt(
-      registry.get(serverEnvironment.providersValueAtom(refreshedEnvironmentId)) ??
-        EMPTY_SERVER_PROVIDERS,
-    );
     void (async () => {
       const result = await refreshServerProviders({
         environmentId: refreshedEnvironmentId,
@@ -679,6 +675,10 @@ export function EnvironmentProviderSettings({
       refreshingRef.current = false;
       setIsRefreshingProviders(false);
       if (result._tag === "Success") {
+        const serverCheckedAt = latestProviderCheckedAt(
+          registry.get(serverEnvironment.providersValueAtom(refreshedEnvironmentId)) ??
+            EMPTY_SERVER_PROVIDERS,
+        );
         registry.set(providerManualRefreshStampAtom(refreshedEnvironmentId), {
           refreshedAt: new Date().toISOString(),
           serverCheckedAt,

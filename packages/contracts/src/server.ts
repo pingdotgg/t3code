@@ -28,7 +28,12 @@ import { ModelCapabilities, ProviderOptionDescriptor } from "./model.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 import { HostPressure } from "./resourceTelemetry.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
-import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
+import {
+  ServerProviderUsageLimits,
+  type UsageLimitSourceSnapshot,
+  UsageLimitSourceSnapshots,
+} from "./providerUsageLimits.ts";
+import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { ServerSettings } from "./settings.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
 
@@ -384,6 +389,178 @@ export function applyServerProviderDeltas(
     // A list this reader never held cannot be rebuilt; drop the provider like an unreadable one.
     return models && slashCommands && skills ? [{ ...delta, models, slashCommands, skills }] : [];
   });
+}
+
+export const ServerProviderCheckStamp = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  checkedAt: Schema.optionalKey(IsoDateTime),
+  usageLimitsCheckedAt: Schema.optionalKey(IsoDateTime),
+  versionAdvisoryCheckedAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
+});
+export type ServerProviderCheckStamp = typeof ServerProviderCheckStamp.Type;
+
+export const UsageLimitSourceAccountCheckStamp = Schema.Struct({
+  index: NonNegativeInt,
+  id: TrimmedNonEmptyString,
+  checkedAt: IsoDateTime,
+});
+export type UsageLimitSourceAccountCheckStamp = typeof UsageLimitSourceAccountCheckStamp.Type;
+
+export const UsageLimitSourceCheckStamp = Schema.Struct({
+  id: UsageLimitSourceId,
+  checkedAt: Schema.optionalKey(IsoDateTime),
+  accounts: Schema.optionalKey(ForwardCompatibleArray(UsageLimitSourceAccountCheckStamp)),
+});
+export type UsageLimitSourceCheckStamp = typeof UsageLimitSourceCheckStamp.Type;
+
+/** Extracts only the `checkedAt` timestamps that changed between otherwise identical provider snapshots. */
+export function serverProviderCheckStamps(
+  previous: ReadonlyArray<ServerProvider>,
+  next: ReadonlyArray<ServerProvider>,
+): ServerProviderCheckStamp[] {
+  const stamps: ServerProviderCheckStamp[] = [];
+  for (let index = 0; index < next.length; index += 1) {
+    const before = previous[index];
+    const after = next[index]!;
+    if (before === undefined || before.instanceId !== after.instanceId) continue;
+    const checkedAtChanged = before.checkedAt !== after.checkedAt;
+    const usageLimitsChanged =
+      before.usageLimits !== undefined &&
+      after.usageLimits !== undefined &&
+      before.usageLimits.checkedAt !== after.usageLimits.checkedAt;
+    const versionAdvisoryChanged =
+      before.versionAdvisory !== undefined &&
+      after.versionAdvisory !== undefined &&
+      before.versionAdvisory.checkedAt !== after.versionAdvisory.checkedAt;
+    if (!checkedAtChanged && !usageLimitsChanged && !versionAdvisoryChanged) continue;
+    stamps.push({
+      instanceId: after.instanceId,
+      ...(checkedAtChanged ? { checkedAt: after.checkedAt } : {}),
+      ...(usageLimitsChanged ? { usageLimitsCheckedAt: after.usageLimits!.checkedAt } : {}),
+      ...(versionAdvisoryChanged
+        ? { versionAdvisoryCheckedAt: after.versionAdvisory!.checkedAt }
+        : {}),
+    });
+  }
+  return stamps;
+}
+
+/** Applies `serverProviderCheckStamps` in place while keeping unchanged providers and catalogs by reference. */
+export function applyServerProviderCheckStamps(
+  previous: ReadonlyArray<ServerProvider>,
+  stamps: ReadonlyArray<ServerProviderCheckStamp>,
+): ReadonlyArray<ServerProvider> {
+  if (stamps.length === 0) return previous;
+  const byInstanceId = new Map(stamps.map((stamp) => [stamp.instanceId, stamp]));
+  let changed = false;
+  const next = previous.map((provider) => {
+    const stamp = byInstanceId.get(provider.instanceId);
+    if (stamp === undefined) return provider;
+    const checkedAt = stamp.checkedAt ?? provider.checkedAt;
+    const usageLimits =
+      stamp.usageLimitsCheckedAt !== undefined &&
+      provider.usageLimits !== undefined &&
+      provider.usageLimits.checkedAt !== stamp.usageLimitsCheckedAt
+        ? { ...provider.usageLimits, checkedAt: stamp.usageLimitsCheckedAt }
+        : provider.usageLimits;
+    const versionAdvisory =
+      stamp.versionAdvisoryCheckedAt !== undefined &&
+      provider.versionAdvisory !== undefined &&
+      provider.versionAdvisory.checkedAt !== stamp.versionAdvisoryCheckedAt
+        ? { ...provider.versionAdvisory, checkedAt: stamp.versionAdvisoryCheckedAt }
+        : provider.versionAdvisory;
+    if (
+      checkedAt === provider.checkedAt &&
+      usageLimits === provider.usageLimits &&
+      versionAdvisory === provider.versionAdvisory
+    ) {
+      return provider;
+    }
+    changed = true;
+    return {
+      ...provider,
+      checkedAt,
+      ...(usageLimits === undefined ? {} : { usageLimits }),
+      ...(versionAdvisory === undefined ? {} : { versionAdvisory }),
+    };
+  });
+  return changed ? next : previous;
+}
+
+/** Extracts only the `checkedAt` timestamps that changed between otherwise identical usage-limit snapshots. */
+export function usageLimitSourceCheckStamps(
+  previous: ReadonlyArray<UsageLimitSourceSnapshot>,
+  next: ReadonlyArray<UsageLimitSourceSnapshot>,
+): UsageLimitSourceCheckStamp[] {
+  const stamps: UsageLimitSourceCheckStamp[] = [];
+  for (let index = 0; index < next.length; index += 1) {
+    const before = previous[index];
+    const after = next[index]!;
+    if (before === undefined || before.id !== after.id) continue;
+    const sourceCheckedAtChanged = before.checkedAt !== after.checkedAt;
+    const accounts: UsageLimitSourceAccountCheckStamp[] = [];
+    for (let accountIndex = 0; accountIndex < after.accounts.length; accountIndex += 1) {
+      const prevAccount = before.accounts[accountIndex];
+      const nextAccount = after.accounts[accountIndex]!;
+      if (
+        prevAccount !== undefined &&
+        prevAccount.id === nextAccount.id &&
+        prevAccount.usageLimits.checkedAt !== nextAccount.usageLimits.checkedAt
+      ) {
+        accounts.push({
+          index: accountIndex,
+          id: nextAccount.id,
+          checkedAt: nextAccount.usageLimits.checkedAt,
+        });
+      }
+    }
+    if (!sourceCheckedAtChanged && accounts.length === 0) continue;
+    stamps.push({
+      id: after.id,
+      ...(sourceCheckedAtChanged ? { checkedAt: after.checkedAt } : {}),
+      ...(accounts.length > 0 ? { accounts } : {}),
+    });
+  }
+  return stamps;
+}
+
+/** Applies `usageLimitSourceCheckStamps` while keeping unchanged sources and accounts by reference. */
+export function applyUsageLimitSourceCheckStamps(
+  previous: ReadonlyArray<UsageLimitSourceSnapshot>,
+  stamps: ReadonlyArray<UsageLimitSourceCheckStamp>,
+): ReadonlyArray<UsageLimitSourceSnapshot> {
+  if (stamps.length === 0) return previous;
+  const bySourceId = new Map(stamps.map((stamp) => [stamp.id, stamp]));
+  let changed = false;
+  const next = previous.map((source) => {
+    const stamp = bySourceId.get(source.id);
+    if (stamp === undefined) return source;
+    const checkedAt = stamp.checkedAt ?? source.checkedAt;
+    let accountsChanged = false;
+    let accounts = source.accounts;
+    if (stamp.accounts !== undefined && stamp.accounts.length > 0) {
+      const updated = [...source.accounts];
+      for (const accountStamp of stamp.accounts) {
+        const existing = updated[accountStamp.index];
+        if (
+          existing !== undefined &&
+          existing.id === accountStamp.id &&
+          existing.usageLimits.checkedAt !== accountStamp.checkedAt
+        ) {
+          updated[accountStamp.index] = {
+            ...existing,
+            usageLimits: { ...existing.usageLimits, checkedAt: accountStamp.checkedAt },
+          };
+          accountsChanged = true;
+        }
+      }
+      if (accountsChanged) accounts = updated;
+    }
+    if (checkedAt === source.checkedAt && !accountsChanged) return source;
+    changed = true;
+    return { ...source, checkedAt, accounts };
+  });
+  return changed ? next : previous;
 }
 
 export const ServerProviders = ForwardCompatibleArray(ServerProvider);
@@ -969,6 +1146,21 @@ export const ServerConfigStreamDiscoveryUpdatedEvent = Schema.Struct({
 export type ServerConfigStreamDiscoveryUpdatedEvent =
   typeof ServerConfigStreamDiscoveryUpdatedEvent.Type;
 
+export const ServerConfigCheckStampsUpdatedPayload = Schema.Struct({
+  providers: Schema.optionalKey(ForwardCompatibleArray(ServerProviderCheckStamp)),
+  usageLimitSources: Schema.optionalKey(ForwardCompatibleArray(UsageLimitSourceCheckStamp)),
+});
+export type ServerConfigCheckStampsUpdatedPayload =
+  typeof ServerConfigCheckStampsUpdatedPayload.Type;
+
+export const ServerConfigStreamCheckStampsUpdatedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("checkStampsUpdated"),
+  payload: ServerConfigCheckStampsUpdatedPayload,
+});
+export type ServerConfigStreamCheckStampsUpdatedEvent =
+  typeof ServerConfigStreamCheckStampsUpdatedEvent.Type;
+
 export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamSnapshotEvent,
   ServerConfigStreamKeybindingsUpdatedEvent,
@@ -979,6 +1171,7 @@ export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamUsageLimitSourcesUpdatedEvent,
   ServerConfigStreamHostPressureUpdatedEvent,
   ServerConfigStreamDiscoveryUpdatedEvent,
+  ServerConfigStreamCheckStampsUpdatedEvent,
 ]);
 export type ServerConfigStreamEvent = typeof ServerConfigStreamEvent.Type;
 

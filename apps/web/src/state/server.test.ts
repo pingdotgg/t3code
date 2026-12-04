@@ -261,6 +261,21 @@ describe("provider last checked timestamp", () => {
     ]);
     expect(registry.get(lastCheckedAtAtom)).toBe("2026-10-25T04:25:00.000Z");
 
+    // A manual stamp recorded on completion after a concurrent push uses the latest serverCheckedAt
+    // without stepping backwards if the server clock is ahead of the client clock.
+    const latestOnSuccess = latestProviderCheckedAt(registry.get(providersAtom) ?? []);
+    registry.set(manualStampAtom, {
+      refreshedAt: "2026-10-25T04:24:00.000Z",
+      serverCheckedAt: latestOnSuccess,
+    });
+    expect(registry.get(lastCheckedAtAtom)).toBe("2026-10-25T04:25:00.000Z");
+
+    registry.set(manualStampAtom, {
+      refreshedAt: "2026-10-25T04:30:00.000Z",
+      serverCheckedAt: latestOnSuccess,
+    });
+    expect(registry.get(lastCheckedAtAtom)).toBe("2026-10-25T04:30:00.000Z");
+
     registry.set(providersAtom, []);
     expect(registry.get(lastCheckedAtAtom)).toBeNull();
   });

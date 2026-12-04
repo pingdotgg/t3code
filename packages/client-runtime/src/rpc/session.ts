@@ -212,11 +212,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
     };
   };
-  // Config state merges fetched snapshots and discovery deltas, so no subscriber needs full resends.
+  // Config state merges fetched snapshots, discovery deltas, and check-stamp deltas.
   const withSessionConfigDefaults = (input: ServerConfigSubscriptionInput) => ({
     ...input,
     workspaceSnapshotsOnDemand: true,
     discoveryDeltas: true,
+    checkStampDeltas: true,
   });
 
   const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
@@ -361,6 +362,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             if (Option.isNone(projection)) {
               return [Option.none<BufferedServerConfigEvent>(), current] as const;
             }
+            const previous = Option.getOrUndefined(current);
             const next = {
               projection: projection.value,
               revision: Option.match(current, {
@@ -368,17 +370,20 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                 onSome: (state) => state.revision + 1,
               }),
               themesEvent:
-                event.type === "environmentThemesUpdated"
-                  ? event
-                  : Option.getOrUndefined(current)?.themesEvent,
+                event.type === "environmentThemesUpdated" ? event : previous?.themesEvent,
               sourcesEvent:
                 event.type === "usageLimitSourcesUpdated"
                   ? event
-                  : Option.getOrUndefined(current)?.sourcesEvent,
-              pressureEvent:
-                event.type === "hostPressureUpdated"
-                  ? event
-                  : Option.getOrUndefined(current)?.pressureEvent,
+                  : event.type === "checkStampsUpdated" &&
+                      event.payload.usageLimitSources !== undefined &&
+                      previous?.sourcesEvent !== undefined
+                    ? {
+                        version: 1 as const,
+                        type: "usageLimitSourcesUpdated" as const,
+                        payload: { sources: projection.value.config.usageLimitSources ?? [] },
+                      }
+                    : previous?.sourcesEvent,
+              pressureEvent: event.type === "hostPressureUpdated" ? event : previous?.pressureEvent,
             } satisfies ServerConfigReplayState;
             return [
               Option.some({ event, replay: next, revision: next.revision }),
