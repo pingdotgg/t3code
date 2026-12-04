@@ -76,6 +76,14 @@ function parseResetTime(resetTime: string | undefined): string | undefined {
     : undefined;
 }
 
+function usedPercentOf(bucket: typeof UsageBucket.Type): number | null {
+  if (bucket.disabled === true) return 100;
+  const fraction = bucket.remaining_fraction;
+  return fraction !== undefined && Number.isFinite(fraction)
+    ? clampPercent((1 - fraction) * 100)
+    : null;
+}
+
 /** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
 function antigravityUsageOutputToLimits(
   stdout: string,
@@ -93,25 +101,13 @@ function antigravityUsageOutputToLimits(
   for (const group of decoded.value.command.data.groups) {
     const buckets = group.buckets ?? [];
     const spentWeeklyReset = buckets
-      .filter(
-        (bucket) =>
-          bucket.window === "weekly" &&
-          (bucket.disabled === true ||
-            (bucket.remaining_fraction !== undefined &&
-              Number.isFinite(bucket.remaining_fraction) &&
-              clampPercent((1 - bucket.remaining_fraction) * 100) >= 100)),
-      )
+      .filter((bucket) => bucket.window === "weekly" && usedPercentOf(bucket) === 100)
       .map((bucket) => parseResetTime(bucket.reset_time))
-      .find((value) => value !== undefined);
+      .find((reset) => reset !== undefined);
     for (const bucket of buckets) {
-      const disabled = bucket.disabled === true;
-      const fraction = bucket.remaining_fraction;
-      const usedPercent = disabled
-        ? 100
-        : fraction !== undefined && Number.isFinite(fraction)
-          ? clampPercent((1 - fraction) * 100)
-          : null;
+      const usedPercent = usedPercentOf(bucket);
       if (usedPercent === null) continue;
+      const disabled = bucket.disabled === true;
       const window = WINDOWS[bucket.window ?? ""];
       // A weekly-disabled 5h bucket omits reset_time and keeps a stale remaining_fraction.
       const resetsAt =
