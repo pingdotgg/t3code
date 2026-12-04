@@ -205,14 +205,13 @@ function common(primitive: GlyphRunPrimitive | TextRunPrimitive) {
   };
 }
 
-/** A line paints right-to-left runs in visual order; document positions restore the order they are read in. */
+/** A line paints right-to-left runs in visual order; document positions restore the order they are read in. List markers have no position and lead. */
 function logical(line: Piece[]) {
-  const start = line.findIndex((piece) => !piece.marker);
-  const body = start <= 0 ? line : line.slice(start);
-  if (start === -1 || body.some((piece) => piece.start === undefined)) return line;
+  const markers = line.filter((piece) => piece.marker);
+  const body = line.filter((piece) => !piece.marker);
+  if (body.some((piece) => piece.start === undefined)) return line;
 
-  const ordered = body.toSorted((left, right) => (left.start ?? 0) - (right.start ?? 0));
-  return start === 0 ? ordered : [...line.slice(0, start), ...ordered];
+  return [...markers, ...body.toSorted((left, right) => (left.start ?? 0) - (right.start ?? 0))];
 }
 
 /**

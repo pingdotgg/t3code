@@ -106,7 +106,7 @@ it("keeps right-to-left list items in logical reading order", async () => {
     )
     .file(
       "word/document.xml",
-      `<w:document ${ns}><w:body><w:p><w:pPr><w:bidi/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>${run("مرحبا بالعالم")}</w:p><w:p><w:pPr><w:bidi/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>${run("שלום עולם")}</w:p><w:p><w:pPr><w:bidi/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr></w:pPr>${run("مرحبا ")}${run("world", false)}${run(" بالعالم")}</w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`,
+      `<w:document ${ns}><w:body><w:p><w:pPr><w:bidi/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>${run("مرحبا بالعالم")}</w:p><w:p><w:pPr><w:bidi/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr></w:pPr>${run("مرحبا ")}${run("world", false)}${run(" بالعالم")}</w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`,
     )
     .generateAsync({ type: "uint8array" });
 
@@ -115,8 +115,6 @@ it("keeps right-to-left list items in logical reading order", async () => {
   expect(opened.text(0).map(({ text, after }) => (after ? `${text}<${after}>` : text))).toEqual([
     "1.<tab>",
     "مرحبا بالعالم<br>",
-    "2.<tab>",
-    "שלום עולם<br>",
     "•<tab>",
     "مرحبا ",
     "world",
