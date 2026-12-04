@@ -24,6 +24,18 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
+/**
+ * A window at or past this percent is spent. Providers stop serving with a sliver left: on
+ * 2026-12-04 Antigravity refused every Gemini request ("Individual quota reached") while its
+ * weekly bucket read 99.768% for hours. Prism counts the same (`rank::PLACEMENT_SPENT_PERCENT`).
+ */
+const USAGE_SPENT_PERCENT = 99.5;
+
+/** Whether a window at `usedPercent` is spent ({@link USAGE_SPENT_PERCENT}). */
+export function isUsageSpent(usedPercent: number | undefined) {
+  return (usedPercent ?? 0) >= USAGE_SPENT_PERCENT;
+}
+
 export function modelUsageWindows(provider: ServerProvider | undefined, model: string) {
   const windows = provider?.usageLimits?.windows ?? [];
   return windows.filter((window) => {
@@ -62,7 +74,7 @@ export function exhaustedUsageWindow(
       : modelUsageWindows(provider, model);
   const exhausted = windows.filter(
     (window) =>
-      (window.usedPercent ?? 0) >= 100 &&
+      isUsageSpent(window.usedPercent) &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
