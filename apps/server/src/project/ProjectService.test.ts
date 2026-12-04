@@ -248,6 +248,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         model: "gpt-5.1-codex",
       } as const;
       yield* TestClock.setTime(Date.parse("2026-06-20T10:00:00.000Z"));
+      assert.equal(yield* service.topologyRevision, 0);
 
       const created = yield* service.create({
         commandId: CommandId.make("command:project:create"),
@@ -266,6 +267,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         ],
       });
       assert.equal(created.workspaceRoot, "/work/project");
+      assert.equal(yield* service.topologyRevision, 1);
       assert.deepEqual(created.defaultModelSelection, modelSelection);
       assert.deepEqual(
         (yield* (yield* ServerSettings.ServerSettingsService).getSettings).projectSettingsOverrides[
@@ -299,6 +301,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.deepEqual(updated.projectIcon, { kind: "emoji", emoji: "🦊" });
       assert.equal(updated.faviconPath, "/work/project/custom.svg");
       assert.equal(updated.defaultThreadEnvMode, "worktree");
+      assert.equal(yield* service.topologyRevision, 1);
 
       const byId = yield* service.getById(projectId);
       const byWorkspace = yield* service.getByWorkspaceRoot("/work/project/");
@@ -338,6 +341,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         projectId,
       });
       assert.isNotNull(deleted.deletedAt);
+      assert.equal(yield* service.topologyRevision, 2);
       assert.isTrue(Option.isNone(yield* service.getById(projectId)));
       assert.isTrue(Option.isSome(yield* service.getById(projectId, { includeDeleted: true })));
       assert.deepEqual((yield* service.snapshot).projects, []);
@@ -414,7 +418,9 @@ it.layer(layerTest)("ProjectService", (it) => {
         (yield* update("move-onto", { workspaceRoot: `${work}/api` }).pipe(Effect.flip))._tag,
         "ProjectInvalidError",
       );
+      const revBeforeRename = yield* service.topologyRevision;
       assert.deepEqual((yield* update("rename", { title: "Renamed" })).trackedFolders, tracked);
+      assert.equal(yield* service.topologyRevision, revBeforeRename);
       assert.deepEqual(
         Option.getOrThrow(yield* service.getById(projectId)).trackedFolders,
         tracked,
@@ -424,6 +430,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         (yield* update("untrack", { untrackFolders: [`${work}/api/`] })).trackedFolders,
         tracked.slice(1),
       );
+      assert.equal(yield* service.topologyRevision, revBeforeRename + 1);
       assert.deepEqual(
         (yield* update("track", { trackFolders: tracked })).trackedFolders,
         tracked.toReversed(),
@@ -442,9 +449,11 @@ it.layer(layerTest)("ProjectService", (it) => {
         yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-moved-" }),
       );
       yield* fileSystem.makeDirectory(`${moved}/web/.git`, { recursive: true });
+      const revBeforeMove = yield* service.topologyRevision;
       assert.deepEqual((yield* update("move", { workspaceRoot: moved })).trackedFolders, [
         { path: path.join(moved, "web"), name: "web", discovered: true },
       ]);
+      assert.equal(yield* service.topologyRevision, revBeforeMove + 1);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

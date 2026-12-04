@@ -3426,7 +3426,128 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
     pullRequestRefreshMatchesList(event, { projectId: p1 }),
   );
   expect(listState.matchingRevision).toBe(3);
+
+  // Server restart changes `streamId`: even if the replayed revision looks consecutive (`1 -> 2`
+  // plain turn after a missed mutation at new rev 1), treat it as unscoped once, preserve quiet
+  // reconnect deduplication within the same `streamId`, and resume scoped filtering on rev 3.
+  let genLog = appendPullRequestRefreshLog(EMPTY_PULL_REQUEST_REFRESH_LOG, {
+    revision: 1,
+    streamId: "stream-a",
+    scope: { projectId: p1 },
+    reason: "turn",
+  });
+  expect(
+    appendPullRequestRefreshLog(genLog, {
+      revision: 1,
+      streamId: "stream-a",
+      scope: { projectId: p1 },
+      reason: "turn",
+    }),
+  ).toBe(genLog);
+  let genListState = advanceScopedPullRequestRefreshState(undefined, genLog, (event) =>
+    pullRequestRefreshMatchesList(event, { projectId: p1 }),
+  );
+  expect(genListState.matchingRevision).toBe(0);
+
+  genLog = appendPullRequestRefreshLog(genLog, {
+    revision: 2,
+    streamId: "stream-b",
+    scope: { projectId: p2 },
+    reason: "turn",
+  });
+  expect(genLog.latestRevision).toBe(2);
+  genListState = advanceScopedPullRequestRefreshState(genListState, genLog, (event) =>
+    pullRequestRefreshMatchesList(event, { projectId: p1 }),
+  );
+  expect(genListState.matchingRevision).toBe(2);
+
+  // Quiet reconnect to the restarted stream replays rev 2 with the same streamId -> deduped.
+  expect(
+    appendPullRequestRefreshLog(genLog, {
+      revision: 2,
+      streamId: "stream-b",
+      scope: { projectId: p2 },
+      reason: "turn",
+    }),
+  ).toBe(genLog);
+
+  // Next consecutive event on `stream-b` resumes scoped filtering (plain turn skips P1 list).
+  genLog = appendPullRequestRefreshLog(genLog, {
+    revision: 3,
+    streamId: "stream-b",
+    scope: { projectId: p2 },
+    reason: "turn",
+  });
+  genListState = advanceScopedPullRequestRefreshState(genListState, genLog, (event) =>
+    pullRequestRefreshMatchesList(event, { projectId: p1 }),
+  );
+  expect(genListState.matchingRevision).toBe(2);
+
+  // Another restart that happens to land on the exact same revision/scope/reason is NOT deduped.
+  genLog = appendPullRequestRefreshLog(genLog, {
+    revision: 3,
+    streamId: "stream-c",
+    scope: { projectId: p2 },
+    reason: "turn",
+  });
+  expect(genLog.latestRevision).toBe(4);
+  genListState = advanceScopedPullRequestRefreshState(genListState, genLog, (event) =>
+    pullRequestRefreshMatchesList(event, { projectId: p1 }),
+  );
+  expect(genListState.matchingRevision).toBe(4);
 });
+
+const makeRefreshStreamDriver = (
+  signals: PubSub.PubSub<PullRequestRefreshSignal>,
+  registry: AtomRegistry.AtomRegistry,
+  refreshesAtom: Atom.Atom<AsyncResult.AsyncResult<number, unknown>>,
+) => {
+  const awaitRefreshRevision = (expectedRevision: number) =>
+    Effect.callback<void>((resume) => {
+      if (AsyncResult.getOrElse(registry.get(refreshesAtom), () => 0) >= expectedRevision) {
+        resume(Effect.void);
+        return;
+      }
+      const cancel = registry.subscribe(refreshesAtom, (result) => {
+        if (AsyncResult.getOrElse(result, () => 0) >= expectedRevision) {
+          cancel();
+          resume(Effect.void);
+        }
+      });
+      return Effect.sync(cancel);
+    });
+  const flushRegistry = Effect.callback<void>((resume) => {
+    registry.schedulerAsync.makeDispatcher().scheduleTask(() => resume(Effect.void), 0);
+  });
+  const awaitAtomSettled = (atom: Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>) =>
+    Effect.callback<void>((resume) => {
+      const current = registry.get(atom);
+      if (current._tag !== "Initial" && !current.waiting) {
+        resume(Effect.void);
+        return;
+      }
+      const cancel = registry.subscribe(atom, (result) => {
+        if (result._tag !== "Initial" && !result.waiting) {
+          cancel();
+          resume(Effect.void);
+        }
+      });
+      return Effect.sync(cancel);
+    });
+  return (
+    signal: PullRequestRefreshSignal,
+    expectedRevision: number,
+    mountedAtoms: ReadonlyArray<Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>>,
+  ) =>
+    Effect.gen(function* () {
+      yield* PubSub.publish(signals, signal);
+      yield* awaitRefreshRevision(expectedRevision);
+      yield* flushRegistry;
+      for (const atom of mountedAtoms) {
+        yield* awaitAtomSettled(atom);
+      }
+    });
+};
 
 it.effect(
   "refetches only matching scoped PR queries while preserving legacy unscoped signals",
@@ -3434,6 +3555,7 @@ it.effect(
     Effect.scoped(
       Effect.gen(function* () {
         const signals = yield* PubSub.unbounded<PullRequestRefreshSignal>();
+        const subscribed = yield* Deferred.make<void>();
         const subscribedInputs: unknown[] = [];
         const counts = {
           detail1: 0,
@@ -3443,26 +3565,6 @@ it.effect(
           listP2: 0,
           listStats: 0,
         };
-        const waiters: Array<{
-          readonly check: () => boolean;
-          readonly done: Deferred.Deferred<void>;
-        }> = [];
-        const notify = () => {
-          for (let index = waiters.length - 1; index >= 0; index -= 1) {
-            const waiter = waiters[index]!;
-            if (waiter.check()) {
-              waiters.splice(index, 1);
-              Deferred.doneUnsafe(waiter.done, Exit.void);
-            }
-          }
-        };
-        const waitUntil = (check: () => boolean) =>
-          Effect.suspend(() => {
-            if (check()) return Effect.void;
-            const done = Deferred.makeUnsafe<void>();
-            waiters.push({ check, done });
-            return Deferred.await(done);
-          });
         const p1 = ProjectId.make("project-1");
         const p2 = ProjectId.make("project-2");
         const ref1 = {
@@ -3480,19 +3582,22 @@ it.effect(
         const client = actionReplyClient({
           [WS_METHODS.pullRequestsSubscribeRefreshes]: (input: unknown) => {
             subscribedInputs.push(input);
-            return Stream.fromPubSub(signals);
+            return Stream.unwrap(
+              PubSub.subscribe(signals).pipe(
+                Effect.tap(() => Deferred.succeed(subscribed, undefined)),
+                Effect.map((subscription) => Stream.fromSubscription(subscription)),
+              ),
+            );
           },
           [WS_METHODS.pullRequestsDetail]: (input: { number: number }) =>
             Effect.sync(() => {
               if (input.number === 1) counts.detail1 += 1;
               else counts.detail2 += 1;
-              notify();
               return { ...actionReference, number: input.number, state: "open", observedAt: 100 };
             }),
           [WS_METHODS.pullRequestsActivity]: () =>
             Effect.sync(() => {
               counts.activity1 += 1;
-              notify();
               return {
                 comments: [],
                 commentCount: 0,
@@ -3506,7 +3611,6 @@ it.effect(
             Effect.sync(() => {
               if (input.projectId === p1) counts.listP1 += 1;
               else counts.listP2 += 1;
-              notify();
               return {
                 entries: [],
                 viewers: {},
@@ -3519,7 +3623,6 @@ it.effect(
           [WS_METHODS.pullRequestsListStats]: () =>
             Effect.sync(() => {
               counts.listStats += 1;
-              notify();
               return { stats: [] };
             }),
         });
@@ -3551,6 +3654,12 @@ it.effect(
           registry.mount(atom);
           yield* Effect.promise(() => executeAtomQuery(registry, atom));
         }
+        yield* Deferred.await(subscribed);
+        const publishRefresh = makeRefreshStreamDriver(
+          signals,
+          registry,
+          atoms.refreshes({ environmentId: TARGET.environmentId, input: {} }),
+        );
         expect(subscribedInputs).toEqual([{ scoped: true }]);
         expect(counts).toEqual({
           detail1: 1,
@@ -3562,15 +3671,11 @@ it.effect(
         });
 
         // Plain non-push turn on project-1 refreshes project-1 detail/activity/listStats, skipping both PR lists.
-        yield* PubSub.publish(signals, { revision: 1, scope: { projectId: p1 }, reason: "turn" });
-        yield* waitUntil(
-          () =>
-            counts.detail1 === 2 &&
-            counts.detail2 === 2 &&
-            counts.activity1 === 2 &&
-            counts.listStats === 2,
+        yield* publishRefresh(
+          { revision: 1, scope: { projectId: p1 }, reason: "turn" },
+          1,
+          mounted,
         );
-        yield* Effect.yieldNow;
         expect(counts).toEqual({
           detail1: 2,
           detail2: 2,
@@ -3581,13 +3686,15 @@ it.effect(
         });
 
         // Pushed turn on project-2 refreshes only project-2's list.
-        yield* PubSub.publish(signals, {
-          revision: 2,
-          scope: { projectId: p2 },
-          reason: "turn-pushed",
-        });
-        yield* waitUntil(() => counts.listP2 === 2);
-        yield* Effect.yieldNow;
+        yield* publishRefresh(
+          {
+            revision: 2,
+            scope: { projectId: p2 },
+            reason: "turn-pushed",
+          },
+          2,
+          mounted,
+        );
         expect(counts).toEqual({
           detail1: 2,
           detail2: 2,
@@ -3598,24 +3705,20 @@ it.effect(
         });
 
         // Single-PR mutation refreshes PR #1's detail, activity, stats, and project-1's list, not PR #2 or unrelated project-2.
-        yield* PubSub.publish(signals, {
-          revision: 3,
-          scope: {
-            projectId: p1,
-            projectIds: [p1],
-            repositories: [{ host: "github.example.com", repository: "acme/web" }],
-            reference: ref1,
+        yield* publishRefresh(
+          {
+            revision: 3,
+            scope: {
+              projectId: p1,
+              projectIds: [p1],
+              repositories: [{ host: "github.example.com", repository: "acme/web" }],
+              reference: ref1,
+            },
+            reason: "mutation",
           },
-          reason: "mutation",
-        });
-        yield* waitUntil(
-          () =>
-            counts.detail1 === 3 &&
-            counts.activity1 === 3 &&
-            counts.listP1 === 2 &&
-            counts.listStats === 3,
+          3,
+          mounted,
         );
-        yield* Effect.yieldNow;
         expect(counts).toEqual({
           detail1: 3,
           detail2: 2,
@@ -3626,16 +3729,7 @@ it.effect(
         });
 
         // Legacy bare number revision refreshes every mounted PR query.
-        yield* PubSub.publish(signals, 4);
-        yield* waitUntil(
-          () =>
-            counts.detail1 === 4 &&
-            counts.detail2 === 3 &&
-            counts.activity1 === 4 &&
-            counts.listP1 === 3 &&
-            counts.listP2 === 3 &&
-            counts.listStats === 4,
-        );
+        yield* publishRefresh(4, 4, mounted);
         expect(counts).toEqual({
           detail1: 4,
           detail2: 3,
@@ -3654,6 +3748,7 @@ it.effect(
     Effect.scoped(
       Effect.gen(function* () {
         const signals = yield* PubSub.unbounded<PullRequestRefreshSignal>();
+        const subscribed = yield* Deferred.make<void>();
         const p1 = ProjectId.make("project-1");
         const p2 = ProjectId.make("project-2");
         const p3 = ProjectId.make("project-3");
@@ -3664,26 +3759,6 @@ it.effect(
           crossDetail: 0,
           crossActivity: 0,
         };
-        const waiters: Array<{
-          readonly check: () => boolean;
-          readonly done: Deferred.Deferred<void>;
-        }> = [];
-        const notify = () => {
-          for (let index = waiters.length - 1; index >= 0; index -= 1) {
-            const waiter = waiters[index]!;
-            if (waiter.check()) {
-              waiters.splice(index, 1);
-              Deferred.doneUnsafe(waiter.done, Exit.void);
-            }
-          }
-        };
-        const waitUntil = (check: () => boolean) =>
-          Effect.suspend(() => {
-            if (check()) return Effect.void;
-            const done = Deferred.makeUnsafe<void>();
-            waiters.push({ check, done });
-            return Deferred.await(done);
-          });
         // Reference requested through p1 but served by p3 (e.g. cross-repo link or public host fallback).
         const crossRef = {
           projectId: p1,
@@ -3698,13 +3773,18 @@ it.effect(
           number: 1,
         };
         const client = actionReplyClient({
-          [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.fromPubSub(signals),
+          [WS_METHODS.pullRequestsSubscribeRefreshes]: () =>
+            Stream.unwrap(
+              PubSub.subscribe(signals).pipe(
+                Effect.tap(() => Deferred.succeed(subscribed, undefined)),
+                Effect.map((subscription) => Stream.fromSubscription(subscription)),
+              ),
+            ),
           [WS_METHODS.pullRequestsList]: (input: { projectId?: ProjectId }) =>
             Effect.sync(() => {
               if (input.projectId === p1) counts.listP1 += 1;
               else if (input.projectId === p2) counts.listP2 += 1;
               else counts.listP3 += 1;
-              notify();
               return {
                 entries: [],
                 viewers: {},
@@ -3717,7 +3797,6 @@ it.effect(
           [WS_METHODS.pullRequestsDetail]: () =>
             Effect.sync(() => {
               counts.crossDetail += 1;
-              notify();
               // Server resolved canonical serving project as p3 even though input.projectId was p1.
               return {
                 ...actionReference,
@@ -3731,7 +3810,6 @@ it.effect(
           [WS_METHODS.pullRequestsActivity]: () =>
             Effect.sync(() => {
               counts.crossActivity += 1;
-              notify();
               return {
                 comments: [],
                 commentCount: 0,
@@ -3774,6 +3852,12 @@ it.effect(
           registry.mount(atom);
           yield* Effect.promise(() => executeAtomQuery(registry, atom));
         }
+        yield* Deferred.await(subscribed);
+        const publishRefresh = makeRefreshStreamDriver(
+          signals,
+          registry,
+          atoms.refreshes({ environmentId: TARGET.environmentId, input: {} }),
+        );
         expect(counts).toEqual({
           listP1: 1,
           listP2: 1,
@@ -3783,18 +3867,20 @@ it.effect(
         });
 
         // Mutation through p1 on shared repo acme/web refreshes BOTH p1 and sibling checkout p2, not p3.
-        yield* PubSub.publish(signals, {
-          revision: 1,
-          scope: {
-            projectId: p1,
-            projectIds: [p1, p2],
-            repositories: [{ host: "github.example.com", repository: "acme/web" }],
-            reference: sharedRef,
+        yield* publishRefresh(
+          {
+            revision: 1,
+            scope: {
+              projectId: p1,
+              projectIds: [p1, p2],
+              repositories: [{ host: "github.example.com", repository: "acme/web" }],
+              reference: sharedRef,
+            },
+            reason: "mutation",
           },
-          reason: "mutation",
-        });
-        yield* waitUntil(() => counts.listP1 === 2 && counts.listP2 === 2);
-        yield* Effect.yieldNow;
+          1,
+          mounted,
+        );
         expect(counts).toEqual({
           listP1: 2,
           listP2: 2,
@@ -3804,17 +3890,19 @@ it.effect(
         });
 
         // Turn refresh on serving project p3 refreshes both detail and activity for crossRef (stored under p1).
-        yield* PubSub.publish(signals, {
-          revision: 2,
-          scope: {
-            projectId: p3,
-            projectIds: [p3],
-            repositories: [{ host: "github.example.com", repository: "acme/api" }],
+        yield* publishRefresh(
+          {
+            revision: 2,
+            scope: {
+              projectId: p3,
+              projectIds: [p3],
+              repositories: [{ host: "github.example.com", repository: "acme/api" }],
+            },
+            reason: "turn",
           },
-          reason: "turn",
-        });
-        yield* waitUntil(() => counts.crossDetail === 2 && counts.crossActivity === 2);
-        yield* Effect.yieldNow;
+          2,
+          mounted,
+        );
         expect(counts).toEqual({
           listP1: 2,
           listP2: 2,
@@ -3832,6 +3920,7 @@ it.effect(
     Effect.scoped(
       Effect.gen(function* () {
         const signals = yield* PubSub.unbounded<PullRequestRefreshSignal>();
+        const subscribed = yield* Deferred.make<void>();
         const p1 = ProjectId.make("project-1");
         const p2 = ProjectId.make("project-2");
         const p3 = ProjectId.make("project-3");
@@ -3844,38 +3933,22 @@ it.effect(
         };
         let stackReads = 0;
         let detailReads = 0;
-        const waiters: Array<{
-          readonly check: () => boolean;
-          readonly done: Deferred.Deferred<void>;
-        }> = [];
-        const notify = () => {
-          for (let index = waiters.length - 1; index >= 0; index -= 1) {
-            const waiter = waiters[index]!;
-            if (waiter.check()) {
-              waiters.splice(index, 1);
-              Deferred.doneUnsafe(waiter.done, Exit.void);
-            }
-          }
-        };
-        const waitUntil = (check: () => boolean) =>
-          Effect.suspend(() => {
-            if (check()) return Effect.void;
-            const done = Deferred.makeUnsafe<void>();
-            waiters.push({ check, done });
-            return Deferred.await(done);
-          });
         const client = actionReplyClient({
-          [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.fromPubSub(signals),
+          [WS_METHODS.pullRequestsSubscribeRefreshes]: () =>
+            Stream.unwrap(
+              PubSub.subscribe(signals).pipe(
+                Effect.tap(() => Deferred.succeed(subscribed, undefined)),
+                Effect.map((subscription) => Stream.fromSubscription(subscription)),
+              ),
+            ),
           [WS_METHODS.pullRequestsStack]: () =>
             Effect.sync(() => {
               stackReads += 1;
-              notify();
               return null;
             }),
           [WS_METHODS.pullRequestsDetail]: () =>
             Effect.sync(() => {
               detailReads += 1;
-              notify();
               return {
                 ...actionReference,
                 projectId: p2,
@@ -3892,31 +3965,44 @@ it.effect(
         const unmountStack = registry.mount(stackAtom);
         yield* Effect.addFinalizer(() => Effect.sync(unmountStack));
         yield* Effect.promise(() => executeAtomQuery(registry, stackAtom));
+        yield* Deferred.await(subscribed);
+        const publishRefresh = makeRefreshStreamDriver(
+          signals,
+          registry,
+          atoms.refreshes({ environmentId: TARGET.environmentId, input: {} }),
+        );
         expect(stackReads).toBe(1);
 
         // Before detail answers, a same-host project turn (p2) refreshes the stack reader.
-        yield* PubSub.publish(signals, {
-          revision: 1,
-          scope: {
-            projectId: p2,
-            projectIds: [p2],
-            repositories: [{ host: "github.example.com", repository: "acme/api" }],
+        yield* publishRefresh(
+          {
+            revision: 1,
+            scope: {
+              projectId: p2,
+              projectIds: [p2],
+              repositories: [{ host: "github.example.com", repository: "acme/api" }],
+            },
+            reason: "turn",
           },
-          reason: "turn",
-        });
-        yield* waitUntil(() => stackReads === 2);
+          1,
+          [stackAtom],
+        );
+        expect(stackReads).toBe(2);
 
         // A different-host project turn (p4 on gitlab) is excluded even before detail answers.
-        yield* PubSub.publish(signals, {
-          revision: 2,
-          scope: {
-            projectId: p4,
-            projectIds: [p4],
-            repositories: [{ host: "gitlab.example.com", repository: "acme/ops" }],
+        yield* publishRefresh(
+          {
+            revision: 2,
+            scope: {
+              projectId: p4,
+              projectIds: [p4],
+              repositories: [{ host: "gitlab.example.com", repository: "acme/ops" }],
+            },
+            reason: "turn",
           },
-          reason: "turn",
-        });
-        yield* Effect.yieldNow;
+          2,
+          [stackAtom],
+        );
         expect(stackReads).toBe(2);
 
         // Once detail answers with serving project p2, unrelated same-host p3 is excluded while p2 still matches.
@@ -3926,29 +4012,36 @@ it.effect(
         yield* Effect.promise(() => executeAtomQuery(registry, detailAtom));
         expect(detailReads).toBe(1);
 
-        yield* PubSub.publish(signals, {
-          revision: 3,
-          scope: {
-            projectId: p3,
-            projectIds: [p3],
-            repositories: [{ host: "github.example.com", repository: "acme/other" }],
+        yield* publishRefresh(
+          {
+            revision: 3,
+            scope: {
+              projectId: p3,
+              projectIds: [p3],
+              repositories: [{ host: "github.example.com", repository: "acme/other" }],
+            },
+            reason: "turn",
           },
-          reason: "turn",
-        });
-        yield* Effect.yieldNow;
+          3,
+          [stackAtom, detailAtom],
+        );
         expect(stackReads).toBe(2);
 
-        yield* PubSub.publish(signals, {
-          revision: 4,
-          scope: {
-            projectId: p2,
-            projectIds: [p2],
-            repositories: [{ host: "github.example.com", repository: "acme/api" }],
+        yield* publishRefresh(
+          {
+            revision: 4,
+            scope: {
+              projectId: p2,
+              projectIds: [p2],
+              repositories: [{ host: "github.example.com", repository: "acme/api" }],
+            },
+            reason: "turn",
           },
-          reason: "turn",
-        });
-        yield* waitUntil(() => stackReads === 3 && detailReads === 2);
+          4,
+          [stackAtom, detailAtom],
+        );
         expect(stackReads).toBe(3);
+        expect(detailReads).toBe(2);
       }),
     ),
 );

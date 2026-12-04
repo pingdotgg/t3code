@@ -1017,6 +1017,8 @@ export type PullRequestRefreshScope = typeof PullRequestRefreshScope.Type;
 
 export const PullRequestRefreshEvent = Schema.Struct({
   revision: NonNegativeInt,
+  /** Unique per server `PullRequestService` instance so clients detect restarts across reconnects. */
+  streamId: Schema.optional(TrimmedNonEmptyString),
   scope: Schema.optional(PullRequestRefreshScope),
   reason: Schema.optional(PullRequestRefreshReason),
 });

@@ -188,6 +188,8 @@ export class ProjectService extends Context.Service<
     readonly listShells: (options?: {
       readonly projectIds?: ReadonlyArray<ProjectId>;
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectOperationError>;
+    /** Monotonic counter bumped whenever projects or their workspace/tracked folders change. */
+    readonly topologyRevision: Effect.Effect<number>;
   }
 >()("t3/project/ProjectService") {}
 
@@ -212,6 +214,7 @@ export const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const projectLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
+  let topologyRevision = 0;
 
   const toProject = (
     row: ProjectStore.ProjectRow,
@@ -447,7 +450,17 @@ export const make = Effect.gen(function* () {
           acceptedAt: now,
           event: planned.success,
         });
-        if (committed && onCommitted !== undefined) yield* onCommitted;
+        if (committed) {
+          if (
+            planned.success.type === "project.created" ||
+            planned.success.type === "project.deleted" ||
+            planned.success.payload.workspaceRoot !== undefined ||
+            planned.success.payload.trackedFolders !== undefined
+          ) {
+            topologyRevision += 1;
+          }
+          if (onCommitted !== undefined) yield* onCommitted;
+        }
         return { receipt };
       }
       const receipt = yield* eventSink.commitRejectedProjectCommand({
@@ -968,6 +981,7 @@ export const make = Effect.gen(function* () {
     listPage,
     getShell,
     listShells,
+    topologyRevision: Effect.sync(() => topologyRevision),
   });
 });
 

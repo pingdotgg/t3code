@@ -860,15 +860,19 @@ export function appendPullRequestRefreshLog(
   if (
     previousSignal !== undefined &&
     raw.revision === previousSignal.revision &&
+    raw.streamId === previousSignal.streamId &&
     raw.reason === previousSignal.reason &&
     samePullRequestRefreshScope(raw.scope, previousSignal.scope)
   ) {
     return log;
   }
-  // A revision gap or reset relative to the last raw signal means intermediate scopes may have been missed.
+  // A stream generation change, revision gap, or reset relative to the last raw signal means
+  // intermediate scopes may have been missed.
   const missedIntermediate =
     previousSignal !== undefined &&
-    (raw.revision <= previousSignal.revision || raw.revision > previousSignal.revision + 1);
+    (raw.streamId !== previousSignal.streamId ||
+      raw.revision <= previousSignal.revision ||
+      raw.revision > previousSignal.revision + 1);
   const nextRevision = raw.revision > log.latestRevision ? raw.revision : log.latestRevision + 1;
   const recorded: PullRequestRefreshEvent = missedIntermediate
     ? { revision: nextRevision }
