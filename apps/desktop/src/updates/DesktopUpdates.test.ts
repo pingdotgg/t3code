@@ -694,38 +694,66 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("downloads again when the downloaded update file was deleted before install", () => {
-    const downloadedFile = "/cache/pending/T3-Code-1.2.4-arm64.zip";
-    let installedFileExists: boolean | undefined;
-    const harness = makeHarness({
-      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
-      downloadUpdate: Effect.sync(() => {
-        harness.deletedFiles.delete(downloadedFile);
-        harness.emit("update-downloaded", { version: "1.2.4", downloadedFile });
-      }),
-      quitAndInstall: Effect.sync(() => {
-        installedFileExists = !harness.deletedFiles.has(downloadedFile);
-      }),
-    });
+  it.effect.each(["1.2.5", "1.2.4", "1.2.4 after a failed check"])(
+    "recovers a missing prepared installer without installing an older offer (%s)",
+    (row) => {
+      const [replacementVersion = "", checkFails] = row.split(" ");
+      const preparedVersion = "1.2.5";
+      const downloadedFile = "/cache/pending/T3-Code-1.2.5-arm64.zip";
+      let published = preparedVersion;
+      let downloadedVersion: string | undefined;
+      let installedVersion: string | undefined;
+      let installedFileExists: boolean | undefined;
+      const harness = makeHarness({
+        checkForUpdates: Effect.suspend(() =>
+          checkFails && published !== preparedVersion
+            ? Effect.fail(
+                new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                  channel: null,
+                  cause: null,
+                }),
+              )
+            : Effect.sync(() => harness.emit("update-available", { version: published })),
+        ),
+        downloadUpdate: Effect.sync(() => {
+          const file = "/cache/pending/T3-Code-" + published + "-arm64.zip";
+          harness.deletedFiles.delete(file);
+          downloadedVersion = published;
+          harness.emit("update-downloaded", { version: published, downloadedFile: file });
+        }),
+        quitAndInstall: Effect.sync(() => {
+          installedVersion = downloadedVersion;
+          installedFileExists = !harness.deletedFiles.has(downloadedFile);
+        }),
+      });
 
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        yield* updates.configure;
-        yield* updates.check("poll");
-        yield* updates.download;
-        yield* flushCallbacks;
-        assert.equal(harness.downloadCount(), 1);
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* updates.check("poll");
+          yield* updates.download;
+          yield* flushCallbacks;
+          assert.equal((yield* updates.getState).downloadedVersion, preparedVersion);
 
-        harness.deletedFiles.add(downloadedFile);
-        const result = yield* updates.installPrepared("1.2.4");
-        assert.isTrue(result.accepted);
-        assert.equal(harness.downloadCount(), 2);
-        assert.equal(harness.quitAndInstalls(), 1);
-        assert.isTrue(installedFileExists);
-      }),
-    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-  });
+          harness.deletedFiles.add(downloadedFile);
+          published = replacementVersion;
+          const result = yield* updates.installPrepared(preparedVersion);
+          if (replacementVersion !== preparedVersion) {
+            assert.notEqual(installedVersion, replacementVersion);
+            assert.isTrue(result.failed);
+            assert.equal(harness.downloadCount(), 1);
+            assert.equal((yield* updates.getState).errorContext, "download");
+            return;
+          }
+          assert.isTrue(result.accepted);
+          assert.equal(harness.downloadCount(), 2);
+          assert.equal(installedVersion, preparedVersion);
+          assert.isTrue(installedFileExists);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 
   it.effect("restores download state and permits retry after interruption", () =>
     Effect.gen(function* () {
