@@ -106,6 +106,36 @@ it.effect("Needs you answers with a number and Enter, then moves to the next que
   ),
 );
 
+it.effect("an answer keeps its run picked when the scope changes to All runs before it lands", () =>
+  Effect.gen(function* () {
+    const replied = yield* Deferred.make<void>();
+    // The answer's reply arrives only once the test lets it, as on a slow connection.
+    const heldAnswer = Layer.effect(
+      WorkflowsApi.WorkflowsApi,
+      Effect.map(WorkflowsApi.WorkflowsApi, (api) => ({
+        ...api,
+        answer: (input: WorkflowsApi.WorkflowAnswer) =>
+          api.answer(input).pipe(Effect.andThen(Deferred.await(replied))),
+      })),
+    ).pipe(Layer.provide(twoReleases));
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(pickedOption(/Release 2\.0\.1/)).toExist();
+      yield* play.focus(HtmlLocator.role("listbox", { name: "Questions" }));
+      yield* play.press("1");
+      yield* play.press("Enter");
+      yield* play.click(HtmlLocator.role("button", { name: "All runs" }));
+      yield* play.expect(pickedOption(/Release 2\.0\.1/)).toExist();
+
+      yield* Deferred.succeed(replied, undefined);
+      yield* play.expect(Locator.text("3 runs · 1 waiting on you · 1 answered")).toExist();
+      yield* play.expect(pickedOption(/Release 2\.0\.1/)).toExist();
+    }).pipe(
+      Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?view=queue" }, heldAnswer)),
+    );
+  }),
+);
+
 it.effect("a waiting question keeps focus and its typed reason when the run's steps load", () =>
   Effect.gen(function* () {
     const stepsLoaded = yield* Deferred.make<void>();

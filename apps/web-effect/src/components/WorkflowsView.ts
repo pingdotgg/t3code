@@ -880,9 +880,14 @@ const WorkflowsViewBase = Html.component({
       const answered =
         row === undefined ? r.model.answered : setIn(r.model.answered, key, { row, choice });
       const pending = setIn(r.model.pending, key, undefined);
-      // Needs you is worked through, so it moves on; not if the person picked something else
-      // meanwhile. Not by the row's key: the live runs can drop the question before the reply.
-      if (r.snapshot === null || !advance || r.model.picks !== picks) {
+      // Needs you is worked through, so it moves on; not if the person picked something else or
+      // left Needs you meanwhile. Not by the row's key: the live runs can drop the question first.
+      if (
+        r.snapshot === null ||
+        !advance ||
+        r.model.picks !== picks ||
+        r.inbox?.allRuns !== false
+      ) {
         return $.evolve(stay(r, { answered, pending }).patch);
       }
       const after: Resolved = {
