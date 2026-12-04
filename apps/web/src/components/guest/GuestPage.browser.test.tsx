@@ -120,29 +120,28 @@ const view: GuestShareView = {
 const opening = (
   runs: ReadonlyArray<OrchestrationV2Run>,
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
-) =>
-  [
-    { type: "view", view },
-    {
-      type: "thread",
-      item: {
-        kind: "snapshot",
-        snapshotSequence: 1,
-        projection: {
-          ...fixture,
-          runs,
-          turnItems,
-          visibleTurnItems: turnItems.map((item, position) => ({
-            position,
-            visibility: "local",
-            sourceThreadId: threadId,
-            sourceItemId: item.id,
-            item,
-          })),
-        },
+): ReadonlyArray<GuestStreamEvent> => [
+  { type: "view", view },
+  {
+    type: "thread",
+    item: {
+      kind: "snapshot",
+      snapshotSequence: 1,
+      projection: {
+        ...fixture,
+        runs,
+        turnItems,
+        visibleTurnItems: turnItems.map((item, position) => ({
+          position,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: item.id,
+          item,
+        })),
       },
     },
-  ] as const satisfies ReadonlyArray<GuestStreamEvent>;
+  },
+];
 
 /** One of the owner's thread events, numbered after the snapshot. */
 const threadEvent = (
@@ -209,6 +208,16 @@ function fakeEventSource(
   };
 }
 
+/** The snapshot with older turns left on the server, behind `historyCursor`. */
+const withHistory = (
+  event: GuestStreamEvent,
+  historyCursor: string,
+  snapshotSequence: number,
+): GuestStreamEvent =>
+  event.type === "thread" && event.item.kind === "snapshot"
+    ? { ...event, item: { ...event.item, historyCursor, snapshotSequence, hasMoreHistory: true } }
+    : event;
+
 function visit(path: string): Disposable {
   const previous = `${window.location.pathname}${window.location.search}`;
   window.history.replaceState(window.history.state, "", path);
@@ -218,7 +227,7 @@ function visit(path: string): Disposable {
 }
 
 describe("GuestPage", () => {
-  it("keeps the current history load pending when an earlier request fails", async () => {
+  it("keeps the current history load pending when an earlier load fails", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
     const firstPage = Promise.withResolvers<Response>();
     const currentPage = Promise.withResolvers<Response>();
@@ -228,42 +237,28 @@ describe("GuestPage", () => {
       if (url === `${historyUrl}current`) return currentPage.promise;
       return Promise.resolve(new Response(null, { status: 204 }));
     });
-
     const [share, snapshot] = opening([run("run-1", 1, "completed")], items);
-    const historySnapshot = (
-      historyCursor: string,
-      snapshotSequence: number,
-    ): GuestStreamEvent => ({
-      ...snapshot,
-      item: { ...snapshot.item, historyCursor, snapshotSequence, hasMoreHistory: true },
-    });
     const sources: Array<EventTarget> = [];
     using _stream = vi
       .spyOn(window, "EventSource")
-      .mockImplementation(fakeEventSource([share, historySnapshot("first", 1)], sources) as never);
+      .mockImplementation(
+        fakeEventSource([share!, withHistory(snapshot!, "first", 1)], sources) as never,
+      );
     await using screen = await render(<GuestPage />);
+    const loadEarlier = screen.getByRole("button", { name: "Load earlier turns" });
 
-    const loadEarlier = () =>
-      screen.getByRole("button", { name: "Load earlier turns" }).element() as HTMLButtonElement;
-    try {
-      await act(() => loadEarlier().click());
-      expect(loadEarlier()).toBeDisabled();
-      await act(() => {
-        const data = encodeEvent(historySnapshot("current", 2));
-        sources[0]!.dispatchEvent(new MessageEvent("message", { data }));
-      });
-      await act(() => loadEarlier().click());
-      expect(loadEarlier()).toBeDisabled();
+    await userEvent.click(loadEarlier);
+    await expect.element(loadEarlier).toBeDisabled();
+    // A reconnect snapshot moves the cursor on while the first load is still in flight.
+    const data = encodeEvent(withHistory(snapshot!, "current", 2));
+    sources[0]!.dispatchEvent(new MessageEvent("message", { data }));
+    await userEvent.click(loadEarlier);
+    await expect.element(loadEarlier).toBeDisabled();
 
-      await act(() => firstPage.resolve(Response.error()));
-      expect(loadEarlier()).toBeDisabled();
-    } finally {
-      await act(() => {
-        firstPage.resolve(Response.error());
-        currentPage.resolve(Response.error());
-      });
-    }
-    expect(loadEarlier()).toBeEnabled();
+    await act(() => firstPage.resolve(Response.error()));
+    expect(loadEarlier.element()).toBeDisabled();
+    await act(() => currentPage.resolve(Response.error()));
+    await expect.element(loadEarlier).toBeEnabled();
   });
 
   it("shows the shared thread in the real timeline without opening an environment connection", async () => {
