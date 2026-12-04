@@ -148,7 +148,7 @@ describe("wire metrics report helpers", () => {
     expect(normalizeWireSnapshot("not-json")).toBeNull();
   });
 
-  it("formats a readable summary for combined snapshots", () => {
+  it("formats a readable summary for combined snapshots and surfaces per-scenario ceiling failures", () => {
     const summary = formatWireSummary({
       schemaVersion: 1,
       server: makeServerBenchmark(),
@@ -158,6 +158,18 @@ describe("wire metrics report helpers", () => {
     expect(summary).toContain("Active Streaming and WS Framing");
     expect(summary).toContain("### Client wire efficiency");
     expect(summary).toContain("Lifecycle streams opened on connect");
+    expect(summary).not.toContain("FAIL");
+
+    // Composite remains under ceiling (5,000 * 6 = 30,000 <= 40,000), but turn-streaming-chunks exceeds 4,600.
+    const scenarioViolationSummary = formatWireSummary({
+      schemaVersion: 1,
+      server: makeServerBenchmark({ remoteWire: 5_000 }),
+      client: makeClientBenchmark(),
+    });
+    expect(scenarioViolationSummary).toContain("| Remote |");
+    expect(scenarioViolationSummary).toContain("| FAIL |");
+    expect(scenarioViolationSummary).toContain("#### Failing scenarios");
+    expect(scenarioViolationSummary).toContain("turn-streaming-chunks");
   });
 
   it("ignores tiny remote compression jitter while flagging real regressions and improvements", () => {
