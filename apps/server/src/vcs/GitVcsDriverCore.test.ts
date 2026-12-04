@@ -10580,30 +10580,45 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("keeps the staged version of a selected file when a hook rejects the commit", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        yield* writeTextFile(cwd, "a.txt", "committed\n");
-        yield* writeTextFile(cwd, "b.txt", "committed\n");
-        yield* initRepoWithCommit(cwd);
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        yield* writeTextFile(cwd, "a.txt", "staged only\n");
-        yield* git(cwd, ["add", "a.txt"]);
-        yield* writeTextFile(cwd, "a.txt", "unstaged only\n");
-        yield* writeTextFile(cwd, "b.txt", "excluded\n");
-        yield* writeTextFile(cwd, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
-        yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
-        const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+    it.effect.each([
+      { name: "a plain index", config: {} },
+      {
+        name: "a split index whose base expires",
+        config: {
+          "core.splitIndex": "true",
+          "splitIndex.maxPercentChange": "0",
+          "splitIndex.sharedIndexExpire": "now",
+        },
+      },
+    ])(
+      "keeps the staged version of a selected file when a hook rejects the commit with $name",
+      ({ config }) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* writeTextFile(cwd, "a.txt", "committed\n");
+          yield* writeTextFile(cwd, "b.txt", "committed\n");
+          yield* initRepoWithCommit(cwd);
+          for (const [key, value] of Object.entries(config)) {
+            yield* git(cwd, ["config", key, value]);
+          }
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* writeTextFile(cwd, "a.txt", "staged only\n");
+          yield* git(cwd, ["add", "a.txt"]);
+          yield* writeTextFile(cwd, "a.txt", "unstaged only\n");
+          yield* writeTextFile(cwd, "b.txt", "excluded\n");
+          yield* writeTextFile(cwd, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
+          yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+          const head = yield* git(cwd, ["rev-parse", "HEAD"]);
 
-        yield* driver
-          .commit(cwd, "Rejected", "", { stage: { filePaths: ["a.txt"] } })
-          .pipe(Effect.flip);
+          yield* driver
+            .commit(cwd, "Rejected", "", { stage: { filePaths: ["a.txt"] } })
+            .pipe(Effect.flip);
 
-        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
-        assert.equal(yield* git(cwd, ["show", ":a.txt"]), "staged only");
-      }),
+          assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+          assert.equal(yield* git(cwd, ["show", ":a.txt"]), "staged only");
+        }),
     );
 
     const commitWithHooks = (

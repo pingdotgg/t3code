@@ -4324,6 +4324,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
       const backup = path.join(directory, "index");
       yield* copyIndexFile(indexPath, backup);
+      // A split index only points at its sharedindex base, which staging may expire. Unsplit it.
+      yield* runGit(
+        "GitVcsDriver.commit.snapshotIndex",
+        cwd,
+        ["-c", "core.splitIndex=false", "update-index", "--no-split-index"],
+        { env: { GIT_INDEX_FILE: backup } },
+      );
       const readHead = executeGit(
         "GitVcsDriver.commit.snapshotIndex",
         cwd,
