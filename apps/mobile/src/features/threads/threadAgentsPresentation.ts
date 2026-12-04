@@ -55,7 +55,7 @@ function rowStatusLabel(
 ): string {
   switch (status) {
     case "pending":
-      return resolve(msg("Queued", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Queued`);
     case "running":
       return resolve(msg({ context: "agent status" })`Working`);
     case "waiting":

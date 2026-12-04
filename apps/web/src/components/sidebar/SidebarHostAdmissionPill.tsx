@@ -50,7 +50,7 @@ function HostAdmissionPill(props: {
   const title =
     props.label === null
       ? waitingLabel
-      : gt("{environment}: {status}", { environment: props.label, status: waitingLabel });
+      : gt`${{ environment: props.label }}: ${{ status: waitingLabel }}`;
   const reason = hostAdmissionHoldReason(admission, messages);
   return (
     <Popover>
@@ -68,7 +68,7 @@ function HostAdmissionPill(props: {
         <span className="min-w-0 truncate">
           {props.label === null
             ? summary
-            : gt("{environment}: {status}", { environment: props.label, status: summary })}
+            : gt`${{ environment: props.label }}: ${{ status: summary }}`}
         </span>
       </PopoverTrigger>
       <PopoverPopup side="top" align="start" padding="compact">
@@ -76,8 +76,8 @@ function HostAdmissionPill(props: {
           <PopoverTitle>{title}</PopoverTitle>
           <p className="mt-1 text-2xs text-muted-foreground">
             {reason === null
-              ? gt("Start one now from its thread.")
-              : gt("{reason}. Start one now from its thread.", { reason })}
+              ? gt`Start one now from its thread.`
+              : gt`${{ reason }}. Start one now from its thread.`}
           </p>
           <ul className="mt-2 flex max-h-60 flex-col gap-1 overflow-y-auto">
             {admission.waitingThreadIds.map((threadId) => (
@@ -113,7 +113,7 @@ function WaitingThreadRow(props: {
           })
         }
       >
-        <span className="truncate">{thread?.title ?? gt("Untitled thread")}</span>
+        <span className="truncate">{thread?.title ?? gt`Untitled thread`}</span>
       </InlineButton>
     </li>
   );
