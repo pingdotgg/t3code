@@ -193,14 +193,27 @@ export function skipHidden(
   return { anchor: selection.anchor, focus };
 }
 
-/** Selects a cell, or the first cell of the merged cell holding it unless that first cell is hidden. */
+/** Selects a cell, or the first visible cell of the merged cell holding it. */
 export function selectCell(
   cell: CellAddr,
   merges: readonly CellRange[],
   hidden: HiddenSpans,
 ): Selection {
   const merge = merges.find((candidate) => contains(candidate, cell));
-  return selectionAt(mergeFocus(cell, merge, hidden));
+  if (!merge) return selectionAt(cell);
+  return selectionAt({
+    row: firstVisible(merge.top, merge.bottom, hidden.rows) ?? cell.row,
+    col: firstVisible(merge.left, merge.right, hidden.columns) ?? cell.col,
+  });
+}
+
+function firstVisible(start: number, end: number, spans: readonly Span[]) {
+  for (let index = start; index <= end; ) {
+    const span = hiddenSpan(index, spans);
+    if (!span) return index;
+    index = span.end + 1;
+  }
+  return undefined;
 }
 
 /** Runs an engine call that throws on input it cannot take, such as a viewport with too many cells to draw. */
