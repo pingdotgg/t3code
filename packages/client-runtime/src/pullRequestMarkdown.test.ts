@@ -461,6 +461,17 @@ describe("pull request body segmentation", () => {
     }
   });
 
+  it.each([
+    "<pre>\nhttps://example.test/example.mp4\n</pre>",
+    '  <PRE class="example">\n\n```\n<!--\nhttps://example.test/example.mp4\n</PRE>',
+  ])("keeps literal media inside a raw pre block (%j)", (pre) => {
+    const visible = "https://example.test/recording.mp4";
+    expect(splitPullRequestBody(`${pre}\n\n${visible}`, () => [])).toEqual([
+      { id: "markdown:0", kind: "markdown", text: pre, sourceOffset: 0 },
+      { id: "attachment:1", kind: "attachment", url: visible, media: "video" },
+    ]);
+  });
+
   it("leaves an unclosed video tag as prose without eating the rest of the body", () => {
     const body = ['<video src="https://example.com/a.mp4">', "still prose", "more prose"].join(
       "\n",
