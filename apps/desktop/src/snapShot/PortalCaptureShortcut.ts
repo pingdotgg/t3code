@@ -373,6 +373,17 @@ export class PortalCaptureShortcut {
     });
   }
 
+  private addMatch(rule: string) {
+    return this.call({
+      destination: DBUS,
+      path: "/org/freedesktop/DBus",
+      interface: DBUS,
+      member: "AddMatch",
+      signature: "s",
+      body: [rule],
+    });
+  }
+
   private async initialize(first: boolean) {
     const trigger = this.trigger;
     if (!process.env.FLATPAK_ID && !process.env.SNAP) {
@@ -395,6 +406,11 @@ export class PortalCaptureShortcut {
           throw error;
       });
     }
+    // Watch for restarts before resolving the owner so one during startup still reconnects.
+    if (first)
+      await this.addMatch(
+        `type='signal',sender='org.freedesktop.DBus',interface='${DBUS}',member='NameOwnerChanged',arg0='${PORTAL}'`,
+      );
     const owner = await this.call({
       destination: DBUS,
       path: "/org/freedesktop/DBus",
@@ -414,22 +430,7 @@ export class PortalCaptureShortcut {
       body: [SHORTCUTS, "version"],
     });
     this.version = decodeVersion(version.body[0]).value;
-    for (const rule of [
-      `type='signal',sender='${this.owner}',path_namespace='${PATH}'`,
-      ...(first
-        ? [
-            `type='signal',sender='org.freedesktop.DBus',interface='${DBUS}',member='NameOwnerChanged',arg0='${PORTAL}'`,
-          ]
-        : []),
-    ])
-      await this.call({
-        destination: DBUS,
-        path: "/org/freedesktop/DBus",
-        interface: DBUS,
-        member: "AddMatch",
-        signature: "s",
-        body: [rule],
-      });
+    await this.addMatch(`type='signal',sender='${this.owner}',path_namespace='${PATH}'`);
     const created = await this.request("CreateSession", "", [], {
       session_handle_token: new Variant(
         "s",
