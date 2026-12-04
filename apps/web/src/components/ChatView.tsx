@@ -262,7 +262,10 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
-import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceStore";
+import {
+  useRememberedWorktreeRepositories,
+  useWorktreeBaseBranch,
+} from "../worktreeRepositoryChoiceStore";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
@@ -2554,7 +2557,11 @@ export default function ChatView(props: ChatViewProps) {
       ? (pendingServerThreadStartFromOriginByThreadId[activeThread?.id ?? ""] ??
         activeProjectSettings.settings.newWorktreesStartFromOrigin)
       : false;
-  const worktreeRepositoryChoices = useWorktreeRepositoryChoices(activeProject);
+  const plainProjectBaseBranch = useWorktreeBaseBranch(activeProject ?? null);
+  const worktreeRepositoryChoices = useWorktreeRepositoryChoices(
+    activeProject,
+    isGitRepo ? activeThreadBranch : plainProjectBaseBranch,
+  );
   const workspaceModesOffered = offersWorkspaceModes({
     isScratchProject: activeProjectIsScratch,
     isGitRepo,

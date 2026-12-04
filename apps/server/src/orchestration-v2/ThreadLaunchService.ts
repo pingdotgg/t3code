@@ -286,6 +286,8 @@ export class ThreadLaunchService extends Context.Service<
     readonly childWorktreeRepositories: (input: {
       readonly projectId: ProjectId;
       readonly parentWorktreePath: string | null;
+      /** The branch the child starts from. */
+      readonly baseRef: string;
     }) => Effect.Effect<ReadonlyArray<{ readonly path: string }> | undefined, TaskFolderError>;
     /**
      * A person's worktree request runs in the folder when the project is a plain folder with no
@@ -775,7 +777,11 @@ const make = Effect.gen(function* () {
       if (branchName !== null) stopBranchName = Fiber.interrupt(branchName);
       if (input.workspaceStrategy.type === "worktree") {
         const taskPlan = yield* taskFolders
-          .plan({ projectId: project.id, repositories: input.workspaceStrategy.repositories })
+          .plan({
+            projectId: project.id,
+            repositories: input.workspaceStrategy.repositories,
+            baseBranch: input.workspaceStrategy.baseRef,
+          })
           .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
         // A plain project folder has no branch of its own to fetch or start from.
         const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;
@@ -1924,7 +1930,11 @@ const make = Effect.gen(function* () {
         path: repository.repositoryPath,
       }));
       yield* TaskFolders.requireSomeRepository(
-        yield* taskFolders.plan({ projectId: input.projectId, repositories }),
+        yield* taskFolders.plan({
+          projectId: input.projectId,
+          repositories,
+          baseBranch: input.baseRef,
+        }),
       );
       return repositories;
     });

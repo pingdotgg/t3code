@@ -75,7 +75,10 @@ it("keeps Unicode whitespace in the base branch while trimming ASCII padding", a
 
   await userEvent.fill(baseBranch, "  release\u00a0  ");
   await expect.element(baseBranch).toHaveValue("release\u00a0");
-  expect(readWorktreeBaseBranch(project)).toBe("release\u00a0");
+  // Saved once the menu closes, not on every keystroke.
+  expect(readWorktreeBaseBranch(project)).toBe("");
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(() => readWorktreeBaseBranch(project)).toBe("release\u00a0");
 });
 
 it("re-reads the folders while no repository has a commit", async () => {

@@ -514,15 +514,33 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         path: path.join(workspaceRoot, "scratch"),
         discovered: true,
       };
+      // Commits on another branch give a worktree no start unless the base names that branch.
+      const orphan = { name: "orphan", path: path.join(workspaceRoot, "orphan"), discovered: true };
 
       yield* Effect.gen(function* () {
         yield* gitRepository(api.path);
         yield* gitRepository(scratch.path, true);
+        yield* gitRepository(orphan.path);
+        yield* (yield* GitVcsDriver.GitVcsDriver).execute({
+          operation: "workspace-folders-test",
+          cwd: orphan.path,
+          args: ["switch", "--orphan", "new-history"],
+        });
         const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
         assert.deepEqual(yield* workspaceFolders.list({ projectId }), {
           folders: [
             { ...api, state: "git" },
             { ...broken, state: "git" },
+            { ...orphan, state: "git", hasCommits: false },
+            { ...scratch, state: "git", hasCommits: false },
+          ],
+        });
+        // Named as the base, that branch gives a worktree its start, as the plan takes it.
+        assert.deepEqual(yield* workspaceFolders.list({ projectId, baseBranch: "main" }), {
+          folders: [
+            { ...api, state: "git" },
+            { ...broken, state: "git" },
+            { ...orphan, state: "git" },
             { ...scratch, state: "git", hasCommits: false },
           ],
         });

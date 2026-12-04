@@ -31,13 +31,15 @@ export function useWorktreeRepositoryChoices(
     EnvironmentProject,
     "environmentId" | "id" | "workspaceRoot" | "trackedFolders"
   > | null,
+  /** The base the worktree would start from; a repository with no commit yet may have it. */
+  baseBranch?: string | null,
 ): WorktreeRepositoryChoices {
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
   const folders = useEnvironmentQuery(
     project !== null && tracksFolders
       ? filesystemEnvironment.listFolders({
           environmentId: project.environmentId,
-          input: { projectId: project.id },
+          input: { projectId: project.id, ...(baseBranch ? { baseBranch } : {}) },
         })
       : null,
   );

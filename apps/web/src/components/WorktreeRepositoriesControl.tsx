@@ -58,7 +58,13 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
 }) {
   const baseBranch = useWorktreeBaseBranch(props.project);
   const composerFloatingLayerProps = useComposerMenuProps();
-  const { choices, refresh } = useWorktreeRepositoryChoices(props.project);
+  const draftBranch = useComposerDraftStore(
+    (store) => store.getDraftThread(props.draftTarget)?.branch,
+  );
+  const { choices, refresh } = useWorktreeRepositoryChoices(
+    props.project,
+    props.offersBaseBranch ? baseBranch : draftBranch,
+  );
   const drafted = useComposerDraftStore(
     (store) => store.getDraftThread(props.draftTarget)?.worktreeRepositories,
   );
@@ -67,6 +73,8 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   const effective = drafted ?? chosen;
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const [filter, setFilter] = useState("");
+  // Saved when the menu closes, so typing does not list the folders again on every keystroke.
+  const [typedBaseBranch, setTypedBaseBranch] = useState<string | null>(null);
   const gt = useGT();
   const messages = useMessages();
   const noChoice = choices?.length === 0;
@@ -96,7 +104,14 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   const Items = filterable ? MenuPrimitive.List : Fragment;
 
   const menu = (
-    <Menu onOpenChange={(open) => (open ? refresh() : setFilter(""))}>
+    <Menu
+      onOpenChange={(open) => {
+        if (open) return refresh();
+        setFilter("");
+        if (typedBaseBranch !== null) setWorktreeBaseBranch(props.project, typedBaseBranch);
+        setTypedBaseBranch(null);
+      }}
+    >
       <MenuTrigger
         render={<ComposerControl size="xs" />}
         className={cn(
@@ -168,12 +183,9 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
                   <T>Start from this branch where a repository has it</T>
                 </MenuGroupLabel>
                 <MenuSearchInput
-                  value={baseBranch}
+                  value={typedBaseBranch ?? baseBranch}
                   onChange={(event) =>
-                    setWorktreeBaseBranch(
-                      props.project,
-                      trimAsciiWhitespace(event.currentTarget.value),
-                    )
+                    setTypedBaseBranch(trimAsciiWhitespace(event.currentTarget.value))
                   }
                   placeholder={gt`Each repository's default branch`}
                   aria-label={gt`Base branch`}

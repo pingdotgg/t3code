@@ -906,9 +906,14 @@ it.live("starts each repository from the base branch where it has one", () =>
         yield* head(web, "main"),
       );
       // A worktree an existing thread asks for starts its repositories from the chosen base too.
+      yield* run(api, "switch", "--orphan", "new-history");
       const requested = yield* (yield* TaskFolders.TaskFolders).createForProjectFolder(
         { cwd: state.workspaceRoot, refName: "release", newRefName: "later", path: null },
         { projectCommands: "permitted" },
+      );
+      assert.equal(
+        yield* run(api, "branch", "--list", "later", "--format=%(refname:short)"),
+        "later",
       );
       assert.equal(
         yield* head(path.join(requested!.worktree.path, "api"), "HEAD"),
@@ -927,6 +932,17 @@ it.live("starts each repository from the base branch where it has one", () =>
         yield* head(path.join(unset.taskFolder.root, "web"), "HEAD"),
         yield* head(web, "main"),
       );
+
+      // An unborn checkout still starts from a fully named base or from the default branch.
+      yield* run(web, "switch", "--orphan", "web-history");
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const planned = (baseBranch: string) =>
+        taskFolders
+          .plan({ projectId, repositories: [{ path: web }], baseBranch })
+          .pipe(Effect.map((plan) => plan?.repositories));
+      assert.deepEqual(yield* planned("HEAD"), [{ name: "web", path: web }]);
+      yield* run(web, "remote", "set-head", "origin", "--delete");
+      assert.deepEqual(yield* planned("refs/remotes/origin/main"), [{ name: "web", path: web }]);
     }),
   ),
 );
@@ -1036,6 +1052,20 @@ it.live("selects every tracked repository up to eight and none beyond", () =>
       yield* run(unborn, "init", "-b", "main");
       state.trackedFolders = tracked(...folders.slice(0, 8), unborn, plain);
       assert.lengthOf((yield* taskFolders.plan({ projectId }))!.repositories, 8);
+      // One on an unborn branch that has the base does, as the checklist lists it with that base.
+      yield* run(folders[8]!, "switch", "--orphan", "new-history");
+      state.trackedFolders = tracked(...folders.slice(1), plain);
+      assert.lengthOf((yield* taskFolders.plan({ projectId }))!.repositories, 7);
+      assert.lengthOf(
+        (yield* taskFolders.plan({ projectId, baseBranch: "refs/heads/main" }))!.repositories,
+        8,
+      );
+      state.trackedFolders = tracked(...folders, plain);
+      assert.lengthOf(
+        (yield* taskFolders.plan({ projectId, baseBranch: "refs/heads/main" }))!.repositories,
+        0,
+      );
+      yield* run(folders[8]!, "switch", "main");
 
       state.trackedFolders = tracked(...folders, plain);
       assert.lengthOf((yield* taskFolders.plan({ projectId }))!.repositories, 0);
