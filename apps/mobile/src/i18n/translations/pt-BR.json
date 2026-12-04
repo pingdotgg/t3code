@@ -3,6 +3,19 @@
   "e5b62c3f63ffccc9": "Anexe a gravação sem transcrevê-la quando o modelo aceitar áudio.",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
   "86e2b95d33827ca8": "Configurações de voz",
+  "516a032846c9579f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " erro de carregamento"],
+        "other": [["count"], " erros de carregamento"]
+      }
+    ]
+  ],
+  "88520f583bd9918c": "Ocultar detalhes",
+  "97040363f1f62ee7": "Mostrar detalhes",
+  "46b43bcb71317139": "Expanda os erros de carregamento acima para ver os detalhes.",
   "20bcb51b72f81d18": "Carregar mesmo assim",
   "ff043b6f11a3c75e": "Este arquivo é grande demais para a prévia.",
   "1cddd78588e82fc5": "Chats",
