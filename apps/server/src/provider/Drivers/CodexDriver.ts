@@ -431,16 +431,24 @@ export const CodexDriver: ProviderDriver<
       Stream.unwrap(
         Effect.gen(function* () {
           const ready = yield* Deferred.make<void>();
-          const changes = fileSystem
-            .watch(accountKey, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) })
-            .pipe(
-              // A watch follows the folder, so rewatch the path once the home itself moves.
-              Stream.takeUntil((event) => event.path === homeName),
-              Stream.filter(
-                (event) =>
-                  event.path === homeName || pathService.basename(event.path) === "auth.json",
+          // A watch follows the folder, and Windows reports nothing when it moves, so the parent
+          // reports the home entry changing and the path is then watched again.
+          const homeMoves = fileSystem.watch(pathService.dirname(accountKey)).pipe(
+            Stream.filter((event) => pathService.basename(event.path) === homeName),
+            Stream.ignore({ log: true }),
+          );
+          const changes = Stream.merge(
+            fileSystem
+              .watch(accountKey, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) })
+              .pipe(
+                Stream.filter(
+                  (event) =>
+                    event.path === homeName || pathService.basename(event.path) === "auth.json",
+                ),
               ),
-            );
+            homeMoves,
+            { haltStrategy: "left" },
+          ).pipe(Stream.takeUntil((event) => pathService.basename(event.path) === homeName));
           return Stream.concat(
             recheckWhenReady
               ? Stream.merge(changes, Stream.fromEffect(Deferred.await(ready)))
