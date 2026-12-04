@@ -128,7 +128,11 @@ vi.mock(import("~/state/query"), async (original) => ({
   })) as never,
 }));
 
-const stubbedAsset = vi.hoisted(() => ({ url: "", failed: false }));
+const stubbedAsset = vi.hoisted(() => ({
+  url: "",
+  hostUrl: "",
+  failed: false,
+}));
 vi.mock(import("~/assets/assetUrls"), async (original) => {
   const actual = await original();
   return {
@@ -138,9 +142,11 @@ vi.mock(import("~/assets/assetUrls"), async (original) => {
         ? { _tag: "Loading" }
         : stubbedAsset.failed
           ? { _tag: "Failure" }
-          : stubbedAsset.url
-            ? { _tag: "Success", url: stubbedAsset.url }
-            : actual.useAssetUrlState(...args)) as typeof actual.useAssetUrlState,
+          : stubbedAsset.hostUrl && args[1]?._tag === "media-file"
+            ? { _tag: "Success", url: stubbedAsset.hostUrl }
+            : stubbedAsset.url
+              ? { _tag: "Success", url: stubbedAsset.url }
+              : actual.useAssetUrlState(...args)) as typeof actual.useAssetUrlState,
     useAssetUrls: ((...args: Parameters<typeof actual.useAssetUrls>) =>
       stubbedAsset.url
         ? args[1].map(() => stubbedAsset.url)
@@ -3202,6 +3208,84 @@ describe("MessagesTimeline attachments", () => {
         ),
       }),
     );
+  });
+
+  // A Read of a PNG as the wire carries it; its detail returns the stored result.
+  const storedUrl = "data:image/png;base64,c3RvcmVk";
+  const hostUrl = "data:image/png;base64,aG9zdA==";
+  function storedImageRead(storedImage = true) {
+    const pixel =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    stubbedAsset.url = storedUrl;
+    stubbedAsset.hostUrl = hostUrl;
+    const { data, error } = environmentQuery;
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+      stubbedAsset.hostUrl = "";
+      Object.assign(environmentQuery, { data, error });
+    });
+    const path = "/workspace/render/two.png";
+    const projectedItem = v2Item("dynamic_tool", {
+      id: "read-two",
+      runId: null,
+      updatedAt: DateTime.makeUnsafe(CREATED_AT),
+      toolName: "Read",
+      input: { file_path: path },
+      viewedImagePath: path,
+      outputOmitted: true,
+    });
+    const { outputOmitted: _omitted, ...item } = (
+      projectedItem as { item: Record<string, unknown> }
+    ).item;
+    environmentQuery.error = null;
+    environmentQuery.data = {
+      item: {
+        ...item,
+        output: {
+          content: storedImage
+            ? [{ type: "image", source: { type: "base64", media_type: "image/png", data: pixel } }]
+            : [],
+          structuredContent: {
+            type: "image",
+            file: { type: "image/png", originalSize: 70, dimensions: { originalWidth: 1 } },
+          },
+        },
+      },
+    };
+    return deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [projectedItem],
+      optimisticMessages: [],
+    });
+  }
+
+  async function openImageRead(screen: Awaited<ReturnType<typeof renderElement>>) {
+    const toggle = await vi.waitFor(() => {
+      const row = screen.buttons(/two\.png/).find((button) => button.hasAttribute("aria-expanded"));
+      expect(row).toBeDefined();
+      return row!;
+    });
+    await click(toggle);
+    return document.getElementById(toggle.getAttribute("aria-controls") ?? "")!;
+  }
+
+  it("shows the stored picture of an opened image Read once, even after its file changed", async () => {
+    await using screen = await renderTimeline(storedImageRead(), {
+      workspaceRoot: "/workspace/render",
+    });
+    const details = await openImageRead(screen);
+    await vi.waitFor(() => expect(details.querySelector("img")?.alt).toBe("Tool output image"));
+    expect([...details.querySelectorAll("img")].map((img) => img.src)).toEqual([storedUrl]);
+    expect(details.textContent).toContain("/workspace/render/two.png");
+    expect(details.textContent).not.toContain("originalSize");
+  });
+
+  it("shows the file of an opened image Read whose stored result has no picture", async () => {
+    await using screen = await renderTimeline(storedImageRead(false), {
+      workspaceRoot: "/workspace/render",
+    });
+    const details = await openImageRead(screen);
+    await vi.waitFor(() => expect(details.querySelector("img")?.alt).toBe("two.png"));
+    expect([...details.querySelectorAll("img")].map((img) => img.src)).toEqual([hostUrl]);
   });
 });
 
