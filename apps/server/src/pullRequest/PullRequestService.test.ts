@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import { assert, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -12,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import type {
   OrchestrationProjectShell,
   ProjectId,
@@ -30,8 +32,11 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import type { SourceControlProvider } from "@t3tools/source-control-core/server/SourceControlProvider";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import { driver as bitbucketDriver } from "@t3tools/source-control-bitbucket/server/driver";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import {
   PullRequestProviderError,
   type ProviderChangeRequest,
@@ -5599,61 +5604,88 @@ it.effect("pauses uncached activity on a host after one activity read is rate li
   }),
 );
 
-it.effect(
-  "keeps the authentication error when background reads are paused after an anonymous 429",
-  () =>
-    Effect.gen(function* () {
-      const provider = SourceControlProviderKind.make("bitbucket");
-      const host = "bitbucket.org";
-      const detail =
-        "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.";
-      const rateLimits = yield* SourceControlRateLimit.make;
-      yield* rateLimits.recordRateLimit({
-        provider,
-        host,
-        lease: 0,
-        retryAt: 60_000,
-        unauthenticatedDetail: detail,
-      });
-      const service = yield* makeService({
-        projects: [
-          project({
-            id: "p1",
-            title: "web",
-            workspaceRoot: "/repo",
-            repository: "acme/web",
-            provider: "bitbucket",
-            host,
+it.effect("pauses anonymous Bitbucket reads and resumes background reads after connecting", () =>
+  Effect.gen(function* () {
+    const provider = SourceControlProviderKind.make("bitbucket");
+    const host = "bitbucket.org";
+    const detail =
+      "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.";
+    const rateLimits = yield* SourceControlRateLimit.make;
+    const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
+    const authorizations: Array<string | undefined> = [];
+    const { pullRequests } = yield* bitbucketDriver.make.pipe(
+      Effect.provideService(SourceControlRateLimit.SourceControlRateLimit, rateLimits),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request, url) =>
+          Effect.sync(() => {
+            const authorization = request.headers.authorization;
+            authorizations.push(authorization);
+            const response =
+              authorization === undefined
+                ? new Response(null, { status: 429, headers: { "retry-after": "60" } })
+                : url.pathname.endsWith("/user")
+                  ? Response.json({ nickname: "bitbucket-user" })
+                  : Response.json({ values: [] });
+            return HttpClientResponse.fromWeb(request, response);
           }),
-        ],
-        providers: [
-          fakePullRequestProvider(provider, {
-            unavailableRequirement: {
-              missing: "Bitbucket needs credentials.",
-              unauthenticated: (error) => error.detail,
-            },
-            getChangeRequestActivity: () => Effect.die("A paused read must not call the provider"),
-            getViewer: () => Effect.die("A paused viewer read must not call the provider"),
-          }),
-        ],
-        rateLimits,
-      });
-      const failure = yield* Effect.flip(
+        ),
+      ),
+    );
+    assert.isNotNull(pullRequests);
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/repo",
+          repository: "acme/web",
+          provider: "bitbucket",
+          host,
+        }),
+      ],
+      providers: [pullRequests],
+      rateLimits,
+    });
+    const unauthenticated = {
+      _tag: "PullRequestUnavailableError",
+      reason: "cli-unauthenticated",
+      provider,
+      requirement: detail,
+    };
+
+    expect(yield* Effect.flip(service.list({ state: "open" }))).toMatchObject(unauthenticated);
+    expect(
+      yield* Effect.flip(
         service.activity({ projectId: "p1" as ProjectId, repository: "acme/web", number: 1 }),
-      );
-      expect(failure).toMatchObject({
-        _tag: "PullRequestUnavailableError",
-        reason: "cli-unauthenticated",
-        provider,
-        requirement: detail,
-      });
-      expect(yield* Effect.flip(service.list({ state: "open" }))).toMatchObject({
-        _tag: "PullRequestUnavailableError",
-        reason: "cli-unauthenticated",
-        provider,
-        requirement: detail,
-      });
-    }),
+      ),
+    ).toMatchObject(unauthenticated);
+    expect(authorizations).toEqual([undefined]);
+    expect(yield* rateLimits.check({ provider, host })).toBe(0);
+
+    yield* settings.update({
+      sourceControlHosts: { bitbucket: { accessToken: "saved-access-token" } },
+    });
+    expect(yield* service.list({ state: "open" })).toMatchObject({
+      viewers: { [host]: "bitbucket-user" },
+      errors: [],
+    });
+    expect(authorizations).toEqual([
+      undefined,
+      "Bearer saved-access-token",
+      "Bearer saved-access-token",
+    ]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        TestSourceControlHost.layer(),
+        NodeServices.layer,
+        NodeCrypto.layer,
+        FeatureFlags.layerTest(),
+        ConfigProvider.layer(ConfigProvider.fromUnknown({})),
+      ),
+    ),
+  ),
 );
 
 it.effect("authorizes cold source reads with paginated paths without fetching patch hunks", () =>

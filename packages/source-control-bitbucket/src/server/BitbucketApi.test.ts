@@ -21,6 +21,7 @@ import type * as SourceControlHost from "@t3tools/source-control-core/server/Sou
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
+import { bitbucketProviderFailure } from "./BitbucketPullRequestProvider.ts";
 import { userFacingSourceControlDetail } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 type HostGit = SourceControlHost.SourceControlHost["Service"]["git"];
@@ -85,7 +86,7 @@ function makeLayer(input: {
   readonly env?: Record<string, string>;
   readonly remoteUrl?: string;
 }) {
-  const execute = vi.fn((request: HttpClientRequest.HttpClientRequest) =>
+  const execute = vi.fn((request: HttpClientRequest.HttpClientRequest, _signal: AbortSignal) =>
     input.stall
       ? Effect.never
       : input.requestFailure
@@ -143,7 +144,7 @@ function makeLayer(input: {
     Layer.provide(
       Layer.succeed(
         HttpClient.HttpClient,
-        HttpClient.make((request) => execute(request)),
+        HttpClient.make((request, _url, signal) => execute(request, signal)),
       ),
     ),
     Layer.provide(
@@ -1004,7 +1005,7 @@ it.effect.each([401, 403] as const)(
       response: (request) =>
         request.url.endsWith("/public")
           ? Response.json({ id: 42 })
-          : new Response(null, { status, headers: { "retry-after": "60" } }),
+          : new Response(new ReadableStream(), { status, headers: { "retry-after": "60" } }),
     });
 
     return Effect.gen(function* () {
@@ -1018,6 +1019,7 @@ it.effect.each([401, 403] as const)(
           "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.",
       });
       assert.isUndefined(execute.mock.calls[0]?.[0].headers.authorization);
+      assert.isTrue(execute.mock.calls[0]?.[1].aborted);
       assert.deepStrictEqual(yield* bitbucket.request({ method: "GET", url: "/public" }), {
         body: '{"id":42}',
         truncated: false,
@@ -1053,7 +1055,10 @@ it.effect(
       response: (request) =>
         request.url.endsWith("/public")
           ? Response.json({ id: 42 })
-          : new Response(null, { status: 429, headers: { "retry-after": "60" } }),
+          : new Response(new ReadableStream(), {
+              status: 429,
+              headers: { "retry-after": "60" },
+            }),
     });
 
     return Effect.gen(function* () {
@@ -1071,6 +1076,7 @@ it.effect(
 
       assert.deepInclude(yield* Effect.flip(privateRead), authFailure);
       assert.isUndefined(execute.mock.calls[0]?.[0].headers.authorization);
+      assert.isTrue(execute.mock.calls[0]?.[1].aborted);
       assert.deepInclude(yield* Effect.flip(publicRead), authFailure);
       assert.strictEqual(execute.mock.calls.length, 1);
 
@@ -1089,6 +1095,54 @@ it.effect(
       yield* TestClock.adjust("1 second");
       assert.deepStrictEqual(yield* publicRead, { body: '{"id":42}', truncated: false });
       assert.strictEqual(execute.mock.calls.length, 3);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect.each([false, true])(
+  "uses the saved token during an anonymous pause (credentialed rate limit: %s)",
+  (credentialedRateLimit) => {
+    const { execute, layer } = makeLayer({
+      env: { T3CODE_BITBUCKET_API_BASE_URL: "https://api.test.local/2.0" },
+      response: (request) =>
+        request.headers.authorization === undefined
+          ? new Response(null, { status: 429, headers: { "retry-after": "60" } })
+          : credentialedRateLimit
+            ? new Response("Rate limit exceeded", { status: 429, headers: { "retry-after": "30" } })
+            : Response.json({ id: 42 }),
+    });
+
+    return Effect.gen(function* () {
+      const bitbucket = yield* BitbucketApi.BitbucketApi;
+      const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
+      const read = bitbucket.request({ method: "GET", url: "/pullrequests/42" });
+
+      const anonymous = yield* Effect.flip(read);
+      assert.deepInclude(anonymous, { _tag: "BitbucketAuthenticationError", retryAt: 60_000 });
+      assert.deepStrictEqual(bitbucketProviderFailure(anonymous), { reason: "unauthenticated" });
+      assert.isUndefined(execute.mock.calls[0]?.[0].headers.authorization);
+
+      yield* settings.update({
+        sourceControlHosts: { bitbucket: { accessToken: "saved-access-token" } },
+      });
+
+      if (credentialedRateLimit) {
+        const failure = yield* Effect.flip(read);
+        assert.deepInclude(failure, { _tag: "BitbucketResponseError", status: 429 });
+        const rateLimited = { reason: "rate-limited", retryAt: 30_000 } as const;
+        assert.deepStrictEqual(bitbucketProviderFailure(failure), rateLimited);
+        const paused = yield* Effect.flip(read);
+        assert.strictEqual(paused._tag, "SourceControlRateLimitPausedError");
+        assert.deepStrictEqual(bitbucketProviderFailure(paused), rateLimited);
+      } else {
+        assert.deepStrictEqual(yield* read, { body: '{"id":42}', truncated: false });
+      }
+
+      assert.strictEqual(execute.mock.calls.length, 2);
+      assert.strictEqual(
+        execute.mock.calls[1]?.[0].headers.authorization,
+        "Bearer saved-access-token",
+      );
     }).pipe(Effect.provide(layer));
   },
 );
