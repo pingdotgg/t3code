@@ -1349,7 +1349,7 @@ describe("table preview select all", () => {
           .getByRole("table", { name: "catalog.sqlite: products" })
           .element().parentElement;
         await act(() =>
-          screen.container.querySelector<HTMLButtonElement>('[aria-label="Table"]')!.focus(),
+          screen.container.querySelector<HTMLButtonElement>('[aria-label="Next rows"]')!.focus(),
         );
         await userEvent.tab();
         expect(document.activeElement).toBe(scroller);

@@ -1,6 +1,7 @@
 import {
   EventId,
   GUEST_COMMAND_OUTPUT_ROUTE,
+  GUEST_HISTORY_ROUTE,
   GUEST_RENDER_ROUTE,
   GuestMessageId,
   GuestShareId,
@@ -20,7 +21,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { GuestPage } from "./GuestPage";
 
@@ -207,6 +208,16 @@ function fakeEventSource(
   };
 }
 
+/** The snapshot with older turns left on the server, behind `historyCursor`. */
+const withHistory = (
+  event: GuestStreamEvent,
+  historyCursor: string,
+  snapshotSequence: number,
+): GuestStreamEvent =>
+  event.type === "thread" && event.item.kind === "snapshot"
+    ? { ...event, item: { ...event.item, historyCursor, snapshotSequence, hasMoreHistory: true } }
+    : event;
+
 function visit(path: string): Disposable {
   const previous = `${window.location.pathname}${window.location.search}`;
   window.history.replaceState(window.history.state, "", path);
@@ -216,6 +227,40 @@ function visit(path: string): Disposable {
 }
 
 describe("GuestPage", () => {
+  it("keeps the current history load pending when an earlier load fails", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const firstPage = Promise.withResolvers<Response>();
+    const currentPage = Promise.withResolvers<Response>();
+    const historyUrl = `${GUEST_HISTORY_ROUTE}?share=${SHARE_ID}&cursor=`;
+    using _fetch = vi.spyOn(window, "fetch").mockImplementation((url) => {
+      if (url === `${historyUrl}first`) return firstPage.promise;
+      if (url === `${historyUrl}current`) return currentPage.promise;
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const [share, snapshot] = opening([run("run-1", 1, "completed")], items);
+    const sources: Array<EventTarget> = [];
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(
+        fakeEventSource([share!, withHistory(snapshot!, "first", 1)], sources) as never,
+      );
+    await using screen = await render(<GuestPage />);
+    const loadEarlier = screen.getByRole("button", { name: "Load earlier turns" });
+
+    await userEvent.click(loadEarlier);
+    await expect.element(loadEarlier).toBeDisabled();
+    // A reconnect snapshot moves the cursor on while the first load is still in flight.
+    const data = encodeEvent(withHistory(snapshot!, "current", 2));
+    sources[0]!.dispatchEvent(new MessageEvent("message", { data }));
+    await userEvent.click(loadEarlier);
+    await expect.element(loadEarlier).toBeDisabled();
+
+    await act(() => firstPage.resolve(Response.error()));
+    expect(loadEarlier.element()).toBeDisabled();
+    await act(() => currentPage.resolve(Response.error()));
+    await expect.element(loadEarlier).toBeEnabled();
+  });
+
   it("shows the shared thread in the real timeline without opening an environment connection", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
     using _session = vi

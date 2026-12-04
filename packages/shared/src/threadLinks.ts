@@ -64,7 +64,8 @@ const TITLE_SEPARATOR = String.raw`(?=[ \t\r\n])${DESTINATION_PADDING}`;
 const LINK_TITLE_END = new RegExp(`^${TITLE_SEPARATOR}${LINK_TITLE}${DESTINATION_END}`);
 const LINK_PATTERNS = [
   String.raw`\[(?<label>${LABEL})\]\(${DESTINATION_PADDING}${THREAD_DESTINATION}`,
-  String.raw`\[${LABEL}\]\((?:<[^<>\r\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:${TITLE_SEPARATOR}${LINK_TITLE})?${DESTINATION_END}`,
+  // A bare destination is read by readDestination, which balances nested parentheses and escapes.
+  String.raw`\[${LABEL}\]\((?:${DESTINATION_PADDING}(?:<[^<>\r\n]*>(?:${TITLE_SEPARATOR}${LINK_TITLE})?${DESTINATION_END}|${LINK_TITLE}${DESTINATION_END}|(?<siteHref>(?=[^\s)])))|${DESTINATION_END})`,
   String.raw`<(?<autolink>${THREAD_HREF}[^\s<>]+|${HOSTED_LINK})>`,
   // After a URL character the hosted link is part of a longer URL, such as a redirect target.
   String.raw`(?<![A-Za-z0-9%/?#=&@+-])(?<bare>${HOSTED_LINK})(?!\.*[\w%/?#-])`,
@@ -483,11 +484,12 @@ function parsedLinkSource(markdown: string) {
 }
 
 function readDestination(markdown: string, match: RegExpExecArray) {
-  const start = match.index + match[0].length - match.groups!.customHref!.length;
+  const start = match.index + match[0].length - (match.groups!.customHref?.length ?? 0);
   for (let i = start, depth = 0; i < markdown.length; i++) {
     const ch = markdown[i]!;
     if (ch === "\\" && /[!-/:-@[-`{-~]/.test(markdown[i + 1] ?? "")) i++;
-    else if (ch === "(") depth++;
+    // micromark rejects deeper nesting; the cap also bounds rescans of repeated `[x](` openers.
+    else if (ch === "(" && ++depth > 32) break;
     else if (ch === ")" && depth-- === 0)
       return { href: markdown.slice(start, i).replace(/\\([!-/:-@[-`{-~])/g, "$1"), end: i + 1 };
     else if (/[\s\p{Cc}]/u.test(ch)) {
@@ -557,6 +559,8 @@ export function replaceThreadLinks(
     if (parsed) ({ href, end: pattern.lastIndex } = parsed);
     else if (match.groups?.customHref)
       ({ href, end: pattern.lastIndex } = readDestination(markdown, match));
+    else if (match.groups?.siteHref !== undefined)
+      pattern.lastIndex = readDestination(markdown, match).end;
     const link = href === undefined ? null : parseThreadLinkHref(href);
     const flatLabel = match.groups?.label;
     const label =
