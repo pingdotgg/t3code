@@ -119,7 +119,7 @@ it("keeps pending merges with their pull request when navigating between threads
   await expect.element(button).toHaveTextContent("Merge");
 });
 
-function FixChecksButton() {
+function FixChecksButton({ mode = "worktree" }: { mode?: "worktree" | "local" }) {
   const { handoff, startHandoff } = usePullRequestHandoffs({
     environmentId: EnvironmentId.make("environment"),
     detail: {
@@ -132,19 +132,23 @@ function FixChecksButton() {
     <button
       type="button"
       disabled={handoff !== null}
-      onClick={() => void startHandoff("fix", { prompt: "Fix the checks" })}
+      onClick={() => void startHandoff("fix", { prompt: "Fix the checks" }, mode)}
     >
       Fix
     </button>
   );
 }
 
-it.each(["button", "escape"] as const)(
-  "stops a pull request handoff when its loading toast is dismissed via %s",
-  async (dismissVia) => {
+it.each([
+  ["button", "worktree"],
+  ["escape", "worktree"],
+  ["button", "local"],
+] as const)(
+  "stops a pull request handoff when its loading toast is dismissed via %s (%s)",
+  async (dismissVia, mode) => {
     setup();
-    const draftId = DraftId.make(`draft-dismiss-${dismissVia}`);
-    const threadId = ThreadId.make(`thread-dismiss-${dismissVia}`);
+    const draftId = DraftId.make(`draft-dismiss-${dismissVia}-${mode}`);
+    const threadId = ThreadId.make(`thread-dismiss-${dismissVia}-${mode}`);
     const prepared = deferred<{
       _tag: "Success";
       value: {
@@ -165,7 +169,7 @@ it.each(["button", "escape"] as const)(
     state.prepareThread.mockReturnValueOnce(prepared.promise);
     await using screen = await render(
       <ToastProvider>
-        <FixChecksButton />
+        <FixChecksButton mode={mode} />
       </ToastProvider>,
     );
 
@@ -176,6 +180,8 @@ it.each(["button", "escape"] as const)(
     await vi.waitFor(() => {
       expect(state.prepareThread).toHaveBeenCalledTimes(1);
     });
+    const waitingSend = readPendingWorkspaceDefault(draftId);
+    expect(waitingSend).not.toBeNull();
     if (dismissVia === "button") {
       await userEvent.click(toast.getByRole("button", { name: "Dismiss notification" }));
     } else {
@@ -184,6 +190,15 @@ it.each(["button", "escape"] as const)(
       await userEvent.keyboard("{Escape}");
     }
     await expect.element(toast).not.toBeInTheDocument();
+    await expect.element(fixButton).toBeDisabled();
+    if (mode === "worktree") {
+      await expect(waitingSend).resolves.toBe(false);
+      expect(readPendingWorkspaceDefault(draftId)).toBeNull();
+    } else {
+      // A local checkout still moves the project's ref, so the draft's send keeps waiting.
+      expect(readPendingWorkspaceDefault(draftId)).toBe(waitingSend);
+    }
+
     await act(async () => {
       prepared.resolve({
         _tag: "Success",
@@ -198,6 +213,7 @@ it.each(["button", "escape"] as const)(
     });
 
     await expect.element(fixButton).toBeEnabled();
+    await expect(waitingSend).resolves.toBe(false);
     await vi.waitFor(() => {
       expect(useComposerDraftStore.getState().getDraftSession(draftId)?.branch ?? null).toBeNull();
       expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt ?? "").toBe("");

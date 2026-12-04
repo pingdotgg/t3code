@@ -188,6 +188,23 @@ describe("serializeRenderedMarkdownFragment", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    ["Use #", String.raw`Use \#`],
+    ["Comments start with ###", String.raw`Comments start with \###`],
+    ["#", String.raw`\#`],
+  ])("keeps trailing hashes in copied headings: %s", (heading, escaped) => {
+    const container = new FakeElement("DIV").append(
+      new FakeElement("H2").append(new FakeText(heading)),
+      new FakeElement("P").append(new FakeText("Score: 5 #")),
+    );
+    const copied = serializeRenderedMarkdownFragment(asNode(container));
+
+    expect({ copied, heading: inline(readBack(copied)) }).toEqual({
+      copied: `## ${escaped}\n\nScore: 5 #`,
+      heading: ["h2", heading],
+    });
+  });
+
   it("copies the complete quote, source, and comment instead of the comment-only chip label", () => {
     const citation = {
       version: 1 as const,
@@ -379,6 +396,21 @@ describe("serializeRenderedMarkdownFragment", () => {
       ["text", edge],
       [tag.toLowerCase(), value],
     ]);
+  });
+
+  it.each(["Wow!", "a\\!"])("keeps a copied link after %j from becoming an image", (prefix) => {
+    const href = "https://x.com/docs";
+    const paragraph = new FakeElement("P").append(
+      new FakeText(prefix),
+      new FakeElement("A", [], { href }).append(new FakeText("the docs")),
+    );
+    const container = new FakeElement("DIV").append(paragraph);
+    const pasted = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
+    expect(pasted.children.map(inline)).toEqual([
+      ["text", prefix],
+      ["a", "the docs"],
+    ]);
+    expect(elementsOf(pasted)[0]?.properties.href).toBe(href);
   });
 
   it("copies email links with their address and drops in-app destinations", () => {

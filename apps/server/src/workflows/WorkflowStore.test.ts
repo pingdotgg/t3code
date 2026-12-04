@@ -352,15 +352,41 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       });
       assert.deepStrictEqual(yield* store.counts, { needsYou: 2, active: 2, total: 3 });
 
-      assert.isNull(yield* store.latestThread("r2"));
+      assert.deepStrictEqual(yield* store.latestThreads(["r1", "r2"]), new Map());
       yield* store.stepStarted("r2", "write", "agent");
       yield* store.stepThread("r2", "write", "thread-1", null, "turn-1");
       yield* store.stepStarted("r2", "review", "agent");
       yield* store.stepThread("r2", "review", "thread-2", "env-b", "turn-2");
-      assert.deepStrictEqual(yield* store.latestThread("r2"), {
-        threadId: "thread-2",
-        environmentId: "env-b",
-      });
+      yield* store.stepStarted("r3", "write", "agent");
+      yield* store.stepThread("r3", "write", "thread-3", null, "turn-3");
+      yield* store.stepStarted("r3", "check", "step");
+      assert.deepStrictEqual(
+        yield* store.latestThreads(["r1", "r2", "r3", "r2", "missing"]),
+        new Map([
+          ["r2", { threadId: "thread-2", environmentId: "env-b" }],
+          ["r3", { threadId: "thread-3", environmentId: null }],
+        ]),
+      );
+
+      // A list's progress: steps done and failed, and the one started last, for every run asked.
+      yield* store.stepEnded("r2", "write", "completed", null);
+      const progress = yield* store.progress(["r1", "r2"]);
+      assert.deepStrictEqual(
+        { ...progress.get("r2"), step: { ...progress.get("r2")?.step, startedAt: "" } },
+        {
+          done: 1,
+          failed: 0,
+          step: { name: "review", kind: "agent", status: "running", startedAt: "" },
+        },
+      );
+      assert.isFalse(progress.has("r1"));
+
+      // A parallel step that started later and already finished is not the current one.
+      yield* store.stepStarted("r2", "lint", "step");
+      yield* store.stepEnded("r2", "lint", "completed", null);
+      const parallel = (yield* store.progress(["r2"])).get("r2");
+      assert.strictEqual(parallel?.step?.name, "review");
+      assert.strictEqual(parallel?.done, 2);
     }),
   ),
 );
