@@ -19,6 +19,7 @@ import {
   ProviderInstanceId,
   RuntimeRequestId,
   ScopedProjectRef,
+  PastedTextAttachmentSource,
   SnapShotSource,
   type ScopedThreadRef,
   ThreadId,
@@ -205,8 +206,8 @@ export const UploadedAttachment = Schema.Struct({
   name: Schema.String,
   mimeType: Schema.String,
   sizeBytes: Schema.Number,
-  /** A desktop capture's window and contents, sent on its image record. */
-  source: Schema.optional(SnapShotSource),
+  /** A desktop capture's window and contents on an image; a long paste's marker on a file. */
+  source: Schema.optional(Schema.Union([SnapShotSource, PastedTextAttachmentSource])),
 });
 export type UploadedAttachment = typeof UploadedAttachment.Type;
 

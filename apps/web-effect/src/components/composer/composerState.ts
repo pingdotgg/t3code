@@ -209,6 +209,11 @@ export const ComposerProps = Schema.Struct({
   /** History the next send would summarize first; offers the Compact / Keep toggle. */
   compactBeforeSendTokens: Schema.optional(Schema.Number),
   /**
+   * The chat around the composer takes file drops and asks it to attach them, as apps/web's chat
+   * canvas: the composer then takes only thread drags, and the chat's overlay stays up over it.
+   */
+  parentTakesFileDrops: Schema.optional(Schema.Boolean),
+  /**
    * apps/web's pending user input: the agent's oldest open question, asked above the prompt and
    * answered from it. Sending submits it, emitting `AnsweredQuestion`.
    */
@@ -380,6 +385,11 @@ export const ComposerModel = Schema.Struct({
   unsavedEdits: Schema.Number,
   attachments: Schema.Array(UploadedAttachment),
   previews: Schema.Record(Schema.String, Schema.String),
+  /**
+   * The prepared image behind a draft attachment's thumbnail, by id, as an object URL the
+   * lightbox opens, as apps/web's tiles. This session only: a reload opens the thumbnail.
+   */
+  fullImages: Schema.Record(Schema.String, Schema.String),
   uploading: Schema.Number,
   pending: Schema.Array(PendingAttachment),
   /** Files a reloaded draft names but no longer has, as apps/web's needs-reattach markers. */
@@ -705,6 +715,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   SucceededUploadFile: {
     attachment: UploadedAttachment,
     previewUrl: Schema.NullOr(Schema.String),
+    /** An image's prepared file as an object URL, which the lightbox opens at full size. */
+    fullUrl: Schema.optional(Schema.String),
     snapShotId: Schema.optional(Schema.String),
     pendingId: Schema.optional(Schema.String),
     dedupKey: Schema.optional(Schema.String),

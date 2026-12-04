@@ -26,8 +26,10 @@ import {
   type VoiceMicrophoneEntry,
   type OrchestrationV2LimitRecoveryUpdate,
   type ResponseContextRecord,
+  type ChatAttachment,
 } from "@t3tools/contracts";
 import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
@@ -94,7 +96,12 @@ import {
   type RuntimeModeValue,
   type SendPromptInput,
 } from "../domain/composer/composerSchemas.ts";
-import { attachmentContextRecords } from "../domain/composer/composerLogic.ts";
+import {
+  attachmentContextId,
+  attachmentContextRecords,
+  isPastedTextAttachment,
+  snapShotSourceOf,
+} from "../domain/composer/composerLogic.ts";
 import { preferredMicrophoneId } from "../domain/composer/microphones.ts";
 import { storedJson, storedString } from "../lib/storage.ts";
 import type { UploadedAttachment } from "../model.ts";
@@ -736,6 +743,10 @@ export function messageContext(
     return {};
   }
   const linked = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
+  // apps/web's buildMessageContext records every image, chip or not.
+  const images = attachments.flatMap((attachment) =>
+    attachment.type === "image" ? [attachmentContextId(attachment)] : [],
+  );
   const records = [
     ...mentions
       .map((mention) =>
@@ -749,13 +760,16 @@ export function messageContext(
       text,
       attachments,
       // An annotation's screenshot travels with the annotation, without a reference of its own.
-      annotations.flatMap((record) =>
-        record.kind === "preview-annotation" &&
-        record.screenshotContextId !== undefined &&
-        linked.has(record.contextId)
-          ? [record.screenshotContextId]
-          : [],
-      ),
+      [
+        ...images,
+        ...annotations.flatMap((record) =>
+          record.kind === "preview-annotation" &&
+          record.screenshotContextId !== undefined &&
+          linked.has(record.contextId)
+            ? [record.screenshotContextId]
+            : [],
+        ),
+      ],
     ),
     ...annotations.filter((record) => linked.has(record.contextId)),
     // apps/web's buildMessageContext: the reply travels without a reference in the text.
@@ -803,14 +817,28 @@ const pcmBytes = (chunks: ReadonlyArray<Float32Array>) => {
   return new Uint8Array(samples.buffer);
 };
 
-const toChatAttachments = (attachments: ReadonlyArray<UploadedAttachment>) =>
-  attachments.map((att) => ({
-    type: att.type,
-    id: att.id,
-    name: att.name,
-    mimeType: att.mimeType,
-    sizeBytes: att.sizeBytes,
-  }));
+const toChatAttachments = (attachments: ReadonlyArray<UploadedAttachment>): Array<ChatAttachment> =>
+  attachments.map((att) => {
+    const base = {
+      id: att.id,
+      name: att.name,
+      mimeType: att.mimeType,
+      sizeBytes: att.sizeBytes,
+    };
+    const snapShot = snapShotSourceOf(att);
+    // apps/web's getUploadedAttachments: a capture's source on its image, a long paste's on its file.
+    return att.type === "image"
+      ? { ...base, type: "image" as const, ...(snapShot === undefined ? {} : { source: snapShot }) }
+      : {
+          ...base,
+          type: "file" as const,
+          ...(isPastedTextAttachment(att) ? { source: { _tag: "pasted-text" as const } } : {}),
+        };
+  });
+
+/** apps/web's send text: a message with only attachments still gives the provider a prompt. */
+const sendText = (text: string, attachments: ReadonlyArray<UploadedAttachment>) =>
+  text.trim().length === 0 && attachments.length > 0 ? ATTACHMENT_ONLY_BOOTSTRAP_PROMPT : text;
 
 const toModelSelection = (
   provider: string,
@@ -952,7 +980,7 @@ const make = Effect.gen(function* () {
       messageId,
       createdBy: "user",
       creationSource: "web",
-      text: input.text,
+      text: sendText(input.text, input.attachments),
       attachments: toChatAttachments(input.attachments),
       modelSelection,
       ...(input.freshContext ? { freshContext: true } : {}),
@@ -974,7 +1002,11 @@ const make = Effect.gen(function* () {
     const client = yield* rpc.client;
     const commandId = yield* nextCommandId;
     const threadId = mintedThreadId ?? (yield* nextThreadId);
-    const title = input.text.trim().split("\n")[0]?.slice(0, 80).trim() || "New thread";
+    // apps/web's title seed: the prompt, else "Attached image" or the file, until one is generated.
+    const title = Operations.deriveThreadTitleSeed({
+      text: input.text,
+      attachments: input.attachments,
+    });
     const environmentId = yield* rpc.environmentId;
     const result = yield* client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
       commandId,
@@ -982,7 +1014,7 @@ const make = Effect.gen(function* () {
       threadId,
       projectId: input.projectId,
       title,
-      generateTitle: input.text.trim().length > 0,
+      generateTitle: input.text.trim().length > 0 || input.attachments.length > 0,
       modelSelection: toModelSelection(input.provider, input.model, input.modelOptions),
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
@@ -990,7 +1022,7 @@ const make = Effect.gen(function* () {
       ...(input.text.trim().length > 0 || input.attachments.length > 0
         ? {
             initialMessage: {
-              text: input.text,
+              text: sendText(input.text, input.attachments),
               attachments: toChatAttachments(input.attachments),
               ...messageContext(input.text, environmentId, input.threadMentions, input.attachments),
             },

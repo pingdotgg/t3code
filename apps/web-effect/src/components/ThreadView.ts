@@ -2963,7 +2963,17 @@ const ThreadViewBase = Html.component({
             h.div
               .key("canvas")
               .class("relative flex min-h-0 flex-1 flex-col")
+              // apps/web: the whole chat takes file drops, its composer included.
+              .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+              .on("drop", ({ files }) =>
+                meta?.providerSubagent != null
+                  ? ThreadViewMessage.LeftFileDrop()
+                  : ThreadViewMessage.DroppedFiles({ files: [...files] }),
+              )
+              .on("dragenter", ThreadViewMessage.EnteredFileDrop())
+              .on("dragleave", ThreadViewMessage.LeftFileDrop())
               .children(
+                model.fileDragActive && meta?.providerSubagent == null && FileDropOverlay(h, m),
                 h.div
                   .key("timeline")
                   // apps/web workspaceAreaProps: F6 moves between conversation, composer and details.
@@ -2973,15 +2983,6 @@ const ThreadViewBase = Html.component({
                   .attr("role", "region")
                   .attr("aria-label", m(msg("Conversation")))
                   .class("relative flex min-h-0 flex-1 flex-col")
-                  // apps/web: the whole chat takes file drops, not just the composer.
-                  .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-                  .on("drop", ({ files }) =>
-                    meta?.providerSubagent != null
-                      ? ThreadViewMessage.LeftFileDrop()
-                      : ThreadViewMessage.DroppedFiles({ files: [...files] }),
-                  )
-                  .on("dragenter", ThreadViewMessage.EnteredFileDrop())
-                  .on("dragleave", ThreadViewMessage.LeftFileDrop())
                   .on(
                     "paste",
                     ({ text }) =>
@@ -2991,7 +2992,6 @@ const ThreadViewBase = Html.component({
                     { preventDefault: true },
                   )
                   .children(
-                    model.fileDragActive && meta?.providerSubagent == null && FileDropOverlay(h, m),
                     runtimeErrorBanner(h, m, meta?.runtimeError ?? null, model, h.props.threadId),
                     h.div
                       .attr("data-thread-timeline", h.props.threadId)
@@ -3177,6 +3177,7 @@ const ThreadViewBase = Html.component({
                           key: h.props.threadId,
                           props: {
                             ...(hidden ? { onScreen: false } : {}),
+                            parentTakesFileDrops: true,
                             threadId: h.props.threadId,
                             environmentId: h.props.environmentId,
                             cwd: h.props.cwd,

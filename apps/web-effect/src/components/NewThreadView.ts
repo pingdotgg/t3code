@@ -121,6 +121,7 @@ import {
   Tooltip,
 } from "../ui/index.ts";
 import { ComposerAsk, ComposerRequest } from "./composer/composerState.ts";
+import { FileDropOverlay } from "./composer/FileDropOverlay.ts";
 import {
   LayoutApproval,
   WorktreeLayoutApprovalDialog,
@@ -373,6 +374,8 @@ export const NewThreadModel = Schema.Struct({
   /** Hands a held prompt back to the composer when its send is called off. */
   composerRequest: Schema.NullOr(ComposerRequest),
   requestSeq: Schema.Number,
+  /** Files are dragged over the draft, which shows apps/web's drop overlay. */
+  fileDragActive: Schema.Boolean,
   picker: Picker,
   error: Schema.NullOr(Schema.String),
   /** The header's details toggle, kept here as ThreadView keeps its own. */
@@ -417,6 +420,9 @@ export const NewThreadModel = Schema.Struct({
 export type NewThreadModel = typeof NewThreadModel.Type;
 
 export const NewThreadMessage = UiSchema.TaggedEnum({
+  EnteredFileDrop: {},
+  LeftFileDrop: {},
+  DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   SelectedEnvironment: { environmentId: EnvironmentId },
   SelectedProject: { project: ScopedProjectRef },
   SelectedComposerModel: ModelChoice.fields,
@@ -2034,6 +2040,7 @@ export const NewThreadViewNoDeps = Html.component({
       layoutApproval: null,
       composerRequest: null,
       requestSeq: 0,
+      fileDragActive: false,
       environmentSelection: session.environmentSelection,
       loadBalancedEnvironmentId: session.loadBalancedEnvironmentId,
       machineCheck: "checking",
@@ -2387,6 +2394,18 @@ export const NewThreadViewNoDeps = Html.component({
         layoutApproval: { ...approval, open: false },
       });
     },
+    EnteredFileDrop: ($) => ($.model.fileDragActive ? $.model : $.evolve({ fileDragActive: true })),
+    LeftFileDrop: ($) => ($.model.fileDragActive ? $.evolve({ fileDragActive: false }) : $.model),
+    // apps/web: a draft's whole canvas takes file drops, which its composer attaches.
+    DroppedFiles: ($, { files }) =>
+      $.evolve({
+        fileDragActive: false,
+        requestSeq: $.model.requestSeq + 1,
+        composerRequest: {
+          seq: $.model.requestSeq + 1,
+          ask: ComposerAsk.Attach({ files: [...files] }),
+        },
+      }),
     HandledComposerRequest: ($, { seq }) =>
       $.model.composerRequest?.seq === seq ? $.evolve({ composerRequest: null }) : $.model,
     LoadedRefs: ($, { cwd, refs }) =>
@@ -4080,13 +4099,19 @@ export const NewThreadViewNoDeps = Html.component({
           .onMount(
             TrackChatCanvas({}).pipe(Mount.map((fit) => NewThreadMessage.ChangedCanvasFit(fit))),
           )
+          .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+          .on("drop", ({ files }) => NewThreadMessage.DroppedFiles({ files: [...files] }))
+          .on("dragenter", NewThreadMessage.EnteredFileDrop())
+          .on("dragleave", NewThreadMessage.LeftFileDrop())
           .class(
+            "relative",
             // apps/web's draft hero: the composer starts 5rem above the canvas middle (less the
             // composer's own pt-2), lower in short windows, in the chat lane beside the details
             // card. The lane's padding holds the composer's own inset (1.25rem, 0.75rem on phones).
             "flex min-h-0 flex-1 flex-col items-center ps-[max(0px,var(--chat-lane-pad)-1.25rem)] pe-[max(0px,var(--chat-lane-pad)-1.25rem+var(--chat-lane-inset-end))] before:basis-[max(0px,calc(50%-5.5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12.5rem))]",
           )
           .children(
+            model.fileDragActive && FileDropOverlay(h, m),
             h.div
               .key("lane")
               .class("relative w-full max-w-[calc(46rem+2.5rem)]")
@@ -4115,6 +4140,7 @@ export const NewThreadViewNoDeps = Html.component({
                         ? `new:${model.selectedEnvironmentId}:${project?.id ?? "none"}`
                         : draftComposerKey(model.draftId),
                     props: {
+                      parentTakesFileDrops: true,
                       cwd: project?.workspaceRoot ?? "",
                       isRunning: false,
                       isSending: launching,

@@ -102,7 +102,7 @@ import {
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { asText, messagesFor } from "../i18n/messages.ts";
-import { prepareImageForAttachment } from "../lib/imageCompression.ts";
+import { isHeicImageFile, prepareImageForAttachment } from "../lib/imageCompression.ts";
 import type { UploadedAttachment } from "../model.ts";
 import { AppRoute, threadRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
@@ -185,6 +185,7 @@ import {
   replaceRange,
   responseContextRecord,
   sendIntentForKey,
+  snapShotSourceOf,
   triggerKey,
   triggerStateAfterCaretMove,
   triggerStateAfterEdit,
@@ -405,22 +406,23 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
                   ? Effect.promise(() => composerImageThumbnail(file))
                   : Effect.succeed(null)
                 ).pipe(
-                  Effect.map((thumbnail) =>
-                    ComposerMessage.SucceededUploadFile({
+                  Effect.map((thumbnail) => {
+                    const fullUrl =
+                      attachment.type === "image" && typeof URL.createObjectURL === "function"
+                        ? URL.createObjectURL(file)
+                        : undefined;
+                    return ComposerMessage.SucceededUploadFile({
                       attachment,
                       previewUrl:
                         attachment.type !== "image"
                           ? null
-                          : (thumbnail ??
-                            previewUrl ??
-                            (typeof URL.createObjectURL === "function"
-                              ? URL.createObjectURL(file)
-                              : null)),
+                          : (thumbnail ?? previewUrl ?? fullUrl ?? null),
+                      ...(fullUrl === undefined ? {} : { fullUrl }),
                       ...(snapShotId === undefined ? {} : { snapShotId }),
                       ...(pendingId === undefined ? {} : { pendingId }),
                       ...(dedupKey === null ? {} : { dedupKey }),
-                    }),
-                  ),
+                    });
+                  }),
                 ),
               ),
             ),
@@ -2684,7 +2686,7 @@ function AttachmentRow(
               m(msg`Remove ${{ name: att.name }}`),
               ComposerMessage.RemovedAttachment({ id: att.id }),
             );
-            const source = att.type === "image" ? att.source : undefined;
+            const source = att.type === "image" ? snapShotSourceOf(att) : undefined;
             if (att.type === "image" && source !== undefined && preview !== undefined) {
               return snapShotTile(att, source, preview, removeButton);
             }
@@ -2739,7 +2741,9 @@ function AttachmentRow(
                   entry.id,
                   entry.file.name,
                   entry.previewUrl,
-                  null,
+                  entry.previewUrl === null
+                    ? null
+                    : ComposerMessage.PressedAttachmentFile({ id: entry.id }),
                   status,
                   removeMedia(
                     m(msg`Remove ${{ name: entry.file.name }}`),
@@ -3830,11 +3834,12 @@ const intake = (
           ? [ReadDraftImage.make({ id: entry.id, file: entry.file })]
           : [],
       ),
-      // apps/web's video tiles show a first frame from the start.
+      // apps/web's image and video tiles show the picture, or a first frame, from the start.
       ...accepted.flatMap((entry) =>
-        videoMimeType({ name: entry.file.name, mimeType: entry.file.type }) === null
-          ? []
-          : [MakeLocalPreview.make({ id: entry.id, file: entry.file, open: false })],
+        (entry.type === "image" && entry.annotation === null && !isHeicImageFile(entry.file)) ||
+        videoMimeType({ name: entry.file.name, mimeType: entry.file.type }) !== null
+          ? [MakeLocalPreview.make({ id: entry.id, file: entry.file, open: false })]
+          : [],
       ),
     ],
   };
@@ -4066,7 +4071,10 @@ const flushPending = (
     }
     if (entry.dedupKey !== null) keys.add(entry.dedupKey);
     landing.push({
-      attachment: entry.uploaded,
+      // apps/web marks a long paste's file, so the timeline names it as pasted text.
+      attachment: entry.pastedText
+        ? { ...entry.uploaded, source: { _tag: "pasted-text" as const } }
+        : entry.uploaded,
       previewUrl: entry.previewUrl,
       inlineChip: entry.inlineChip,
       annotation: entry.annotation,
@@ -4450,7 +4458,7 @@ const openImage = ($: ComposerStep, id: string) => {
   const previews = { ...$.model.replacing?.existingPreviews, ...$.model.previews };
   const drafted = new Set($.model.attachments.map((attachment) => attachment.id));
   const images = [...existing, ...$.model.attachments].flatMap((attachment) => {
-    const src = previews[attachment.id];
+    const src = $.model.fullImages[attachment.id] ?? previews[attachment.id];
     return attachment.type === "image" &&
       src !== undefined &&
       $.model.screenshots[attachment.id] === undefined
@@ -4488,12 +4496,12 @@ const openAttachment = ($: ComposerStep, id: string) => {
     if (pending.previewUrl === null) {
       return $.run(MakeLocalPreview.make({ id, file: pending.file, open: true }));
     }
-    return video
+    // apps/web's preparing image tile opens its local copy in the lightbox.
+    const kind = video ? "video" : pending.type === "image" ? "image" : null;
+    return kind !== null
       ? $.run(
           ShowComposerLightbox.make({
-            items: [
-              { src: pending.previewUrl, name: pending.file.name, kind: "video", remote: false },
-            ],
+            items: [{ src: pending.previewUrl, name: pending.file.name, kind, remote: false }],
             index: 0,
           }),
         )
@@ -4576,9 +4584,17 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   if (sendBlockReason($.model, $.props, lostFiles($.model).length) !== null) return $.model;
   // apps/web holds a send while images are still being prepared, and sends once they are.
   if ($.model.uploading > 0) return $.evolve({ sendAfterUpload: true });
-  // apps/web: sending retries failed uploads first, once.
+  // apps/web: sending retries failed uploads first, once, and never sends without them.
   const failed = $.model.pending.filter((entry) => entry.status === "failed");
-  if (failed.length > 0 && !$.model.sendAfterUpload) {
+  if (failed.length > 0 && $.model.sendAfterUpload) {
+    return $.evolve({
+      sendAfterUpload: false,
+      uploadError: messagesFor($.reads.i18n.locale)(
+        msg("Retry or remove failed uploads before sending."),
+      ),
+    });
+  }
+  if (failed.length > 0) {
     return $.evolve({
       sendAfterUpload: true,
       uploading: (n) => n + failed.length,
@@ -4620,23 +4636,26 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
         followUpBehavior: viewOf($).settings.followUpBehavior,
       })
     : "auto";
-  const cleared = writeDraft($, "", 0, { stored: { attachments: [], previews: {} } }).evolve({
-    attachments: [],
-    previews: {},
-    screenshots: {},
-    imageKeys: {},
-    sendAfterUpload: false,
-    uploadError: null,
-    panel: "none",
-    freshSession: false,
-    keepFullHistory: false,
-    threadMentions: [],
-    annotations: [],
-    citationComment: null,
-    replyTo: null,
-    usageLimits: null,
-    ...typingStopped($.model),
-  });
+  const cleared = writeDraft($, "", 0, { stored: { attachments: [], previews: {} } })
+    .evolve({
+      attachments: [],
+      previews: {},
+      fullImages: {},
+      screenshots: {},
+      imageKeys: {},
+      sendAfterUpload: false,
+      uploadError: null,
+      panel: "none",
+      freshSession: false,
+      keepFullHistory: false,
+      threadMentions: [],
+      annotations: [],
+      citationComment: null,
+      replyTo: null,
+      usageLimits: null,
+      ...typingStopped($.model),
+    })
+    .run(...Object.values($.model.fullImages).map((url) => RevokePreview.make({ url })));
   const key = storageKeyOf($.props);
   const clearStored =
     key === null ? [] : [PersistDraft.make({ key, draft: storedDraft("", [], {}) })];
@@ -5038,6 +5057,7 @@ export const ComposerNoDeps = ComposerDef.make({
       unsavedEdits: 0,
       attachments: saved?.attachments ?? [],
       previews: saved?.previews ?? {},
+      fullImages: {},
       uploading: 0,
       pending: [],
       reattach: saved?.files ?? [],
@@ -5460,7 +5480,14 @@ export const ComposerNoDeps = ComposerDef.make({
             pickerProvider: null,
             ...(panel === "model" ? { expandedSubProviders: openedSubProviders($) } : {}),
           }),
-    ChoseFiles: ($, { files }) => uploadFiles($, messagesFor($.reads.i18n.locale), files),
+    // apps/web's addComposerAttachmentsAndFocus: the prompt takes focus back from the picker.
+    ChoseFiles: ($, { files }) =>
+      files.length === 0
+        ? $.model
+        : $.combine(
+            ($) => uploadFiles($, messagesFor($.reads.i18n.locale), files),
+            ($) => $.run(focusPrompt()),
+          ),
     DroppedFiles: ($, { files }) =>
       $.evolve({ dragActive: false }).run(
         ResolveComposerDrop.make({
@@ -5481,6 +5508,7 @@ export const ComposerNoDeps = ComposerDef.make({
           return writeDraft($, next, next.length);
         },
         ($) => (errors.length === 0 ? $.model : $.evolve({ uploadError: errors.join(" ") })),
+        ($) => (files.length === 0 && mentions.length === 0 ? $.model : $.run(focusPrompt())),
       ),
     // An annotation's Send waits for its screenshot, as apps/web sends both in one message.
     ReceivedPreviewDelivery: ($, { files, annotation, send }) =>
@@ -5504,8 +5532,25 @@ export const ComposerNoDeps = ComposerDef.make({
     PastedLongText: ($, { text, selection }) =>
       attachLongPaste($, messagesFor($.reads.i18n.locale), text, selection),
     PastedTooLarge: ($, { reason }) => pasteTooLarge($, messagesFor($.reads.i18n.locale), reason),
-    SucceededUploadFile: ($, payload) =>
-      $.combine(
+    SucceededUploadFile: ($, payload) => {
+      const entry =
+        payload.pendingId === undefined
+          ? undefined
+          : $.model.pending.find((candidate) => candidate.id === payload.pendingId);
+      // A tile removed while it uploaded is gone; its result is dropped.
+      if (payload.pendingId !== undefined && entry === undefined) {
+        return payload.fullUrl === undefined
+          ? $.model
+          : $.run(RevokePreview.make({ url: payload.fullUrl }));
+      }
+      const replacedUrl = entry?.previewUrl?.startsWith("blob:") === true ? entry.previewUrl : null;
+      const fullUrl = payload.fullUrl;
+      return $.combine(
+        ($) =>
+          fullUrl === undefined
+            ? $.model
+            : $.evolve({ fullImages: (map) => ({ ...map, [payload.attachment.id]: fullUrl }) }),
+        ($) => (replacedUrl === null ? $.model : $.run(RevokePreview.make({ url: replacedUrl }))),
         ($) =>
           payload.pendingId === undefined
             ? succeededUpload($, payload)
@@ -5533,36 +5578,41 @@ export const ComposerNoDeps = ComposerDef.make({
         ($) => endSnapShotLanding($, payload.snapShotId),
         ($) => (sendArmed($) ? submit($, false) : $.model),
         ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
-      ),
+      );
+    },
     FailedUploadFile: ($, { message, snapShotId, pendingId, refused }) =>
-      $.combine(
-        // A failed upload keeps its tile with Retry; a refused file leaves, as apps/web's intake.
-        ($) =>
-          flushPending(
-            $,
-            messagesFor($.reads.i18n.locale),
-            $.model.pending.flatMap((entry) =>
-              entry.id !== pendingId
-                ? [entry]
-                : refused === true
-                  ? []
-                  : [{ ...entry, status: "failed" as const, error: message }],
-            ),
-            Math.max(0, $.model.uploading - 1),
-            refused === true && pendingId !== undefined
-              ? $.model.pending.flatMap((entry) =>
-                  entry.id === pendingId ? [pendingChipId(entry)] : [],
-                )
-              : [],
+      pendingId !== undefined && !$.model.pending.some((entry) => entry.id === pendingId)
+        ? $.model
+        : $.combine(
+            // A failed upload keeps its tile with Retry; a refused file leaves, as apps/web's intake.
+            ($) =>
+              flushPending(
+                $,
+                messagesFor($.reads.i18n.locale),
+                $.model.pending.flatMap((entry) =>
+                  entry.id !== pendingId
+                    ? [entry]
+                    : refused === true
+                      ? []
+                      : [{ ...entry, status: "failed" as const, error: message }],
+                ),
+                Math.max(0, $.model.uploading - 1),
+                refused === true && pendingId !== undefined
+                  ? $.model.pending.flatMap((entry) =>
+                      entry.id === pendingId ? [pendingChipId(entry)] : [],
+                    )
+                  : [],
+              ),
+            ($) =>
+              pendingId === undefined || refused === true
+                ? $.evolve({ uploadError: message })
+                : $.model,
+            ($) => endSnapShotLanding($, snapShotId),
+            // apps/web cancels a held send when one of its files is refused.
+            ($) => (refused === true ? $.evolve({ sendAfterUpload: false }) : $.model),
+            ($) => (sendArmed($) ? submit($, false) : $.model),
+            ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
           ),
-        ($) =>
-          pendingId === undefined || refused === true
-            ? $.evolve({ uploadError: message })
-            : $.model,
-        ($) => endSnapShotLanding($, snapShotId),
-        ($) => (sendArmed($) ? submit($, false) : $.model),
-        ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
-      ),
     ReadDraftImage: ($, { id, dataUrl }) => {
       if (!$.model.pending.some((entry) => entry.id === id)) return $.model;
       const pending = $.model.pending.map((entry) =>
@@ -5620,14 +5670,19 @@ export const ComposerNoDeps = ComposerDef.make({
           text === $.model.draft
             ? $.model
             : writeDraft($, text, Math.min($.model.cursor ?? text.length, text.length)),
+        // A held send stops waiting for a file removed while it uploaded.
         ($) =>
           flushPending(
             $,
             messagesFor($.reads.i18n.locale),
             $.model.pending.filter((entry) => entry.id !== id),
-            $.model.uploading,
+            removed?.status === "uploading"
+              ? Math.max(0, $.model.uploading - 1)
+              : $.model.uploading,
           ).run(...revoke),
         ($) => ($.model.previewing === id ? $.evolve({ previewing: null }) : $.model),
+        ($) => (sendArmed($) ? submit($, false) : $.model),
+        ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
       );
     },
     PressedAttachmentImage: ($, { id }) => openImage($, id),
@@ -5664,8 +5719,10 @@ export const ComposerNoDeps = ComposerDef.make({
       const attachments = $.model.attachments.filter((a) => a.id !== id);
       const text = removed ? removeAttachmentReference($.model.draft, removed) : $.model.draft;
       const preview = $.model.previews[id];
+      const full = $.model.fullImages[id];
       const commands: Array<DraftCommand> = [];
       if (preview) commands.push(RevokePreview.make({ url: preview }));
+      if (full) commands.push(RevokePreview.make({ url: full }));
       const persist = persistAttachments($, attachments, text);
       if (persist) commands.push(persist);
       const step =
@@ -5678,6 +5735,7 @@ export const ComposerNoDeps = ComposerDef.make({
         .evolve({
           attachments,
           previews: without,
+          fullImages: without,
           screenshots: without,
           imageKeys: without,
           previewing: (current) => (current === id ? null : current),
@@ -6060,14 +6118,20 @@ export const ComposerNoDeps = ComposerDef.make({
         ? step.run(SetThreadRuntimeMode.make({ threadId: $.props.threadId, runtimeMode }))
         : step;
     },
-    FailedSend: ($, { message, text, attachments, previews }) =>
-      $.model.draft.length === 0 && $.model.attachments.length === 0
-        ? writeDraft($, text, text.length, { stored: { attachments, previews } }).evolve({
-            attachments,
-            previews,
-            uploadError: message,
-          })
-        : $.evolve({ uploadError: message }),
+    // apps/web's restoreComposerDraft: the failed message comes back after anything typed since.
+    FailedSend: ($, { message, text, attachments, previews }) => {
+      const current = $.model.draft;
+      const next = current.trim().length > 0 ? `${current}\n\n${text}` : text;
+      const kept = new Set($.model.attachments.map((attachment) => attachment.id));
+      const merged = [
+        ...$.model.attachments,
+        ...attachments.filter((attachment) => !kept.has(attachment.id)),
+      ];
+      const mergedPreviews = { ...previews, ...$.model.previews };
+      return writeDraft($, next, next.length, {
+        stored: { attachments: merged, previews: mergedPreviews },
+      }).evolve({ attachments: merged, previews: mergedPreviews, uploadError: message });
+    },
     SucceededStartSideChat: ($, { threadId }) =>
       $.run(
         Router.push(AppRoute, threadRoute({ environmentId: $.props.environmentId, threadId })).pipe(
@@ -7190,7 +7254,12 @@ export const ComposerNoDeps = ComposerDef.make({
                   : "after:border-(--chat-composer-outline)",
               )
               // A sidebar thread drags as a move, so the browser picks the effect each source allows.
-              .dropTarget({ accepts: ["Files", THREAD_DRAG_TYPE] })
+              .dropTarget({
+                accepts:
+                  props.parentTakesFileDrops === true
+                    ? [THREAD_DRAG_TYPE]
+                    : ["Files", THREAD_DRAG_TYPE],
+              })
               .on("drop", ({ files, data }) => {
                 if (files.length > 0) return ComposerMessage.DroppedFiles({ files: [...files] });
                 const thread = threadOfDomKey(data[THREAD_DRAG_TYPE]);

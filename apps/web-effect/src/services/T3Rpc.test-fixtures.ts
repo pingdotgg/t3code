@@ -20,6 +20,7 @@ export const layerUnavailable = Layer.succeed(T3Rpc, {
   follow: () => Stream.die("T3Rpc is unavailable in memory mode"),
   reset: Effect.void,
   http: HttpClient.make(() => Effect.die("T3Rpc HTTP is unavailable in memory mode")),
+  signedHttp: HttpClient.make(() => Effect.die("T3Rpc HTTP is unavailable in memory mode")),
   mediaAccess: Effect.fn("T3Rpc.mediaAccess")(function* () {
     return yield* new Environments.RpcUnavailableError();
   }),

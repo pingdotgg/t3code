@@ -50,6 +50,11 @@ export class T3Rpc extends Context.Service<
     /** HTTP to the environment with its credentials; non-2xx is an error. */
     readonly http: HttpClient.HttpClient;
     /**
+     * HTTP to a URL the environment signed, such as an attachment upload: resolved against its
+     * base URL with no credentials, so it works over every connection, relay included.
+     */
+    readonly signedHttp: HttpClient.HttpClient;
+    /**
      * Where `<img>`, `EventSource` and WebSocket media reach `basePath` on the environment: by cookie
      * on this page's own server, else with a short-lived ticket minted over its prepared connection.
      */

@@ -702,6 +702,33 @@ const make = Effect.gen(function* () {
             Effect.provideService(FetchHttpClient.RequestInit, { credentials: "omit" }),
           ),
         );
+    const signedHttp = pageOrigin
+      ? sameOriginHttp
+      : sameOriginHttp.pipe(
+          HttpClient.mapRequestEffect((request) =>
+            Effect.gen(function* () {
+              const resolved = yield* id;
+              const current = yield* registry.run(resolved, currentPrepared);
+              if (Option.isNone(current)) {
+                return yield* new EnvironmentNotConnectedError({ environmentId: resolved });
+              }
+              return HttpClientRequest.prependUrl(
+                request,
+                current.value.httpBaseUrl.replace(/\/$/, ""),
+              );
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new HttpClientError.HttpClientError({
+                    reason: new HttpClientError.TransportError({ request, cause }),
+                  }),
+              ),
+            ),
+          ),
+          HttpClient.transformResponse(
+            Effect.provideService(FetchHttpClient.RequestInit, { credentials: "omit" }),
+          ),
+        );
     const mediaAccess = (basePath: string): Effect.Effect<DeviceHubAccess, MediaAccessError> =>
       pageOrigin
         ? Effect.sync(() => {
@@ -750,6 +777,7 @@ const make = Effect.gen(function* () {
       follow,
       mediaAccess,
       http,
+      signedHttp,
       reset: id.pipe(Effect.flatMap((resolved) => registry.retryNow(resolved))),
     };
   };

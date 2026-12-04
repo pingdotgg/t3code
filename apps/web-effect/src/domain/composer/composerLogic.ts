@@ -765,6 +765,14 @@ export function removeAttachmentReference(text: string, attachment: AttachmentRe
   return text.slice(0, occurrence.start) + text.slice(end);
 }
 
+/** A desktop capture's source, which only an image carries. */
+export const snapShotSourceOf = (attachment: Pick<UploadedAttachment, "source">) =>
+  attachment.source === undefined || "_tag" in attachment.source ? undefined : attachment.source;
+
+/** A long paste attached as a file. */
+export const isPastedTextAttachment = (attachment: Pick<UploadedAttachment, "source">) =>
+  attachment.source !== undefined && "_tag" in attachment.source;
+
 /** apps/web's attachmentContextRecord for each attachment the text still references. */
 export function attachmentContextRecords(
   text: string,
@@ -794,7 +802,9 @@ export function attachmentContextRecords(
         ? {
             ...base,
             kind: "image" as const,
-            ...(attachment.source === undefined ? {} : { source: attachment.source }),
+            ...(snapShotSourceOf(attachment) === undefined
+              ? {}
+              : { source: snapShotSourceOf(attachment) }),
           }
         : { ...base, kind: "file" as const },
     ];

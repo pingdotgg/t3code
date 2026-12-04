@@ -293,6 +293,7 @@ const make = Effect.gen(function* () {
   const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const visits = yield* ThreadVisits.ThreadVisits;
   const http = rpc.http;
+  const signedHttp = rpc.signedHttp;
   const getClient = rpc.client;
 
   const postBrowserSession = Effect.fn("T3Server.postBrowserSession")(function* (
@@ -533,7 +534,7 @@ const make = Effect.gen(function* () {
     const request = HttpClientRequest.post(ticket.relativeUrl).pipe(
       HttpClientRequest.bodyUint8Array(input.bytes, mimeType),
     );
-    yield* http.execute(request).pipe(
+    yield* signedHttp.execute(request).pipe(
       Effect.mapError((cause) => new T3ServerRequestError({ operation: "upload", cause })),
       Effect.asVoid,
     );

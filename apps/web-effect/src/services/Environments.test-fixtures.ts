@@ -36,6 +36,7 @@ export const makeMemory = (list: ReadonlyArray<EnvironmentEntry>) =>
         follow: () => Stream.empty,
         reset: Effect.void,
         http: HttpClient.make(() => Effect.die("HTTP is unavailable in memory mode")),
+        signedHttp: HttpClient.make(() => Effect.die("HTTP is unavailable in memory mode")),
       };
       return Environments.of({
         entries: SubscriptionRef.changes(state),
