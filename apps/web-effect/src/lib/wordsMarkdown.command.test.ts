@@ -1,0 +1,46 @@
+import { ThreadId } from "@t3tools/contracts";
+import { assert, layer } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as ThreadApiFixtures from "../services/ThreadApi.test-fixtures.ts";
+import { ResolveMarkdownImages } from "./wordsMarkdown.ts";
+
+const threadId = ThreadId.make("thread-1");
+
+layer(
+  ResolveMarkdownImages.layer.pipe(
+    Layer.provideMerge(
+      ThreadApiFixtures.makeMemory({
+        mediaFiles: {
+          "/repo/shot.png": {
+            url: "/api/assets/a/shot.png",
+            imageDimensions: { width: 1200, height: 800 },
+          },
+          "/repo/logo.svg": { url: "/api/assets/b/logo.svg" },
+        },
+      }),
+    ),
+  ),
+)("ResolveMarkdownImages", (it) => {
+  it.effect("carries the size the server read with each host image's URL, as apps/web", () =>
+    Effect.gen(function* () {
+      const resolved = yield* ResolveMarkdownImages.make({
+        threadId,
+        requests: [
+          { path: "/repo/shot.png", hostOnly: false },
+          { path: "/repo/logo.svg", hostOnly: true },
+          { path: "/repo/missing.png", hostOnly: false },
+        ],
+      }).effect;
+      assert.deepStrictEqual(resolved, {
+        _tag: "ResolvedImages",
+        images: {
+          "/repo/shot.png": { url: "/api/assets/a/shot.png", width: 1200, height: 800 },
+          "/repo/logo.svg": { url: "/api/assets/b/logo.svg" },
+          "/repo/missing.png": { url: null },
+        },
+      });
+    }),
+  );
+});

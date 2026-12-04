@@ -35,7 +35,12 @@ import {
 } from "lucide";
 import type { M } from "gt-i18n";
 
-import { FileManagerRevealKind, ThreadId } from "@t3tools/contracts";
+import {
+  type AssetResource,
+  AuthFilesystemReadScope,
+  FileManagerRevealKind,
+  ThreadId,
+} from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
@@ -76,7 +81,10 @@ import {
 } from "./syntaxTheme.ts";
 import {
   applyImages,
+  audioPath,
+  audioSourceRequest,
   imageGallery,
+  MintedMedia,
   prepareImages,
   videoRetryRequest,
   type ImageRequest,
@@ -1172,8 +1180,10 @@ interface RenderHandlers {
   readonly onRun: RunCommand;
   readonly chips: ChipMode;
   /** Host images load through asset URLs only with a resolver; otherwise they show as unavailable. */
-  readonly images: Readonly<Record<string, string | null>> | null;
+  readonly images: Readonly<Record<string, MintedMedia>> | null;
   readonly onImages: ((requests: ReadonlyArray<ImageRequest>) => void) | null;
+  /** The owner opens files: a host audio chip's name opens it in Files. */
+  readonly openFiles: boolean;
 }
 
 /**
@@ -1206,6 +1216,7 @@ function renderMarkdown(
       handlers.images !== null,
       resolve,
       input.locale ?? DEFAULT_LOCALE,
+      handlers.openFiles,
     );
     node.replaceChildren(template.content);
     const find = changeRequestReferenceAutolinker(input.changeRequest);
@@ -1329,7 +1340,14 @@ export const MountWordsMarkdown = Mount.make(
         node,
         input,
         () => generation !== current || !node.isConnected,
-        { onTableCopy: null, onRun: null, chips: "inert", images: null, onImages: null },
+        {
+          onTableCopy: null,
+          onRun: null,
+          chips: "inert",
+          images: null,
+          onImages: null,
+          openFiles: false,
+        },
       );
       return () => highlight;
     };
@@ -1356,7 +1374,7 @@ export const MountWordsMarkdown = Mount.make(
 );
 
 const ImageRequestSchema = Schema.Struct({ path: Schema.String, hostOnly: Schema.Boolean });
-const ImageUrls = Schema.Record(Schema.String, Schema.NullOr(Schema.String));
+const ImageUrls = Schema.Record(Schema.String, MintedMedia);
 const ChipGesture = Schema.Literals(["open", "open-in-editor", "menu"]);
 
 type DrawEvent =
@@ -1371,6 +1389,7 @@ type DrawEvent =
   | { readonly _tag: "run"; readonly command: string }
   | { readonly _tag: "drag"; readonly path: string }
   | { readonly _tag: "images"; readonly requests: ReadonlyArray<ImageRequest> }
+  | { readonly _tag: "openAudio"; readonly path: string }
   | { readonly _tag: "gallery"; readonly gallery: LightboxGallery }
   | { readonly _tag: "changeRequest"; readonly url: string }
   | { readonly _tag: "task"; readonly markerOffset: number; readonly checked: boolean }
@@ -1445,6 +1464,7 @@ const DrawChatMarkdown = Mount.makeStream(
           chips: input.actions ? "link" : "menu",
           images: input.images,
           onImages,
+          openFiles: input.actions,
         },
       );
       return () => highlight.pipe(Effect.andThen(showCopied));
@@ -1462,6 +1482,15 @@ const DrawChatMarkdown = Mount.makeStream(
         node.addEventListener("requestedretry", (event) => {
           const request = videoRetryRequest(event.target);
           if (request !== null) offer({ _tag: "images", requests: [request] });
+        });
+        // apps/web InlineAudioPreview mints a host file's URL once its chip is in view.
+        node.addEventListener("requestedaudiosource", (event) => {
+          const request = audioSourceRequest(event.target);
+          if (request !== null) onImages([request]);
+        });
+        node.addEventListener("requestedaudioopen", (event) => {
+          const path = audioPath(event.target);
+          if (path !== null) offer({ _tag: "openAudio", path });
         });
         // A keyboard-opened menu has no pointer, so it opens below the chip, as apps/web's.
         const pointOf = (event: MouseEvent) => {
@@ -1619,6 +1648,7 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
   PressedRunCommand: { command: Schema.String },
   PressedChangeRequestLink: { url: Schema.String },
   StartedFileChipDrag: { path: Schema.String },
+  PressedAudioFile: { path: Schema.String },
   RequestedImages: { requests: Schema.Array(ImageRequestSchema) },
   ResolvedImages: { images: ImageUrls },
   PressedImage: { gallery: LightboxGallery },
@@ -1700,21 +1730,40 @@ const WaitBeforeCopyReset = Command.make(
     ),
 );
 
+const mediaFileResource = (threadId: ThreadId, path: string, hostOnly: boolean): AssetResource =>
+  hostOnly
+    ? { _tag: "media-file", threadId, path, hostOnly: true }
+    : { _tag: "media-file", threadId, path };
+
 const mediaFileUrl = (
   api: ThreadApi.ThreadApi["Service"],
   threadId: ThreadId,
   path: string,
   hostOnly: boolean,
 ) =>
-  api
-    .assetUrl({ _tag: "media-file", threadId, path, ...(hostOnly ? { hostOnly: true } : {}) })
-    .pipe(
-      Effect.map((url): string | null => url),
-      Effect.orElseSucceed(() => null),
+  api.assetUrl(mediaFileResource(threadId, path, hostOnly)).pipe(
+    Effect.map((url): string | null => url),
+    Effect.orElseSucceed(() => null),
+  );
+
+/**
+ * apps/web's "missing-file-access": the host refused the file because this connection's session
+ * lacks the filesystem read scope (a guest or narrowed pairing link). Pairing again can fix it;
+ * minting again can't. The refusal arrives as the mint error's cause.
+ */
+const refusedFileRead = (error: unknown, depth = 0): boolean => {
+  if (typeof error !== "object" || error === null || depth > 4) return false;
+  if ("_tag" in error && error._tag === "EnvironmentAuthorizationError") {
+    return (
+      ("requiredPermission" in error && error.requiredPermission === AuthFilesystemReadScope) ||
+      ("requiredScope" in error && error.requiredScope === AuthFilesystemReadScope)
     );
+  }
+  return "cause" in error && refusedFileRead(error.cause, depth + 1);
+};
 
 /** apps/web ChatMarkdownAssetImage: each host image through a short-lived asset URL. */
-class ResolveMarkdownImages extends Command.Service<ResolveMarkdownImages>()(
+export class ResolveMarkdownImages extends Command.Service<ResolveMarkdownImages>()(
   "t3/markdown/ResolveImages",
   {
     args: { threadId: ThreadId, requests: Schema.Array(ImageRequestSchema) },
@@ -1728,8 +1777,18 @@ class ResolveMarkdownImages extends Command.Service<ResolveMarkdownImages>()(
         Effect.forEach(
           requests,
           ({ path, hostOnly }) =>
-            mediaFileUrl(api, threadId, path, hostOnly).pipe(
-              Effect.map((url) => [path, url] as const),
+            api.mintedAsset(mediaFileResource(threadId, path, hostOnly)).pipe(
+              Effect.match({
+                onSuccess: ({ url, imageDimensions }): MintedMedia =>
+                  imageDimensions === undefined
+                    ? { url }
+                    : { url, width: imageDimensions.width, height: imageDimensions.height },
+                onFailure: (error): MintedMedia =>
+                  refusedFileRead(error)
+                    ? { url: null, reason: "missing-file-access" }
+                    : { url: null },
+              }),
+              Effect.map((media) => [path, media] as const),
             ),
           { concurrency: 4 },
         ).pipe(
@@ -2002,6 +2061,17 @@ export const ChatMarkdown = Html.component({
         $.emit(ChatMarkdownEvents.RequestedOpenChangeRequest({ url })),
       StartedFileChipDrag: ($, { path }) =>
         $.props.actions === true ? $.emit(ChatMarkdownEvents.RequestedFileDrag({ path })) : $,
+      PressedAudioFile: ($, { path }) =>
+        $.props.actions === true
+          ? $.emit(
+              ChatMarkdownEvents.RequestedOpenFile({
+                path,
+                line: null,
+                column: null,
+                isDirectory: false,
+              }),
+            )
+          : $,
       RequestedImages: ($, { requests }) => {
         const threadId = $.props.threadId;
         return threadId === undefined
@@ -2056,6 +2126,8 @@ export const ChatMarkdown = Html.component({
                   return ChatMarkdownMessage.StartedFileChipDrag({ path: event.path });
                 case "images":
                   return ChatMarkdownMessage.RequestedImages({ requests: event.requests });
+                case "openAudio":
+                  return ChatMarkdownMessage.PressedAudioFile({ path: event.path });
                 case "gallery":
                   return ChatMarkdownMessage.PressedImage({ gallery: event.gallery });
                 case "changeRequest":

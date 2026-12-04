@@ -362,7 +362,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   RequestedOpenSideChat: { threadId: ThreadId },
   RequestedOpenLinkedThread: { target: LinkedThreadTarget },
   LoadedLinkedThreadTitle: { id: Schema.String, title: Schema.String },
-  ConnectedLinkedThread: { id: Schema.String },
+  ConnectedLinkedThread: { id: Schema.String, stayed: Schema.Boolean },
   FinishedTabClose: { closePanel: Schema.Boolean },
   ReceivedReopenClosed: {},
   ChangedFilePendingSave: { id: Schema.String, pending: Schema.Boolean },
@@ -770,8 +770,16 @@ const activeAfter = (surfaces: ReadonlyArray<Surface>, activeId: string, fallbac
 
 type Update = Component.Update<DiffViewModel, DiffViewMessage, DiffViewEvents, DiffViewProps>;
 
-/** Closes tabs; a side chat that never ran is deleted with its tab, unless its pane already did. */
-function closeSurfaces($: Update, ids: ReadonlyArray<string>, deleted = false) {
+/**
+ * Closes tabs; a side chat that never ran is deleted with its tab, unless its pane already did
+ * ("deleted") or the tab moves to the main screen ("moved", apps/web useOpenSurfaceInMainView).
+ */
+function closeSurfaces(
+  $: Update,
+  ids: ReadonlyArray<string>,
+  how: "closed" | "deleted" | "moved" = "closed",
+) {
+  const deleted = how === "deleted";
   const closing = $.model.surfaces.filter((surface) => ids.includes(surface.id));
   if (closing.length === 0) return $.evolve({});
   const surfaces = $.model.surfaces.filter((surface) => !ids.includes(surface.id));
@@ -790,7 +798,7 @@ function closeSurfaces($: Update, ids: ReadonlyArray<string>, deleted = false) {
   // A browser tab's server tab closes with it, and an unused side chat is deleted with its tab:
   // neither reopens.
   const discardSideChats = closing.flatMap((surface) =>
-    surface.kind === "thread" && !deleted && $.model.sideChatTabs[surface.id]?.used !== true
+    surface.kind === "thread" && how === "closed" && $.model.sideChatTabs[surface.id]?.used !== true
       ? [surface.path]
       : [],
   );
@@ -829,7 +837,8 @@ function closeSurfaces($: Update, ids: ReadonlyArray<string>, deleted = false) {
     : withPreviews.run(FinishTabClose.make({ discardSideChats, closePanel }));
 }
 
-const closeSurface = ($: Update, id: string, deleted = false) => closeSurfaces($, [id], deleted);
+const closeSurface = ($: Update, id: string, how?: "closed" | "deleted" | "moved") =>
+  closeSurfaces($, [id], how);
 
 /** Opens `surface` in front; `replace` also takes its fields over an open tab with its id. */
 function openSurface($: Update, surface: Surface, replace = false) {
@@ -1253,7 +1262,7 @@ export const DiffViewNoDeps = Html.component({
       $.evolve({ sideChatStarting: false, panelError: message }),
     ChangedSideChatTab: ($, { id, title, state, used }) =>
       $.evolve({ sideChatTabs: (tabs) => ({ ...tabs, [id]: { title, state, used } }) }),
-    DeletedSideChat: ($, { id }) => closeSurface($, id, true),
+    DeletedSideChat: ($, { id }) => closeSurface($, id, "deleted"),
     ReceivedRelations: ($, { relations }) => $.evolve({ relations }),
     ChangedGitRepository: ($, { isRepository }) => $.evolve({ gitRepository: isRepository }),
     RequestedRevealFolder: ($, { path }) =>
@@ -1374,15 +1383,20 @@ export const DiffViewNoDeps = Html.component({
         ).evolve({ tabMenu: null });
       switch (value) {
         case "open-in-main-view":
-          // apps/web useOpenSurfaceInMainView: the tab moves to the main screen.
+          // apps/web useOpenSurfaceInMainView: the tab moves to the main screen, so the way back
+          // does not show the thread beside itself.
           return surface.kind === "linked-thread"
-            ? closeSurface($, surface.id).evolve({ tabMenu: null }).run(linkedThreadRoute(surface))
+            ? closeSurface($, surface.id, "moved")
+                .evolve({ tabMenu: null })
+                .run(linkedThreadRoute(surface))
             : surface.kind === "thread"
-              ? step.emit(
-                  DiffViewEvents.RequestedOpenThread({
-                    thread: { environmentId: $.props.environmentId, threadId: surface.path },
-                  }),
-                )
+              ? closeSurface($, surface.id, "moved")
+                  .evolve({ tabMenu: null })
+                  .emit(
+                    DiffViewEvents.RequestedOpenThread({
+                      thread: { environmentId: $.props.environmentId, threadId: surface.path },
+                    }),
+                  )
               : step;
         case "copy-path":
           return surface.kind === "file" && surface.attachment === undefined
@@ -1441,16 +1455,19 @@ export const DiffViewNoDeps = Html.component({
         surface.title === title ? surface : { ...surface, title },
       ),
     // apps/web useConnectLinkedEnvironment: the thread opens where every thread of a connected
-    // environment does, so its tab is done.
-    ConnectedLinkedThread: ($, { id }) => {
+    // environment does, so its tab is done. It opens there only for a user who stayed on this
+    // page with the tab in front.
+    ConnectedLinkedThread: ($, { id, stayed }) => {
       const surface = $.model.surfaces.find((entry) => entry.id === id);
-      return surface?.kind === "linked-thread"
-        ? closeSurface($, id).emit(
+      if (surface?.kind !== "linked-thread") return $;
+      const closed = closeSurface($, id);
+      return stayed && $.model.activeId === id
+        ? closed.emit(
             DiffViewEvents.RequestedOpenThread({
               thread: { environmentId: surface.environmentId, threadId: surface.path },
             }),
           )
-        : $;
+        : closed;
     },
     RequestedAddSideChatToChat: ($, { threadId, title }) =>
       $.emit(DiffViewEvents.RequestedAddThreadToChat({ threadId, title })),
@@ -2291,11 +2308,14 @@ export const DiffViewNoDeps = Html.component({
               label: surface.label,
               theme: props.theme,
               header: false,
+              visible:
+                props.onScreen !== false && props.open !== false && surface.id === active?.id,
+              active: surface.id === active?.id,
             },
             onEmit: (event) =>
               event._tag === "LoadedTitle"
                 ? DiffViewMessage.LoadedLinkedThreadTitle({ id: surface.id, title: event.title })
-                : DiffViewMessage.ConnectedLinkedThread({ id: surface.id }),
+                : DiffViewMessage.ConnectedLinkedThread({ id: surface.id, stayed: event.stayed }),
             fallback: () =>
               h.div
                 .class("flex flex-1 items-center justify-center")

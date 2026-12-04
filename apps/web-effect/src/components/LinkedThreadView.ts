@@ -14,7 +14,7 @@ import { messagesFor } from "../i18n/messages.ts";
 import { MountWordsMarkdown } from "../lib/wordsMarkdown.ts";
 import { GetLinkedEnvironmentNames } from "../queries/GetLinkedEnvironmentNames.ts";
 import { LiveConnectedEnvironments } from "../queries/LiveConnectedEnvironments.ts";
-import { LiveLinkedThread } from "../queries/LiveLinkedThread.ts";
+import { LiveLinkedThread, LiveLinkedThreadKept } from "../queries/LiveLinkedThread.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as LinkedThreadsApi from "../services/LinkedThreadsApi.ts";
 import * as Environments from "../services/Environments.ts";
@@ -34,6 +34,16 @@ export const LinkedThreadViewProps = Schema.Struct({
   theme: Schema.Literals(["dark", "light"]),
   /** False in a right panel tab, which already names the thread (apps/web's LinkedThreadPane). */
   header: Schema.optional(Schema.Boolean),
+  /**
+   * False while it is not showing (a tab behind another, a closed panel or a hidden thread): the
+   * read stops until it shows again (apps/web's `visible`).
+   */
+  visible: Schema.optional(Schema.Boolean),
+  /**
+   * False for a tab behind another in its panel: pairing that ends then sends nobody to Add
+   * environment (apps/web's active-tab check).
+   */
+  active: Schema.optional(Schema.Boolean),
 });
 export type LinkedThreadViewProps = typeof LinkedThreadViewProps.Type;
 
@@ -45,22 +55,32 @@ export const LinkedThreadViewMessage = UiSchema.TaggedEnum({
   PressedEnterCode: {},
   ToggledRow: { id: Schema.String },
   LoadedTitle: { title: Schema.String },
-  /** `prefill` names the machine when the user pairs by hand ("manual"). */
-  FinishedConnect: { outcome: ConnectOutcome, prefill: Schema.NullOr(ConnectPrefill) },
+  /**
+   * `prefill` names the machine when the user pairs by hand ("manual"); `stayed` is whether the
+   * page is still the one pairing started on.
+   */
+  FinishedConnect: {
+    outcome: ConnectOutcome,
+    prefill: Schema.NullOr(ConnectPrefill),
+    stayed: Schema.Boolean,
+  },
 });
 
 export const LinkedThreadViewEvents = UiSchema.TaggedEnum({
   /** The thread's own title, for a tab that names it (apps/web's setLinkedThreadTitle). */
   LoadedTitle: { title: Schema.String },
-  /** This device paired with the linked environment, so the thread opens there now. */
-  Connected: {},
+  /**
+   * This device paired with the linked environment, so the thread opens there now; `stayed` is
+   * whether the user is still on the page pairing started on (apps/web moves nobody who left).
+   */
+  Connected: { stayed: Schema.Boolean },
 });
 
 /**
  * Pairs this device with the linked environment through the one that links it, as client-runtime's
  * `connectLinkedEnvironment`: a one-time credential from the link, tried at the first address
- * this device reaches. Once the environment connects, App opens the thread directly. When it
- * can't pair in one step, the machine's label and address come back for Add environment.
+ * this device reaches; otherwise the machine's label and address come back for Add environment.
+ * It also says whether the page is still the one pairing started on.
  */
 export class ConnectLinked extends Command.Service<ConnectLinked>()("t3/ConnectLinkedEnvironment", {
   args: { linkedEnvironmentId: EnvironmentId, label: Schema.String },
@@ -70,14 +90,21 @@ export class ConnectLinked extends Command.Service<ConnectLinked>()("t3/ConnectL
     Effect.gen(function* () {
       const linked = yield* LinkedThreadsApi.LinkedThreadsApi;
       const environments = yield* Environments.Environments;
+      const router = yield* Router.Router;
       return ({ linkedEnvironmentId, label: knownLabel }) =>
         Effect.gen(function* () {
+          const startedOn = router.location();
+          const stayed = () => {
+            const now = router.location();
+            return now.url === startedOn.url && now.hash === startedOn.hash;
+          };
           const finish = (outcome: "connected" | "unreachable") =>
-            LinkedThreadViewMessage.FinishedConnect({ outcome, prefill: null });
+            LinkedThreadViewMessage.FinishedConnect({ outcome, prefill: null, stayed: stayed() });
           const manual = (label: string, host: string | null) =>
             LinkedThreadViewMessage.FinishedConnect({
               outcome: "manual",
               prefill: { environmentId: linkedEnvironmentId, label, host },
+              stayed: stayed(),
             });
           const pairing = yield* linked.pairClient(linkedEnvironmentId);
           if (pairing === null) return manual(knownLabel, null);
@@ -149,6 +176,11 @@ const LinkedThreadViewBase = Html.component({
   queries: {
     thread: {
       query: LiveLinkedThread,
+      args: ({ props }) => (props.visible === false ? undefined : threadArgs(props)),
+      restore: false,
+    },
+    kept: {
+      query: LiveLinkedThreadKept,
       args: ({ props }) => threadArgs(props),
       restore: false,
       onChange: (result) => {
@@ -189,12 +221,17 @@ const LinkedThreadViewBase = Html.component({
             }),
           ),
     // apps/web useConnectLinkedEnvironment: what can't pair in one step opens Add environment in
-    // "Connect to {label}" mode; the notice's Enter code opens it again.
-    FinishedConnect: ($, { outcome, prefill }) =>
+    // "Connect to {label}" mode, unless the user went elsewhere meanwhile; the notice's Enter
+    // code opens it again.
+    FinishedConnect: ($, { outcome, prefill, stayed }) =>
       outcome === "manual" && prefill !== null
-        ? $.evolve({ connect: outcome, prefill }).run(openConnect(prefill))
+        ? stayed && $.props.active !== false
+          ? $.evolve({ connect: outcome, prefill }).run(openConnect(prefill))
+          : $.evolve({ connect: outcome, prefill })
         : outcome === "connected"
-          ? $.evolve({ connect: outcome, prefill: null }).emit(LinkedThreadViewEvents.Connected())
+          ? $.evolve({ connect: outcome, prefill: null }).emit(
+              LinkedThreadViewEvents.Connected({ stayed }),
+            )
           : $.evolve({ connect: outcome, prefill: null }),
     LoadedTitle: ($, { title }) => $.emit(LinkedThreadViewEvents.LoadedTitle({ title })),
     ToggledRow: ($, { id }) =>
@@ -213,16 +250,18 @@ const LinkedThreadViewBase = Html.component({
   },
   view: (h, state) => {
     const m = messagesFor(h.reads.i18n.locale);
-    const thread = Option.getOrNull(AsyncResult.value(h.queries.thread));
-    // A retry reopens the read: until it answers, the failure clears and the reading shows.
+    // apps/web: the view shows what the thread's read last showed; the live read says why it
+    // stopped, if it did.
+    const live = Option.getOrNull(AsyncResult.value(h.queries.thread));
+    const kept = Option.getOrNull(AsyncResult.value(h.queries.kept));
+    // A retry reopens the read: until it answers, the failure clears.
     const retrying = h.queries.thread.waiting || h.isRunning(RetryLinkedThread);
     const model = {
       ...state,
-      detail: thread?.detail ?? null,
-      working: thread?.working ?? false,
-      // A retry clears the shown failure while the read starts again.
-      error: retrying ? null : (thread?.error ?? null),
-      loaded: thread !== null && !retrying,
+      detail: kept?.detail ?? null,
+      working: kept?.working ?? false,
+      error: retrying ? null : (live?.error ?? kept?.error ?? null),
+      loaded: (kept?.detail ?? null) !== null,
       // Without names, the label falls back to "a linked environment".
       label:
         h.props.label ??
@@ -421,6 +460,7 @@ export const LinkedThreadView = Component.provide(LinkedThreadViewBase, {
   Component.provide(
     Layer.mergeAll(
       LiveLinkedThread.layer,
+      LiveLinkedThreadKept.layer,
       GetLinkedEnvironmentNames.layer,
       LiveConnectedEnvironments.layer,
     ),

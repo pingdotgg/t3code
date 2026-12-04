@@ -26,7 +26,9 @@ describe("LinkedThreadView", () => {
   it.effect("reads the stopped thread again on Try again", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(LinkedThreadView, props);
-      s.keepPending("names").loaded("thread", { detail: null, working: false, error: "gone" });
+      s.keepPending("names")
+        .loaded("kept", { detail: null, working: false, error: null })
+        .loaded("thread", { error: "gone" });
 
       s.send(LinkedThreadViewMessage.PressedRetry()).expectExact(RetryLinkedThread);
       assert.deepStrictEqual(s.pending[0]?.command.args, {
@@ -53,7 +55,8 @@ describe("LinkedThreadView", () => {
         }),
       });
       s.loaded("names", new Map([[props.linkedEnvironmentId, "Build box"]]))
-        .loaded("thread", { detail: null, working: false, error: null })
+        .loaded("kept", { detail: null, working: false, error: null })
+        .loaded("thread", { error: null })
         .send(LinkedThreadViewMessage.PressedConnect())
         .expectExact(ConnectLinked);
       assert.deepStrictEqual(s.pending[0]?.command.args, {
@@ -63,7 +66,7 @@ describe("LinkedThreadView", () => {
 
       s.resolve(
         ConnectLinked,
-        LinkedThreadViewMessage.FinishedConnect({ outcome: "manual", prefill }),
+        LinkedThreadViewMessage.FinishedConnect({ outcome: "manual", prefill, stayed: true }),
       )
         .expectExact(connectRoute)
         .resolve(Router.Push, "navigated");
@@ -83,8 +86,9 @@ describe("LinkedThreadView", () => {
       const s = yield* Story.make(LinkedThreadView, { ...tab, label: "Build box", header: false });
       s.keepPending("names")
         .loaded("environments", [{ environmentId: props.viaEnvironmentId, label: "Studio" }])
-        .loaded("thread", { detail, working: false, error: null })
+        .loaded("kept", { detail, working: false, error: null })
         .emitted(LinkedThreadViewEvents.LoadedTitle({ title: detail.title }))
+        .loaded("thread", { error: null })
         .send(LinkedThreadViewMessage.PressedConnect())
         .expectExact(ConnectLinked);
       assert.deepStrictEqual(s.pending[0]?.command.args, {
@@ -93,8 +97,85 @@ describe("LinkedThreadView", () => {
       });
       s.resolve(
         ConnectLinked,
-        LinkedThreadViewMessage.FinishedConnect({ outcome: "connected", prefill: null }),
-      ).emitted(LinkedThreadViewEvents.Connected());
+        LinkedThreadViewMessage.FinishedConnect({
+          outcome: "connected",
+          prefill: null,
+          stayed: true,
+        }),
+      ).emitted(LinkedThreadViewEvents.Connected({ stayed: true }));
     }),
+  );
+
+  it.effect("a hidden tab stops reading the thread, and keeps showing what it read", () =>
+    Effect.gen(function* () {
+      const detail = Object.values(memoryThreads)[0];
+      assert.isDefined(detail);
+      if (detail === undefined) return;
+      const { viaLabel: _, ...tab } = props;
+      const s = yield* Story.make(LinkedThreadView, {
+        ...tab,
+        label: "Build box",
+        header: false,
+        visible: false,
+      });
+      s.keepPending("names")
+        .loaded("environments", [])
+        .loaded("kept", { detail, working: false, error: null })
+        .emitted(LinkedThreadViewEvents.LoadedTitle({ title: detail.title }));
+      assert.throws(() => s.loaded("thread", { error: null }), /disabled/);
+      s.props((current) => ({ ...current, visible: true })).loaded("thread", { error: null });
+    }),
+  );
+
+  it.effect(
+    "pairing that needs a code opens Add environment only for a user still on the tab",
+    () =>
+      Effect.gen(function* () {
+        const prefill = {
+          environmentId: props.linkedEnvironmentId,
+          label: "Build box",
+          host: null,
+        };
+        const { viaLabel: _, ...tab } = props;
+        const finish = (
+          tabProps: { readonly visible: boolean; readonly active: boolean },
+          stayed: boolean,
+        ) =>
+          Effect.map(
+            Story.make(LinkedThreadView, {
+              ...tab,
+              label: "Build box",
+              header: false,
+              ...tabProps,
+            }),
+            (s) => {
+              s.keepPending("names")
+                .loaded("environments", [])
+                .loaded("kept", { detail: null, working: false, error: null });
+              if (tabProps.visible) s.loaded("thread", { error: null });
+              return s
+                .send(LinkedThreadViewMessage.PressedConnect())
+                .resolve(
+                  ConnectLinked,
+                  LinkedThreadViewMessage.FinishedConnect({ outcome: "manual", prefill, stayed }),
+                );
+            },
+          );
+        const connectRoute = Router.Push.make({
+          route: AppRoute.SettingsSection({
+            params: { section: "connections" },
+            search: { connect: "linked", label: "Build box" },
+          }),
+        });
+        // apps/web asks only that the tab is in front: a closed panel still opens it.
+        (yield* finish({ visible: false, active: true }, true))
+          .expectExact(connectRoute)
+          .resolve(Router.Push, "navigated");
+        // A tab behind another, or a page left meanwhile, opens nothing; the notice keeps Enter code.
+        const behind = yield* finish({ visible: false, active: false }, true);
+        behind.expectNone();
+        assert.deepStrictEqual(behind.model.prefill, prefill);
+        (yield* finish({ visible: true, active: true }, false)).expectNone();
+      }),
   );
 });

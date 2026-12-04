@@ -39,6 +39,13 @@ export * as EnvironmentSessions from "./environmentSessions.ts";
 const SESSION_STATE_RETRY_BASE_MS = 2_000;
 const SESSION_STATE_RETRY_MAX_MS = 60_000;
 
+/**
+ * How long a failed session state read waits before asking again, after `failures` failures in
+ * a row on one connection: doubling from 2 seconds, at most a minute.
+ */
+export const sessionStateRetryDelayMs = (failures: number) =>
+  Math.min(SESSION_STATE_RETRY_BASE_MS * 2 ** failures, SESSION_STATE_RETRY_MAX_MS);
+
 const isSessionRejectionError = Schema.is(
   Schema.Union([
     EnvironmentAuthInvalidError,
@@ -136,10 +143,7 @@ function makeEnvironmentSessionAtoms<R, E>(
             }),
           ),
           Effect.tapError(() => {
-            const delayMs = Math.min(
-              SESSION_STATE_RETRY_BASE_MS * 2 ** consecutiveFailures,
-              SESSION_STATE_RETRY_MAX_MS,
-            );
+            const delayMs = sessionStateRetryDelayMs(consecutiveFailures);
             consecutiveFailures += 1;
             return Effect.sleep(delayMs).pipe(
               Effect.andThen(Effect.sync(() => get.refreshSelf())),

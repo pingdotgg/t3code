@@ -132,6 +132,12 @@ import {
   starToastIcon,
 } from "./app/GitHubStarPrompt.ts";
 import * as GitHubStarPromptService from "../services/GitHubStarPrompt.ts";
+import * as PermissionUpdateNoticesService from "../services/PermissionUpdateNotices.ts";
+import {
+  ChoosePermissionNoticeAction,
+  parsePermissionNoticeToastId,
+  permissionNoticeActions,
+} from "./app/PermissionUpdateNotices.ts";
 import * as PromptsSent from "../services/PromptsSent.ts";
 import { Toaster, ToasterRelay } from "../ui/Toaster.ts";
 import { MoveThreadToMachine } from "./thread/ThreadHandoff.ts";
@@ -1278,6 +1284,8 @@ export const AppNoDeps = Html.component({
           ),
         ),
       PressedGitHubStarPrompt: ($, { choice }) => $.run(ChooseStarPromptAction.make({ choice })),
+      PressedPermissionNotice: ($, { environmentId, choice }) =>
+        $.run(ChoosePermissionNoticeAction.make({ environmentId, choice })),
       PressedConnectDeviceDecision: ($, { decision, linkId }) =>
         $.run(
           RunAccessAction.make({
@@ -1580,14 +1588,31 @@ export const AppNoDeps = Html.component({
               const ref = parseThreadToastId(toast.id);
               return ref === null ? null : threadToastIcon(h, ref.kind);
             },
-            onDismissed: (id) =>
-              id === GITHUB_STAR_TOAST_ID
-                ? AppMessage.PressedGitHubStarPrompt({ choice: "dismiss" })
-                : undefined,
+            onDismissed: (id) => {
+              if (id === GITHUB_STAR_TOAST_ID) {
+                return AppMessage.PressedGitHubStarPrompt({ choice: "dismiss" });
+              }
+              const permissionEnvironment = parsePermissionNoticeToastId(id);
+              return permissionEnvironment === null
+                ? undefined
+                : AppMessage.PressedPermissionNotice({
+                    environmentId: permissionEnvironment,
+                    choice: "dismiss",
+                  });
+            },
             action: (toast) => {
               if (toast.id === GITHUB_STAR_TOAST_ID) {
                 return starToastActions(messagesFor(model.locale), toast.type, (choice) =>
                   AppMessage.PressedGitHubStarPrompt({ choice }),
+                );
+              }
+              const permissionEnvironment = parsePermissionNoticeToastId(toast.id);
+              if (permissionEnvironment !== null) {
+                return permissionNoticeActions(messagesFor(model.locale), (choice) =>
+                  AppMessage.PressedPermissionNotice({
+                    environmentId: permissionEnvironment,
+                    choice,
+                  }),
                 );
               }
               // apps/web's device-approval toasts open Sharing & access to review the device.
@@ -1688,6 +1713,9 @@ export const AppNoDeps = Html.component({
       ChooseStarPromptAction.layer.pipe(
         Layer.provideMerge(GitHubStarPromptService.layer),
         Layer.provideMerge(PromptsSent.layer),
+      ),
+      ChoosePermissionNoticeAction.layer.pipe(
+        Layer.provideMerge(PermissionUpdateNoticesService.layer),
       ),
     ]),
     Component.provide(

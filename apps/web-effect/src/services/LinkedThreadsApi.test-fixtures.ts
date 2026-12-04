@@ -2,14 +2,10 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { type ThreadDetail } from "../model.ts";
-import { LinkedThreadsApi } from "./LinkedThreadsApi.ts";
+import { emptyLinkedThreadView, LinkedThreadsApi } from "./LinkedThreadsApi.ts";
 
-/** Tests: the linked threads in `threads`, read through this environment. */
-export const makeMemory = (
-  threads: Readonly<Record<string, ThreadDetail>> = {},
-  names: ReadonlyMap<EnvironmentId, string> = new Map(),
-) =>
+/** Tests: a link that names `names` and reads no thread (each read waits on a missing thread). */
+export const makeMemory = (names: ReadonlyMap<EnvironmentId, string> = new Map()) =>
   Layer.succeed(
     LinkedThreadsApi,
     LinkedThreadsApi.of({
@@ -17,17 +13,11 @@ export const makeMemory = (
         return yield* Effect.succeed(null);
       }),
       names: Effect.succeed(names),
-      follow: ({ threadId }) => {
-        const detail = threads[threadId];
-        return Stream.concat(
-          Stream.succeed({
-            detail: detail ?? null,
-            working: false,
-            error: detail === undefined ? { _tag: "ThreadMissing" } : null,
-          }),
+      follow: () =>
+        Stream.concat(
+          Stream.succeed({ ...emptyLinkedThreadView, error: { _tag: "ThreadMissing" } }),
           Stream.never,
-        );
-      },
+        ),
     }),
   );
 

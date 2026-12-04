@@ -181,13 +181,74 @@ it("a linked thread's tab closes once this device connects there, and the thread
     .send(DiffViewMessage.RequestedOpenLinkedThread({ target }))
     .resolve(PersistStoredValue, Component.noop)
     .resolve(FocusSurface, true)
-    .send(DiffViewMessage.ConnectedLinkedThread({ id: linkedTabId(target) }))
+    .send(DiffViewMessage.ConnectedLinkedThread({ id: linkedTabId(target), stayed: true }))
     .emitted(
       DiffViewEvents.RequestedOpenThread({
         thread: { environmentId: target.environmentId, threadId: target.threadId },
       }),
     );
   assert.deepStrictEqual(s.current.model.surfaces, []);
+});
+
+it("a linked thread's tab closes once paired, but moves nobody who left the page or the tab", () => {
+  const target = {
+    viaEnvironmentId: memoryEnvironmentId,
+    environmentId: EnvironmentId.make("studio"),
+    threadId: ThreadId.make("thread-remote-1"),
+    label: "Studio",
+    title: null,
+  };
+  const id = linkedTabId(target);
+  const open = () =>
+    Story.start(DiffViewNoDeps, props)
+      .keepPending("config")
+      .keepPending("diffContext")
+      .resolve(FocusSurface, true)
+      .send(DiffViewMessage.RequestedOpenLinkedThread({ target }))
+      .resolve(PersistStoredValue, Component.noop)
+      .resolve(FocusSurface, true);
+  // The page changed while pairing ran: the tab closes and nothing opens.
+  const left = open()
+    .send(DiffViewMessage.ConnectedLinkedThread({ id, stayed: false }))
+    .resolve(PersistStoredValue, Component.noop);
+  assert.deepStrictEqual(left.current.model.surfaces, []);
+  // Another tab came to the front while pairing ran.
+  const behind = open()
+    .send(DiffViewMessage.PickedAddSurface({ kind: "files" }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.ConnectedLinkedThread({ id, stayed: true }))
+    .resolve(PersistStoredValue, Component.noop)
+    .expectNone();
+  assert.deepStrictEqual(
+    behind.current.model.surfaces.map((surface) => surface.kind),
+    ["files"],
+  );
+});
+
+it("a side chat's Open in main view closes its tab and keeps the side chat", () => {
+  const threadId = ThreadId.make("thread-side-1");
+  const s = Story.start(DiffViewNoDeps, props)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.RequestedOpenSideChat({ threadId }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.RightClickedTab({ id: `thread:${threadId}`, x: 10, y: 10 }))
+    .send(DiffViewMessage.PickedTabMenuItem({ value: "open-in-main-view" }))
+    .emitted(
+      DiffViewEvents.RequestedOpenThread({
+        thread: { environmentId: props.environmentId, threadId },
+      }),
+    );
+  assert.deepStrictEqual(s.current.model.surfaces, []);
+  // Moving is not closing: the unused side chat is not deleted with its tab; the panel, now
+  // empty, closes as after any last tab.
+  assert.deepInclude(pendingOf(s), {
+    name: "t3/panel/FinishTabClose",
+    args: { discardSideChats: [], closePanel: true },
+  });
 });
 
 const linkedTabId = (target: { readonly environmentId: string; readonly threadId: string }) =>

@@ -288,7 +288,8 @@ export const voiceReadinessChanges = (sources: VoiceReadinessSources) =>
         return Stream.succeed(settled(false));
       }
       const cloud = destination === "cloud";
-      return Stream.zipLatest(
+      // Unavailable until the new choice's environment answers, as apps/web.
+      const answering = Stream.zipLatest(
         sources.connected(environmentId),
         sources.capable(environmentId, cloud ? "cloudVoiceTranscription" : "voiceTranscription"),
       ).pipe(
@@ -308,6 +309,7 @@ export const voiceReadinessChanges = (sources: VoiceReadinessSources) =>
               ),
         ),
       );
+      return Stream.concat(Stream.succeed({ ...settled(false), pending: true }), answering);
     }),
   );
 

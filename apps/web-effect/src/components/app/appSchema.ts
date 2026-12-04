@@ -13,6 +13,7 @@ import { ThemeMode, ThemePaletteId } from "../../lib/theme.ts";
 import { AppRoute } from "../../routes.ts";
 import { EnvironmentEntry } from "../../services/Environments.ts";
 import { StarPromptChoice } from "../../services/GitHubStarPrompt.ts";
+import { PermissionNoticeChoice } from "../../services/PermissionUpdateNotices.ts";
 import { PaletteLinkedThreads } from "../sidebar/sidebarSchema.ts";
 import { ThreadAsk } from "../thread/messages.ts";
 import { WorkspaceFolderTarget } from "../thread/threadWorkspace.ts";
@@ -276,6 +277,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   /** A GitHub star prompt button, or the toast closing. */
   PressedGitHubStarPrompt: { choice: StarPromptChoice },
+  /** A permission update notice's button, or its close button ("dismiss"). */
+  PressedPermissionNotice: { environmentId: EnvironmentId, choice: PermissionNoticeChoice },
   RequestedNavigateWorkspace: {
     target: Schema.Literals(["new", "pull-requests", "issues", "workflows", "usage"]),
   },

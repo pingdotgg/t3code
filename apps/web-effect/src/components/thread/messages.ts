@@ -24,6 +24,7 @@ import { QuestionAnswers, QuestionAttachments, UploadedAttachment } from "../../
 import { RestoredFile } from "../composer/composerState.ts";
 import { LinkResolution } from "../panel/openChangeRequest.ts";
 import { AttachmentTarget, LinkedThreadTarget, PanelAsk } from "../panel/panelRequest.ts";
+import { RelatedThreadOpen } from "../../services/ThreadApi.ts";
 import { SideThreadIntent } from "./sideThreadOpen.ts";
 
 const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]);
@@ -191,7 +192,12 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     worktreePath: Schema.NullOr(Schema.String),
     prompt: Schema.String,
   },
+  /**
+   * apps/web onOpenRelatedThread: a thread link of this environment. Its shell says whether it is
+   * a subagent or side chat, which opens as `PressedOpenSideThread` does.
+   */
   PressedOpenThread: { threadId: ThreadId },
+  ResolvedRelatedThread: { threadId: ThreadId, open: RelatedThreadOpen },
   /**
    * apps/web openSideThread: one of this thread's subagents or side chats, in the right panel or
    * in this thread's place as "Open subagents and side chats in" and `intent` (default a plain

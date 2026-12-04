@@ -42,6 +42,7 @@ import { AppMessage } from "./appSchema.ts";
 import { type AppState, groupedShells, shellArgs } from "./appShells.ts";
 import { ThreadNotifications } from "./ThreadNotifications.ts";
 import { GitHubStarPrompt } from "./GitHubStarPrompt.ts";
+import { PermissionUpdateNotices } from "./PermissionUpdateNotices.ts";
 import { AppearanceShortcut } from "./AppearanceShortcut.ts";
 import { ThreadViews } from "./ThreadViews.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
@@ -692,6 +693,7 @@ export function AppView(
         : null,
       ConnectDeviceNotices(h, { key: "connect-device-notices" }),
       GitHubStarPrompt(h, { key: "github-star-prompt" }),
+      PermissionUpdateNotices(h, { key: "permission-update-notices" }),
       AppearanceShortcut(h, { props: { keybindings: model.keybindings } }),
 
       ConfirmationsRelay(h, {}),

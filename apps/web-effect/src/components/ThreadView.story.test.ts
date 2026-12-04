@@ -29,6 +29,7 @@ import { AppRoute } from "../routes.ts";
 import {
   LoadEarlier,
   RenameThread,
+  ResolveRelatedThread,
   RestoreThreadBranch,
   ResumeThread,
   RetryThreadStream,
@@ -525,6 +526,99 @@ describe("ThreadView", () => {
         .emitted(ThreadViewEvents.RequestedOpenThread({ threadId: child }));
       assert.isNull(main.model.panelRequest);
     }),
+  );
+
+  it.effect("a thread link opens a subagent or side chat where the setting says, as apps/web", () =>
+    Effect.gen(function* () {
+      const child = ThreadId.make("thread-child-1");
+      const start = (settings: typeof DEFAULT_CLIENT_SETTINGS) =>
+        Effect.map(Story.make(ThreadView, props), (s) =>
+          s
+            .loaded("worktreeSetup", null)
+            .loaded("childInputs", [])
+            .loaded("config", ServerConfigFixtures.serverConfig())
+            .loaded("thread", snapshot([["m-1", "hello"]]))
+            .loaded("settings", settings),
+        );
+      // A created-thread, read-thread or sender link names only the thread: its shell decides.
+      const s = yield* start(DEFAULT_CLIENT_SETTINGS);
+      s.send(ThreadViewMessage.PressedOpenThread({ threadId: child })).expectExact(
+        ResolveRelatedThread.make({ threadId: child, shellOmitsChildren: false }),
+      );
+      s.resolve(
+        ResolveRelatedThread,
+        ThreadViewMessage.ResolvedRelatedThread({ threadId: child, open: "side" }),
+      ).emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+      assert.deepStrictEqual(s.model.panelRequest?.ask, PanelAsk.OpenSideChat({ threadId: child }));
+
+      const main = yield* start({ ...DEFAULT_CLIENT_SETTINGS, sideThreadOpenTarget: "main" });
+      main
+        .send(ThreadViewMessage.ResolvedRelatedThread({ threadId: child, open: "side" }))
+        .emitted(ThreadViewEvents.RequestedOpenThread({ threadId: child }));
+      assert.isNull(main.model.panelRequest);
+
+      // Any other thread opens in this one's place.
+      const other = yield* start(DEFAULT_CLIENT_SETTINGS);
+      other
+        .send(ThreadViewMessage.ResolvedRelatedThread({ threadId: child, open: "thread" }))
+        .emitted(ThreadViewEvents.RequestedOpenThread({ threadId: child }));
+      assert.isNull(other.model.panelRequest);
+    }),
+  );
+
+  it.effect("a newer thread link replaces one still waiting for its thread", () =>
+    Effect.gen(function* () {
+      const first = ThreadId.make("thread-child-1");
+      const second = ThreadId.make("thread-child-2");
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .loaded("config", ServerConfigFixtures.serverConfig())
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+        .send(ThreadViewMessage.PressedOpenThread({ threadId: first }))
+        .send(ThreadViewMessage.PressedOpenThread({ threadId: second }))
+        .expectExact(ResolveRelatedThread.make({ threadId: second, shellOmitsChildren: false }))
+        .resolve(
+          ResolveRelatedThread,
+          ThreadViewMessage.ResolvedRelatedThread({ threadId: second, open: "thread" }),
+        )
+        .emitted(ThreadViewEvents.RequestedOpenThread({ threadId: second }));
+    }),
+  );
+
+  it.effect(
+    "a thread link to a deleted thread says so, and one resolved off screen does nothing",
+    () =>
+      Effect.gen(function* () {
+        const child = ThreadId.make("thread-child-1");
+        const s = yield* Story.make(ThreadView, props);
+        s.loaded("worktreeSetup", null)
+          .loaded("childInputs", [])
+          .keepPending("config")
+          .loaded("thread", snapshot([["m-1", "hello"]]))
+          .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+          .send(ThreadViewMessage.ResolvedRelatedThread({ threadId: child, open: "gone" }))
+          .sent(
+            Toast.Owner,
+            Toast.add({
+              id: "related-thread-gone",
+              variant: "info",
+              title: "This thread is no longer available",
+            }),
+          );
+
+        const hidden = yield* Story.make(ThreadView, { ...props, onScreen: false });
+        hidden
+          .loaded("worktreeSetup", null)
+          .loaded("childInputs", [])
+          .keepPending("config")
+          .loaded("thread", snapshot([["m-1", "hello"]]))
+          .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+          .send(ThreadViewMessage.ResolvedRelatedThread({ threadId: child, open: "side" }))
+          .expectNone();
+        assert.isNull(hidden.model.panelRequest);
+      }),
   );
 
   it.effect("a subagent row's modifier opens it in the place the setting does not name", () =>

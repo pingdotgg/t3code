@@ -13,6 +13,7 @@ import { type ThreadRelations } from "../domain/thread/detailsData.ts";
 import { type WorktreeSetupState } from "../domain/thread/worktreeSetup.ts";
 import * as Environments from "./Environments.ts";
 import {
+  type MintedAsset,
   type ThreadApiCall,
   ThreadApi,
   ThreadApiRequestError,
@@ -38,8 +39,12 @@ export const makeMemory = (options?: {
   readonly userMessages?: ReadonlyArray<UserMessageSource & { readonly runId?: string }>;
   /** Asset URLs by attachment id; others are unavailable. */
   readonly assetUrls?: Readonly<Record<string, string>>;
+  /** Minted host media by path, with the image size the server read; others are unavailable. */
+  readonly mediaFiles?: Readonly<Record<string, MintedAsset>>;
   /** The machines a thread could move to; without them it has none. */
   readonly handoffOptions?: ReadonlyArray<ThreadHandoffOption>;
+  /** Threads that open beside the thread (subagents, side chats) or are gone; others open in place. */
+  readonly relatedThreads?: Readonly<Record<string, "side" | "gone">>;
 }) =>
   Layer.effect(
     ThreadApi,
@@ -107,6 +112,8 @@ export const makeMemory = (options?: {
         prefetch: () => Effect.void,
         projectFavicon: () => Stream.succeed(null),
         threadTitle: () => Stream.empty,
+        relatedThreadOpen: ({ threadId }) =>
+          Effect.succeed(options?.relatedThreads?.[threadId] ?? "thread"),
         assetUrl: (resource) => {
           const url =
             resource._tag === "attachment"
@@ -115,6 +122,20 @@ export const makeMemory = (options?: {
           return url === undefined
             ? Effect.fail(new Environments.RpcUnavailableError())
             : Effect.succeed(url);
+        },
+        mintedAsset: (resource) => {
+          const url =
+            resource._tag === "attachment"
+              ? options?.assetUrls?.[resource.attachmentId]
+              : resource._tag === "media-file"
+                ? options?.mediaFiles?.[resource.path]?.url
+                : undefined;
+          const imageDimensions =
+            resource._tag === "media-file"
+              ? options?.mediaFiles?.[resource.path]?.imageDimensions
+              : undefined;
+          if (url === undefined) return Effect.fail(new Environments.RpcUnavailableError());
+          return Effect.succeed(imageDimensions === undefined ? { url } : { url, imageDimensions });
         },
         absoluteAssetUrl: () => Effect.fail(new Environments.RpcUnavailableError()),
         answerSecret: (input) => record({ _tag: "answerSecret", input }),

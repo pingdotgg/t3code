@@ -56,7 +56,12 @@ import {
 } from "@t3tools/client-runtime/state/deviceHubAccess";
 import { fetchEnvironmentSessionState } from "@t3tools/client-runtime/state/session";
 import { ThreadOpens } from "@t3tools/client-runtime/state/thread-search";
-import { type AuthEnvironmentScope, EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
+import {
+  type AuthEnvironmentScope,
+  EnvironmentId,
+  sessionGrantsScope,
+  sessionHasLegacyPermissions,
+} from "@t3tools/contracts";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -286,6 +291,8 @@ export class Environments extends Context.Service<
 export interface SessionGrants {
   readonly authenticated: boolean;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  /** The session was paired before scoped permissions (contracts' `sessionHasLegacyPermissions`). */
+  readonly legacyPermissions?: boolean;
 }
 
 export class SessionGrantsError extends Schema.TaggedError<SessionGrantsError>()(
@@ -877,6 +884,7 @@ const make = Effect.gen(function* () {
         scopes: AUTH_SCOPE_OPTIONS.flatMap(({ scope }) =>
           sessionGrantsScope(state, scope) ? [scope] : [],
         ),
+        legacyPermissions: sessionHasLegacyPermissions(state),
       } satisfies SessionGrants;
     }),
   });

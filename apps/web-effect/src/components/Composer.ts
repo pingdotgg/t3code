@@ -127,7 +127,6 @@ import {
   cleanUpTranscript,
   availableFrom,
   localVoiceEnvironment,
-  settledReadiness,
   finishDictation,
   preferredSpeechLanguages,
   retryDictation,
@@ -3377,9 +3376,10 @@ const listboxLabelOf = (kind: string | undefined) =>
  * scopes, reactively: the mics follow each change. The readiness is shared, so a kept-alive
  * composer adds no request.
  */
+// Unfiltered: while a new choice's environment hasn't answered the mic reads as unavailable.
 const voiceDestinationChanges = Stream.unwrap(
   Effect.map(SettingsCoreApi.SettingsCoreApi, (core) =>
-    settledReadiness(core).pipe(
+    core.voiceReadiness.pipe(
       Stream.map((readiness) =>
         ComposerMessage.ChangedVoiceDestination({
           available: availableFrom(readiness),

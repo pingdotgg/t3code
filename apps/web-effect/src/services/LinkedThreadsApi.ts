@@ -1,4 +1,9 @@
-import { followLinkedThread, isLinkedThreadWorking } from "@t3tools/client-runtime/linked-thread";
+import {
+  followLinkedThread,
+  isLinkedThreadWorking,
+  type LinkedThreadView,
+} from "@t3tools/client-runtime/linked-thread";
+import { initialThreadStreamState } from "@t3tools/client-runtime/state/thread-stream";
 import {
   EnvironmentId,
   ThreadId,
@@ -24,6 +29,25 @@ export interface LinkedThreadState {
   readonly error: unknown;
 }
 
+/** What a linked thread's view shows of `view`. */
+export const linkedThreadState = (view: LinkedThreadView | null): LinkedThreadState => {
+  const projection = view?.thread.projection ?? null;
+  return {
+    detail: projection === null ? null : projectThreadDetail(projection),
+    working: projection !== null && isLinkedThreadWorking(projection),
+    error: view?.error ?? null,
+  };
+};
+
+/** A view that has read nothing yet. */
+export const emptyLinkedThreadView: LinkedThreadView = {
+  thread: initialThreadStreamState,
+  error: null,
+  history: { loading: false, failed: false },
+  loadedHistory: null,
+  loadEarlier: () => {},
+};
+
 export class LinkedEnvironmentNamesError extends Schema.TaggedError<LinkedEnvironmentNamesError>()(
   "LinkedEnvironmentNamesError",
   { cause: Schema.Defect() },
@@ -48,11 +72,16 @@ export class LinkedThreadsApi extends Context.Service<
     readonly pairClient: (
       linkedEnvironmentId: EnvironmentId,
     ) => Effect.Effect<PeerLinkClientPairingResult | null>;
-    /** Follows the thread read-only through `peerLinks.subscribeThread` on this environment. */
+    /**
+     * Follows the thread read-only through `peerLinks.subscribeThread` on this environment,
+     * carrying on from `previous`, what a read of it last showed. A read that ends shows why in
+     * its last view's `error`.
+     */
     readonly follow: (input: {
       readonly linkedEnvironmentId: EnvironmentId;
       readonly threadId: ThreadId;
-    }) => Stream.Stream<LinkedThreadState>;
+      readonly previous: LinkedThreadView | null;
+    }) => Stream.Stream<LinkedThreadView>;
   }
 >()("@t3tools/web-effect/services/LinkedThreadsApi") {}
 
@@ -77,31 +106,22 @@ const make = Effect.gen(function* () {
       ),
       Effect.map(({ links }) => new Map(links.map((link) => [link.environmentId, link.label]))),
     ),
-    follow: ({ linkedEnvironmentId, threadId }) => {
-      const input = {
-        environmentId: linkedEnvironmentId,
-        threadId,
-      };
-      return followLinkedThread({
-        items: rpc.follow((client) => client[WS_METHODS.peerLinksSubscribeThread](input)),
-        historyPage: (cursor) =>
-          Effect.flatMap(rpc.client, (client) =>
-            client[WS_METHODS.peerLinksThreadHistoryPage]({ ...input, cursor }),
-          ),
-      }).pipe(
-        Stream.map((view) => {
-          const projection = view.thread.projection;
-          return {
-            detail: projection === null ? null : projectThreadDetail(projection),
-            working: projection !== null && isLinkedThreadWorking(projection),
-            error: view.error,
-          } satisfies LinkedThreadState;
-        }),
-        Stream.catchCause((cause) =>
-          Stream.succeed({ detail: null, working: false, error: cause }),
-        ),
-      );
-    },
+    follow: ({ linkedEnvironmentId, threadId, previous }) =>
+      Stream.suspend(() => {
+        const input = { environmentId: linkedEnvironmentId, threadId };
+        let last = previous ?? emptyLinkedThreadView;
+        return followLinkedThread({
+          items: rpc.follow((client) => client[WS_METHODS.peerLinksSubscribeThread](input)),
+          historyPage: (cursor) =>
+            Effect.flatMap(rpc.client, (client) =>
+              client[WS_METHODS.peerLinksThreadHistoryPage]({ ...input, cursor }),
+            ),
+          previous,
+        }).pipe(
+          Stream.tap((view) => Effect.sync(() => (last = view))),
+          Stream.catchCause((cause) => Stream.succeed({ ...last, error: cause })),
+        );
+      }),
   });
 });
 

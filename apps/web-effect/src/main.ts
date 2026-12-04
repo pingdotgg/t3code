@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 
 import { App, appHostLayer } from "./components/App.ts";
 import { crashErrorOf, renderCrashPage } from "./components/app/CrashPage.ts";
+import { MarkdownAudioElement } from "./components/media/MarkdownAudio.ts";
 import { MarkdownVideoElement } from "./components/media/MarkdownVideo.ts";
 import { systemUiLanguages } from "./components/app/desktopShell.ts";
 import { loadLocale, resolveUiLocale } from "./i18n/messages.ts";
@@ -31,10 +32,12 @@ if (!root) {
   throw new Error("Missing #root element");
 }
 
-// Chat markdown's videos are `<t3-markdown-video>` elements, defined for the app's lifetime.
-const Main = Layer.merge(
+// Chat markdown's videos and audio are `<t3-markdown-video>` and `<t3-markdown-audio>` elements,
+// defined for the app's lifetime.
+const Main = Layer.mergeAll(
   BrowserHost.mount(App, Router.props(AppRoute), root),
   MarkdownVideoElement,
+  MarkdownAudioElement,
 ).pipe(
   Layer.provide(BrowserRouter.layer({ routes: AppRoute })),
   Layer.provide(appHostLayer),

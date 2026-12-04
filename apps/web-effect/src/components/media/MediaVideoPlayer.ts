@@ -12,6 +12,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { Button, LinkButton, LucideIcon } from "../../ui/index.ts";
 import { mergeClasses } from "../../ui/internal.ts";
+import { MediaSize } from "../../lib/markdown/mediaSize.ts";
 
 // apps/web's MediaVideoPlayer: native controls once the source loads, a placeholder while it is
 // minted, and "Video unavailable" with Retry and a link out when it fails. The video loads its
@@ -165,6 +166,8 @@ export const MediaVideoPlayerProps = Schema.Struct({
   className: Schema.optional(Schema.String),
   videoClassName: Schema.optional(Schema.String),
   stateClassName: Schema.optional(Schema.String),
+  /** apps/web's `style`: an authored size, on the player, the video and its loading frame. */
+  style: Schema.optional(MediaSize),
 });
 
 export const MediaVideoPlayerMessage = UiSchema.TaggedEnum({
@@ -257,6 +260,7 @@ export const MediaVideoPlayer = Html.component({
                 props.videoClassName,
               ),
             )
+            .style(props.style ?? {})
             .on("error", MediaVideoPlayerMessage.FailedVideo({ src }))
             .onMount(
               AttachVideo({
@@ -271,9 +275,11 @@ export const MediaVideoPlayer = Html.component({
                 "block aspect-video w-full rounded-lg bg-muted/60",
                 props.stateClassName,
               ),
-            );
+            )
+            .style(props.style ?? {});
     return h.span
       .class(mergeClasses("relative inline-block align-middle", props.className))
+      .style(props.style ?? {})
       .children(body);
   },
 });

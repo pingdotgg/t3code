@@ -27,7 +27,10 @@ import {
   type View,
 } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
-import { resolveSideThreadOpenTarget } from "@t3tools/client-runtime/side-thread";
+import {
+  resolveSideThreadOpenTarget,
+  type SideThreadOpenIntent,
+} from "@t3tools/client-runtime/side-thread";
 import { shouldOfferResumeCompaction } from "@t3tools/client-runtime/state/context-window";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
@@ -705,6 +708,36 @@ class RunProjectScript extends Command.Service<RunProjectScript>()("t3/RunProjec
               ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
           }),
         );
+    }),
+  );
+}
+
+/**
+ * apps/web onOpenRelatedThread's shell read: where a thread link of this environment opens. A
+ * newer click replaces one still waiting for its thread's shell, and one that finds the page
+ * changed meanwhile opens nothing.
+ */
+export class ResolveRelatedThread extends Command.Service<ResolveRelatedThread>()(
+  "t3/thread/ResolveRelatedThread",
+  {
+    args: { threadId: ThreadId, shellOmitsChildren: Schema.Boolean },
+    success: Schema.Union([ThreadViewMessage, Component.Noop]),
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      const router = yield* Router.Router;
+      return (args) =>
+        Effect.gen(function* () {
+          const startedOn = router.location();
+          const open = yield* api.relatedThreadOpen(args);
+          const now = router.location();
+          return now.url !== startedOn.url || now.hash !== startedOn.hash
+            ? Component.noop
+            : ThreadViewMessage.ResolvedRelatedThread({ threadId: args.threadId, open });
+        });
     }),
   );
 }
@@ -2502,17 +2535,35 @@ const ThreadViewBase = Html.component({
         askPanel($, PanelAsk.OpenSideChat({ threadId }), $.props.diffPanelOpen),
       ReceivedFavicon: ($, { url }) => $.evolve({ faviconUrl: url }),
       ReceivedParentTitle: ($, { title }) => $.evolve({ parentTitle: title }),
+      // apps/web onOpenRelatedThread: the thread's shell says whether it opens as a side thread.
       PressedOpenThread: ($, { threadId }) =>
-        $.emit(ThreadViewEvents.RequestedOpenThread({ threadId })),
+        $.run(
+          ResolveRelatedThread.make({
+            threadId,
+            shellOmitsChildren:
+              Option.getOrNull(AsyncResult.value($.queries.config))?.shellThreadFamilies === true,
+          }),
+        ),
+      // Waiting for a new thread's shell takes a moment; a thread no longer showing stays put.
+      ResolvedRelatedThread: ($, { threadId, open }) => {
+        if ($.props.onScreen === false) return $;
+        if (open === "gone") {
+          const m = messagesFor($.reads.i18n.locale);
+          return $.send(
+            Toast.Owner,
+            Toast.add({
+              id: "related-thread-gone",
+              variant: "info",
+              title: m(msg("This thread is no longer available")),
+            }),
+          );
+        }
+        return open === "side"
+          ? openSideThread($, threadId, "primary")
+          : $.emit(ThreadViewEvents.RequestedOpenThread({ threadId }));
+      },
       PressedOpenSideThread: ($, { threadId, intent }) =>
-        threadId !== snapshotOf($.queries.thread)?.meta.parentThreadId &&
-        resolveSideThreadOpenTarget({
-          preference: sideThreadPreference($.queries.settings),
-          intent: intent ?? "primary",
-          panelAvailable: threadId !== $.props.threadId,
-        }) === "panel"
-          ? askPanel($, PanelAsk.OpenSideChat({ threadId }), $.props.diffPanelOpen)
-          : $.emit(ThreadViewEvents.RequestedOpenThread({ threadId })),
+        openSideThread($, threadId, intent ?? "primary"),
       PressedOpenLinkedThread: ($, { target, intent }) =>
         resolveSideThreadOpenTarget({
           preference: sideThreadPreference($.queries.settings),
@@ -3687,7 +3738,12 @@ const ThreadViewBase = Html.component({
     Component.provide(SendMessage.layer),
     Component.provide(StopThread.layer),
     Component.provide(RunProjectScript.layer),
-    Component.provide([OpenPath.layer, StartNativeFileDrag.layer, OpenFileInPreview.layer]),
+    Component.provide([
+      OpenPath.layer,
+      StartNativeFileDrag.layer,
+      OpenFileInPreview.layer,
+      ResolveRelatedThread.layer,
+    ]),
     Component.provide(RenameThread.layer),
     Component.provide(SetThreadModel.layer),
     Component.provide(SetThreadInteractionMode.layer),
@@ -4054,6 +4110,31 @@ const sideThreadPreference = (
     onNone: () => "panel" as const,
     onSome: (loaded) => loaded.sideThreadOpenTarget,
   });
+
+/**
+ * apps/web openSideThread: one of this thread's subagents or side chats, in the right panel or in
+ * this thread's place as the setting and `intent` say; its own parent only in its place.
+ */
+function openSideThread<R, L>(
+  step: ThreadViewStep<R, L> & {
+    readonly props: ThreadViewProps;
+    readonly queries: {
+      readonly thread: Parameters<typeof snapshotOf>[0];
+      readonly settings: Parameters<typeof sideThreadPreference>[0];
+    };
+  },
+  threadId: ThreadId,
+  intent: SideThreadOpenIntent,
+) {
+  return threadId !== snapshotOf(step.queries.thread)?.meta.parentThreadId &&
+    resolveSideThreadOpenTarget({
+      preference: sideThreadPreference(step.queries.settings),
+      intent,
+      panelAvailable: threadId !== step.props.threadId,
+    }) === "panel"
+    ? askPanel(step, PanelAsk.OpenSideChat({ threadId }), step.props.diffPanelOpen)
+    : step.emit(ThreadViewEvents.RequestedOpenThread({ threadId }));
+}
 
 function askPanel<R, L>(step: ThreadViewStep<R, L>, ask: PanelAsk, panelOpen: boolean) {
   const seq = step.model.requestSeq + 1;

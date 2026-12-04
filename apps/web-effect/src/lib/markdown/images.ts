@@ -1,11 +1,13 @@
 import { markdownImageSourceFragment } from "@t3tools/client-runtime/markdown-images";
 import { classifyMarkdownImageSource } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
+import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { createElement, TriangleAlert } from "lucide";
 
 import type { LightboxItem } from "../../ui/ImageLightbox.ts";
+import { authoredMediaSize } from "./mediaSize.ts";
 
 // apps/web ChatMarkdownMedia: web images load as written; a host path loads only through an asset
 // URL the environment mints, never from the app's own origin.
@@ -15,10 +17,35 @@ export interface ImageRequest {
   readonly hostOnly: boolean;
 }
 
+/** Why a host file got no URL: apps/web's AssetUrlState failure `reason`, "" for any other. */
+export const MintFailure = Schema.Literals(["", "missing-file-access"]);
+
+/** A host file's minted URL, or null with why minting failed. */
+export const MintedMedia = Schema.Struct({
+  url: Schema.NullOr(Schema.String),
+  reason: Schema.optional(Schema.Literal("missing-file-access")),
+  /** The image's size, when the server read it with the mint. */
+  width: Schema.optional(Schema.Number),
+  height: Schema.optional(Schema.Number),
+});
+export type MintedMedia = typeof MintedMedia.Type;
+
+/** apps/web ChatMarkdownAssetImage's unavailableDetail, for a connection without file access. */
+export const missingFileAccessDetail = (resolve: M) =>
+  resolve(msg("This connection cannot read host files. Pair again with a new link to view it."));
+
 const IMAGE_CLASS =
   "inline-block h-auto w-auto max-h-[30rem] max-w-[min(100%,30rem)] object-contain cursor-zoom-in";
-const PENDING_CLASS =
-  "inline-block aspect-video w-full max-w-[min(100%,30rem)] rounded-lg border border-border/40 bg-muted/60";
+// apps/web's framed host image (CHAT_MARKDOWN_WORKSPACE_IMAGE_CLASS_NAME).
+const HOST_IMAGE_CLASS = `${IMAGE_CLASS} rounded-lg border border-border/40`;
+// apps/web ChatMarkdownImage's frame (CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME): a standalone image's
+// 16:9 slot while its URL is minted and it decodes, and where it says it is unavailable.
+const FRAME_CLASS =
+  "inline-block! aspect-video w-full overflow-hidden bg-muted/60 max-w-[min(100%,30rem)] rounded-lg border border-border/40 relative";
+// apps/web's inline image while its URL is minted: an empty status, no slot.
+const INLINE_PENDING_CLASS = "inline-block!";
+const HIDDEN_LOADING_CLASS = "invisible absolute inset-0 size-full";
+const WAITING_ATTR = "data-t3-image-waiting";
 
 const PATH_ATTR = "data-t3-image-path";
 
@@ -26,6 +53,11 @@ const PATH_ATTR = "data-t3-image-path";
 export const MARKDOWN_VIDEO_TAG = "t3-markdown-video";
 const VIDEO_PATH_ATTR = "data-t3-video-path";
 const VIDEO_SELECTOR = `${MARKDOWN_VIDEO_TAG}[${VIDEO_PATH_ATTR}]`;
+
+/** The web component `components/media/MarkdownAudio.ts` publishes: apps/web's InlineAudioPreview. */
+export const MARKDOWN_AUDIO_TAG = "t3-markdown-audio";
+const AUDIO_PATH_ATTR = "data-t3-audio-path";
+const AUDIO_SELECTOR = `${MARKDOWN_AUDIO_TAG}[${AUDIO_PATH_ATTR}]`;
 
 /** apps/web markdownImageCopy: an image as Markdown, its destination escaped when it must be. */
 export function markdownImageCopy(alt: string, src: string, title: string | null): string {
@@ -49,35 +81,260 @@ const protocolRelative = (src: string) =>
     ? `${typeof window !== "undefined" && window.location.protocol === "http:" ? "http:" : "https:"}${src}`
     : src;
 
+const copyOf = (img: HTMLImageElement, alt: string) =>
+  markdownImageCopy(alt, img.getAttribute("src") ?? "", img.getAttribute("title"));
+
 function videoElement(img: HTMLImageElement, alt: string, locale: string): HTMLElement {
   const video = document.createElement(MARKDOWN_VIDEO_TAG);
   // The player's own box lays out; the element only carries the copy source.
   video.className = "contents";
   video.setAttribute("label", alt);
   video.setAttribute("locale", locale);
-  video.setAttribute(
-    "data-markdown-copy",
-    markdownImageCopy(alt, img.getAttribute("src") ?? "", img.getAttribute("title")),
-  );
+  video.setAttribute("data-markdown-copy", copyOf(img, alt));
+  // apps/web sizes the player from the `<img width height>` it was written as.
+  for (const name of ["width", "height"]) {
+    const value = img.getAttribute(name);
+    if (value !== null) video.setAttribute(name, value);
+  }
   return video;
 }
 
-function imageFallback(
+type FallbackKind = "image" | "video" | "audio";
+
+/** apps/web ChatMarkdownMediaUnavailableLabel: "⚠ Image unavailable · alt · detail". */
+function unavailableLabel(
   alt: string,
   resolve: M,
-  kind: "image" | "video" = "image",
+  kind: FallbackKind,
+  detail: string | undefined,
 ): HTMLSpanElement {
-  const span = document.createElement("span");
-  span.className =
-    "inline-flex items-center gap-1.5 rounded-md border border-border/40 bg-muted/40 px-2 py-1 text-xs text-muted-foreground";
-  span.setAttribute("data-thread-find-ignore", "");
-  span.append(
-    createElement(TriangleAlert, { width: 14, height: 14, "aria-hidden": "true" }),
-    [kind === "video" ? resolve(msg("Video unavailable")) : resolve(msg("Image unavailable")), alt]
+  const label = document.createElement("span");
+  label.className = "inline-flex items-center gap-1.5";
+  label.setAttribute("data-thread-find-ignore", "");
+  const icon = createElement(TriangleAlert, { "aria-hidden": "true" });
+  icon.setAttribute("class", "size-3.5 shrink-0");
+  label.append(
+    icon,
+    [
+      kind === "audio"
+        ? resolve(msg("Audio unavailable"))
+        : kind === "video"
+          ? resolve(msg("Video unavailable"))
+          : resolve(msg("Image unavailable")),
+      alt,
+      detail,
+    ]
       .filter(Boolean)
       .join(" · "),
   );
+  return label;
+}
+
+/** apps/web ChatMarkdownImageFallback: an inline image, video or audio that is unavailable. */
+function imageFallback(
+  alt: string,
+  resolve: M,
+  kind: FallbackKind = "image",
+  detail?: string,
+  copyMarkdown?: string,
+): HTMLSpanElement {
+  const span = document.createElement("span");
+  span.className =
+    "inline-block! rounded-md border border-border/40 bg-muted/40 px-2 py-1 text-xs text-muted-foreground";
+  if (copyMarkdown !== undefined) span.setAttribute("data-markdown-copy", copyMarkdown);
+  span.append(unavailableLabel(alt, resolve, kind, detail));
   return span;
+}
+
+/** apps/web ChatMarkdownImage's failed standalone frame: the label centred in the 16:9 slot. */
+function failFrame(frame: HTMLElement, alt: string, resolve: M, detail?: string) {
+  frame.setAttribute("role", "alert");
+  frame.removeAttribute("aria-label");
+  const center = document.createElement("span");
+  center.className =
+    "flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground";
+  center.append(unavailableLabel(alt, resolve, "image", detail));
+  frame.replaceChildren(center);
+}
+
+/** The frame (standalone) or empty status (inline) an image waits in; the image stays inside. */
+function waitInFrame(img: HTMLImageElement, resolve: M, standalone: boolean): HTMLSpanElement {
+  const frame = document.createElement("span");
+  frame.className = standalone ? FRAME_CLASS : INLINE_PENDING_CLASS;
+  frame.setAttribute(WAITING_ATTR, "");
+  frame.setAttribute("role", "status");
+  frame.setAttribute("aria-label", resolve(msg("Loading image")));
+  const copy = img.dataset.markdownCopy;
+  // The frame copies as the image until the image takes its place.
+  if (copy !== undefined) frame.dataset.markdownCopy = copy;
+  img.removeAttribute("data-markdown-copy");
+  if (standalone) frame.style.cssText = img.style.cssText;
+  img.className = HIDDEN_LOADING_CLASS;
+  img.hidden = !standalone;
+  img.replaceWith(frame);
+  frame.append(img);
+  return frame;
+}
+
+const waitingFrameOf = (img: HTMLImageElement) =>
+  img.parentElement?.hasAttribute(WAITING_ATTR) === true ? img.parentElement : null;
+
+/**
+ * apps/web drops an image's own `style`, `width` and `height` and sizes it from the last two
+ * (authoredImageSizeStyle); a host image's loading frame takes the same size, so nothing jumps.
+ */
+function applyAuthoredSize(img: HTMLImageElement) {
+  const size = authoredMediaSize(img.getAttribute("width"), img.getAttribute("height"));
+  img.removeAttribute("style");
+  img.removeAttribute("width");
+  img.removeAttribute("height");
+  if (size === null) return;
+  Object.assign(img.style, size);
+  img.dataset.t3AuthoredSize = "";
+}
+
+// apps/web markStandaloneImages (packages/shared markdownHast): an image alone in its block, or a
+// raw-HTML image block with nothing inline on its line, holds a loading frame.
+const STANDALONE_IMAGE_BLOCKS = new Set([
+  "P",
+  "DIV",
+  "LI",
+  "TD",
+  "TH",
+  "FIGURE",
+  "CENTER",
+  "BLOCKQUOTE",
+]);
+const BLOCK_ELEMENTS = new Set([
+  ...STANDALONE_IMAGE_BLOCKS,
+  ...[
+    "address",
+    "article",
+    "aside",
+    "dd",
+    "details",
+    "dialog",
+    "dl",
+    "dt",
+    "figcaption",
+    "footer",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hr",
+    "main",
+    "nav",
+    "ol",
+    "pre",
+    "section",
+    "summary",
+    "table",
+    "ul",
+  ].map((tag) => tag.toUpperCase()),
+]);
+
+const meaningfulChildren = (node: Node): Array<ChildNode> =>
+  Array.from(node.childNodes).filter(
+    (child) => !(child.nodeType === Node.TEXT_NODE && (child.textContent ?? "").trim() === ""),
+  );
+
+function soleImage(node: Node): HTMLImageElement | undefined {
+  const children = meaningfulChildren(node);
+  if (children.length !== 1) return undefined;
+  const only = children[0];
+  if (!(only instanceof Element)) return undefined;
+  if (only instanceof HTMLImageElement) return only;
+  return ["A", "STRONG", "EM", "PICTURE"].includes(only.tagName) ? soleImage(only) : undefined;
+}
+
+const isBlockOrEdge = (node: ChildNode | undefined) =>
+  node === undefined || (node instanceof Element && BLOCK_ELEMENTS.has(node.tagName));
+
+function markStandaloneImages(root: ParentNode) {
+  const children = meaningfulChildren(root).filter((child) => child.nodeType !== Node.COMMENT_NODE);
+  children.forEach((child, index) => {
+    if (isBlockOrEdge(child)) return;
+    const image =
+      child instanceof HTMLImageElement
+        ? child
+        : child instanceof Element && ["A", "STRONG", "EM", "PICTURE"].includes(child.tagName)
+          ? soleImage(child)
+          : undefined;
+    if (image && isBlockOrEdge(children[index - 1]) && isBlockOrEdge(children[index + 1])) {
+      image.dataset.t3Standalone = "";
+    }
+  });
+  for (const block of root.querySelectorAll(
+    [...STANDALONE_IMAGE_BLOCKS].map((tag) => tag.toLowerCase()).join(","),
+  )) {
+    const image = soleImage(block);
+    if (image) image.dataset.t3Standalone = "";
+  }
+}
+
+/**
+ * apps/web ChatMarkdownImage: a standalone image waits, hidden, in a 16:9 frame (or its known
+ * size) until it decodes, then takes the frame's place; one that fails says so in the frame. An
+ * inline image shows at once and becomes the unavailable chip if it fails.
+ */
+function showWhenDecoded(img: HTMLImageElement, className: string, resolve: M) {
+  const alt = img.alt;
+  const standalone = img.dataset.t3Standalone !== undefined;
+  const waiting = waitingFrameOf(img);
+  const copy = waiting?.dataset.markdownCopy ?? img.dataset.markdownCopy;
+  const reveal = () => {
+    img.className = className;
+    img.hidden = false;
+    if (copy !== undefined) img.dataset.markdownCopy = copy;
+    makeExpandable(img, resolve);
+  };
+  if (!standalone) {
+    if (waiting !== null) waiting.replaceWith(img);
+    reveal();
+    img.addEventListener(
+      "error",
+      () => img.replaceWith(imageFallback(alt, resolve, "image", undefined, copy)),
+      { once: true },
+    );
+    return;
+  }
+  const frame = waiting ?? waitInFrame(img, resolve, true);
+  // A host image's frame takes the size its URL brought.
+  frame.style.cssText = img.style.cssText;
+  img.addEventListener(
+    "load",
+    () => {
+      reveal();
+      frame.replaceWith(img);
+    },
+    { once: true },
+  );
+  img.addEventListener("error", () => failFrame(frame, alt, resolve), { once: true });
+}
+
+/** apps/web ChatMarkdown's audio: a file of the thread plays from its minted URL, opens in Files. */
+function audioElement(
+  img: HTMLImageElement,
+  raw: string,
+  alt: string,
+  filePath: string | null,
+  locale: string,
+  canOpenFiles: boolean,
+): HTMLElement {
+  const audio = document.createElement(MARKDOWN_AUDIO_TAG);
+  const name = (filePath ?? raw.split(/[?#]/, 1)[0] ?? "").split(/[\\/]/).at(-1) || alt || "Audio";
+  audio.setAttribute("name", name);
+  audio.setAttribute("locale", locale);
+  audio.setAttribute("data-markdown-copy", copyOf(img, alt));
+  if (filePath !== null) {
+    audio.setAttribute(AUDIO_PATH_ATTR, filePath);
+    if (canOpenFiles) audio.setAttribute("openable", "true");
+  }
+  return audio;
 }
 
 function makeExpandable(img: HTMLImageElement, resolve: M) {
@@ -94,8 +351,9 @@ function makeExpandable(img: HTMLImageElement, resolve: M) {
 
 /**
  * Runs on the inert template before it is attached, so a host path never loads from the app's
- * origin. Videos become apps/web's player; other non-image files become links the file chips pick
- * up; a host image or video waits for its URL.
+ * origin. Videos become apps/web's player and audio its chip; other non-image files become links
+ * the file chips pick up; a host image or video waits for its URL, and host audio asks for its
+ * URL once it scrolls into view.
  */
 export function prepareImages(
   root: ParentNode,
@@ -103,14 +361,28 @@ export function prepareImages(
   canResolve: boolean,
   resolve: M,
   locale: string,
+  canOpenFiles = false,
 ): void {
+  markStandaloneImages(root);
   for (const img of root.querySelectorAll<HTMLImageElement>("img")) {
     // A context chip's thumbnail is a minted URL its owner drew, not markdown.
     if (img.closest("pre") !== null || img.dataset.contextChipThumbnail !== undefined) continue;
     const raw = img.getAttribute("src");
     const alt = img.getAttribute("alt") ?? "";
     const source = classifyMarkdownImageSource(raw, cwd);
-    if (raw !== null && mediaKindFromPath(raw) === "video") {
+    const kind = raw === null ? null : mediaKindFromPath(raw);
+    if (raw !== null && kind === "audio") {
+      const filePath = source._tag === "WorkspaceFile" ? source.path : null;
+      if (source._tag !== "Direct" && !(filePath !== null && canResolve)) {
+        img.replaceWith(imageFallback(alt, resolve, "audio", undefined, copyOf(img, alt)));
+        continue;
+      }
+      const audio = audioElement(img, raw, alt, filePath, locale, canOpenFiles);
+      if (source._tag === "Direct") audio.setAttribute("src", protocolRelative(source.uri));
+      img.replaceWith(audio);
+      continue;
+    }
+    if (raw !== null && kind === "video") {
       if (source._tag === "Direct") {
         const video = videoElement(img, alt, locale);
         video.setAttribute("src", protocolRelative(source.uri));
@@ -130,9 +402,11 @@ export function prepareImages(
       continue;
     }
     if (source._tag === "Direct") {
+      applyAuthoredSize(img);
       img.loading = "lazy";
-      img.className = IMAGE_CLASS;
-      makeExpandable(img, resolve);
+      img.decoding = "async";
+      img.dataset.markdownCopy ??= copyOf(img, alt);
+      showWhenDecoded(img, IMAGE_CLASS, resolve);
       continue;
     }
     if (source._tag === "WorkspaceFile" && mediaKindFromPath(source.path) !== "image" && raw) {
@@ -143,56 +417,93 @@ export function prepareImages(
       continue;
     }
     if (source._tag === "WorkspaceFile" && canResolve) {
+      applyAuthoredSize(img);
+      img.dataset.markdownCopy = copyOf(img, alt);
       img.removeAttribute("src");
       img.setAttribute(PATH_ATTR, source.path);
       if (source.relative) img.dataset.t3ImageHostOnly = "";
-      img.className = PENDING_CLASS;
+      waitInFrame(img, resolve, img.dataset.t3Standalone !== undefined);
       continue;
     }
     img.replaceWith(imageFallback(alt, resolve));
   }
 }
 
-/** Gives waiting images and videos their minted URLs; returns the paths still without one. */
+const detailOf = (media: MintedMedia | undefined, resolve: M) =>
+  media?.reason === "missing-file-access" ? missingFileAccessDetail(resolve) : undefined;
+
+/** Writes only changes: every write re-renders the element's player. */
+const setAttribute = (element: Element, name: string, value: string) => {
+  if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+};
+
+/**
+ * Gives waiting images, videos and audio their minted URLs; returns the image and video paths
+ * still without one. Audio is left out: it asks for its URL once it is in view.
+ */
 export function applyImages(
   root: ParentNode,
-  images: Readonly<Record<string, string | null>>,
+  images: Readonly<Record<string, MintedMedia>>,
   resolve: M,
 ): Array<ImageRequest> {
   const pending = new Map<string, ImageRequest>();
   for (const video of root.querySelectorAll<HTMLElement>(VIDEO_SELECTOR)) {
     const path = video.getAttribute(VIDEO_PATH_ATTR) ?? "";
-    if (!(path in images)) {
+    const media = images[path];
+    if (media === undefined) {
       pending.set(path, { path, hostOnly: video.dataset.t3ImageHostOnly !== undefined });
       continue;
     }
-    const url = images[path];
-    const src =
-      url === null || url === undefined ? "" : url + (video.dataset.t3VideoFragment ?? "");
-    // Every write re-renders the player, so only changes are written.
-    if (video.getAttribute("src") !== src) video.setAttribute("src", src);
-    const unavailable = src === "" ? "true" : "false";
-    if (video.getAttribute("unavailable") !== unavailable) {
-      video.setAttribute("unavailable", unavailable);
-    }
+    setAttribute(
+      video,
+      "src",
+      media.url === null ? "" : media.url + (video.dataset.t3VideoFragment ?? ""),
+    );
+    setAttribute(video, "reason", media.reason ?? "");
+    setAttribute(video, "unavailable", media.url === null ? "true" : "false");
+  }
+  for (const audio of root.querySelectorAll<HTMLElement>(AUDIO_SELECTOR)) {
+    const media = images[audio.getAttribute(AUDIO_PATH_ATTR) ?? ""];
+    if (media === undefined) continue;
+    setAttribute(audio, "src", media.url ?? "");
+    setAttribute(audio, "unavailable", media.url === null ? "true" : "false");
   }
   for (const img of root.querySelectorAll<HTMLImageElement>(`img[${PATH_ATTR}]:not([src])`)) {
     const path = img.getAttribute(PATH_ATTR) ?? "";
-    if (!(path in images)) {
+    const media = images[path];
+    if (media === undefined) {
       pending.set(path, { path, hostOnly: img.dataset.t3ImageHostOnly !== undefined });
       continue;
     }
-    const url = images[path];
-    if (url === null || url === undefined) {
-      img.replaceWith(imageFallback(img.alt, resolve));
+    if (media.url === null) {
+      // apps/web: a standalone image says so in its frame, an inline one becomes the chip.
+      const frame = waitingFrameOf(img);
+      if (frame !== null && img.dataset.t3Standalone !== undefined) {
+        failFrame(frame, img.alt, resolve, detailOf(media, resolve));
+      } else {
+        (frame ?? img).replaceWith(
+          imageFallback(
+            img.alt,
+            resolve,
+            "image",
+            detailOf(media, resolve),
+            frame?.dataset.markdownCopy,
+          ),
+        );
+      }
       continue;
     }
-    img.addEventListener("error", () => img.replaceWith(imageFallback(img.alt, resolve)), {
-      once: true,
-    });
-    img.src = url;
-    img.className = IMAGE_CLASS;
-    makeExpandable(img, resolve);
+    // apps/web: an authored size wins; else the size the server read sizes the image and frame.
+    if (img.dataset.t3AuthoredSize === undefined) {
+      const known = authoredMediaSize(
+        media.width === undefined ? null : String(media.width),
+        media.height === undefined ? null : String(media.height),
+      );
+      if (known !== null) Object.assign(img.style, known);
+    }
+    img.decoding = "async";
+    img.src = media.url;
+    showWhenDecoded(img, HOST_IMAGE_CLASS, resolve);
   }
   return [...pending.values()];
 }
@@ -227,4 +538,16 @@ export function videoRetryRequest(target: EventTarget | null): ImageRequest | nu
   const path = video?.getAttribute(VIDEO_PATH_ATTR);
   if (video == null || path == null) return null;
   return { path, hostOnly: video.dataset.t3ImageHostOnly !== undefined };
+}
+
+/** The host audio file whose chip came into view, to mint its URL. */
+export function audioSourceRequest(target: EventTarget | null): ImageRequest | null {
+  const path = audioPath(target);
+  return path === null ? null : { path, hostOnly: false };
+}
+
+/** The host audio file a chip asked to open in the Files panel. */
+export function audioPath(target: EventTarget | null): string | null {
+  if (!(target instanceof Element)) return null;
+  return target.closest<HTMLElement>(AUDIO_SELECTOR)?.getAttribute(AUDIO_PATH_ATTR) ?? null;
 }

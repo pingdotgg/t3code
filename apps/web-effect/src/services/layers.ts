@@ -18,6 +18,7 @@ import * as OnboardingApi from "./OnboardingApi.ts";
 import * as DeviceApi from "./DeviceApi.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as LinkedThreadsApi from "./LinkedThreadsApi.ts";
+import * as LinkedThreadViews from "./LinkedThreadViews.ts";
 import * as LinkedEnvironments from "./LinkedEnvironments.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import * as T3Connect from "./T3Connect.ts";
@@ -57,6 +58,7 @@ export const layer = Layer.mergeAll(
   OnboardingApi.layer.pipe(Layer.provide(settingsCore)),
   DeviceApi.layer,
   LinkedThreadsApi.layer,
+  LinkedThreadViews.layer,
   LinkedEnvironments.layer,
   ProjectFavicons.layer,
   T3Connect.layer,

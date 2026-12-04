@@ -27,6 +27,7 @@ import * as ProjectFaviconsFixtures from "./ProjectFavicons.test-fixtures.ts";
 import * as T3RpcFixtures from "./T3Rpc.test-fixtures.ts";
 import * as ServerConfigFixtures from "./ServerConfig.test-fixtures.ts";
 import * as LinkedThreadsApiFixtures from "./LinkedThreadsApi.test-fixtures.ts";
+import * as LinkedThreadViews from "./LinkedThreadViews.ts";
 import * as LinkedEnvironmentsFixtures from "./LinkedEnvironments.test-fixtures.ts";
 import * as DeviceApiFixtures from "./DeviceApi.test-fixtures.ts";
 import * as PreviewApiFixtures from "./PreviewApi.test-fixtures.ts";
@@ -79,6 +80,7 @@ export const makeMemory = (
     OnboardingApiFixtures.layerMemory,
     DeviceApiFixtures.layerMemory,
     LinkedThreadsApiFixtures.layerMemory,
+    LinkedThreadViews.layer,
     LinkedEnvironmentsFixtures.layerMemory,
     ProjectFaviconsFixtures.layerMemory,
     ServerConfigFixtures.layerMemory,

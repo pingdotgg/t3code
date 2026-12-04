@@ -24,6 +24,7 @@ import {
   holdWorktreeSetupSnapshot,
   type HeldWorktreeSetup,
 } from "@t3tools/client-runtime/worktree-setup";
+import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { isProjectFaviconFallbackUrl } from "@t3tools/shared/projectFavicon";
 import {
   CheckpointId,
@@ -41,6 +42,7 @@ import {
   type MessageId,
   type OrchestrationMessageContext,
   type GitStackedAction,
+  type AssetImageDimensions,
   type AssetResource,
   type McpAppCallToolResult,
   type McpAppToolInfo,
@@ -155,6 +157,13 @@ export type ThreadApiCall =
       readonly turnItemId?: TurnItemId;
     }
   | { readonly _tag: "startHandoff"; readonly input: ThreadHandoffStartInput };
+
+/** Where a thread link opens a thread of this environment: see `ThreadApi.relatedThreadOpen`. */
+export const RelatedThreadOpen = Schema.Literals(["side", "thread", "gone"]);
+export type RelatedThreadOpen = typeof RelatedThreadOpen.Type;
+
+// apps/web RELATED_THREAD_SHELL_WAIT_MS: a just-launched child can reach a timeline before its shell.
+const RELATED_THREAD_SHELL_WAIT = "1 second";
 
 /** apps/web threadHandoffEnvironment.start: the machine, and the project and request it answers. */
 export interface ThreadHandoffStartInput {
@@ -316,6 +325,12 @@ type RequestError = ThreadApiRequestError | Environments.ClientError;
 export const threadApiErrorText = (error: { readonly _tag: string; readonly message: string }) =>
   isThreadApiRequestError(error) ? `${error.message}: ${String(error.cause)}` : error.message;
 
+/** A minted asset URL, and the image's size when the server read one. */
+export interface MintedAsset {
+  readonly url: string;
+  readonly imageDimensions?: AssetImageDimensions;
+}
+
 export class ThreadApi extends Context.Service<
   ThreadApi,
   {
@@ -412,6 +427,16 @@ export class ThreadApi extends Context.Service<
     ) => Stream.Stream<ThreadRelations, Environments.ClientError>;
     /** A thread's title from the environment's shell, or looked up once when the shell omits it. */
     readonly threadTitle: (threadId: ThreadId) => Stream.Stream<string>;
+    /**
+     * How apps/web onOpenRelatedThread opens a thread of this environment, from its shell: "side"
+     * for a subagent or side chat, "gone" when it was deleted or the live shell no longer lists
+     * it. A thread the shell has not synced yet is waited for briefly. `shellOmitsChildren` is
+     * the server's `shellThreadFamilies`: such a shell can leave idle subagents out.
+     */
+    readonly relatedThreadOpen: (input: {
+      readonly threadId: ThreadId;
+      readonly shellOmitsChildren: boolean;
+    }) => Effect.Effect<RelatedThreadOpen>;
     /** The project's own icon file, shared with the sidebar's; null when it has none. */
     /** The folder's icon: `faviconPath` when the project names one, else the one the server finds. */
     readonly projectFavicon: (
@@ -473,6 +498,10 @@ export class ThreadApi extends Context.Service<
     readonly assetUrl: (
       resource: AssetResource,
     ) => Effect.Effect<string, AssetUrlError | Environments.ClientError>;
+    /** `assetUrl` with the image's size when the server read it, as apps/web's AssetUrlState. */
+    readonly mintedAsset: (
+      resource: AssetResource,
+    ) => Effect.Effect<MintedAsset, AssetUrlError | Environments.ClientError>;
     /**
      * apps/web openFileInPreview's address: an absolute URL on the environment's own origin, so
      * the integrated browser loads it wherever the environment runs.
@@ -1201,6 +1230,38 @@ const make = Effect.gen(function* () {
         Stream.filter((title) => title.length > 0),
         Stream.changes,
       ),
+    relatedThreadOpen: Effect.fn("ThreadApi.relatedThreadOpen")(function* ({
+      threadId,
+      shellOmitsChildren,
+    }) {
+      const ref = yield* refOf(threadId);
+      const reads = shells.changes(ref.environmentId).pipe(
+        Stream.map((state) => ({
+          live: state.status === "live",
+          shell: selectThreadShell(Option.getOrNull(state.snapshot), ref),
+        })),
+      );
+      const read = Stream.runHead(reads);
+      let seen = yield* read;
+      if (
+        !shellOmitsChildren &&
+        Option.isSome(seen) &&
+        seen.value.live &&
+        seen.value.shell === null
+      ) {
+        const synced = yield* reads.pipe(
+          Stream.filter((next) => next.shell !== null),
+          Stream.runHead,
+          Effect.timeoutOption(RELATED_THREAD_SHELL_WAIT),
+          Effect.map(Option.flatten),
+        );
+        seen = Option.isSome(synced) ? synced : yield* read;
+      }
+      const live = Option.isSome(seen) && seen.value.live;
+      const shell = Option.isSome(seen) ? seen.value.shell : null;
+      if (shell === null ? !shellOmitsChildren && live : shell.deletedAt !== null) return "gone";
+      return sideThreadKindOf(shell) === null ? "thread" : "side";
+    }),
     projectFavicon: (cwd, faviconPath) =>
       Stream.unwrap(
         Effect.map(environmentId, (environment) =>
@@ -1223,6 +1284,15 @@ const make = Effect.gen(function* () {
     assetUrl: (resource) =>
       rpc.run(minter.mint({ resource })).pipe(
         Effect.map((result) => result.relativeUrl),
+        Effect.mapError((cause) => new AssetUrlError({ resource: resource._tag, cause })),
+      ),
+    mintedAsset: (resource) =>
+      rpc.run(minter.mint({ resource })).pipe(
+        Effect.map((result): MintedAsset =>
+          result.imageDimensions === undefined
+            ? { url: result.relativeUrl }
+            : { url: result.relativeUrl, imageDimensions: result.imageDimensions },
+        ),
         Effect.mapError((cause) => new AssetUrlError({ resource: resource._tag, cause })),
       ),
     absoluteAssetUrl: (resource) =>

@@ -19,6 +19,9 @@ const props = {
   label: "clip",
   originalUrl: "http://localhost:5963/clip.mp4",
   unavailable: "false",
+  reason: "",
+  width: "",
+  height: "",
   locale: "",
 } as const;
 
@@ -61,4 +64,41 @@ it.effect("the player's Retry asks the message to mint the URL again", () =>
       MarkdownVideoEvents.RequestedRetry(),
     );
   }),
+);
+
+it.effect("a video written as <img width height> keeps that size, inside chat's bounds", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(MarkdownVideo, { ...props, width: "837", height: "400" });
+    const size =
+      "width:837px;height:auto;aspect-ratio:837 / 400;max-width:min(100%, 30rem, 62.775rem)";
+    yield* play.expect(HtmlLocator.label("clip")).toHaveAttribute("style", size);
+    const loading = yield* HtmlPlay.make(MarkdownVideo, {
+      ...props,
+      src: "",
+      width: "837",
+      height: "400",
+    });
+    // The loading frame takes the same box, so nothing jumps when the URL arrives.
+    yield* loading
+      .expect(HtmlLocator.role("status", { name: "Loading video" }))
+      .toHaveAttribute("style", size);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a host video this connection cannot read says why, and offers no Retry", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(MarkdownVideo, {
+      ...props,
+      src: "",
+      originalUrl: "",
+      unavailable: "true",
+      reason: "missing-file-access",
+    });
+    yield* play
+      .expect(HtmlLocator.role("alert"))
+      .toHaveText(
+        "Video unavailable · clip · This connection cannot read host files. Pair again with a new link to view it.",
+      );
+    yield* play.expect(HtmlLocator.role("button", { name: "Retry video" })).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
 );
