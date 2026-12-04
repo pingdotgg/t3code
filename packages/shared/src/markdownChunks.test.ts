@@ -946,6 +946,31 @@ describe("chunked Markdown footnotes", () => {
   });
 
   it.each([
+    ["a numbered item", "100. Source details\n\n     [^b]: Numbered\n     note"],
+    ["a bullet item", "- Source details\n\n  [^b]: Listed note"],
+    ["a nested item", "- Sources\n  1. Details\n\n     [^b]: Nested note"],
+  ])("collects a footnote definition from a later paragraph of %s", (_name, list) => {
+    const source = `Real[^b]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${list}`;
+    const { chunks, definitions, footnotes } = splitMarkdown(source);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(footnotes?.chunkRefs.flat()).toEqual(["b"]);
+    const section = buildMarkdownFootnotesSection(definitions, footnotes)!;
+    const definitionStart = section.text.indexOf("[^b]:");
+    expect(section.fileOffset(definitionStart)).toBe(source.indexOf("[^b]:"));
+    const parser = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
+    const footnotesHtml = (text: string) =>
+      /<section data-footnotes[\s\S]*/.exec(toHtml(parser.runSync(parser.parse(text))))?.[0];
+    expect(footnotesHtml(section.text)).toBe(footnotesHtml(source));
+  });
+
+  it("ignores a footnote-like definition in a list item's indented code", () => {
+    const { footnotes } = splitMarkdown(
+      `Real[^b]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n100. Code\n\n         [^b]: fake`,
+    );
+    expect(footnotes?.definitions ?? "").toBe("");
+  });
+
+  it.each([
     ["a fence", "> ```\n> [^b]: fake\n> ```"],
     ["display math block", "> $$\n> [^b]: fake\n> $$"],
   ])("ignores a footnote-like definition in a quoted %s", (_name, quote) => {

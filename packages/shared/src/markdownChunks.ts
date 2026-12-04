@@ -1151,6 +1151,17 @@ function splitMarkdownBlocks(
           }
           skippedContainedFootnote = containedFootnotesSkipped;
         }
+        // A definition at a list item's content column belongs to the item, however wide its marker.
+        let footnoteStart = 0;
+        if (
+          !fnMatch &&
+          mayStartFootnote &&
+          !dedented &&
+          FOOTNOTE_DEFINITION_START.test(continued.slice(listContentIndent))
+        ) {
+          footnoteStart = whitespace.length;
+          fnMatch = FOOTNOTE_DEFINITION_START.exec(line.slice(footnoteStart));
+        }
         if (fnMatch) {
           const label = fnMatch[1]!;
           const key = footnoteLabelKey(label);
@@ -1158,8 +1169,8 @@ function splitMarkdownBlocks(
           if (!seenFootnoteKeys.has(key)) {
             seenFootnoteKeys.add(key);
             activeFootnoteLabel = label;
-            activeFootnoteLines = [line];
-            activeFootnoteOffset = lineStarts[lineIndex]!;
+            activeFootnoteLines = [line.slice(footnoteStart)];
+            activeFootnoteOffset = lineStarts[lineIndex]! + footnoteStart;
           } else {
             activeFootnoteLabel = null;
             activeFootnoteLines = null;
