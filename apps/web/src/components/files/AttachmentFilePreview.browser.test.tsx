@@ -1581,6 +1581,48 @@ describe("large text preview recovery", () => {
     await userEvent.keyboard("{Shift>} {/Shift}");
     await vi.waitFor(() => expect(firstVisibleRow()?.dataset.previewRow).toBe("20"));
   });
+
+  it("ignores modified and defaultPrevented navigation keys", async () => {
+    await using screen = await render(
+      <div style={{ display: "flex", height: 580, width: 600 }}>
+        <VirtualTablePreview
+          name="big.txt"
+          count={200}
+          columns={1}
+          source
+          getRows={(page) => Array.from({ length: 32 }, (_, i) => [`line-${page * 32 + i + 1}`])}
+        />
+      </div>,
+    );
+    const viewport = () => screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("line-1"));
+    viewport().focus();
+    expect(viewport().scrollTop).toBe(0);
+
+    const dispatchKey = async (init: KeyboardEventInit, preventBeforeDispatch = false) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      if (preventBeforeDispatch) event.preventDefault();
+      await act(() => viewport().dispatchEvent(event));
+      return event;
+    };
+
+    for (const init of [
+      { key: "PageDown", ctrlKey: true },
+      { key: "End", altKey: true },
+      { key: "ArrowDown", metaKey: true },
+      { key: "ArrowDown", shiftKey: true },
+    ]) {
+      expect((await dispatchKey(init)).defaultPrevented).toBe(false);
+    }
+    await dispatchKey({ key: "End" }, true);
+    expect(viewport().scrollTop).toBe(0);
+
+    expect((await dispatchKey({ key: "ArrowDown", altKey: true })).defaultPrevented).toBe(true);
+    const afterAltDown = viewport().scrollTop;
+    expect(afterAltDown).toBeGreaterThan(0);
+    expect((await dispatchKey({ key: "End", ctrlKey: true })).defaultPrevented).toBe(true);
+    expect(viewport().scrollTop).toBeGreaterThan(afterAltDown);
+  });
 });
 describe("standalone Mermaid previews", () => {
   it.each([
