@@ -1195,6 +1195,7 @@ it.effect("only starts one background folder scan per root while discovery is bl
     const entered = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     const healthyScan = yield* Deferred.make<void>();
+    const restarted = yield* Deferred.make<void>();
     let starts = 0;
     const service = yield* ProjectService.make.pipe(
       Effect.provideService(FileSystem.FileSystem, {
@@ -1202,8 +1203,12 @@ it.effect("only starts one background folder scan per root while discovery is bl
         readFileString: Effect.fnUntraced(function* (file) {
           if (file === path.join(root, "blocked", "t3.json")) {
             starts++;
-            yield* Deferred.succeed(entered, undefined);
-            yield* Deferred.await(release);
+            if (starts > 1) {
+              yield* Deferred.succeed(restarted, undefined);
+            } else {
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(release);
+            }
           } else if (file === path.join(root, "healthy", "t3.json")) {
             yield* Deferred.succeed(healthyScan, undefined);
           }
@@ -1221,7 +1226,7 @@ it.effect("only starts one background folder scan per root while discovery is bl
     yield* Deferred.succeed(release, undefined);
     yield* TestClock.adjust("31 seconds");
     yield* service.getById(blocked);
-    yield* Effect.yieldNow;
+    yield* Deferred.await(restarted);
     assert.equal(starts, 2);
   }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
