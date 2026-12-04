@@ -1889,7 +1889,10 @@ it.effect(
           // Left for whichever wait on the channel reads it, another version's perhaps.
           assert.equal((yield* kept!.mailNext([key]))?.signalId, "bad");
           // The sender retries the signal that was already delivered from the mail.
-          assert.equal(yield* workflows.signal(key, { merge: true }, { id: "good" }), "delivered");
+          assert.equal(
+            yield* workflows.signal(key, { merge: true }, { id: "good" }),
+            "already_delivered",
+          );
 
           const second = yield* workflows.start(
             "review",
