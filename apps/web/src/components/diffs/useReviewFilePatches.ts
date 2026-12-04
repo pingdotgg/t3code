@@ -12,7 +12,7 @@ import { useContext, useEffect, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { getRenderablePatch, resolveFileDiffPath, type RenderablePatch } from "~/lib/diffRendering";
 import { reviewEnvironment } from "~/state/review";
-import { pickPrefetchPaths, prefetchOrder } from "./reviewPatchPrefetch";
+import { pickPrefetchPaths } from "./reviewPatchPrefetch";
 
 const filePathCollator = new Intl.Collator(undefined, {
   numeric: true,
@@ -21,12 +21,22 @@ const filePathCollator = new Intl.Collator(undefined, {
 const INITIAL_FILE_COUNT = 4;
 
 export interface ReviewPatchPrefetch {
-  /** The file in view; background reads spread out from it. */
-  readonly anchor: string | null;
-  /** A file the user is about to open, such as the hovered one; read next, whatever its size. */
-  readonly urgent: string | null;
-  /** Files the panel shows; the rest wait until they are shown or asked for. */
+  /** Files whose headers are on screen, top to bottom; only these are read in the background. */
+  readonly visible: ReadonlyArray<string>;
+  /** The file under the pointer, read before the other visible files. */
+  readonly hovered: string | null;
+  /** Files the panel shows; the rest wait until they are shown or opened. */
   readonly includes: (path: string) => boolean;
+}
+
+interface RequestedPatches {
+  readonly scope: string;
+  /** Files the user opened, read with the longer timeout and kept loaded. */
+  readonly opened: ReadonlyArray<string>;
+  /** Files read in the background, kept loaded only while on screen or still reading. */
+  readonly background: ReadonlyArray<string>;
+  /** Background files whose read finished, so leaving the screen can unload them. */
+  readonly settled: ReadonlyArray<string>;
 }
 
 export function useReviewFilePatches({
@@ -63,21 +73,26 @@ export function useReviewFilePatches({
     ignoreWhitespace,
   ]);
   const files = sortedReviewFiles(source);
+  const indexByPath = new Map(files.map((file, index) => [file.path, index]));
   const automaticPaths = files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path);
-  const [requested, setRequested] = useState(() => ({
-    scope,
-    paths: automaticPaths,
-    prefetched: [] as string[],
-  }));
-  const previousPaths = requested.scope === scope ? requested.paths : [];
-  const paths = [...new Set([...previousPaths, ...automaticPaths])];
-  if (requested.scope !== scope || paths.length !== previousPaths.length) {
-    setRequested({
-      scope,
-      paths,
-      prefetched: requested.scope === scope ? requested.prefetched : [],
-    });
-  }
+  const empty = (): RequestedPatches => ({ scope, opened: [], background: [], settled: [] });
+  const [stored, setRequested] = useState(empty);
+  const requested = stored.scope === scope ? stored : empty();
+  const opened = new Set(requested.opened);
+  const background = new Set([
+    ...requested.background,
+    ...automaticPaths.filter((path) => !opened.has(path)),
+  ]);
+  const settled = new Set(requested.settled);
+  const visible = new Set(prefetch?.visible);
+  const mounted = files.flatMap((file, index) => {
+    const isBackground = background.has(file.path);
+    const keep =
+      opened.has(file.path) ||
+      automaticPaths.includes(file.path) ||
+      (isBackground && (visible.has(file.path) || !settled.has(file.path)));
+    return keep ? [{ file, index, background: isBackground }] : [];
+  });
   const queries = reviewFileQueries({
     environmentId,
     cwd,
@@ -86,74 +101,86 @@ export function useReviewFilePatches({
     ignoreWhitespace,
     previewInput,
     scope,
-    requested,
+    mounted,
   });
   const queriedPatchesAtom = reviewPatchesAtom(
     JSON.stringify([theme, queries.map(({ index, target }) => [index, target])]),
   );
   const patches = useAtomValue(queriedPatchesAtom);
-  const retry = useStableCallback((path: string) => {
-    const files = sortedReviewFiles(source);
-    const query = queries.find(({ index }) => files[index]?.path === path)?.query;
-    if (query) registry.refresh(query);
-  });
   const isUnsettled = (index: number) => {
     const patch = patches.get(index);
-    return !patch || patch._tag === "Initial";
+    return !patch || patch._tag === "Initial" || patch.waiting;
   };
-  const requestFiles = (indices: number[], background = false) =>
-    setRequested((current) => {
-      const previous = current.scope === scope ? current.paths : [];
-      const added = indices.flatMap((index) => {
-        const path = files[index]?.path;
-        return path !== undefined && !previous.includes(path) ? [path] : [];
-      });
-      if (added.length === 0) return current;
-      const prefetched = current.scope === scope ? current.prefetched : [];
+  const update = (change: (current: RequestedPatches) => RequestedPatches) =>
+    setRequested((current) => change(current.scope === scope ? current : empty()));
+  // A file read in the background that has not loaded is read again for the user, with their timeout.
+  const open = (path: string) =>
+    update((current) => {
+      const index = indexByPath.get(path);
+      if (index === undefined || current.opened.includes(path)) return current;
+      const loaded = background.has(path) && patches.get(index)?._tag === "Success";
       return {
-        scope,
-        paths: [...previous, ...added],
-        prefetched: background ? [...prefetched, ...added] : prefetched,
+        ...current,
+        opened: [...current.opened, path],
+        background: loaded
+          ? [...current.background.filter((p) => p !== path), path]
+          : current.background.filter((p) => p !== path),
       };
     });
-  const requestFile = (path: string) =>
-    requestFiles([files.findIndex((file) => file.path === path)]);
+  const retry = useStableCallback((path: string) => {
+    const query = queries.find(({ index }) => files[index]?.path === path);
+    if (!query) return;
+    if (query.target.input.background && patches.get(query.index)?._tag !== "Success") open(path);
+    else registry.refresh(query.query);
+  });
+  const requestFile = useStableCallback(open);
 
-  const indexByPath = new Map(files.map((file, index) => [file.path, index]));
-  const lineCountByPath = new Map(
-    files.map((file) => [file.path, file.additions + file.deletions]),
-  );
-  const requestedPaths = new Set(previousPaths);
   const inFlight = queries.filter(({ index }) => isUnsettled(index)).length;
   const prefetchPicks =
     source && prefetch
       ? pickPrefetchPaths({
-          order: prefetchOrder(
-            files.map((file) => file.path),
-            prefetch.anchor,
-          ).filter(prefetch.includes),
-          urgent: prefetch.urgent,
-          requested: requestedPaths,
+          visible: prefetch.visible,
+          hovered: prefetch.hovered,
+          skip: (path) =>
+            !indexByPath.has(path) ||
+            !prefetch.includes(path) ||
+            opened.has(path) ||
+            background.has(path),
           inFlight,
-          lineCount: (path) => lineCountByPath.get(path) ?? 0,
+          lineCount: (path) => {
+            const file = files[indexByPath.get(path) ?? -1];
+            return file ? file.additions + file.deletions : 0;
+          },
         })
       : [];
-  const requestPrefetch = useStableCallback((paths: ReadonlyArray<string>) =>
-    requestFiles(
-      paths.flatMap((path) => {
-        const index = indexByPath.get(path);
-        return index === undefined ? [] : [index];
-      }),
-      true,
-    ),
+  const newlySettled = queries.flatMap(({ index, target }) => {
+    const path = files[index]?.path;
+    return target.input.background &&
+      path !== undefined &&
+      !settled.has(path) &&
+      !isUnsettled(index)
+      ? [path]
+      : [];
+  });
+  // Automatic files stay background reads once they scroll out of the first few.
+  const unrecorded = automaticPaths.filter(
+    (path) => !opened.has(path) && !requested.background.includes(path),
   );
-  const prefetchKey = prefetchPicks.join("\n");
+  const syncKey = JSON.stringify([[...unrecorded, ...prefetchPicks], newlySettled]);
+  const syncBackground = useStableCallback((picks: string[], done: string[]) =>
+    update((current) => ({
+      ...current,
+      background: [...current.background, ...picks.filter((p) => !current.background.includes(p))],
+      settled: [...current.settled, ...done.filter((p) => !current.settled.includes(p))],
+    })),
+  );
   // A read answered from cache settles in the render that requests it, so requesting during
   // render could chain past React's re-render limit; each commit asks for the next picks instead.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the next background patches once the patch atoms report free read slots
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the next background reads and unloads finished ones once the patch atoms report them settled
   useEffect(() => {
-    if (prefetchKey.length > 0) requestPrefetch(prefetchKey.split("\n"));
-  }, [prefetchKey, requestPrefetch]);
+    const [picks, done] = JSON.parse(syncKey) as [string[], string[]];
+    if (picks.length > 0 || done.length > 0) syncBackground(picks, done);
+  }, [syncKey, syncBackground]);
 
   const renderableFiles = source
     ? files.flatMap((file, index): FileDiffMetadata[] => {
@@ -203,16 +230,10 @@ export function useReviewFilePatches({
       ] as const;
     }),
   );
-  // Background reads are not a refresh the user asked for, so they leave the refresh state alone.
-  const backgroundPaths = new Set(requested.scope === scope ? requested.prefetched : []);
   return {
     fileStates,
-    isPending: queries.some(
-      ({ index }) =>
-        patches.get(index)?.waiting === true ||
-        (isUnsettled(index) && !backgroundPaths.has(files[index]?.path ?? "")),
-    ),
-    isLoadingInBackground: inFlight > 0 || prefetchPicks.length > 0,
+    // Background reads are not a refresh the user asked for, so they leave the refresh state alone.
+    isPending: queries.some(({ index, target }) => !target.input.background && isUnsettled(index)),
     retry,
     requestFile,
     renderableFiles,
@@ -227,7 +248,7 @@ function reviewFileQueries({
   ignoreWhitespace,
   previewInput,
   scope,
-  requested,
+  mounted,
 }: {
   environmentId: EnvironmentId | undefined;
   cwd: string | undefined;
@@ -236,42 +257,37 @@ function reviewFileQueries({
   ignoreWhitespace: boolean;
   previewInput: ReviewDiffPreviewInput | undefined;
   scope: string;
-  requested: { scope: string; paths: string[] };
+  mounted: ReadonlyArray<{
+    file: NonNullable<ReviewDiffPreviewSource["files"]>[number];
+    index: number;
+    background: boolean;
+  }>;
 }) {
-  const files = sortedReviewFiles(source);
-  const paths = new Set([
-    ...files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path),
-    ...(requested.scope === scope ? requested.paths : []),
-  ]);
-  const queries =
-    !environmentId || !cwd || !source
-      ? []
-      : files
-          .flatMap((file, index) => (paths.has(file.path) ? [{ file, index }] : []))
-          .map(({ file, index }) => {
-            const target: ReviewPatchTarget = {
-              environmentId,
-              input: {
-                cacheKey: scope,
-                ...(previewInput ? { preview: previewInput } : {}),
-                request: {
-                  cwd,
-                  ...(baseRef ? { baseRef } : {}),
-                  ...(source.kind === "commit" ? { commitSha: source.id } : {}),
-                  ...(source.mergeBase ? { mergeBase: source.mergeBase } : {}),
-                  ignoreWhitespace,
-                  file: {
-                    path: file.path,
-                    previousPath: file.previousPath,
-                    ...(file.changeType ? { changeType: file.changeType } : {}),
-                    sourceKind: source.kind,
-                  },
-                },
-              },
-            };
-            return { index, target, query: reviewEnvironment.diffFilePatch(target) };
-          });
-  return queries;
+  if (!environmentId || !cwd || !source) return [];
+  return mounted.map(({ file, index, background }) => {
+    const target: ReviewPatchTarget = {
+      environmentId,
+      input: {
+        cacheKey: scope,
+        ...(background ? { background: true } : {}),
+        ...(previewInput ? { preview: previewInput } : {}),
+        request: {
+          cwd,
+          ...(baseRef ? { baseRef } : {}),
+          ...(source.kind === "commit" ? { commitSha: source.id } : {}),
+          ...(source.mergeBase ? { mergeBase: source.mergeBase } : {}),
+          ignoreWhitespace,
+          file: {
+            path: file.path,
+            previousPath: file.previousPath,
+            ...(file.changeType ? { changeType: file.changeType } : {}),
+            sourceKind: source.kind,
+          },
+        },
+      },
+    };
+    return { index, target, query: reviewEnvironment.diffFilePatch(target) };
+  });
 }
 
 function sortedReviewFiles(source: ReviewDiffPreviewSource | null) {

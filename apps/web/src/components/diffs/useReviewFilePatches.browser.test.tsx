@@ -12,13 +12,18 @@ const state = vi.hoisted(() => ({ patches: new Map<string, PatchAtom>() }));
 vi.mock("~/state/review", () => ({
   reviewEnvironment: {
     diffFilePatch: (target: {
-      input: { cacheKey: string; request: { file: { path: string } } };
+      input: { cacheKey: string; background?: boolean; request: { file: { path: string } } };
     }) => {
-      const key = JSON.stringify([target.input.cacheKey, target.input.request.file.path]);
+      const key = JSON.stringify([
+        target.input.cacheKey,
+        target.input.request.file.path,
+        target.input.background === true,
+      ]);
       let atom = state.patches.get(key);
       if (!atom) {
-        atom = Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>(
-          AsyncResult.initial(),
+        // Kept alive like the real patch cache, which outlives its readers.
+        atom = Atom.keepAlive(
+          Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>(AsyncResult.initial()),
         );
         state.patches.set(key, atom);
       }
@@ -65,7 +70,7 @@ function Probe({
   return (
     <>
       <button onClick={() => files.requestFile("f.txt")}>Open f</button>
-      <output>Loading in background: {files.isLoadingInBackground ? "yes" : "no"}</output>
+      <button onClick={() => files.requestFile("a")}>Open a</button>
       {files.renderableFiles.map((file) => (
         <div key={`${file.name}:${file.type}`}>
           <span>
@@ -78,14 +83,21 @@ function Probe({
   );
 }
 
-it("retains automatic and explicitly opened files through metadata insertion, refresh failure and retry", async () => {
+it("retains on-screen and explicitly opened files through metadata insertion, refresh failure and retry", async () => {
   state.patches.clear();
   const registry = AtomRegistry.make();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
   const tracked = source(["b.txt", "c.txt", "d.txt", "e.txt", "f.txt"], "tracked");
   const view = (source: ReviewDiffPreviewSource) => (
     <RegistryContext.Provider value={registry}>
-      <Probe source={source} />
+      <Probe
+        source={source}
+        prefetch={{
+          visible: source.files!.map((file) => file.path),
+          hovered: null,
+          includes: () => true,
+        }}
+      />
     </RegistryContext.Provider>
   );
   await using screen = await render(view(tracked));
@@ -156,14 +168,15 @@ it("preserves deletion and addition patches for a file replaced by a symlink", a
   );
   await expect.element(screen.getByText("deleted", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("new", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Loading in background: no")).toBeVisible();
 });
 
-const requestedPaths = () =>
-  [...state.patches.keys()].map((key) => JSON.parse(key)[1] as string).toSorted();
-
-const atomFor = (path: string) =>
-  [...state.patches].find(([key]) => JSON.parse(key)[1] === path)![1];
+const reads = () =>
+  [...state.patches.keys()].map((key) => JSON.parse(key) as [string, string, boolean]);
+const readPaths = () => [...new Set(reads().map(([, path]) => path))].toSorted();
+const atomFor = (path: string, background: boolean) =>
+  state.patches.get(
+    JSON.stringify([reads().find(([, candidate]) => candidate === path)![0], path, background]),
+  )!;
 
 function patchFor(path: string, metadata: ReviewDiffPreviewSource) {
   return AsyncResult.success({
@@ -179,7 +192,7 @@ function patchFor(path: string, metadata: ReviewDiffPreviewSource) {
   });
 }
 
-it("reads the hovered file next and keeps reading past a stuck file without skeleton rows", async () => {
+it("reads only on-screen files in the background, behind the user's reads, and unloads them off screen", async () => {
   state.patches.clear();
   const registry = AtomRegistry.make();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
@@ -190,32 +203,48 @@ it("reads the hovered file next and keeps reading past a stuck file without skel
       file.path === "huge" ? { ...file, additions: 5_000 } : file,
     ),
   };
-  const view = (urgent: string | null) => (
+  const view = (visible: string[], hovered: string | null = null) => (
     <RegistryContext.Provider value={registry}>
       <Probe
         source={metadata}
-        prefetch={{ anchor: null, urgent, includes: (path) => path !== "test" }}
+        prefetch={{ visible, hovered, includes: (path) => path !== "test" }}
       />
     </RegistryContext.Provider>
   );
-  await using screen = await render(view(null));
-  expect(requestedPaths()).toEqual(["a", "b", "c", "d"]);
+  const onScreen = ["e", "f", "g", "h", "huge", "test"];
+  await using screen = await render(view([]));
+  expect(readPaths()).toEqual(["a", "b", "c", "d"]);
 
-  await screen.rerender(view("g"));
-  await expect.poll(requestedPaths).toEqual(["a", "b", "c", "d", "g"]);
+  // Every read slot is taken, so the hovered file waits too.
+  await screen.rerender(view(onScreen, "g"));
+  expect(readPaths()).toEqual(["a", "b", "c", "d"]);
 
-  // "a" never answers; the other reads settle and free their slots.
-  for (const path of ["b", "c", "d", "g"]) {
-    await act(() => registry.set(atomFor(path), patchFor(path, metadata)));
+  // "a" never answers; the others free their slots and the hovered file goes first.
+  for (const path of ["b", "c", "d"]) {
+    await act(() => registry.set(atomFor(path, true), patchFor(path, metadata)));
   }
-  await expect.poll(requestedPaths).toEqual(["a", "b", "c", "d", "e", "f", "g", "h"]);
-  for (const path of ["e", "f", "h"]) {
-    await act(() => registry.set(atomFor(path), patchFor(path, metadata)));
+  await expect.poll(readPaths).toEqual(["a", "b", "c", "d", "e", "f", "g"]);
+  for (const path of ["e", "f", "g"]) {
+    await act(() => registry.set(atomFor(path, true), patchFor(path, metadata)));
   }
-  expect(requestedPaths()).not.toContain("huge");
-  expect(requestedPaths()).not.toContain("test");
-  await expect.element(screen.getByText("Loading in background: yes")).toBeVisible();
+  await expect.poll(readPaths).toEqual(["a", "b", "c", "d", "e", "f", "g", "h"]);
+  expect(reads().every(([, , background]) => background)).toBe(true);
+  await act(() => registry.set(atomFor("h", true), patchFor("h", metadata)));
+  await expect.element(screen.getByText("e:loaded")).toBeVisible();
 
-  await screen.rerender(view("huge"));
-  await expect.poll(requestedPaths).toContain("huge");
+  // Off screen, finished background patches unload; back on screen they come from cache.
+  await screen.rerender(view([]));
+  await expect.element(screen.getByText("e:pending")).toBeVisible();
+  await expect.element(screen.getByText("b:loaded")).toBeVisible();
+  await screen.rerender(view(onScreen));
+  await expect.element(screen.getByText("e:loaded")).toBeVisible();
+  expect(readPaths()).not.toContain("huge");
+  expect(readPaths()).not.toContain("test");
+
+  // Opening the stuck file reads it again as the user's, with the longer timeout.
+  await screen.rerender(view(onScreen));
+  await userEvent.click(screen.getByRole("button", { name: "Open a" }));
+  await expect
+    .poll(() => reads().some(([, path, background]) => path === "a" && !background))
+    .toBe(true);
 });

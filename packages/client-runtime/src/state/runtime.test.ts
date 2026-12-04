@@ -121,6 +121,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     rpcSession,
     isFinal,
     onAnswer,
+    clock,
   }: {
     readonly refreshTrigger?: Atom.Atom<unknown>;
     readonly onAnswer?: QueryAnswerHandler<undefined, A>;
@@ -129,6 +130,8 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     readonly persistence?: QueryPersistence<A>;
     readonly initialState?: SupervisorConnectionState;
     readonly rpcSession?: RpcSession.RpcSession;
+    /** Runs the atoms on this clock, such as the test's `TestClock`. */
+    readonly clock?: Clock.Clock;
   } = {},
 ) {
   const supervisorState = yield* SubscriptionRef.make(initialState ?? queryConnectionState());
@@ -162,7 +165,10 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     stateChanges: () => SubscriptionRef.changes(supervisorState),
   } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
   const runtime = Atom.runtime(
-    Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+    Layer.mergeAll(
+      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+      clock === undefined ? Layer.empty : Layer.succeed(Clock.Clock, clock),
+    ),
   );
   const family = createEnvironmentQueryAtomFamily(runtime, {
     label: "test.environment-query",
@@ -348,6 +354,49 @@ it.effect("does not re-read a file patch read while its preview was revalidating
     yield* readEnvironmentQuery(registry, preview);
     yield* readEnvironmentQuery(registry, patch);
     expect(patchReads).toBe(2);
+  }),
+);
+
+it.effect("gives up on a stuck background patch read sooner than on one the user opened", () =>
+  Effect.gen(function* () {
+    const started = yield* Queue.unbounded<void>();
+    const rpcSession = {
+      client: {
+        [WS_METHODS.reviewGetDiffPreview]: () =>
+          Queue.offer(started, undefined).pipe(Effect.andThen(Effect.never)),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
+      rpcSession,
+      clock: yield* Clock.Clock,
+    });
+    const review = createReviewEnvironmentAtoms(harness.runtime);
+    const patch = (path: string, background: boolean) =>
+      review.diffFilePatch({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: {
+          request: {
+            cwd: "/project",
+            sourceKind: "working-tree",
+            file: { sourceKind: "working-tree", path, previousPath: null },
+          },
+          cacheKey: "scope",
+          ...(background ? { background: true } : {}),
+        },
+      });
+    const backgroundRead = patch("a.ts", true);
+    const openedRead = patch("b.ts", false);
+    const registry = yield* mountEnvironmentQuery(backgroundRead);
+    registry.mount(openedRead);
+    yield* Queue.take(started);
+    yield* Queue.take(started);
+
+    yield* TestClock.adjust("21 seconds");
+    expect(AsyncResult.isFailure(registry.get(backgroundRead))).toBe(true);
+    expect(AsyncResult.isFailure(registry.get(openedRead))).toBe(false);
+
+    yield* TestClock.adjust("40 seconds");
+    expect(AsyncResult.isFailure(registry.get(openedRead))).toBe(true);
   }),
 );
 

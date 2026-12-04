@@ -32,6 +32,7 @@ import * as Schema from "effect/Schema";
 import { memo, type MouseEvent, useEffect, useRef, useState } from "react";
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "./diffs/useCodeViewScrollRestore";
+import { visibleItemIds } from "./diffs/reviewPatchPrefetch";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { useFileContextMenuHandler } from "../fileContextMenu";
@@ -447,7 +448,7 @@ export default function DiffPanel({
   const isPathShown = (path: string) =>
     !hideTestFiles || path === selectedFilePath || !isTestChangedFile(path);
   const [hoveredDiffFilePath, setHoveredDiffFilePath] = useState<string | null>(null);
-  const [prefetchAnchorPath, setPrefetchAnchorPath] = useState<string | null>(null);
+  const [visibleDiffFilePaths, setVisibleDiffFilePaths] = useState<ReadonlyArray<string>>([]);
   const selectedFileRevealRequestId =
     diffSelection.kind === "turn" ? diffSelection.revealRequestId : 0;
   const selectedTurn =
@@ -780,7 +781,6 @@ export default function DiffPanel({
     retry,
     requestFile,
     renderableFiles,
-    isLoadingInBackground,
   } = useReviewFilePatches({
     environmentId: activeThread?.environmentId,
     cwd: branchDiffPreview.data?.cwd,
@@ -793,8 +793,8 @@ export default function DiffPanel({
     preview: renderablePatch,
     prefetch: visible
       ? {
-          anchor: prefetchAnchorPath,
-          urgent: hoveredDiffFilePath,
+          visible: visibleDiffFilePaths,
+          hovered: hoveredDiffFilePath,
           includes: isPathShown,
         }
       : null,
@@ -898,32 +898,59 @@ export default function DiffPanel({
   const diffLineStat = sourceLineStat ?? getDiffLineStat(renderableFiles);
   const fileTreeEntries = diffFileTreeEntries(renderableFiles.filter(isFileShown));
   const codeViewReveal = useCodeViewFileReveal();
-  // Lazy files that sat above the saved position load again only when asked for.
-  const codeViewScroll = useCodeViewScrollRestore(
-    collapseScopeKey,
-    !isRefreshingDiff && !isLoadingInBackground,
-  );
+  const codeViewScroll = useCodeViewScrollRestore(collapseScopeKey);
   const codeViewHandleRef = useRef<AnnotatableCodeViewHandle | null>(null);
   const attachCodeView = useStableCallback((handle: AnnotatableCodeViewHandle | null) => {
     codeViewHandleRef.current = handle;
     codeViewScroll.attach(handle);
     codeViewReveal.attach(handle);
   });
-  const prefetchAnchorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Both wait for the pointer or the scroll to settle, so neither re-renders the panel per frame.
+  const visibleFilesTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending pointer and scroll timers when the panel unmounts
+  useEffect(
+    () => () => {
+      if (visibleFilesTimerRef.current !== null) clearTimeout(visibleFilesTimerRef.current);
+      if (hoverTimerRef.current !== null) clearTimeout(hoverTimerRef.current);
+    },
+    [],
+  );
+  const readVisibleFiles = useStableCallback(() => {
+    visibleFilesTimerRef.current = null;
+    const viewer = codeViewHandleRef.current?.getInstance();
+    if (!viewer) return;
+    const pathByKey = new Map(
+      renderableFileEntries.map((entry) => [entry.fileKey, resolveFileDiffPath(entry.fileDiff)]),
+    );
+    const paths = visibleItemIds(viewer).flatMap((id) => pathByKey.get(id) ?? []);
+    setVisibleDiffFilePaths((current) =>
+      current.length === paths.length && current.every((path, index) => path === paths[index])
+        ? current
+        : paths,
+    );
+  });
+  const scheduleVisibleFiles = () => {
+    if (visibleFilesTimerRef.current !== null) clearTimeout(visibleFilesTimerRef.current);
+    visibleFilesTimerRef.current = setTimeout(readVisibleFiles, 150);
+  };
+  const hoverTargetRef = useRef<string | null>(null);
+  const hoverDiffFile = (filePath: string | null) => {
+    if (filePath === hoverTargetRef.current) return;
+    hoverTargetRef.current = filePath;
+    if (hoverTimerRef.current !== null) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+    if (filePath === null) setHoveredDiffFilePath(null);
+    else hoverTimerRef.current = setTimeout(() => setHoveredDiffFilePath(filePath), 150);
+  };
   const onCodeViewScroll = useStableCallback((scrollTop: number, source: object) => {
     codeViewScroll.onScroll(scrollTop, source);
-    // Settles on where the user stopped, so scrolling does not re-render the panel per frame.
-    if (prefetchAnchorTimerRef.current !== null) clearTimeout(prefetchAnchorTimerRef.current);
-    prefetchAnchorTimerRef.current = setTimeout(() => {
-      prefetchAnchorTimerRef.current = null;
-      const firstKey = codeViewHandleRef.current?.getInstance()?.getRenderedItems()[0]?.id;
-      const entry = renderableFileEntries.find((candidate) => candidate.fileKey === firstKey);
-      if (entry) setPrefetchAnchorPath(resolveFileDiffPath(entry.fileDiff));
-    }, 150);
+    scheduleVisibleFiles();
   });
   const flushCodeView = useStableCallback(() => {
     codeViewScroll.flush();
     codeViewReveal.flush();
+    scheduleVisibleFiles();
   });
   const revealDiffFile = (filePath: string) => {
     const index = renderableFileEntries.findIndex(
@@ -1846,8 +1873,9 @@ export default function DiffPanel({
                           node instanceof HTMLElement && node.hasAttribute("data-diffs-header"),
                       );
                     const filePath = header?.querySelector("[data-title]")?.textContent;
-                    if (filePath) setHoveredDiffFilePath(filePath);
+                    hoverDiffFile(filePath ?? null);
                   }}
+                  onPointerLeave={() => hoverDiffFile(null)}
                   onContextMenuCapture={(event) => {
                     const composedPath = event.nativeEvent.composedPath?.() ?? [];
                     const title = composedPath.find(
