@@ -18,6 +18,9 @@ describe("terminal selection actions", () => {
     expect(shouldHandleTerminalExit("exited", "running", false, 1)).toBe(true);
     expect(shouldHandleTerminalExit("exited", "exited", false, 1)).toBe(false);
     expect(shouldHandleTerminalExit("closed", "running", true, 1)).toBe(false);
+    expect(shouldHandleTerminalExit("closed", null, false, 1)).toBe(true);
+    expect(shouldHandleTerminalExit("exited", null, false, 1)).toBe(true);
+    expect(shouldHandleTerminalExit("closed", null, false, 0)).toBe(false);
   });
 });
 
