@@ -125,7 +125,7 @@ async function resolveSpawnExecutableWithNode(
       platform === "win32"
         ? await listResolverPathDirectory(normalizedPathEntry, path.isAbsolute)
         : undefined;
-    for (const candidate of candidates) {
+    for (const candidate of candidateProbeOrder(candidates, listing?.casedNames)) {
       if (isAbsentFromListing(listing?.names, candidate)) continue;
       const candidatePath = path.join(normalizedPathEntry, candidate);
       // Anchored before the probe: callers may launch it from another cwd or through a wrapper,
@@ -678,9 +678,37 @@ function listedCandidateName(
     return candidate;
   }
   for (const entry of casedNames) {
-    if (entry.toLowerCase() === candidate.toLowerCase()) return entry;
+    if (LISTED_NAME_PATTERN.test(entry) && entry.toLowerCase() === candidate.toLowerCase()) {
+      return entry;
+    }
   }
   return candidate;
+}
+
+// A case-sensitive directory holds only its own spelling, such as `code.Cmd`. After the generated
+// spellings of a name, also probe the listed ones.
+function candidateProbeOrder(
+  candidates: ReadonlyArray<string>,
+  casedNames: ReadonlySet<string> | undefined,
+): ReadonlyArray<string> {
+  if (!casedNames) return candidates;
+  const order: string[] = [];
+  candidates.forEach((candidate, index) => {
+    order.push(candidate);
+    const folded = candidate.toLowerCase();
+    if (candidates[index + 1]?.toLowerCase() === folded) return;
+    if (!LISTED_NAME_PATTERN.test(candidate)) return;
+    for (const entry of casedNames) {
+      if (
+        LISTED_NAME_PATTERN.test(entry) &&
+        entry.toLowerCase() === folded &&
+        !candidates.includes(entry)
+      ) {
+        order.push(entry);
+      }
+    }
+  });
+  return order;
 }
 
 // The listing must start after the mtime's timestamp step has passed, and a relative entry
@@ -910,7 +938,7 @@ const findOnPath = Effect.fnUntraced(function* (
       yield* Cache.invalidate(listings, pathEntry);
       listing = yield* Cache.get(listings, pathEntry);
     }
-    for (const candidate of commandCandidates) {
+    for (const candidate of candidateProbeOrder(commandCandidates, listing?.casedNames)) {
       if (isAbsentFromListing(listing?.names, candidate)) continue;
       // Probe what is returned: other relative entries stay relative, since the cached cwd
       // spelling goes stale when the directory is renamed.
