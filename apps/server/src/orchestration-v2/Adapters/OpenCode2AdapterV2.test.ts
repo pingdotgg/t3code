@@ -7039,7 +7039,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
       yield* runtime.startTurn(turnInput(thread));
       yield* Fiber.join(terminal);
-      buffer = 16000;
+      buffer = 0;
       const settled = yield* runtime.events.pipe(
         Stream.filter(
           (event) =>
@@ -7051,7 +7051,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       yield* runtime.startTurn(turnInput(thread));
       const turn = Option.getOrUndefined(yield* Fiber.join(settled));
       assert(turn?.type === "provider_turn.updated");
-      assert.equal(turn.providerTurn.tokenUsage?.autoCompactThreshold, 144000);
+      assert.equal(turn.providerTurn.tokenUsage?.autoCompactThreshold, 160000);
     }),
   );
 

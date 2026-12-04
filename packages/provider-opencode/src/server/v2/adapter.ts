@@ -4180,7 +4180,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
       // A successful read can have no configured threshold.
-      buffers.set(directory, enabled && buffer !== undefined && buffer > 0 ? buffer : undefined);
+      buffers.set(directory, enabled && buffer !== undefined && buffer >= 0 ? buffer : undefined);
     });
 
     const readModels = (directory: string) =>
