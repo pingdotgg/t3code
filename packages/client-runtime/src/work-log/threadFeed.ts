@@ -50,6 +50,7 @@ import type {
   OrchestrationV2CreationSource,
   OrchestrationV2ExecutionNode,
   OrchestrationMessageContext,
+  OrchestrationV2GetTurnItemInput,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RunAttempt,
   OrchestrationV2RunStatus,
@@ -943,6 +944,60 @@ export function formatItemCopyText(
       (value, index, values): value is string => Boolean(value) && values.indexOf(value) === index,
     )
     .join("\n");
+}
+
+const COPY_DETAIL_FETCH_TIMEOUT_MS = 3_000;
+
+export async function resolveWorkRowCopyText(input: {
+  readonly row: ThreadFeedActivity;
+  readonly fetchedItem: OrchestrationV2TurnItem | null;
+  readonly isRead: boolean;
+  readonly resolve?: MessageResolver;
+  readonly fetchTurnItem: (
+    request: OrchestrationV2GetTurnItemInput,
+    signal: AbortSignal,
+  ) => Promise<OrchestrationV2TurnItem | null>;
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+}): Promise<string | null> {
+  const resolve = input.resolve ?? m;
+  if (input.fetchedItem !== null) {
+    return formatItemCopyText(input.row.projectedItem, input.fetchedItem, resolve, {
+      isRead: input.isRead,
+    });
+  }
+  if (!input.row.fetchesDetail) {
+    return input.row.getCopyText();
+  }
+  if (input.signal?.aborted) {
+    return null;
+  }
+  const fetchController = new AbortController();
+  const abortFetch = () => fetchController.abort();
+  input.signal?.addEventListener("abort", abortFetch, { once: true });
+  const timeoutMs = input.timeoutMs ?? COPY_DETAIL_FETCH_TIMEOUT_MS;
+  const timer = timeoutMs > 0 ? setTimeout(() => fetchController.abort(), timeoutMs) : undefined;
+  try {
+    const item = await input.fetchTurnItem(
+      {
+        threadId: input.row.projectedItem.sourceThreadId,
+        itemId: input.row.projectedItem.sourceItemId,
+        revision: turnItemDetailRevision(input.row.projectedItem.item),
+      },
+      fetchController.signal,
+    );
+    if (input.signal?.aborted) {
+      return null;
+    }
+    return item !== null
+      ? formatItemCopyText(input.row.projectedItem, item, resolve, { isRead: input.isRead })
+      : input.row.getCopyText();
+  } catch {
+    return input.signal?.aborted ? null : input.row.getCopyText();
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    input.signal?.removeEventListener("abort", abortFetch);
+  }
 }
 
 function toFeedActivity(

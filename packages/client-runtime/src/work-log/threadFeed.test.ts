@@ -18,11 +18,12 @@ import {
 } from "@t3tools/contracts";
 import { summarizeToolGroup } from "./presentation.ts";
 import * as DateTime from "effect/DateTime";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   buildThreadFeed,
   formatItemCopyText,
+  resolveWorkRowCopyText,
   workEntryRowLabel,
   threadFeedCompactionLabels,
   createThreadFeedCache,
@@ -2532,4 +2533,151 @@ it("marks compacted reasoning as expandable detail-fetch and preserves checkpoin
   expect(formatItemCopyText(projected(checkpointSingleFile, 3), checkpointSingleFile)).toContain(
     "src/only.ts",
   );
+});
+
+it("fetches full detail on unexpanded long-press copy for compacted reasoning and subagent items and falls back cleanly on failure or abort", async () => {
+  const at = "2026-06-20T00:00:02.000Z";
+  const compactedReasoning: OrchestrationV2TurnItem = {
+    ...base("compacted-reasoning-copy", at, 1),
+    type: "reasoning",
+    text: "Short reasoning preview…",
+    textOmitted: true,
+    streaming: false,
+  };
+  const fullReasoning: OrchestrationV2TurnItem = {
+    ...base("compacted-reasoning-copy", at, 1),
+    type: "reasoning",
+    text: "Complete uncompacted reasoning body.\nWith every line preserved.",
+    streaming: false,
+  };
+  const compactedSubagent: OrchestrationV2TurnItem = {
+    ...base("compacted-subagent-copy", at, 2),
+    type: "subagent",
+    subagentId: NodeId.make("node:subagent-copy"),
+    origin: "app_owned",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    childThreadId: null,
+    title: "Audit cache",
+    prompt: "",
+    promptOmitted: true,
+    result: "Preview result…",
+    resultOmitted: true,
+  };
+  const {
+    promptOmitted: _promptOmitted,
+    resultOmitted: _resultOmitted,
+    ...subagentBase
+  } = compactedSubagent;
+  const fullSubagent: OrchestrationV2TurnItem = {
+    ...subagentBase,
+    prompt: "Audit the full cache invalidation path across every worker.",
+    result: "Full subagent report with every file and finding included.",
+  };
+  const plainReasoning: OrchestrationV2TurnItem = {
+    ...base("plain-reasoning-copy", at, 3),
+    type: "reasoning",
+    text: "Short uncompacted thought.",
+    streaming: false,
+  };
+
+  const rows = buildThreadFeed([
+    projected(compactedReasoning, 0),
+    projected(compactedSubagent, 1),
+    projected(plainReasoning, 2),
+  ]).flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []));
+  const [reasoningRow, subagentRow, plainRow] = rows;
+  expect(reasoningRow?.fetchesDetail).toBe(true);
+  expect(subagentRow?.fetchesDetail).toBe(true);
+  expect(plainRow?.fetchesDetail).toBe(false);
+
+  const fetchReasoning = vi.fn(async () => fullReasoning);
+  const copiedReasoning = await resolveWorkRowCopyText({
+    row: reasoningRow!,
+    fetchedItem: null,
+    isRead: false,
+    fetchTurnItem: fetchReasoning,
+  });
+  expect(fetchReasoning).toHaveBeenCalledWith(
+    {
+      threadId: reasoningRow!.projectedItem.sourceThreadId,
+      itemId: reasoningRow!.projectedItem.sourceItemId,
+      revision: at,
+    },
+    expect.any(AbortSignal),
+  );
+  expect(copiedReasoning).toContain(fullReasoning.text);
+  expect(copiedReasoning).not.toContain("Short reasoning preview…");
+
+  const fetchSubagent = vi.fn(async () => fullSubagent);
+  const copiedSubagent = await resolveWorkRowCopyText({
+    row: subagentRow!,
+    fetchedItem: null,
+    isRead: false,
+    fetchTurnItem: fetchSubagent,
+  });
+  expect(fetchSubagent).toHaveBeenCalledWith(
+    {
+      threadId: subagentRow!.projectedItem.sourceThreadId,
+      itemId: subagentRow!.projectedItem.sourceItemId,
+      revision: at,
+    },
+    expect.any(AbortSignal),
+  );
+  expect(copiedSubagent).toContain(fullSubagent.prompt);
+  expect(copiedSubagent).toContain(fullSubagent.result!);
+
+  // Offline / unavailable fetch gracefully falls back to the preview text.
+  const fallbackUnavailable = await resolveWorkRowCopyText({
+    row: reasoningRow!,
+    fetchedItem: null,
+    isRead: false,
+    fetchTurnItem: async () => null,
+  });
+  expect(fallbackUnavailable).toBe(reasoningRow!.getCopyText());
+
+  const fallbackOfflineError = await resolveWorkRowCopyText({
+    row: reasoningRow!,
+    fetchedItem: null,
+    isRead: false,
+    fetchTurnItem: async () => {
+      throw new Error("offline");
+    },
+  });
+  expect(fallbackOfflineError).toBe(reasoningRow!.getCopyText());
+
+  // Already-expanded or non-compacted rows never trigger a fetch.
+  const unusedFetch = vi.fn(async () => fullReasoning);
+  expect(
+    await resolveWorkRowCopyText({
+      row: reasoningRow!,
+      fetchedItem: fullReasoning,
+      isRead: false,
+      fetchTurnItem: unusedFetch,
+    }),
+  ).toContain(fullReasoning.text);
+  expect(
+    await resolveWorkRowCopyText({
+      row: plainRow!,
+      fetchedItem: null,
+      isRead: false,
+      fetchTurnItem: unusedFetch,
+    }),
+  ).toBe(plainRow!.getCopyText());
+  expect(unusedFetch).not.toHaveBeenCalled();
+
+  // Aborting (unmount or superseded long-press) suppresses stale clipboard writes.
+  const abortController = new AbortController();
+  const pendingCopy = resolveWorkRowCopyText({
+    row: reasoningRow!,
+    fetchedItem: null,
+    isRead: false,
+    signal: abortController.signal,
+    fetchTurnItem: async (_request, signal) =>
+      new Promise<OrchestrationV2TurnItem | null>((resolve) => {
+        signal.addEventListener("abort", () => resolve(null), { once: true });
+      }),
+  });
+  abortController.abort();
+  expect(await pendingCopy).toBeNull();
 });

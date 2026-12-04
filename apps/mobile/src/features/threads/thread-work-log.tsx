@@ -80,6 +80,7 @@ import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../.
 import {
   formatItemCopyText,
   formatItemFullDetail,
+  resolveWorkRowCopyText,
   type ThreadFeedActivity,
   workEntryRowLabel,
 } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -124,6 +125,7 @@ import { useThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { startShimmerSteps } from "./work-shimmer-steps";
 import { useMcpServerIcon } from "./McpServerIconsContext";
@@ -1047,6 +1049,12 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       ? { environmentId: props.environmentId, row: row.projectedItem }
       : null,
   );
+  const fetchTurnItem = useAtomQueryRunner(orchestrationEnvironment.turnItem, {
+    reportFailure: false,
+  });
+  const copyRequestRef = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts an in-flight long-press detail fetch when the row unmounts
+  useEffect(() => () => copyRequestRef.current?.abort(), []);
   const failureItem = row.projectedItem.item;
   if (failureItem.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
@@ -1328,14 +1336,46 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             props.onToggleRow(row.id, props.anchorKey, row.groupStandIn?.groupId);
           }
         }}
-        onLongPress={() =>
-          props.onCopyRow(
-            row.id,
-            fetchedItem
-              ? formatItemCopyText(row.projectedItem, fetchedItem, messages, { isRead })
-              : row.getCopyText(),
-          )
-        }
+        onLongPress={() => {
+          if (fetchedItem !== null) {
+            props.onCopyRow(
+              row.id,
+              formatItemCopyText(row.projectedItem, fetchedItem, messages, { isRead }),
+            );
+            return;
+          }
+          if (!row.fetchesDetail) {
+            props.onCopyRow(row.id, row.getCopyText());
+            return;
+          }
+          copyRequestRef.current?.abort();
+          const controller = new AbortController();
+          copyRequestRef.current = controller;
+          void resolveWorkRowCopyText({
+            row,
+            fetchedItem: null,
+            isRead,
+            resolve: messages,
+            signal: controller.signal,
+            fetchTurnItem: async (input, signal) => {
+              const result = await fetchTurnItem(
+                { environmentId: props.environmentId, input },
+                { signal },
+              );
+              return result._tag === "Success" ? result.value.item : null;
+            },
+          })
+            .then((text) => {
+              if (text !== null && !controller.signal.aborted) {
+                props.onCopyRow(row.id, text);
+              }
+            })
+            .finally(() => {
+              if (copyRequestRef.current === controller) {
+                copyRequestRef.current = null;
+              }
+            });
+        }}
       >
         {row.live && !expanded ? (
           <ShimmeringWorkContent

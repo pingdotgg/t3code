@@ -142,7 +142,12 @@ function compactSettledSubagentBodies<T extends CompactableSubagent>(value: T): 
 
   let nextResult = value.result;
   let nextResultOmitted = value.resultOmitted;
-  if (value.result !== null && value.result.length > COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS) {
+  // Failed subagents carry error diagnostics in `result`, and `projection.subagents` has no fetch RPC.
+  if (
+    value.status !== "failed" &&
+    value.result !== null &&
+    value.result.length > COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS
+  ) {
     nextResult = compactSingleLinePreview(value.result, COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS);
     nextResultOmitted = true;
   }
