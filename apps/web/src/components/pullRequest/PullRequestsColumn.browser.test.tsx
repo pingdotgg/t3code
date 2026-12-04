@@ -37,6 +37,7 @@ const prPageState = vi.hoisted(() => ({
       truncated: false,
       nextCursors: {},
       truncatedEnvironments: [],
+      refinedProjectKeys: new Set<string>(),
     } as MergedPullRequestList,
     error: null,
     isPending: false,

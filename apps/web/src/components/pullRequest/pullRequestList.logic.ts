@@ -624,7 +624,7 @@ export const pullRequestProjectRefKey = (environmentId: EnvironmentId, projectId
 export interface MergedPullRequestList {
   readonly viewers: PullRequestViewers;
   readonly providers: PullRequestListResult["providers"];
-  readonly refinedProjectKeys?: ReadonlySet<string>;
+  readonly refinedProjectKeys: ReadonlySet<string>;
   readonly entries: ReadonlyArray<EnvironmentPullRequestEntry>;
   readonly errors: ReadonlyArray<EnvironmentPullRequestError>;
   readonly truncated: boolean;
