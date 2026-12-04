@@ -423,6 +423,9 @@ O, then {\up0 level} again.}
     '<a href="a.xhtml#target" title="Opening scene"><img src="dot.svg" alt=""/></a>',
     '<a href="a.xhtml#target" aria-label="Opening scene"><img src="dot.svg" alt=""/></a>',
     '<a href="a.xhtml#target" aria-label="Opening scene" title="Not the label"><img src="dot.svg" alt=""/></a>',
+    '<a href="a.xhtml#target" aria-label="Opening scene"><img src="dot.svg" alt="Star"/></a>',
+    '<a href="a.xhtml#target" aria-label=" Opening   scene ">Not the label</a>',
+    '<a href="a.xhtml#target" aria-label=" ">Opening scene</a>',
     '<a href="a.xhtml#target"><span><img src="dot.svg" alt=" " title="Opening"/></span> scene</a>',
   ])("keeps image-labeled EPUB contents: %s", async (link) => {
     const archive = new JSZip()
