@@ -149,6 +149,10 @@ export function formatWireSummary(snapshot: WireSnapshot): string {
   const sections: string[] = ["## Wire transfer benchmark summary"];
 
   if (snapshot.server) {
+    const failingScenarios: Array<{
+      readonly mode: (typeof MODES)[number];
+      readonly scenario: WireScenario;
+    }> = [];
     sections.push(
       "",
       "### Server wire transfer (RX + TX)",
@@ -157,10 +161,22 @@ export function formatWireSummary(snapshot: WireSnapshot): string {
       "| --- | ---: | ---: | ---: | ---: | --- |",
     );
     for (const mode of MODES) {
-      const comp = snapshot.server.modes[mode].composite;
+      const modeSummary = snapshot.server.modes[mode];
+      const comp = modeSummary.composite;
+      const modeFailing = modeSummary.buckets.flatMap((bucket) =>
+        bucket.scenarios.filter(
+          (scenario) =>
+            scenario.totalWireBytes > scenario.ceiling.totalWireBytes ||
+            scenario.totalDecodedBytes > scenario.ceiling.totalDecodedBytes,
+        ),
+      );
+      for (const scenario of modeFailing) {
+        failingScenarios.push({ mode, scenario });
+      }
       const ok =
         comp.totalWireBytes <= comp.ceiling.totalWireBytes &&
-        comp.totalDecodedBytes <= comp.ceiling.totalDecodedBytes;
+        comp.totalDecodedBytes <= comp.ceiling.totalDecodedBytes &&
+        modeFailing.length === 0;
       sections.push(
         `| ${modeLabel(mode)} | ${formatBytes(comp.totalWireBytes)} (${formatBytes(comp.rxWireBytes)} / ${formatBytes(comp.txWireBytes)}) | ${formatBytes(comp.ceiling.totalWireBytes)} | ${formatBytes(comp.totalDecodedBytes)} | ${formatBytes(comp.ceiling.totalDecodedBytes)} | ${ok ? "PASS" : "FAIL"} |`,
       );
@@ -175,6 +191,21 @@ export function formatWireSummary(snapshot: WireSnapshot): string {
       for (const bucket of snapshot.server.modes[mode].buckets) {
         sections.push(
           `| ${modeLabel(mode)} | ${bucket.label} | ${bucket.weight}x | ${formatBytes(bucket.weighted.totalWireBytes)} | ${formatBytes(bucket.weighted.rxWireBytes)} / ${formatBytes(bucket.weighted.txWireBytes)} | ${formatBytes(bucket.weighted.totalDecodedBytes)} |`,
+        );
+      }
+    }
+
+    if (failingScenarios.length > 0) {
+      sections.push(
+        "",
+        "#### Failing scenarios",
+        "",
+        "| Mode | Scenario | Wire | Wire ceiling | Decoded | Decoded ceiling | Status |",
+        "| --- | --- | ---: | ---: | ---: | ---: | --- |",
+      );
+      for (const { mode, scenario } of failingScenarios) {
+        sections.push(
+          `| ${modeLabel(mode)} | ${scenario.id} | ${formatBytes(scenario.totalWireBytes)} | ${formatBytes(scenario.ceiling.totalWireBytes)} | ${formatBytes(scenario.totalDecodedBytes)} | ${formatBytes(scenario.ceiling.totalDecodedBytes)} | FAIL |`,
         );
       }
     }
