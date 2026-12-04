@@ -11,10 +11,12 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
   let patch = item.diffStr;
   if (!patch) return patch;
   const change = item.changes?.[0];
-  // OpenCode records a multi-file patch with an `Index:` line before each file.
-  const openCodePatch = (item.changes?.length ?? 0) > 1 && patch.startsWith("Index: ");
+  // Multi-file `Index:` (OpenCode) and `diff --git` (Codex) patches are never raw file contents.
+  const multiFilePatch =
+    (item.changes?.length ?? 0) > 1 &&
+    (patch.startsWith("Index: ") || patch.startsWith("diff --git "));
   const rawFileOperation =
-    !openCodePatch && (change?.operation === "add" || change?.operation === "delete");
+    !multiFilePatch && (change?.operation === "add" || change?.operation === "delete");
   if (patch.startsWith("diff --git ") || patch.startsWith("--- ")) {
     if (!rawFileOperation) return patch;
     const parsed = getRenderablePatch(patch, "tool-call-format");

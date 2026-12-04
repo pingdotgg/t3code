@@ -322,6 +322,28 @@ describe("toolCallDiff", () => {
     expect(relPatch).toContain("\n--- /w/x\n+++ /w/y\n");
   });
 
+  it("keeps truncated multi-file git patches whole when cut inside a later file header", () => {
+    for (const operation of ["add", "delete"] as const) {
+      const rawPatch = [
+        'diff --git "a/first.ts" "b/first.ts"',
+        `--- ${operation === "add" ? "/dev/null" : '"a/first.ts"'}`,
+        `+++ ${operation === "add" ? '"b/first.ts"' : "/dev/null"}`,
+        operation === "add" ? "@@ -0,0 +1,1 @@" : "@@ -1,1 +0,0 @@",
+        operation === "add" ? "+first" : "-first",
+        'diff --git "a/second.ts" "b/sec',
+      ].join("\n");
+      const { patch } = toolCallDiff({
+        fileName: "first.ts",
+        diffStr: `${rawPatch}\n… output truncated for transport`,
+        changes: [
+          { operation, path: "first.ts" },
+          { operation: "update", path: "second.ts" },
+        ],
+      });
+      expect(patch).toBe(rawPatch);
+    }
+  });
+
   it("wraps one added file whose content repeats its own hunk-less header", () => {
     const diffStr = ["diff --git a/a.patch b/a.patch", "diff --git a/a.patch b/a.patch", ""].join(
       "\n",
