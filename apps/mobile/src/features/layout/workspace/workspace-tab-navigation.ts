@@ -267,11 +267,10 @@ export function workspaceTabNavigationState<
   const overlays = options.overlays ?? [];
   if (tab === "settings") {
     const page = options.columns ? rememberedSettingsPage(selections) : undefined;
-    const shown = state.routes[state.routes.findIndex((route) => route.name === "Settings") + 1];
     const settings = settingsNavigationState(
       state,
       page,
-      page && shown?.name === page ? shown.params : undefined,
+      page && state.routes.find((route) => route.name === page)?.params,
       page === selections.settings ? selections.settingsKey : undefined,
     );
     const [home, list, current] = settings.routes;
