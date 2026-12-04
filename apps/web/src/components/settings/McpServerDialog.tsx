@@ -1,7 +1,7 @@
 import type { AgentMcpServer, EnvironmentId, McpServerConfig } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -45,7 +45,9 @@ export function useMcpServerDialog(options: {
   readonly names: ReadonlySet<string>;
 }) {
   const [session, setSession] = useState<{ readonly mode: Mode; readonly id: number } | null>(null);
-  const open = (mode: Mode) => setSession((current) => ({ mode, id: (current?.id ?? 0) + 1 }));
+  // Never reset, so a save that finishes late can't match a dialog opened after it.
+  const sessions = useRef(0);
+  const open = (mode: Mode) => setSession({ mode, id: ++sessions.current });
   const dialog = (
     <Dialog
       open={session !== null}
