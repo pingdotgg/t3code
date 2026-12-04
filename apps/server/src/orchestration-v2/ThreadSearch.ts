@@ -36,7 +36,7 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
-  foldedMessageSearchText,
+  unaccentedMessageSearchText,
   indexedMessageCondition,
   MARKDOWN_LINK,
   messageSearchText,
@@ -209,9 +209,10 @@ const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
 const ATTACHED = /^[\p{Mark}\p{Emoji_Modifier}\u200d]/u;
 
-const isSimpleGrapheme = (code: number) => code < 0x80 || (code >= 0x4e00 && code <= 0x9fff);
+// ASCII, the Katakana block, and basic Han break between one another, except for CRLF.
+const isSimpleGrapheme = (code: number) =>
+  code < 0x80 || (code >= 0x30a0 && code <= 0x30ff) || (code >= 0x4e00 && code <= 0x9fff);
 
-// ASCII and basic Han ideographs break between one another, except for CRLF.
 function hasSimpleGraphemesAround(text: string, index: number): boolean {
   return isSimpleGrapheme(text.charCodeAt(index - 1)) && isSimpleGrapheme(text.charCodeAt(index));
 }
@@ -381,7 +382,7 @@ export const messageHitsQuery = (
       )
       AND NOT EXISTS (
         -- The text read once, not once per check.
-        SELECT 1 FROM (SELECT ${foldedMessageSearchText(sql)} AS text) AS message,
+        SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
           json_each(${substrings}) AS substring
         WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
           AND NOT (
@@ -390,10 +391,11 @@ export const messageHitsQuery = (
           )
       )
       AND NOT EXISTS (
-        SELECT 1 FROM json_each(${shortSpellings}) AS token
+        SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
+          json_each(${shortSpellings}) AS token
         WHERE NOT EXISTS (
           SELECT 1 FROM json_each(token.value) AS spelling
-          WHERE instr(${foldedMessageSearchText(sql)}, spelling.value) > 0
+          WHERE instr(message.text, spelling.value) > 0
         )
       )
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
