@@ -21,10 +21,12 @@ import { PairingScreen } from "./components/PairingScreen.ts";
 import { AppRoute } from "./routes.ts";
 import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
+import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import * as WorkflowsApi from "./services/WorkflowsApi.ts";
 import * as WorkflowsApiFixtures from "./services/WorkflowsApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { underI18n } from "./i18n/I18n.test-fixtures.ts";
+import { loadLocale } from "./i18n/messages.ts";
 
 const makeTestLayer = (url: string) => LayersFixtures.makeTest({ url });
 
@@ -298,6 +300,39 @@ it.effect("a run's transcript and pull request open one at a time in its place, 
     yield* play.expect(touched).toBeFocused();
     assert.notMatch(router.location().url, /pane=/);
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
+);
+
+it.effect("a step's time uses the app language's decimal separator", () =>
+  Effect.gen(function* () {
+    const state = WorkflowsApiFixtures.defaultWorkflowsMemoryState;
+    const triage = state.details["wf-1"];
+    if (triage === undefined) throw new Error("the default workflows fixture lost its triage run");
+    const quickFetch = WorkflowsApiFixtures.makeMemory({
+      ...state,
+      details: {
+        ...state.details,
+        "wf-1": {
+          ...triage,
+          steps: triage.steps.map((step) =>
+            step.name === "fetch-prs" ? { ...step, endedAt: "2026-11-26T00:00:01.500Z" } : step,
+          ),
+        },
+      },
+    });
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("option", { name: /Nightly PR triage/ }));
+      yield* play.expect(Locator.text("1.5s")).toExist();
+
+      // The catalog is a lazy chunk; load it here so the switch does not race the import.
+      yield* loadLocale("de");
+      const settings = yield* SettingsCoreApi.SettingsCoreApi;
+      yield* settings.updateClientSettings({ language: "de" });
+      yield* play.expect(Locator.text("1,5 s")).toExist();
+      yield* settings.updateClientSettings({ language: "en" });
+      yield* play.expect(Locator.text("1.5s")).toExist();
+    }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows" }, quickFetch)));
+  }),
 );
 
 it.effect("O opens a question's run with focus in it, and closing it goes Back", () =>

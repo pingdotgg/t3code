@@ -18,6 +18,7 @@ import {
   workflowRunNow,
   workflowSaidStart,
   workflowStepReferences,
+  workflowStepTime,
   workflowWithdrawal,
   type WorkflowBeat,
   type WorkflowFeedRow,
@@ -42,7 +43,7 @@ import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { messagesFor } from "../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import { GetWorkflowRun } from "../../queries/GetWorkflowRun.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
@@ -1126,7 +1127,7 @@ export const WorkflowRunFeed = Html.component({
           duration:
             beat.status === "running" && beat.kind === "ask"
               ? null
-              : formatDuration(elapsedOf(beat)),
+              : workflowStepTime(elapsedOf(beat), m, localeOf(m)),
           sub,
         });
       };
@@ -1153,7 +1154,11 @@ export const WorkflowRunFeed = Html.component({
                                   .join(" · "),
                               }} and ${{ count: row.steps.length - 2 }} more`,
                             ),
-                      duration: formatDuration(Math.max(0, row.endMs - row.startMs)),
+                      duration: workflowStepTime(
+                        Math.max(0, row.endMs - row.startMs),
+                        m,
+                        localeOf(m),
+                      ),
                     }),
                   ]
                 : row.kind === "together"
