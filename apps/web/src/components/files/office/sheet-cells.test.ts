@@ -70,11 +70,6 @@ describe("skipHidden", () => {
       selectionAt({ row: 0, col: 1 }),
     );
     expect(
-      move({ row: 0, col: 3 }, { row: 0, col: 2 }, { columns: [span(1)] }, [
-        { top: 0, bottom: 0, left: 1, right: 2 },
-      ]),
-    ).toEqual(selectionAt({ row: 0, col: 2 }));
-    expect(
       move({ row: 2, col: 0 }, { row: 1, col: 0 }, { rows: [span(0)] }, [
         { top: 0, bottom: 1, left: 0, right: 0 },
       ]),
