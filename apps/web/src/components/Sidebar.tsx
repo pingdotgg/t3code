@@ -170,6 +170,7 @@ import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import { useSplitViewStore } from "../splitViewStore";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -1680,6 +1681,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       rangeSelectTo(threadKey, orderedThreadKeysRef.current, openThreadKey);
       return;
     }
+    if (event.altKey && !isMobile) {
+      event.preventDefault();
+      useSplitViewStore.getState().toggleSplitPane(threadRef, routeThreadRef);
+      return;
+    }
     // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
     if (isTrailingDoubleClick(event.detail) && routeThreadKey === threadKey) {
       return;
@@ -2808,6 +2814,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectRef.projectId === thread.projectId,
             ),
           ) ?? null;
+        const splitPanes = useSplitViewStore.getState().panes;
+        const isInSplitView = splitPanes.some((pane) => scopedThreadKey(pane) === threadKey);
+        const isPrimaryRouteThread = routeThreadKey === threadKey;
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
@@ -2816,6 +2825,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 AuthOrchestrationOperateScope,
               ),
               canTriage: threadTriagePermitted(threadRef.environmentId),
+              splitView: isMobile
+                ? null
+                : isInSplitView
+                  ? "is-open"
+                  : isPrimaryRouteThread
+                    ? null
+                    : "can-open",
               branch: thread.branch ?? null,
               // An archived project is not a filter choice.
               projectFilter:
@@ -2878,6 +2894,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
+          case "split-open":
+            useSplitViewStore.getState().openSplitPane(threadRef, routeThreadRef);
+            return;
+          case "split-close":
+            useSplitViewStore.getState().closeSplitPane(threadRef);
+            return;
           case "filter-by-project":
             if (threadProjectGroup) {
               setProjectScopeKeys(

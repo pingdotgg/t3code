@@ -6,6 +6,8 @@ import { m, type MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
   | "find"
+  | "split-open"
+  | "split-close"
   | "new-thread-on-branch"
   | "filter-by-project"
   | "turn-into-project"
@@ -100,6 +102,8 @@ export interface ThreadActionMenuState {
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
   readonly canFind?: boolean;
+  /** Whether the thread can be opened in split view or is already open in a split pane. */
+  readonly splitView?: "can-open" | "is-open" | null;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
   readonly branch: string | null;
@@ -138,6 +142,8 @@ export interface ThreadActionMenuState {
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
     "find",
+    "split-open",
+    "split-close",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -178,6 +184,23 @@ export function buildThreadActionMenuItems(
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
       : []),
+    ...(state.splitView === "can-open"
+      ? [
+          {
+            id: "split-open" as const,
+            label: resolve(msg("Open in split view")),
+            icon: "columns-2",
+          },
+        ]
+      : state.splitView === "is-open"
+        ? [
+            {
+              id: "split-close" as const,
+              label: resolve(msg("Close from split view")),
+              icon: "columns-2",
+            },
+          ]
+        : []),
     ...(state.branch
       ? [
           {

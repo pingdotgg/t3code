@@ -6,15 +6,23 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
-import ChatView from "./ChatView";
+import ChatView, { type ChatViewSplitPaneConfig } from "./ChatView";
+import { SplitPaneResizeHandle } from "./SplitPaneResizeHandle";
+import { SplitThreadPane } from "./SplitThreadPane";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
+import {
+  normalizePaneRatios,
+  resizeAdjacentPaneRatios,
+  useSplitViewStore,
+} from "../splitViewStore";
 import {
   useEnvironmentThreadRefs,
   useAnyEnvironmentHiding,
@@ -63,6 +71,16 @@ export function ThreadRouteView({
   background?: boolean;
 }) {
   const navigate = useNavigate();
+  const isMobile = useMediaQuery("(max-width: 767px)");
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const splitPanes = useSplitViewStore((state) => state.panes);
+  const focusedPaneKey = useSplitViewStore((state) => state.focusedPaneKey);
+  const storedRatios = useSplitViewStore((state) => state.ratios);
+  const focusPane = useSplitViewStore((state) => state.focusPane);
+  const closeSplitPane = useSplitViewStore((state) => state.closeSplitPane);
+  const promoteSplitPane = useSplitViewStore((state) => state.promoteSplitPane);
+  const setRatios = useSplitViewStore((state) => state.setRatios);
+  const resetRatios = useSplitViewStore((state) => state.resetRatios);
   const draftId = target.kind === "draft" ? target.draftId : null;
   const draftSession = useComposerDraftStore((store) =>
     draftId === null ? null : store.getDraftSession(draftId),
@@ -162,6 +180,60 @@ export function ThreadRouteView({
     }
   }, [background, bootstrapComplete, environmentHasAnyThreads, navigate, renderState, target]);
 
+  const primaryServerKey = serverThreadRef ? scopedThreadKey(serverThreadRef) : null;
+  const hasDuplicatePrimaryInSplit =
+    primaryServerKey !== null &&
+    splitPanes.some((ref) => scopedThreadKey(ref) === primaryServerKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps stored split panes and ratios aligned when navigation lands on a thread already open in a split pane
+  useEffect(() => {
+    if (hasDuplicatePrimaryInSplit && serverThreadRef !== null) {
+      closeSplitPane(serverThreadRef);
+    }
+  }, [closeSplitPane, hasDuplicatePrimaryInSplit, serverThreadRef]);
+  const visibleSplitPanes = isMobile
+    ? []
+    : splitPanes.filter(
+        (ref) => primaryServerKey === null || scopedThreadKey(ref) !== primaryServerKey,
+      );
+  const splitActive = visibleSplitPanes.length > 0;
+  const totalPanes = 1 + visibleSplitPanes.length;
+  const paneRatios = splitActive ? normalizePaneRatios(storedRatios, totalPanes) : [];
+  const effectiveFocusedKey =
+    splitActive &&
+    focusedPaneKey !== null &&
+    visibleSplitPanes.some((ref) => scopedThreadKey(ref) === focusedPaneKey)
+      ? focusedPaneKey
+      : null;
+  const isPrimaryFocused = effectiveFocusedKey === null;
+
+  const primarySplitConfig: ChatViewSplitPaneConfig | undefined = splitActive
+    ? {
+        role: "primary",
+        focused: isPrimaryFocused,
+        isFirst: true,
+        isLast: false,
+        onFocus: () => focusPane(null),
+      }
+    : undefined;
+
+  const handleResizeDelta = (leftIndex: number, deltaPx: number) => {
+    const containerWidth = splitContainerRef.current?.getBoundingClientRect().width ?? 0;
+    if (containerWidth <= 0) return;
+    if (hasDuplicatePrimaryInSplit && serverThreadRef !== null) {
+      closeSplitPane(serverThreadRef);
+    }
+    const current = normalizePaneRatios(useSplitViewStore.getState().ratios, totalPanes);
+    setRatios(resizeAdjacentPaneRatios(current, leftIndex, deltaPx / containerWidth));
+  };
+
+  const handleResizeStep = (leftIndex: number, deltaRatio: number) => {
+    if (hasDuplicatePrimaryInSplit && serverThreadRef !== null) {
+      closeSplitPane(serverThreadRef);
+    }
+    const current = normalizePaneRatios(useSplitViewStore.getState().ratios, totalPanes);
+    setRatios(resizeAdjacentPaneRatios(current, leftIndex, deltaRatio));
+  };
+
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
   if (target.kind === "draft") {
@@ -182,6 +254,8 @@ export function ThreadRouteView({
           threadId={draftSession.threadId}
           routeKind="draft"
           forceExpandedMobileComposer
+          reserveTitleBarControlInset={!splitActive}
+          {...(primarySplitConfig ? { splitPane: primarySplitConfig } : {})}
         />
       );
     } else if (draftRedirect && hiddenKeys.has(threadKey(draftRedirect))) {
@@ -204,6 +278,8 @@ export function ThreadRouteView({
           environmentId={draftRedirect.environmentId}
           threadId={draftRedirect.threadId}
           routeKind="server"
+          reserveTitleBarControlInset={!splitActive}
+          {...(primarySplitConfig ? { splitPane: primarySplitConfig } : {})}
         />
       );
       redirect = (
@@ -230,6 +306,8 @@ export function ThreadRouteView({
         environmentId={target.threadRef.environmentId}
         threadId={target.threadRef.threadId}
         routeKind="server"
+        reserveTitleBarControlInset={!splitActive}
+        {...(primarySplitConfig ? { splitPane: primarySplitConfig } : {})}
       />
     );
   }
@@ -239,9 +317,80 @@ export function ThreadRouteView({
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={background}
     >
-      <BackgroundThreadContext value={background}>
-        <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
-      </BackgroundThreadContext>
+      <div
+        ref={splitContainerRef}
+        data-split-view-container={splitActive ? "true" : undefined}
+        className={
+          splitActive
+            ? "flex h-full min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
+            : "flex h-full min-h-0 min-w-0 flex-1 overflow-hidden"
+        }
+      >
+        <div
+          data-split-pane={splitActive ? (primaryServerKey ?? "primary") : undefined}
+          data-split-pane-role={splitActive ? "primary" : undefined}
+          data-split-pane-focused={splitActive ? (isPrimaryFocused ? "true" : "false") : undefined}
+          className={
+            splitActive
+              ? "relative flex min-h-0 min-w-[340px] flex-col overflow-hidden"
+              : "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          }
+          style={
+            splitActive ? { flexGrow: paneRatios[0] ?? 1, flexShrink: 1, flexBasis: 0 } : undefined
+          }
+          onPointerDownCapture={splitActive ? () => focusPane(null) : undefined}
+          onFocusCapture={splitActive ? () => focusPane(null) : undefined}
+        >
+          {splitActive ? (
+            <div
+              aria-hidden
+              className={
+                isPrimaryFocused
+                  ? "pointer-events-none absolute inset-x-0 top-0 z-30 h-0.5 bg-primary"
+                  : "pointer-events-none absolute inset-x-0 top-0 z-30 h-0.5 bg-transparent"
+              }
+            />
+          ) : null}
+          <BackgroundThreadContext value={background || (splitActive && !isPrimaryFocused)}>
+            <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
+          </BackgroundThreadContext>
+        </div>
+        {visibleSplitPanes.map((paneRef, index) => {
+          const paneKey = scopedThreadKey(paneRef);
+          const isFocused = effectiveFocusedKey === paneKey;
+          const isLast = index === visibleSplitPanes.length - 1;
+          return (
+            <Fragment key={paneKey}>
+              <SplitPaneResizeHandle
+                leftIndex={index}
+                onResizeDelta={handleResizeDelta}
+                onResizeStep={handleResizeStep}
+                onResetRatios={resetRatios}
+              />
+              <div
+                className="flex min-h-0 min-w-[340px] flex-col overflow-hidden"
+                style={{ flexGrow: paneRatios[index + 1] ?? 1, flexShrink: 1, flexBasis: 0 }}
+              >
+                <SplitThreadPane
+                  threadRef={paneRef}
+                  background={background}
+                  focused={isFocused}
+                  isLast={isLast}
+                  onFocus={() => focusPane(paneKey)}
+                  onClose={() => closeSplitPane(paneRef)}
+                  onMakePrimary={() => {
+                    promoteSplitPane(paneRef, serverThreadRef);
+                    void navigate({
+                      to: "/$environmentId/$threadId",
+                      params: buildThreadRouteParams(paneRef),
+                    });
+                  }}
+                />
+              </div>
+            </Fragment>
+          );
+        })}
+      </div>
       {background ? null : redirect}
     </SidebarInset>
   );

@@ -346,6 +346,10 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
+import { SplitViewButton } from "./chat/SplitViewButton";
+import { ArrowUpLeftIcon, XIcon } from "lucide-react";
+import { Button } from "./ui/button";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -469,6 +473,16 @@ const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
 
 const EMPTY_PENDING_FILE_SURFACE_IDS: ReadonlySet<string> = new Set();
 
+export interface ChatViewSplitPaneConfig {
+  readonly role: "primary" | "secondary";
+  readonly focused: boolean;
+  readonly isFirst: boolean;
+  readonly isLast: boolean;
+  readonly onFocus: () => void;
+  readonly onClose?: () => void;
+  readonly onMakePrimary?: () => void;
+}
+
 type ChatViewProps =
   | {
       environmentId: EnvironmentId;
@@ -478,6 +492,7 @@ type ChatViewProps =
       forceExpandedMobileComposer?: boolean;
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
       embedded?: SideChatParentPanel;
+      splitPane?: ChatViewSplitPaneConfig;
       routeKind: "server";
       draftId?: never;
     }
@@ -488,6 +503,7 @@ type ChatViewProps =
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
       embedded?: never;
+      splitPane?: ChatViewSplitPaneConfig;
       routeKind: "draft";
       draftId: DraftId;
     };
@@ -568,6 +584,7 @@ export default function ChatView(props: ChatViewProps) {
     reserveTitleBarControlInset = true,
     forceExpandedMobileComposer = false,
     embedded: parentPanel,
+    splitPane,
   } = props;
   const embedded = parentPanel !== undefined;
   const panelHostShell = useQuietThreadShell(parentPanel?.hostRef ?? null);
@@ -3669,7 +3686,12 @@ export default function ChatView(props: ChatViewProps) {
       }}
     />
   ) : null;
+  const splitViewControl =
+    !embedded && (!splitPane || splitPane.role === "primary") ? (
+      <SplitViewButton primaryThreadRef={isServerThread ? activeThreadRef : null} />
+    ) : null;
   const panelToggleControlProps = {
+    splitViewControl,
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
@@ -3688,10 +3710,11 @@ export default function ChatView(props: ChatViewProps) {
     keybindings,
     "rightPanel.toggleMaximized",
   );
+  const isSplitView = splitPane !== undefined;
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
-      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      showThreadPanelControl={isSplitView || !inlineRightPanelOwnsTitleBar}
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
@@ -3713,6 +3736,43 @@ export default function ChatView(props: ChatViewProps) {
     addFolders: addDroppedFoldersToComposer,
   });
 
+  const splitPaneActionControls =
+    splitPane?.role === "secondary" ? (
+      <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
+        {splitPane.onMakePrimary ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={gt`Move to main pane`}
+                onClick={splitPane.onMakePrimary}
+              >
+                <ArrowUpLeftIcon />
+              </Button>
+            }
+            label={gt`Move to main pane`}
+            side="bottom"
+          />
+        ) : null}
+        {splitPane.onClose ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={gt`Close split pane`}
+                onClick={splitPane.onClose}
+              >
+                <XIcon />
+              </Button>
+            }
+            label={gt`Close split pane`}
+            side="bottom"
+          />
+        ) : null}
+      </div>
+    ) : null;
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
@@ -3725,7 +3785,7 @@ export default function ChatView(props: ChatViewProps) {
           state={deviceState}
         />
       )}
-      {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
+      {rightPanelControlsAtRoot && !embedded && !isSplitView ? panelLayoutControls : null}
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
@@ -3755,17 +3815,19 @@ export default function ChatView(props: ChatViewProps) {
                       "wco:pr-(--workspace-native-controls-inset)",
                   )
                 : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+              (!splitPane || splitPane.isFirst) && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
-            {isElectron && rightPanelControlsAtRoot ? (
+            {isElectron && rightPanelControlsAtRoot && !isSplitView ? (
               <span
                 aria-hidden
                 className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
               />
             ) : null}
-            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
-            {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+            {!isSplitView && !rightPanelControlsAtRoot && !rightPanelControlsInPanel
+              ? panelLayoutControls
+              : null}
+            {!isSplitView && inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -3776,12 +3838,19 @@ export default function ChatView(props: ChatViewProps) {
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
+              inlineControls={isSplitView}
               onNewThreadInProject={handleNewThreadInActiveProjectStable}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
             />
+            {isSplitView ? (
+              <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+                {panelToggleControls}
+                {splitPaneActionControls}
+              </div>
+            ) : null}
           </header>
         )}
 
