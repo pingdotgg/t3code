@@ -138,9 +138,14 @@ export const ManagedPolicyTheme = Schema.Struct({
     Schema.makeFilter((theme) => !UNPUBLISHABLE_POLICY_THEME_IDS.has(theme.id), {
       expected: "a theme id other than a built-in or reserved one",
     }),
-    Schema.makeFilter(environmentThemeFileHasColors, {
-      expected: "a theme with canvas and accent, or colors",
-    }),
+    Schema.makeFilter(
+      (theme) =>
+        environmentThemeFileHasColors(theme) ||
+        Object.values(theme.variants ?? {}).some(
+          (colors) => colors !== undefined && Object.keys(colors).length > 0,
+        ),
+      { expected: "a theme with canvas and accent, or colors" },
+    ),
   ),
   locked: Schema.Boolean,
 });

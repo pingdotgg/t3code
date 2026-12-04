@@ -1,6 +1,10 @@
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { globalManagedPolicyAtom, themeServerSettingsAtom } from "../state/server";
+import {
+  globalConfigIsLiveAtom,
+  globalManagedPolicyAtom,
+  themeServerSettingsAtom,
+} from "../state/server";
 import {
   getThemeDefinition,
   policyThemeAtom,
@@ -115,10 +119,12 @@ function adoptDefaultAppearance(): boolean {
 
 /**
  * An unlocked policy theme is a default: it applies once per organization and theme id, then
- * local choices win. Waits for a live policy, since the cached theme does not name its organization.
+ * local choices win. Only a running server's config counts: a cached one can still carry a theme
+ * the organization has since removed.
  */
 function adoptPolicyTheme(): void {
   if (typeof window === "undefined") return;
+  if (!appAtomRegistry.get(globalConfigIsLiveAtom)) return;
   const policyTheme = appAtomRegistry.get(policyThemeAtom);
   const organization = appAtomRegistry.get(globalManagedPolicyAtom)?.organization;
   if (policyTheme === null || policyTheme.locked || organization === undefined) return;
@@ -150,6 +156,7 @@ export function startDefaultThemeAdoption(): () => void {
     appAtomRegistry.subscribe(localEnvironmentIdAtom, adoptDefaults),
     appAtomRegistry.subscribe(themeServerSettingsAtom, adoptDefaults),
     appAtomRegistry.subscribe(globalManagedPolicyAtom, adoptDefaults),
+    appAtomRegistry.subscribe(globalConfigIsLiveAtom, adoptDefaults),
     subscribeToCustomThemes(adoptDefaults),
   ];
   adoptDefaults();

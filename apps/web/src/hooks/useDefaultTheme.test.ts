@@ -10,12 +10,14 @@ const server = vi.hoisted(() => ({
   policy: null as unknown as import("effect/reactivity").Atom.Writable<
     { organization: string; ui: { theme: ManagedPolicyTheme } } | undefined
   >,
+  live: null as unknown as import("effect/reactivity").Atom.Writable<boolean>,
 }));
 vi.mock(import("../state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
   const { DEFAULT_SERVER_SETTINGS } = await import("@t3tools/contracts");
   server.settings = Atom.make<ServerSettings>(DEFAULT_SERVER_SETTINGS);
   server.policy = Atom.make(undefined) as never;
+  server.live = Atom.make(true);
   const nightfall = {
     id: "nightfall",
     name: "Nightfall",
@@ -27,6 +29,7 @@ vi.mock(import("../state/server"), async () => {
     themeServerSettingsAtom: server.settings,
     themeServerEnvironmentThemesAtom: Atom.make([nightfall]),
     globalManagedPolicyAtom: server.policy,
+    globalConfigIsLiveAtom: server.live,
     globalPolicyThemeAtom: Atom.make((get) => get(server.policy)?.ui.theme),
   } as never;
 });
@@ -195,6 +198,11 @@ describe("adopting both defaults together", () => {
       });
     const stop = startDefaultThemeAdoption();
     try {
+      setTheme("light");
+      appAtomRegistry.set(server.live, false);
+      switchTo("Alpha", "stale");
+      expect(getThemeSnapshot().theme).toBe("light");
+      appAtomRegistry.set(server.live, true);
       switchTo("Alpha", "alpha");
       expect(getThemeSnapshot().theme).toBe("alpha");
       setTheme("light");
@@ -206,6 +214,7 @@ describe("adopting both defaults together", () => {
     } finally {
       stop();
       appAtomRegistry.set(server.policy, undefined);
+      appAtomRegistry.set(server.live, true);
       vi.unstubAllGlobals();
     }
   });

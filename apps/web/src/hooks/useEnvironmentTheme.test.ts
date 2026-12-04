@@ -70,6 +70,14 @@ describe("environment themes", () => {
       expect(accepts({ ...NIGHTFALL_THEME, id }), id).toBe(false);
     }
     expect(accepts({ id: "plana", name: "Plana", appearance: "dark" })).toBe(false);
+    expect(
+      accepts({
+        id: "plana",
+        name: "Plana",
+        appearance: "dark",
+        variants: { light: { canvas: "#ffffff" } },
+      }),
+    ).toBe(true);
   });
 
   it("drops published palettes with no usable colors", () => {

@@ -655,7 +655,7 @@ export function PlanaPolicyAdminPage(): ReactNode {
                     <p className="text-xs text-muted-foreground">
                       {scope === "user"
                         ? "Stored for this user. Clients do not apply user overrides yet; only the org policy reaches devices."
-                        : "Set org defaults (unlocked) or enforce locked values across Web, Desktop, and Mobile."}
+                        : "Set org defaults (unlocked) or enforce locked values on Web and Desktop. Mobile enforces tool call visibility only."}
                     </p>
                   </div>
 
