@@ -2,6 +2,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   GitRefName,
+  MessageId,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -16,6 +17,7 @@ import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 
 import { snapshotFromDetail } from "../domain/thread/timeline.ts";
+import { citationPath } from "../lib/markdown/citations.ts";
 import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { T3ServerRequestError } from "../services/T3Server.ts";
@@ -856,6 +858,34 @@ describe("ThreadView timeline follow", () => {
       // Back at the end, it follows again.
       s.send(ThreadViewMessage.ScrolledTimeline({ firstRowId: "m-1", atEnd: true }));
       assert.strictEqual(s.model.followRelease, "following");
+    }),
+  );
+
+  it.effect("shows Scroll to end after jumping to an earlier cited response", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("settings")
+        .keepPending("worktreeSetup")
+        .keepPending("childInputs")
+        .loaded("thread", turn("idle", ["m-1", "m-2", "m-3"]));
+      const path = citationPath({
+        version: 1,
+        environmentId: props.environmentId,
+        threadId,
+        messageId: MessageId.make("m-1"),
+        text: "message m-1",
+        start: 0,
+        end: 11,
+        prefix: "",
+        suffix: "",
+      });
+      const [pathname = "", hash = ""] = path.split("#");
+      s.send(ThreadViewMessage.ReceivedCitationLocation({ pathname, hash: `#${hash}` }));
+      assert.strictEqual(s.model.citationReveal?.state, "revealed");
+
+      s.send(ThreadViewMessage.ScrolledTimeline({ firstRowId: "m-1", atEnd: false }));
+      assert.strictEqual(s.model.followRelease, "away");
     }),
   );
 });

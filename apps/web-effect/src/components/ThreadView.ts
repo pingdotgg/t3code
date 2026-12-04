@@ -4444,6 +4444,9 @@ function revealCitation<R, L>(
     return step.evolve({
       citationReveal: { ...request, state: "revealed" },
       scrollRequest: { rowId, nonce: step.model.scrollRequest.nonce + 1, align: "center" },
+      // The jump moves the reader as their own scroll does, so landing short of the end shows Scroll to end.
+      followRelease:
+        step.model.followRelease === "following" ? "navigated" : step.model.followRelease,
     });
   }
   if (request.state === "pending" && hasUnloadedHistory(snapshot)) {
