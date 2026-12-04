@@ -27,11 +27,9 @@ export function extractFenceTitle(meta: string | undefined): string | null {
   return meta.split(/\s+/).find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(candidate)) ?? null;
 }
 
-const FENCE_ATTRIBUTE_REGEX = /[\w-]+=(?:"[^"]*"|'[^']*'|\S*)/g;
-
-/** A bare `run` token in the fence info string, as in ```` ```bash run ````. */
+/** `run` right after the language, as in ```` ```bash run title="setup.sh" ````. */
 export function hasFenceRunMarker(meta: string | undefined): boolean {
-  return meta?.replace(FENCE_ATTRIBUTE_REGEX, " ").split(/\s+/).includes("run") ?? false;
+  return /^run(?:\s|$)/.test(meta ?? "");
 }
 
 const RUNNABLE_SHELL_LANGUAGE_REGEX = /^(?:sh|bash|zsh|fish|shell|powershell|pwsh)$/;
@@ -65,7 +63,7 @@ export function runnableShellCommand(
   const script = code.replace(/\r\n/g, "\n");
   // Newlines and tabs are the only control characters a marked script may hold.
   if (!shell || /[^\P{Cc}\t\n]|\p{Cf}/u.test(script.slice(0, -1))) return null;
-  const scriptCommand = shellScriptCommand(shell, script.trim());
+  const scriptCommand = shellScriptCommand(shell, script);
   // One terminal write carries the line and its Enter.
   return scriptCommand.length < TERMINAL_WRITE_MAX_LENGTH ? scriptCommand : null;
 }
