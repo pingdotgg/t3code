@@ -185,6 +185,7 @@ it.effect.each([
   { order: "cleanup-first", restoreFiles: false, leavesFolder: true },
   { order: "cleanup-first", restoreFiles: true, leavesFolder: true, shared: true },
   { order: "cleanup-first", restoreFiles: true, leavesFolder: true, createFails: true },
+  { order: "cleanup-first", restoreFiles: true, leavesFolder: true, restoreFails: true },
   // Grok ACP threads: the adapter is gone, or a cursor instance took over its id.
   { order: "cleanup-first", restoreFiles: true, leavesFolder: true, provider: "retired" },
   { order: "cleanup-first", restoreFiles: true, leavesFolder: true, provider: "reused" },
@@ -192,7 +193,16 @@ it.effect.each([
   { order: "cleanup-first", restoreFiles: true, leavesFolder: true, provider: "reconciled" },
 ])("locks rollback with %s", (row) =>
   Effect.gen(function* () {
-    const { order, restoreFiles, unmanaged, leavesFolder, shared, createFails, provider } = row;
+    const {
+      order,
+      restoreFiles,
+      unmanaged,
+      leavesFolder,
+      shared,
+      createFails,
+      restoreFails,
+      provider,
+    } = row;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const workspaceRoot = yield* fileSystem.realPath(
@@ -289,6 +299,7 @@ it.effect.each([
                   yield* fileSystem.exists(path.join(worktreePath, ".git")).pipe(Effect.orDie),
                 );
                 calls.push("files");
+                if (restoreFails) return yield* Effect.die("the snapshot is unreadable");
               }),
           }),
           Layer.mock(EventSink.EventSinkV2)({
@@ -431,6 +442,17 @@ it.effect.each([
           "keep",
         );
         assert.deepEqual(yield* fileSystem.readDirectory(path.dirname(worktreePath)), ["feature"]);
+        return;
+      }
+      if (restoreFails) {
+        yield* Fiber.join(rollback).pipe(Effect.exit);
+        assert.deepEqual(calls, ["cleanup", "prune", "create", "session", "files"]);
+        // The folder's own files stay recoverable when the rewind fails after the session opens.
+        const kept = yield* fileSystem.exists(path.join(worktreePath, "unsaved.txt"));
+        const setAside = (yield* fileSystem.readDirectory(path.dirname(worktreePath))).filter(
+          (entry) => entry.startsWith(".t3-replaced-"),
+        );
+        assert.isTrue(kept || setAside.length > 0);
         return;
       }
       yield* Fiber.join(rollback);
