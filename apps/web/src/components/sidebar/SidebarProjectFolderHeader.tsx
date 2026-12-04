@@ -1,7 +1,8 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import type { ContextMenuSource } from "@t3tools/contracts";
-import { ChevronDownIcon, SquarePenIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo } from "react";
 
@@ -22,10 +23,10 @@ const FOLDER_DOT_CLASS_NAME = {
 } as const;
 
 const FOLDER_DOT_LABEL = {
-  attention: msg(", needs you", { $context: "project folder status, read after its name" }),
-  failed: msg(", failed", { $context: "project folder status, read after its name" }),
-  unread: msg(", done", { $context: "project folder status, read after its name" }),
-  working: msg(", working", { $context: "project folder status, read after its name" }),
+  attention: msg({ context: "project folder status, read after its name" })`, needs you`,
+  failed: msg({ context: "project folder status, read after its name" })`, failed`,
+  unread: msg({ context: "project folder status, read after its name" })`, done`,
+  working: msg({ context: "project folder status, read after its name" })`, working`,
 } as const;
 
 /** The folder's sidebar tree row; its thread rows name it as their parent. */
@@ -90,7 +91,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         }}
         className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <ProjectFavicon project={group} className="size-4 shrink-0" />
+        <ProjectFavicon
+          project={group}
+          fallbackProjects={groupIconFallbacks(group.memberProjects, group)}
+          className="size-4 shrink-0"
+        />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90">
           {group.displayName}
         </span>
@@ -129,7 +134,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
               data-sidebar-action-for={rowId}
               size="icon-xs"
               variant="ghost-muted"
-              aria-label={gt("New thread in {project}", { project: group.displayName })}
+              aria-label={gt`New thread in ${{ project: group.displayName }}`}
               onClick={() => props.onNewThread(group)}
             />
           }
@@ -141,7 +146,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             </>
           }
         >
-          <SquarePenIcon aria-hidden />
+          <PlusIcon aria-hidden />
         </SharedTooltipTrigger>
       </span>
     </li>

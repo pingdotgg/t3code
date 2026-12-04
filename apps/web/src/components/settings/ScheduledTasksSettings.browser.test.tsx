@@ -13,12 +13,10 @@ import {
   ThreadId,
   type ScheduledTask,
 } from "@t3tools/contracts";
-import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { initializeI18n } from "~/i18n/initializeI18n";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { act, render } from "../../../test/render";
 import { ScheduledTasksSettings } from "./ScheduledTasksSettings";
@@ -85,8 +83,6 @@ function taskList(id: string) {
 }
 
 function setup() {
-  // GTProvider leaves its locale in a cookie; this sets it back to English.
-  initializeI18n(() => {});
   state.connected = true;
   state.tasksLoaded = true;
   state.remove.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
@@ -464,12 +460,7 @@ describe("ScheduledTasksSettings", () => {
     "labels intervals of 1, 15 and 1.5 as $one or $other in $locale",
     async ({ locale, one, other }) => {
       setup();
-      const translations = await getTranslationsSnapshot(locale);
-      await using _screen = await render(
-        <GTProvider locale={locale} translations={translations}>
-          <ScheduledTasksSettings taskId={task.id} />
-        </GTProvider>,
-      );
+      await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />, { locale });
       const interval = page.elementLocator(document.getElementById("scheduled-task-interval")!);
       const unit = () =>
         document.getElementById("scheduled-task-interval")?.parentElement?.nextElementSibling;
@@ -482,6 +473,16 @@ describe("ScheduledTasksSettings", () => {
       await expect.poll(() => unit()?.textContent).toBe(other);
     },
   );
+
+  it("names the Delete action in the UI language", async () => {
+    setup();
+    await using screen = await render(<ScheduledTasksSettings />, { locale: "de" });
+    await userEvent.click(screen.getByRole("button", { name: "Aktionen für Review issues" }));
+
+    await expect
+      .element(page.getByRole("menuitem", { name: "Löschen", exact: true }))
+      .toBeVisible();
+  });
 
   it("keeps a new task's draft when the user clicks outside the editor", async () => {
     setup();

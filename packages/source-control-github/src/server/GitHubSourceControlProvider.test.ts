@@ -310,14 +310,14 @@ describe("GitHubSourceControlProvider repository resolution", () => {
               full_name: "acme/web",
               html_url: "https://github.com/acme/web",
               ssh_url: "git@github.com:acme/web.git",
-              default_branch: "trunk",
+              default_branch: "trunk\u00a0",
             });
           }),
       },
     });
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
-      assert.strictEqual(yield* gh.getDefaultBranch({ cwd: "/repo" }), "trunk");
+      assert.strictEqual(yield* gh.getDefaultBranch({ cwd: "/repo" }), "trunk\u00a0");
       assert.deepStrictEqual(paths, ["github.com repos/acme/web"]);
     }).pipe(Effect.provide(layer));
   });
@@ -544,14 +544,75 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
           .pipe(Effect.flip, Effect.forkChild);
       const missing = yield* read("missing");
       yield* TestClock.adjust("500 millis");
-      assert.include((yield* Fiber.join(missing)).detail, "No GitHub credential on the server");
+      const noCredential = yield* Fiber.join(missing);
+      assert.include(noCredential.detail, "No GitHub credential on the server");
+      assert.strictEqual(noCredential.reason, "missing-tool");
       signedIn = true;
       const limited = yield* read("limited");
       yield* TestClock.adjust("500 millis");
       const error = yield* Fiber.join(limited);
-      assert.include(error.detail, "rate limit exceeded");
+      assert.include(
+        error.detail,
+        "rate limit exceeded. Requests resume at 1970-01-01 00:02:03 UTC.",
+      );
       assert.propertyVal(error.cause, "retryAt", 123_000);
+      assert.strictEqual(error.reason, "rate-limited");
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("names why GitHub would not open a pull request", () => {
+    let refusal: GitHubRequestPolicy.GitHubApiError =
+      new GitHubRequestPolicy.GitHubApiResponseError({
+        host: "github.com",
+        operation: "createPullRequest",
+        status: 422,
+        githubErrors: ["No commits between main and feature"],
+      });
+    const { layer } = harness({
+      remotes: remotesOutput(["origin", "git@github.com:acme/web.git"]),
+      api: { rest: () => Effect.fail(refusal) },
+    });
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const bodyFile = yield* fs.makeTempFileScoped({ suffix: ".md" });
+      yield* fs.writeFileString(bodyFile, "Body");
+      const gh = yield* GitHubSourceControlProvider.make;
+      const create = gh
+        .createChangeRequest({
+          cwd: "/repo",
+          baseRefName: "main",
+          headSelector: "feature",
+          title: "Title",
+          bodyFile,
+        })
+        .pipe(Effect.flip);
+      const invalid = yield* create;
+      assert.strictEqual(invalid.reason, "invalid");
+      assert.strictEqual(
+        invalid.detail,
+        "GitHub returned an error: No commits between main and feature",
+      );
+      refusal = new GitHubRequestPolicy.GitHubApiRequestError({
+        host: "github.com",
+        operation: "createPullRequest",
+        cause: new Error("ECONNRESET"),
+      });
+      assert.strictEqual((yield* create).reason, "unreachable");
+      // GraphQL refuses on an HTTP 200, naming the refusal in the errors' types.
+      refusal = new GitHubRequestPolicy.GitHubApiResponseError({
+        host: "github.com",
+        operation: "createPullRequest",
+        status: 200,
+        githubErrorTypes: ["FORBIDDEN"],
+      });
+      assert.strictEqual((yield* create).reason, "forbidden");
+      refusal = new GitHubRequestPolicy.GitHubApiResponseError({
+        host: "github.com",
+        operation: "createPullRequest",
+        status: 500,
+      });
+      assert.isUndefined((yield* create).reason);
+    }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
   });
 });
 
@@ -559,14 +620,13 @@ describe("GitHubSourceControlProvider.getChangeRequest", () => {
   it.effect("reads a pull request by number, and by URL on its own repository", () => {
     const { layer, graphqlCalls } = harness({
       remotes: remotesOutput(["origin", "git@github.com:acme/web.git"]),
-      graphql: () => ({ pullRequest: node(42, "feature") }),
+      graphql: () => ({ pullRequest: { ...node(42, "feature"), baseRefName: "main\u00a0" } }),
     });
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
-      assert.strictEqual(
-        (yield* gh.getChangeRequest({ cwd: "/repo", reference: "#42" })).number,
-        42,
-      );
+      const pr = yield* gh.getChangeRequest({ cwd: "/repo", reference: "#42" });
+      assert.strictEqual(pr.number, 42);
+      assert.strictEqual(pr.baseRefName, "main\u00a0");
       yield* gh.getChangeRequest({
         cwd: "/repo",
         reference: "https://github.com/other/thing/pull/42",
@@ -1354,6 +1414,42 @@ it.effect.each([
     );
   },
 );
+
+it.effect("says a GH_REPO naming a renamed remote's current name targets that remote", () => {
+  // GitHub serves a renamed repository under both names with one id.
+  const repository = restResponse({
+    id: 1153130349,
+    full_name: "octo/new-name",
+    html_url: "https://github.com/octo/new-name",
+    ssh_url: "git@github.com:octo/new-name.git",
+    default_branch: "main",
+  });
+  const { layer } = harness({
+    remotes: remotesOutput(["origin", "git@github.com:octo/old-name.git"]),
+    resolved: "",
+    api: { rest: () => Effect.succeed(repository) },
+  });
+  return Effect.gen(function* () {
+    const provider = yield* GitHubSourceControlProvider.make;
+    const targets = yield* provider.createsChangeRequestsIn!({
+      cwd: "/repo",
+      context: {
+        provider: {
+          kind: SourceControlProviderKind.make("github"),
+          name: "GitHub",
+          baseUrl: "https://github.com",
+        },
+        remoteName: "origin",
+        remoteUrl: "git@github.com:octo/old-name.git",
+      },
+      repository: "octo/old-name",
+    });
+    assert.isTrue(targets);
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(HostProcess.Environment, { GH_REPO: "octo/new-name" }),
+  );
+});
 
 it.effect(
   "says a GH_REPO naming an unparseable host falls back to the remotes, as creation does",
