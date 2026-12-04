@@ -609,6 +609,32 @@ export const make = Effect.gen(function* () {
     "WorkspaceEntries.listIgnoredFiles",
   )(function* (input) {
     const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
+    // Filter while streaming so files past any output size stay reachable by search,
+    // and keep only the first paths in sort order to bound memory.
+    const query = input.query?.toLowerCase() ?? "";
+    let paths: Array<string> = [];
+    let truncated = false;
+    let pending = Buffer.alloc(0);
+    const keepSmallest = () => {
+      paths = paths.toSorted();
+      if (paths.length > IGNORED_FILES_LIMIT) {
+        truncated = true;
+        paths = paths.slice(0, IGNORED_FILES_LIMIT);
+      }
+    };
+    const onStdoutChunk = (chunk: Uint8Array) => {
+      const buffer = pending.length === 0 ? Buffer.from(chunk) : Buffer.concat([pending, chunk]);
+      let start = 0;
+      for (let end = buffer.indexOf(0); end !== -1; end = buffer.indexOf(0, start)) {
+        const entry = buffer.toString("utf8", start, end);
+        start = end + 1;
+        if (entry.length > 0 && !entry.endsWith("/") && entry.toLowerCase().includes(query)) {
+          paths.push(entry);
+          if (paths.length > IGNORED_FILES_LIMIT * 4) keepSmallest();
+        }
+      }
+      pending = buffer.subarray(start);
+    };
     // `--directory` reports a folder holding nothing but ignored files as one
     // `name/` entry, which is how `node_modules` and build output drop out.
     const result = yield* vcsProcess
@@ -629,21 +655,16 @@ export const make = Effect.gen(function* () {
         cwd: normalizedCwd,
         allowNonZeroExit: true,
         timeoutMs: 10_000,
-        maxOutputBytes: 4 * 1024 * 1024,
+        maxOutputBytes: 1,
+        outputMode: "truncate",
+        onStdoutChunk,
       })
       .pipe(Effect.orElseSucceed(() => undefined));
     if (!result || result.exitCode !== 0) return { files: [], truncated: false };
-    // Filter before the cap so files sorting past it stay reachable by search.
-    const query = input.query?.toLowerCase() ?? "";
-    const paths = result.stdout
-      .split("\0")
-      .filter(
-        (entry) => entry.length > 0 && !entry.endsWith("/") && entry.toLowerCase().includes(query),
-      )
-      .toSorted();
+    keepSmallest();
     const files = yield* Effect.promise(() =>
       Promise.all(
-        paths.slice(0, IGNORED_FILES_LIMIT).map(async (relativePath) => {
+        paths.map(async (relativePath) => {
           // lstat: following a link could stall on a slow or remote target.
           const stat = await NodeFSP.lstat(path.join(normalizedCwd, relativePath)).catch(
             () => null,
@@ -654,7 +675,7 @@ export const make = Effect.gen(function* () {
     );
     return {
       files: files.filter((file) => file !== null),
-      truncated: paths.length > IGNORED_FILES_LIMIT,
+      truncated,
     };
   });
 
