@@ -75,7 +75,7 @@ describe("KeybindingsSettings.logic", () => {
       "Linux x86_64",
     );
     const french = {
-      "Sidebar: Toggle": "Barre latérale : afficher/masquer",
+      "Toggle sidebar": "Barre latérale : afficher/masquer",
       Custom: "Personnalisé",
     };
     const resolve = ((message: string | Msg) => {
