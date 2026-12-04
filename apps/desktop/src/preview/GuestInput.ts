@@ -34,6 +34,9 @@ const FOCUSED_CROSS_SITE_FRAME = `(() => {
 /** Electron runs editing commands only for CDP keys; exclude clipboard commands to preserve the user's clipboard. */
 const EDITING_COMMANDS = new Set(["selectAll", "undo", "redo"]);
 
+/** The guest's keydown watch, read once its key events have reached the page. */
+const KEY_DOWN = "globalThis.__t3PreviewKeyDown";
+
 const editingCommands = (params: Record<string, unknown>) =>
   Array.isArray(params["commands"])
     ? params["commands"].filter((command) => EDITING_COMMANDS.has(command))
@@ -418,12 +421,23 @@ export const sendPageCommand = async (
       await webContents.insertText(typeof params["text"] === "string" ? params["text"] : "");
       return {};
     case "Input.dispatchKeyEvent": {
-      for (const event of toKeyboardInputEvents(params)) webContents.sendInputEvent(event);
       const commands = editingCommands(params) ?? [];
+      if (commands.length > 0) {
+        // Chromium skips a key's editing commands when the page prevents its keydown.
+        await evaluate(
+          debuggee,
+          `(() => { const doc = ${FOCUSED_DOCUMENT}; const target = doc?.activeElement ?? doc; if (!target) return 0;
+            const state = { target, event: null, listener: (event) => { state.event = event; } };
+            ${KEY_DOWN} = state; target.addEventListener("keydown", state.listener, { capture: true, once: true }); return 0; })()`,
+        );
+      }
+      for (const event of toKeyboardInputEvents(params)) webContents.sendInputEvent(event);
       // Runs after the page handles the keys, so the reply also waits for them.
       await evaluate(
         debuggee,
-        `(() => { const doc = ${FOCUSED_DOCUMENT}; for (const name of ${JSON.stringify(commands)}) doc?.execCommand(name); return 0; })()`,
+        `(() => { const state = ${KEY_DOWN}; delete ${KEY_DOWN}; state?.target.removeEventListener("keydown", state.listener, { capture: true });
+          if (state?.event?.defaultPrevented) return 0;
+          const doc = ${FOCUSED_DOCUMENT}; for (const name of ${JSON.stringify(commands)}) doc?.execCommand(name); return 0; })()`,
       );
       return {};
     }
