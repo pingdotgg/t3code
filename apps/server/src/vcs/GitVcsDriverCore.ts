@@ -4351,9 +4351,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ).pipe(Effect.map((result) => result.stdout.trim()));
       const head = yield* readHead;
       const lockPath = `${indexPath}.lock`;
+      // The rename replaces the whole index, so compare and patch it from the repository root.
+      const root = (yield* runGitStdout("GitVcsDriver.commit.snapshotIndex", cwd, [
+        "rev-parse",
+        "--show-toplevel",
+      ])).replace(/\n$/, "");
       const listEntries = executeGit(
         "GitVcsDriver.commit.snapshotIndex",
-        cwd,
+        root,
         ["ls-files", "--stage", "-z"],
         { maxOutputBytes: Number.POSITIVE_INFINITY },
       ).pipe(Effect.map((result) => indexEntriesByPath(result.stdout)));
@@ -4379,7 +4384,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               if (records.length > 0) {
                 yield* runGit(
                   "GitVcsDriver.commit.snapshotIndex",
-                  cwd,
+                  root,
                   ["-c", "core.splitIndex=false", "update-index", "-z", "--index-info"],
                   { env: { GIT_INDEX_FILE: backup }, stdin: records.join("") },
                 );

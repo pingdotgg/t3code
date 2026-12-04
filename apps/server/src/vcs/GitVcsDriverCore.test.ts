@@ -10621,23 +10621,28 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect(
-      "keeps a file another process stages while a hook rejects a whole-project commit",
-      () =>
+    it.effect.each([
+      { name: "the repository root", project: "" },
+      { name: "a subdirectory", project: "nested" },
+    ])(
+      "keeps a file another process stages while a hook rejects a commit of $name",
+      ({ project }) =>
         Effect.gen(function* () {
-          const cwd = yield* makeTmpDir();
-          yield* writeTextFile(cwd, "notes", "baseline\n");
-          yield* writeTextFile(cwd, "selected", "baseline\n");
-          yield* initRepoWithCommit(cwd);
-          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const root = yield* makeTmpDir();
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          yield* writeTextFile(cwd, "selected", "original staged content\n");
-          yield* git(cwd, ["add", "--", "selected"]);
-          yield* writeTextFile(cwd, "selected", "working copy for attempted commit\n");
+          const cwd = path.join(root, project);
+          const selected = path.join(project, "selected");
+          yield* writeTextFile(root, "notes", "baseline\n");
+          yield* writeTextFile(root, selected, "baseline\n");
+          yield* initRepoWithCommit(root);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* writeTextFile(root, selected, "original staged content\n");
+          yield* git(root, ["add", "--", selected]);
+          yield* writeTextFile(root, selected, "working copy for attempted commit\n");
           // Git releases the index lock before pre-commit, so a terminal can stage while it runs.
           yield* writeTextFile(
-            cwd,
+            root,
             ".git/hooks/pre-commit",
             [
               "#!/bin/sh",
@@ -10649,14 +10654,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               "",
             ].join("\n"),
           );
-          yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
-          const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* fs.chmod(path.join(root, ".git/hooks/pre-commit"), 0o755);
+          const head = yield* git(root, ["rev-parse", "HEAD"]);
 
           yield* driver.commit(cwd, "Rejected", "", { stage: {} }).pipe(Effect.flip);
 
-          assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
-          assert.equal(yield* git(cwd, ["show", ":notes"]), "separately staged while checks ran");
-          assert.equal(yield* git(cwd, ["show", ":selected"]), "original staged content");
+          assert.equal(yield* git(root, ["rev-parse", "HEAD"]), head);
+          assert.equal(yield* git(root, ["show", ":notes"]), "separately staged while checks ran");
+          assert.equal(yield* git(root, ["show", `:${selected}`]), "original staged content");
         }),
     );
 
