@@ -22026,6 +22026,5 @@
   "4002187b09b9de57": "None of Claude, Codex, Grok Build, Kiro, Antigravity or fx names one in its config.",
   "11d647aba8edc375": "Add to T3 Code",
   "d0a704131bf21945": "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
-  "4a8ddeee802025f3": "MCP servers in your agents",
   "152ac21fae301582": "import mcp servers claude codex grok cursor kiro antigravity config"
 }

@@ -6,7 +6,6 @@ import {
   type AgentMcpServer,
   type AgentMcpServerSource,
   McpServerTransport,
-  mcpServerTransportSummary,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -30,16 +29,15 @@ export interface FoundMcpServer {
 }
 
 const decodeTransport = Schema.decodeUnknownOption(McpServerTransport);
-const REFERENCE = /\$\{[^}]+\}/;
+// Only a plain reference, alone or after an auth scheme: a fallback (`${TOKEN:-sk-…}`) or other
+// text beside it can hold the secret itself.
+const REFERENCE = /^(?:(?:Bearer|Basic|Token) )?\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*\}$/;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 
-/**
- * Written values stay behind for the user to enter again; a value naming `${VARIABLE}` comes along,
- * since it holds no secret itself.
- */
+/** Written values stay behind for the user to enter again; a plain reference comes along. */
 function variables(record: unknown, valuesToEnter: Array<string>, label = (name: string) => name) {
   if (!isRecord(record)) return [];
   return Object.entries(record).flatMap(([name, value]) => {
@@ -228,12 +226,16 @@ const configFiles = Effect.gen(function* () {
 function sameServerKey({ name, transport, unsupported }: Omit<FoundMcpServer, "disabled">) {
   if (transport === undefined) return [name, unsupported].join("\n");
   const values = transport.type === "stdio" ? transport.env : transport.headers;
+  // Length-prefixed, so arguments that join to the same command line stay apart.
+  const exact = (text: string) => `${text.length}:${text}`;
   return [
     name,
     transport.type,
-    mcpServerTransportSummary(transport),
-    ...values.map(({ name: key, value }) => `${key}=${value}`),
-  ].join("\n");
+    ...(transport.type === "stdio" ? [transport.command, ...transport.args] : [transport.url]),
+    ...values.flatMap(({ name: key, value }) => [key, value]),
+  ]
+    .map(exact)
+    .join("");
 }
 
 /**

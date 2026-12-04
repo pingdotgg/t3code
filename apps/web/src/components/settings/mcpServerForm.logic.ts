@@ -22,6 +22,8 @@ export interface McpServerDraft {
   readonly command: string;
   /** One argument per line, so an argument can hold spaces. */
   readonly args: string;
+  /** The saved arguments, kept exactly while the text above is unchanged. */
+  readonly savedArgs?: ReadonlyArray<string>;
   readonly url: string;
   readonly variables: ReadonlyArray<McpVariableDraft>;
 }
@@ -49,6 +51,7 @@ export function draftOf(name: string, transport?: McpServerTransport): McpServer
     kind: transport?.type ?? "stdio",
     command: transport?.type === "stdio" ? transport.command : "",
     args: transport?.type === "stdio" ? transport.args.join("\n") : "",
+    ...(transport?.type === "stdio" ? { savedArgs: transport.args } : {}),
     url: transport?.type === "http" ? transport.url : "",
     variables,
   };
@@ -96,7 +99,7 @@ export function draftProblem(
     const key = draft.kind === "http" ? variableName.toLowerCase() : variableName;
     if (seen.has(key)) return { field: "variable", id: variable.id, reason: "duplicate" };
     seen.add(key);
-    if (variable.value.length === 0 && !keepsSavedValue(variable)) {
+    if (variable.value.length === 0 && variable.sensitive && !keepsSavedValue(variable)) {
       return { field: "variable", id: variable.id, reason: "value" };
     }
   }
@@ -131,7 +134,11 @@ export function configOf(draft: McpServerDraft, previous?: McpServerConfig): Mcp
       ? {
           type: "stdio",
           command: draft.command.trim(),
-          args: draft.args.split("\n").filter((arg) => arg.trim().length > 0),
+          // Lines can't hold an empty argument or a line break, so untouched ones stay as saved.
+          args:
+            draft.savedArgs !== undefined && draft.args === draft.savedArgs.join("\n")
+              ? draft.savedArgs
+              : draft.args.split("\n").filter((arg) => arg.trim().length > 0),
           env: variables,
         }
       : {

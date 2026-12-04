@@ -60,7 +60,8 @@ export function useMcpServerDialog(options: {
             mode={session.mode}
             environmentId={options.environmentId}
             names={options.names}
-            onClose={() => setSession(null)}
+            // A save that finishes after this dialog was replaced leaves the new one open.
+            onClose={() => setSession((current) => (current?.id === session.id ? null : current))}
           />
         )}
       </DialogPopup>

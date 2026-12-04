@@ -10,6 +10,7 @@ import {
   type ProviderMcpSignInCompleteResult,
   type ProviderMcpSignInStartInput,
   type ProviderMcpSignInStartResult,
+  type ServerSettingsError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -44,7 +45,7 @@ export class McpSignIn extends Context.Service<
       input: ProviderMcpSignInCompleteInput,
     ) => Effect.Effect<ProviderMcpSignInCompleteResult, ProviderMcpSignInError>;
     /** The environment's servers as the gateway sees them, for Settings → Tools. No secrets. */
-    readonly gatewayServers: Effect.Effect<McpGatewayServers>;
+    readonly gatewayServers: Effect.Effect<McpGatewayServers, ServerSettingsError>;
     /** T3's own sign-in to one of the environment's servers, outside any thread. */
     readonly gatewaySignInStart: (
       input: McpGatewayServerInput,
@@ -314,17 +315,21 @@ const make = Effect.gen(function* () {
   const environmentServers = Effect.gen(function* () {
     const none = { enabled: false, servers: [] as const, switchedOn: new Set<string>() };
     if (Option.isNone(settings)) return none;
-    const current = yield* settings.value.getSettings.pipe(Effect.option);
-    if (Option.isNone(current)) return none;
+    // A failed read is reported: an empty list would look like no servers at all.
+    const current = yield* settings.value.getSettings;
     // Every configured server, switched off ones included, so a sign-in they hold can go.
     const switchedOn = new Set(
-      resolveAgentTools(current.value, null).servers.map((server) => server.name),
+      resolveAgentTools(current, null).servers.map((server) => server.name),
     );
-    const servers: Array<ResolvedMcpServer> = Object.entries(current.value.mcpServers)
+    const servers: Array<ResolvedMcpServer> = Object.entries(current.mcpServers)
       .map(([name, config]) => ({ name, transport: config.transport }))
       .toSorted((left, right) => left.name.localeCompare(right.name));
-    return { enabled: current.value.mcpGatewayEnabled, servers, switchedOn };
+    return { enabled: current.mcpGatewayEnabled, servers, switchedOn };
   });
+  const serversFor = (server: string) =>
+    environmentServers.pipe(
+      Effect.mapError(() => fail(server, "Couldn't read this environment's settings.")),
+    );
 
   const unavailableReason = (
     enabled: boolean,
@@ -348,10 +353,18 @@ const make = Effect.gen(function* () {
       (server) =>
         Effect.gen(function* () {
           const unavailable = unavailableReason(enabled, switchedOn, server);
-          const checked =
-            Option.isNone(oauth) ||
-            unavailable === "runs-locally" ||
-            unavailable === "insecure-address"
+          // A grant T3 holds is a sign-in, through any outage, and it must stay possible to sign
+          // out of. Only without one is the server asked: a status check may refresh a held
+          // grant, and a timeout cutting that short could lose a rotated token.
+          const holds =
+            Option.isSome(oauth) &&
+            server.transport.type === "http" &&
+            (yield* oauth.value.holdsToken(server));
+          const signIn = holds
+            ? ("signedIn" as const)
+            : Option.isNone(oauth) ||
+                unavailable === "runs-locally" ||
+                unavailable === "insecure-address"
               ? undefined
               : yield* oauth.value
                   .status(server)
@@ -359,15 +372,6 @@ const make = Effect.gen(function* () {
                     Effect.timeoutOption(GATEWAY_STATUS_WAIT),
                     Effect.map(Option.getOrUndefined),
                   );
-          // An outage or slow server can hide the status; a grant T3 still holds is still a
-          // sign-in, and it must stay possible to sign out of.
-          const signIn =
-            checked !== "signedIn" &&
-            Option.isSome(oauth) &&
-            server.transport.type === "http" &&
-            (yield* oauth.value.holdsToken(server))
-              ? ("signedIn" as const)
-              : checked;
           return {
             name: server.name,
             summary: mcpServerTransportSummary(server.transport),
@@ -387,7 +391,7 @@ const make = Effect.gen(function* () {
 
   /** A server T3 may sign in to for the gateway right now. */
   const gatewayServer = Effect.fn("McpSignIn.gatewayServer")(function* (name: string) {
-    const { enabled, servers, switchedOn } = yield* environmentServers;
+    const { enabled, servers, switchedOn } = yield* serversFor(name);
     const server = servers.find((candidate) => candidate.name === name);
     if (server === undefined)
       return yield* fail(name, `${name} isn't one of this environment's servers.`);
@@ -425,7 +429,7 @@ const make = Effect.gen(function* () {
   const gatewaySignOut = Effect.fn("McpSignIn.gatewaySignOut")(function* (
     input: McpGatewayServerInput,
   ) {
-    const { servers } = yield* environmentServers;
+    const { servers } = yield* serversFor(input.server);
     const server = servers.find((candidate) => candidate.name === input.server);
     if (server === undefined || Option.isNone(oauth)) {
       return yield* fail(input.server, `${input.server} isn't one of this environment's servers.`);

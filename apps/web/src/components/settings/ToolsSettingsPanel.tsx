@@ -6,6 +6,7 @@ import {
   type McpGatewayServer,
   type McpServerConfig,
 } from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
@@ -13,6 +14,7 @@ import { useState } from "react";
 
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useMcpSignInDialog } from "../chat/McpSignInDialog";
 import {
@@ -64,7 +66,14 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const configs = settings?.mcpServers ?? {};
   const names = new Set(Object.keys(configs));
   const servers = useMcpServerDialog({ environmentId, names });
-  const projectScope = scope.kind === "project" || scope.kind === "checkout";
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  // Servers are environment-wide, like the other settings a project scope can't change.
+  const canEdit =
+    canManage &&
+    canWriteSettings &&
+    settings !== null &&
+    scope.kind !== "project" &&
+    scope.kind !== "checkout";
 
   return (
     <SettingsPageContainer>
@@ -73,12 +82,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         title={gt`MCP servers`}
         headerAction={
           canManage ? (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={projectScope || settings === null}
-              onClick={servers.add}
-            >
+            <Button size="sm" variant="outline" disabled={!canEdit} onClick={servers.add}>
               <PlusIcon aria-hidden />
               <T>Add server</T>
             </Button>
@@ -89,6 +93,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           environmentId={environmentId}
           configs={configs}
           canManage={canManage}
+          canEdit={canEdit}
           onEdit={servers.edit}
         />
       </SettingsSection>
@@ -96,7 +101,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         <SettingsSection id="agent-mcp-servers" title={gt`Found in your agents`}>
           <AgentMcpServerRows
             environmentId={environmentId}
-            names={names}
+            configs={configs}
             onImport={servers.importServer}
           />
         </SettingsSection>
@@ -110,11 +115,13 @@ function McpServerRows({
   environmentId,
   configs,
   canManage,
+  canEdit,
   onEdit,
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
   readonly canManage: boolean;
+  readonly canEdit: boolean;
   readonly onEdit: (name: string, config: McpServerConfig) => void;
 }) {
   const query = useEnvironmentQuery(
@@ -156,6 +163,7 @@ function McpServerRows({
       server={server}
       config={configs[server.name]}
       canManage={canManage}
+      canEdit={canEdit}
       onEdit={onEdit}
     />
   ));
@@ -166,12 +174,15 @@ function McpGatewayServerRow({
   server,
   config,
   canManage,
+  canEdit,
   onEdit,
 }: {
   readonly environmentId: EnvironmentId;
   readonly server: McpGatewayServer;
   readonly config: McpServerConfig | undefined;
   readonly canManage: boolean;
+  /** Changing the server also needs settings:write, and the environment selected. */
+  readonly canEdit: boolean;
   readonly onEdit: (name: string, config: McpServerConfig) => void;
 }) {
   const gt = useGT();
@@ -269,6 +280,7 @@ function McpGatewayServerRow({
               <Button
                 size="icon-sm"
                 variant="ghost"
+                disabled={!canEdit}
                 aria-label={gt`More for ${{ server: server.name }}`}
               />
             }
@@ -295,7 +307,6 @@ function McpGatewayServerRow({
         description={server.summary}
         status={<McpGatewayServerStatus server={server} />}
         control={control}
-        serverScoped
       />
       {dialog}
       <AlertDialog
@@ -368,11 +379,11 @@ function McpGatewayServerStatus({ server }: { readonly server: McpGatewayServer 
 
 function AgentMcpServerRows({
   environmentId,
-  names,
+  configs,
   onImport,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly names: ReadonlySet<string>;
+  readonly configs: Readonly<Record<string, McpServerConfig>>;
   readonly onImport: (server: AgentMcpServer, name: string) => void;
 }) {
   const gt = useGT();
@@ -400,7 +411,17 @@ function AgentMcpServerRows({
       />
     );
   }
-  const inT3 = (server: AgentMcpServer) => names.has(suggestMcpServerName(server.name, new Set()));
+  const names = new Set(Object.keys(configs));
+  // Added only when T3 has it under the agent's name at the same address; another server that
+  // happens to share the name is offered under a free one.
+  const inT3 = (server: AgentMcpServer) => {
+    const config = configs[suggestMcpServerName(server.name, new Set())];
+    return (
+      config !== undefined &&
+      server.transport !== undefined &&
+      mcpServerTransportSummary(config.transport) === mcpServerTransportSummary(server.transport)
+    );
+  };
   const servers = [...query.data.servers].sort(
     (left, right) => Number(inT3(left)) - Number(inT3(right)),
   );

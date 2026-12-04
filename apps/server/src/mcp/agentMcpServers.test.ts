@@ -14,7 +14,11 @@ it("brings references along and leaves written secrets for the user", () => {
         tracker: {
           type: "http",
           url: "https://tracker.example/mcp",
-          headers: { Authorization: "Bearer sk-live-123", "X-Team": "${TEAM_ID}" },
+          headers: {
+            Authorization: "Bearer sk-live-123",
+            "X-Team": "${TEAM_ID}",
+            "X-Key": "${KEY:-sk-live-456}",
+          },
         },
       },
     }),
@@ -25,9 +29,10 @@ it("brings references along and leaves written secrets for the user", () => {
     headers: [
       { name: "Authorization", value: "", sensitive: true },
       { name: "X-Team", value: "${TEAM_ID}", sensitive: false },
+      { name: "X-Key", value: "", sensitive: true },
     ],
   });
-  assert.deepStrictEqual(server?.valuesToEnter, ["Authorization header"]);
+  assert.deepStrictEqual(server?.valuesToEnter, ["Authorization header", "X-Key header"]);
 });
 
 it("reads Codex's passed-through variables and bearer token as references", () => {
