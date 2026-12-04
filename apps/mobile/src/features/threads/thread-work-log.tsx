@@ -62,6 +62,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
@@ -504,6 +505,21 @@ interface ThreadWorkLogProps {
 }
 
 export function ThreadWorkLog(props: ThreadWorkLogProps) {
+  const fetchTurnItem = useAtomQueryRunner(orchestrationEnvironment.turnItem, {
+    reportFailure: false,
+  });
+  const handleCopyRow = (request: Omit<WorkRowCopyRequest, "fetchTurnItem">) => {
+    props.onCopyRow({
+      ...request,
+      fetchTurnItem: async (input, signal) => {
+        const result = await fetchTurnItem(
+          { environmentId: props.environmentId, input },
+          { signal },
+        );
+        return result._tag === "Success" ? result.value.item : null;
+      },
+    });
+  };
   const renderRow = (row: ThreadFeedActivity) => (
     <ThreadWorkLogRow
       key={row.id}
@@ -513,7 +529,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       expanded={props.expandedRows[row.id] ?? false}
       environmentId={props.environmentId}
       iconSubtleColor={props.iconSubtleColor}
-      onCopyRow={props.onCopyRow}
+      onCopyRow={handleCopyRow}
       onToggleRow={props.onToggleRow}
       renderImage={props.renderImage}
       renderReasoning={props.renderReasoning}
@@ -987,12 +1003,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     | "copiedRowId"
     | "edgeFadeColor"
     | "expandedRows"
+    | "onCopyRow"
     | "rowSizing"
     | "scrollPositions"
   > & {
     readonly row: ThreadFeedActivity;
     readonly copied: boolean;
     readonly expanded: boolean;
+    readonly onCopyRow: (request: Omit<WorkRowCopyRequest, "fetchTurnItem">) => void;
   },
 ) {
   const { row, expanded } = props;

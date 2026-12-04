@@ -310,7 +310,6 @@ import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
 import { assetEnvironment, useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
-import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { readEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
@@ -3254,9 +3253,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const { themeAppearance } = useAppearancePreferences();
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);
-  const fetchTurnItem = useAtomQueryRunner(orchestrationEnvironment.turnItem, {
-    reportFailure: false,
-  });
   const headerMaterialVisibleRef = useRef(false);
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const { appearance } = useAppearancePreferences();
@@ -4499,13 +4495,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     void coordinator.copy({
       ...request,
       resolve: m,
-      fetchTurnItem: async (input, signal) => {
-        const result = await fetchTurnItem(
-          { environmentId: props.environmentId, input },
-          { signal },
-        );
-        return result._tag === "Success" ? result.value.item : null;
-      },
       onCopy: commitCopyWorkRow,
     });
   };

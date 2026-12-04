@@ -948,15 +948,17 @@ export function formatItemCopyText(
 
 const COPY_DETAIL_FETCH_TIMEOUT_MS = 3_000;
 
+export type WorkRowTurnItemFetcher = (
+  request: OrchestrationV2GetTurnItemInput,
+  signal: AbortSignal,
+) => Promise<OrchestrationV2TurnItem | null>;
+
 export async function resolveWorkRowCopyText(input: {
   readonly row: ThreadFeedActivity;
   readonly fetchedItem: OrchestrationV2TurnItem | null;
   readonly isRead: boolean;
   readonly resolve?: MessageResolver;
-  readonly fetchTurnItem: (
-    request: OrchestrationV2GetTurnItemInput,
-    signal: AbortSignal,
-  ) => Promise<OrchestrationV2TurnItem | null>;
+  readonly fetchTurnItem: WorkRowTurnItemFetcher;
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
 }): Promise<string | null> {
@@ -1004,16 +1006,13 @@ export interface WorkRowCopyRequest {
   readonly row: ThreadFeedActivity;
   readonly fetchedItem: OrchestrationV2TurnItem | null;
   readonly isRead: boolean;
+  readonly fetchTurnItem: WorkRowTurnItemFetcher;
 }
 
 export interface WorkRowCopyCoordinator {
   copy(
     input: WorkRowCopyRequest & {
       readonly resolve?: MessageResolver;
-      readonly fetchTurnItem: (
-        request: OrchestrationV2GetTurnItemInput,
-        signal: AbortSignal,
-      ) => Promise<OrchestrationV2TurnItem | null>;
       readonly onCopy: (rowId: string, value: string) => void;
       readonly timeoutMs?: number;
     },
