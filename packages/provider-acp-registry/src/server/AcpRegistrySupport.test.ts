@@ -814,8 +814,23 @@ describe("AcpRegistrySupport", () => {
       expect(yield* fs.exists(prefix("1.2.5"))).toBe(true); // Still leased by selected.
       expect(yield* fs.exists(prefix("1.2.7"))).toBe(true); // Rollback.
       expect(yield* fs.exists(sibling)).toBe(true); // Binary distribution is separate.
-      // A partial install with a valid manifest but unusable bin cannot displace the rollback.
-      yield* install("1.2.9").pipe(Effect.scoped);
+      yield* Effect.gen(function* () {
+        // A terminal launch runs through the stable link, which may point at any version.
+        yield* Effect.acquireRelease(
+          spawner.spawn(
+            ChildProcess.make(process.execPath, [
+              "-e",
+              "setInterval(() => {}, 10000)",
+              "--",
+              terminalCommand,
+            ]),
+          ),
+          (child) => child.kill().pipe(Effect.ignore),
+        );
+        // A partial install with a valid manifest but unusable bin cannot displace the rollback.
+        yield* install("1.2.9").pipe(Effect.scoped);
+        expect(yield* fs.exists(prefix("1.2.7"))).toBe(true);
+      }).pipe(Effect.scoped);
       yield* fs.chmod(path.join(prefix("1.2.9"), "bin", "example-agent"), 0o644);
       yield* install("1.2.10").pipe(Effect.scoped);
       expect(yield* fs.exists(prefix("1.2.8"))).toBe(true);

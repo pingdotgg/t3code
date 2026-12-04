@@ -1661,7 +1661,13 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       });
       if (
         leased ||
-        (yield* legacyNpmInstallInUse([prefix, path.join(parent, path.basename(root), "npm")]))
+        // Terminal launches keep the stable link path in their command line, not a version.
+        (yield* legacyNpmInstallInUse([
+          prefix,
+          path.join(parent, path.basename(root), "npm"),
+          npmTerminalBinDirectory(path, installsDirectory, agent.id),
+          npmTerminalBinDirectory(path, path.dirname(realParent), agent.id),
+        ]))
       )
         continue;
       yield* fileSystem.remove(prefix, { recursive: true, force: true });
