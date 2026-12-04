@@ -23,6 +23,7 @@ import type {
 
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
 
 export interface EnvironmentPullRequestEntry extends PullRequestListEntry {
@@ -71,6 +72,14 @@ const GROUP_LABELS: Record<PullRequestGroupKey, string> = {
 function normalize(value: string | null | undefined): string | null {
   const trimmed = value?.trim().toLowerCase() ?? "";
   return trimmed.length > 0 ? trimmed : null;
+}
+
+// Folding alone composes a stored "cafe\u0301" into "café", which "cafe" no longer reaches.
+function filterQueryMatcher(query: string): (value: string) => boolean {
+  const plain = query.trim().toLowerCase();
+  const folded = foldPullRequestCompletionSearch(query.trim());
+  return (value) =>
+    value.toLowerCase().includes(plain) || foldPullRequestCompletionSearch(value).includes(folded);
 }
 
 export function pullRequestLabelColor(color: string | null): string | null {
@@ -139,12 +148,9 @@ export function pullRequestAuthorChoices(
   hosted: ReadonlyArray<PullRequestActor>,
   query: string,
 ): ReadonlyArray<PullRequestAuthorFacet> {
-  const needle = normalize(query);
+  const matches = filterQueryMatcher(query);
   const loaded = facets.filter(
-    (facet) =>
-      needle === null ||
-      facet.actor.login.toLowerCase().includes(needle) ||
-      facet.actor.name?.toLowerCase().includes(needle),
+    (facet) => matches(facet.actor.login) || matches(facet.actor.name ?? ""),
   );
   const known = new Map(facets.map((facet) => [normalize(facet.actor.login), facet]));
   const seen = new Set(loaded.map((facet) => normalize(facet.actor.login)));
@@ -260,10 +266,8 @@ export function pullRequestLabelChoices(
   hosted: ReadonlyArray<PullRequestLabel>,
   query: string,
 ): ReadonlyArray<PullRequestLabelFacet> {
-  const needle = normalize(query);
-  const loaded = facets.filter(
-    (facet) => needle === null || facet.name.toLowerCase().includes(needle),
-  );
+  const matches = filterQueryMatcher(query);
+  const loaded = facets.filter((facet) => matches(facet.name));
   const known = new Map(facets.map((facet) => [normalize(facet.name), facet]));
   const seen = new Set(loaded.map((facet) => normalize(facet.name)));
   const added: PullRequestLabelFacet[] = [];
@@ -289,11 +293,12 @@ function isAuthoredByViewer(entry: ScopedEntry, viewers: PullRequestViewers): bo
 }
 
 export function matchesPullRequestQuery(entry: PullRequestListEntry, query: string): boolean {
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = foldPullRequestCompletionSearch(query.trim());
   if (normalizedQuery.length === 0) return true;
-  return `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`
-    .toLowerCase()
-    .includes(normalizedQuery);
+  const haystack = foldPullRequestCompletionSearch(
+    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
+  );
+  return normalizedQuery.split(/\s+/u).every((term) => haystack.includes(term));
 }
 
 export function filterPullRequestsByInvolvement<Entry extends ScopedEntry>(
@@ -679,6 +684,25 @@ export function mergePullRequestLists(
   };
 }
 
+/** A continuation answered with the cursors it asked with read nothing new, so it is read again. */
+export function samePullRequestListCursors(
+  left: Readonly<Record<string, PullRequestListCursors>>,
+  right: Readonly<Record<string, PullRequestListCursors>> | null,
+): boolean {
+  if (right === null) return false;
+  const flatten = (cursors: Readonly<Record<string, PullRequestListCursors>>) =>
+    Object.entries(cursors)
+      .flatMap(([environmentId, byRepository]) =>
+        Object.entries(byRepository).map(([key, cursor]) => `${environmentId} ${key} ${cursor}`),
+      )
+      .toSorted();
+  const leftKeys = flatten(left);
+  const rightKeys = flatten(right);
+  return (
+    leftKeys.length === rightKeys.length && leftKeys.every((key, index) => key === rightKeys[index])
+  );
+}
+
 /** Project errors do not count: the priority reads cover the same projects and are skipped here. */
 export function pullRequestListAnsweredEmpty(view: {
   readonly data: MergedPullRequestList | null;
@@ -752,19 +776,19 @@ export function resolveSelectedEnvironmentId<Id extends string>(
 
 /** Host search also matches bodies and commits absent from visible row fields. */
 export function scorePullRequestMatch(entry: PullRequestListEntry, query: string): number {
-  const needle = query.trim().toLowerCase();
+  const needle = foldPullRequestCompletionSearch(query.trim());
   if (needle.length === 0) return 0;
   const number = needle.replace(/^#/u, "");
   if (String(entry.number) === number) return 100;
 
-  const title = entry.title.toLowerCase();
+  const title = foldPullRequestCompletionSearch(entry.title);
   const terms = needle.split(/\s+/u).filter((term) => term.length > 0);
   if (title === needle) return 90;
   if (title.includes(needle)) return 80;
   if (terms.length > 1 && terms.every((term) => title.includes(term))) return 70;
-  if (entry.headBranch.toLowerCase().includes(needle)) return 60;
-  if ((entry.author?.login ?? "").toLowerCase().includes(needle)) return 50;
-  if (entry.repository.toLowerCase().includes(needle)) return 40;
+  if (foldPullRequestCompletionSearch(entry.headBranch).includes(needle)) return 60;
+  if (foldPullRequestCompletionSearch(entry.author?.login ?? "").includes(needle)) return 50;
+  if (foldPullRequestCompletionSearch(entry.repository).includes(needle)) return 40;
   if (terms.some((term) => title.includes(term))) return 30;
   return 10;
 }

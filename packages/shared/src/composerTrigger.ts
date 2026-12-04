@@ -15,9 +15,9 @@ function composerFileLinkBasename(path: string): string {
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
 }
 
-// Numeric bracket entities avoid TeX `\[…\]` math delimiters; emphasis and tildes stay escaped.
+// Numeric bracket entities avoid TeX `\[…\]` math delimiters; inline formatting, HTML and autolink starts stay escaped.
 function escapeMarkdownLinkLabel(label: string): string {
-  return label.replace(/[\\[\]*_~&]/g, (char) =>
+  return label.replace(/[\\[\]*_~&`<]/g, (char) =>
     char === "[" ? "&#91;" : char === "]" ? "&#93;" : `\\${char}`,
   );
 }
@@ -95,7 +95,7 @@ export function isCurrencyAmountQuery(query: string): boolean {
 
 export function detectComposerPullRequestTrigger(token: string, cursor: number) {
   if (/^[@\p{Sc}]/u.test(token)) return null;
-  const match = /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{N}_-]*)?$/u.exec(token);
+  const match = /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$/u.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
   return {

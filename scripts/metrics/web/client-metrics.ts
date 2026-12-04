@@ -52,7 +52,14 @@ import {
   type Switch,
   type SwitchCase,
 } from "./report.ts";
-import { analyzeTrace, END_LABEL, MARK_PREFIX, Trace, type CallSite } from "./trace.ts";
+import {
+  analyzeTrace,
+  END_LABEL,
+  MARK_PREFIX,
+  originalPosition,
+  Trace,
+  type CallSite,
+} from "./trace.ts";
 import { prepareHome, SCENARIO_MACHINE_ENV } from "../../scenarios/start-app.ts";
 import { run } from "../../scenarios/shell.ts";
 import { DIFF_FILES, pullRequestDetail, sourceFile } from "../core/fixture.ts";
@@ -329,6 +336,17 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
           }),
       ),
     );
+  // The provider's model catalog arrives with its background probe; on a slow machine
+  // the first seed can beat it, so retry only the not-yet-advertised refusal.
+  const startThread = (args: ReadonlyArray<string>, allowExit?: ReadonlyArray<number>) =>
+    cli(["thread", "start", ...args], allowExit).pipe(
+      Effect.retry({
+        while: (error) => error.message.includes("not advertised"),
+        schedule: Schedule.spaced(Duration.seconds(2)).pipe(
+          Schedule.upTo({ duration: Duration.seconds(120) }),
+        ),
+      }),
+    );
   yield* cli(["project", "add", project]);
   const thread = Effect.fn("clientMetrics.seedThread")(function* (
     title: string,
@@ -336,10 +354,8 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     turns: number,
   ) {
     // Exit 2: the turn waits on an approval, which the approval case wants.
-    const started = yield* cli(
+    const started = yield* startThread(
       [
-        "thread",
-        "start",
         project,
         "Start",
         "--title",
@@ -379,9 +395,7 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     { concurrency: 4 },
   );
   // Its one turn streams for many minutes, so it is still working while every case is measured.
-  const working = yield* cli([
-    "thread",
-    "start",
+  const working = yield* startThread([
     project,
     "Start",
     "--title",
@@ -1111,12 +1125,13 @@ const loadSourceMaps = Effect.fn("clientMetrics.loadSourceMaps")(function* (
     maps.set(file, new NodeModule.SourceMap(payload));
   }
   return (url: string, line: number, column: number) => {
-    const entry = maps.get(fileOf(url))?.findEntry(line, column);
-    if (entry === undefined || !("originalSource" in entry)) return undefined;
+    const map = maps.get(fileOf(url));
+    const position = map && originalPosition(map, line, column);
+    if (position === undefined) return undefined;
     // Sources sit relative to the map in apps/web/dist/assets.
     return {
-      source: path.relative(checkout, path.resolve(assets, entry.originalSource)),
-      line: entry.originalLine,
+      source: path.relative(checkout, path.resolve(assets, position.source)),
+      line: position.line,
     };
   };
 });

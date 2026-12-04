@@ -4,6 +4,7 @@ import {
   SourceControlProviderKind,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import { reconcileThreadPullRequestSnapshots } from "@t3tools/client-runtime/state/pull-requests";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -66,6 +67,34 @@ describe("presentThreadLinkedPullRequests", () => {
         }),
       ])?.accessibilityLabel,
     ).toBe("#7 merge request open");
+  });
+});
+
+describe("linked pull requests reconciled with host answers", () => {
+  it("shows a merge answered after the link was saved, and never reopens a saved merge", () => {
+    const saved = [linkedPr(3)];
+    const merged = {
+      state: "merged" as const,
+      isDraft: false,
+      title: "Change 3",
+      updatedAt: "2026-09-10T00:00:00.000Z",
+    };
+    const reconciled = reconcileThreadPullRequestSnapshots(saved, () => merged);
+    expect(
+      resolveThreadPrSource(
+        { pullRequests: reconciled, linkedPullRequest: null, branchPullRequest: null },
+        true,
+      ),
+    ).toMatchObject({
+      linkedPresentation: { number: 3, state: "merged" },
+    });
+    expect(
+      reconcileThreadPullRequestSnapshots(reconciled, () => ({
+        ...merged,
+        state: "open",
+        updatedAt: "2026-09-11T00:00:00.000Z",
+      })),
+    ).toBe(reconciled);
   });
 });
 
