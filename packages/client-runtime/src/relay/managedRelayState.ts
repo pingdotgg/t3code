@@ -207,12 +207,13 @@ const SIGN_IN_BEFORE = {
   deregister: msg("Sign in to T3 Connect before deregistering an environment."),
   "link-t3chat": msg("Sign in to T3 Connect before linking T3 Chat."),
   "unlink-t3chat": msg("Sign in to T3 Connect before unlinking T3 Chat."),
+  "ensure-sandbox": msg("Sign in to T3 Connect before preparing your workspace."),
 };
 
 function requireSessionClerkToken(
   registry: AtomRegistry.AtomRegistry,
   accountId: string,
-  action: "deregister" | "link-t3chat" | "unlink-t3chat",
+  action: keyof typeof SIGN_IN_BEFORE,
 ): Effect.Effect<string, ManagedRelaySessionError> {
   const session = registry.get(managedRelaySessionAtom);
   if (!session || session.accountId !== accountId) {
@@ -248,6 +249,15 @@ export const unlinkManagedRelayT3Chat = Effect.fn("clientRuntime.managedRelaySes
     yield* relay.unlinkT3Chat({ clerkToken });
   },
 );
+
+/** Creates or wakes the signed-in account's own cloud sandbox and says what it still needs. */
+export const ensureManagedRelaySandbox = Effect.fn(
+  "clientRuntime.managedRelaySession.ensureSandbox",
+)(function* (registry: AtomRegistry.AtomRegistry, input: { readonly accountId: string }) {
+  const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "ensure-sandbox");
+  const relay = yield* ManagedRelay.ManagedRelayClient;
+  return yield* relay.ensureSandbox({ clerkToken });
+});
 
 function requireClerkToken(
   get: Atom.AtomContext,

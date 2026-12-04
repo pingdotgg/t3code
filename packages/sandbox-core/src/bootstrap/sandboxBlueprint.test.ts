@@ -16,6 +16,8 @@ import {
   buildPlanaDaytonaCreateRequest,
   buildSandboxContainerEnv,
   buildT3ConnectLinkArgv,
+  buildT3LinkThenServeArgv,
+  buildT3LinkThenServeCheckArgv,
   buildT3ServerArgv,
   parseConnectLinkPrompt,
   sandboxStateBaseDir,
@@ -132,6 +134,31 @@ describe("sandbox blueprint and org provisioning scaffold", () => {
         "t3.user_id": "user_123",
       },
     });
+  });
+
+  it("builds one link-then-serve process and quotes every path for the shell", () => {
+    const environmentId = EnvironmentId.make("env-user-sandbox-1");
+    expect(buildT3LinkThenServeArgv({ environmentId })).toEqual([
+      "bash",
+      "-lc",
+      "echo $$ > '/var/lib/t3/env-user-sandbox-1/userdata/link-then-serve.pid'; " +
+        "'t3' 'connect' 'link' '--headless' '--base-dir' '/var/lib/t3/env-user-sandbox-1' & link=$!; " +
+        `trap 'kill "$link" 2>/dev/null' TERM; wait "$link" && ` +
+        "exec 't3' '--host' '127.0.0.1' '--port' '3773' '--base-dir' '/var/lib/t3/env-user-sandbox-1' '--no-browser'",
+    ]);
+
+    const hostile = { environmentId, localStateRoot: "/tmp/it's; rm -rf $HOME" };
+    const quotedRoot = `'/tmp/it'\\''s; rm -rf $HOME/env-user-sandbox-1`;
+    expect(buildT3LinkThenServeArgv(hostile)[2]).toContain(`'--base-dir' ${quotedRoot}' &`);
+    expect(buildT3LinkThenServeCheckArgv(hostile)).toEqual([
+      "bash",
+      "-c",
+      `pid=$(cat ${quotedRoot}/userdata/link-then-serve.pid' 2>/dev/null) && grep -qa -- --base-dir "/proc/$pid/cmdline"`,
+    ]);
+    expect(buildT3LinkThenServeCheckArgv({ environmentId, stop: true })[2]).toBe(
+      `pid=$(cat '/var/lib/t3/env-user-sandbox-1/userdata/link-then-serve.pid' 2>/dev/null) && grep -qa -- --base-dir "/proc/$pid/cmdline" && kill "$pid"; ` +
+        "rm -f '/var/lib/t3/env-user-sandbox-1/userdata/link-then-serve.pid' '/var/lib/t3/env-user-sandbox-1/userdata/link-then-serve.prompt'",
+    );
   });
 
   it("derives org Daytona v2 + R2 + Archil plan and builds inline Dockerfile & Alchemy stacks", () => {

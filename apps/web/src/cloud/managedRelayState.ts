@@ -3,6 +3,7 @@ import {
   createManagedRelayQueryManager,
   createManagedRelayT3ChatLinkRequest,
   deregisterManagedRelayEnvironment,
+  ensureManagedRelaySandbox,
   ManagedRelay,
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
@@ -77,6 +78,16 @@ export const unlinkManagedRelayT3ChatCommand = createRuntimeCommand(managedRelay
   concurrency: accountSerial,
   execute: (input: { readonly accountId: string }, registry) =>
     unlinkManagedRelayT3Chat(registry, input),
+});
+
+/** Creates or wakes the signed-in account's cloud workspace; polled while it awaits approval. */
+export const ensureManagedRelaySandboxCommand = createRuntimeCommand(managedRelayAtomRuntime, {
+  label: "web:managed-relay:ensure-sandbox",
+  // Its own queue: a first call can take a minute and must not hold up the account's other changes.
+  scheduler: createAtomCommandScheduler(),
+  concurrency: accountSerial,
+  execute: (input: { readonly accountId: string }, registry) =>
+    ensureManagedRelaySandbox(registry, input),
 });
 
 const EMPTY_T3CHAT_LINK_ATOM = Atom.make(

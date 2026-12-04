@@ -1,10 +1,13 @@
 import type * as DaytonaV2 from "@alchemy.run/daytona-v2";
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
 import {
   EnvironmentWakeRpcError,
   EnvironmentWakeRpcs,
+  type SandboxEnsureRequest,
   type SandboxProviderRef,
 } from "@t3tools/contracts/sandbox";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import type * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,6 +23,7 @@ import * as Schema from "effect/Schema";
 
 import * as DaytonaV2SandboxPool from "../daytona/DaytonaV2SandboxPool.ts";
 import * as DaytonaV2SandboxProvider from "../daytona/DaytonaV2SandboxProvider.ts";
+import * as SandboxProvider from "../SandboxProvider.ts";
 import * as SandboxWakeWorker from "./SandboxWakeWorker.ts";
 
 const SANDBOX_REF: SandboxProviderRef = {
@@ -169,4 +173,184 @@ describe("SandboxWakeWorker", () => {
       }).pipe(Effect.scoped);
     },
   );
+});
+
+const USER_ID = "user_1";
+const USER_ENVIRONMENT_ID = sandboxEnvironmentIdForUser(USER_ID);
+const PROMPT = {
+  verificationUri: "https://accounts.clerk.dev/oauth/device?user_code=ABCD-EFGH",
+  userCode: "ABCD-EFGH",
+};
+
+/** One Daytona project: sandboxes found by owner and environment labels, names unique. */
+const makeEnsureHarness = (options: {
+  readonly sandboxes?: ReadonlyArray<{ readonly userId: string; readonly paused?: boolean }>;
+  readonly provisioning?: boolean;
+  /** The create loses to another call, whose sandbox the search then shows. */
+  readonly createConflict?: boolean;
+}) => {
+  const sandboxes = new Map(
+    (options.sandboxes ?? []).map((sandbox) => [
+      sandbox.userId,
+      { ref: { ...SANDBOX_REF, externalId: `sbx-${sandbox.userId}` }, paused: !!sandbox.paused },
+    ]),
+  );
+  const calls: Array<string> = [];
+  const provider = SandboxProvider.SandboxProvider.of({
+    capabilities: () => SandboxProvider.UNSUPPORTED_SANDBOX_CAPABILITIES,
+    create: (request) => {
+      const userId = request.labels?.["t3.user_id"] ?? "";
+      calls.push(`create:${userId}:${request.environmentId}`);
+      sandboxes.set(userId, {
+        ref: { ...SANDBOX_REF, externalId: `sbx-${userId}` },
+        paused: false,
+      });
+      return options.createConflict
+        ? Effect.fail(
+            new SandboxProvider.SandboxProvisionError({
+              environmentId: request.environmentId,
+              providerKind: "daytona_v2",
+              operation: "create",
+              reason: "provider_failure",
+            }),
+          )
+        : Effect.succeed({
+            environmentId: request.environmentId,
+            ref: sandboxes.get(userId)!.ref,
+            state: "running",
+            capabilities: SandboxProvider.UNSUPPORTED_SANDBOX_CAPABILITIES,
+            createdAt: "2026-12-04T00:00:00.000Z",
+          });
+    },
+    wake: (request) => {
+      const sandbox = [...sandboxes.values()].find(
+        (entry) => entry.ref.externalId === request.ref.externalId,
+      )!;
+      calls.push(`wake:${request.ref.externalId}`);
+      const outcome = sandbox.paused ? ("woken" as const) : ("already_running" as const);
+      sandbox.paused = false;
+      return Effect.succeed({
+        environmentId: request.environmentId,
+        ref: request.ref,
+        state: "running",
+        outcome,
+        wokeAt: "2026-12-04T00:00:00.000Z",
+      });
+    },
+    pause: () => Effect.die("unused"),
+    status: () => Effect.die("unused"),
+    destroy: () => Effect.die("unused"),
+  });
+  const layer = SandboxWakeWorker.layerEnvironmentWakeRpcHandlers.pipe(
+    Layer.provide(
+      Layer.succeed(
+        SandboxWakeWorker.EnvironmentSandboxRegistry,
+        SandboxWakeWorker.EnvironmentSandboxRegistry.of({
+          findByEnvironment: (target) =>
+            Effect.sync(() => {
+              const sandbox = sandboxes.get(target.userId);
+              return sandbox !== undefined &&
+                target.environmentId === sandboxEnvironmentIdForUser(target.userId)
+                ? Option.some(sandbox.ref)
+                : Option.none();
+            }),
+        }),
+      ),
+    ),
+    Layer.provide(Layer.succeed(SandboxProvider.SandboxProvider, provider)),
+    Layer.provide(
+      options.provisioning === false
+        ? Layer.empty
+        : Layer.succeed(
+            SandboxWakeWorker.SandboxProvisioner,
+            SandboxWakeWorker.SandboxProvisioner.of({
+              createRequest: ({ userId, environmentId }) => ({
+                environmentId,
+                providerKind: "daytona_v2",
+                providerInstanceId: SANDBOX_REF.providerInstanceId,
+                labels: { "t3.user_id": userId },
+              }),
+              startLink: ({ environmentId, ref }) => {
+                calls.push(`link:${ref.externalId}:${environmentId}`);
+                return Effect.succeed(PROMPT);
+              },
+            }),
+          ),
+    ),
+  );
+  const ensure = (request: SandboxEnsureRequest) =>
+    EnvironmentWakeRpcs.accessHandler("ensureSandbox").pipe(
+      Effect.flatMap((handler) => handler(request, {} as never)),
+      Effect.provide(layer),
+    );
+  return { calls, ensure };
+};
+
+describe("SandboxWakeWorker.ensureSandbox", () => {
+  const needsApproval = {
+    status: "needs_approval",
+    environmentId: USER_ENVIRONMENT_ID,
+    ...PROMPT,
+  };
+
+  it.effect("creates the account's sandbox when it has none and starts the link", () =>
+    Effect.gen(function* () {
+      // Another account's sandbox is in the same project and stays untouched.
+      const { calls, ensure } = makeEnsureHarness({ sandboxes: [{ userId: "user_2" }] });
+      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(needsApproval);
+      expect(calls).toEqual([
+        `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
+        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}`,
+      ]);
+    }),
+  );
+
+  it.effect("wakes a paused sandbox and answers ready when it is linked", () =>
+    Effect.gen(function* () {
+      const { calls, ensure } = makeEnsureHarness({
+        sandboxes: [{ userId: USER_ID, paused: true }],
+      });
+      expect(yield* ensure({ userId: USER_ID, linked: true })).toEqual({
+        status: "ready",
+        environmentId: USER_ENVIRONMENT_ID,
+      });
+      expect(calls).toEqual([`wake:sbx-${USER_ID}`]);
+    }),
+  );
+
+  it.effect("starts the link again for a sandbox that is not linked", () =>
+    Effect.gen(function* () {
+      const { calls, ensure } = makeEnsureHarness({ sandboxes: [{ userId: USER_ID }] });
+      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(needsApproval);
+      expect(calls).toEqual([`wake:sbx-${USER_ID}`, `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}`]);
+    }),
+  );
+
+  it.effect("uses the sandbox another call created when its own create conflicts", () =>
+    Effect.gen(function* () {
+      const { calls, ensure } = makeEnsureHarness({ createConflict: true });
+      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual(needsApproval);
+      expect(calls).toEqual([
+        `create:${USER_ID}:${USER_ENVIRONMENT_ID}`,
+        `link:sbx-${USER_ID}:${USER_ENVIRONMENT_ID}`,
+      ]);
+    }),
+  );
+
+  it.effect("answers unavailable and touches nothing when provisioning is off", () =>
+    Effect.gen(function* () {
+      const { calls, ensure } = makeEnsureHarness({
+        provisioning: false,
+        sandboxes: [{ userId: USER_ID, paused: true }],
+      });
+      expect(yield* ensure({ userId: USER_ID, linked: false })).toEqual({
+        status: "unavailable",
+      });
+      expect(calls).toEqual([]);
+    }),
+  );
+
+  it("derives an environment id that is a valid EnvironmentId", () => {
+    expect(EnvironmentId.make(USER_ENVIRONMENT_ID)).toBe(USER_ENVIRONMENT_ID);
+  });
 });

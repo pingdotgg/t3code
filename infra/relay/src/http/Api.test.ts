@@ -42,6 +42,7 @@ import {
 } from "@t3tools/contracts/relay";
 import { relayProtectedErrorMessage } from "@t3tools/client-runtime/relay";
 import { RELAY_MANAGED_TUNNEL_RECOVERY_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 
 import {
   RELAY_HTTP_ROUTER_CONFIG,
@@ -61,6 +62,7 @@ import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
+import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
@@ -131,6 +133,7 @@ describe("managed endpoint provisioning errors", () => {
           Layer.mock(Devices.Devices, {}),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
+          EnvironmentWakeClient.layerNoop,
         ),
       ),
       Layer.provideMerge(
@@ -243,6 +246,7 @@ describe("device listing compatibility", () => {
           }),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
+          EnvironmentWakeClient.layerNoop,
         ),
       ),
       Layer.provideMerge(
@@ -287,6 +291,154 @@ describe("device listing compatibility", () => {
   });
 });
 
+describe("sandbox ensure", () => {
+  const ensureAs = (input: {
+    readonly linkedEnvironmentIds?: ReadonlyArray<string>;
+    readonly sandboxes: Layer.Layer<EnvironmentWakeClient.SandboxEnsureClient>;
+  }) => {
+    const layerHandlers = RelayHttpApi.layerClientApi.pipe(
+      HttpRouter.provideRequest(
+        Layer.mergeAll(
+          Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {}),
+          Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
+          Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
+          Layer.mock(RelayDb.RelayTransactions, {}),
+          Layer.mock(HookInbox.HookInbox, {}),
+        ),
+      ),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
+          NodeCryptoLayer.layer,
+          Layer.mock(RelayTokens.RelayTokens, { resolveDpopAccessTokenScopes: () => null }),
+          Layer.mock(EnvironmentLinker.EnvironmentLinker, {}),
+          Layer.mock(EnvironmentLinks.EnvironmentLinks, {
+            getForUser: ({ userId, environmentId }) => {
+              expect(userId).toBe("user-1");
+              return Effect.succeed(
+                input.linkedEnvironmentIds?.includes(environmentId)
+                  ? ({ environmentId } as EnvironmentLinks.RelayLinkedEnvironmentRecord)
+                  : null,
+              );
+            },
+          }),
+          Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
+          Layer.mock(Devices.Devices, {}),
+          Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
+          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
+          input.sandboxes,
+        ),
+      ),
+      Layer.provideMerge(
+        Layer.succeed(RelayClientAuth, {
+          clientBearer: (effect) =>
+            Effect.provideService(effect, RelayClientPrincipal, {
+              userId: "user-1",
+              token: "test-token",
+            }),
+        }),
+      ),
+    );
+    return Effect.acquireRelease(
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(
+          HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.client)).pipe(
+            Layer.provide(layerHandlers),
+            Layer.provide(HttpServer.layerServices),
+          ),
+          { disableLogger: true },
+        ),
+      ),
+      (app) => Effect.promise(() => app.dispose()),
+    ).pipe(
+      Effect.flatMap((app) =>
+        Effect.promise(() =>
+          app.handler(
+            new Request("https://relay.example.test/v1/sandbox/ensure", {
+              method: "POST",
+              headers: { authorization: "Bearer test-token", "content-type": "application/json" },
+              // The account is the bearer's; a body naming another one changes nothing.
+              body: JSON.stringify({ userId: "user-2", linked: true }),
+            }),
+          ),
+        ),
+      ),
+      Effect.flatMap((response) =>
+        Effect.promise(async () => ({ status: response.status, body: await response.json() })),
+      ),
+      Effect.scoped,
+    );
+  };
+  const layerRecordingSandboxes = (
+    seen: Array<unknown>,
+    answer: ReturnType<EnvironmentWakeClient.SandboxEnsureClient["Service"]["ensureSandbox"]>,
+  ) =>
+    Layer.succeed(EnvironmentWakeClient.SandboxEnsureClient, {
+      ensureSandbox: (request) => {
+        seen.push(request);
+        return answer;
+      },
+    });
+
+  it.effect("answers unavailable on a relay without a wake worker", () =>
+    Effect.gen(function* () {
+      expect(yield* ensureAs({ sandboxes: EnvironmentWakeClient.layerNoop })).toEqual({
+        status: 200,
+        body: { status: "unavailable" },
+      });
+    }),
+  );
+
+  it.effect("asks for the bearer's own account and says whether its sandbox is linked", () =>
+    Effect.gen(function* () {
+      const environmentId = sandboxEnvironmentIdForUser("user-1");
+      const prompt = {
+        status: "needs_approval" as const,
+        environmentId,
+        verificationUri: "https://clerk.example/device",
+        userCode: "ABCD-EFGH",
+      };
+      const seen: Array<unknown> = [];
+      expect(
+        yield* ensureAs({ sandboxes: layerRecordingSandboxes(seen, Effect.succeed(prompt)) }),
+      ).toEqual({ status: 200, body: prompt });
+      // A link to some other environment does not count as the sandbox's link.
+      yield* ensureAs({
+        linkedEnvironmentIds: ["env-laptop"],
+        sandboxes: layerRecordingSandboxes(seen, Effect.succeed(prompt)),
+      });
+      yield* ensureAs({
+        linkedEnvironmentIds: [environmentId],
+        sandboxes: layerRecordingSandboxes(seen, Effect.succeed(prompt)),
+      });
+      expect(seen).toEqual([
+        { userId: "user-1", linked: false },
+        { userId: "user-1", linked: false },
+        { userId: "user-1", linked: true },
+      ]);
+    }),
+  );
+
+  it.effect("reports a failed ensure as an internal error without its detail", () =>
+    Effect.gen(function* () {
+      const failed = yield* ensureAs({
+        sandboxes: layerRecordingSandboxes(
+          [],
+          Effect.fail(
+            new EnvironmentWakeClient.SandboxEnsureError({
+              reason: "create_failed",
+              cause: "daytona quota for org plana",
+            }),
+          ),
+        ),
+      });
+      expect(failed.status).toBe(500);
+      expect(failed.body).toMatchObject({ code: "internal_error", reason: "upstream_unavailable" });
+      expect(JSON.stringify(failed.body)).not.toContain("quota");
+    }),
+  );
+});
+
 describe("Cloudflare rate-limit retry hint", () => {
   const provisioningFailed = (cause?: unknown) =>
     new ManagedEndpointProvider.ManagedEndpointProvisioningFailed({
@@ -325,6 +477,7 @@ describe("Cloudflare rate-limit retry hint", () => {
           Layer.mock(Devices.Devices, {}),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
+          EnvironmentWakeClient.layerNoop,
         ),
       ),
       Layer.provideMerge(

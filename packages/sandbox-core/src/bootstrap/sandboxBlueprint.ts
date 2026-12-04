@@ -148,6 +148,57 @@ export function buildT3ConnectLinkArgv(input: {
   ];
 }
 
+const shellQuote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
+
+interface LinkThenServeInput {
+  readonly environmentId: EnvironmentId;
+  readonly port?: number;
+  readonly localStateRoot?: string;
+}
+
+const linkThenServePidPath = (input: LinkThenServeInput): string =>
+  `${sandboxStateBaseDir(input.environmentId, input.localStateRoot)}/userdata/link-then-serve.pid`;
+
+/** Where the approval prompt of the running link-then-serve process is kept for later callers. */
+export const linkThenServePromptPath = (input: LinkThenServeInput): string =>
+  `${sandboxStateBaseDir(input.environmentId, input.localStateRoot)}/userdata/link-then-serve.prompt`;
+
+/**
+ * One process that links and, once the account approves, becomes the server (`exec`), so nothing
+ * has to start the server after approval. Its pid stays the same across both halves and is
+ * written to a pid file; TERM stops whichever half is running.
+ */
+export function buildT3LinkThenServeArgv(
+  input: LinkThenServeInput,
+): readonly [string, ...Array<string>] {
+  const link = buildT3ConnectLinkArgv(input).map(shellQuote).join(" ");
+  const serve = buildT3ServerArgv(input).map(shellQuote).join(" ");
+  return [
+    "bash",
+    "-lc",
+    `echo $$ > ${shellQuote(linkThenServePidPath(input))}; ${link} & link=$!; trap 'kill "$link" 2>/dev/null' TERM; wait "$link" && exec ${serve}`,
+  ];
+}
+
+/**
+ * Exits 0 while the link-then-serve process is alive. With `stop`, ends it and removes its pid
+ * and prompt files instead. The command line is checked so a pid reused after a restart is left
+ * alone.
+ */
+export function buildT3LinkThenServeCheckArgv(
+  input: LinkThenServeInput & { readonly stop?: boolean },
+): readonly [string, ...Array<string>] {
+  const pidPath = shellQuote(linkThenServePidPath(input));
+  const alive = `pid=$(cat ${pidPath} 2>/dev/null) && grep -qa -- --base-dir "/proc/$pid/cmdline"`;
+  return [
+    "bash",
+    "-c",
+    input.stop
+      ? `${alive} && kill "$pid"; rm -f ${pidPath} ${shellQuote(linkThenServePromptPath(input))}`
+      : alive,
+  ];
+}
+
 const CONNECT_LINK_URL_RE = /^\s*(https:\/\/\S+)\s*$/mu;
 // The code line must end in a newline so a chunk cut inside the code does not match a prefix.
 const CONNECT_LINK_CODE_RE = /^Code:[ \t]*(\S+)[ \t]*\r?\n/mu;

@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as DaytonaV2SandboxBootstrap from "./DaytonaV2SandboxBootstrap.ts";
 import * as DaytonaV2SandboxPool from "./DaytonaV2SandboxPool.ts";
@@ -341,4 +342,98 @@ describe("DaytonaV2SandboxBootstrap", () => {
       expect(killed).toEqual(["proc-link-1"]);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    "with thenServe keeps one link-then-serve process and its code across calls, and replaces a dead or expired one",
+    () => {
+      const files = new Map<string, string>();
+      const execs: Array<string> = [];
+      const starts: Array<{ readonly command: ReadonlyArray<string>; readonly env: unknown }> = [];
+      let alive = false;
+      const fakeSandbox = {
+        sandboxId: "sbx_acme_1",
+        files: {
+          makeDir: () => Effect.undefined,
+          readText: (path: string) => {
+            const text = files.get(path);
+            return text === undefined
+              ? Effect.fail({ _tag: "FileNotFound" })
+              : Effect.succeed(text);
+          },
+          write: (path: string, data: string) =>
+            Effect.sync(() => {
+              files.set(path, data);
+            }),
+        },
+        exec: (command: ReadonlyArray<string>) =>
+          Effect.sync(() => {
+            const stop = command[2]!.includes("kill");
+            execs.push(stop ? "stop" : "check");
+            if (stop) {
+              alive = false;
+              files.delete("/var/lib/t3/env-acme-1/userdata/link-then-serve.prompt");
+            }
+            return { exitCode: stop || alive ? 0 : 1, stdout: "", stderr: "", result: "" };
+          }),
+        start: (command: ReadonlyArray<string>, options?: { readonly env?: unknown }) =>
+          Effect.sync(() => {
+            alive = true;
+            starts.push({ command, env: options?.env });
+            const code = `CODE-${starts.length}`;
+            return {
+              id: `proc-${starts.length}`,
+              output: Stream.make({
+                stream: "stdout" as const,
+                data: encoder.encode(
+                  `  https://clerk.example/device?user_code=${code}\nCode: ${code}\n`,
+                ),
+              }),
+            };
+          }),
+      } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
+      const fakeClient = {
+        get: () => Effect.succeed(fakeSandbox),
+      } as unknown as DaytonaV2.CreateSandboxClient;
+      const layer = DaytonaV2SandboxBootstrap.layer.pipe(
+        Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(fakeClient, FAKE_RUNTIME_CONTEXT)),
+      );
+
+      return Effect.gen(function* () {
+        const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
+        const link = bootstrapper
+          .bootstrapAndStartLink({
+            target: { providerInstanceId: "plana-daytona", externalId: "sbx_acme_1" },
+            environmentId: EnvironmentId.make("env-acme-1"),
+            orgId: "plana",
+            relayUrl: "https://relay.planasolutions.ai",
+            extraEnv: { ANTHROPIC_API_KEY: "anthropic-secret" },
+            thenServe: true,
+          })
+          .pipe(Effect.map((result) => `${result.linkProcessId}:${result.userCode}`));
+
+        expect(yield* link).toBe("proc-1:CODE-1");
+        expect(starts[0]?.command.slice(0, 2)).toEqual(["bash", "-lc"]);
+        expect(starts[0]?.command[2]).toContain("'connect' 'link' '--headless'");
+        expect(starts[0]?.command[2]).toContain("&& exec 't3' '--host' '127.0.0.1'");
+        expect(starts[0]?.env).toMatchObject({
+          ANTHROPIC_API_KEY: "anthropic-secret",
+          T3CODE_RELAY_URL: "https://relay.planasolutions.ai",
+        });
+
+        // A poll while the process waits for approval gets the same code and starts nothing.
+        yield* TestClock.adjust("5 minutes");
+        expect(yield* link).toBe("proc-1:CODE-1");
+        expect(starts).toHaveLength(1);
+
+        // The code expired and the process exited.
+        alive = false;
+        expect(yield* link).toBe("proc-2:CODE-2");
+
+        // Still not linked long after the code's lifetime: replaced although alive.
+        yield* TestClock.adjust("16 minutes");
+        expect(yield* link).toBe("proc-3:CODE-3");
+        expect(execs).toEqual(["check", "stop", "check", "check", "stop", "check", "stop"]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });

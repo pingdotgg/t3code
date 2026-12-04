@@ -173,8 +173,64 @@ const retainIdleTunnelRpc = Rpc.make("retainIdleTunnel", {
   success: Schema.Boolean,
 });
 
+export const SandboxEnsureRequest = Schema.Struct({
+  userId: TrimmedNonEmptyString,
+  /** Whether the relay holds an environment link for this account's sandbox environment. */
+  linked: Schema.Boolean,
+});
+export type SandboxEnsureRequest = typeof SandboxEnsureRequest.Type;
+
 /**
- * Provider-agnostic Effect RPC contract for Worker-to-Worker wake and idle-tunnel
- * retention calls (consumed over Cloudflare Service Bindings via `Cloudflare.RpcWorker`).
+ * `unavailable`: this deployment creates no sandboxes. `needs_approval`: the sandbox waits for
+ * the account to approve its T3 Connect device code at `verificationUri`.
  */
-export class EnvironmentWakeRpcs extends RpcGroup.make(wakeEnvironmentRpc, retainIdleTunnelRpc) {}
+export const SandboxEnsureResult = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("unavailable") }),
+  Schema.Struct({ status: Schema.Literal("ready"), environmentId: EnvironmentId }),
+  Schema.Struct({
+    status: Schema.Literal("needs_approval"),
+    environmentId: EnvironmentId,
+    verificationUri: TrimmedNonEmptyString,
+    userCode: TrimmedNonEmptyString,
+  }),
+]);
+export type SandboxEnsureResult = typeof SandboxEnsureResult.Type;
+
+export const SandboxEnsureErrorReason = Schema.Literals([
+  "lookup_failed",
+  "create_failed",
+  "wake_failed",
+  "link_failed",
+]);
+export type SandboxEnsureErrorReason = typeof SandboxEnsureErrorReason.Type;
+
+export class SandboxEnsureRpcError extends Schema.TaggedError<SandboxEnsureRpcError>()(
+  "SandboxEnsureRpcError",
+  {
+    environmentId: Schema.String,
+    reason: SandboxEnsureErrorReason,
+    detail: Schema.optional(Schema.String),
+  },
+) {
+  override get message(): string {
+    return this.detail
+      ? `Sandbox for environment '${this.environmentId}' could not be ensured (${this.reason}): ${this.detail}`
+      : `Sandbox for environment '${this.environmentId}' could not be ensured: ${this.reason}`;
+  }
+}
+
+const ensureSandboxRpc = Rpc.make("ensureSandbox", {
+  payload: SandboxEnsureRequest,
+  success: SandboxEnsureResult,
+  error: SandboxEnsureRpcError,
+});
+
+/**
+ * Provider-agnostic Effect RPC contract for Worker-to-Worker wake, idle-tunnel retention and
+ * sandbox provisioning calls (consumed over Cloudflare Service Bindings via `Cloudflare.RpcWorker`).
+ */
+export class EnvironmentWakeRpcs extends RpcGroup.make(
+  wakeEnvironmentRpc,
+  retainIdleTunnelRpc,
+  ensureSandboxRpc,
+) {}
