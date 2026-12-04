@@ -44,6 +44,8 @@ export const ThreadPullRequestSnapshot = Schema.Struct({
   headBranch: GitRefName,
   baseBranch: GitRefName,
   isDraft: Schema.Boolean,
+  /** When the host opened it; absent on snapshots saved before it was recorded. */
+  createdAt: Schema.optional(IsoDateTime),
   updatedAt: Schema.NullOr(IsoDateTime),
   syncedAt: IsoDateTime,
   closedAt: Schema.optional(Schema.NullOr(Schema.String)),

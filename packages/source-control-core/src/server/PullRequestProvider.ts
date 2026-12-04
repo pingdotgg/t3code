@@ -121,6 +121,7 @@ export interface ProviderChangeRequestSummary {
   readonly baseBranch: string;
   readonly state: PullRequestState;
   readonly isDraft?: boolean;
+  readonly createdAt?: string | undefined;
   readonly closedAt?: string | null;
   readonly mergedAt?: string | null;
   readonly updatedAt: string;

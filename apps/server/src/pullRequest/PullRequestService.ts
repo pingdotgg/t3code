@@ -1903,6 +1903,7 @@ export const make = Effect.gen(function* () {
       : { mergedAt: changeRequest.mergedAt ?? null }),
     updatedAt: changeRequest.updatedAt,
     observedAt,
+    ...(changeRequest.createdAt === undefined ? {} : { createdAt: changeRequest.createdAt }),
     ...(changeRequest.isDraft === undefined ? {} : { isDraft: changeRequest.isDraft }),
     ...(changeRequest.author === undefined ? {} : { author: changeRequest.author }),
     ...(changeRequest.additions === undefined ? {} : { additions: changeRequest.additions }),
@@ -3569,6 +3570,7 @@ export const make = Effect.gen(function* () {
     baseBranch: detail.baseBranch,
     closedAt: detail.closedAt,
     mergedAt: detail.mergedAt,
+    createdAt: detail.createdAt,
     updatedAt: detail.updatedAt,
     observedAt: detail.observedAt,
   });

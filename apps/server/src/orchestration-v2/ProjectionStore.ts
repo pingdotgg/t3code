@@ -642,6 +642,8 @@ export interface ProjectionStoreV2Shape {
   readonly getPullRequestSnapshot: (options: {
     readonly threadId?: ThreadId;
     readonly unsettledOnly?: boolean;
+    /** Only threads that link a pull request, tombstones included. */
+    readonly linkedOnly?: boolean;
   }) => Effect.Effect<
     {
       readonly snapshotSequence: number;
@@ -10066,7 +10068,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getPullRequestSnapshot: ProjectionStoreV2Shape["getPullRequestSnapshot"] = Effect.fn(
       "ProjectionStore.getPullRequestSnapshot",
-    )(function* ({ threadId, unsettledOnly = false }) {
+    )(function* ({ threadId, unsettledOnly = false, linkedOnly = false }) {
       const { rows, sequenceRows } = yield* sql.withTransaction(
         Effect.gen(function* () {
           const rows = yield* sql<PayloadRow>`
@@ -10079,6 +10081,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             unsettledOnly
               ? sql` AND json_extract(t.payload_json, '$.settledAt') IS NULL
                 AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'`
+              : sql``
+          }${
+            // Identical to migration 124's WHERE, so this walks that index.
+            linkedOnly
+              ? sql` AND (CASE WHEN json_valid(t.payload_json) THEN json_type(t.payload_json, '$.pullRequests[0]') END) IS NOT NULL`
               : sql``
           }
           ORDER BY t.updated_at ASC, t.thread_id ASC

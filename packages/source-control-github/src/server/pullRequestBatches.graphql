@@ -15,6 +15,7 @@ query PullRequestSummary($owner: String!, $name: String!, $number: Int!, $stacks
       additions
       deletions
       changedFiles
+      createdAt
       updatedAt
       mergedAt
       closedAt

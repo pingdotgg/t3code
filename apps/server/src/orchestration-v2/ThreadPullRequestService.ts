@@ -32,8 +32,10 @@ import { forkParked } from "../serverActivation.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
+  threadPullRequestKeyOf,
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
+  visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
@@ -107,6 +109,12 @@ export function projectWorkspaceMatchesSnapshot(
   return (
     Option.isSome(currentProject) && currentProject.value.workspaceRoot === expectedWorkspaceRoot
   );
+}
+
+function sharesProjectCheckout(
+  thread: Pick<OrchestrationV2ThreadShell, "worktreePath" | "lineage">,
+): boolean {
+  return thread.worktreePath === null && thread.lineage.relationshipToParent !== "subagent";
 }
 
 const BACKFILL_ATTEMPTS = 5;
@@ -295,6 +303,24 @@ export const make = Effect.gen(function* () {
     const groups = Map.groupBy(threads, (thread) =>
       JSON.stringify([thread.projectId, lookupCwds.get(thread.id), thread.branch]),
     );
+    // Threads without a worktree share the project checkout, so its branch names no owner. The
+    // ones that linked a pull request there own it; read only once a lookup finds one.
+    // A subagent works for its parent, so it neither owns a pull request nor loses one.
+    const sharedCheckoutLinks = yield* Effect.cached(
+      orchestrator.getPullRequestSnapshot({ linkedOnly: true }).pipe(
+        Effect.map(({ threads: linked }) => {
+          const owners = new Map<string, Set<ThreadId>>();
+          for (const thread of linked) {
+            if (!sharesProjectCheckout(thread)) continue;
+            for (const link of visibleThreadPullRequests(thread.pullRequests ?? [])) {
+              const key = `${thread.projectId}\0${threadPullRequestKeyOf(link)}`;
+              owners.set(key, (owners.get(key) ?? new Set()).add(thread.id));
+            }
+          }
+          return owners;
+        }),
+      ),
+    );
 
     // A thread's own events and a backfill read at once; only scheduled sweeps wait.
     const scheduled = new Map(
@@ -364,11 +390,27 @@ export const make = Effect.gen(function* () {
             group.some(isHistoricalFor) &&
             !(yield* git.checkedOutPullRequest({ cwd, branch: first.branch, url: detected.url }));
 
+          const detectedKey =
+            detected === null
+              ? undefined
+              : sourceControlDefinitions.parseChangeRequestUrl(detected.url)?.link;
+          const owners =
+            detectedKey === undefined || !group.some(sharesProjectCheckout)
+              ? undefined
+              : (yield* sharedCheckoutLinks).get(
+                  `${project.id}\0${threadPullRequestKeyOf(detectedKey)}`,
+                );
+
           const plans = yield* Effect.forEach(group, (thread) =>
             Effect.gen(function* () {
+              const ownedElsewhere =
+                owners !== undefined && sharesProjectCheckout(thread) && !owners.has(thread.id);
               let branchPullRequest =
-                dropsHistorical && isHistoricalFor(thread) ? null : detectedReference;
+                ownedElsewhere || (dropsHistorical && isHistoricalFor(thread))
+                  ? null
+                  : detectedReference;
               if (
+                !ownedElsewhere &&
                 branchPullRequest === null &&
                 thread.branch !== null &&
                 thread.worktreePath === null &&
@@ -387,6 +429,7 @@ export const make = Effect.gen(function* () {
 
               let replacement: ThreadLinkedPullRequest | undefined;
               if (
+                !ownedElsewhere &&
                 (thread.pullRequests ?? []).length === 0 &&
                 thread.linkedPullRequest != null &&
                 detected?.state === "open" &&

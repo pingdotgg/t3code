@@ -297,7 +297,16 @@ export function makeThreadPullRequests(
     const parentOf = (link: ThreadPullRequestLink) => {
       if (link.snapshot === null) return undefined;
       const parent = byHead.get(branchKey(link, link.snapshot.baseBranch));
-      return parent == null || parent === link ? undefined : parent;
+      if (parent == null || parent === link) return undefined;
+      // A pull request merged into a long-lived branch before another was opened from that
+      // branch went into it, not on top of it. Link time cannot tell: a stack may be linked late.
+      const mergedAt = link.snapshot.state === "merged" ? link.snapshot.mergedAt : null;
+      const parentCreatedAt = parent.snapshot?.createdAt;
+      return mergedAt != null &&
+        parentCreatedAt !== undefined &&
+        Date.parse(mergedAt) < Date.parse(parentCreatedAt)
+        ? undefined
+        : parent;
     };
     const children = new Map<string, Array<ThreadPullRequestLink>>();
     for (const link of remaining) {

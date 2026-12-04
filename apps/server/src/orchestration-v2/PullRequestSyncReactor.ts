@@ -319,6 +319,7 @@ function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {
     updatedAt: summary.updatedAt,
     closedAt: summary.closedAt ?? null,
     mergedAt: summary.mergedAt ?? null,
+    ...(summary.createdAt === undefined ? {} : { createdAt: summary.createdAt }),
     ...(summary.author === undefined ? {} : { author: summary.author }),
     ...(summary.additions === undefined ? {} : { additions: summary.additions }),
     ...(summary.deletions === undefined ? {} : { deletions: summary.deletions }),
@@ -365,6 +366,7 @@ function snapshotFieldsEqual(left: SnapshotFields, right: SnapshotFields): boole
     left.headBranch === right.headBranch &&
     left.baseBranch === right.baseBranch &&
     left.isDraft === right.isDraft &&
+    left.createdAt === right.createdAt &&
     left.updatedAt === right.updatedAt &&
     (left.closedAt ?? null) === (right.closedAt ?? null) &&
     (left.mergedAt ?? null) === (right.mergedAt ?? null) &&

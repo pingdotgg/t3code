@@ -706,6 +706,7 @@ export const make = Effect.gen(function* () {
             baseBranch: summary.baseBranch,
             state: summary.state,
             isDraft: summary.isDraft,
+            createdAt: summary.createdAt,
             closedAt: summary.closedAt ?? null,
             mergedAt: summary.mergedAt ?? null,
             updatedAt: summary.updatedAt,

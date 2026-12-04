@@ -7739,6 +7739,27 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         narrow.threads,
         discovery.threads.filter((thread) => thread.id === readThreadId),
       );
+      const linkedIds = projectionStore
+        .getPullRequestSnapshot({ linkedOnly: true })
+        .pipe(Effect.map(({ threads }) => threads.map((thread) => thread.id)));
+      assert.notInclude(yield* linkedIds, readThreadId);
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.pullRequests', json(${JSON.stringify([
+          {
+            host: "github.com",
+            repository: "acme/project",
+            number: 42,
+            url: "https://github.com/acme/project/pull/42",
+            source: "created",
+            linkedAt: "2026-11-01T00:00:00.000Z",
+            snapshot: null,
+            stack: null,
+          },
+        ])})) WHERE thread_id = ${readThreadId}`;
+      assert.include(yield* linkedIds, readThreadId);
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_remove(payload_json, '$.pullRequests')
+        WHERE thread_id = ${readThreadId}`;
       const settledPayload = (settledAt: string | null, archivedAt: string | null) => sql`
         UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.settledAt', ${settledAt}, '$.archivedAt', ${archivedAt}),

@@ -485,6 +485,7 @@ describe("chain selection and badge state", () => {
           state: "merged",
           headBranch: "staging",
           baseBranch: "main",
+          createdAt: "2026-01-04T00:00:00.000Z",
           updatedAt: "2026-01-05T00:00:00.000Z",
           mergedAt: "2026-01-05T00:00:00.000Z",
         }),
@@ -494,6 +495,25 @@ describe("chain selection and badge state", () => {
       kind: "single",
       link: { number: 3 },
     });
+    expect(resolveThreadPullRequestChains(links).map((chain) => chain.layers)).toEqual(
+      links.map((entry) => [entry]),
+    );
+
+    // Linked late, a stack folded into its bottom PR is still a stack: the bottom was open first.
+    const stacked = links.map((entry) =>
+      entry.number === 3
+        ? {
+            ...entry,
+            linkedAt: "2026-01-04T00:00:00.000Z",
+            snapshot: { ...entry.snapshot!, createdAt: "2026-01-01T00:00:00.000Z" },
+          }
+        : entry,
+    );
+    expect(
+      resolveThreadPullRequestChains(stacked).map((chain) =>
+        chain.layers.map((layer) => layer.number),
+      ),
+    ).toEqual([[3, 1, 2]]);
   });
 });
 

@@ -988,6 +988,7 @@ export interface GitHubPullRequestSummary {
   readonly baseBranch: string;
   readonly state: PullRequestState;
   readonly isDraft: boolean;
+  readonly createdAt: string;
   readonly closedAt: string | null;
   readonly mergedAt: string | null;
   readonly updatedAt: string;
@@ -1011,6 +1012,7 @@ export function toPullRequestSummary(pr: SummarizedPullRequest): GitHubPullReque
     baseBranch: pr.baseRefName,
     state: toState(pr),
     isDraft: pr.isDraft,
+    createdAt: pr.createdAt,
     closedAt: trimmed(pr.closedAt),
     mergedAt: trimmed(pr.mergedAt),
     updatedAt: pr.updatedAt,

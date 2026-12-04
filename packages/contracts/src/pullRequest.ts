@@ -533,6 +533,8 @@ export const PullRequestSummary = Schema.Struct({
   baseBranch: GitRefName,
   closedAt: Schema.optional(Schema.NullOr(Schema.String)),
   mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Absent when the read did not report it. */
+  createdAt: Schema.optional(IsoDateTime),
   updatedAt: IsoDateTime,
   observedAt: Schema.optional(Schema.Finite),
   author: Schema.optional(Schema.NullOr(PullRequestActor)),
