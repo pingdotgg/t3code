@@ -555,9 +555,24 @@ describe("pull request detail decoding", () => {
     const detail = detailOf([
       check({ name: "build", status: "COMPLETED", conclusion: "SUCCESS" }),
       check({ name: "contributor tests", status: "COMPLETED", conclusion: "ACTION_REQUIRED" }),
+      check({
+        name: "deploy after review",
+        status: "WAITING",
+        pendingDeploymentRequest: { reviewers: { totalCount: 1 } },
+      }),
+      check({
+        name: "deploy after timer",
+        status: "WAITING",
+        pendingDeploymentRequest: { reviewers: { totalCount: 0 } },
+      }),
     ]);
 
-    expect(detail.checks.map((check) => check.status)).toEqual(["success", "action-required"]);
+    expect(detail.checks.map((check) => check.status)).toEqual([
+      "success",
+      "action-required",
+      "action-required",
+      "pending",
+    ]);
     expect(detail.checksState).toBe("pending");
   });
 
@@ -660,6 +675,17 @@ describe("pull request detail decoding", () => {
       [queued, finished],
     ]) {
       expect(checksOf(rollup)).toEqual([[["check", "pending"]], "pending"]);
+    }
+    const held = {
+      ...running,
+      status: "WAITING",
+      pendingDeploymentRequest: { reviewers: { totalCount: 1 } },
+    };
+    for (const rollup of [
+      [finished, held],
+      [held, finished],
+    ]) {
+      expect(checksOf(rollup)).toEqual([[["check", "action-required"]], "pending"]);
     }
   });
 

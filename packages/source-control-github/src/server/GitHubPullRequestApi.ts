@@ -74,6 +74,7 @@ import {
   pullRequestChecksFromContexts,
   decodeWorkflowRunsJson,
   decodeUnfinishedWorkflowRunsJson,
+  toWorkflowRunsAwaitingReview,
   type GitHubPullRequestCore,
   type GitHubPullRequestFileStat,
   type GitHubPullRequestWatchFingerprint,
@@ -124,6 +125,7 @@ import {
   type GitHubReviewThreadComments,
   type GitHubRepositoryAccess,
   type GitHubWorkflowRunApproval,
+  type GitHubUnfinishedWorkflowRun,
   type GitHubReviewThreadEntry,
   type GitHubReviewThreadPage,
   type GitHubViewerAccess,
@@ -610,7 +612,7 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly repository: string;
       readonly host: string;
       readonly headSha: string;
-    }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunApproval>, GitHubPullRequestApiError>;
+    }) => Effect.Effect<ReadonlyArray<GitHubUnfinishedWorkflowRun>, GitHubPullRequestApiError>;
 
     readonly getPullRequestStack: (input: {
       readonly cwd: string;
@@ -2240,16 +2242,38 @@ export const make = Effect.gen(function* () {
     ),
     listWorkflowRunsRequiringApproval,
     listUnfinishedWorkflowRuns: Effect.fn("GitHubPullRequestApi.listUnfinishedWorkflowRuns")(
-      function (input) {
+      function* (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
+        const operation = "listUnfinishedWorkflowRuns";
         // Read with every pull request detail, so revalidate it.
-        return revalidatedRestRead({
+        const runs = yield* revalidatedRestRead({
           cwd: input.cwd,
           host: input.host,
-          operation: "listUnfinishedWorkflowRuns",
+          operation,
           path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&per_page=100`,
           decode: decodeUnfinishedWorkflowRunsJson,
         });
+        const ids = runs.flatMap((run) => run.waitingNodeId ?? []);
+        const awaitingReview =
+          ids.length === 0 || !asksRequired(input.host)
+            ? new Set<string>()
+            : yield* client.WaitingWorkflowRuns({ ids }).pipe(
+                graphql({ ...input, operation }),
+                Effect.map(toWorkflowRunsAwaitingReview),
+                Effect.catchIf(
+                  (error) =>
+                    error._tag !== "GitHubApiRateLimitError" &&
+                    error._tag !== "SourceControlRateLimitPausedError",
+                  () => Effect.succeed(new Set<string>()),
+                ),
+              );
+        return runs.map(({ waitingNodeId, ...run }): GitHubUnfinishedWorkflowRun => ({
+          ...run,
+          status:
+            waitingNodeId !== null && awaitingReview.has(waitingNodeId)
+              ? "action-required"
+              : "pending",
+        }));
       },
     ),
 

@@ -434,6 +434,36 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 
+  it("tells of a job held for a deployment review once the other checks finish", () => {
+    const deploy = { ...check("deploy", "action-required"), url: `${run(1)}/job/2` };
+    const running = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [check("test", "pending"), deploy] }),
+      noRemarks,
+    );
+    assert.deepEqual(running.changes, []);
+    assert.isTrue(running.next.checksPending);
+
+    const held = detail({ checks: [check("test", "success"), deploy] });
+    const settled = evaluatePullRequestWatch(running.next, held, noRemarks);
+    assert.deepEqual(settled.changes, [{ kind: "checks-awaiting-approval", checks: [deploy] }]);
+    assert.isFalse(settled.next.checksPending);
+    assert.deepEqual(evaluatePullRequestWatch(settled.next, held, noRemarks).changes, []);
+
+    const omitted = evaluatePullRequestWatch(
+      running.next,
+      detail({ checks: [check("test", "success")] }),
+      noRemarks,
+    );
+    assert.deepEqual(omitted.changes, [
+      {
+        kind: "checks-awaiting-approval",
+        checks: [{ ...check("Workflow run", "action-required"), url: run(1) }],
+      },
+    ]);
+    assert.deepEqual(evaluatePullRequestWatch(omitted.next, held, noRemarks).changes, []);
+  });
+
   it("waits for workflow approval once, through reads that miss it, until the run finishes", () => {
     const bot = check("bot", "success");
     const approval = { ...check("CI", "action-required"), url: run(1) };
@@ -845,7 +875,13 @@ describe("evaluatePullRequestWatch", () => {
       noRemarks,
     );
     const omitted = evaluatePullRequestWatch(asked.next, detail({ checks: [lint] }), noRemarks);
-    assert.deepEqual(omitted.changes, [{ kind: "checks-failed", failed: [lint] }]);
+    assert.deepEqual(omitted.changes, [
+      { kind: "checks-failed", failed: [lint] },
+      {
+        kind: "checks-awaiting-approval",
+        checks: [{ ...check("Workflow run", "action-required"), url: run(2) }],
+      },
+    ]);
     const job = { ...check("deploy-job", "success"), url: `${run(2)}/job/1` };
     assert.deepEqual(
       evaluatePullRequestWatch(omitted.next, detail({ checks: [lint, job] }), noRemarks).changes,
