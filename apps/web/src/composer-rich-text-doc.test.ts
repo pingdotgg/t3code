@@ -7,7 +7,8 @@ import { splitBlockKeepMarks } from "@tiptap/pm/commands";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 
-import { markdownTree } from "./markdown/wordsHast";
+import { collectComposerChipSources } from "@t3tools/shared/composerInlineTokens";
+import { markdownMathRanges, markdownTree } from "./markdown/wordsHast";
 import {
   collapseExpandedComposerCursor,
   expandCollapsedComposerCursor,
@@ -1555,5 +1556,44 @@ describe("surroundSelectionWithMark", () => {
     doc.check();
     const state = EditorState.create({ doc });
     expect(surroundSelectionWithMark(state, 1, doc.content.size - 1, "`")).toBeNull();
+  });
+});
+
+describe("collectComposerChipSources", () => {
+  const editorChips = (value: string, styling: boolean) => {
+    const sources: string[] = [];
+    const visit = (node: {
+      type?: string;
+      attrs?: Record<string, unknown>;
+      content?: unknown[];
+    }) => {
+      if (node.type === "composer-skill") sources.push(`$${String(node.attrs?.skillName)}`);
+      else if (node.type?.startsWith("composer-")) sources.push(String(node.attrs?.source));
+      for (const child of node.content ?? []) visit(child as typeof node);
+    };
+    visit(
+      buildDocJson(value, (name) => ({ label: name, description: null }), {
+        styling,
+        isKnownModel: () => true,
+      }) as Parameters<typeof visit>[0],
+    );
+    return sources;
+  };
+
+  it.each([
+    "Check @README.md now",
+    "Please check @README.md",
+    "Check this:\n```\n@README.md now\n```\nthen $review it",
+    "``` @a.ts \nbody @b.ts \n",
+    "  ```\n  @README.md now\n  ```",
+    "Run `cat @README.md now` with model:codex/gpt-5 please",
+    "solve $\\text{@README.md }$ and @a.ts then",
+    "$$\n@x.ts \n$$\n```\n@y.ts \n```\n@z.ts done",
+  ])("matches the chips the editor builds for %j", (value) => {
+    for (const styling of [true, false]) {
+      expect(collectComposerChipSources(value, markdownMathRanges, { blocks: styling })).toEqual(
+        editorChips(value, styling),
+      );
+    }
   });
 });

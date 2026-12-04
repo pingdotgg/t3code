@@ -36,6 +36,7 @@ import {
   ProviderOptionSelections,
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "./chatAttachment.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
@@ -1058,6 +1059,14 @@ export const ListTextGeneratorModelsResult = Schema.Struct({
 });
 export type ListTextGeneratorModelsResult = typeof ListTextGeneratorModelsResult.Type;
 
+export const ImprovePromptInput = Schema.Struct({
+  prompt: TrimmedNonEmptyString.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
+});
+export type ImprovePromptInput = typeof ImprovePromptInput.Type;
+
+export const ImprovePromptResult = Schema.Struct({ prompt: Schema.String });
+export type ImprovePromptResult = typeof ImprovePromptResult.Type;
+
 export class TextGeneratorError extends Schema.TaggedError<TextGeneratorError>()(
   "TextGeneratorError",
   { detail: Schema.String },
@@ -1485,6 +1494,10 @@ export const ServerSettings = Schema.Struct({
   speechProjectCustomWords: SpeechCustomWords.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   // Null follows textGenerationModelSelection; a selection pins transcript cleanup to its own model.
   speechPostProcessingModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  // Null follows textGenerationModelSelection; a selection pins prompt improvement to its own model.
+  promptImprovementModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   projectAgentBrowserAccessOverrides: Schema.Record(ProjectId, Schema.Boolean).pipe(
@@ -1964,6 +1977,7 @@ export const ServerSettingsPatch = Schema.Struct({
   speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
   speechPostProcessingModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  promptImprovementModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   projectAgentBrowserAccessOverrides: Schema.optionalKey(
     Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),
   ),

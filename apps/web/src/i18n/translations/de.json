@@ -22495,5 +22495,15 @@
         "other": [["count"], " weitere warten außerhalb dieses Filters."]
       }
     ]
-  ]
+  ],
+  "59b17889f8d73539": "Prompt verbessern",
+  "b476ef7f36277cd1": "Entwurf wurde während der Verbesserung geändert",
+  "ebfeedca5a15bd7a": "Deine Änderungen wurden beibehalten. Verbessere den Prompt erneut, um sie einzubeziehen.",
+  "020bc90d4c8c7dc3": "Prompt konnte nicht verbessert werden",
+  "a2a270a1227d70f0": "Modell für Prompt-Verbesserung",
+  "e1b9713032802027": "Modell, mit dem die Schaltfläche „Prompt verbessern“ im Eingabefeld deinen Entwurf umschreibt. Wenn deaktiviert, wird das für diese Umgebung konfigurierte Textgenerierungsmodell verwendet.",
+  "b9249bbc2f89c018": "Modell für Prompt-Verbesserung nicht gespeichert",
+  "a2708569c7ac2d70": "Separates Modell für Prompt-Verbesserung verwenden",
+  "0dc94fecb8c60004": "Prompt-Verbesserung",
+  "95587883db335304": "verbessern umschreiben Entwurf Eingabefeld Prompt optimieren Modell Anbieter"
 }

@@ -20,6 +20,7 @@ import {
 } from "./textGenerationUtils.ts";
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
+const ImprovedPromptOutput = Schema.Struct({ prompt: Schema.String });
 
 export type Operation = keyof ProviderTextGeneration;
 
@@ -30,6 +31,8 @@ export interface Request<S extends Schema.Top> {
   readonly outputSchema: S;
   readonly modelSelection: ModelSelection;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+  /** The prompt holds untrusted text: runners that leave tools on by default turn them off. */
+  readonly toolFree?: boolean | undefined;
   /** Investigate cwd with read-only tools across turns; fail if the runner cannot guarantee read-only access. */
   readonly investigate?:
     | {
@@ -48,6 +51,12 @@ export const investigationUnsupported = (operation: Operation, provider: string)
     detail: `${provider} cannot investigate a checkout read-only. Choose another review guide model, or source control writer model when none is set.`,
   });
 
+export const toolFreeUnsupported = (operation: Operation, provider: string) =>
+  new TextGenerationError({
+    operation,
+    detail: `${provider} cannot run with its tools turned off, so it cannot improve prompts. Choose another prompt improvement model, or text generation model when none is set.`,
+  });
+
 export type Runner = <S extends Schema.Top>(
   request: Request<S>,
 ) => Effect.Effect<S["Type"], TextGenerationError, S["DecodingServices"]>;
@@ -58,6 +67,12 @@ export const withoutInvestigation =
     request.investigate
       ? Effect.fail(investigationUnsupported(request.operation, provider))
       : run(request);
+
+/** For runners whose agent keeps tools a prompt could trigger; fails before anything is sent. */
+export const withoutToolFree =
+  (provider: string, run: Runner): Runner =>
+  (request) =>
+    request.toolFree ? Effect.fail(toolFreeUnsupported(request.operation, provider)) : run(request);
 
 export const decodeJsonReply = <S extends Schema.Top>(
   request: Pick<Request<S>, "operation" | "outputSchema">,
@@ -189,6 +204,19 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
       });
     });
 
+  const generateImprovedPrompt: ProviderTextGeneration["generateImprovedPrompt"] = Effect.fn(
+    `${name}.generateImprovedPrompt`,
+  )(function* (input) {
+    return yield* run({
+      operation: "generateImprovedPrompt",
+      cwd: input.cwd,
+      prompt: input.prompt,
+      outputSchema: ImprovedPromptOutput,
+      modelSelection: input.modelSelection,
+      toolFree: true,
+    });
+  });
+
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = Effect.fn(
     `${name}.generateReviewGuide`,
   )(function* (input) {
@@ -208,5 +236,6 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generateImprovedPrompt,
   } satisfies ProviderTextGeneration;
 }

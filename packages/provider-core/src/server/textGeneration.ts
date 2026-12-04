@@ -118,10 +118,24 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface ImprovedPromptGenerationInput {
+  cwd: string;
+  prompt: string;
+  modelSelection: ModelSelection;
+}
+
+export interface ImprovedPromptGenerationResult {
+  prompt: string;
+}
+
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;
+
+  readonly generateImprovedPrompt: (
+    input: ImprovedPromptGenerationInput,
+  ) => Effect.Effect<ImprovedPromptGenerationResult, TextGenerationError>;
 
   readonly generateCommitMessage: (
     input: CommitMessageGenerationInput,

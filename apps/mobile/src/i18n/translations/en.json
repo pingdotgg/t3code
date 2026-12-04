@@ -12615,5 +12615,9 @@
   "0ee67c40e79362f8": "Workspace folder missing",
   "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
-  "6837963e9a802a65": "Current folder"
+  "6837963e9a802a65": "Current folder",
+  "020bc90d4c8c7dc3": "Could not improve prompt",
+  "b476ef7f36277cd1": "Draft changed while improving",
+  "ebfeedca5a15bd7a": "Your edits were kept. Improve the prompt again to use them.",
+  "59b17889f8d73539": "Improve prompt"
 }

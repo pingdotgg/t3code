@@ -26,6 +26,7 @@ const OpenCodeTextGenerationOperation = Schema.Literals([
   "generateThreadTitle",
   "generateReviewGuide",
   "generateTranscriptionPostProcessing",
+  "generateImprovedPrompt",
 ]);
 
 const openCodeTextGenerationErrorContext = {
@@ -415,6 +416,10 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
 
   return TextGenerationOperations.fromRunner(
     "OpenCodeTextGeneration",
-    TextGenerationOperations.withoutInvestigation("OpenCode", runOpenCodeJson),
+    TextGenerationOperations.withoutInvestigation(
+      "OpenCode",
+      // OpenCode 1.x keeps read on: OpenCode Zen refuses free-model requests that carry no tools.
+      TextGenerationOperations.withoutToolFree("OpenCode 1.x", runOpenCodeJson),
+    ),
   );
 });

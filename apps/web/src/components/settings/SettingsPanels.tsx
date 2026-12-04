@@ -126,6 +126,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { DedicatedTextModelRow } from "./VoiceSettingsPanel";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
@@ -1925,6 +1926,9 @@ export function ThreadsSettingsPanel() {
   const supportsAutoSettlementScope = connectedEnvironments.every(
     (target) => target.serverConfig?.environment.capabilities.threadAutoSettlementScope === true,
   );
+  const supportsPromptImprovement = connectedEnvironments.every(
+    (target) => target.serverConfig?.environment.capabilities.promptImprovement === true,
+  );
 
   const textGenerationTargets = useTextGenerationTargets({
     environmentId,
@@ -2280,6 +2284,16 @@ export function ThreadsSettingsPanel() {
             )
           }
         />
+        {supportsPromptImprovement ? (
+          <DedicatedTextModelRow
+            settingKey="promptImprovementModelSelection"
+            searchId="prompt-improvement-model"
+            title={gt`Prompt improvement model`}
+            description={gt`Model the composer's Improve prompt button uses to rewrite your draft. When disabled, use the text generation model configured for this environment.`}
+            notSavedTitle={gt`Prompt improvement model not saved`}
+            toggleLabel={gt`Use a separate prompt improvement model`}
+          />
+        ) : null}
         <AdvancedSettings
           targetIds={[setting("thread-title-instructions").id, setting("response-streaming").id]}
         >

@@ -115,6 +115,10 @@ On web and desktop, press `Cmd+S` (macOS) or `Ctrl+S` (Windows/Linux) to stash t
 - Holds up to 100 prompts in browser storage; stashes are never auto-deleted.
 - Stashes with uploaded files must be restored in their original environment. Uploads expire after 24 hours; use **Attach again** or remove expired files before sending.
 
+## Improve a prompt
+
+Click the pen button beside the microphone to have a model rewrite your draft into a clearer prompt. The rewrite replaces the draft's text but is not sent; attachments and context chips stay. If you type while it runs, your edits win. Choose the model in **Settings → Threads → Prompt improvement model**. The rewrite runs with tools turned off, so Muse Code, ACP Registry agents, and OpenCode 1.x can't do it.
+
 ## Voice input
 
 Dictate into the composer with the microphone button or `mod+shift+d` (web and desktop). Audio stays on-device or goes only to an environment/provider you explicitly choose in **Settings → Voice**. See [Voice input](./voice-input.md) for setup, mobile dictation, and microphone priority.

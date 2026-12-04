@@ -43,6 +43,10 @@
       "types": "./src/savedViews.ts",
       "default": "./src/savedViews.ts"
     },
+    "./prompt-improvement": {
+      "types": "./src/promptImprovement.ts",
+      "default": "./src/promptImprovement.ts"
+    },
     "./composerThreadItems": {
       "types": "./src/composerThreadItems.ts",
       "default": "./src/composerThreadItems.ts"

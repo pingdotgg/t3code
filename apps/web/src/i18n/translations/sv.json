@@ -22267,5 +22267,15 @@
         "other": [["count"], " till väntar utanför det här filtret."]
       }
     ]
-  ]
+  ],
+  "59b17889f8d73539": "Förbättra prompt",
+  "b476ef7f36277cd1": "Utkastet ändrades under förbättringen",
+  "ebfeedca5a15bd7a": "Dina ändringar behölls. Förbättra prompten igen för att ta med dem.",
+  "020bc90d4c8c7dc3": "Det gick inte att förbättra prompten",
+  "a2a270a1227d70f0": "Modell för promptförbättring",
+  "e1b9713032802027": "Modellen som knappen Förbättra prompt i inmatningsfältet använder för att skriva om ditt utkast. När den är avstängd används textgenereringsmodellen som är inställd för den här miljön.",
+  "b9249bbc2f89c018": "Modellen för promptförbättring sparades inte",
+  "a2708569c7ac2d70": "Använd en separat modell för promptförbättring",
+  "0dc94fecb8c60004": "Promptförbättring",
+  "95587883db335304": "förbättra skriv om utkast inmatning prompt modell leverantör"
 }

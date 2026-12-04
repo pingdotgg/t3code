@@ -12688,5 +12688,9 @@
   "0ee67c40e79362f8": "Arbetsmappen saknas",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "6837963e9a802a65": "Nuvarande mapp",
+  "020bc90d4c8c7dc3": "Det gick inte att förbättra prompten",
+  "b476ef7f36277cd1": "Utkastet ändrades under förbättringen",
+  "ebfeedca5a15bd7a": "Dina ändringar behölls. Förbättra prompten igen för att ta med dem.",
+  "59b17889f8d73539": "Förbättra prompt"
 }

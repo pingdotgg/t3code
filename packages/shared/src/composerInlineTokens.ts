@@ -1,4 +1,6 @@
+import { collectAssistantCitations } from "./assistantCitations.ts";
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
+import { collectComposerModelMentions } from "./composerModelMentions.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
 import { fileBasename } from "./path.ts";
 
@@ -220,4 +222,124 @@ export function composerFileLinksToPlainText(text: string): string {
     cursor = token.end;
   }
   return result + text.slice(cursor);
+}
+
+// Like `$skill`, a typed reference waits for whitespace so `gpt-6` cannot chip while typing `gpt-6.1`.
+function collectModelTokens(
+  text: string,
+  inlineTokens: ReadonlyArray<ComposerInlineToken>,
+  findMath: FindMathRanges,
+) {
+  const mentions = collectComposerModelMentions(text).filter((mention) =>
+    /\s/.test(text[mention.end] ?? ""),
+  );
+  if (mentions.length === 0) return [];
+  const taken = [...inlineTokens, ...composerMathRanges(text, findMath)];
+  return mentions
+    .filter(
+      (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
+    )
+    .map((mention) => ({ ...mention, type: "model" as const }));
+}
+
+/** Every chip the composer shows for `text`: files, skills, models, citations, and context references. */
+export function collectComposerPromptInlineTokens(text: string, findMath: FindMathRanges) {
+  const inlineTokens = collectComposerInlineTokens(text, { findMath });
+  const models = collectModelTokens(text, inlineTokens, findMath);
+  const tokens =
+    models.length === 0
+      ? inlineTokens
+      : [...inlineTokens, ...models].sort((left, right) => left.start - right.start);
+  const citations = collectAssistantCitations(text);
+  const references = collectComposerContextReferences(text);
+  if (citations.length === 0 && references.length === 0) return tokens;
+
+  // An unfinished @ mention can otherwise consume the start of a link label.
+  const links = [
+    ...citations.map((match) => ({ ...match, type: "citation" as const })),
+    ...references.map((match) => ({ ...match, type: "context-reference" as const })),
+  ];
+  return [
+    ...tokens.filter(
+      (token) => !links.some((link) => token.start < link.end && token.end > link.start),
+    ),
+    ...links,
+  ].sort((left, right) => left.start - right.start);
+}
+
+export function parseOpeningFence(line: string): { fence: string; language: string } | null {
+  // Unlike `.`, `[^\n]` accepts the stored \r in CRLF lines.
+  const match = /^(`{3,}|~{3,})([^\n]*)$/.exec(line);
+  if (!match) return null;
+  const fence = match[1]!;
+  const language = match[2]!;
+  if (fence.startsWith("`") && language.includes("`")) return null;
+  return { fence, language };
+}
+
+export function isClosingFence(line: string, fence: string): boolean {
+  const match = /^(`{3,}|~{3,})[ \t]*\r?$/.exec(line);
+  if (!match) return false;
+  const run = match[1]!;
+  return run[0] === fence[0] && run.length >= fence.length;
+}
+
+/**
+ * The source of each chip the composer shows when it loads `text`, as its document builder reads
+ * it: formulas stay source, tokens are read between them, and with `blocks` (rich text) every
+ * token on a fenced block's lines stays source. Inline code still shows chips.
+ */
+export function collectComposerChipSources(
+  text: string,
+  findMath: FindMathRanges,
+  options: { readonly blocks: boolean },
+): ReadonlyArray<string> {
+  let sentinel = "￼";
+  for (let codePoint = 0xe000; text.includes(sentinel); codePoint += 1) {
+    sentinel = String.fromCodePoint(codePoint);
+  }
+  const atoms: Array<string | null> = [];
+  let substituted = "";
+  const readChunk = (chunk: string) => {
+    let cursor = 0;
+    for (const token of collectComposerPromptInlineTokens(chunk, findMath)) {
+      if (token.start < cursor) continue;
+      substituted += chunk.slice(cursor, token.start) + sentinel;
+      atoms.push(token.source);
+      cursor = token.end;
+    }
+    substituted += chunk.slice(cursor);
+  };
+  let offset = 0;
+  for (const formula of composerMathRanges(text, findMath)) {
+    readChunk(text.slice(offset, formula.start));
+    substituted += sentinel;
+    atoms.push(null);
+    offset = formula.end;
+  }
+  readChunk(text.slice(offset));
+
+  const chips: string[] = [];
+  let atomIndex = 0;
+  const take = (line: string, chip: boolean) => {
+    for (let count = line.split(sentinel).length - 1; count > 0; count -= 1) {
+      const atom = atoms[atomIndex++];
+      if (chip && atom) chips.push(atom);
+    }
+  };
+  const lines = substituted.split("\n");
+  for (let index = 0; index < lines.length; index += 1) {
+    const opening = options.blocks ? parseOpeningFence(lines[index]!) : null;
+    if (!opening) {
+      take(lines[index]!, true);
+      continue;
+    }
+    take(lines[index]!, false);
+    index += 1;
+    while (index < lines.length && !isClosingFence(lines[index]!, opening.fence)) {
+      take(lines[index]!, false);
+      index += 1;
+    }
+  }
+  return chips;
 }

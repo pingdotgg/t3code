@@ -328,7 +328,7 @@ export function DictationElapsedTime(props: {
   );
 }
 
-function VoiceActionButton({
+export function VoiceActionButton({
   ref,
   ...props
 }: {

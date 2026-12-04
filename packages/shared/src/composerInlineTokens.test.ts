@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  collectComposerChipSources,
   collectComposerInlineTokens as collectWithoutMath,
   type CollectComposerInlineTokensOptions,
   composerFileLinksToPlainText,
@@ -394,5 +395,27 @@ describe("restoreTrailingTokenSpace", () => {
     expect(restoreTrailingTokenSpace("solve $x + y$", collect)).toBe("solve $x + y$");
     const chipsAtEnd = (text: string) => [{ end: text.trimEnd().length }];
     expect(restoreTrailingTokenSpace("already a chip", chipsAtEnd)).toBe("already a chip");
+  });
+});
+
+describe("collectComposerChipSources", () => {
+  const chips = (text: string, blocks = true) =>
+    collectComposerChipSources(text, markdownMathRanges, { blocks });
+
+  it("waits for the space that confirms a chip", () => {
+    expect(chips("Please check @README.md")).toEqual([]);
+    expect(chips("Please check @README.md ")).toEqual(["@README.md"]);
+  });
+
+  it("leaves tokens on a fence's lines as source with rich text, and reads them without", () => {
+    const text = "``` @a.ts \n@README.md now\n```\n$review then";
+    expect(chips(text)).toEqual(["$review"]);
+    expect(chips(text, false)).toEqual(["@a.ts", "@README.md", "$review"]);
+    expect(chips("  ```\n@README.md now\n  ```")).toEqual(["@README.md"]);
+  });
+
+  it("keeps chips in inline code and leaves formulas as source", () => {
+    expect(chips("Run `cat @README.md now` then")).toEqual(["@README.md"]);
+    expect(chips("solve $\\text{@README.md }$ now")).toEqual([]);
   });
 });

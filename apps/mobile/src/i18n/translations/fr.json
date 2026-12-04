@@ -12868,5 +12868,9 @@
   "0ee67c40e79362f8": "Dossier de travail introuvable",
   "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
-  "6837963e9a802a65": "Dossier actuel"
+  "6837963e9a802a65": "Dossier actuel",
+  "020bc90d4c8c7dc3": "Impossible d’améliorer le prompt",
+  "b476ef7f36277cd1": "Le brouillon a changé pendant l’amélioration",
+  "ebfeedca5a15bd7a": "Vos modifications ont été conservées. Améliorez à nouveau le prompt pour les inclure.",
+  "59b17889f8d73539": "Améliorer le prompt"
 }

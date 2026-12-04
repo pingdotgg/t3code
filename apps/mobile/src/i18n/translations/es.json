@@ -12823,5 +12823,9 @@
   "0ee67c40e79362f8": "Falta la carpeta de trabajo",
   "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
   "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
-  "6837963e9a802a65": "Carpeta actual"
+  "6837963e9a802a65": "Carpeta actual",
+  "020bc90d4c8c7dc3": "No se pudo mejorar el prompt",
+  "b476ef7f36277cd1": "El borrador cambió durante la mejora",
+  "ebfeedca5a15bd7a": "Se conservaron tus cambios. Vuelve a mejorar el prompt para incluirlos.",
+  "59b17889f8d73539": "Mejorar prompt"
 }

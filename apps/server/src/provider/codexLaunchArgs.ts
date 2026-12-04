@@ -76,16 +76,104 @@ const filterLaunchArgs = (launchArgs: string | undefined, allowed: LaunchArgFilt
 const MCP_LIST_DISABLED_FEATURES = new Set(["apps", "connectors", "plugins"]);
 const EXEC_DISABLED_FEATURES = new Set([...MCP_LIST_DISABLED_FEATURES, "hooks", "codex_hooks"]);
 
-// Codex can apply explicit --enable flags after trailing -c overrides.
-const omitFeatureEnables = (args: ReadonlyArray<string>, features: ReadonlySet<string>) =>
-  args.filter((arg, index) => {
-    if (arg.startsWith("--enable=")) return !features.has(arg.slice("--enable=".length));
-    if (arg === "--enable") return !features.has(args[index + 1] ?? "");
-    return !(args[index - 1] === "--enable" && features.has(arg));
-  });
+/**
+ * Every feature that gives the model a tool, runs outside code, or adds MCP servers, from
+ * `codex features list` on codex-cli 0.172.0, plus legacy aliases older Codex still reads.
+ * Model-catalog tools (code mode, sub-agents) have no feature switch.
+ */
+const CODEX_TOOL_FEATURES = [
+  "apps",
+  "connectors",
+  "plugins",
+  "remote_plugin",
+  "enable_mcp_apps",
+  "skill_mcp_dependency_install",
+  "hooks",
+  "codex_hooks",
+  "shell_tool",
+  "unified_exec",
+  "view_image",
+  "browser_use",
+  "browser_use_external",
+  "in_app_browser",
+  "computer_use",
+  "image_generation",
+  "multi_agent",
+  "multi_agent_v2",
+  "agent_message_board",
+  "agent_message_board_mcp",
+  "standalone_web_search",
+  "web_search_request",
+  "web_search_cached",
+  "request_permissions_tool",
+  "sleep_tool",
+  "skill_search",
+  "tool_suggest",
+  "goals",
+  "memories",
+  "artifact",
+] as const;
 
-export const codexExecLaunchArgs = (launchArgs?: string) =>
-  omitFeatureEnables(filterLaunchArgs(launchArgs, EXEC_FILTER), EXEC_DISABLED_FEATURES);
+// Config overrides under these roots can turn a tool or MCP server on.
+const TOOL_CONFIG_ROOTS = new Set([
+  "features",
+  "tools",
+  "web_search",
+  "mcp_servers",
+  "hooks",
+  "plugins",
+  "apps",
+]);
 
-export const codexMcpListLaunchArgs = (launchArgs?: string) =>
-  omitFeatureEnables(filterLaunchArgs(launchArgs, MCP_LIST_FILTER), MCP_LIST_DISABLED_FEATURES);
+// Config form: Codex rejects --disable for a feature it does not know, but ignores an unknown key.
+export const CODEX_TOOL_FREE_ARGS = [
+  ...CODEX_TOOL_FEATURES.map((feature) => `features.${feature}=false`),
+  'web_search="disabled"',
+].flatMap((value) => ["--config", value]);
+
+const OVERRIDE_FLAG = /^(--enable|--disable|--config|-c)(?:=([\s\S]*))?$/u;
+
+const configRoot = (value: string) => value.split(/[.=]/u, 1)[0]!.replace(/["'\s]/gu, "");
+
+/**
+ * Codex can apply explicit --enable flags, and with codex 0.172 even -c enables, after trailing -c
+ * overrides. `toolFree` denies by default: no feature flag, and no override under a root that can
+ * add a tool.
+ */
+const omitOverrides = (
+  args: ReadonlyArray<string>,
+  disabledFeatures: ReadonlySet<string>,
+  toolFree: boolean,
+) => {
+  const kept: Array<string> = [];
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    const match = OVERRIDE_FLAG.exec(arg);
+    const flag = match?.[1];
+    const inline = match?.[2];
+    const value = inline ?? (match ? args[index + 1] : undefined);
+    const omit =
+      value !== undefined &&
+      (toolFree
+        ? flag === "--enable" || flag === "--disable" || TOOL_CONFIG_ROOTS.has(configRoot(value))
+        : flag === "--enable" && disabledFeatures.has(value));
+    if (omit) {
+      if (inline === undefined) index++;
+      continue;
+    }
+    // Strict config would reject CODEX_TOOL_FREE_ARGS keys that an older Codex does not know.
+    if (!(toolFree && arg === "--strict-config")) kept.push(arg);
+  }
+  return kept;
+};
+
+export const codexExecLaunchArgs = (launchArgs?: string, toolFree = false) =>
+  omitOverrides(filterLaunchArgs(launchArgs, EXEC_FILTER), EXEC_DISABLED_FEATURES, toolFree);
+
+/** `toolFree` lists only servers that tool-free `codex exec` also sees. */
+export const codexMcpListLaunchArgs = (launchArgs?: string, toolFree = false) =>
+  omitOverrides(
+    filterLaunchArgs(launchArgs, MCP_LIST_FILTER),
+    MCP_LIST_DISABLED_FEATURES,
+    toolFree,
+  );

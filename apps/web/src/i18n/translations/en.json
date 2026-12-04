@@ -22136,5 +22136,15 @@
         "other": [["count"], " more wait outside this filter."]
       }
     ]
-  ]
+  ],
+  "59b17889f8d73539": "Improve prompt",
+  "b476ef7f36277cd1": "Draft changed while improving",
+  "ebfeedca5a15bd7a": "Your edits were kept. Improve the prompt again to use them.",
+  "020bc90d4c8c7dc3": "Could not improve prompt",
+  "a2a270a1227d70f0": "Prompt improvement model",
+  "e1b9713032802027": "Model the composer's Improve prompt button uses to rewrite your draft. When disabled, use the text generation model configured for this environment.",
+  "b9249bbc2f89c018": "Prompt improvement model not saved",
+  "a2708569c7ac2d70": "Use a separate prompt improvement model",
+  "0dc94fecb8c60004": "Prompt improvement",
+  "95587883db335304": "improve rewrite draft composer prompt enhance model provider"
 }

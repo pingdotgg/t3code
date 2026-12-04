@@ -3,7 +3,8 @@ import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
-import { isClosingFence, parseOpeningFence, serializeSelection } from "~/composer-rich-text-doc";
+import { isClosingFence, parseOpeningFence } from "@t3tools/shared/composerInlineTokens";
+import { serializeSelection } from "~/composer-rich-text-doc";
 
 const CODE_BLOCK_INDENT = "  ";
 

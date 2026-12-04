@@ -22444,5 +22444,15 @@
         "other": [["count"], " outras aguardam fora deste filtro."]
       }
     ]
-  ]
+  ],
+  "59b17889f8d73539": "Melhorar prompt",
+  "b476ef7f36277cd1": "O rascunho mudou durante a melhoria",
+  "ebfeedca5a15bd7a": "Suas edições foram mantidas. Melhore o prompt novamente para incluí-las.",
+  "020bc90d4c8c7dc3": "Não foi possível melhorar o prompt",
+  "a2a270a1227d70f0": "Modelo de melhoria de prompts",
+  "e1b9713032802027": "Modelo que o botão Melhorar prompt do editor usa para reescrever seu rascunho. Quando desativado, usa o modelo de geração de texto configurado para este ambiente.",
+  "b9249bbc2f89c018": "Modelo de melhoria de prompts não salvo",
+  "a2708569c7ac2d70": "Usar um modelo separado de melhoria de prompts",
+  "0dc94fecb8c60004": "Melhoria de prompts",
+  "95587883db335304": "melhorar reescrever rascunho editor prompt aprimorar modelo provedor"
 }

@@ -394,6 +394,13 @@ describe("settings search targets", () => {
     expect(isSettingsSearchScopeAvailable(target.scope, "environment")).toBe(true);
   });
 
+  it("marks the prompt improvement row as needing a supporting environment", () => {
+    expect(getSettingsSearchTargetScope("prompt-improvement-model")).toMatchObject({
+      scope: "environment",
+      promptImprovementOnly: true,
+    });
+  });
+
   it("keeps environment-wide settings out of project scopes", () => {
     const updates = getSettingsSearchTargetScope("provider-update-checks")!;
     expect(updates.scope).toBe("environment-defaults");

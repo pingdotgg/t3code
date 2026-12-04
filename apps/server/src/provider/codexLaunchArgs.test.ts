@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { describe, it } from "vite-plus/test";
 
 import {
+  CODEX_TOOL_FREE_ARGS,
   codexAppServerArgs,
   codexExecLaunchArgs,
   codexMcpListLaunchArgs,
@@ -101,6 +102,35 @@ describe("codexExecLaunchArgs", () => {
       "--disable",
       "hooks",
     ]);
+  });
+
+  it("drops every feature flag and tool config override when tool-free", () => {
+    const launchArgs =
+      '--strict-config --enable shell_tool --enable=unified_exec --enable multi_agent_v2 --enable foo --disable shell_tool -c features.view_image=true --config=features.multi_agent=true -cfeatures.browser_use=true --config features={shell_tool=true} -c features.hooks=true -c features.plugins=true -c features.apps=true -c web_search="live" -c tools.web_search=true -c \'mcp_servers.x.url="http://h"\' -c hooks.x=1 -c plugins.x=1 -c apps.x=1 -c model=gpt-5 --oss';
+    NodeAssert.deepStrictEqual(codexExecLaunchArgs(launchArgs, true), [
+      "-c",
+      "model=gpt-5",
+      "--oss",
+    ]);
+    NodeAssert.deepStrictEqual(codexMcpListLaunchArgs(launchArgs, true), ["-c", "model=gpt-5"]);
+    NodeAssert.deepStrictEqual(codexExecLaunchArgs(launchArgs).slice(0, 4), [
+      "--strict-config",
+      "--enable",
+      "shell_tool",
+      "--enable=unified_exec",
+    ]);
+  });
+
+  it("disables every tool-related feature after tool-free launch args", () => {
+    const disabled = new Set(
+      CODEX_TOOL_FREE_ARGS.filter((arg) => arg !== "--config").map((arg) =>
+        arg.replace(/^features\.(.+)=false$/u, "$1"),
+      ),
+    );
+    for (const feature of ["multi_agent_v2", "hooks", "plugins", "apps", "shell_tool"]) {
+      NodeAssert.ok(disabled.has(feature), feature);
+    }
+    NodeAssert.ok(disabled.has('web_search="disabled"'));
   });
 
   it("does not pair value-taking flags with adjacent flags", () => {

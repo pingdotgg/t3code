@@ -22539,5 +22539,15 @@
         "other": [["count"], " autres attendent hors de ce filtre."]
       }
     ]
-  ]
+  ],
+  "59b17889f8d73539": "Améliorer le prompt",
+  "b476ef7f36277cd1": "Le brouillon a changé pendant l’amélioration",
+  "ebfeedca5a15bd7a": "Vos modifications ont été conservées. Améliorez à nouveau le prompt pour les inclure.",
+  "020bc90d4c8c7dc3": "Impossible d’améliorer le prompt",
+  "a2a270a1227d70f0": "Modèle d’amélioration des prompts",
+  "e1b9713032802027": "Modèle utilisé par le bouton Améliorer le prompt de la zone de saisie pour réécrire votre brouillon. Désactivé, le modèle de génération de texte configuré pour cet environnement est utilisé.",
+  "b9249bbc2f89c018": "Modèle d’amélioration des prompts non enregistré",
+  "a2708569c7ac2d70": "Utiliser un modèle distinct pour améliorer les prompts",
+  "0dc94fecb8c60004": "Amélioration des prompts",
+  "95587883db335304": "améliorer réécrire brouillon saisie prompt optimiser modèle fournisseur"
 }
