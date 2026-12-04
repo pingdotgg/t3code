@@ -137,19 +137,22 @@ export const makeOffers = Effect.fn("LanGroupJobs.makeOffers")(function* (execut
     if ((yield* bus.findMessageByCard(groupId, card)) === null) {
       yield* bus.postMessage(groupId, { author: ai, text: "", card });
     }
-    // The group AI runs here: its job is recorded before the offer is, then starts in the background.
-    if (ai.type === "group-ai") {
-      yield* executor.receive(groupId, { type: "job.offered", job });
-    } else {
-      yield* bus.publish(groupId, { type: "job.offered", job }, { to: ai.memberId });
-    }
-    yield* sql`
+    const record = sql`
         INSERT INTO lan_group_job_offers
           (job_id, group_id, task_id, round, ai, job, stage, offered_at, updated_at)
         VALUES (${job.id}, ${groupId}, ${task.id}, ${task.round}, ${yield* encodeAi(ai)},
           ${yield* writeJob(job).pipe(Effect.orDie)}, 'offered', ${at}, ${at})
         ON CONFLICT (job_id) DO NOTHING
       `;
+    // The group AI runs here: its job is recorded before the offer is, then starts in the background.
+    if (ai.type === "group-ai") {
+      yield* executor.receive(groupId, { type: "job.offered", job });
+      yield* record;
+    } else {
+      // Recorded first, so an event lost before it reaches the member is found by resendPending.
+      yield* record;
+      yield* bus.publish(groupId, { type: "job.offered", job }, { to: ai.memberId });
+    }
   });
 
   const offerReady = Effect.fn("LanGroupJobs.offerReady")(function* (groupId: LanGroupId) {

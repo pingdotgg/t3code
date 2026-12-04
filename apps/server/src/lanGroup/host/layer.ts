@@ -94,8 +94,17 @@ const makeClient = Effect.gen(function* () {
       scope,
     );
   }
+  // Also resends the owner's own undecided offers, in case one was lost when the server stopped.
   for (const group of hosted) {
-    yield* Effect.forkIn(jobs.offerReady(group.groupId).pipe(Effect.ignore), scope);
+    yield* Effect.forkIn(
+      jobs
+        .offerReady(group.groupId)
+        .pipe(
+          Effect.andThen(jobs.resendPending(group.groupId, group.ownerMemberId)),
+          Effect.ignore,
+        ),
+      scope,
+    );
   }
 
   const listNow = Effect.fn("LanGroupClient.listNow")(function* (pendingAiRequests: number) {
