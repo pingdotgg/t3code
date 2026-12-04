@@ -12935,17 +12935,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const needsOwnTurn =
       !isCommand && target !== undefined && isLiveRun(target)
         ? yield* providerAdapters.get(target.providerInstanceId).pipe(
-            Effect.flatMap((adapter) => {
-              const providerSessionId = projection.providerThreads.find(
-                (candidate) => candidate.id === target.providerThreadId,
-              )?.providerSessionId;
-              const cwd =
-                projection.providerSessions.find((session) => session.id === providerSessionId)
-                  ?.cwd ?? projection.thread.worktreePath;
-              return (
-                adapter.needsOwnTurn?.({ text: queuedMessage.text, cwd }) ?? Effect.succeed(false)
-              );
-            }),
+            Effect.flatMap(
+              (adapter) =>
+                (target.providerThreadId === null
+                  ? undefined
+                  : adapter.needsOwnTurn?.({
+                      text: queuedMessage.text,
+                      providerThreadId: target.providerThreadId,
+                    })) ?? Effect.succeed(false),
+            ),
             Effect.orElseSucceed(() => false),
           )
         : false;
