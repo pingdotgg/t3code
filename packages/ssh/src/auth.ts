@@ -13,8 +13,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { SshPasswordPromptError } from "./errors.ts";
 
-export { isSshAuthFailure } from "@t3tools/shared/sshAuthFailure";
-
 export interface SshPasswordRequest {
   readonly destination: string;
   readonly username: string | null;

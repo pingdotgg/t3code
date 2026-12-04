@@ -13,6 +13,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NetService from "@t3tools/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@t3tools/shared/schemaJson";
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
+import { isSshAuthFailure } from "@t3tools/shared/sshAuthFailure";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1941,7 +1942,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         readonly error: SshEnvironmentEffectError;
       },
     ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
-      if (!SshAuth.isSshAuthFailure(input.error)) {
+      if (!isSshAuthFailure(input.error)) {
         return yield* input.error;
       }
 
@@ -2055,7 +2056,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         // A fresh login cannot answer a second factor such as Duo, but the user's signed-in
         // ControlMaster already has. Without one, the auth failure goes on to the password prompt.
         return start(null).pipe(
-          Effect.catchIf(SshAuth.isSshAuthFailure, (error) =>
+          Effect.catchIf(isSshAuthFailure, (error) =>
             findLiveControlPath(input.resolvedTarget).pipe(
               Effect.flatMap((controlPath) =>
                 controlPath === null ? Effect.fail(error) : start(controlPath),

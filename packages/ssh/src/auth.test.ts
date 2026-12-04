@@ -12,9 +12,10 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isSshAuthFailure } from "@t3tools/shared/sshAuthFailure";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
-import { buildSshChildEnvironment, isSshAgentSigningFailure, isSshAuthFailure } from "./auth.ts";
+import { buildSshChildEnvironment, isSshAgentSigningFailure } from "./auth.ts";
 
 describe("ssh auth", () => {
   it.effect("detects ssh auth failures from common permission denied messages", () =>
