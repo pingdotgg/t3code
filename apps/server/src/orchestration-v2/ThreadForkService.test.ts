@@ -156,6 +156,10 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
         label: "Linked laptop",
         threadId: ThreadId.make("linked-moved-source"),
       },
+      movedFrom: {
+        environmentId: EnvironmentId.make("linked-environment"),
+        threadId: ThreadId.make("linked-origin-source"),
+      },
       historyOrigin: "v1_import",
       linkOrigin,
       tags: ["private"],
@@ -175,6 +179,7 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
     assert.isNull(result.targetThread.autoSettleDisabledAt);
     assert.isUndefined(result.targetThread.delegatedFrom);
     assert.isUndefined(result.targetThread.handoff);
+    assert.isUndefined(result.targetThread.movedFrom);
     assert.equal(result.targetThread.historyOrigin, "v1_import");
     assert.deepEqual(result.targetThread.linkOrigin, linkOrigin);
     assert.deepEqual(result.targetThread.tags, ["private"]);

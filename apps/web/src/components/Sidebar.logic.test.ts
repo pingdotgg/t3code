@@ -1950,5 +1950,16 @@ describe("filterSidebarV2VisibleThreads", () => {
     expect(
       filterSidebarV2VisibleThreads([left, archived], null, new Set()).map((entry) => entry.id),
     ).toEqual(["thread-left"]);
+
+    const staleSource = thread(here, "thread-offline-source");
+    const continued = {
+      ...thread(there, "thread-continued"),
+      movedFrom: { environmentId: here, threadId: ThreadId.make("thread-offline-source") },
+    };
+    expect(
+      filterSidebarV2VisibleThreads([staleSource, continued], null, new Set()).map(
+        (entry) => entry.id,
+      ),
+    ).toEqual(["thread-continued"]);
   });
 });
