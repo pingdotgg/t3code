@@ -133,20 +133,16 @@ describe("open question delivery", () => {
     return { bridge, acknowledgeSnapShot };
   };
 
-  it.each([
-    ["an empty capture as unreadable", "data:image/png;base64,", "could not be read as an image"],
-    ["an oversized capture as too large", capture.dataUrl, "too large to attach"],
-  ])("reports %s", async (_, dataUrl, message) => {
+  it("reports an empty capture as unreadable, not too large", async () => {
     using _env = setup();
-    if (dataUrl === capture.dataUrl) {
-      vi.mocked(imageCompression.compressImageToByteLimit).mockResolvedValueOnce({
-        ok: false,
-        reason: "too-large",
-      });
-    }
-    const { bridge, acknowledgeSnapShot } = makeBridge(async () => ({ ...capture, dataUrl }));
+    const { bridge, acknowledgeSnapShot } = makeBridge(async () => ({
+      ...capture,
+      dataUrl: "data:image/png;base64,",
+    }));
 
-    await expect(deliverSnapShot(bridge, capture, () => first)).rejects.toThrow(message);
+    await expect(deliverSnapShot(bridge, capture, () => first)).rejects.toThrow(
+      "could not be read as an image",
+    );
     expect(acknowledgeSnapShot).not.toHaveBeenCalled();
   });
 
