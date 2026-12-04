@@ -1,3 +1,7 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { diffWordsWithSpace } from "diff";
 import { AsyncResult } from "effect/reactivity";
@@ -13,7 +17,12 @@ import {
   getCachedNativeReviewDiffData,
   reviewCommentDiffText,
 } from "./nativeReviewDiffAdapter";
-import type { ReviewInlineComment } from "./reviewCommentSelection";
+import {
+  buildReviewCommentTarget,
+  parseReviewInlineComments,
+  reviewCommentComposerDraft,
+  type ReviewInlineComment,
+} from "./reviewCommentSelection";
 import { buildReviewParsedDiff, type ReviewParsedDiff } from "./reviewModel";
 
 vi.mock("diff", { spy: true });
@@ -138,6 +147,55 @@ describe("buildNativeReviewDiffData languages", () => {
 });
 
 describe("getCachedNativeReviewDiffData", () => {
+  it.each([
+    { scenario: "regular file to symlink", anchor: "target", shrinks: false },
+    { scenario: "symlink to file with shortened range", anchor: "new 2", shrinks: true },
+  ])("anchors a type-change draft: $scenario", ({ anchor, shrinks }) => {
+    using directory = NodeFS.mkdtempDisposableSync(
+      NodePath.join(NodeOS.tmpdir(), "mobile-review-"),
+    );
+    const git = (...args: string[]) =>
+      NodeChildProcess.execFileSync("git", ["-c", "core.symlinks=true", ...args], {
+        cwd: directory.path,
+        encoding: "utf8",
+      });
+    const path = NodePath.join(directory.path, "entry");
+    git("init", "--quiet");
+    if (shrinks) NodeFS.symlinkSync("target", path);
+    else NodeFS.writeFileSync(path, "old 1\nold 2\n");
+    git("add", "entry");
+    NodeFS.unlinkSync(path);
+    if (shrinks) NodeFS.writeFileSync(path, "new 1\nnew 2\nnew 3\n");
+    else NodeFS.symlinkSync("target", path);
+
+    const sectionId = "git:working-tree";
+    const readDiff = () =>
+      buildReviewParsedDiff(git("diff", "--no-ext-diff", "--no-textconv"), sectionId);
+    const original = getCachedNativeReviewDiffData({ parsedDiff: readDiff() });
+    const selectedRow = original.rows.find(
+      (row) => row.change === "add" && row.content === anchor,
+    )!;
+    const source = original.commentTargetsByRowId.get(selectedRow.id)!;
+    const target = buildReviewCommentTarget(
+      { ...source, sectionId, sectionTitle: "Uncommitted" },
+      source.lineIndex,
+      source.lineIndex + Number(shrinks),
+    );
+    const draft = reviewCommentComposerDraft(target, "On the new link");
+    const comments = parseReviewInlineComments(draft.text, { version: 1, records: draft.records });
+    expect(comments).toHaveLength(1);
+
+    if (shrinks) NodeFS.writeFileSync(path, "new 1\nnew 2\n");
+    const { rows } = getCachedNativeReviewDiffData({ parsedDiff: readDiff(), comments });
+    expect(
+      rows.flatMap((row, index) =>
+        row.kind === "comment"
+          ? [[row.id, row.commentText, rows[index - 1]?.change, rows[index - 1]?.content]]
+          : [],
+      ),
+    ).toEqual([[comments[0]!.id, "On the new link", "add", anchor]]);
+  });
+
   it("keeps compact identities aligned through page append, filtering, comments, and source lookup", async () => {
     const scope = JSON.stringify({ remote: 'long-target\\"'.repeat(100) });
     const cache = new WeakMap<PullRequestDiffResult, ReviewParsedDiff>();

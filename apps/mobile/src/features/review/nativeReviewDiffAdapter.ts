@@ -1,4 +1,5 @@
 import { cutLineNoteStart } from "@t3tools/shared/diffCutLines";
+import { diffChangeMarker } from "@t3tools/shared/diffExcerpt";
 import type { NativeReviewDiffRow, NativeReviewDiffTheme } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffFile } from "../diffs/nativeReviewDiffTypes";
 import * as Arr from "effect/Array";
@@ -172,6 +173,7 @@ interface CachedNativeReviewDiffData {
 interface PreparedNativeReviewFileRows {
   readonly fileId: string;
   readonly filePath: string;
+  readonly lines: ReadonlyArray<ReviewRenderableLineRow>;
   readonly lineCount: number;
   readonly rows: ReadonlyArray<NativeReviewDiffRow>;
   readonly commentTargetsByRowId: ReadonlyMap<string, NativeReviewDiffCommentTarget>;
@@ -204,6 +206,7 @@ function buildReviewCommentsCacheKey(comments: ReadonlyArray<ReviewInlineComment
       comment.endIndex,
       comment.rangeLabel,
       comment.text,
+      comment.diff,
     ]),
   );
 }
@@ -492,6 +495,7 @@ function prepareFileRows(file: ReviewRenderableFile): PreparedNativeReviewFileRo
   const prepared: PreparedNativeReviewFileRows = {
     fileId: file.id,
     filePath: file.path,
+    lines: lineRows,
     lineCount: lineRows.length,
     // Pair source lines before inserting comments so comment rows cannot affect matching.
     rows: addNativeWordDiffRanges(rows, lineRows),
@@ -595,18 +599,30 @@ function buildCommentedNativeReviewDiffData(
   prepared: PreparedNativeReviewDiffData,
   comments: ReadonlyArray<ReviewInlineComment>,
 ): NativeReviewDiffData {
-  const commentsByFilePath = new Map<string, ReviewInlineComment[]>();
+  const { fileRows } = prepared;
+  const filesByPath = Arr.groupBy(comments.length ? fileRows : [], (file) => file.filePath);
+  const commentsByFile = new Map<PreparedNativeReviewFileRows, ReviewInlineComment[]>();
   for (const comment of comments) {
-    const existing = commentsByFilePath.get(comment.filePath);
+    if (!Object.hasOwn(filesByPath, comment.filePath)) continue;
+    const files = filesByPath[comment.filePath]!;
+    const sides = files.length > 1 ? comment.diff.match(/^[ +-]/gm)?.join("") : undefined;
+    const [file, other] = files.filter((file) => {
+      if (files.length === 1) return true;
+      const lines = file.lines.slice(comment.startIndex, comment.endIndex + 1);
+      const prefix = lines.map((line) => diffChangeMarker(line.change)).join("");
+      return prefix.length > 0 && sides?.startsWith(prefix);
+    });
+    if (!file || other) continue;
+    const existing = commentsByFile.get(file);
     if (existing) {
       existing.push(comment);
     } else {
-      commentsByFilePath.set(comment.filePath, [comment]);
+      commentsByFile.set(file, [comment]);
     }
   }
   return {
     rows: Arr.flatMap(prepared.fileRows, (file) =>
-      insertFileComments(file, commentsByFilePath.get(file.filePath) ?? []),
+      insertFileComments(file, commentsByFile.get(file) ?? []),
     ),
     files: prepared.files,
     commentTargetsByRowId: prepared.commentTargetsByRowId,
