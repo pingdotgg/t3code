@@ -3,6 +3,7 @@ import {
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunDetail,
+  type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
   type WorkflowStep,
 } from "@t3tools/contracts";
@@ -198,6 +199,23 @@ export const makeMemory = (initial: WorkflowsMemoryState = defaultWorkflowsMemor
         enabled: Stream.make(true),
         runs: SubscriptionRef.changes(snapshotRef),
         getRun,
+        // The runs whose subject is the item, or that list it among what they touched.
+        about: Effect.fn("WorkflowsApiMemory.about")(function* (input: WorkflowRunsAboutInput) {
+          const snapshot = yield* SubscriptionRef.get(snapshotRef);
+          const details = yield* Ref.get(detailsRef);
+          const runs = snapshot.runs.filter(
+            (run) =>
+              run.subject?.url === input.subject ||
+              (details[run.runId]?.references ?? []).some(
+                (reference) => reference.url === input.subject,
+              ),
+          );
+          const ids = new Set(runs.map((run) => run.runId));
+          return {
+            runs,
+            questions: snapshot.questions.filter((question) => ids.has(question.runId)),
+          };
+        }),
         answer: Effect.fn("WorkflowsApiMemory.answer")(function* (input: WorkflowAnswer) {
           const answeredAt = "2026-11-26T01:05:00.000Z";
           yield* Ref.update(detailsRef, (details) => {

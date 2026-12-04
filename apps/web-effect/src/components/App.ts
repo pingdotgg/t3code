@@ -1025,6 +1025,8 @@ export const AppNoDeps = Html.component({
         const route = $.model.route;
         if (route._tag !== "Workflows") return $;
         const patch = {
+          // Opening a run or file pins the environment it is on, as apps/web.
+          env: search.env,
           run: search.run,
           pane: search.pane,
           tab: search.tab,

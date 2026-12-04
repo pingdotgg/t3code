@@ -1242,7 +1242,7 @@ export const PullRequestDetailPanel = Html.component({
                                   : Msg.SelectedTab({ tab: "code" }),
                         })
                       : tab === "summary"
-                        ? SummaryTab(h, state, loaded, h.props.theme, m)
+                        ? SummaryTab(h, state, loaded, h.props.theme, m, h.props.reference)
                         : TimelineTab(h, state, loaded, h.props.theme, m),
                   ),
               );

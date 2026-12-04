@@ -9,6 +9,7 @@ import {
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunReference,
+  type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
   type WorkflowRunSubject,
   type WorkflowStep,
@@ -1061,4 +1062,49 @@ export function workflowOneLine(text: string): string {
     .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
   const end = plain.search(/[.!?](\s|$)/);
   return end === -1 ? plain : plain.slice(0, end + 1);
+}
+
+/**
+ * What asks a server for the runs about a pull request: its web address and its reference, with
+ * the host that address names when the reference has none, as the server keeps subjects by host.
+ */
+export function workflowRunsAboutPullRequest(
+  ref: Pick<PullRequestRef, "projectId" | "repository" | "number"> & {
+    readonly host?: string | undefined;
+  },
+  url: string,
+): WorkflowRunsAboutInput {
+  const host = ref.host === undefined || ref.host === "" ? parseUrl(url)?.hostname : ref.host;
+  return {
+    subject: url,
+    pullRequest: {
+      projectId: ref.projectId,
+      repository: ref.repository,
+      number: ref.number,
+      ...(host === undefined || host === "" ? {} : { host }),
+    },
+  };
+}
+
+/**
+ * What asks a server for the runs about an issue: its web address and its reference, with the
+ * host the issue was read from when the reference has none.
+ */
+export function workflowRunsAboutIssue(
+  ref: Pick<IssueRef, "projectId" | "tracker" | "scope" | "key"> & {
+    readonly host?: string | undefined;
+  },
+  detail: { readonly url: string; readonly host: string },
+): WorkflowRunsAboutInput {
+  const host = ref.host === undefined || ref.host === "" ? detail.host : ref.host;
+  return {
+    subject: detail.url,
+    issue: {
+      projectId: ref.projectId,
+      tracker: ref.tracker,
+      scope: ref.scope,
+      key: ref.key,
+      ...(host === "" ? {} : { host }),
+    },
+  };
 }

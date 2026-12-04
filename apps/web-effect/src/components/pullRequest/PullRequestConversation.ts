@@ -74,6 +74,9 @@ import {
 } from "./pullRequestDetailSchema.ts";
 import type { PullRequestLoaded } from "./pullRequestWrites.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
+import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
+import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.ts";
+import type { PullRequestRefArgs } from "./pullRequestRef.ts";
 
 const VERDICT_LABEL: Record<PullRequestReviewVerdict, Marked> = {
   comment: msg({ context: "review verdict" })`Comment`,
@@ -675,6 +678,7 @@ export function SummaryTab(
   loaded: PullRequestLoaded,
   theme: "dark" | "light",
   m: M,
+  reference: PullRequestRefArgs,
 ) {
   const { detail, activity, activityError, linkedThreads } = loaded;
   const term = changeRequestTerm(detail.provider);
@@ -826,6 +830,13 @@ export function SummaryTab(
             ])
           : null,
       ),
+      WorkflowRunsAbout(h, {
+        key: `workflow-runs:${detail.url}`,
+        props: {
+          environmentId: reference.environmentId,
+          item: workflowRunsAboutPullRequest(reference, detail.url),
+        },
+      }),
     ),
     section(
       "description",

@@ -3,7 +3,7 @@ import * as Clock from "effect/Clock";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
-import { Html } from "effect/ui/html";
+import { Html, HtmlCommand } from "effect/ui/html";
 import {
   allWorkflowRunNodes,
   buildWorkflowFeed,
@@ -72,6 +72,9 @@ const queuedText = (ahead: number | undefined, resolve: M) =>
         msg`${plural({ count: ahead }, { one: gtPart`queued, ${{ count: ahead }} ahead`, other: gtPart`queued, ${{ count: ahead }} ahead` })}`,
       );
 
+// What opened a transcript or linked item beside the run, by `opener`, which takes focus back.
+const OpenerRef = Html.ref("WorkflowFeedOpener", "button");
+
 export const WorkflowRunFeedProps = Schema.Struct({
   /** The environment running the workflow; the feed reads its runs from `LiveWorkflowRuns`. */
   environmentId: EnvironmentId,
@@ -83,6 +86,8 @@ export const WorkflowRunFeedProps = Schema.Struct({
   embedded: Schema.optional(Schema.Boolean),
   /** The view around it decides the run's questions, so each shows as a way there. */
   decides: Schema.optional(Schema.Boolean),
+  /** The control that opened what just closed beside the run, which takes focus back. */
+  focusOpener: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type WorkflowRunFeedProps = typeof WorkflowRunFeedProps.Type;
 
@@ -106,8 +111,14 @@ export const WorkflowRunFeedMessage = UiSchema.TaggedEnum({
   PressedKeepRunning: {},
   PressedResume: {},
   PressedOpenRun: { runId: Schema.NullOr(Schema.String) },
-  PressedOpenThread: { threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) },
-  PressedOpenReference: { kind: Schema.String, key: Schema.String },
+  PressedOpenThread: {
+    threadId: Schema.String,
+    environmentId: Schema.NullOr(Schema.String),
+    opener: Schema.String,
+  },
+  PressedOpenReference: { kind: Schema.String, key: Schema.String, opener: Schema.String },
+  ReadiedFocusOpener: {},
+  FocusedOpener: { found: Schema.Boolean },
   PressedDecide: {},
   PressedChoice: {
     key: Schema.String,
@@ -126,9 +137,16 @@ export type WorkflowRunFeedMessage = typeof WorkflowRunFeedMessage.Type;
 export const WorkflowRunFeedEvents = UiSchema.TaggedEnum({
   RequestedSelectRun: { runId: Schema.NullOr(Schema.String) },
   /** `environmentId` is the linked environment the thread is in, when not the run's own. */
-  RequestedOpenThread: { threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) },
-  RequestedOpenReference: { kind: Schema.String, key: Schema.String },
+  /** `opener` names the control that asked, for `focusOpener` once what it opened closes. */
+  RequestedOpenThread: {
+    threadId: Schema.String,
+    environmentId: Schema.NullOr(Schema.String),
+    opener: Schema.String,
+  },
+  RequestedOpenReference: { kind: Schema.String, key: Schema.String, opener: Schema.String },
   RequestedDecide: {},
+  /** `focusOpener` was handled; `found` is false when that control no longer shows. */
+  FocusedOpener: { found: Schema.Boolean },
 });
 export type WorkflowRunFeedEvents = typeof WorkflowRunFeedEvents.Type;
 
@@ -286,7 +304,12 @@ export const WorkflowRunFeed = Html.component({
       const snapshot = Option.getOrNull(AsyncResult.value(queries.runs));
       const run = snapshot === null ? null : findNode(snapshot, props.runId).node?.run;
       const live = run !== undefined && run !== null && run.endedAt === null;
+      const opener = props.focusOpener ?? null;
       return [
+        opener !== null &&
+          Subscription.make("focus-opener", opener, () =>
+            Stream.make(WorkflowRunFeedMessage.ReadiedFocusOpener()),
+          ),
         Subscription.make(
           `clock:${live ? "second" : "minute"}`,
           Stream.fromSchedule(Schedule.spaced(live ? "1 second" : "1 minute")).pipe(
@@ -306,10 +329,23 @@ export const WorkflowRunFeed = Html.component({
       PressedResume: ($) =>
         $.evolve({ actionError: null }).run(ResumeWorkflowRun.make({ runId: $.props.runId })),
       PressedOpenRun: ($, { runId }) => $.emit(WorkflowRunFeedEvents.RequestedSelectRun({ runId })),
-      PressedOpenThread: ($, { threadId, environmentId }) =>
-        $.emit(WorkflowRunFeedEvents.RequestedOpenThread({ threadId, environmentId })),
-      PressedOpenReference: ($, { kind, key }) =>
-        $.emit(WorkflowRunFeedEvents.RequestedOpenReference({ kind, key })),
+      PressedOpenThread: ($, { threadId, environmentId, opener }) =>
+        $.emit(WorkflowRunFeedEvents.RequestedOpenThread({ threadId, environmentId, opener })),
+      PressedOpenReference: ($, { kind, key, opener }) =>
+        $.emit(WorkflowRunFeedEvents.RequestedOpenReference({ kind, key, opener })),
+      ReadiedFocusOpener: ($) => {
+        const opener = $.props.focusOpener;
+        return opener === null || opener === undefined
+          ? $
+          : $.run(
+              HtmlCommand.focus(
+                OpenerRef.at(opener),
+                ({ found }) => WorkflowRunFeedMessage.FocusedOpener({ found }),
+                { preventScroll: true },
+              ),
+            );
+      },
+      FocusedOpener: ($, { found }) => $.emit(WorkflowRunFeedEvents.FocusedOpener({ found })),
       PressedDecide: ($) => $.emit(WorkflowRunFeedEvents.RequestedDecide()),
       PressedChoice: ($, { key, name, choice, requireReason }) => {
         const given = ($.model.reasons[key] ?? "").trim();
@@ -706,8 +742,10 @@ export const WorkflowRunFeed = Html.component({
                           onPress: WorkflowRunFeedMessage.PressedOpenThread({
                             threadId: question.thread.threadId,
                             environmentId: question.thread.environmentId,
+                            opener: `ask:${key}`,
                           }),
                         })
+                          .ref(OpenerRef.at(`ask:${key}`))
                           .class("text-muted-foreground hover:text-foreground")
                           .children(m(msg("Ask the agent first"))),
                   )
@@ -818,8 +856,10 @@ export const WorkflowRunFeed = Html.component({
                       onPress: WorkflowRunFeedMessage.PressedOpenThread({
                         threadId: thread.threadId,
                         environmentId: thread.environmentId,
+                        opener: `transcript:${beat.name}`,
                       }),
                     })
+                      .ref(OpenerRef.at(`transcript:${beat.name}`))
                       .attr("aria-pressed", open ? "true" : "false")
                       .children(
                         under
@@ -994,8 +1034,10 @@ export const WorkflowRunFeed = Html.component({
         }
       };
 
-      const ReferenceChip = (reference: WorkflowRunReference, small = false) =>
-        WorkflowReferenceChip(h, {
+      // `place` tells apart the same item's chips on a step and in what the run touched.
+      const ReferenceChip = (reference: WorkflowRunReference, place: string, small = false) => {
+        const opener = `${place}|${reference.kind}:${reference.key}`;
+        return WorkflowReferenceChip(h, {
           reference,
           small,
           open:
@@ -1006,8 +1048,10 @@ export const WorkflowRunFeed = Html.component({
           onOpen: WorkflowRunFeedMessage.PressedOpenReference({
             kind: reference.kind,
             key: reference.key,
+            opener,
           }),
-        });
+        }).ref(OpenerRef.at(opener));
+      };
 
       const TimelineRow = (input: {
         readonly key: string;
@@ -1165,7 +1209,11 @@ export const WorkflowRunFeed = Html.component({
                 ? null
                 : h.div
                     .class("mt-4 flex flex-wrap gap-1.5")
-                    .children(touched.map((reference) => ReferenceChip(reference, true))),
+                    .children(
+                      touched.map((reference) =>
+                        ReferenceChip(reference, `step:${shownBeat.name}`, true),
+                      ),
+                    ),
             );
         }
         if (shownQuick !== undefined) {
@@ -1309,6 +1357,7 @@ export const WorkflowRunFeed = Html.component({
                         .children(
                           ReferenceChip(
                             reference,
+                            "touched",
                             reference.title !== "" && run.title.includes(reference.title),
                           ),
                         ),

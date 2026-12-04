@@ -20,15 +20,17 @@ import { PromptLinkOpener } from "../promptLinks/hostedPromptLink.ts";
 import type { WorkflowsSearch as WorkflowsSearchType } from "../WorkflowsView.ts";
 
 // Mirrors WorkflowsView's search schema so App doesn't import that module eagerly.
-const WorkflowsSearch: Schema.Codec<WorkflowsSearchType> = Schema.Struct({
-  run: Schema.optional(Schema.String),
-  pane: Schema.optional(Schema.String),
-  tab: Schema.optional(Schema.String),
-  definitions: Schema.optional(Schema.Literal("true")),
-  file: Schema.optional(Schema.String),
-  view: Schema.optional(Schema.Literal("queue")),
-  detail: Schema.optional(Schema.Literal("run")),
-});
+const WorkflowsSearch: Schema.Codec<WorkflowsSearchType, (typeof WorkflowsSearchType)["Encoded"]> =
+  Schema.Struct({
+    env: Schema.optional(EnvironmentId),
+    run: Schema.optional(Schema.String),
+    pane: Schema.optional(Schema.String),
+    tab: Schema.optional(Schema.String),
+    definitions: Schema.optional(Schema.Literal("true")),
+    file: Schema.optional(Schema.String),
+    view: Schema.optional(Schema.Literal("queue")),
+    detail: Schema.optional(Schema.Literal("run")),
+  });
 
 /** What App asks of the page or thread view it shows. */
 export const PageAsk = UiSchema.TaggedEnum({

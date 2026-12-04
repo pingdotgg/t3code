@@ -4,6 +4,8 @@ import {
   type WorkflowDefinitionChangeResult,
   type WorkflowDefinitionFiles,
   type WorkflowRunDetail,
+  type WorkflowRunsAbout,
+  type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -31,6 +33,7 @@ export class WorkflowsRequestError extends Schema.TaggedError<WorkflowsRequestEr
       "readSettings",
       "subscribeRuns",
       "getRun",
+      "about",
       "answer",
       "resume",
       "cancel",
@@ -62,6 +65,10 @@ export class WorkflowsApi extends Context.Service<
     /** The runs list, kept whole from the server's change frames. */
     readonly runs: Stream.Stream<WorkflowRunsSnapshot, WorkflowsRequestError>;
     readonly getRun: (runId: string) => Effect.Effect<WorkflowRunDetail, WorkflowsRequestError>;
+    /** The runs about an issue or pull request, or that touched it, for that item's own view. */
+    readonly about: (
+      input: WorkflowRunsAboutInput,
+    ) => Effect.Effect<WorkflowRunsAbout, WorkflowsRequestError>;
     readonly answer: (input: WorkflowAnswer) => Effect.Effect<void, WorkflowsRequestError>;
     readonly resume: (runId: string) => Effect.Effect<void, WorkflowsRequestError>;
     readonly cancel: (runId: string) => Effect.Effect<void, WorkflowsRequestError>;
@@ -103,6 +110,13 @@ const make = Effect.gen(function* () {
     return yield* client.pipe(
       Effect.flatMap((c) => c[WS_METHODS.workflowsGet]({ runId })),
       Effect.mapError((cause) => new WorkflowsRequestError({ operation: "getRun", runId, cause })),
+    );
+  });
+
+  const about = Effect.fn("WorkflowsApi.about")(function* (input: WorkflowRunsAboutInput) {
+    return yield* client.pipe(
+      Effect.flatMap((c) => c[WS_METHODS.workflowsAbout](input)),
+      Effect.mapError((cause) => new WorkflowsRequestError({ operation: "about", cause })),
     );
   });
 
@@ -164,6 +178,7 @@ const make = Effect.gen(function* () {
     enabled,
     runs,
     getRun,
+    about,
     answer,
     resume,
     cancel,

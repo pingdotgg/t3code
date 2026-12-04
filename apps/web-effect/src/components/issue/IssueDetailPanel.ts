@@ -75,6 +75,8 @@ import {
 import { IssueDetailGhost } from "./IssueDetailGhost.ts";
 import { ThreadLinkPickerDialog } from "./ThreadLinkPicker.ts";
 import { IssueRefArgs, issueRefKey, toIssueRef, toIssueScopeRef } from "./issueRef.ts";
+import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
+import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 
 const BODY_SUBJECT = "__body__";
@@ -1361,6 +1363,13 @@ export const IssueDetailPanel = Html.component({
                     ? null
                     : h.span.attr("title", access.blocked ?? "").children(m(msg("Read-only"))),
                 ),
+              WorkflowRunsAbout(h, {
+                key: `workflow-runs:${detail.url}`,
+                props: {
+                  environmentId: h.props.reference.environmentId,
+                  item: workflowRunsAboutIssue(h.props.reference, detail),
+                },
+              }),
               h.div.class("mt-4 space-y-2").children(
                 metaRow(Tag, m(msg("Labels")), [
                   h.span.class("flex min-w-0 flex-wrap items-center gap-1").children(

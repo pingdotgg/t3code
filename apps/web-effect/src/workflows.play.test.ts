@@ -20,6 +20,7 @@ import { ConnectAgentView } from "./components/auth/ConnectAgentView.ts";
 import { PairingScreen } from "./components/PairingScreen.ts";
 import { AppRoute } from "./routes.ts";
 import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
+import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 import * as WorkflowsApi from "./services/WorkflowsApi.ts";
 import * as WorkflowsApiFixtures from "./services/WorkflowsApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
@@ -272,29 +273,29 @@ it.effect("a run's transcript and pull request open one at a time in its place, 
         new URL(router.location().url, "http://t3.local").searchParams.get("pane") ?? "null",
       );
     const linked = HtmlLocator.role("region", { name: "Linked item" });
-    const run = HtmlLocator.role("region", { name: "The run" });
 
+    const transcript = HtmlLocator.role("button", { name: /Transcript/ });
     yield* play.click(HtmlLocator.role("option", { name: /Nightly PR triage/ }));
-    yield* play.click(HtmlLocator.role("button", { name: /Transcript/ }));
+    yield* play.click(transcript);
     yield* play.expect(linked).toBeFocused();
     assert.deepStrictEqual(pane(), [{ thread: "thread-1" }]);
 
-    // Opened from the run, it gives focus back to the run.
+    // Opened from the run's own button, it gives focus back to that button.
     yield* play.press("Escape");
     yield* play.expect(linked).toBeAbsent();
-    yield* play.expect(run).toBeFocused();
-    yield* play.click(
-      Locator.inside(
-        HtmlLocator.role("list", { name: "What the run touched" }),
-        HtmlLocator.role("button", { name: /port T3 Code web app/ }),
-      ),
+    yield* play.expect(transcript).toBeFocused();
+    const touched = Locator.inside(
+      HtmlLocator.role("list", { name: "What the run touched" }),
+      HtmlLocator.role("button", { name: /port T3 Code web app/ }),
     );
+    yield* play.click(touched);
     yield* play.expect(linked).toBeFocused();
     yield* play.expect(HtmlLocator.role("tab")).toBeAbsent();
     assert.deepStrictEqual(pane(), [{ kind: "pullRequest", key: "github:pingdotgg/t3code#142" }]);
 
     yield* play.click(HtmlLocator.role("button", { name: /Back to run/ }));
     yield* play.expect(linked).toBeAbsent();
+    yield* play.expect(touched).toBeFocused();
     assert.notMatch(router.location().url, /pane=/);
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
@@ -326,6 +327,37 @@ it.effect("O opens a question's run with focus in it, and closing it goes Back",
     yield* play.click(HtmlLocator.role("button", { name: /Back to decision/ }));
     yield* play.expect(run).toBeAbsent();
     yield* play.expect(openRun).toBeFocused();
+  }).pipe(
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?view=queue" }, linkedRelease)),
+  ),
+);
+
+it.effect("Esc from the list or the page header leaves focus where it is", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const run = HtmlLocator.role("region", { name: "The run" });
+    const questions = HtmlLocator.role("listbox", { name: "Questions" });
+    const definitions = HtmlLocator.role("button", { name: "Definitions" });
+    const legend = Locator.attr("aria-label", "Keyboard shortcuts");
+
+    yield* play.click(HtmlLocator.role("button", { name: /Open run/ }));
+    yield* play.expect(run).toBeFocused();
+    // The footer says the keys that work where focus is.
+    yield* play.expect(Locator.inside(legend, Locator.text("its controls"))).toExist();
+
+    // The page header has no use for Esc: the run stays open.
+    yield* play.focus(definitions);
+    yield* play.expect(Locator.inside(legend, Locator.text("pick a choice"))).toBeAbsent();
+    yield* play.press("Escape");
+    yield* play.expect(run).toExist();
+    yield* play.expect(definitions).toBeFocused();
+
+    // From the list, Esc closes the run and focus stays on the list, not its Open run button.
+    yield* play.focus(questions);
+    yield* play.expect(Locator.inside(legend, Locator.text("pick a choice"))).toExist();
+    yield* play.press("Escape");
+    yield* play.expect(run).toBeAbsent();
+    yield* play.expect(questions).toBeFocused();
   }).pipe(
     Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?view=queue" }, linkedRelease)),
   ),
@@ -372,6 +404,80 @@ it.effect("Workflows collapses the open sidebar, and leaving opens it again", ()
   }).pipe(
     Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows" }, TestMediaQueries.layer)),
   ),
+);
+
+it.effect("a pull request lists the workflow runs about it, each a link to the run", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* router.push(AppRoute.PullRequests());
+    yield* play.click(
+      HtmlLocator.role("button", {
+        name: "#142 feat(web-effect): port T3 Code web app to @effect/ui",
+      }),
+    );
+    yield* play.expect(HtmlLocator.role("heading", { name: "Workflow runs" })).toExist();
+    const run = HtmlLocator.role("link", { name: /Nightly PR triage/ });
+    yield* play.expect(run).toHaveAttribute("href", "/workflows?env=local&run=wf-1");
+    // The release run is about another item, so it is not listed.
+    yield* play.expect(HtmlLocator.role("link", { name: /Release 2\.0\.1/ })).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/" },
+        ServerConfigFixtures.makeMemory(
+          ServerConfigFixtures.serverConfig({ settings: { workflowsEnabled: true } }),
+        ),
+      ),
+    ),
+  ),
+);
+
+it.effect("an issue lists the workflow runs about it under its meta line", () =>
+  Effect.gen(function* () {
+    if (releaseRun === undefined) throw new Error("the default workflows fixture lost its run");
+    const state = WorkflowsApiFixtures.defaultWorkflowsMemoryState;
+    const subject = {
+      kind: "issue",
+      key: "98",
+      address: null,
+      title: "Add @pierre/highlights syntax highlighting to Effect UI markdown",
+      url: "https://github.com/pingdotgg/t3code/issues/98",
+    };
+    const aboutIssue = WorkflowsApiFixtures.makeMemory({
+      ...state,
+      snapshot: {
+        ...state.snapshot,
+        runs: state.snapshot.runs.map((run) => (run.runId === "wf-2" ? { ...run, subject } : run)),
+      },
+    });
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+
+      yield* router.push(AppRoute.Issues());
+      yield* play.click(HtmlLocator.role("button", { name: /^#98 / }));
+      yield* play.expect(HtmlLocator.role("heading", { name: "Workflow runs" })).toExist();
+      const run = HtmlLocator.role("link", { name: /Release 2\.0\.1/ });
+      yield* play.expect(run).toHaveAttribute("href", "/workflows?env=local&run=wf-2");
+      // Its open question and state show beside it.
+      yield* play.expect(Locator.inside(run, Locator.text("Ship release 2.0.1?"))).toExist();
+      yield* play.expect(HtmlLocator.role("link", { name: /Nightly PR triage/ })).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          { url: "/" },
+          Layer.merge(
+            aboutIssue,
+            ServerConfigFixtures.makeMemory(
+              ServerConfigFixtures.serverConfig({ settings: { workflowsEnabled: true } }),
+            ),
+          ),
+        ),
+      ),
+    );
+  }),
 );
 
 it.effect("the workflow picker leads each workflow with its colour chip", () =>
@@ -480,7 +586,8 @@ it.effect("leaving a workflow file with unsaved changes asks first", () =>
       .toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Leave" }));
     yield* play.expect(HtmlLocator.label("Source of draft.ts")).toBeAbsent();
-    assert.strictEqual(router.location().url, "/workflows");
+    // The page's addresses pin the environment they are on, as apps/web's.
+    assert.strictEqual(router.location().url, "/workflows?env=local");
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 
