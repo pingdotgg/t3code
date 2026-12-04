@@ -84,6 +84,7 @@ import {
   buildKeybindingCommandOptions,
   buildWhenVariableOptions,
   commandLabel,
+  commandMatchesQuery,
   DEFAULT_WHEN_VARIABLE,
   isKnownWhenVariable,
   keybindingConflictLabels,
@@ -1263,12 +1264,7 @@ function NewKeybindingCommandSelect({
       items={commandOptions}
       defaultOpen
       itemToStringLabel={(command) => commandLabel(command, m)}
-      filter={(command, query) =>
-        `${command} ${commandLabel(command, m)}`
-          .normalize("NFC")
-          .toLowerCase()
-          .includes(query.trim().normalize("NFC").toLowerCase())
-      }
+      filter={(command, query) => commandMatchesQuery(command, query, m)}
       autoHighlight
       value={draft.commandDraft || null}
       onValueChange={(value) => value && draft.setCommandDraft(value)}

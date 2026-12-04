@@ -15,6 +15,7 @@ import {
   buildKeybindingRows,
   buildWhenVariableOptions,
   commandLabel,
+  commandMatchesQuery,
   filterKeybindingRows,
   groupKeybindingRows,
   keybindingConflictLabels,
@@ -65,7 +66,7 @@ describe("KeybindingsSettings.logic", () => {
     expect(search("Custom")).toEqual(["chat.new"]);
   });
 
-  it("matches translated command labels and source badges with decomposed accents", () => {
+  it("matches command labels and source badges typed with decomposed accents", () => {
     const rows = buildKeybindingRows(
       compileResolvedKeybindingsConfig([
         { command: "sidebar.toggle", key: "mod+b" },
@@ -85,6 +86,7 @@ describe("KeybindingsSettings.logic", () => {
       filterKeybindingRows(rows, query, resolve, "Linux x86_64").map((row) => row.command);
     expect(search("late\u0301rale")).toEqual(["sidebar.toggle"]);
     expect(search("personnalise\u0301")).toEqual(["chat.new"]);
+    expect(commandMatchesQuery("sidebar.toggle", "late\u0301rale", resolve)).toBe(true);
   });
 
   it("lists back and forward under Navigation", () => {

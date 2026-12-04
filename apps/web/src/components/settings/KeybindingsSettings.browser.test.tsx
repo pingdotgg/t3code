@@ -413,14 +413,3 @@ it("keeps an unsaved new keybinding open when another row's shortcut is saved", 
     },
   );
 });
-
-it("finds French commands in the Add keybinding picker with decomposed accents", async () => {
-  await using screen = await render(<KeybindingsSettingsPanel />, { locale: "fr" });
-
-  await screen.getByRole("button", { name: "Ajouter un raccourci clavier" }).click();
-  const dialog = page.getByRole("dialog", { name: "Commande", exact: true });
-  const commandSearch = dialog.getByRole("combobox", { name: "Rechercher", exact: true });
-  await expect.element(commandSearch).toHaveFocus();
-  await commandSearch.fill("the\u0300me");
-  await expect.element(page.getByRole("option", { name: /Thème : sélectionner/ })).toBeVisible();
-});
