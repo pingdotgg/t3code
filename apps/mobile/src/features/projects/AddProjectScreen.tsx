@@ -91,7 +91,12 @@ import { threadHasQueuedMessages } from "../../state/use-thread-outbox";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
-import { environmentSession, useEnvironmentScope, readEnvironmentScope } from "../../state/session";
+import {
+  environmentSession,
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+  readEnvironmentScope,
+} from "../../state/session";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -1226,6 +1231,10 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
     environment?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
+  const createProjectDenied = useEnvironmentScopeDenied(
+    environment?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
   const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
   const checkPublishedAppAccess = useAtomCommand(sourceControlEnvironment.checkAppAccess, {
     reportFailure: false,
@@ -1382,7 +1391,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
       {error ? <ErrorBanner message={error} /> : null}
       {environment ? (
         <>
-          {!canCreateProject ? (
+          {createProjectDenied ? (
             <ErrorBanner message={gt`This connection cannot add projects.`} />
           ) : null}
           <TextInput

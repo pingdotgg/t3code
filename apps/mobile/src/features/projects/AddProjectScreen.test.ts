@@ -111,6 +111,7 @@ vi.mock("./SourceControlIcon", () => ({ SourceControlIcon: "SourceControlIcon" }
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "project" }));
 vi.mock("../../state/session", () => ({
   useEnvironmentScope: (_environmentId: string, scope: string) => state.scopes.has(scope),
+  useEnvironmentScopeDenied: (_environmentId: string, scope: string) => !state.scopes.has(scope),
   readEnvironmentScope: (_environmentId: string, scope: string) => state.scopes.has(scope),
 }));
 vi.mock("../../state/entities", () => ({
