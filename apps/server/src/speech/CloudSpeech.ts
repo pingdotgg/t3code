@@ -24,6 +24,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import * as ServerSettings from "../serverSettings.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
+import { trimCloudSpeechSilence } from "./cloudSilence.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
 
@@ -210,14 +211,6 @@ export const layer = Layer.effect(
           Effect.mapError(unreadable),
         );
         if (!isApiKey(key)) return yield* unreadable();
-        const audio = wave(samples);
-        const request = HttpClientRequest.post(endpoints[provider].url).pipe(
-          HttpClientRequest.bearerToken(Redacted.make(key)),
-          provider === "openrouter"
-            ? openRouterBody(model!, audio, language)
-            : audioBody(provider, audio, language, options),
-        );
-        const unavailable = () => new CloudSpeechError({ provider, reason: "unavailable" });
         // A catalog fetch or vault lookup may have outlived the credential it started with.
         const current = (yield* credentials)[provider];
         if (!current || !sameCredential(source, current))
@@ -225,6 +218,19 @@ export const layer = Layer.effect(
             provider,
             reason: current ? "key-changed" : "missing-key",
           });
+        const trimmed =
+          provider !== "openai" && options.speechSilenceFiltering
+            ? trimCloudSpeechSilence(samples)
+            : samples;
+        if (trimmed.length === 0) return "";
+        const audio = wave(trimmed);
+        const request = HttpClientRequest.post(endpoints[provider].url).pipe(
+          HttpClientRequest.bearerToken(Redacted.make(key)),
+          provider === "openrouter"
+            ? openRouterBody(model!, audio, language)
+            : audioBody(provider, audio, language, options),
+        );
+        const unavailable = () => new CloudSpeechError({ provider, reason: "unavailable" });
         const response = yield* execute(request).pipe(Effect.mapError(unavailable));
         if (response.status < 200 || response.status >= 300)
           return yield* new CloudSpeechError({

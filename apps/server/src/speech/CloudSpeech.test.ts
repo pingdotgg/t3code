@@ -205,3 +205,140 @@ it.effect("removing a key while a catalog read is pending prevents the upload", 
     expect(exit._tag).toBe("Failure");
   }),
 );
+
+function makeSpeechWithSilencePcm(): Uint8Array {
+  const rate = 16_000;
+  const total = rate * 6; // 2s silence + 1s tone + 3s silence
+  const samples = new Float32Array(total);
+  for (let i = rate * 2; i < rate * 3; i++) {
+    samples[i] = 0.25 * Math.sin((2 * Math.PI * 440 * i) / rate);
+  }
+  return new Uint8Array(samples.buffer);
+}
+
+it.effect(
+  "trims silence for OpenRouter when speechSilenceFiltering is enabled and skips pure silence",
+  () =>
+    Effect.gen(function* () {
+      const uploadedWavLengths: number[] = [];
+      const upstream = vi.fn<typeof fetch>(async (input, init) => {
+        if (new URL(String(input)).pathname.endsWith("/models")) {
+          return Response.json({ data: [{ id: "acme/transcribe-2" }] });
+        }
+        const body = JSON.parse(await new Response(init?.body).text()) as {
+          input_audio: { data: string };
+        };
+        uploadedWavLengths.push(Buffer.from(body.input_audio.data, "base64").byteLength);
+        return Response.json({ text: "trimmed ok" });
+      });
+      const service = yield* CloudSpeech.CloudSpeech.pipe(
+        Effect.provide(
+          CloudSpeech.layer.pipe(
+            Layer.provide(FetchHttpClient.layer),
+            Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+            Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+          ),
+        ),
+      );
+      yield* service.setKey("openrouter", Redacted.make("router-key"));
+
+      const pcm = makeSpeechWithSilencePcm();
+      // Filtered upload strips the 5s of surrounding silence.
+      expect(
+        yield* service
+          .transcribe(
+            "openrouter",
+            pcm,
+            { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechSilenceFiltering: true },
+            "acme/transcribe-2",
+          )
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+      ).toBe("trimmed ok");
+
+      // Unfiltered upload sends the full 6s recording (44-byte header + 6 * 16000 * 2 bytes).
+      expect(
+        yield* service
+          .transcribe(
+            "openrouter",
+            pcm,
+            { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechSilenceFiltering: false },
+            "acme/transcribe-2",
+          )
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+      ).toBe("trimmed ok");
+
+      expect(uploadedWavLengths).toHaveLength(2);
+      expect(uploadedWavLengths[1]).toBe(44 + 6 * 16_000 * 2);
+      expect(uploadedWavLengths[0]!).toBeLessThan(uploadedWavLengths[1]! / 2);
+
+      // Pure silence (>= 1s) with filtering enabled returns empty text without uploading.
+      const pureSilence = new Uint8Array(new Float32Array(16_000 * 2).buffer);
+      expect(
+        yield* service
+          .transcribe(
+            "openrouter",
+            pureSilence,
+            { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechSilenceFiltering: true },
+            "acme/transcribe-2",
+          )
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+      ).toBe("");
+      expect(uploadedWavLengths).toHaveLength(2);
+    }),
+);
+
+it.effect("trims silence for xAI when enabled and leaves OpenAI untrimmed", () =>
+  Effect.gen(function* () {
+    const uploaded: Array<{ url: string; bytes: number; vadThreshold: FormDataEntryValue | null }> =
+      [];
+    const upstream = vi.fn<typeof fetch>(async (input, init) => {
+      const form = init?.body as FormData;
+      const file = form.get("file") as Blob;
+      uploaded.push({
+        url: String(input),
+        bytes: (await file.arrayBuffer()).byteLength,
+        vadThreshold: form.get("vad_threshold"),
+      });
+      return Response.json({ text: "ok" });
+    });
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+        ),
+      ),
+    );
+    yield* service.setKey("xai", Redacted.make("xai-key"));
+    yield* service.setKey("openai", Redacted.make("openai-key"));
+
+    const pcm = makeSpeechWithSilencePcm();
+    const fullWavBytes = 44 + 6 * 16_000 * 2;
+
+    yield* service
+      .transcribe("xai", pcm, {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechSilenceFiltering: true,
+      })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    yield* service
+      .transcribe("xai", pcm, {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechSilenceFiltering: false,
+      })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    yield* service
+      .transcribe("openai", pcm, {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechSilenceFiltering: true,
+      })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+
+    expect(uploaded[0]!.bytes).toBeLessThan(fullWavBytes / 2);
+    expect(uploaded[0]!.vadThreshold).toBeNull();
+    expect(uploaded[1]!.bytes).toBe(fullWavBytes);
+    expect(uploaded[1]!.vadThreshold).toBe("0");
+    expect(uploaded[2]!.bytes).toBe(fullWavBytes);
+  }),
+);
