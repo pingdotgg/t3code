@@ -140,6 +140,7 @@ describe("ssh auth", () => {
               stderr: Stream.make(new TextEncoder().encode(`${testCase.banner}\r\n`)),
               all: Stream.empty,
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               stdin: Sink.drain,

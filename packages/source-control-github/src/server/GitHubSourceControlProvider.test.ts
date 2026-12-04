@@ -544,7 +544,9 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
           .pipe(Effect.flip, Effect.forkChild);
       const missing = yield* read("missing");
       yield* TestClock.adjust("500 millis");
-      assert.include((yield* Fiber.join(missing)).detail, "No GitHub credential on the server");
+      const noCredential = yield* Fiber.join(missing);
+      assert.include(noCredential.detail, "No GitHub credential on the server");
+      assert.strictEqual(noCredential.reason, "missing-tool");
       signedIn = true;
       const limited = yield* read("limited");
       yield* TestClock.adjust("500 millis");
@@ -553,7 +555,63 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
       // The agent learns when to come back, not only that it must.
       assert.include(error.detail, "Requests resume at 05:46:31 UTC (2099-01-01)");
       assert.propertyVal(error.cause, "retryAt", 4_070_929_591_000);
+      assert.strictEqual(error.reason, "rate-limited");
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("names why GitHub would not open a pull request", () => {
+    let refusal: GitHubRequestPolicy.GitHubApiError =
+      new GitHubRequestPolicy.GitHubApiResponseError({
+        host: "github.com",
+        operation: "createPullRequest",
+        status: 422,
+        githubErrors: ["No commits between main and feature"],
+      });
+    const { layer } = harness({
+      remotes: remotesOutput(["origin", "git@github.com:acme/web.git"]),
+      api: { rest: () => Effect.fail(refusal) },
+    });
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const bodyFile = yield* fs.makeTempFileScoped({ suffix: ".md" });
+      yield* fs.writeFileString(bodyFile, "Body");
+      const gh = yield* GitHubSourceControlProvider.make;
+      const create = gh
+        .createChangeRequest({
+          cwd: "/repo",
+          baseRefName: "main",
+          headSelector: "feature",
+          title: "Title",
+          bodyFile,
+        })
+        .pipe(Effect.flip);
+      const invalid = yield* create;
+      assert.strictEqual(invalid.reason, "invalid");
+      assert.strictEqual(
+        invalid.detail,
+        "GitHub returned an error: No commits between main and feature",
+      );
+      refusal = new GitHubRequestPolicy.GitHubApiRequestError({
+        host: "github.com",
+        operation: "createPullRequest",
+        cause: new Error("ECONNRESET"),
+      });
+      assert.strictEqual((yield* create).reason, "unreachable");
+      // GraphQL refuses on an HTTP 200, naming the refusal in the errors' types.
+      refusal = new GitHubRequestPolicy.GitHubApiResponseError({
+        host: "github.com",
+        operation: "createPullRequest",
+        status: 200,
+        githubErrorTypes: ["FORBIDDEN"],
+      });
+      assert.strictEqual((yield* create).reason, "forbidden");
+      refusal = new GitHubRequestPolicy.GitHubApiResponseError({
+        host: "github.com",
+        operation: "createPullRequest",
+        status: 500,
+      });
+      assert.isUndefined((yield* create).reason);
+    }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
   });
 });
 

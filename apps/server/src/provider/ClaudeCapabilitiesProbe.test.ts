@@ -229,6 +229,9 @@ const heldClaudeCli = (held: ReturnType<typeof heldStarts>, stdout: string) =>
           exitCode: Effect.promise(() => held.released).pipe(
             Effect.as(ChildProcessSpawner.ExitCode(0)),
           ),
+          exitStatus: Effect.promise(() => held.released).pipe(
+            Effect.as({ _tag: "Exited" as const, code: ChildProcessSpawner.ExitCode(0) }),
+          ),
           isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           unref: Effect.succeed(Effect.void),
