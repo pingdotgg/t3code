@@ -3033,18 +3033,22 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
-  it.effect("counts per-turn usage for a local glm command", () =>
+  it.effect("counts prompt usage without an agent-specific check", () =>
     Effect.gen(function* () {
       const session = yield* openClaudeReplaySession(
         [
-          // GLM reports per-turn usage on the v1 prompt response.
           ...claudeFrames.open.map((entry) =>
             entry.frame.method === "initialize" && entry.type === "emit_inbound"
               ? {
                   ...entry,
                   frame: {
                     ...entry.frame,
-                    result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+                    result: {
+                      protocolVersion: 1,
+                      agentInfo: { name: "custom-agent", version: "0.0.1" },
+                      agentCapabilities: {},
+                      authMethods: [],
+                    },
                   },
                 }
               : entry,
@@ -3069,7 +3073,7 @@ describe("AcpRegistryAdapterV2", () => {
         ],
         undefined,
         false,
-        { source: "local", commandPath: "/opt/glm/bin/glm" },
+        { source: "local", commandPath: "/opt/custom/bin/custom-agent" },
       );
       yield* session.runtime.startTurn(session.turnInput(1)).pipe(Effect.forkScoped);
       const events = yield* session.until((event) => event.type === "turn.terminal");
