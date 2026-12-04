@@ -1694,6 +1694,8 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
     }),
   ),
   multiSelect: Schema.optional(Schema.Boolean),
+  /** The fewest options a non-empty multi-select answer may check. */
+  minSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),

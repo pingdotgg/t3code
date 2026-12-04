@@ -831,6 +831,7 @@ describe("worktree setup visibility", () => {
     stages: [stage("checkout", "running"), stage("agent", "pending")],
     error: null,
     sequence: 1,
+    attemptId: "attempt-1",
   };
   const settledDone = {
     ...base,
@@ -864,6 +865,21 @@ describe("worktree setup visibility", () => {
     expect(holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, retry)?.snapshot).toBe(
       failed,
     );
+    const missedDropRetry = {
+      ...base,
+      attemptId: "attempt-2",
+      startedAt: "2026-03-28T23:59:00.000Z",
+      sequence: 4,
+    };
+    expect(
+      holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, missedDropRetry)?.snapshot,
+    ).toBe(missedDropRetry);
+  });
+
+  it("drops a held running setup once the server confirms it has none", () => {
+    const expired = { ...base, sequence: 7 };
+    expect(holdWorktreeSetupSnapshot({ snapshot: expired, released: false }, null)).toBeNull();
+    expect(holdWorktreeSetupSnapshot(null, { ...base, sequence: 0 })?.snapshot.sequence).toBe(0);
   });
 });
 

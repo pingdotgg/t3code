@@ -15,7 +15,7 @@ export function useWorktreeSetup(input: {
   hasWorktree: boolean;
   retryablePreparation: boolean;
   runs: Parameters<typeof resolveVisibleWorktreeSetup>[0]["runs"];
-  followUpSent: boolean;
+  userMessages: Parameters<typeof resolveVisibleWorktreeSetup>[0]["userMessages"];
 }) {
   const key = JSON.stringify([input.environmentId, input.threadId]);
   const [held, setHeld] = useState<{ key: string; hold: HeldWorktreeSetup } | null>(null);
@@ -34,11 +34,15 @@ export function useWorktreeSetup(input: {
         })
       : null,
   );
-  const next = resolveWorktreeSetupSnapshot(input.threadId, query.data, current);
+  const next = resolveWorktreeSetupSnapshot(
+    input.threadId,
+    query.isSuccess ? query.data : undefined,
+    current,
+  );
   // Hold the newest snapshot so it survives the subscription closing once setup stops running.
   // Set during render so each emission commits once; the resolver returns `current` by identity
   // on the next pass, which ends the update.
-  if (next && next !== current) setHeld({ key, hold: next });
+  if (next !== current) setHeld(next ? { key, hold: next } : null);
   const snapshot = next?.snapshot ?? null;
   return {
     snapshot,
@@ -46,7 +50,7 @@ export function useWorktreeSetup(input: {
       live: snapshot,
       recorded: null,
       runs: input.runs,
-      followUpSent: input.followUpSent,
+      userMessages: input.userMessages,
     }),
   };
 }
