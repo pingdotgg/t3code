@@ -397,6 +397,40 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it("keeps media inside a multiline code span literal", () => {
+    const code = "Use `example\nhttps://example.test/example.mp4\nend`.";
+    const recording = "https://example.test/recording.mp4";
+    expect(split(`${code}\n\n${recording}`)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: code, sourceOffset: 0 },
+      { id: "attachment:1", kind: "attachment", url: recording, media: "video" },
+    ]);
+    const attachments = (body: string) =>
+      split(body).filter((segment) => segment.kind === "attachment");
+    expect(
+      attachments('Use `example\n<video src="https://example.test/a.mp4"></video>\nend`.'),
+    ).toEqual([]);
+    // A line of no-break space is paragraph text, not the blank line that would end the span.
+    expect(attachments("Use `example\n \nhttps://example.test/a.mp4\nend`.")).toEqual([]);
+    expect(attachments("A \\` tick, then `code\nhttps://example.test/a.mp4\nend`.")).toEqual([]);
+    expect(attachments(`${"Release notes.\n\n".repeat(1100)}${code}`)).toEqual([]);
+  });
+
+  it("still lifts media next to code spans that do not reach it", () => {
+    const videos = (body: string) =>
+      split(body).filter((segment) => segment.kind === "attachment").length;
+    const closed = Array.from(
+      { length: 100 },
+      (_, step) => `Use \`example ${step}\`.\nhttps://example.test/${step}.mp4`,
+    );
+    expect(videos(closed.join("\n"))).toBe(100);
+    expect(videos("Use `example\nhttps://example.test/a.mp4\nend.")).toBe(1);
+    // A heading ends on its line, so its backtick cannot open a span over the next one.
+    expect(videos("# Title `a\nhttps://example.test/a.mp4\nb` c")).toBe(1);
+    // The link is lifted with its label, so its backtick opens nothing in what follows.
+    const lifted = "[`first](https://example.test/first.mp4)\nUse ``example``";
+    expect(videos(`${lifted}\nhttps://example.test/second.mp4\nend\``)).toBe(2);
+  });
+
   it("leaves an indented code line alone even when it is only a video link", () => {
     const body = "    https://example.com/demo.mp4";
     expect(split(body)).toEqual([
@@ -425,6 +459,17 @@ describe("pull request body segmentation", () => {
         visible,
       ]);
     }
+  });
+
+  it.each([
+    "<pre>\nhttps://example.test/example.mp4\n</pre>",
+    '  <PRE class="example">\n\n```\n<!--\nhttps://example.test/example.mp4\n</PRE>',
+  ])("keeps literal media inside a raw pre block (%j)", (pre) => {
+    const visible = "https://example.test/recording.mp4";
+    expect(splitPullRequestBody(`${pre}\n\n${visible}`, () => [])).toEqual([
+      { id: "markdown:0", kind: "markdown", text: pre, sourceOffset: 0 },
+      { id: "attachment:1", kind: "attachment", url: visible, media: "video" },
+    ]);
   });
 
   it("leaves an unclosed video tag as prose without eating the rest of the body", () => {
