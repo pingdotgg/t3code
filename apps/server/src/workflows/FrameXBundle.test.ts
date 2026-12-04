@@ -346,6 +346,8 @@ it("reads only GET endpoints and rejects incomplete, unavailable or unpublished 
     if (url.includes("/releases/latest"))
       return Response.json({ draft: true, prerelease: false, published_at: null });
     if (url === "https://framecontrol.fun/") return new Response("<p>Published feature</p>");
+    if (url === "https://api.x.com/2/users/42151893")
+      return Response.json({ data: { id: "42151893", username: "alexpsouthwell" } });
     if (url.includes("/search/all")) return Response.json({ meta: { result_count: 0 } });
     return Response.json({ errors: [{ detail: "unavailable" }], meta: { result_count: 0 } });
   };
