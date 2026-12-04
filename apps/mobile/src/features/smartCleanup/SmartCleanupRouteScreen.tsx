@@ -222,6 +222,7 @@ export function SmartCleanupRouteScreen() {
                             entry={entry}
                             expanded={expanded}
                             onToggleExpanded={toggleExpanded}
+                            scanning={scanning}
                             place={[
                               entry.parentTitle === null
                                 ? undefined
@@ -270,12 +271,15 @@ function SmartCleanupRowView({
   expanded: expandedKeys,
   onToggleExpanded,
   place,
+  scanning,
 }: {
   readonly entry: SmartCleanupEntry;
   readonly expanded: ReadonlySet<string>;
   readonly onToggleExpanded: (key: string) => void;
   /** Parent thread, project and machine. */
   readonly place: string;
+  /** A check started now would be for the report this scan replaces, so none starts. */
+  readonly scanning: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -341,6 +345,7 @@ function SmartCleanupRowView({
           size="compact"
           label={gt`Why?`}
           accessibilityHint={gt`Shows the evidence for this row`}
+          disabled={scanning && !expanded}
           onPress={toggle}
         />
         {nextStep === null || changed ? null : (
@@ -370,7 +375,7 @@ function SmartCleanupRowView({
       {expanded ? (
         <SmartCleanupEvidence
           entry={entry}
-          checking={checking}
+          checking={checking || scanning}
           checkFailed={checkFailed}
           onCheckAgain={() => void check()}
         />

@@ -139,6 +139,8 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     readonly link?: (typeof links)[number] | undefined;
   } => {
     if (thread.handoff?.state === "departed") return { reason: "moved" };
+    // A reason about the thread's pull requests as a set names the one, when there is only one.
+    const soleLink = links.length === 1 ? links[0] : undefined;
     // The snooze rule reads the shell, which can show a cancelled follow-up in front of the
     // failed run. Given the failure itself, one that came after the snooze still wakes the thread.
     const failedRunAt = input.openWork?.failedRunAt ?? null;
@@ -184,9 +186,18 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     }
     if (thread.hasActionableProposedPlan) return { reason: "proposed_plan" };
     const tasks = thread.pendingBackgroundTasks ?? [];
-    if (tasks.some(isPullRequestWatchTask)) return { reason: "pull_request_watch" };
-    // A monitor outlives the run that answered its last line.
-    if (backgroundWorkHoldsCompletion(tasks) || monitorHoldsWakeCompletion(thread)) {
+    if (tasks.some(isPullRequestWatchTask)) return { reason: "pull_request_watch", link: soleLink };
+    // A monitor outlives the run that answered its last line. The shell loses that run behind
+    // a follow-up cancelled before it started.
+    const wakeRun =
+      thread.latestRunBackgroundWake === true || input.openWork?.backgroundWakeRun === true;
+    if (
+      backgroundWorkHoldsCompletion(tasks) ||
+      monitorHoldsWakeCompletion({
+        latestRunBackgroundWake: wakeRun,
+        pendingBackgroundTasks: tasks,
+      })
+    ) {
       return { reason: "background_work" };
     }
     // A recovery record holds only for the failed run it was made for.
@@ -252,6 +263,7 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
         return {
           reason: protections.length > 0 ? "protected" : "pull_request_merged",
           at: DateTime.makeUnsafe(Math.max(...mergedAtMs)),
+          link: soleLink,
         };
       }
     }

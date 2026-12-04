@@ -15,6 +15,7 @@ import {
   mergeSmartCleanupRows,
   smartCleanupLiveDelta,
   type SmartCleanupEnvironmentInput,
+  visibleSmartCleanupRows,
 } from "./smartCleanup.ts";
 
 const assessedAt = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
@@ -159,6 +160,34 @@ describe("buildSmartCleanupView", () => {
 
   it("sees a thread that arrives after an empty report", () => {
     expect(buildSmartCleanupView([scanned(desk, [], [["new", thread()]])]).outdated).toBe(1);
+  });
+});
+
+describe("visibleSmartCleanupRows", () => {
+  it("leaves out a thread the tag filter hides, and the nested threads under it", () => {
+    const rows = new Map(
+      [
+        row("hidden", "pull_request_merged"),
+        // Idle subagents are not in the live list, so only their parent names them hidden.
+        row("child", "follows_parent", "hidden"),
+        row("grandchild", "question", "child"),
+        row("shown", "pull_request_merged"),
+      ].map((entry) => [entry.threadId, entry] as const),
+    );
+    const isHidden = (threadId: ThreadId) => threadId === "hidden";
+
+    expect([...visibleSmartCleanupRows(rows, isHidden).keys()]).toEqual(["shown"]);
+    // A hidden thread that is still active is not news either.
+    expect(
+      smartCleanupLiveDelta(
+        visibleSmartCleanupRows(rows, isHidden),
+        new Map([
+          [ThreadId.make("hidden"), thread()],
+          [ThreadId.make("shown"), thread()],
+        ]),
+        isHidden,
+      ),
+    ).toEqual({ changed: [], arrivals: 0 });
   });
 });
 

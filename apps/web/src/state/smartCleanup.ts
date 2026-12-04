@@ -17,6 +17,7 @@ export const smartCleanup = createSmartCleanupAtoms(connectionAtomRuntime, {
   serverConfigsAtom: environmentPresentations.serverConfigsAtom,
   liveThreadsAtom: environmentThreadShells.environmentThreadIndexAtom,
   liveThreadsLoadedAtom,
+  hiddenThreadKeysAtom: environmentThreadShells.hiddenThreadKeysAtom,
 });
 
 /** Some connected environment has Smart cleanup on in Labs, so its entry points show. */

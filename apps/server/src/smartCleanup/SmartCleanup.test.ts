@@ -235,6 +235,113 @@ const queueHeldRun = Effect.fn(function* (threadId: ThreadId) {
   });
 });
 
+/**
+ * A run a monitor's line started, then a follow-up cancelled before it started. The shell shows
+ * the follow-up, so only the run table knows the last run to execute was a wake.
+ */
+const wakeThenCancelledFollowUp = Effect.fn(function* (threadId: ThreadId) {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const run = (name: string, ordinal: number, status: "completed" | "cancelled") => {
+    const runId = RunId.make(`run:${threadId}:${name}`);
+    return store.apply({
+      id: EventId.make(`event:${runId}`),
+      type: "run.created",
+      threadId,
+      occurredAt: hoursAgo(3),
+      payload: {
+        id: runId,
+        threadId,
+        ordinal,
+        providerInstanceId,
+        modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make(`message:${runId}`),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status,
+        requestedAt: hoursAgo(3),
+        startedAt: status === "completed" ? hoursAgo(3) : null,
+        completedAt: hoursAgo(3),
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    });
+  };
+  yield* store.apply({
+    id: EventId.make(`event:${threadId}:wake`),
+    type: "message.updated",
+    threadId,
+    occurredAt: hoursAgo(3),
+    payload: {
+      id: MessageId.make(`message:run:${threadId}:wake`),
+      threadId,
+      runId: RunId.make(`run:${threadId}:wake`),
+      nodeId: null,
+      role: "user",
+      text: "The monitor printed a line.",
+      attachments: [],
+      streaming: false,
+      createdBy: "agent",
+      creationSource: "server",
+      notification: { source: { kind: "monitor" }, outcome: "updated", summary: "Monitor updated" },
+      createdAt: hoursAgo(3),
+      updatedAt: hoursAgo(3),
+    },
+  });
+  yield* run("wake", 2, "completed");
+  yield* run("follow-up", 3, "cancelled");
+});
+
+/** A later run the user rewound: its reply left the conversation, and so did any card in it. */
+const rewindRun = Effect.fn(function* (threadId: ThreadId) {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const runId = RunId.make(`run:${threadId}:rewound`);
+  yield* store.apply({
+    id: EventId.make(`event:${runId}`),
+    type: "run.created",
+    threadId,
+    occurredAt: hoursAgo(3),
+    payload: {
+      id: runId,
+      threadId,
+      ordinal: 2,
+      providerInstanceId,
+      modelSelection,
+      providerThreadId: null,
+      userMessageId: MessageId.make(`message:${runId}:wake`),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "rolled_back",
+      requestedAt: hoursAgo(3),
+      startedAt: hoursAgo(3),
+      completedAt: hoursAgo(3),
+      checkpointId: null,
+      contextHandoffId: null,
+    },
+  });
+  yield* store.apply({
+    id: EventId.make(`event:${runId}:assistant`),
+    type: "message.updated",
+    threadId,
+    occurredAt: hoursAgo(3),
+    payload: {
+      id: MessageId.make(`message:${runId}:assistant`),
+      threadId,
+      runId,
+      nodeId: null,
+      role: "assistant",
+      text: "A reply the user rewound.",
+      attachments: [],
+      streaming: false,
+      createdBy: "agent",
+      creationSource: "web",
+      createdAt: hoursAgo(3),
+      updatedAt: hoursAgo(3),
+    },
+  });
+  return runId;
+});
+
 /** A card the agent left for the user at `at`, still unanswered after its run ended. */
 const leaveCard = Effect.fn(function* (
   threadId: ThreadId,
@@ -246,6 +353,7 @@ const leaveCard = Effect.fn(function* (
         readonly linkStatus: "pending";
       },
   at: DateTime.Utc,
+  runId = RunId.make(`run:${threadId}`),
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const id = TurnItemId.make(`item:${threadId}:card`);
@@ -257,7 +365,7 @@ const leaveCard = Effect.fn(function* (
     payload: {
       id,
       threadId,
-      runId: RunId.make(`run:${threadId}`),
+      runId,
       nodeId: NodeId.make(`node:${threadId}`),
       providerThreadId: null,
       providerTurnId: null,
@@ -475,6 +583,12 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           "background_work",
         ],
         [
+          "so does one whose wake run the shell lost behind a cancelled follow-up",
+          { ...merged, pendingBackgroundTasks: [{ taskId: "monitor", kind: "monitor" }] },
+          "background_work",
+          { openWork: { backgroundWakeRun: true } },
+        ],
+        [
           "a snoozed question that did not block leaves the run at work",
           {
             ...merged,
@@ -689,6 +803,7 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
             heldRun: false,
             liveRun: false,
             failedRunAt: null,
+            backgroundWakeRun: false,
             waitingCard: false,
             linkRequestId: null,
             // The base thread's own request, five hours ago.
@@ -713,6 +828,9 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         openWork: undefined,
       });
       assert.equal(twoOpen.reasonPullRequestUrl, "https://github.com/acme/app/pull/8");
+      // A reason about the pull requests as a set names the one, when the thread has only one.
+      const ready = assessThread({ thread: { ...base, ...merged }, nowMs, openWork: undefined });
+      assert.equal(ready.reasonPullRequestUrl, link("merged").url);
       // A recovery made for another run changes the verdict, so it changes the digest.
       const recovery = { resetAt, autoResume: true };
       assert.notEqual(
@@ -728,12 +846,24 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       const cleanup = yield* SmartCleanup.SmartCleanup;
       const parent = yield* createThread("parent", { pullRequests: [link("open")] });
       yield* completeRun(parent);
+      yield* rewindRun(parent);
+      const rewound = yield* createThread("rewound", { pullRequests: [link("merged")] });
+      yield* completeRun(rewound);
+      yield* leaveCard(
+        rewound,
+        { type: "handoff_request", handoffStatus: "pending" },
+        hoursAgo(3),
+        yield* rewindRun(rewound),
+      );
       const held = yield* createThread("held", { pullRequests: [link("merged")] });
       yield* completeRun(held);
       yield* queueHeldRun(held);
       const asked = yield* createThread("asked", { pullRequests: [link("merged")] });
       yield* completeRun(asked);
       yield* agentRequest(asked, "Also fix the retry path", hoursAgo(1));
+      const monitored = yield* createThread("monitored", { pullRequests: [link("merged")] });
+      yield* completeRun(monitored);
+      yield* wakeThenCancelledFollowUp(monitored);
       const carded = yield* createThread("carded", { pullRequests: [link("merged")] });
       yield* completeRun(carded);
       yield* leaveCard(carded, { type: "handoff_request", handoffStatus: "pending" }, hoursAgo(4));
@@ -784,9 +914,15 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       // The run ended and its change merged, but a card still waits for the user's answer.
       assert.equal(report.rows.find((row) => row.threadId === carded)?.reason, "approval");
       assert.equal((yield* cleanup.inspect({ threadId: carded })).row?.reason, "approval");
-      // A link card asks only until the user writes again; its row still says `waiting`.
       const reasonOf = (threadId: ThreadId) =>
         report.rows.find((row) => row.threadId === threadId)?.reason;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const facts = yield* store.getOpenWorkFacts([monitored, held]);
+      assert.isTrue(facts.get(monitored)?.backgroundWakeRun);
+      assert.isFalse(facts.get(held)?.backgroundWakeRun);
+      // A card in a run the user rewound is gone from the conversation, so it asks nothing.
+      assert.equal(reasonOf(rewound), "pull_request_merged");
+      // A link card asks only until the user writes again; its row still says `waiting`.
       assert.equal(reasonOf(linkAsks), "question");
       assert.equal(reasonOf(linkPassed), "pull_request_merged");
       // An agent's request after the merge is a request, so the merge no longer proves done, and

@@ -294,6 +294,7 @@ export function SmartCleanupPage() {
                                 entry={entry}
                                 expanded={expanded}
                                 onToggleExpanded={toggleExpanded}
+                                scanning={scanning}
                                 place={[
                                   entry.parentTitle === null
                                     ? undefined
@@ -346,12 +347,15 @@ function SmartCleanupRowView({
   expanded: expandedKeys,
   onToggleExpanded,
   place,
+  scanning,
 }: {
   readonly entry: SmartCleanupEntry;
   readonly expanded: ReadonlySet<string>;
   readonly onToggleExpanded: (key: string) => void;
   /** Parent thread, project and machine. */
   readonly place: string;
+  /** A check started now would be for the report this scan replaces, so none starts. */
+  readonly scanning: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -393,7 +397,7 @@ function SmartCleanupRowView({
 
   return (
     <li className="py-3">
-      <div className="flex items-start gap-3">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
         <div className="min-w-0 flex-1 space-y-0.5">
           <p className="truncate text-sm font-medium">{row.title}</p>
           <p className="text-sm">
@@ -413,8 +417,14 @@ function SmartCleanupRowView({
               .join(" · ")}
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <Button size="compact" variant="ghost" aria-expanded={expanded} onClick={toggle}>
+        <div className="flex shrink-0 flex-wrap items-center gap-1">
+          <Button
+            size="compact"
+            variant="ghost"
+            aria-expanded={expanded}
+            disabled={scanning && !expanded}
+            onClick={toggle}
+          >
             <T>Why?</T>
           </Button>
           {copy.next === null || changed ? null : (
@@ -443,7 +453,7 @@ function SmartCleanupRowView({
       {expanded ? (
         <SmartCleanupEvidence
           entry={entry}
-          checking={checking}
+          checking={checking || scanning}
           checkFailed={checkFailed}
           onCheckAgain={() => void check()}
         />
