@@ -45,7 +45,8 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
   });
 
   const mode = relayDatabaseMode(stage);
-  // Region and replicas are create-only in PlanetScale; set these before the first prod deploy.
+  // Set these before the first prod deploy and keep them. On an existing database a new size
+  // resizes it, and a new region or replica count fails the deploy.
   const region = yield* Config.String("RELAY_DB_REGION").pipe(Config.withDefault("us-west"));
   const clusterSize = yield* Config.String("RELAY_DB_CLUSTER_SIZE").pipe(
     Config.withDefault("PS_160"),
