@@ -189,8 +189,7 @@ function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: 
     if (closer === undefined) {
       if (reachesPastWindow) return true;
       run += 1;
-    }
-    else if (runs[closer]![0] > before.length) return true;
+    } else if (runs[closer]![0] > before.length) return true;
     else run = closer + 1;
   }
   return false;

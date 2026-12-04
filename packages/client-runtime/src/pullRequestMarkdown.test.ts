@@ -426,12 +426,8 @@ describe("pull request body segmentation", () => {
     ).toEqual([]);
     // A span may open or close past the lines looked at around the media line.
     const filler = Array.from({ length: 17 }, (_, step) => `Line ${step}`).join("\n");
-    expect(attachments(`Use \`example\n${filler}\nhttps://example.test/a.mp4\nend\`.`)).toEqual(
-      [],
-    );
-    expect(attachments(`Use \`example\nhttps://example.test/a.mp4\n${filler}\nend\`.`)).toEqual(
-      [],
-    );
+    expect(attachments(`Use \`example\n${filler}\nhttps://example.test/a.mp4\nend\`.`)).toEqual([]);
+    expect(attachments(`Use \`example\nhttps://example.test/a.mp4\n${filler}\nend\`.`)).toEqual([]);
     // Paragraphs that need no parse leave its budget for the span after them.
     const compared = Array.from(
       { length: 40 },
