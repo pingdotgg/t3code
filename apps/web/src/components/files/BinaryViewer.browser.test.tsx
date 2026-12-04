@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
-import type { BinaryWorkerRequest } from "./binaryPreviewProtocol";
+import type { BinaryWorkerRequest, BinaryWorkerResult } from "./binaryPreviewProtocol";
 import BinaryViewer from "./BinaryViewer";
 
 async function sqliteUrl(rowCount: number) {
@@ -86,5 +86,60 @@ describe("BinaryViewer SQLite paging", () => {
       .element(screen.getByRole("cell", { name: "Event 120", exact: true }))
       .toBeVisible();
     await expect.element(next).toHaveAttribute("aria-disabled", "true");
+  });
+});
+
+describe("BinaryViewer disk image renewal", () => {
+  /** Lets a test answer as the viewer's worker. */
+  function captureWorker() {
+    const workers: Worker[] = [];
+    const postMessage = Worker.prototype.postMessage;
+    const spy = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
+      this: Worker,
+      message: BinaryWorkerRequest,
+      options,
+    ) {
+      if (!workers.includes(this)) workers.push(this);
+      postMessage.call(this, message, options);
+    });
+    return {
+      emit: (data: BinaryWorkerResult) =>
+        workers.at(-1)!.dispatchEvent(new MessageEvent("message", { data })),
+      [Symbol.dispose]: () => spy.mockRestore(),
+    };
+  }
+  const failure: BinaryWorkerResult = {
+    type: "error",
+    code: "file-load-failed",
+    message: "file-load-failed",
+  };
+  const failureText = "The file could not be loaded. Close it and try again.";
+
+  it("reopens instead of showing the failed read when the file changed", async () => {
+    using src = await sqliteUrl(1);
+    using worker = captureWorker();
+    const onRetry = vi.fn();
+    await using screen = await render(
+      <BinaryViewer src={src.url} name="events.sqlite" kind="sqlite" onRetry={onRetry} />,
+    );
+    await expect.element(screen.getByRole("cell", { name: "Event 1", exact: true })).toBeVisible();
+
+    worker.emit({ type: "changed" });
+    worker.emit(failure);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    await expect.element(screen.getByText(failureText)).not.toBeInTheDocument();
+  });
+
+  it("shows the failed read when it cannot reopen", async () => {
+    using src = await sqliteUrl(1);
+    using worker = captureWorker();
+    await using screen = await render(
+      <BinaryViewer src={src.url} name="events.sqlite" kind="sqlite" />,
+    );
+    await expect.element(screen.getByRole("cell", { name: "Event 1", exact: true })).toBeVisible();
+
+    worker.emit({ type: "changed" });
+    worker.emit(failure);
+    await expect.element(screen.getByText(failureText)).toBeVisible();
   });
 });

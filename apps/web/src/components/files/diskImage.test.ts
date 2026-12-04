@@ -152,12 +152,13 @@ describe("httpByteSource", () => {
     vi.unstubAllGlobals();
   });
 
-  /** Serves the fixture's ranges from the URLs in `live`; others answer 404 like an expired grant. */
-  function serve(live: Set<string>) {
+  /** Serves ranges from the URLs in `live`; others answer 404 like an expired grant. */
+  function serve(live: Map<string, Uint8Array<ArrayBuffer>>) {
     const requested: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       requested.push(url);
-      if (!live.has(url)) return new Response("Not Found", { status: 404 });
+      const fixture = live.get(url);
+      if (!fixture) return new Response("Not Found", { status: 404 });
       const range = /^bytes=(\d*)-(\d*)$/.exec(new Headers(init.headers).get("range") ?? "")!;
       const start = range[1] ? Number(range[1]) : fixture.length - Number(range[2]);
       const end = range[1] ? Number(range[2]) + 1 : fixture.length;
@@ -170,27 +171,50 @@ describe("httpByteSource", () => {
   }
 
   it("reads from a renewed URL once the original expires", async () => {
-    const live = new Set(["/original"]);
+    const live = new Map([["/original", fixture]]);
     const requested = serve(live);
     const renew = vi.fn(async () => {
-      live.add("/renewed");
+      live.set("/renewed", fixture);
       return "/renewed";
     });
-    const source = await httpByteSource("/original", 1024, { renew });
+    const changed = vi.fn();
+    const source = await httpByteSource("/original", 1024, { renew, changed });
     expect(renew).not.toHaveBeenCalled();
 
     live.delete("/original");
     expect(await source.read(0, 16)).toEqual(fixture.slice(0, 16));
     expect(await source.read(16, 16)).toEqual(fixture.slice(16, 32));
     expect(renew).toHaveBeenCalledTimes(1);
-    expect(requested).toEqual(["/original", "/original", "/renewed", "/renewed"]);
+    expect(changed).not.toHaveBeenCalled();
+    expect(requested).toEqual(["/original", "/original", "/renewed", "/renewed", "/renewed"]);
+  });
+
+  it("refuses a renewed URL that serves a different disk image", async () => {
+    const rebuilt = withPartitionName("Rebuilt (Apple_HFS : 4)");
+    const sameSize = fixture.slice();
+    sameSize[sameSize.length - 512 + 100] = (sameSize[sameSize.length - 512 + 100]! + 1) % 256;
+    for (const replacement of [rebuilt, sameSize]) {
+      const live = new Map([["/original", fixture]]);
+      serve(live);
+      const changed = vi.fn();
+      const renew = async () => {
+        live.set("/renewed", replacement);
+        return "/renewed";
+      };
+      const source = await httpByteSource("/original", 1024, { renew, changed });
+      live.delete("/original");
+      await expect(source.read(0, 16)).rejects.toMatchObject({ code: "file-load-failed" });
+      expect(changed).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("fails a read when no fresh URL can be minted", async () => {
-    const live = new Set(["/original"]);
+    const live = new Map([["/original", fixture]]);
     serve(live);
-    const source = await httpByteSource("/original", 1024, { renew: async () => null });
+    const changed = vi.fn();
+    const source = await httpByteSource("/original", 1024, { renew: async () => null, changed });
     live.delete("/original");
     await expect(source.read(0, 16)).rejects.toMatchObject({ code: "file-load-failed" });
+    expect(changed).not.toHaveBeenCalled();
   });
 });
