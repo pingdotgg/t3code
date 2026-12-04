@@ -1,4 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
+import { useState } from "react";
+import { ThreadMessageOutline, type ThreadMessageOutlineProps } from "./ThreadMessageOutline";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -34,9 +36,12 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  readonly messageOutline?: ThreadMessageOutlineProps;
 }) {
   const gt = useGT();
   const m = useMessages();
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  if (outlineOpen && props.messageOutline === undefined) setOutlineOpen(false);
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
@@ -80,25 +85,43 @@ export function ThreadHeader(props: {
     });
   }
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  const messageOutline = props.messageOutline;
+  if (messageOutline) {
+    actions.push({
+      accessibilityLabel: gt`Message outline`,
+      icon: "list.number",
+      separateBackground: false,
+      onPress: () => setOutlineOpen(true),
+    });
+  }
 
   return (
-    <AppBar
-      title={props.title}
-      subtitle={props.subtitle}
-      onBackToList={goBack}
-      onCompose={props.draft ? undefined : startNewTask}
-      backInSplitView={
-        props.onReturnToThread
-          ? {
-              accessibilityLabel: gt`Return to chat`,
-              icon: "chevron.left",
-              onPress: props.onReturnToThread,
-            }
-          : undefined
-      }
-      actions={actions}
-      menus={menus}
-      hideBottomBorder
-    />
+    <>
+      <AppBar
+        title={props.title}
+        subtitle={props.subtitle}
+        onBackToList={goBack}
+        onCompose={props.draft ? undefined : startNewTask}
+        backInSplitView={
+          props.onReturnToThread
+            ? {
+                accessibilityLabel: gt`Return to chat`,
+                icon: "chevron.left",
+                onPress: props.onReturnToThread,
+              }
+            : undefined
+        }
+        actions={actions}
+        menus={menus}
+        hideBottomBorder
+      />
+      {outlineOpen && props.messageOutline ? (
+        <ThreadMessageOutline
+          key={props.messageOutline.threadKey}
+          {...props.messageOutline}
+          onClose={() => setOutlineOpen(false)}
+        />
+      ) : null}
+    </>
   );
 }

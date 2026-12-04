@@ -11277,6 +11277,7 @@
   "195408eb265c7db4": "Fechar arquivos",
   "5f0a36b3db7db055": "Abrir arquivos",
   "e24e37b097fc521a": ["Abrir no ", ["editor"]],
+  "42d230f108bd7173": "Índice de mensagens",
   "d2332b6459392f0d": [
     "Usando ",
     ["usage"],
@@ -11296,6 +11297,8 @@
   "b3aaece85b792759": "Imagem Markdown",
   "9fe86c1eda93d28b": ["Imagem indisponível. ", ["detail"]],
   "280c97ea2a4db41e": "Carregando a imagem…",
+  "294d31d97fa67996": "Ir para minha última mensagem",
+  "0f663f0e725f716f": "Nenhuma mensagem do usuário",
   "ed052a9db03205a9": [["appName"], ", Threads"],
   "5576fbfe6ee82d77": "Carregando threads…",
   "234faf7d865dd9e7": "Não foi possível pesquisar nas mensagens das threads",

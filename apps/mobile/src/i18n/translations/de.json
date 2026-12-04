@@ -11313,6 +11313,7 @@
   "195408eb265c7db4": "Dateien schließen",
   "5f0a36b3db7db055": "Dateien öffnen",
   "e24e37b097fc521a": ["In ", ["editor"], " öffnen"],
+  "42d230f108bd7173": "Nachrichtenübersicht",
   "d2332b6459392f0d": [
     "Belegt ",
     ["usage"],
@@ -11332,6 +11333,8 @@
   "b3aaece85b792759": "Markdown-Bild",
   "9fe86c1eda93d28b": ["Bild nicht verfügbar. ", ["detail"]],
   "280c97ea2a4db41e": "Bild wird geladen…",
+  "294d31d97fa67996": "Zu meiner letzten Nachricht springen",
+  "0f663f0e725f716f": "Keine Benutzernachrichten",
   "ed052a9db03205a9": [["appName"], ", Threads"],
   "5576fbfe6ee82d77": "Threads werden geladen…",
   "234faf7d865dd9e7": "Thread-Nachrichten konnten nicht durchsucht werden",

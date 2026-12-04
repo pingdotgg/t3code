@@ -1337,6 +1337,7 @@ function ThreadRouteContent(
         header={
           props.inspectorPresentation ? null : (
             <ThreadHeader
+              key={scopedThreadKey(selectedThread.environmentId, selectedThread.id)}
               title={selectedThread.title}
               subtitle={threadStatusLabel ?? headerSubtitle}
               gitControls={threadGitControlProps}
@@ -1345,6 +1346,15 @@ function ThreadRouteContent(
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
+              messageOutline={
+                contentPresentation.kind === "ready"
+                  ? {
+                      threadKey: scopedThreadKey(selectedThread.environmentId, selectedThread.id),
+                      feed: composer.selectedThreadFeed,
+                      history: historyControls,
+                    }
+                  : undefined
+              }
             />
           )
         }
