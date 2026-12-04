@@ -11680,7 +11680,7 @@
   "be40f211fbbc30c2": "Falha no pedido de verificação SSH.",
   "525b4957642458df": "Este pedido de verificação SSH expirou. Tente conectar novamente.",
   "f76ea65218a25f9f": "Verificação SSH necessária",
-  "cfbb06329c48922a": [
+  "40584b04e1fe5f14": [
     "Informe a senha ou o código de verificação exigido por",
     " ",
     {
@@ -11691,7 +11691,7 @@
         "v": "v"
       }
     },
-    ". O T3 Code repassa sua resposta ao processo SSH local e a mantém na memória para reutilizar com este host. O T3 Code não a grava no disco."
+    ". O T3 Code repassa sua resposta ao processo SSH local apenas para esta conexão e não a reutiliza em conexões posteriores. O T3 Code não a grava no disco."
   ],
   "1c26f62937f27d39": "Chaves SSH podem substituir uma senha, mas seu servidor ainda pode exigir um código de verificação.",
   "7ac4455553fe632a": "Continuar",

@@ -11636,7 +11636,7 @@
   "be40f211fbbc30c2": "Falló la solicitud de verificación SSH.",
   "525b4957642458df": "Esta solicitud de verificación SSH caducó. Vuelve a intentar conectarte.",
   "f76ea65218a25f9f": "Verificación SSH necesaria",
-  "cfbb06329c48922a": [
+  "40584b04e1fe5f14": [
     "Introduce la contraseña o el código de verificación que pide",
     " ",
     {
@@ -11647,7 +11647,7 @@
         "v": "v"
       }
     },
-    ". T3 Code pasa tu respuesta al proceso SSH local y la mantiene en memoria para reutilizarla con este host. T3 Code no la escribe en el disco."
+    ". T3 Code pasa tu respuesta al proceso SSH local solo para esta conexión y no la reutiliza en conexiones posteriores. T3 Code no la escribe en el disco."
   ],
   "1c26f62937f27d39": "Las claves SSH pueden sustituir a una contraseña, pero tu servidor puede seguir pidiendo un código de verificación.",
   "7ac4455553fe632a": "Continuar",

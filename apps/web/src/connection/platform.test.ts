@@ -310,6 +310,18 @@ describe("desktop SSH pairing", () => {
     }),
   );
 
+  it.effect("waits for the user when SSH refuses the login", () =>
+    Effect.gen(function* () {
+      const bridge = makeBridge([]);
+      vi.spyOn(bridge, "ensureSshEnvironment").mockRejectedValue(
+        new Error("SshCommandError: julius@devbox: Permission denied (keyboard-interactive)."),
+      );
+      const error = yield* provisionDesktopSshEnvironment(bridge, TARGET).pipe(Effect.flip);
+
+      expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "authentication" });
+    }),
+  );
+
   it.effect("reconnects with the saved token while it holds every standard scope", () =>
     Effect.gen(function* () {
       const calls: string[] = [];

@@ -34,6 +34,7 @@ import {
   type EnvironmentId,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts";
+import { isSshAuthFailure } from "@t3tools/shared/sshAuthFailure";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -189,7 +190,7 @@ export function currentClientMetadata() {
 
 function sshPreparationError(cause: unknown) {
   const message = cause instanceof Error ? cause.message : String(cause);
-  if (message.toLowerCase().includes("cancel")) {
+  if (message.toLowerCase().includes("cancel") || isSshAuthFailure(message)) {
     return new ConnectionBlockedError({
       reason: "authentication",
       detail: message,

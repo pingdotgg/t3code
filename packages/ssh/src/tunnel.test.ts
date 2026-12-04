@@ -1369,6 +1369,66 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
+  it.effect("does not replay a one-time code typed for the launch into the tunnel", () =>
+    Effect.gen(function* () {
+      const spentCodes = new Set<string>();
+      const replayedCodes: Array<string> = [];
+      let prompts = 0;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => {
+          const args = commandArgs(command);
+          if (args.includes("-G")) return makeSuccessfulProcess("");
+          const secret =
+            command._tag === "StandardCommand"
+              ? command.options.env?.T3_SSH_AUTH_SECRET
+              : undefined;
+          const code = typeof secret === "string" ? secret : undefined;
+          if (code === undefined || spentCodes.has(code)) {
+            if (code !== undefined) replayedCodes.push(code);
+            return {
+              ...makeSuccessfulProcess(""),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+              stderr: Stream.make(
+                new TextEncoder().encode(
+                  "julius@devbox: Permission denied (keyboard-interactive).\n",
+                ),
+              ),
+            };
+          }
+          spentCodes.add(code);
+          return args.includes("-L")
+            ? makeRunningProcess(() => undefined)
+            : makeSuccessfulProcess('{"remotePort":3773}\n');
+        }),
+      );
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, testHttpClient),
+        Layer.succeed(NetService.NetService, testNetService),
+        Layer.succeed(
+          SshAuth.SshPasswordPrompt,
+          SshAuth.SshPasswordPrompt.of({
+            isAvailable: true,
+            request: () => Effect.sync(() => `code-${++prompts}`),
+          }),
+        ),
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        yield* manager.ensureEnvironment({
+          alias: "devbox",
+          hostname: "devbox",
+          username: null,
+          port: null,
+        });
+        assert.deepEqual(replayedCodes, []);
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
   it.live("concurrent launches on one remote home record the server that owns it", () =>
     // The second row's server never publishes server-runtime.json.
     Effect.forEach([1_500, null, "wrapper"] as const, (variant) =>
