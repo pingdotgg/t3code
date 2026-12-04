@@ -213,7 +213,7 @@
   "3e707505cd7d6d4c": "Les aperçus de fichiers en streaming ne sont pas disponibles dans cet environnement d’exécution.",
   "95ac1a1921fd831d": "Bot icon",
   "64a676562d4c4788": "Asks",
-  "0da905364846e5e6": "Owed",
+  "751493ddb261d70e": "To-dos",
   "92cfbde47f450292": "Status line",
   "afb67b894e12f1aa": "Next run",
   "3ee1ed582df66dd4": "Group",
@@ -3050,8 +3050,8 @@
   "e64a058cde21bcdc": "Mettez à jour le client et le serveur vers des versions compatibles.",
   "2682ac8c9cb59733": "Échec de l’envoi. Touchez pour réessayer.",
   "e8e07f50232cd188": "0 octet",
-  "afdd4f7405c2b82b": [["size"], " Mo"],
   "355422b3b11276a5": [["size"], " Ko"],
+  "afdd4f7405c2b82b": [["size"], " Mo"],
   "de748d475a22455f": [["count"], " Mo"],
   "6cb5e268412dbce5": [["count"], " Ko"],
   "8393d630bdc22274": [
@@ -6183,11 +6183,15 @@
   "887ada5ce3e05577": "Retirez les pièces jointes de la zone de saisie avant de modifier ce message.",
   "47405be6479f2642": "Fil",
   "39727ba5f67a4a40": ["Fil sur ", ["label"]],
+  "adf5b34fa8c2558e": "Impossible d’enregistrer la vidéo",
   "5d9ec13a4496fad2": "Impossible d’enregistrer l’image",
+  "803b8be95bc84f86": ["Enregistré dans ", ["folder"]],
   "3751256d2cd6d469": "Copier le chemin complet",
   "a8d56811af708de0": "Copier le chemin relatif",
   "e3c66e03f487e479": "Copier l’URL",
   "dc739255cb39d311": "Ouvrir dans la visionneuse de fichiers",
+  "bfea4e1c08096661": "Enregistrement de la vidéo…",
+  "aaa8d2ef5b9ce1ab": "Enregistrer la vidéo",
   "185e40f146327a75": "Enregistrement de l’image…",
   "e5d6452f7cc33d19": "Enregistrer l’image",
   "4a9289e77a1b2b26": "Ouverture de la feuille de partage…",
@@ -7371,11 +7375,6 @@
   "4999654db9f660b2": "Retour au document",
   "5957c075ecbc3906": "Échec de l’aperçu",
   "c93f1b3dfbe58a92": "Trop volumineux pour être parcouru ici",
-  "c1d2d725cc63205d": [
-    "Le parcours fonctionne jusqu’à ",
-    ["size"],
-    ". Enregistrez le ZIP pour l’ouvrir dans une autre app."
-  ],
   "ea130b171ebcb8cd": "Téléchargement annulé",
   "bde787813659d239": "Le ZIP n’a pas été téléchargé. Réessayez pour lister ses fichiers.",
   "b401dc3c2f7e61bb": "Impossible de télécharger ce ZIP",
@@ -7395,6 +7394,11 @@
     " avec cette connexion."
   ],
   "38c6c6f018794713": "Téléchargement du ZIP pour lister ses fichiers.",
+  "c1d2d725cc63205d": [
+    "Le parcours fonctionne jusqu’à ",
+    ["size"],
+    ". Enregistrez le ZIP pour l’ouvrir dans une autre app."
+  ],
   "d54c1e5dcbd19298": "Filtrer les fichiers du ZIP",
   "1b3dad9b33723237": [
     [

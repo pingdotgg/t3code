@@ -39,6 +39,7 @@ import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem } from "../../hooks/useLocalStorage";
+import { useSupportsMultiplePullRequests } from "../../hooks/useSupportsMultiplePullRequests";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import {
   resolveInitialThreadSidebarWidth,
@@ -709,6 +710,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const gt = useGT();
   const m = useMessages();
   const environmentId = usePrimaryEnvironmentId();
+  const multiplePullRequestsSupported = useSupportsMultiplePullRequests(environmentId);
   const environments = useEnvironmentIdentities();
   const machines = useEnvironmentMachines();
   const providerEntries = useAtomValue(sidebarProviderEntriesAtom);
@@ -802,6 +804,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 settlementSupported
                 snoozeSupported
                 pinningSupported
+                multiplePullRequestsSupported={multiplePullRequestsSupported}
                 isPinned={sample.pinned}
                 dropVerb={null}
                 dragOverPinned={false}

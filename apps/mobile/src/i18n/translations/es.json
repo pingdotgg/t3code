@@ -204,7 +204,7 @@
   "3e707505cd7d6d4c": "Las vistas previas de archivos en streaming no están disponibles en este entorno de ejecución.",
   "95ac1a1921fd831d": "Bot icon",
   "64a676562d4c4788": "Asks",
-  "0da905364846e5e6": "Owed",
+  "751493ddb261d70e": "To-dos",
   "92cfbde47f450292": "Status line",
   "afb67b894e12f1aa": "Next run",
   "3ee1ed582df66dd4": "Group",
@@ -3021,8 +3021,8 @@
   "e64a058cde21bcdc": "Actualiza el cliente y el servidor a versiones compatibles.",
   "2682ac8c9cb59733": "Error al subir. Toca para reintentar.",
   "e8e07f50232cd188": "0 bytes",
-  "afdd4f7405c2b82b": [["size"], " MB"],
   "355422b3b11276a5": [["size"], " KB"],
+  "afdd4f7405c2b82b": [["size"], " MB"],
   "de748d475a22455f": [["count"], " MB"],
   "6cb5e268412dbce5": [["count"], " KB"],
   "8393d630bdc22274": [
@@ -6148,11 +6148,15 @@
   "887ada5ce3e05577": "Quita los adjuntos del cuadro de mensaje antes de editar este mensaje.",
   "47405be6479f2642": "Hilo",
   "39727ba5f67a4a40": ["Hilo en ", ["label"]],
+  "adf5b34fa8c2558e": "No se pudo guardar el vídeo",
   "5d9ec13a4496fad2": "No se pudo guardar la imagen",
+  "803b8be95bc84f86": ["Guardado en ", ["folder"]],
   "3751256d2cd6d469": "Copiar ruta completa",
   "a8d56811af708de0": "Copiar ruta relativa",
   "e3c66e03f487e479": "Copiar URL",
   "dc739255cb39d311": "Abrir en el visor de archivos",
+  "bfea4e1c08096661": "Guardando vídeo…",
+  "aaa8d2ef5b9ce1ab": "Guardar vídeo",
   "185e40f146327a75": "Guardando imagen…",
   "e5d6452f7cc33d19": "Guardar imagen",
   "4a9289e77a1b2b26": "Abriendo la hoja para compartir…",
@@ -7330,11 +7334,6 @@
   "4999654db9f660b2": "Volver al documento",
   "5957c075ecbc3906": "Falló la vista previa",
   "c93f1b3dfbe58a92": "Demasiado grande para explorarlo aquí",
-  "c1d2d725cc63205d": [
-    "Se puede explorar hasta ",
-    ["size"],
-    ". Guarda el ZIP para abrirlo en otra app."
-  ],
   "ea130b171ebcb8cd": "Descarga cancelada",
   "bde787813659d239": "No se descargó el ZIP. Inténtalo de nuevo para listar sus archivos.",
   "b401dc3c2f7e61bb": "No se pudo descargar este ZIP",
@@ -7354,6 +7353,11 @@
     " con esta conexión."
   ],
   "38c6c6f018794713": "Descargando el ZIP para listar sus archivos.",
+  "c1d2d725cc63205d": [
+    "Se puede explorar hasta ",
+    ["size"],
+    ". Guarda el ZIP para abrirlo en otra app."
+  ],
   "d54c1e5dcbd19298": "Filtrar archivos del ZIP",
   "1b3dad9b33723237": [
     [

@@ -1430,10 +1430,9 @@ export function resolveFffNativeDependencies(
     );
   }
 
+  // Linux builds link glibc, so a musl host cannot start them and never loads fff's musl binary.
   return Object.fromEntries(
-    architectures.flatMap((architecture) =>
-      ["gnu", "musl"].map((libc) => [`@ff-labs/fff-bin-linux-${architecture}-${libc}`, version]),
-    ),
+    architectures.map((architecture) => [`@ff-labs/fff-bin-linux-${architecture}-gnu`, version]),
   );
 }
 

@@ -213,7 +213,7 @@
   "3e707505cd7d6d4c": "Streamende Dateivorschauen sind in dieser Laufzeitumgebung nicht verfügbar.",
   "95ac1a1921fd831d": "Bot icon",
   "64a676562d4c4788": "Asks",
-  "0da905364846e5e6": "Owed",
+  "751493ddb261d70e": "To-dos",
   "92cfbde47f450292": "Status line",
   "afb67b894e12f1aa": "Next run",
   "3ee1ed582df66dd4": "Group",
@@ -3055,8 +3055,8 @@
   "e64a058cde21bcdc": "Aktualisiere Client und Server auf kompatible Versionen.",
   "2682ac8c9cb59733": "Upload fehlgeschlagen. Zum Wiederholen tippen.",
   "e8e07f50232cd188": "0 Byte",
-  "afdd4f7405c2b82b": [["size"], " MB"],
   "355422b3b11276a5": [["size"], " KB"],
+  "afdd4f7405c2b82b": [["size"], " MB"],
   "de748d475a22455f": [["count"], " MB"],
   "6cb5e268412dbce5": [["count"], " KB"],
   "8393d630bdc22274": [
@@ -6205,11 +6205,15 @@
   "887ada5ce3e05577": "Entferne Anhänge aus dem Eingabefeld, bevor du diese Nachricht bearbeitest.",
   "47405be6479f2642": "Thread",
   "39727ba5f67a4a40": ["Thread auf ", ["label"]],
+  "adf5b34fa8c2558e": "Video konnte nicht gespeichert werden",
   "5d9ec13a4496fad2": "Bild konnte nicht gespeichert werden",
+  "803b8be95bc84f86": ["In ", ["folder"], " gespeichert"],
   "3751256d2cd6d469": "Vollständigen Pfad kopieren",
   "a8d56811af708de0": "Relativen Pfad kopieren",
   "e3c66e03f487e479": "URL kopieren",
   "dc739255cb39d311": "Im Dateibetrachter öffnen",
+  "bfea4e1c08096661": "Video wird gespeichert…",
+  "aaa8d2ef5b9ce1ab": "Video speichern",
   "185e40f146327a75": "Bild wird gespeichert…",
   "e5d6452f7cc33d19": "Bild speichern",
   "4a9289e77a1b2b26": "Teilen-Menü wird geöffnet…",
@@ -7391,11 +7395,6 @@
   "4999654db9f660b2": "Zurück zum Dokument",
   "5957c075ecbc3906": "Vorschau fehlgeschlagen",
   "c93f1b3dfbe58a92": "Zu groß zum Durchsuchen",
-  "c1d2d725cc63205d": [
-    "Durchsuchen funktioniert bis ",
-    ["size"],
-    ". Speichere die ZIP-Datei, um sie in einer anderen App zu öffnen."
-  ],
   "ea130b171ebcb8cd": "Download abgebrochen",
   "bde787813659d239": "Die ZIP-Datei wurde nicht heruntergeladen. Versuch es erneut, um ihre Dateien aufzulisten.",
   "b401dc3c2f7e61bb": "Diese ZIP-Datei konnte nicht heruntergeladen werden",
@@ -7418,6 +7417,11 @@
     " bei dieser Verbindung."
   ],
   "38c6c6f018794713": "Die ZIP-Datei wird heruntergeladen, damit ihre Dateien aufgelistet werden können.",
+  "c1d2d725cc63205d": [
+    "Durchsuchen funktioniert bis ",
+    ["size"],
+    ". Speichere die ZIP-Datei, um sie in einer anderen App zu öffnen."
+  ],
   "d54c1e5dcbd19298": "Dateien in der ZIP-Datei filtern",
   "1b3dad9b33723237": [
     [

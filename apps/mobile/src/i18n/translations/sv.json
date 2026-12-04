@@ -209,7 +209,7 @@
   "3e707505cd7d6d4c": "Strömmande förhandsvisning av filer är inte tillgänglig i den här körmiljön.",
   "95ac1a1921fd831d": "Bot icon",
   "64a676562d4c4788": "Asks",
-  "0da905364846e5e6": "Owed",
+  "751493ddb261d70e": "To-dos",
   "92cfbde47f450292": "Status line",
   "afb67b894e12f1aa": "Next run",
   "3ee1ed582df66dd4": "Group",
@@ -3004,8 +3004,8 @@
   "e64a058cde21bcdc": "Uppdatera klienten och servern till kompatibla versioner.",
   "2682ac8c9cb59733": "Uppladdningen misslyckades. Tryck för att försöka igen.",
   "e8e07f50232cd188": "0 byte",
-  "afdd4f7405c2b82b": [["size"], " MB"],
   "355422b3b11276a5": [["size"], " kB"],
+  "afdd4f7405c2b82b": [["size"], " MB"],
   "de748d475a22455f": [["count"], " MB"],
   "6cb5e268412dbce5": [["count"], " kB"],
   "8393d630bdc22274": [
@@ -6105,11 +6105,15 @@
   "887ada5ce3e05577": "Ta bort bilagor från inmatningsfältet innan du redigerar meddelandet.",
   "47405be6479f2642": "Tråd",
   "39727ba5f67a4a40": ["Tråd på ", ["label"]],
+  "adf5b34fa8c2558e": "Kunde inte spara videon",
   "5d9ec13a4496fad2": "Kunde inte spara bilden",
+  "803b8be95bc84f86": ["Sparad i ", ["folder"]],
   "3751256d2cd6d469": "Kopiera fullständig sökväg",
   "a8d56811af708de0": "Kopiera relativ sökväg",
   "e3c66e03f487e479": "Kopiera URL",
   "dc739255cb39d311": "Öppna i filvisaren",
+  "bfea4e1c08096661": "Sparar videon…",
+  "aaa8d2ef5b9ce1ab": "Spara video",
   "185e40f146327a75": "Sparar bilden…",
   "e5d6452f7cc33d19": "Spara bild",
   "4a9289e77a1b2b26": "Öppnar delningsbladet…",
@@ -7273,11 +7277,6 @@
   "4999654db9f660b2": "Tillbaka till dokumentet",
   "5957c075ecbc3906": "Förhandsvisningen misslyckades",
   "c93f1b3dfbe58a92": "För stor för att bläddra i här",
-  "c1d2d725cc63205d": [
-    "Bläddring fungerar upp till ",
-    ["size"],
-    ". Spara ZIP-filen för att öppna den i en annan app."
-  ],
   "ea130b171ebcb8cd": "Nedladdningen avbröts",
   "bde787813659d239": "ZIP-filen laddades inte ned. Försök igen för att lista dess filer.",
   "b401dc3c2f7e61bb": "Kunde inte ladda ned ZIP-filen",
@@ -7297,6 +7296,11 @@
     " med den här anslutningen."
   ],
   "38c6c6f018794713": "Laddar ned ZIP-filen så att dess filer kan listas.",
+  "c1d2d725cc63205d": [
+    "Bläddring fungerar upp till ",
+    ["size"],
+    ". Spara ZIP-filen för att öppna den i en annan app."
+  ],
   "d54c1e5dcbd19298": "Filtrera filer i ZIP",
   "1b3dad9b33723237": [
     [

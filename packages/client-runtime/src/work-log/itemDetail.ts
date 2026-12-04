@@ -205,6 +205,7 @@ function hasLossyJson(json: string): boolean {
     const value = Number(token);
     if (
       !Number.isFinite(value) ||
+      Object.is(value, -0) ||
       (Number.isInteger(value) && !Number.isSafeInteger(value)) ||
       decimalKey(token) !== decimalKey(String(value))
     ) {
