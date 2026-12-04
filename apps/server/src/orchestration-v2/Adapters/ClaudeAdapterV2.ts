@@ -2582,13 +2582,12 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
   return steps;
 }
 
-// Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
-// to reach for t3_background_wait.
+// Tells Claude when to reach for t3_background_wait and notify_user (both alwaysLoad).
 const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
 
-### Background work you wait on
+### Background work
 
-To wait for a background command or Monitor you started (tests, a build), call \`t3_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. Do not mark work you leave running, or PRs. Load deferred tools with ToolSearch first.
+Background commands wake you on their own; call \`t3_background_wait\` with \`taskIds: ["<id>"]\` to hold Working for autonomous work (tests, builds, scripts; not dev servers or PRs). Pass \`notifyUser: true\` or call \`notify_user\` if the user must act.
 `;
 
 // Claude 5.1+ returns text written before a tool call as a progress update, which the API
@@ -2914,6 +2913,7 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__orchestrator_capabilities",
   "mcp__t3-code__list_scheduled_tasks",
   "mcp__t3-code__t3_background_wait",
+  "mcp__t3-code__notify_user",
   "mcp__t3-code__t3_thread_list",
   "mcp__t3-code__t3_thread_wait",
   "mcp__t3-code__t3_worktree_status",

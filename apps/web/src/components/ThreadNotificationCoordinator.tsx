@@ -295,7 +295,8 @@ export function startThreadNotifications(
         requestId,
         settled,
         completedAt: settled ? completedAt : null,
-        backgroundWake: rawThread.latestRunBackgroundWake === true,
+        backgroundWake:
+          rawThread.latestRunBackgroundWake === true && rawThread.latestRunNotifyUser !== true,
       };
       next.set(thread.id, state);
       changed.push([prior, state]);

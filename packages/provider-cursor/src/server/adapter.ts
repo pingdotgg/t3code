@@ -1051,7 +1051,7 @@ interface ActiveCursorTurn {
 type CursorTurnUsage = NonNullable<Extract<InteractionUpdate, { type: "turn-ended" }>["usage"]>;
 
 const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS =
-  'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and T3 wakes you when the shell exits. Do not mark work you leave running, or PRs.';
+  'Background shells wake you when they exit; call `t3_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) to hold Working for autonomous work (tests, builds, scripts; not dev servers or PRs). Pass `notifyUser: true` or call `notify_user` if the user must act.';
 
 const BACKGROUND_SHELL_DETAIL_COMMAND_MAX_LENGTH = 200;
 

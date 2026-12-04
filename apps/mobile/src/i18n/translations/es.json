@@ -12823,5 +12823,40 @@
   "0ee67c40e79362f8": "Falta la carpeta de trabajo",
   "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
   "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
-  "6837963e9a802a65": "Carpeta actual"
+  "6837963e9a802a65": "Carpeta actual",
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Notificó al usuario ", ["count"], " vez"],
+        "other": ["Notificó al usuario ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó notificar al usuario ", ["count"], " vez"],
+        "other": ["Intentó notificar al usuario ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Notificó al usuario",
+        "declined": "Se rechazó notificar al usuario",
+        "failed": "No se pudo notificar al usuario",
+        "inProgress": "Notificando al usuario",
+        "other": "Notificando al usuario",
+        "stopped": "Se dejó de notificar al usuario"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Notificar al usuario"
 }

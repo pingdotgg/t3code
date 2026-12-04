@@ -12815,5 +12815,40 @@
   "0ee67c40e79362f8": "Pasta de trabalho ausente",
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
-  "6837963e9a802a65": "Pasta atual"
+  "6837963e9a802a65": "Pasta atual",
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Notificou o usuário ", ["count"], " vez"],
+        "other": ["Notificou o usuário ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou notificar o usuário ", ["count"], " vez"],
+        "other": ["Tentou notificar o usuário ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Notificou o usuário",
+        "declined": "Recusou-se a notificar o usuário",
+        "failed": "Falha ao notificar o usuário",
+        "inProgress": "Notificando o usuário",
+        "other": "Notificando o usuário",
+        "stopped": "Parou de notificar o usuário"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Notificar o usuário"
 }

@@ -803,6 +803,7 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
     case "thread-interrupt":
     case "workflow-stop":
     case "background-wait":
+    case "notify-user":
     case "schedule-create":
     case "schedule-update":
     case "schedule-delete":

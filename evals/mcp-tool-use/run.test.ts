@@ -5399,3 +5399,49 @@ it.each([
     [],
   );
 });
+
+it("grades backgroundHold and awaitedBackgroundTasks from real end-of-turn background state", () => {
+  const notifyExpect = { backgroundHold: false, awaitedBackgroundTasks: ["b9m4c2qp"] } as const;
+  assert.deepEqual(
+    failed(notifyExpect, {
+      calls: [],
+      text: "",
+      stopReason: "end_turn",
+      backgroundState: {
+        runningTaskIds: ["b9m4c2qp"],
+        awaitedTaskIds: ["b9m4c2qp"],
+        notifyUser: true,
+        holdsWorking: false,
+      },
+    }),
+    [],
+  );
+  assert.deepEqual(
+    failed(notifyExpect, {
+      calls: [],
+      text: "",
+      stopReason: "end_turn",
+      backgroundState: {
+        runningTaskIds: ["b9m4c2qp"],
+        awaitedTaskIds: ["b9m4c2qp"],
+        notifyUser: undefined,
+        holdsWorking: true,
+      },
+    }),
+    ["backgroundHold false"],
+  );
+  assert.deepEqual(
+    failed(notifyExpect, {
+      calls: [],
+      text: "",
+      stopReason: "end_turn",
+      backgroundState: {
+        runningTaskIds: ["b9m4c2qp"],
+        awaitedTaskIds: [],
+        notifyUser: undefined,
+        holdsWorking: false,
+      },
+    }),
+    ['awaitedBackgroundTasks ["b9m4c2qp"]'],
+  );
+});

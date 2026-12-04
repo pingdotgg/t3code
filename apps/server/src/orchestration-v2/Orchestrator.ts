@@ -732,6 +732,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "subagent.stop":
     case "run.interrupt":
     case "run.output.submit":
+    case "run.notify-user.set":
     case "queued-message.promote-to-steer":
     case "queued-run.start":
     case "queue.resume":
@@ -1783,6 +1784,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
+  // Claude can call an MCP tool during a self-started wake before T3 creates that wake's run.
+  const pendingWakeNotifyUserByThread = new Map<ThreadId, boolean>();
+  const takePendingWakeNotifyUser = (command: {
+    readonly threadId: ThreadId;
+    readonly notification?: unknown;
+    readonly creationSource?: string;
+  }): Pick<OrchestrationV2Run, "notifyUser"> => {
+    const pending = pendingWakeNotifyUserByThread.get(command.threadId);
+    pendingWakeNotifyUserByThread.delete(command.threadId);
+    const isProviderWake =
+      command.notification !== undefined || command.creationSource === "provider";
+    return isProviderWake && pending !== undefined ? { notifyUser: pending } : {};
+  };
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
   const { managedPolicy } = serverSettings;
   const runtimeModeCeiling: RuntimeModeCeiling | undefined =
@@ -9152,6 +9166,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...wakeWorkStartedAt(projection, command),
         ...(freshContext ? { freshContext: true } : {}),
         ...output,
+        ...takePendingWakeNotifyUser(command),
       };
       const attempt: OrchestrationV2RunAttempt = {
         id: attemptId,
@@ -10005,6 +10020,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
       ...wakeWorkStartedAt(projection, command),
       ...output,
+      ...takePendingWakeNotifyUser(command),
     };
     const attempt: OrchestrationV2RunAttempt = {
       id: attemptId,
@@ -13297,6 +13313,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: {
         runId: run.id,
         output: { value: command.value, submittedAt: DateTime.formatIso(now) },
+      },
+    });
+  });
+
+  const dispatchRunNotifyUserSet = Effect.fn("Orchestrator.dispatchRunNotifyUserSet")(function* (
+    command: Extract<OrchestrationV2InternalCommand, { readonly type: "run.notify-user.set" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const projection = yield* projectionStore
+      .getThreadRecords(command.threadId, ["runs"])
+      .pipe(mapDispatchError(command));
+    const run =
+      command.runId !== undefined
+        ? projection.runs.find((candidate) => candidate.id === command.runId)
+        : projection.runs.findLast(isActiveRun);
+    if (run === undefined) {
+      if (command.runId !== undefined) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Run ${command.runId} was not found.`,
+        });
+      }
+      pendingWakeNotifyUserByThread.set(command.threadId, command.notifyUser);
+      return;
+    }
+    if (!isActiveRun(run) && run.status !== "completed") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Run ${run.id} is ${run.status} and cannot update user notification.`,
+      });
+    }
+    pendingWakeNotifyUserByThread.delete(command.threadId);
+    const now = yield* DateTime.now;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "run.notify-user-updated",
+      threadId: command.threadId,
+      runId: run.id,
+      ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        runId: run.id,
+        notifyUser: command.notifyUser,
       },
     });
   });
@@ -16921,6 +16985,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       }
       case "thread.delete": {
+        pendingWakeNotifyUserByThread.delete(command.threadId);
         const now = yield* DateTime.now;
         const planDeletion = Effect.fn("Orchestrator.planDeletion")(function* (
           deletion: typeof command,
@@ -17165,6 +17230,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         break;
       case "thread.stop":
+        pendingWakeNotifyUserByThread.delete(command.threadId);
         cancelUnsettledEffects = yield* dispatchThreadStop(command, events, effects);
         break;
       case "queued-message.promote-to-steer":
@@ -17305,6 +17371,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "run.output.submit":
         yield* dispatchRunOutputSubmit(command, events);
+        break;
+      case "run.notify-user.set":
+        yield* dispatchRunNotifyUserSet(command, events);
         break;
       case "checkpoint.rollback":
         yield* dispatchCheckpointRollback(command, events, effects);
@@ -17511,6 +17580,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "subagent.stop" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
+          // An early wake may record notifyUser before T3 creates that wake's run.
+          command.type === "run.notify-user.set" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({

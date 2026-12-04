@@ -70,6 +70,7 @@ import {
   latestNativeContextUsage,
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
+  activeBackgroundHoldNote,
   deliverContextHandoffs,
   isSlashCommandMessage,
   withInlineContext,
@@ -2547,7 +2548,14 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          const backgroundHoldNote =
+            compact ||
+            slashCommand ||
+            turnInput.resume ||
+            projection.thread.lineage.parentThreadId !== null
+              ? ""
+              : activeBackgroundHoldNote(targetThread.pendingBackgroundTasks ?? []);
+          const context = [delivery.context, sideChatContext, restartNote, backgroundHoldNote]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

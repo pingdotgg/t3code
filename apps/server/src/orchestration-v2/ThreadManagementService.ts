@@ -549,9 +549,21 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly taskIds: ReadonlyArray<string>;
     readonly awaited: boolean;
+    readonly notifyUser?: boolean;
   }) => Effect.Effect<
-    { readonly matched: ReadonlyArray<string>; readonly unmatched: ReadonlyArray<string> },
+    {
+      readonly matched: ReadonlyArray<string>;
+      readonly unmatched: ReadonlyArray<string>;
+      readonly notifyUser?: boolean;
+    },
     ThreadManagementBackgroundWaitError
+  >;
+  readonly setRunNotifyUser: (input: {
+    readonly threadId: ThreadId;
+    readonly notifyUser: boolean;
+  }) => Effect.Effect<
+    { readonly notifyUser: boolean },
+    Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
   readonly stopDelegatedTasks: (input: {
     readonly remoteDispatch?: Orchestrator.OrchestratorV2["Service"]["dispatch"];
@@ -1731,6 +1743,22 @@ const make = Effect.gen(function* () {
     (effect, input) => effect.pipe((effect) => threadDispatch.withLock(input.threadId, effect)),
   );
 
+  let notifyUserCommandSeq = 0;
+
+  const setRunNotifyUser: ThreadManagementServiceShape["setRunNotifyUser"] = Effect.fn(
+    "ThreadManagementService.setRunNotifyUser",
+  )(function* (input) {
+    yield* dispatch({
+      type: "run.notify-user.set",
+      commandId: CommandId.make(
+        `server:notify-user:${input.threadId}:${yield* Clock.currentTimeMillis}:${++notifyUserCommandSeq}`,
+      ),
+      threadId: input.threadId,
+      notifyUser: input.notifyUser,
+    });
+    return { notifyUser: input.notifyUser };
+  });
+
   const awaitBackgroundTasks: ThreadManagementServiceShape["awaitBackgroundTasks"] = Effect.fn(
     "ThreadManagementService.awaitBackgroundTasks",
   )(function* (input) {
@@ -1782,8 +1810,27 @@ const make = Effect.gen(function* () {
         reason: "unmatched",
       });
     }
+    if (input.notifyUser !== undefined) {
+      yield* setRunNotifyUser({
+        threadId: input.threadId,
+        notifyUser: input.notifyUser,
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ThreadManagementBackgroundWaitError({
+              threadId: input.threadId,
+              reason: "failed",
+              cause,
+            }),
+        ),
+      );
+    }
     const matchedIds = new Set(matched);
-    return { matched, unmatched: input.taskIds.filter((taskId) => !matchedIds.has(taskId)) };
+    return {
+      matched,
+      unmatched: input.taskIds.filter((taskId) => !matchedIds.has(taskId)),
+      ...(input.notifyUser === undefined ? {} : { notifyUser: input.notifyUser }),
+    };
   });
 
   // Mirrors what Orchestrator's thread.stop would change; a clause missing here leaves that work running.
@@ -2043,6 +2090,7 @@ const make = Effect.gen(function* () {
     stopWorkflow,
     forceStopThread,
     awaitBackgroundTasks,
+    setRunNotifyUser,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
     cancelDelegatedTask: orchestrator.cancelDelegatedTask,

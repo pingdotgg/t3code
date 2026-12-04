@@ -22429,5 +22429,40 @@
         "other": [["count"], " más esperan fuera de este filtro."]
       }
     ]
-  ]
+  ],
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Notificó al usuario ", ["count"], " vez"],
+        "other": ["Notificó al usuario ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó notificar al usuario ", ["count"], " vez"],
+        "other": ["Intentó notificar al usuario ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Notificó al usuario",
+        "declined": "Se rechazó notificar al usuario",
+        "failed": "No se pudo notificar al usuario",
+        "inProgress": "Notificando al usuario",
+        "other": "Notificando al usuario",
+        "stopped": "Se dejó de notificar al usuario"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Notificar al usuario"
 }

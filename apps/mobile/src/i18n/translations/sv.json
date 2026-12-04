@@ -12688,5 +12688,40 @@
   "0ee67c40e79362f8": "Arbetsmappen saknas",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "6837963e9a802a65": "Nuvarande mapp",
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Meddelade användaren ", ["count"], " gång"],
+        "other": ["Meddelade användaren ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte meddela användaren ", ["count"], " gång"],
+        "other": ["Försökte meddela användaren ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Meddelade användaren",
+        "declined": "Avböjde att meddela användaren",
+        "failed": "Kunde inte meddela användaren",
+        "inProgress": "Meddelar användaren",
+        "other": "Meddelar användaren",
+        "stopped": "Slutade meddela användaren"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Meddela användaren"
 }

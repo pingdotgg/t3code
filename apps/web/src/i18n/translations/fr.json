@@ -22540,5 +22540,40 @@
         "other": [["count"], " autres attendent hors de ce filtre."]
       }
     ]
-  ]
+  ],
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Utilisateur notifié ", ["count"], " fois"],
+        "other": ["Utilisateur notifié ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de notifier l’utilisateur ", ["count"], " fois"],
+        "other": ["Tentative de notifier l’utilisateur ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Utilisateur notifié",
+        "declined": "Refus de notifier l’utilisateur",
+        "failed": "Impossible de notifier l’utilisateur",
+        "inProgress": "Notification de l’utilisateur",
+        "other": "Notification de l’utilisateur",
+        "stopped": "Arrêt de la notification de l’utilisateur"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Notifier l’utilisateur"
 }

@@ -22137,5 +22137,40 @@
         "other": [["count"], " more wait outside this filter."]
       }
     ]
-  ]
+  ],
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Notified the user ", ["count"], " time"],
+        "other": ["Notified the user ", ["count"], " times"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to notify the user ", ["count"], " time"],
+        "other": ["Tried to notify the user ", ["count"], " times"]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Notified the user",
+        "declined": "Declined to notify the user",
+        "failed": "Failed to notify the user",
+        "inProgress": "Notifying the user",
+        "other": "Notifying the user",
+        "stopped": "Stopped notifying the user"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Notify the user"
 }

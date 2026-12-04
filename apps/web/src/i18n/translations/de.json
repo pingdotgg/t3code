@@ -22496,5 +22496,40 @@
         "other": [["count"], " weitere warten außerhalb dieses Filters."]
       }
     ]
-  ]
+  ],
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Nutzer ", ["count"], "-mal benachrichtigt"],
+        "other": ["Nutzer ", ["count"], "-mal benachrichtigt"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, den Nutzer ", ["count"], "-mal zu benachrichtigen"],
+        "other": ["Versucht, den Nutzer ", ["count"], "-mal zu benachrichtigen"]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Nutzer benachrichtigt",
+        "declined": "Benachrichtigen des Nutzers abgelehnt",
+        "failed": "Nutzer konnte nicht benachrichtigt werden",
+        "inProgress": "Nutzer wird benachrichtigt",
+        "other": "Nutzer wird benachrichtigt",
+        "stopped": "Benachrichtigen des Nutzers abgebrochen"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Nutzer benachrichtigen"
 }

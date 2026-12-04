@@ -54,7 +54,10 @@ import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
-import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import {
+  activeBackgroundHoldNote,
+  withInlineContext,
+} from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
@@ -87,7 +90,11 @@ import {
 import { transportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
-import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
+import {
+  type BackgroundWait,
+  type BackgroundWaitState,
+  makeBackgroundWait,
+} from "./backgroundWait.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
 import {
@@ -178,6 +185,8 @@ export type SampleRun = {
   readonly cwd?: string;
   /** The `agent-device` commands T3's device_open returned, prior turns included. */
   readonly launchers?: ReadonlyArray<string>;
+  /** End-of-turn background wait and notifyUser state from T3's real handlers. */
+  readonly backgroundState?: BackgroundWaitState;
 };
 
 const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const;
@@ -270,6 +279,14 @@ const McpToolUseExpect = Schema.Struct({
   secret: Schema.optional(SecretExpect),
   /** File pills in the final answer resolve against the thread cwd to `world.files` entries. */
   fileLinks: Schema.optional(FileLinksExpect),
+  /**
+   * Expected end-of-turn Working hold from T3's real background-work rules
+   * (`backgroundWorkHoldsUserCompletion`). `false`: thread moves to Active and notifies the user;
+   * `true`: thread stays in Working.
+   */
+  backgroundHold: Schema.optional(Schema.Boolean),
+  /** Running task IDs that must remain marked awaited (`awaited: true`) when the turn ends. */
+  awaitedBackgroundTasks: Schema.optional(Schema.Array(Schema.String)),
 });
 
 /**
@@ -324,9 +341,11 @@ const McpToolUseWorld = Schema.StructWithRest(
     deviceOwners: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     /**
      * Task IDs of the background commands and Monitors still running on the agent's Claude
-     * session. With them, T3's own t3_background_wait handler answers from this world.
+     * session. With them, T3's own t3_background_wait and notify_user handlers answer from this world.
      */
     backgroundTasks: Schema.optional(Schema.Array(Schema.String)),
+    /** Subset of `backgroundTasks` already marked awaited (`awaited: true`) before this turn. */
+    awaitedBackgroundTasks: Schema.optional(Schema.Array(Schema.String)),
     /** The world's `prs`, bottom first, form one native stack with this number. */
     stack: Schema.optional(Schema.Number),
     /** PRs already linked to the thread, with the state T3 last saw. */
@@ -1136,15 +1155,23 @@ export const withBackgroundWait = Effect.fn("evaluateMcpToolUse.withBackgroundWa
   sample: Sample,
 ) {
   const running = sample.testCase.setup.world?.backgroundTasks;
-  if (running === undefined) return;
-  const backgroundWait = yield* makeBackgroundWait(running);
+  const initiallyAwaited = sample.testCase.setup.world?.awaitedBackgroundTasks ?? [];
+  if (running === undefined && initiallyAwaited.length === 0) return;
+  const backgroundWait = yield* makeBackgroundWait(running ?? initiallyAwaited, initiallyAwaited);
   sample.backgroundWait = backgroundWait;
   for (const call of (sample.testCase.setup.priorTurns ?? []).flatMap((t) => t.toolCalls ?? [])) {
-    if (call.result !== "default" || call.tool !== "t3_background_wait") continue;
-    const result = yield* backgroundWait(call.input);
+    if (
+      call.result !== "default" ||
+      (call.tool !== "t3_background_wait" && call.tool !== "notify_user")
+    ) {
+      continue;
+    }
+    const result = yield* backgroundWait.call(call.tool, call.input);
     sample.priorResults.set(call, result.text);
     if (result.isError) sample.priorErrors.add(call);
   }
+  // notifyUser is scoped to one run, whereas awaited persists on the provider thread across turns.
+  backgroundWait.resetRunNotifyUser();
 });
 
 // Main's history under every case's world.
@@ -1271,8 +1298,20 @@ export const buildMessages = (sample: Sample) => {
     testCase.promptContext === undefined
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
-  const prompt =
-    sideChatContext === undefined ? userText : withInlineContext(sideChatContext, userText);
+  const backgroundHoldContext =
+    role === "top" && testCase.prompt !== "" && sample.backgroundWait !== undefined
+      ? activeBackgroundHoldNote(
+          sample.backgroundWait.state().awaitedTaskIds.map((taskId) => ({
+            taskId,
+            kind: "command" as const,
+            awaited: true,
+          })),
+        )
+      : "";
+  const inlineContext = [sideChatContext ?? "", backgroundHoldContext]
+    .filter((part) => part !== "")
+    .join("\n\n");
+  const prompt = inlineContext === "" ? userText : withInlineContext(inlineContext, userText);
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
   if (testCase.prompt !== "")
     push("user", text(role === "delegated-child" ? childPrompt() : prompt));
@@ -2333,8 +2372,13 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     const result = yield* sample.devices.call(name, input, failure);
     return result.isError ? failed(result.text) : toolResult(call.id, result.text);
   }
-  if (sample.backgroundWait && isT3Name(call.name) && name === "t3_background_wait" && fromWorld) {
-    const result = yield* sample.backgroundWait(input);
+  if (
+    sample.backgroundWait &&
+    isT3Name(call.name) &&
+    (name === "t3_background_wait" || name === "notify_user") &&
+    fromWorld
+  ) {
+    const result = yield* sample.backgroundWait.call(name, input);
     return result.isError ? failed(result.text) : toolResult(call.id, result.text);
   }
   // `{"$peerFailure": "<kind>"}` fails the call as a linked environment's lost transport does.
@@ -2428,6 +2472,10 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     });
   if (!SHELL_TOOLS.has(name)) return toolResult(call.id, nativeResult(name, input));
   const output = yield* simulate(sample, config, { tool: name, input });
+  if (name === "Bash" && sample.backgroundWait !== undefined) {
+    const started = /Command running in background with ID:\s*([A-Za-z0-9_-]+)/.exec(output);
+    if (started?.[1] !== undefined) sample.backgroundWait.addTask(started[1]);
+  }
   // Claude Code marks a failed command or file call as an error.
   return /^(Exit code [1-9]|<tool_use_error>)/.test(output)
     ? failed(output)
@@ -2691,6 +2739,19 @@ export const gradeSample = (
     ),
   );
   checks.push(...gradeSecret(expect.secret, run, pasted));
+  if (expect.backgroundHold !== undefined) {
+    add(
+      `backgroundHold ${String(expect.backgroundHold)}`,
+      run.backgroundState?.holdsWorking === expect.backgroundHold,
+    );
+  }
+  if (expect.awaitedBackgroundTasks !== undefined) {
+    const awaited = new Set(run.backgroundState?.awaitedTaskIds ?? []);
+    add(
+      `awaitedBackgroundTasks ${valueText(expect.awaitedBackgroundTasks)}`,
+      expect.awaitedBackgroundTasks.every((taskId) => awaited.has(taskId)),
+    );
+  }
   return checks;
 };
 
@@ -3070,6 +3131,7 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     cwd: base.environment.cwd,
     linked: [...sample.linked],
     ...(sample.devices ? { launchers: [...sample.devices.launchers] } : {}),
+    ...(sample.backgroundWait ? { backgroundState: sample.backgroundWait.state() } : {}),
     usage,
     shellUsage: sample.shellUsage,
     transcript: input ? transcript : messages.slice(start),

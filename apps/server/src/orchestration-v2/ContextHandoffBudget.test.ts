@@ -29,7 +29,7 @@ import {
   historicalMessage,
 } from "@t3tools/provider-core/server/handoffBudget";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
-import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
+import { activeBackgroundHoldNote, deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeHandoff = Schema.decodeUnknownSync(OrchestrationV2ContextHandoff);
@@ -851,4 +851,24 @@ describe("handoff delivery", () => {
       assert.equal(calls, 0);
     }),
   );
+
+  it("formats an inline background hold note only for awaited commands and monitors", () => {
+    assert.equal(activeBackgroundHoldNote([]), "");
+    assert.equal(
+      activeBackgroundHoldNote([
+        { taskId: "dev-server", kind: "command" },
+        { taskId: "watchdog", kind: "monitor" },
+        { taskId: "child-agent", kind: "subagent" },
+      ]),
+      "",
+    );
+    const note = activeBackgroundHoldNote([
+      { taskId: "dev-server", kind: "command" },
+      { taskId: "bw1a2b3c4", kind: "command", awaited: true },
+      { taskId: "bm9z1q2w3", kind: "monitor", awaited: true },
+    ]);
+    assert.include(note, "bw1a2b3c4, bm9z1q2w3");
+    assert.notInclude(note, "dev-server");
+    assert.include(note, "`notify_user`");
+  });
 });

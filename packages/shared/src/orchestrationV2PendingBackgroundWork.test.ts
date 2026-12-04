@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { ProviderInstanceId, ProviderThreadId } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
+  backgroundWorkHoldsUserCompletion,
   derivePendingBackgroundWork,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
@@ -14,6 +15,30 @@ describe("backgroundWorkHoldsCompletion", () => {
     ["a subagent", true, [{ taskId: "review", kind: "subagent" }]],
   ] as const)("with %s pending, holds completion: %s", (_case, holds, tasks) => {
     expect(backgroundWorkHoldsCompletion(tasks)).toBe(holds);
+    expect(backgroundWorkHoldsUserCompletion({ pendingBackgroundTasks: tasks })).toBe(holds);
+    expect(
+      backgroundWorkHoldsUserCompletion({
+        pendingBackgroundTasks: tasks,
+        latestRunNotifyUser: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("releases a monitor progress wake when the run requested user notification", () => {
+    const tasks = [{ taskId: "tail", kind: "monitor" as const }];
+    expect(
+      monitorHoldsWakeCompletion({
+        latestRunBackgroundWake: true,
+        pendingBackgroundTasks: tasks,
+      }),
+    ).toBe(true);
+    expect(
+      monitorHoldsWakeCompletion({
+        latestRunBackgroundWake: true,
+        latestRunNotifyUser: true,
+        pendingBackgroundTasks: tasks,
+      }),
+    ).toBe(false);
   });
 });
 
