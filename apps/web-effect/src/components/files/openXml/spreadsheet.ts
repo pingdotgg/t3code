@@ -1190,6 +1190,25 @@ export function openWorkbook<E extends WorkbookEngine>(options: {
   };
 }
 
+/** The sheet tab a key moves to from `current`, or -1; modified keys stay with the browser. */
+export const sheetTabFor = (
+  event: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey" | "isComposing">,
+  current: number,
+  count: number,
+) => {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing)
+    return -1;
+  return event.key === "ArrowRight"
+    ? (current + 1) % count
+    : event.key === "ArrowLeft"
+      ? (current + count - 1) % count
+      : event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? count - 1
+          : -1;
+};
+
 /** apps/web's Spreadsheet: the workbook worker's sheets as scrolling grids, with sheet tabs. */
 export function mountSpreadsheet(
   node: HTMLElement,
@@ -1312,17 +1331,7 @@ export function mountSpreadsheet(
 
   tablist.addEventListener("keydown", (event) => {
     const current = buttons.findIndex((button) => button === event.target);
-    const count = tabs.length;
-    const next =
-      event.key === "ArrowRight"
-        ? (current + 1) % count
-        : event.key === "ArrowLeft"
-          ? (current + count - 1) % count
-          : event.key === "Home"
-            ? 0
-            : event.key === "End"
-              ? count - 1
-              : -1;
+    const next = sheetTabFor(event, current, tabs.length);
     if (next < 0) return;
     event.preventDefault();
     const tab = tabs[next];

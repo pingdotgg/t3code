@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 
 import { messagesFor } from "../../../i18n/messages.ts";
-import { openWorkbook, type SheetLayout, type WorkbookEngine } from "./spreadsheet.ts";
+import { openWorkbook, sheetTabFor, type SheetLayout, type WorkbookEngine } from "./spreadsheet.ts";
 
 const layoutOf = (sheet: number): SheetLayout => ({
   info: {
@@ -84,4 +84,11 @@ it("other sheets still open after a sheet times out", async () => {
   await switched;
   assert.deepStrictEqual(shown, [0, 0, 2]);
   workbook.close();
+});
+
+it("leaves modified arrow keys on sheet tabs to the browser", () => {
+  const key = { key: "ArrowRight", altKey: false, ctrlKey: false, metaKey: false, shiftKey: false };
+  assert.strictEqual(sheetTabFor({ ...key, isComposing: false }, 0, 3), 1);
+  for (const modifier of ["altKey", "ctrlKey", "metaKey", "shiftKey", "isComposing"] as const)
+    assert.strictEqual(sheetTabFor({ ...key, isComposing: false, [modifier]: true }, 0, 3), -1);
 });
