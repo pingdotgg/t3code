@@ -30,20 +30,21 @@ export function pullRequestMediaSource(url: string, location: PullRequestMediaLo
 }
 
 /**
- * The request for an image the markdown renderer loads itself. Host media needs the environment's
- * credentials, so it fails rather than load unauthorized; null loads any other image as written.
+ * The request for an image the markdown renderer loads itself, matching `PullRequestMedia`: host
+ * media goes through the environment's credentials, and null loads the image as written.
  */
 export async function pullRequestImageRequest(
   url: string,
   location: PullRequestMediaLocation | null,
-  authorize: (environmentId: EnvironmentId, resource: AssetResource) => Promise<string | null>,
+  authorize: (environmentId: EnvironmentId, resource: AssetResource) => Promise<AssetUrlState>,
 ): Promise<{ readonly uri: string } | null> {
   const source = pullRequestMediaSource(url, location);
   const resource = "resource" in source ? source.resource : undefined;
   if (location === null || resource === undefined) return null;
-  const uri = await authorize(location.environmentId, resource);
-  if (uri === null) throw new Error("Could not authorize pull request image");
-  return { uri };
+  const media = pullRequestMediaUri(url, true, await authorize(location.environmentId, resource));
+  if (!media.proxied) return null;
+  if (media.uri === null) throw new Error("Could not authorize pull request image");
+  return { uri: media.uri };
 }
 
 export function pullRequestImageSource(
