@@ -245,6 +245,29 @@ export const makeAdapter: Effect.Effect<
     };
   });
 
+  // Bounds the whole wake, the reads before the resume included, so a caller can budget for it.
+  const withWakeDeadline = <E, R>(
+    effect: Effect.Effect<SandboxWakeResponse, E, R>,
+    request: SandboxWakeRequest,
+  ) =>
+    effect.pipe(
+      Effect.timeoutOption(Duration.millis(request.timeoutMs ?? config.defaultWakeTimeoutMs)),
+      Effect.flatMap(
+        Option.match({
+          onNone: () =>
+            Effect.fail(
+              new SandboxProvider.SandboxWakeError({
+                environmentId: request.environmentId,
+                providerKind: DAYTONA_V2_PROVIDER_KIND,
+                externalId: request.ref.externalId,
+                reason: "timeout",
+              }),
+            ),
+          onSome: Effect.succeed,
+        }),
+      ),
+    );
+
   const wake = Effect.fn("DaytonaV2SandboxProvider.wake")(function* (
     request: SandboxWakeRequest,
   ): Effect.fn.Return<
@@ -351,17 +374,8 @@ export const makeAdapter: Effect.Effect<
       }
     });
 
-    const settled = yield* wakeUntilRunning.pipe(Effect.timeoutOption(Duration.millis(timeoutMs)));
-    if (Option.isNone(settled)) {
-      return yield* new SandboxProvider.SandboxWakeError({
-        environmentId: request.environmentId,
-        providerKind: DAYTONA_V2_PROVIDER_KIND,
-        externalId: request.ref.externalId,
-        reason: "timeout",
-      });
-    }
-    return settled.value;
-  });
+    return yield* wakeUntilRunning;
+  }, withWakeDeadline);
 
   const pause = Effect.fn("DaytonaV2SandboxProvider.pause")(function* (
     request: SandboxPauseRequest,

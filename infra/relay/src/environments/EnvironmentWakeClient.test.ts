@@ -14,7 +14,7 @@ const _assertRpcClientCompatible = (client: EnvironmentWakeClient.EnvironmentWak
 void _assertRpcClientCompatible;
 
 describe("EnvironmentWakeClient.layerRpc", () => {
-  it.effect("forwards wake outcomes and maps RPC errors to EnvironmentWakeError", () => {
+  it.effect("forwards outcomes, maps wake errors, skips an unreachable worker", () => {
     const rpcClient: EnvironmentWakeClient.EnvironmentWakeRpcInvoker = {
       wake: (target) => {
         if (target.environmentId === "env-timeout") {
@@ -69,16 +69,9 @@ describe("EnvironmentWakeClient.layerRpc", () => {
         });
       }
 
-      const rpcDown = yield* Effect.result(
-        wakeClient.wake({ userId: "user-1", environmentId: "env-rpc-down" }),
-      );
-      expect(Result.isFailure(rpcDown)).toBe(true);
-      if (Result.isFailure(rpcDown)) {
-        expect(rpcDown.failure).toMatchObject({
-          environmentId: "env-rpc-down",
-          reason: "wake_failed",
-        });
-      }
+      expect(yield* wakeClient.wake({ userId: "user-1", environmentId: "env-rpc-down" })).toEqual({
+        outcome: "noop",
+      });
 
       expect(
         yield* wakeClient.retainIdleTunnel({ userId: "user-1", environmentId: "env-sandbox" }),
@@ -91,6 +84,24 @@ describe("EnvironmentWakeClient.layerRpc", () => {
       ).toBe(true);
     }).pipe(Effect.provide(EnvironmentWakeClient.layerRpc(rpcClient)));
   });
+
+  it.effect("connects without a wake when the wake RPC stalls", () =>
+    Effect.gen(function* () {
+      const wakeClient = yield* EnvironmentWakeClient.EnvironmentWakeClient;
+      const wake = yield* Effect.forkChild(
+        wakeClient.wake({ userId: "user-1", environmentId: "env-stalled" }),
+      );
+      yield* TestClock.adjust("14 seconds");
+      expect(yield* Fiber.join(wake)).toEqual({ outcome: "noop" });
+    }).pipe(
+      Effect.provide(
+        EnvironmentWakeClient.layerRpc({
+          wake: () => Effect.never,
+          retainIdleTunnel: () => Effect.never,
+        }),
+      ),
+    ),
+  );
 
   it.effect("retains the tunnel when the retention lookup stalls", () =>
     Effect.gen(function* () {

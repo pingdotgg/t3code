@@ -10,6 +10,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as RpcClient from "effect/rpc/RpcClient";
 import type * as RpcClientError from "effect/rpc/RpcClientError";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
@@ -81,6 +82,9 @@ export const layerNoop = Layer.succeed(
 
 const isEnvironmentWakeRpcError = Schema.is(EnvironmentWakeRpcError);
 
+/** With the 10 s credential mint that follows, stays inside the client's 25 s connect deadline. */
+const WAKE_RPC_TIMEOUT = Duration.seconds(14);
+
 /**
  * Adapts a bound `EnvironmentWakeRpcs` RPC client (e.g. from
  * `Cloudflare.RpcWorker.bind(SandboxWakeWorker)`) into `EnvironmentWakeClient`.
@@ -89,20 +93,33 @@ export const layerRpc = (client: EnvironmentWakeRpcInvoker) =>
   Layer.succeed(
     EnvironmentWakeClient,
     EnvironmentWakeClient.of({
+      // Every connect asks the worker, and most environments are not sandboxes. A worker that
+      // cannot be reached or stalls must not fail them, so the connect goes on without a wake.
+      // Only the worker's own answer that a wake failed stops the connect.
       wake: Effect.fn("EnvironmentWakeClient.wake")(function* (target) {
+        const skipWake = (error: string) =>
+          Effect.logWarning("Environment wake RPC unavailable; connecting without a wake", {
+            environmentId: target.environmentId,
+            error,
+          }).pipe(Effect.as({ outcome: "noop" as const }));
         return yield* client.wake(target).pipe(
-          Effect.mapError((error) =>
+          Effect.timeoutOption(WAKE_RPC_TIMEOUT),
+          Effect.flatMap(
+            Option.match({
+              onNone: () => skipWake("timed out"),
+              onSome: (result) => Effect.succeed(result),
+            }),
+          ),
+          Effect.catch((error) =>
             isEnvironmentWakeRpcError(error)
-              ? new EnvironmentWakeError({
-                  environmentId: target.environmentId,
-                  reason: error.reason,
-                  cause: error,
-                })
-              : new EnvironmentWakeError({
-                  environmentId: target.environmentId,
-                  reason: "wake_failed",
-                  cause: error,
-                }),
+              ? Effect.fail(
+                  new EnvironmentWakeError({
+                    environmentId: target.environmentId,
+                    reason: error.reason,
+                    cause: error,
+                  }),
+                )
+              : skipWake(String(error)),
           ),
         );
       }),

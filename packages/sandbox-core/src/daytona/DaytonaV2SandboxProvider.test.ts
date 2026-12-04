@@ -288,6 +288,21 @@ describe("DaytonaV2SandboxProvider", () => {
     });
   });
 
+  it.effect("fails wake with timeout when the read before the resume stalls", () => {
+    const client = makeFakeCreateSandboxClient({ get: () => Effect.never });
+
+    return Effect.gen(function* () {
+      const provider = yield* SandboxProvider.SandboxProvider;
+      const fiber = yield* Effect.forkChild(
+        Effect.result(provider.wake({ environmentId: ENV_ID, ref: REF, timeoutMs: 500 })),
+      );
+      yield* TestClock.adjust("500 millis");
+      const result = yield* Fiber.join(fiber);
+
+      expect(Result.isFailure(result) && result.failure).toMatchObject({ reason: "timeout" });
+    }).pipe(Effect.provide(layerProviderTest(client)));
+  });
+
   it.effect("fails wake with timeout when sandbox never reaches running", () => {
     const client = makeFakeCreateSandboxClient({
       get: () =>
