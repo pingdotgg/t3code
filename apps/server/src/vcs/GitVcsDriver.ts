@@ -783,11 +783,29 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       maxOutputBytes,
     }).pipe(Effect.catchIf(isMissingExecutable, () => Effect.succeed(null)));
     if (result === null) return null;
+    // A bare repo answers "false" (Git before 2.38 then fails on --show-toplevel). So does a repository
+    // whose core.worktree points elsewhere, which is misconfigured, not absent.
+    if (result.stdout.startsWith("false")) {
+      const coreWorkTree = yield* gitCommand(
+        vcsProcess,
+        operation,
+        cwd,
+        ["config", "--get", "core.worktree"],
+        { env: { LC_ALL: "C" }, allowNonZeroExit: true, timeoutMs: 5_000, maxOutputBytes: 4_096 },
+      );
+      const configured = coreWorkTree.exitCode === 0 ? coreWorkTree.stdout.trim() : "";
+      if (configured === "") return null;
+      return yield* new VcsProcessExitError({
+        operation: WORK_TREE_PROBE_OPERATION,
+        command: "git rev-parse",
+        cwd,
+        exitCode: result.exitCode,
+        detail: `The repository's core.worktree (${configured}) points outside this folder. Unset it with \`git config --unset core.worktree\`.`,
+      });
+    }
     if (result.exitCode === 0) return result.stdout;
-    // Git before 2.38 answers "false" for a bare repo, then fails on --show-toplevel.
     // Match line prefixes only: a path inside a diagnostic may contain the same words.
     if (
-      result.stdout.startsWith("false") ||
       hasStderrLine(result.stderr, [
         "fatal: not a git repository",
         "fatal: cannot use bare repository",

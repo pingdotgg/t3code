@@ -232,10 +232,14 @@ export class ThreadLaunchNotRepositoryError extends Schema.TaggedError<ThreadLau
     projectId: ProjectId,
     projectTitle: Schema.String,
     workspaceRoot: Schema.String,
+    /** Git's reason when it found a repository it cannot use. */
+    detail: Schema.optional(Schema.String),
   },
 ) {
   override get message(): string {
-    return `Project "${this.projectTitle}" (${this.workspaceRoot}) is not a Git repository.`;
+    return this.detail === undefined
+      ? `Project "${this.projectTitle}" (${this.workspaceRoot}) is not a Git repository.`
+      : `Git cannot use the repository of project "${this.projectTitle}" (${this.workspaceRoot}): ${this.detail}`;
   }
 }
 
@@ -495,12 +499,22 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
-    if (repositoryRoot === null)
+    if (repositoryRoot === null) {
+      // The registry reports a repository Git cannot read as none; ask Git directly for its reason.
+      const detail = yield* checkpointStore.isGitRepository(cwd).pipe(
+        Effect.match({
+          onSuccess: () => undefined,
+          onFailure: (error) =>
+            error._tag === "VcsProcessExitError" ? error.detail : error.message,
+        }),
+      );
       return yield* new ThreadLaunchNotRepositoryError({
         projectId: project.id,
         projectTitle: project.title,
         workspaceRoot: cwd,
+        ...(detail === undefined ? {} : { detail }),
       });
+    }
     const baseResolves =
       hasBaseCommit ||
       (yield* Effect.gen(function* () {

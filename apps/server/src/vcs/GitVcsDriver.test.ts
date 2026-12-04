@@ -3468,8 +3468,10 @@ it.effect("GitVcsDriver names a core.worktree that moves the work tree out of th
     yield* runGit(cwd, ["config", "--local", "core.worktree", linked]);
     const driver = yield* GitVcsDriver.makeVcsDriverShape();
 
-    for (const probe of [driver.isInsideWorkTree(cwd), driver.detectRepository(cwd)]) {
-      const exit = yield* Effect.exit(probe);
+    for (const exit of [
+      yield* Effect.exit(Effect.asVoid(driver.isInsideWorkTree(cwd))),
+      yield* Effect.exit(Effect.asVoid(driver.detectRepository(cwd))),
+    ]) {
       assert.isTrue(Exit.isFailure(exit), "a misconfigured repository is not an absent one");
       assert.include(String(Exit.isFailure(exit) ? exit.cause : ""), "core.worktree");
     }
