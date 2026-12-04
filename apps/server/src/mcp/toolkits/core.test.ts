@@ -2010,8 +2010,15 @@ it.effect("course_prepare starts a standalone prep thread and sends nothing to t
     courses = service;
     const course = yield* service.add({
       lessonThreadId: threadId,
-      title: "Signals",
-      units: ["One", "Two"],
+      ingested: {
+        kind: "ours",
+        title: "Signals",
+        source: "",
+        units: [
+          { title: "One", youtubeId: "courseVideo", text: "[00:00] Signals." },
+          { title: "Two" },
+        ],
+      },
     });
     const result = yield* callAs("course_prepare", { units: [2, 1] });
     expect(result.isError).not.toBe(true);
@@ -2044,7 +2051,12 @@ it.effect("course_prepare starts a standalone prep thread and sends nothing to t
     expect(outline).toContain("1. One");
     expect(outline).not.toContain("prepThreadIds");
     // A recap of an earlier unit keeps the saved spot; reading ahead moves it.
-    yield* callAs("course_read", { unit: 1 });
+    const video = yield* callAs("course_read", { unit: 1 });
+    expect(video.isError).not.toBe(true);
+    expect(video.structuredContent).toMatchObject({
+      youtubeId: "courseVideo",
+      video: "https://www.youtube.com/watch?v=courseVideo",
+    });
     expect((yield* service.get({ id: course.id })).position).toEqual({ unit: 2 });
     yield* callAs("course_update", { position: { unit: 1 } });
     yield* callAs("course_read", { unit: 2 });
