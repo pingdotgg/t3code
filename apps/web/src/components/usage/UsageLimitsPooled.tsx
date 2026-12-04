@@ -546,6 +546,39 @@ function LegendRow({
   );
 }
 
+function ZeroSpendCapSegment({ account, index }: { account: LimitAccount; index: number }) {
+  const gt = useGT();
+  const cap = gt`$0 cap`;
+  return (
+    <>
+      <div
+        style={{ gridColumn: index, gridRow: 1 }}
+        className="flex h-5 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-md border border-dashed border-border text-3xs whitespace-nowrap text-muted-foreground @min-[11rem]/pool:h-8 @min-[11rem]/pool:justify-start @min-[11rem]/pool:px-2 @min-[11rem]/pool:text-xs"
+      >
+        <span aria-hidden className="font-semibold tabular-nums @min-[11rem]/pool:hidden">
+          {index}
+        </span>
+        <AccountName
+          account={account}
+          className="hidden min-w-0 truncate @min-[11rem]/pool:inline-flex"
+        />
+        <span className="hidden shrink-0 @min-[11rem]/pool:inline">{cap}</span>
+      </div>
+      <div
+        style={{ gridColumn: "1 / -1", gridRow: index + 1 }}
+        className="flex h-7 min-w-0 items-center gap-1.5 px-2 text-xs @min-[11rem]/pool:hidden"
+      >
+        <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm border border-dashed border-border text-3xs font-semibold tabular-nums">
+          <span className="sr-only">{`${gt`Segment`} `}</span>
+          {index}
+        </span>
+        <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
+        <span className="shrink-0 text-muted-foreground">{cap}</span>
+      </div>
+    </>
+  );
+}
+
 function PoolBar({
   pool,
   color,
@@ -556,7 +589,6 @@ function PoolBar({
   readonly now: number;
 }) {
   const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
-  const gt = useGT();
   // The container is one account's share of the bar, so its query asks whether a segment has
   // room for its label. The floor keeps the 42rem bar breakpoint for up to three accounts.
   const share = Math.max(pool.columns.length, 42 / 11);
@@ -583,17 +615,11 @@ function PoolBar({
               showAccountName={pool.columns.length > 1}
             />
           ) : pool.kind === "monthly" && member.account.limits.zeroSpendCap ? (
-            <div
+            <ZeroSpendCapSegment
               key={member.account.key}
-              style={{ gridColumn: position + 1, gridRow: 1 }}
-              className="flex h-5 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-md border border-dashed border-border text-3xs whitespace-nowrap text-muted-foreground @min-[11rem]/pool:h-8 @min-[11rem]/pool:justify-start @min-[11rem]/pool:px-2 @min-[11rem]/pool:text-xs"
-            >
-              <AccountName
-                account={member.account}
-                className="hidden min-w-0 truncate @min-[11rem]/pool:inline-flex"
-              />
-              {gt`$0 cap`}
-            </div>
+              account={member.account}
+              index={position + 1}
+            />
           ) : null,
         )}
       </div>
