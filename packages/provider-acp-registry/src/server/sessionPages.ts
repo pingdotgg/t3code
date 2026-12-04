@@ -23,16 +23,17 @@ interface Continuation {
 export const makeAcpRegistrySessionPages = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const continuations = yield* Ref.make<ReadonlyMap<string, Continuation>>(new Map());
+  // Agents never see our tokens, so this nonce marks one of ours even after it is dropped.
+  const tokenPrefix = `${CONTINUATION_PREFIX}${yield* random.uuidV4()}-`;
 
   const list = Effect.fn("AcpRegistrySessionPages.list")(function* <E, R>(
     input: { readonly cwd: string; readonly cursor?: string },
     fetch: (cursor: string | undefined) => Effect.Effect<AcpRegistryListSessionsResult, E, R>,
   ) {
     const now = yield* Clock.currentTimeMillis;
-    // Only membership marks a continuation: agent cursors are opaque and may look like ours.
-    const stored =
-      input.cursor === undefined ? undefined : (yield* Ref.get(continuations)).get(input.cursor);
-    if (stored !== undefined && (stored.cwd !== input.cwd || stored.expiresAt <= now)) {
+    const ours = input.cursor?.startsWith(tokenPrefix) === true;
+    const stored = ours ? (yield* Ref.get(continuations)).get(input.cursor ?? "") : undefined;
+    if (ours && (stored === undefined || stored.cwd !== input.cwd || stored.expiresAt <= now)) {
       return yield* new AcpRegistryOperationError({
         reason: "probe_failed",
         message: "The ACP session list expired. List sessions again.",
@@ -41,7 +42,7 @@ export const makeAcpRegistrySessionPages = Effect.gen(function* () {
     const listed = stored?.listed ?? (yield* fetch(input.cursor));
     if (listed.sessions.length <= MAX_LISTED_SESSIONS) return listed;
 
-    const token = `${CONTINUATION_PREFIX}${yield* random.uuidV4()}`;
+    const token = `${tokenPrefix}${yield* random.uuidV4()}`;
     const continuation: Continuation = {
       cwd: input.cwd,
       listed: { ...listed, sessions: listed.sessions.slice(MAX_LISTED_SESSIONS) },
