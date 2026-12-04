@@ -131,15 +131,25 @@ it.live(
   () =>
     Effect.promise(async () => {
       await using setup = await fixture(["agy", "codex"]);
-      const result = await setup.run([]);
+      const result = await setup.run(["--model", "test model"]);
       const output = result.stdout + result.stderr;
       expect(result.code).toBe(1);
-      const baseDir = hostShellWord(
-        HostProcess.Platform.defaultValue(),
-        NodePath.join(setup.root, "home with spaces"),
-      );
-      expect(output).toContain(`triage --base-dir ${baseDir} --agent antigravity`);
-      expect(output).toContain(`triage --base-dir ${baseDir} --agent codex`);
+      const rerun = (agent: string) =>
+        [
+          "triage",
+          "--base-dir",
+          NodePath.join(setup.root, "home with spaces"),
+          "--agent",
+          agent,
+          "--model",
+          "test model",
+        ]
+          .map((word, index) =>
+            index === 0 ? word : hostShellWord(HostProcess.Platform.defaultValue(), word),
+          )
+          .join(" ");
+      expect(output).toContain(rerun("antigravity"));
+      expect(output).toContain(rerun("codex"));
       expect(output).not.toContain("--agent claude");
       expect(output).toContain(TRIAGE_PROMPT_FILE_NAME);
       expect(output).not.toContain("Starting");
