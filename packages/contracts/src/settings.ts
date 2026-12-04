@@ -24,6 +24,7 @@ import {
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
+import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
@@ -1728,6 +1729,13 @@ const LEGACY_PROJECT_OVERRIDE_KEYS = [
   "projectAutoPullOverrides",
   "projectScriptOverrides",
 ] as const;
+
+/** Compiled defaults digest gating sparse wire settings; mismatches fall back to full settings. */
+export const SERVER_SETTINGS_DEFAULTS_DIGEST = canonicalJsonDigest({
+  defaults: ENCODED_DEFAULT_SERVER_SETTINGS,
+  nested: [...SPARSE_NESTED_SETTINGS_KEYS].sort(),
+  legacy: [...LEGACY_PROJECT_OVERRIDE_KEYS],
+});
 
 function isPlainJsonRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);

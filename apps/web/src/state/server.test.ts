@@ -169,6 +169,33 @@ describe("createShortcutKeybindingsAtom", () => {
         { platform: "MacIntel" },
       ),
     ).toBe("chat.new");
+
+    // Re-declaring default `thread.steerQueuedMessage` after `composer.sendAlternate` preserves
+    // `Mod+Shift+Enter` steer precedence under `composerRequiresModifier: true`.
+    const reorderedSteerFull = compileResolvedKeybindingsConfig([
+      ...DEFAULT_KEYBINDINGS.filter((rule) => rule.command !== "thread.steerQueuedMessage"),
+      { key: "mod+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
+    ]);
+    const extractedSteer = extractKeybindingOverrides(reorderedSteerFull);
+    const withReorderedSteer = makeHarness({
+      primaryEnvironmentId: PRIMARY,
+      primaryConfig: {
+        ...config([]),
+        keybindings: extractedSteer,
+      },
+    });
+    for (const composerRequiresModifier of [false, true]) {
+      expect(
+        resolveShortcutCommand(
+          { key: "Enter", metaKey: true, ctrlKey: false, shiftKey: true, altKey: false },
+          withReorderedSteer.keybindings(),
+          {
+            platform: "MacIntel",
+            context: { composerFocus: true, turnRunning: true, composerRequiresModifier },
+          },
+        ),
+      ).toBe("thread.steerQueuedMessage");
+    }
   });
 });
 

@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ForwardCompatibleArray, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderDriverKind } from "./providerInstance.ts";
 
 export const ProviderOptionDescriptorType = Schema.Literals(["select", "boolean"]);
@@ -111,7 +111,7 @@ export type ModelCapabilities = typeof ModelCapabilities.Type;
 
 export const ModelCapabilityProfiles = Schema.Record(
   TrimmedNonEmptyString,
-  Schema.Array(ProviderOptionDescriptor),
+  ForwardCompatibleArray(ProviderOptionDescriptor),
 );
 export type ModelCapabilityProfiles = typeof ModelCapabilityProfiles.Type;
 

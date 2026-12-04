@@ -110,37 +110,27 @@ function withHeldProviderCatalogs(
 export function normalizeServerConfigStreamEvent(
   event: ServerConfigStreamEvent,
   currentConfig: ServerConfig | undefined,
-  options?: { readonly keybindingsOverridesOnly?: boolean },
 ): ServerConfigStreamEvent {
-  const mergeKeybindings = options?.keybindingsOverridesOnly === true;
   switch (event.type) {
     case "compactSnapshot": {
       const expanded = expandCompactServerConfig(event.config);
       return {
         version: 1,
         type: "snapshot",
-        config: mergeKeybindings
-          ? { ...expanded, keybindings: mergeWithDefaultKeybindings(expanded.keybindings) }
-          : expanded,
+        config:
+          event.config.keybindingsOverridesOnly === true
+            ? { ...expanded, keybindings: mergeWithDefaultKeybindings(expanded.keybindings) }
+            : expanded,
       };
     }
-    case "snapshot":
-      return mergeKeybindings
-        ? {
-            ...event,
-            config: {
-              ...event.config,
-              keybindings: mergeWithDefaultKeybindings(event.config.keybindings),
-            },
-          }
-        : event;
     case "keybindingsUpdated":
-      return mergeKeybindings
+      return event.payload.overridesOnly === true
         ? {
-            ...event,
+            version: 1,
+            type: "keybindingsUpdated",
             payload: {
-              ...event.payload,
               keybindings: mergeWithDefaultKeybindings(event.payload.keybindings),
+              issues: event.payload.issues,
             },
           }
         : event;
@@ -188,13 +178,8 @@ export function normalizeServerConfigStreamEvent(
 export function applyServerConfigProjection(
   current: Option.Option<ServerConfigProjection>,
   rawEvent: ServerConfigStreamEvent,
-  options?: { readonly keybindingsOverridesOnly?: boolean },
 ): Option.Option<ServerConfigProjection> {
-  const event = normalizeServerConfigStreamEvent(
-    rawEvent,
-    Option.getOrUndefined(current)?.config,
-    options,
-  );
+  const event = normalizeServerConfigStreamEvent(rawEvent, Option.getOrUndefined(current)?.config);
   switch (event.type) {
     case "snapshot": {
       // Wire snapshots never contain published themes. Keep the previous set

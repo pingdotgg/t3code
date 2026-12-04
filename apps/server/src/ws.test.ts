@@ -39,6 +39,7 @@ import {
   WsRpcGroup,
   WsServerRefreshProvidersRpc,
   WsSubscribeServerConfigRpc,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   ServerConfigStreamEvent,
   ServerSettingsUpdateResult,
   applyServerProviderDeltas,
@@ -57,6 +58,7 @@ import {
 } from "@t3tools/contracts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
+  KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
@@ -3691,8 +3693,10 @@ it.effect(
         tag: WS_METHODS.subscribeServerConfig,
         payload: {
           keybindingsOverridesOnly: true,
+          keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
           modelCapabilityProfiles: true,
           sparseSettings: true,
+          settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
           providerStatusDeltas: true,
         },
         headers: Headers.empty,
@@ -3714,6 +3718,7 @@ it.effect(
         return yield* Effect.die("Expected compactSnapshot after wire round-trip");
       }
       assert.deepEqual(decodedCompactBootstrap.config.keybindings, []);
+      assert.equal(decodedCompactBootstrap.config.keybindingsOverridesOnly, true);
       assert.equal(
         Object.keys(decodedCompactBootstrap.config.modelCapabilityProfiles ?? {}).length,
         3,
@@ -3754,7 +3759,11 @@ it.effect(
         _tag: "Request",
         id: RpcMessage.RequestId("update-compact"),
         tag: WS_METHODS.serverUpdateSettings,
-        payload: { patch: { enableProviderUpdateChecks: false }, sparseResult: true },
+        payload: {
+          patch: { enableProviderUpdateChecks: false },
+          sparseResult: true,
+          settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+        },
         headers: Headers.empty,
       });
       const [, compactReplyValue] = yield* Queue.take(unaryReplies);
@@ -3816,6 +3825,7 @@ it.effect(
           when: "false",
           replace: { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
           overridesOnly: true,
+          keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
         },
         headers: Headers.empty,
       });
@@ -3834,10 +3844,12 @@ it.effect(
         return yield* Effect.die("Expected keybindingsUpdated");
       }
       assert.equal(compactKbEvent.payload.keybindings.length, 1);
+      assert.equal(compactKbEvent.payload.overridesOnly, true);
       assert.deepEqual(
         (upsertReply as { readonly keybindings: unknown }).keybindings,
         compactKbEvent.payload.keybindings,
       );
+      assert.equal((upsertReply as { readonly overridesOnly?: boolean }).overridesOnly, true);
       assert.equal(
         mergeWithDefaultKeybindings(compactKbEvent.payload.keybindings).length,
         DEFAULT_RESOLVED_KEYBINDINGS.length,
@@ -3884,6 +3896,282 @@ it.effect(
 
       yield* server.write(0, { _tag: "Interrupt", requestId: legacyRequestId, interruptors: [] });
       yield* server.write(0, { _tag: "Interrupt", requestId: compactRequestId, interruptors: [] });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.fresh(layerConfigSources),
+          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+          Layer.mock(ServerBrowser.ServerBrowser)({}),
+        ),
+      ),
+      Effect.scoped,
+    ),
+);
+
+it.effect(
+  "falls back to full settings and keybindings when defaults digests are missing or mismatched",
+  () =>
+    Effect.gen(function* () {
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      const sharedOptions: ReadonlyArray<ProviderOptionDescriptor> = [
+        {
+          id: "effort",
+          label: "Effort",
+          type: "select",
+          currentValue: "high",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High", isDefault: true },
+          ],
+        },
+      ];
+      const providers: ReadonlyArray<ServerProvider> = [
+        {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-01T00:00:00.000Z",
+          models: [
+            {
+              slug: "claude-a",
+              name: "Claude A",
+              isCustom: false,
+              capabilities: { optionDescriptors: sharedOptions },
+            },
+            {
+              slug: "claude-b",
+              name: "Claude B",
+              isCustom: false,
+              capabilities: { optionDescriptors: sharedOptions },
+            },
+          ],
+          slashCommands: [],
+          skills: [],
+        },
+      ];
+
+      const missingEvents = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const mismatchedEvents = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const unaryReplies = yield* Queue.unbounded<readonly [string, unknown]>();
+      const missingRequestId = RpcMessage.RequestId("missing-digest-config");
+      const mismatchedRequestId = RpcMessage.RequestId("mismatched-digest-config");
+      const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({
+          resolveAvailableEditors: () => Effect.succeed([]),
+          resolveFileManagerRevealKind: () => Effect.undefined,
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed(providers),
+          streamChanges: Stream.never,
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+          resolveTargets: () => Effect.succeed([]),
+        }),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({
+          resolve: () => Effect.succeed([]),
+          resolveAvailable: () => Effect.succeed([]),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          scratchRoot: Effect.succeedNone,
+          namedProjectsRoot: process.cwd(),
+        }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("digest-mismatch-test"),
+            label: "Digest Mismatch Test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "1.0.0",
+            capabilities: { repositoryIdentity: false },
+          }),
+        }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          getDescriptor: () =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "digest-mismatch-session",
+            }),
+        }),
+      );
+      const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
+        ...WS_RPC_SERVER_OPTIONS,
+        onFromServer: (response) => {
+          if (response._tag === "Chunk") {
+            const target =
+              response.requestId === mismatchedRequestId ? mismatchedEvents : missingEvents;
+            return Effect.forEach(
+              response.values,
+              (event) => Queue.offer(target, event as ServerConfigStreamEvent),
+              { discard: true },
+            );
+          }
+          if (response._tag === "Exit" && response.exit._tag === "Success") {
+            return Queue.offer(unaryReplies, [String(response.requestId), response.exit.value]);
+          }
+          return Effect.void;
+        },
+      }).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make("digest-mismatch"),
+              subject: "digest-mismatch",
+              method: "browser-session-cookie",
+              scopes,
+            },
+            {},
+            yield* ServerBrowser.ServerBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+        ),
+      );
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: missingRequestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: {
+          keybindingsOverridesOnly: true,
+          sparseSettings: true,
+        },
+        headers: Headers.empty,
+      });
+      yield* server.write(0, {
+        _tag: "Request",
+        id: mismatchedRequestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: {
+          keybindingsOverridesOnly: true,
+          keybindingsDefaultsDigest: "0000000000000000",
+          modelCapabilityProfiles: true,
+          sparseSettings: true,
+          settingsDefaultsDigest: "ffffffffffffffff",
+        },
+        headers: Headers.empty,
+      });
+
+      const missingBootstrap = yield* Queue.take(missingEvents);
+      const mismatchedBootstrap = yield* Queue.take(mismatchedEvents);
+      assert.equal(missingBootstrap.type, "snapshot");
+      assert.equal(mismatchedBootstrap.type, "compactSnapshot");
+      if (missingBootstrap.type !== "snapshot" || mismatchedBootstrap.type !== "compactSnapshot") {
+        return yield* Effect.die("Expected fallback bootstrap events");
+      }
+      assert.deepEqual(missingBootstrap.config.keybindings, DEFAULT_RESOLVED_KEYBINDINGS);
+      assert.deepEqual(mismatchedBootstrap.config.keybindings, DEFAULT_RESOLVED_KEYBINDINGS);
+      assert.isUndefined(mismatchedBootstrap.config.keybindingsOverridesOnly);
+      assert.isUndefined(mismatchedBootstrap.config.sparseSettings);
+      assert.deepEqual(mismatchedBootstrap.config.settings, missingBootstrap.config.settings);
+      assert.isDefined(mismatchedBootstrap.config.modelCapabilityProfiles);
+
+      yield* server.write(0, { _tag: "Ack", requestId: missingRequestId });
+      yield* server.write(0, { _tag: "Ack", requestId: mismatchedRequestId });
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("update-missing-digest"),
+        tag: WS_METHODS.serverUpdateSettings,
+        payload: { patch: { defaultAutoPull: true }, sparseResult: true },
+        headers: Headers.empty,
+      });
+      const [, missingUpdateReply] = yield* Queue.take(unaryReplies);
+      const missingSettingsEvent = yield* Queue.take(missingEvents);
+      const mismatchedSettingsEvent = yield* Queue.take(mismatchedEvents);
+      yield* server.write(0, { _tag: "Ack", requestId: missingRequestId });
+      yield* server.write(0, { _tag: "Ack", requestId: mismatchedRequestId });
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("update-mismatched-digest"),
+        tag: WS_METHODS.serverUpdateSettings,
+        payload: {
+          patch: { enableProviderUpdateChecks: false },
+          sparseResult: true,
+          settingsDefaultsDigest: "ffffffffffffffff",
+        },
+        headers: Headers.empty,
+      });
+      const [, mismatchedUpdateReply] = yield* Queue.take(unaryReplies);
+      const missingSettingsEvent2 = yield* Queue.take(missingEvents);
+      const mismatchedSettingsEvent2 = yield* Queue.take(mismatchedEvents);
+      yield* server.write(0, { _tag: "Ack", requestId: missingRequestId });
+      yield* server.write(0, { _tag: "Ack", requestId: mismatchedRequestId });
+
+      assert.equal(missingSettingsEvent.type, "settingsUpdated");
+      assert.equal(mismatchedSettingsEvent.type, "settingsUpdated");
+      assert.equal(missingSettingsEvent2.type, "settingsUpdated");
+      assert.equal(mismatchedSettingsEvent2.type, "settingsUpdated");
+
+      const missingReplyWire = JSON.parse(
+        JSON.stringify(encodeServerSettingsUpdateResultJson(missingUpdateReply as never)),
+      ) as Record<string, unknown>;
+      const mismatchedReplyWire = JSON.parse(
+        JSON.stringify(encodeServerSettingsUpdateResultJson(mismatchedUpdateReply as never)),
+      ) as Record<string, unknown>;
+      assert.isUndefined(missingReplyWire._tag);
+      assert.isUndefined(mismatchedReplyWire._tag);
+      assert.equal(missingReplyWire.defaultAutoPull, true);
+      assert.equal(mismatchedReplyWire.enableProviderUpdateChecks, false);
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("upsert-mismatched-digest"),
+        tag: WS_METHODS.serverUpsertKeybinding,
+        payload: {
+          key: "mod+alt+y",
+          command: "terminal.toggle",
+          replace: { key: "mod+j", command: "terminal.toggle" },
+          overridesOnly: true,
+          keybindingsDefaultsDigest: "0000000000000000",
+        },
+        headers: Headers.empty,
+      });
+      const [, mismatchedUpsertReply] = yield* Queue.take(unaryReplies);
+      const missingKbEvent = yield* Queue.take(missingEvents);
+      const mismatchedKbEvent = yield* Queue.take(mismatchedEvents);
+      yield* server.write(0, { _tag: "Ack", requestId: missingRequestId });
+      yield* server.write(0, { _tag: "Ack", requestId: mismatchedRequestId });
+
+      assert.equal(missingKbEvent.type, "keybindingsUpdated");
+      assert.equal(mismatchedKbEvent.type, "keybindingsUpdated");
+      if (
+        missingKbEvent.type !== "keybindingsUpdated" ||
+        mismatchedKbEvent.type !== "keybindingsUpdated"
+      ) {
+        return yield* Effect.die("Expected full keybindingsUpdated events");
+      }
+      assert.isUndefined(missingKbEvent.payload.overridesOnly);
+      assert.isUndefined(mismatchedKbEvent.payload.overridesOnly);
+      assert.equal(missingKbEvent.payload.keybindings.length, DEFAULT_RESOLVED_KEYBINDINGS.length);
+      assert.equal(
+        mismatchedKbEvent.payload.keybindings.length,
+        DEFAULT_RESOLVED_KEYBINDINGS.length,
+      );
+      const upsertResult = mismatchedUpsertReply as {
+        readonly keybindings: ReadonlyArray<unknown>;
+        readonly overridesOnly?: boolean;
+      };
+      assert.isUndefined(upsertResult.overridesOnly);
+      assert.equal(upsertResult.keybindings.length, DEFAULT_RESOLVED_KEYBINDINGS.length);
+
+      yield* server.write(0, { _tag: "Interrupt", requestId: missingRequestId, interruptors: [] });
+      yield* server.write(0, {
+        _tag: "Interrupt",
+        requestId: mismatchedRequestId,
+        interruptors: [],
+      });
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

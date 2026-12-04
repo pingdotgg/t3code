@@ -1,4 +1,5 @@
 import {
+  canonicalJsonDigest,
   type KeybindingRule,
   type KeybindingShortcut,
   type KeybindingWhenNode,
@@ -397,6 +398,34 @@ export function compileResolvedKeybindingsConfig(
 
 export const DEFAULT_RESOLVED_KEYBINDINGS = compileResolvedKeybindingsConfig(DEFAULT_KEYBINDINGS);
 
+/** Compiled defaults digest gating overrides-only wire keybindings; mismatches fall back to full rules. */
+export const KEYBINDINGS_DEFAULTS_DIGEST = canonicalJsonDigest({
+  maxCount: MAX_KEYBINDINGS_COUNT,
+  defaults: DEFAULT_RESOLVED_KEYBINDINGS,
+});
+
+export function resolveShortcutForComposerModifier(
+  binding: ResolvedKeybindingRule,
+  composerRequiresModifier: boolean,
+): KeybindingShortcut {
+  const { shortcut } = binding;
+  // Resolve persisted Mod+Enter against send preference without rewriting saved shortcuts.
+  if (
+    composerRequiresModifier &&
+    (binding.command === "composer.sendAlternate" ||
+      binding.command === "composer.sendBackground") &&
+    shortcut.key === "enter" &&
+    shortcut.modKey &&
+    !shortcut.metaKey &&
+    !shortcut.ctrlKey &&
+    !shortcut.altKey &&
+    !shortcut.shiftKey
+  ) {
+    return { ...shortcut, shiftKey: true };
+  }
+  return shortcut;
+}
+
 function sameWhenAst(
   left: KeybindingWhenNode | undefined,
   right: KeybindingWhenNode | undefined,
@@ -474,10 +503,14 @@ function shortcutChordKey(shortcut: KeybindingShortcut, isMac: boolean): string 
 function groupByShortcutChord(
   bindings: ReadonlyArray<ResolvedKeybindingRule>,
   isMac: boolean,
+  composerRequiresModifier: boolean,
 ): Map<string, Array<ResolvedKeybindingRule>> {
   const grouped = new Map<string, Array<ResolvedKeybindingRule>>();
   for (const binding of bindings) {
-    const chord = shortcutChordKey(binding.shortcut, isMac);
+    const chord = shortcutChordKey(
+      resolveShortcutForComposerModifier(binding, composerRequiresModifier),
+      isMac,
+    );
     const entries = grouped.get(chord);
     if (entries) {
       entries.push(binding);
@@ -548,12 +581,29 @@ export function extractKeybindingOverrides(
     }
   }
   const overrides = resolved.filter((binding) => overriddenCommands.has(binding.command));
+  if (overrides.length >= resolved.length) {
+    return resolved;
+  }
   const merged = mergeWithDefaultKeybindings(overrides);
   if (
     merged.length === resolved.length &&
     sameGroupedRules(groupByCommand(merged), resolvedByCommand) &&
-    sameGroupedRules(groupByShortcutChord(merged, true), groupByShortcutChord(resolved, true)) &&
-    sameGroupedRules(groupByShortcutChord(merged, false), groupByShortcutChord(resolved, false))
+    sameGroupedRules(
+      groupByShortcutChord(merged, true, false),
+      groupByShortcutChord(resolved, true, false),
+    ) &&
+    sameGroupedRules(
+      groupByShortcutChord(merged, true, true),
+      groupByShortcutChord(resolved, true, true),
+    ) &&
+    sameGroupedRules(
+      groupByShortcutChord(merged, false, false),
+      groupByShortcutChord(resolved, false, false),
+    ) &&
+    sameGroupedRules(
+      groupByShortcutChord(merged, false, true),
+      groupByShortcutChord(resolved, false, true),
+    )
   ) {
     return overrides;
   }

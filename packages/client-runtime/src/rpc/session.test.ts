@@ -1,6 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   ServerConfig,
   type ServerConfig as ServerConfigType,
   ServerConfigStreamEvent,
@@ -15,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
+  KEYBINDINGS_DEFAULTS_DIGEST,
   compileResolvedKeybindingsConfig,
 } from "@t3tools/shared/keybindings";
 import { splitSocketFrame } from "@t3tools/shared/socketFrameParts";
@@ -1325,8 +1327,10 @@ describe("RpcSessionFactory", () => {
           tag: WS_METHODS.subscribeServerConfig,
           payload: {
             keybindingsOverridesOnly: true,
+            keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
             modelCapabilityProfiles: true,
             sparseSettings: true,
+            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
             workspaceSnapshotsOnDemand: true,
           },
         });
@@ -1341,6 +1345,7 @@ describe("RpcSessionFactory", () => {
                 type: "compactSnapshot",
                 config: {
                   ...baseServerConfig,
+                  keybindingsOverridesOnly: true,
                   providers: compacted.providers,
                   ...(compacted.modelCapabilityProfiles === undefined
                     ? {}
@@ -1386,7 +1391,7 @@ describe("RpcSessionFactory", () => {
           {
             version: 1,
             type: "keybindingsUpdated",
-            payload: { keybindings: overrideRule, issues: [] },
+            payload: { keybindings: overrideRule, issues: [], overridesOnly: true },
           },
         ]);
 
@@ -1429,8 +1434,10 @@ describe("RpcSessionFactory", () => {
         },
         {
           keybindingsOverridesOnly: true,
+          keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
           modelCapabilityProfiles: true,
           sparseSettings: true,
+          settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
           workspaceSnapshotsOnDemand: true,
         },
       );
@@ -1440,5 +1447,50 @@ describe("RpcSessionFactory", () => {
       expect(initial.keybindings).toEqual(DEFAULT_RESOLVED_KEYBINDINGS);
       expect(initial.settings).toEqual(DEFAULT_SERVER_SETTINGS);
     }),
+  );
+
+  it.effect(
+    "preserves server-owned keybindings and settings verbatim when server falls back on digest mismatch",
+    () =>
+      Effect.gen(function* () {
+        const serverCustomDefaultRules = compileResolvedKeybindingsConfig([
+          { key: "mod+shift+b", command: "sidebar.toggle" },
+        ]);
+        const serverSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          defaultAutoPull: true,
+        };
+        const { factory, sockets } = yield* makeFactory({
+          keybindingsOverridesOnly: true,
+          modelCapabilityProfiles: true,
+          sparseSettings: true,
+        });
+        const session = yield* factory.connect(PREPARED);
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+
+        yield* completeInitialConfig(
+          socket,
+          encodeServerConfig({
+            ...SERVER_CONFIG,
+            keybindings: serverCustomDefaultRules,
+            settings: serverSettings,
+          }),
+          {
+            keybindingsOverridesOnly: true,
+            keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+            modelCapabilityProfiles: true,
+            sparseSettings: true,
+            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+            workspaceSnapshotsOnDemand: true,
+          },
+        );
+        yield* Fiber.join(readyFiber);
+
+        const initial = yield* session.initialConfig;
+        expect(initial.keybindings).toEqual(serverCustomDefaultRules);
+        expect(initial.settings).toEqual(serverSettings);
+      }),
   );
 });

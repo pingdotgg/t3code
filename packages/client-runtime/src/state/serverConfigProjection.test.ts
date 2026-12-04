@@ -227,22 +227,19 @@ describe("applyServerConfigProjection compact wire events", () => {
       worktreesDirectory: "/worktrees",
     };
 
-    const initial = applyServerConfigProjection(
-      Option.none(),
-      {
-        version: 1,
-        type: "compactSnapshot",
-        config: {
-          environment: { capabilities: {} },
-          keybindings: [],
-          issues: [],
-          providers: compacted.providers,
-          modelCapabilityProfiles: compacted.modelCapabilityProfiles,
-          sparseSettings: encodeSparseServerSettings(initialSettings),
-        },
-      } as unknown as ServerConfigStreamEvent,
-      { keybindingsOverridesOnly: true },
-    );
+    const initial = applyServerConfigProjection(Option.none(), {
+      version: 1,
+      type: "compactSnapshot",
+      config: {
+        environment: { capabilities: {} },
+        keybindings: [],
+        keybindingsOverridesOnly: true,
+        issues: [],
+        providers: compacted.providers,
+        modelCapabilityProfiles: compacted.modelCapabilityProfiles,
+        sparseSettings: encodeSparseServerSettings(initialSettings),
+      },
+    } as unknown as ServerConfigStreamEvent);
 
     const projected = Option.getOrThrow(initial);
     expect(projected.latestEvent.type).toBe("snapshot");
@@ -267,18 +264,15 @@ describe("applyServerConfigProjection compact wire events", () => {
     const overrideRule = compileResolvedKeybindingsConfig([
       { key: "mod+alt+y", command: "terminal.toggle" },
     ]);
-    const afterKeybindings = applyServerConfigProjection(
-      patched,
-      {
-        version: 1,
-        type: "keybindingsUpdated",
-        payload: {
-          keybindings: overrideRule,
-          issues: [{ kind: "keybindings.invalid-entry", index: 0, message: "Bad rule" }],
-        },
+    const afterKeybindings = applyServerConfigProjection(patched, {
+      version: 1,
+      type: "keybindingsUpdated",
+      payload: {
+        keybindings: overrideRule,
+        issues: [{ kind: "keybindings.invalid-entry", index: 0, message: "Bad rule" }],
+        overridesOnly: true,
       },
-      { keybindingsOverridesOnly: true },
-    );
+    });
     const projectedKeybindings = Option.getOrThrow(afterKeybindings).config;
     expect(projectedKeybindings.keybindings.length).toBe(DEFAULT_RESOLVED_KEYBINDINGS.length);
     expect(
@@ -306,5 +300,36 @@ describe("applyServerConfigProjection compact wire events", () => {
       },
     });
     expect(Option.getOrThrow(afterDelta).config.providers).toEqual(updatedProviders);
+  });
+
+  it("does not merge client default keybindings when server omits overridesOnly markers", () => {
+    const serverFullRules = compileResolvedKeybindingsConfig([
+      { key: "mod+shift+b", command: "sidebar.toggle" },
+    ]);
+    const initial = applyServerConfigProjection(Option.none(), {
+      version: 1,
+      type: "compactSnapshot",
+      config: {
+        environment: { capabilities: {} },
+        keybindings: serverFullRules,
+        issues: [],
+        providers: [],
+        settings: DEFAULT_SERVER_SETTINGS,
+      },
+    } as unknown as ServerConfigStreamEvent);
+    expect(Option.getOrThrow(initial).config.keybindings).toEqual(serverFullRules);
+
+    const updatedServerFullRules = compileResolvedKeybindingsConfig([
+      { key: "mod+alt+b", command: "sidebar.toggle" },
+    ]);
+    const updated = applyServerConfigProjection(initial, {
+      version: 1,
+      type: "keybindingsUpdated",
+      payload: {
+        keybindings: updatedServerFullRules,
+        issues: [],
+      },
+    });
+    expect(Option.getOrThrow(updated).config.keybindings).toEqual(updatedServerFullRules);
   });
 });

@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { EnvironmentId, ProjectId } from "./baseSchemas.ts";
+import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import type { ProviderOptionDescriptor } from "./model.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
@@ -22,6 +23,7 @@ import {
 } from "./server.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   ServerSettings,
   ServerSettingsUpdateResult,
   applyServerSettingsWirePatch,
@@ -352,6 +354,154 @@ describe("modelCapabilityProfiles", () => {
     const compacted = compactProviderModelCapabilities(providers);
     expect(compacted.modelCapabilityProfiles).toBeUndefined();
     expect(compacted.providers).toBe(providers);
+  });
+
+  it("skips unknown future option descriptor kinds in hoisted profiles without rejecting stream events", () => {
+    const rawProfiles = {
+      p0: [
+        sharedClaudeOptions[0],
+        {
+          id: "futureRange",
+          label: "Temperature",
+          type: "range",
+          min: 0,
+          max: 2,
+          currentValue: 0.7,
+        },
+      ],
+      p1: [
+        {
+          id: "futureOnly",
+          label: "Unknown control",
+          type: "matrix",
+        },
+      ],
+      p2: [sharedClaudeOptions[1]],
+    };
+    const rawProvider = {
+      ...baseProviderSnapshot,
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+      models: [
+        {
+          slug: "claude-a",
+          name: "Claude A",
+          isCustom: false,
+          capabilities: { optionProfileId: "p0" },
+        },
+        {
+          slug: "claude-b",
+          name: "Claude B",
+          isCustom: false,
+          capabilities: { optionProfileId: "p1" },
+        },
+        {
+          slug: "claude-c",
+          name: "Claude C",
+          isCustom: false,
+          capabilities: { optionProfileId: "p2" },
+        },
+      ],
+    };
+
+    const events = [
+      {
+        version: 1,
+        type: "compactSnapshot",
+        config: {
+          environment: {
+            environmentId: "env-1",
+            label: "Env",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "1.0.0",
+            capabilities: { repositoryIdentity: true },
+          },
+          auth: {
+            policy: "loopback-browser",
+            bootstrapMethods: [],
+            sessionMethods: ["browser-session-cookie"],
+            sessionCookieName: "t3_session",
+          },
+          cwd: "/tmp",
+          keybindingsConfigPath: "/tmp/keybindings.json",
+          keybindings: [],
+          issues: [],
+          providers: [rawProvider],
+          availableEditors: [],
+          observability: {
+            logsDirectoryPath: "/tmp/logs",
+            localTracingEnabled: false,
+            otlpTracesEnabled: false,
+            otlpMetricsEnabled: false,
+            otlpLogsEnabled: false,
+          },
+          sparseSettings: {},
+          modelCapabilityProfiles: rawProfiles,
+        },
+      },
+      {
+        version: 1,
+        type: "providerStatuses",
+        payload: {
+          providers: [rawProvider],
+          modelCapabilityProfiles: rawProfiles,
+        },
+      },
+      {
+        version: 1,
+        type: "providerStatusDeltas",
+        payload: {
+          providers: [rawProvider],
+          modelCapabilityProfiles: rawProfiles,
+        },
+      },
+    ] as const;
+
+    for (const rawEvent of events) {
+      const decoded = decodeServerConfigStreamEvent(rawEvent);
+      const profiles =
+        decoded.type === "compactSnapshot"
+          ? decoded.config.modelCapabilityProfiles
+          : decoded.type === "providerStatuses" || decoded.type === "providerStatusDeltas"
+            ? decoded.payload.modelCapabilityProfiles
+            : undefined;
+      expect(profiles).toEqual({
+        p0: [sharedClaudeOptions[0]],
+        p1: [],
+        p2: [sharedClaudeOptions[1]],
+      });
+      const providers =
+        decoded.type === "compactSnapshot"
+          ? expandCompactServerConfig(decoded.config).providers
+          : decoded.type === "providerStatuses" || decoded.type === "providerStatusDeltas"
+            ? expandProviderModelCapabilities(decoded.payload.providers, profiles)
+            : [];
+      expect(providers[0]?.models?.[0]?.capabilities).toEqual({
+        optionDescriptors: [sharedClaudeOptions[0]],
+      });
+      expect(providers[0]?.models?.[1]?.capabilities).toEqual({
+        optionDescriptors: [],
+      });
+      expect(providers[0]?.models?.[2]?.capabilities).toEqual({
+        optionDescriptors: [sharedClaudeOptions[1]],
+      });
+    }
+  });
+});
+
+describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
+  it("computes a key-order-independent hex digest that changes when defaults change", () => {
+    expect(SERVER_SETTINGS_DEFAULTS_DIGEST).toMatch(/^[0-9a-f]{16}$/);
+    expect(canonicalJsonDigest({ a: 1, b: { y: true, x: "hi" } })).toBe(
+      canonicalJsonDigest({ b: { x: "hi", y: true }, a: 1 }),
+    );
+    const alteredDefaults = {
+      ...(encodeServerSettingsJson(DEFAULT_SERVER_SETTINGS) as Record<string, unknown>),
+      defaultAutoPull: true,
+    };
+    expect(canonicalJsonDigest(alteredDefaults)).not.toBe(
+      canonicalJsonDigest(encodeServerSettingsJson(DEFAULT_SERVER_SETTINGS)),
+    );
   });
 });
 

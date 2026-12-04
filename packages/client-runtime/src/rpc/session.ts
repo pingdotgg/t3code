@@ -1,11 +1,13 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import {
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
   type ServerConfigStreamEvent,
   WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
 import {
   joinSocketFrameParts,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
@@ -215,10 +217,19 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
   };
   // Config state merges the snapshots it fetches back in, so no subscriber needs them broadcast.
-  const onDemandSnapshots = (input: ServerConfigSubscriptionInput) => ({
+  const withWireSubscriptionDefaults = (input: ServerConfigSubscriptionInput) => ({
     ...input,
     workspaceSnapshotsOnDemand: true,
+    ...(input.omitKeybindings !== true &&
+    input.keybindingsOverridesOnly === true &&
+    input.keybindingsDefaultsDigest === undefined
+      ? { keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST }
+      : {}),
+    ...(input.sparseSettings === true && input.settingsDefaultsDigest === undefined
+      ? { settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST }
+      : {}),
   });
+  const sessionWireSubscriptionInput = withWireSubscriptionDefaults(serverConfigInput);
 
   const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
     const via = connection.target._tag === "RelayConnectionTarget" ? "relay" : "direct";
@@ -346,7 +357,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     let closingSession = false;
     const configRequestedAtMs = yield* Clock.currentTimeMillis;
     const serverConfigSource = protocolClient[WS_METHODS.subscribeServerConfig](
-      onDemandSnapshots(serverConfigInput),
+      sessionWireSubscriptionInput,
     ).pipe(
       Stream.runForEach((rawEvent) =>
         Effect.gen(function* () {
@@ -358,7 +369,6 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             const event = normalizeServerConfigStreamEvent(
               rawEvent,
               Option.getOrUndefined(current)?.projection.config,
-              { keybindingsOverridesOnly },
             );
             const projection = applyServerConfigProjection(
               Option.map(current, (state) => state.projection),
@@ -544,20 +554,18 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           }),
       ),
     );
-    const subscribeServerConfig = (input: ServerConfigSubscriptionInput = serverConfigInput) =>
-      Stream.unwrap(
+    const subscribeServerConfig = (input: ServerConfigSubscriptionInput = serverConfigInput) => {
+      const wireInput = withWireSubscriptionDefaults(input);
+      return Stream.unwrap(
         validatedInitialConfig.pipe(
           Effect.as(
-            Equal.equals(input, serverConfigInput)
+            Equal.equals(wireInput, sessionWireSubscriptionInput)
               ? serverConfigEvents
-              : protocolClient[WS_METHODS.subscribeServerConfig](onDemandSnapshots(input)).pipe(
+              : protocolClient[WS_METHODS.subscribeServerConfig](wireInput).pipe(
                   Stream.mapAccum(
                     (): ServerConfig | undefined => undefined,
                     (current, rawEvent) => {
-                      const event = normalizeServerConfigStreamEvent(rawEvent, current, {
-                        keybindingsOverridesOnly:
-                          input.omitKeybindings !== true && input.keybindingsOverridesOnly === true,
-                      });
+                      const event = normalizeServerConfigStreamEvent(rawEvent, current);
                       const next = Option.getOrUndefined(
                         applyServerConfigProjection(
                           current === undefined
@@ -577,6 +585,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           ),
         ),
       );
+    };
     const probe = initialConfig.pipe(
       Effect.flatMap(() =>
         Effect.gen(function* () {

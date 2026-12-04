@@ -966,11 +966,19 @@ export const CompactServerConfig = ServerConfig.mapFields((fields) => ({
   settings: Schema.optionalKey(fields.settings),
   sparseSettings: Schema.optionalKey(SparseServerSettings),
   modelCapabilityProfiles: Schema.optionalKey(ModelCapabilityProfiles),
+  keybindingsOverridesOnly: Schema.optionalKey(Schema.Literal(true)),
 }));
 export type CompactServerConfig = typeof CompactServerConfig.Type;
 
 export function expandCompactServerConfig(config: CompactServerConfig): ServerConfig {
-  const { settings, sparseSettings, modelCapabilityProfiles, providers, ...rest } = config;
+  const {
+    settings,
+    sparseSettings,
+    modelCapabilityProfiles,
+    keybindingsOverridesOnly: _keybindingsOverridesOnly,
+    providers,
+    ...rest
+  } = config;
   return {
     ...rest,
     providers: expandProviderModelCapabilities(providers, modelCapabilityProfiles),
@@ -1002,18 +1010,21 @@ export const ServerUpsertKeybindingInput = Schema.Struct({
   when: Schema.optional(KeybindingWhen),
   replace: Schema.optional(ServerUpsertKeybindingReplaceTarget),
   overridesOnly: Schema.optionalKey(Schema.Boolean),
+  keybindingsDefaultsDigest: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ServerUpsertKeybindingInput = typeof ServerUpsertKeybindingInput.Type;
 
 export const ServerRemoveKeybindingInput = Schema.Struct({
   ...ServerUpsertKeybindingReplaceTarget.fields,
   overridesOnly: Schema.optionalKey(Schema.Boolean),
+  keybindingsDefaultsDigest: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ServerRemoveKeybindingInput = typeof ServerRemoveKeybindingInput.Type;
 
 export const ServerUpsertKeybindingResult = Schema.Struct({
   keybindings: ResolvedKeybindingsConfig,
   issues: ServerConfigIssues,
+  overridesOnly: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ServerUpsertKeybindingResult = typeof ServerUpsertKeybindingResult.Type;
 
@@ -1030,6 +1041,7 @@ export type ServerConfigUpdatedPayload = typeof ServerConfigUpdatedPayload.Type;
 export const ServerConfigKeybindingsUpdatedPayload = Schema.Struct({
   keybindings: ResolvedKeybindingsConfig,
   issues: ServerConfigIssues,
+  overridesOnly: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ServerConfigKeybindingsUpdatedPayload =
   typeof ServerConfigKeybindingsUpdatedPayload.Type;
