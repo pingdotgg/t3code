@@ -256,9 +256,12 @@ const ESCAPE_BLOCKING_POPUP_SLOTS = [
   '[data-slot="autocomplete-popup"]',
   '[data-slot="sheet-popup"]',
 ];
+// The web build's context menu is plain DOM without Base UI's open attributes.
 const ESCAPE_BLOCKING_POPUP_SELECTOR = ESCAPE_BLOCKING_POPUP_SLOTS.map(
   (selector) => `${selector}:is([data-open],[data-ending-style])`,
-).join(",");
+)
+  .concat('[data-context-menu="true"]')
+  .join(",");
 const ESCAPE_BLOCKING_TARGET_SELECTOR = ESCAPE_BLOCKING_POPUP_SLOTS.join(",");
 
 /** Commands the chat route answers without a ChatView, so a new tab can keep waiting. */
