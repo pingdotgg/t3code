@@ -10716,6 +10716,38 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+      "keeps the real index when a concurrent add has a non-UTF-8 path",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* writeTextFile(cwd, "notes.txt", "baseline\n");
+          yield* initRepoWithCommit(cwd);
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* writeTextFile(cwd, "notes.txt", "commit this\n");
+          yield* writeTextFile(
+            cwd,
+            ".git/hooks/pre-commit",
+            [
+              "#!/bin/sh",
+              "set -e",
+              "unset GIT_INDEX_FILE GIT_CONFIG_PARAMETERS",
+              "name=$(printf 'n\\377')",
+              'echo staged > "$name"',
+              'git add -- "$name"',
+            ].join("\n"),
+          );
+          yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+
+          const result = yield* driver.commit(cwd, "Commit all", "", { stage: {} });
+
+          assert.equal(result.indexSyncFailed, true);
+          assert.equal(yield* git(cwd, ["ls-files", "--cached"]), 'README.md\nnotes.txt\n"n\\377"');
+        }),
+    );
+
     it.effect("publishes a commit-all index that started with conflicts and intent-to-add", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

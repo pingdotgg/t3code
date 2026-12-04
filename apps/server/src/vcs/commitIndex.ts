@@ -136,6 +136,8 @@ export const prepareCommitAllIndex = Effect.fn("GitVcsDriver.commit.prepareIndex
               const ours = after.get(file);
               if (ours !== before.get(file) && ours !== theirs) return true;
               if (ours === theirs) continue;
+              // Output is decoded as UTF-8; a path that did not survive cannot be written back.
+              if (file.includes("�")) return true;
               // Mode 0 removes every stage of the path; its object id is ignored.
               if (ours !== undefined) carried += `0 ${ours.split(" ")[1]}\t${file}\0`;
               if (theirs !== undefined) carried += theirs;
