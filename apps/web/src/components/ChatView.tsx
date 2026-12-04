@@ -90,6 +90,7 @@ import {
   type PreviewAnnotationPayload,
   ProviderInstanceId,
   type ServerProvider,
+  type RunId,
   type ScopedThreadRef,
   type ThreadId,
   ProviderInteractionMode,
@@ -241,7 +242,7 @@ import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
-import { newMessageId, newThreadId } from "~/lib/utils";
+import { newMessageId } from "~/lib/utils";
 import {
   isInSideChatPane,
   resolveThreadOpenRoute,
@@ -1862,6 +1863,7 @@ export default function ChatView(props: ChatViewProps) {
     isPreparingWorktree,
     blocksSend: worktreeSetupBlocksSend,
     retryableRunIds: retryableWorkspacePreparationRunIds,
+    localRetryRunId: localRetryWorkspacePreparationRunId,
     begin: beginWorktreeSetup,
     cancel: cancelWorktreeSetup,
     retryPreparation: onRetryWorkspacePreparationStable,
@@ -3380,77 +3382,42 @@ export default function ChatView(props: ChatViewProps) {
     linkCheckoutPullRequest,
   });
 
+  const [localRetryThreadId, setLocalRetryThreadId] = useState<ThreadId | null>(null);
   const onWorktreeSetupWorkLocally = () => {
-    if (!worktreeSetup || worktreeSetup.phase !== "running" || !draftId) {
+    if (!worktreeSetup || worktreeSetup.phase !== "running") return;
+    const setupThreadId = worktreeSetup.threadId;
+    // Once the server owns the launch, cancelling fails its run; that run is retried in place.
+    if (isServerThread) {
+      void cancelWorktreeSetup().then((cancelled) => {
+        if (cancelled) setLocalRetryThreadId(setupThreadId);
+      });
       return;
     }
+    if (!draftId) return;
     void cancelWorktreeSetup().then((cancelled) => {
-      if (cancelled) setWorkLocallyResendDraftId(draftId);
+      if (!cancelled) return;
+      setWorkLocallyResendDraftId(draftId);
+      // The draft can still be promoted before its resend; the server run then continues.
+      setLocalRetryThreadId(setupThreadId);
     });
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
-  const [serverWorkLocallyPending, setServerWorkLocallyPending] = useState(false);
-  const serverSetupMessage = serverProjection?.messages.find((message) => message.role === "user");
-  // The server accepts the launch before checkout, so the thread can leave its draft mid-setup.
-  const onServerWorktreeSetupWorkLocally = async () => {
-    if (
-      !serverThread ||
-      !activeProject ||
-      !serverSetupMessage ||
-      worktreeSetup?.phase !== "running"
-    ) {
-      return;
-    }
-    if (!(await cancelWorktreeSetup())) return;
-    const localThreadId = newThreadId();
-    const result = await startThreadTurn({
-      environmentId,
-      input: {
-        threadId: localThreadId,
-        message: {
-          messageId: newMessageId(),
-          role: "user",
-          text: serverSetupMessage.text,
-          attachments: serverSetupMessage.attachments ?? [],
-          ...(serverSetupMessage.context ? { context: serverSetupMessage.context } : {}),
-        },
-        modelSelection: serverThread.modelSelection,
-        titleSeed: serverThread.title,
-        runtimeMode: serverThread.runtimeMode,
-        interactionMode: serverThread.interactionMode,
-        bootstrap: {
-          createThread: {
-            projectId: serverThread.projectId,
-            title: serverThread.title,
-            modelSelection: serverThread.modelSelection,
-            runtimeMode: serverThread.runtimeMode,
-            interactionMode: serverThread.interactionMode,
-            branch: null,
-            worktreePath: null,
-            createdAt: new Date().toISOString(),
-          },
-        },
-      },
-    });
-    if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
-        setThreadError(
-          serverThread.id,
-          thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Failed to send message.`,
-        );
-      }
-      return;
-    }
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(environmentId, localThreadId)),
-    });
+  const localRetryReady =
+    localRetryThreadId !== null &&
+    isServerThread &&
+    activeThread?.id === localRetryThreadId &&
+    localRetryWorkspacePreparationRunId !== null;
+  const retryLocally = (runId: RunId) => {
+    setLocalRetryThreadId(null);
+    setWorkLocallyResendDraftId(null);
+    onRetryWorkspacePreparationStable(runId, true);
   };
-  const onServerWorktreeSetupWorkLocallyStable = useStableCallback(() => {
-    if (serverWorkLocallyPending) return;
-    setServerWorkLocallyPending(true);
-    void onServerWorktreeSetupWorkLocally().finally(() => setServerWorkLocallyPending(false));
-  });
+  const retryLocallyStable = useStableCallback(retryLocally);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retries the cancelled run in the project folder once the server reports it as failed
+  useEffect(() => {
+    if (!localRetryReady || localRetryWorkspacePreparationRunId === null) return;
+    retryLocallyStable(localRetryWorkspacePreparationRunId);
+  }, [localRetryReady, localRetryWorkspacePreparationRunId, retryLocallyStable]);
   const onComposerSendStable = useStableCallback(onSend);
   const sendPreviewAnnotation = (
     annotation: PreviewAnnotationPayload,
@@ -3959,11 +3926,9 @@ export default function ChatView(props: ChatViewProps) {
                   onCancelWorktreeSetup={onCancelWorktreeSetupStable}
                   retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
                   onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
-                  {...(draftId
+                  {...(draftId || isServerThread
                     ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
-                    : serverSetupMessage && activeProject
-                      ? { onWorktreeSetupWorkLocally: onServerWorktreeSetupWorkLocallyStable }
-                      : {})}
+                    : {})}
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
                   isPreparingWorktree={isPreparingWorktree}
                   footer={timelineFooter}
