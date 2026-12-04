@@ -5028,6 +5028,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
             yield* git(cwd, ["checkout", "-b", "feature/submodule-fp"]);
             const subPath = NodePath.join(cwd, "sub");
+            yield* git(subPath, ["config", "user.email", "test@test.com"]);
+            yield* git(subPath, ["config", "user.name", "Test"]);
             yield* writeTextFile(subPath, "sub.txt", "v2\n");
             yield* git(subPath, ["add", "sub.txt"]);
             yield* git(subPath, ["commit", "-m", "Submodule v2"]);
