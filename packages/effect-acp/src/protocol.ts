@@ -133,6 +133,15 @@ export const AcpOutgoingQueued = Context.Reference<Deferred.Deferred<void> | und
   { defaultValue: () => undefined },
 );
 
+/**
+ * Provided to a request call, settles with the raw result (undefined on failure) as the reader
+ * takes the reply, before it dispatches any later message.
+ */
+export const AcpResponseRead = Context.Reference<Deferred.Deferred<unknown> | undefined>(
+  "effect-acp/protocol/AcpResponseRead",
+  { defaultValue: () => undefined },
+);
+
 export interface AcpPatchedProtocol {
   readonly clientProtocol: RpcClient.Protocol["Service"];
   readonly serverProtocol: RpcServer.Protocol["Service"];
@@ -357,6 +366,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
   const terminationHandled = yield* Ref.make(false);
   const terminationFailure = yield* Deferred.make<never, AcpError.AcpError>();
   const extPending = yield* Ref.make(new Map<string, AcpPendingRequest>());
+  const responseReads = new Map<string, Deferred.Deferred<unknown>>();
 
   const ensureActive = Ref.get(terminationHandled).pipe(
     Effect.flatMap((terminated) => (terminated ? Deferred.await(terminationFailure) : Effect.void)),
@@ -435,6 +445,10 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       }
       if (options.testHooks?.onOutgoingWriteAdmitted !== undefined) {
         yield* options.testHooks.onOutgoingWriteAdmitted();
+      }
+      const responseRead = yield* AcpResponseRead;
+      if (responseRead !== undefined && message._tag === "Request" && requestId !== undefined) {
+        responseReads.set(String(requestId), responseRead);
       }
       yield* Queue.offer(outgoing, {
         payload: encoded,
@@ -761,8 +775,21 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       ? Queue.offer(clientQueue, message).pipe(Effect.asVoid)
       : Effect.void;
 
+  const settleResponseRead = (message: RpcMessage.ResponseExitEncoded) =>
+    Effect.suspend(() => {
+      const identity = String(message.requestId);
+      const read = responseReads.get(identity);
+      if (read === undefined) return Effect.void;
+      responseReads.delete(identity);
+      return Deferred.succeed(
+        read,
+        message.exit._tag === "Success" ? message.exit.value : undefined,
+      );
+    });
+
   const handleExitEncoded = (message: RpcMessage.ResponseExitEncoded) =>
-    Ref.get(extPending).pipe(
+    settleResponseRead(message).pipe(
+      Effect.andThen(Ref.get(extPending)),
       Effect.flatMap((pending) => {
         const pendingRequest = pending.get(acpRequestIdentity(message.requestId));
         if (!pendingRequest) {

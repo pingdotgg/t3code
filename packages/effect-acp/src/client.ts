@@ -781,6 +781,7 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
     string,
     Deferred.Deferred<AcpSchema.PromptResponse, AcpError.AcpError>
   >();
+  const promptResponseReads = new Map<string, Deferred.Deferred<unknown>>();
   const extRequestHandlers = new Map<string, AcpRequestHandler<unknown, unknown>>();
   const extNotificationHandlers = new Map<
     string,
@@ -840,12 +841,20 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
                 const completion = promptCompletions.get(normalized.sessionId);
                 if (completion === undefined) return Effect.void;
                 promptCompletions.delete(normalized.sessionId);
-                return Deferred.succeed(completion, {
+                const response: AcpSchema.PromptResponse = {
                   stopReason: idle.stopReason ?? "end_turn",
                   ...(idle.usage === undefined ? {} : { usage: idle.usage }),
                   ...(idle.error === undefined ? {} : { error: idle.error }),
                   ...(idle._meta === undefined ? {} : { _meta: idle._meta }),
-                }).pipe(Effect.asVoid);
+                };
+                const read = promptResponseReads.get(normalized.sessionId);
+                promptResponseReads.delete(normalized.sessionId);
+                return Deferred.succeed(completion, response).pipe(
+                  Effect.andThen(
+                    read === undefined ? Effect.void : Deferred.succeed(read, response),
+                  ),
+                  Effect.asVoid,
+                );
               })
             : Effect.void;
         if (notificationHandlers.sessionUpdate.handlers.length === 0) {
@@ -1292,15 +1301,22 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
                 AcpError.AcpError
               >();
               promptCompletions.set(payload.sessionId, completion);
+              // A v2 prompt ends at its idle update, not at the request's acknowledgement.
+              const read = yield* AcpProtocol.AcpResponseRead;
+              if (read !== undefined) promptResponseReads.set(payload.sessionId, read);
               return yield* callRpc(
                 AGENT_METHODS.session_prompt,
                 rpc[AGENT_METHODS.session_prompt](payload as AcpSchemaV2.PromptRequest),
               ).pipe(
+                Effect.provideService(AcpProtocol.AcpResponseRead, undefined),
                 Effect.andThen(Deferred.await(completion)),
                 Effect.ensuring(
                   Effect.sync(() => {
                     if (promptCompletions.get(payload.sessionId) === completion) {
                       promptCompletions.delete(payload.sessionId);
+                    }
+                    if (promptResponseReads.get(payload.sessionId) === read) {
+                      promptResponseReads.delete(payload.sessionId);
                     }
                   }),
                 ),

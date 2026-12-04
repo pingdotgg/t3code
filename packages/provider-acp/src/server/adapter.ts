@@ -2029,8 +2029,13 @@ interface ActiveAcpTurn {
   foregroundIdle: Deferred.Deferred<void>;
   /** Counts the turn's prompts; only the latest one settles the turn. */
   promptSequence: number;
-  /** Prompt-steers sent while an earlier prompt was open, unread until that prompt returns. */
-  readonly unreadPromptSteers: Array<ProviderAdapter.ProviderAdapterV2TurnMessage["messageId"]>;
+  /** Settles with the raw result as the reader takes the open prompt's reply, ahead of later updates. */
+  promptResponseRead: Deferred.Deferred<unknown>;
+  /** Prompt-steers sent while an earlier prompt was open, unread until that prompt's reply. */
+  readonly unreadPromptSteers: Array<{
+    readonly messageId: ProviderAdapter.ProviderAdapterV2TurnMessage["messageId"];
+    readonly earlierPromptRead: Deferred.Deferred<unknown>;
+  }>;
   /** The turn already resent a prompt after a resumable outcome failure. */
   outcomeResumed: boolean;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
@@ -4154,33 +4159,43 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         });
 
-        // The agent read the steer only after this prompt returned, so the steer goes below that
-        // prompt's answer, and a reply the prompt ended on answers it in full.
-        const readPromptSteer = Effect.fnUntraced(function* (
-          context: ActiveAcpTurn,
-          stopReason: EffectAcpSchema.PromptResponse["stopReason"],
-        ) {
-          const messageId = context.unreadPromptSteers.shift();
-          if (messageId === undefined) return;
-          if (stopReason === "end_turn") {
-            yield* closeTextStream(context, "assistant");
-            const answer = context.closingAssistantSegments.at(-1);
-            if (answer !== undefined && answer.finalAnswer !== true && answer.text.trim() !== "") {
-              answer.finalAnswer = true;
-              yield* textEmissionPermit.withPermit(
-                writeTextSegment(context, "assistant", answer, true),
-              );
+        // The agent reads a prompt-steer once the earlier prompt's reply arrives, so the steer goes
+        // below that prompt's answer, and a reply the prompt ended on answers it in full. Runs
+        // before the next update is projected: the reply's own callback can run after them.
+        const readPromptSteers = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          while (context.unreadPromptSteers.length > 0) {
+            const steer = context.unreadPromptSteers[0]!;
+            if (!(yield* Deferred.isDone(steer.earlierPromptRead))) return;
+            context.unreadPromptSteers.shift();
+            const result = yield* Deferred.await(steer.earlierPromptRead);
+            const stopReason =
+              typeof result === "object" && result !== null && "stopReason" in result
+                ? result.stopReason
+                : undefined;
+            if (stopReason === "end_turn") {
+              yield* closeTextStream(context, "assistant");
+              const answer = context.closingAssistantSegments.at(-1);
+              if (
+                answer !== undefined &&
+                answer.finalAnswer !== true &&
+                answer.text.trim() !== ""
+              ) {
+                answer.finalAnswer = true;
+                yield* textEmissionPermit.withPermit(
+                  writeTextSegment(context, "assistant", answer, true),
+                );
+              }
             }
+            yield* emitProviderEvent({
+              type: "steer.updated",
+              driver,
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              messageId: steer.messageId,
+              status: "completed",
+              atPromptStart: true,
+            });
           }
-          yield* emitProviderEvent({
-            type: "steer.updated",
-            driver,
-            threadId: context.input.threadId,
-            runId: context.input.runId,
-            messageId,
-            status: "completed",
-            atPromptStart: true,
-          });
         });
 
         const closeTextStreams = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
@@ -8596,6 +8611,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* recordLoadedHistory(normalized, false);
                 return;
               }
+              const steered = yield* Ref.get(activeTurn);
+              if (steered !== null && steered.nativeThreadId === rawNotification.sessionId) {
+                yield* readPromptSteers(steered);
+              }
               yield* notePromptProgress(rawNotification);
               const nativePromptId = flavor.forkFromTurn?.nativeTurnId(rawNotification);
               if (nativePromptId !== undefined) {
@@ -10255,7 +10274,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* closeTextStreams(context);
           if (settledStatus === "completed") yield* markClosingAssistantSegments(context);
           // The agent was sent these prompts, so the orchestrator must not resend them as a turn.
-          for (const messageId of context.unreadPromptSteers.splice(0)) {
+          for (const { messageId } of context.unreadPromptSteers.splice(0)) {
             yield* emitProviderEvent({
               type: "steer.updated",
               driver,
@@ -10961,9 +10980,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   } else {
                     rollbackOfferedAppContext();
                   }
-                  if (superseded() && !context.finalized) {
-                    yield* readPromptSteer(context, result.stopReason);
-                  }
+                  if (superseded() && !context.finalized) yield* readPromptSteers(context);
                   if (context.finalized || followsAgentWorkState || superseded()) return;
                   // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
                   const outcome =
@@ -11337,6 +11354,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptDispatched,
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
+              promptResponseRead: yield* Deferred.make<unknown>(),
               unreadPromptSteers: [],
               outcomeResumed: false,
               promptSentAt: null,
@@ -11523,6 +11541,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const promptOptions = {
               dispatched: context.promptDispatched,
               released: context.foregroundIdle,
+              responseRead: context.promptResponseRead,
             };
             context.promptSentAt = yield* Clock.currentTimeMillis;
             if (promptInactivityTimeoutMillis !== undefined) {
@@ -11704,8 +11723,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     }
                   }
                   const releasedForSteer = context.foregroundIdle;
+                  const earlierPromptRead = context.promptResponseRead;
+                  const responseRead = yield* Deferred.make<unknown>();
+                  context.promptResponseRead = responseRead;
                   if (userSteer && !previousPromptSettled) {
-                    context.unreadPromptSteers.push(turnInput.message.messageId);
+                    context.unreadPromptSteers.push({
+                      messageId: turnInput.message.messageId,
+                      earlierPromptRead,
+                    });
                     yield* emitProviderEvent({
                       type: "steer.updated",
                       driver,
@@ -11729,7 +11754,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 prompt: steerPrompt,
                                 ...(steerMeta === undefined ? {} : { _meta: steerMeta }),
                               },
-                              { dispatched, released: releasedForSteer },
+                              { dispatched, released: releasedForSteer, responseRead },
                             )
                             .pipe(
                               // The turn ended before it took the steer, so it starts the next
@@ -11745,7 +11770,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 () =>
                                   runtime.prompt(
                                     { prompt: steerPrompt },
-                                    { dispatched, released: releasedForSteer },
+                                    { dispatched, released: releasedForSteer, responseRead },
                                   ),
                               ),
                             ),

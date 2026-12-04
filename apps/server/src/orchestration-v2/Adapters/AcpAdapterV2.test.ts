@@ -1887,15 +1887,20 @@ describe("AcpAdapterV2", () => {
               frame: { kind: "request", method: "session/prompt", params: "<any>" },
             },
             update({
-              sessionUpdate: "agent_message_chunk",
-              messageId: "answer",
-              content: { type: "text", text: "The answer to the first prompt." },
+              sessionUpdate: "agent_thought_chunk",
+              content: { type: "text", text: "Thinking about the first prompt." },
             }),
             update({ sessionUpdate: "session_info_update", title: "before steer" }),
             {
               type: "expect_outbound",
               frame: { kind: "request", method: "session/prompt", params: "<any>" },
             },
+            // Steered mid-reasoning, the agent still answers the first prompt in full.
+            update({
+              sessionUpdate: "agent_message_chunk",
+              messageId: "answer",
+              content: { type: "text", text: "The answer to the first prompt." },
+            }),
             // The agent ends the first prompt, then reads the steer.
             {
               type: "emit_inbound",

@@ -22,7 +22,7 @@ import * as AcpSchema from "./_generated/schema.gen.ts";
 import * as AcpSchemaV1 from "./_generated/schema-v1.gen.ts";
 import * as AcpError from "./errors.ts";
 import type * as AcpCompat from "./compat.ts";
-import type * as AcpProtocol from "./protocol.ts";
+import * as AcpProtocol from "./protocol.ts";
 import {
   encodeJsonl,
   jsonRpcNotification,
@@ -1497,6 +1497,44 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
         ]),
       );
       assert.deepEqual(yield* Fiber.join(prompt), { stopReason: "error", error });
+    }),
+  );
+
+  it.effect("settles a v2 prompt's response read at its idle update, before later updates", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const acp = yield* AcpClient.make(stdio);
+      const read = yield* Deferred.make<unknown>();
+      const readSeen: Array<boolean> = [];
+      yield* acp.handleSessionUpdate(() =>
+        Deferred.isDone(read).pipe(Effect.map((done) => void readSeen.push(done))),
+      );
+      const prompt = yield* acp.agent
+        .prompt({ sessionId: "read-order", prompt: [{ type: "text", text: "Hello" }] })
+        .pipe(Effect.provideService(AcpProtocol.AcpResponseRead, read), Effect.forkScoped);
+      const request = yield* decodePromptRequestLine(yield* Queue.take(output));
+      const update = (sessionUpdate: Record<string, unknown>) =>
+        encodeJsonl(SessionUpdateNotification, {
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: { sessionId: "read-order", update: sessionUpdate as never },
+        });
+      yield* Queue.offer(
+        input,
+        concatBytes([
+          yield* encodeJsonl(jsonRpcResponse(Schema.Unknown), {
+            jsonrpc: "2.0",
+            id: request.id,
+            result: {},
+          }),
+          yield* update({ sessionUpdate: "session_info_update", title: "working" }),
+          yield* update({ sessionUpdate: "state_update", state: "idle", stopReason: "end_turn" }),
+          yield* update({ sessionUpdate: "session_info_update", title: "after" }),
+        ]),
+      );
+      assert.deepEqual(yield* Fiber.join(prompt), { stopReason: "end_turn" });
+      assert.deepEqual(readSeen, [false, true, true]);
+      assert.deepEqual(yield* Deferred.await(read), { stopReason: "end_turn" });
     }),
   );
 

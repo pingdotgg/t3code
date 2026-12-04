@@ -1193,12 +1193,14 @@ export class AcpSessionRuntime extends Context.Service<
     /**
      * options.dispatched settles when cancel can target this prompt. options.released lets the
      * next prompt go out while this one's response is still held; it still resolves this call.
+     * options.responseRead settles with the raw result before any later update is dispatched.
      */
     readonly prompt: (
       payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
       options?: {
         readonly dispatched?: Deferred.Deferred<void>;
         readonly released?: Deferred.Deferred<void>;
+        readonly responseRead?: Deferred.Deferred<unknown>;
       },
     ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
     readonly cancel: Effect.Effect<void, EffectAcpErrors.AcpError>;
@@ -2902,6 +2904,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                     .prompt(requestPayload)
                     .pipe(
                       Effect.provideService(EffectAcpProtocol.AcpOutgoingQueued, queued),
+                      Effect.provideService(
+                        EffectAcpProtocol.AcpResponseRead,
+                        promptOptions?.responseRead,
+                      ),
                       Effect.ensuring(Deferred.succeed(queued, undefined)),
                     ),
                 ).pipe(Effect.forkIn(runtimeScope));
