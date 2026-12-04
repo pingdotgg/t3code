@@ -131,7 +131,7 @@ jobs:
             rust_target: aarch64-apple-darwin
             resource_key: darwin-arm64
           - label: macOS x64
-            runner: macos-latest
+            runner: macos-15-intel
             platform: mac
             target: dmg
             arch: x64
@@ -300,9 +300,19 @@ jobs:
               release_assets+=("$asset")
             fi
           done
-          gh release create "v${VERSION}" "${release_assets[@]}" \
+          release_tag="v${VERSION}"
+          gh release create "$release_tag" "${release_assets[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "T3 Code ${VERSION}" \
             --notes-file notes.md \
-            --prerelease
+            --prerelease --latest=false
+
+          # The updater uses this pointer when unrelated tags hide Nightly in releases.atom.
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$release_tag" --jq '{tag_name, name, body}' > nightly.json
+          if ! gh release view update-feed --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create update-feed --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --prerelease --latest=false --title "Update feed" \
+              --notes "The desktop updater uses this release to find the newest Nightly. Do not delete it."
+          fi
+          gh release upload update-feed nightly.json --repo "$GITHUB_REPOSITORY" --clobber

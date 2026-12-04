@@ -42,27 +42,29 @@ runs:
         path: ~/.vite-plus
         key: vite-plus-home-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.vp.outputs.version }}-node${{ steps.vp.outputs.node }}-${{ steps.vp.outputs.pnpm }}
 
-    # setup-vp always runs the installer, which fetches vp from npm even when
-    # this exact version is installed. A cache hit already has everything, so
-    # skip setup-vp and do its remaining work here. This keeps npm outages from
-    # failing jobs.
     - name: Use cached Vite+
+      id: cached_vp
       if: steps.vp_cache.outputs.cache-hit == 'true'
+      continue-on-error: true
       shell: bash
+      env:
+        NODE_VERSION: ${{ steps.vp.outputs.node }}
       run: |
         vp_bin="$HOME/.vite-plus/bin"
+        vp_executable=vp
+        if [[ "$RUNNER_OS" == "Windows" ]]; then
+          vp_bin="$(cygpath -u "$USERPROFILE")/.vite-plus/bin"
+          vp_executable=vp.exe
+        fi
+        "$vp_bin/$vp_executable" env use "$NODE_VERSION"
         if [[ "$RUNNER_OS" == "Windows" ]]; then
           cygpath -w "$vp_bin" >> "$GITHUB_PATH"
         else
           echo "$vp_bin" >> "$GITHUB_PATH"
         fi
-        "$vp_bin/vp" env use "${{ steps.vp.outputs.node }}"
 
-    # vp gives each Node.js download attempt 10 minutes by default, so one
-    # stalled stream holds the job that long. It retries 3 times and resumes
-    # partial bytes, so a shorter limit costs a slow download only a retry.
     - name: Setup Vite+
-      if: steps.vp_cache.outputs.cache-hit != 'true'
+      if: steps.cached_vp.outcome != 'success'
       uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
       env:
         VP_DOWNLOAD_TIMEOUT: "120"
