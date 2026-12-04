@@ -2,11 +2,14 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
+  HTML_RENDER_MAX_HEIGHT,
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
+  HTML_RENDER_NATIVE_SIZE_SCRIPT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
+  readHtmlRenderContentHeight,
   readHtmlRenderImageRequest,
   type HtmlRenderReference,
   type HtmlRenderTheme,
@@ -28,9 +31,22 @@ import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
 const FULL_SCREEN_GUTTER = 16;
+const MAX_MEASURED_CONTENT_HEIGHTS = 200;
 
-export function htmlRenderRowHeight(frameHeight: number) {
-  return ACTION_ROW_HEIGHT + frameHeight + ROW_BOTTOM_MARGIN;
+// The height each render's page last reported at a given width, so remounted rows open without a jump.
+const measuredContentHeights = new Map<string, number>();
+
+function contentHeightKey(attachmentId: string, frameWidth: number) {
+  return `${attachmentId}:${Math.round(frameWidth)}`;
+}
+
+function rememberContentHeight(key: string, height: number) {
+  measuredContentHeights.delete(key);
+  measuredContentHeights.set(key, height);
+  if (measuredContentHeights.size > MAX_MEASURED_CONTENT_HEIGHTS) {
+    const oldest = measuredContentHeights.keys().next().value;
+    if (oldest !== undefined) measuredContentHeights.delete(oldest);
+  }
 }
 
 export function useHtmlRenderTheme() {
@@ -98,6 +114,7 @@ export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
   readonly nested: boolean;
+  readonly onContentHeight?: (height: number) => void;
   readonly onLoadError?: () => void;
 }) {
   const theme = useHtmlRenderTheme();
@@ -177,7 +194,9 @@ export function HtmlRenderWebView(props: {
         onRenderProcessGone={restart}
         injectedJavaScript={
           props.nested
-            ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
+            ? OVERFLOW_SCRIPT +
+              HTML_RENDER_NATIVE_SIZE_SCRIPT +
+              HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
             : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
         }
         onMessage={(event: WebViewMessageEvent) => {
@@ -187,7 +206,13 @@ export function HtmlRenderWebView(props: {
             setPreview(image);
             return;
           }
-          const next = props.nested ? readOverflowMessage(message) : null;
+          if (!props.nested) return;
+          const nextHeight = readHtmlRenderContentHeight(message);
+          if (nextHeight !== undefined) {
+            props.onContentHeight?.(nextHeight);
+            return;
+          }
+          const next = readOverflowMessage(message);
           if (next !== null) setOverflow(next);
         }}
       />
@@ -211,7 +236,20 @@ export function ThreadHtmlRender(props: {
   const gt = useGT();
   const navigation = useNavigation();
   const { attachmentId, title } = props.render;
-  const height = htmlRenderFrameHeight(props.render, props.frameWidth);
+  const measurementKey = contentHeightKey(attachmentId, props.frameWidth);
+  const [measured, setMeasured] = useState<{
+    readonly key: string;
+    readonly height: number;
+  } | null>(() => {
+    const cached = measuredContentHeights.get(measurementKey);
+    return cached === undefined ? null : { key: measurementKey, height: cached };
+  });
+  const contentHeight = measured?.key === measurementKey ? measured.height : undefined;
+  // Cap native WebViews at HTML_RENDER_MAX_HEIGHT; taller pages scroll inside via OVERFLOW_SCRIPT.
+  const height = Math.min(
+    HTML_RENDER_MAX_HEIGHT,
+    htmlRenderFrameHeight(props.render, props.frameWidth, contentHeight),
+  );
   const fileName = htmlRenderFileName(title);
   const resource = {
     _tag: "attachment" as const,
@@ -278,6 +316,14 @@ export function ThreadHtmlRender(props: {
             uri={uri}
             title={title}
             nested
+            onContentHeight={(nextHeight) => {
+              rememberContentHeight(measurementKey, nextHeight);
+              setMeasured((current) =>
+                current?.key === measurementKey && current.height === nextHeight
+                  ? current
+                  : { key: measurementKey, height: nextHeight },
+              );
+            }}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

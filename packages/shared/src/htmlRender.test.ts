@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  HTML_RENDER_NATIVE_SIZE_SCRIPT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   injectHtmlRenderBootstrap,
+  readHtmlRenderContentHeight,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
   htmlRenderTheme,
@@ -150,6 +152,162 @@ describe("injectHtmlRenderBootstrap", () => {
       injected.indexOf("<html><head>"),
     );
     expect(injected).toContain('<meta name="viewport" content="width=device-width');
+  });
+});
+
+describe("readHtmlRenderContentHeight", () => {
+  it("reads positive finite heights from ui/notifications/size-changed notifications", () => {
+    const size = (height: unknown) => ({
+      jsonrpc: "2.0",
+      method: "ui/notifications/size-changed",
+      params: { height },
+    });
+    expect(readHtmlRenderContentHeight(size(420))).toBe(420);
+    expect(readHtmlRenderContentHeight(size(0))).toBeUndefined();
+    expect(readHtmlRenderContentHeight(size(-5))).toBeUndefined();
+    expect(readHtmlRenderContentHeight(size(Number.NaN))).toBeUndefined();
+    expect(readHtmlRenderContentHeight(size(Number.POSITIVE_INFINITY))).toBeUndefined();
+    expect(readHtmlRenderContentHeight(size("420"))).toBeUndefined();
+    expect(
+      readHtmlRenderContentHeight({
+        jsonrpc: "2.0",
+        method: "t3/notifications/open-image",
+        params: { height: 420 },
+      }),
+    ).toBeUndefined();
+    expect(readHtmlRenderContentHeight(null)).toBeUndefined();
+  });
+});
+
+describe("HTML_RENDER_NATIVE_SIZE_SCRIPT", () => {
+  function runSizeScript(initial: {
+    readonly hasBody: boolean;
+    readonly innerWidth: number;
+    readonly scrollHeight: number;
+    readonly clientHeight: number;
+    readonly rectHeight: number;
+  }) {
+    const posted: unknown[] = [];
+    const windowListeners = new Map<string, Array<() => void>>();
+    const documentListeners = new Map<string, Array<() => void>>();
+    const observed: unknown[] = [];
+    let resizeObserverCallback: (() => void) | null = null;
+    const state = { ...initial };
+    const documentElement = {
+      get scrollHeight() {
+        return state.scrollHeight;
+      },
+      get clientHeight() {
+        return state.clientHeight;
+      },
+      getBoundingClientRect: () => ({ height: state.rectHeight }),
+    };
+    const body = { tagName: "BODY" };
+    class FakeResizeObserver {
+      constructor(callback: () => void) {
+        resizeObserverCallback = callback;
+      }
+      observe(target: unknown) {
+        observed.push(target);
+      }
+    }
+    const fakeWindow = {
+      get innerWidth() {
+        return state.innerWidth;
+      },
+      ResizeObserver: FakeResizeObserver,
+      ReactNativeWebView: {
+        postMessage: (data: string) => {
+          posted.push(JSON.parse(data));
+        },
+      },
+      addEventListener: (event: string, listener: () => void) => {
+        const list = windowListeners.get(event) ?? [];
+        list.push(listener);
+        windowListeners.set(event, list);
+      },
+    };
+    const fakeDocument = {
+      documentElement,
+      get body() {
+        return state.hasBody ? body : null;
+      },
+      addEventListener: (event: string, listener: () => void) => {
+        const list = documentListeners.get(event) ?? [];
+        list.push(listener);
+        documentListeners.set(event, list);
+      },
+    };
+    const run = new Function(
+      "window",
+      "document",
+      "ResizeObserver",
+      HTML_RENDER_NATIVE_SIZE_SCRIPT,
+    );
+    run(fakeWindow, fakeDocument, FakeResizeObserver);
+    return {
+      state,
+      posted,
+      observed,
+      documentElement,
+      body,
+      triggerResize: () => windowListeners.get("resize")?.forEach((fn) => fn()),
+      triggerLoad: () => windowListeners.get("load")?.forEach((fn) => fn()),
+      triggerDomContentLoaded: () =>
+        documentListeners.get("DOMContentLoaded")?.forEach((fn) => fn()),
+      triggerResizeObserver: () => resizeObserverCallback?.(),
+    };
+  }
+
+  it("measures immediately after load and re-reports when viewport width changes", () => {
+    const env = runSizeScript({
+      hasBody: true,
+      innerWidth: 629.4,
+      scrollHeight: 500,
+      clientHeight: 500,
+      rectHeight: 312.2,
+    });
+
+    expect(env.observed).toEqual([env.documentElement, env.body]);
+    expect(env.posted.map(readHtmlRenderContentHeight)).toEqual([313]);
+
+    // Same height and same rounded width is deduplicated.
+    env.triggerResizeObserver();
+    expect(env.posted).toHaveLength(1);
+
+    // Changing width re-reports even when the rendered height stays the same.
+    env.state.innerWidth = 375.2;
+    env.triggerResize();
+    expect(env.posted.map(readHtmlRenderContentHeight)).toEqual([313, 313]);
+
+    // When content overflows clientHeight, scrollHeight wins over bounding rect height.
+    env.state.scrollHeight = 640;
+    env.state.clientHeight = 400;
+    env.state.rectHeight = 400;
+    env.triggerResizeObserver();
+    expect(env.posted.map(readHtmlRenderContentHeight)).toEqual([313, 313, 640]);
+  });
+
+  it("waits for DOMContentLoaded when executed before document.body exists", () => {
+    const env = runSizeScript({
+      hasBody: false,
+      innerWidth: 375,
+      scrollHeight: 0,
+      clientHeight: 0,
+      rectHeight: 0,
+    });
+
+    expect(env.observed).toEqual([env.documentElement]);
+    expect(env.posted).toEqual([]);
+
+    env.state.hasBody = true;
+    env.state.scrollHeight = 280;
+    env.state.clientHeight = 280;
+    env.state.rectHeight = 280;
+    env.triggerDomContentLoaded();
+
+    expect(env.observed).toEqual([env.documentElement, env.body]);
+    expect(env.posted.map(readHtmlRenderContentHeight)).toEqual([280]);
   });
 });
 
