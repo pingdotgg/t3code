@@ -54,7 +54,8 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
       },
     }));
     return {
-      scope: { kind: "all" },
+      scope: { kind: "all", environmentIds: environments.map((entry) => entry.environmentId) },
+      environment: environments.length === 1 ? environments[0]! : null,
       environments,
       connectedEnvironments: environments,
       targets: state.targets.map((target) => ({
@@ -69,6 +70,7 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
   ...(await original()),
   useScopedSettings: (() => state.settings) as never,
   useScopedSettingsMixed: () => false,
+  useScopedSettingsWriteAllowed: () => true,
   useUpdateScopedSettings: () => state.update,
   useClearScopedSettings: () => vi.fn(),
 }));
@@ -97,6 +99,7 @@ vi.mock(import("../ui/toast"), async (original) => {
   return { ...actual, toastManager: { ...actual.toastManager, add: vi.fn() } };
 });
 
+import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { StorageCleanupSections, WorktreeCleanupSection } from "./StorageSettings";
 
 function setup() {
@@ -454,3 +457,26 @@ it.each([
     }
   },
 );
+
+it("returns focus to the background activity profile select when the advanced dialog closes on Escape", async () => {
+  setup();
+  state.targets = [state.targets[0]!];
+  await using screen = await render(
+    <RegistryProvider>
+      <BackgroundActivitySettingsRow />
+    </RegistryProvider>,
+  );
+
+  const trigger = screen.getByRole("combobox", { name: "Background activity profile" });
+  (trigger.element() as HTMLElement).focus();
+  await expect.element(trigger).toHaveFocus();
+  await userEvent.keyboard(" ");
+  await expect.element(page.getByRole("option", { name: "Advanced" })).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{Enter}");
+  const dialog = page.getByRole("dialog", { name: "Background Activity" });
+  await expect.element(dialog).toBeVisible();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(trigger).toHaveFocus();
+});

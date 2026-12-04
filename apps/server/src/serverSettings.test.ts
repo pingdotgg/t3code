@@ -1120,6 +1120,51 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect(
+    "renames old default provider names once, so a later rename back survives a restart",
+    () =>
+      Effect.gen(function* () {
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const cursorWork = ProviderInstanceId.make("cursor_work");
+        const grokWork = ProviderInstanceId.make("grok_work");
+        yield* fileSystem.writeFileString(
+          serverConfig.settingsPath,
+          JSON.stringify({
+            providerInstances: {
+              cursor_work: { driver: "cursor", displayName: "Cursor" },
+              grok_work: { driver: "grok", displayName: "Grok" },
+            },
+          }),
+        );
+
+        const migrated = yield* serverSettings.getSettings;
+        assert.equal(migrated.providerInstances[cursorWork]?.displayName, "Grok Build");
+        assert.equal(migrated.providerInstances[grokWork]?.displayName, "Grok Build (legacy ACP)");
+
+        const renamed = yield* serverSettings.updateProviderInstance({
+          operation: "upsert",
+          instanceId: cursorWork,
+          instance: { driver: ProviderDriverKind.make("cursor"), displayName: "Cursor" },
+        });
+        assert.equal(renamed.providerInstances[cursorWork]?.displayName, "Cursor");
+
+        const restarted = yield* Effect.gen(function* () {
+          const fresh = yield* ServerSettingsModule.ServerSettingsService;
+          return yield* fresh.getSettings;
+        }).pipe(
+          Effect.provide(
+            Layer.fresh(ServerSettingsModule.layer).pipe(
+              Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
+            ),
+          ),
+        );
+        assert.equal(restarted.providerInstances[cursorWork]?.displayName, "Cursor");
+        assert.equal(restarted.providerInstances[grokWork]?.displayName, "Grok Build (legacy ACP)");
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("keeps explicit legacy disables even when provider history shows use", () =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
