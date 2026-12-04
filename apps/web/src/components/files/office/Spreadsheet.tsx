@@ -159,7 +159,8 @@ export default function Spreadsheet(props: {
     void opened.engine
       .call("show", { sheet }, { signal: controller.signal })
       .then((layout) => {
-        if (!controller.signal.aborted) setPreview({ opened: { ...opened, layout, target } });
+        if (!controller.signal.aborted)
+          setPreview({ opened: { ...opened, layout, target, selection: undefined } });
       })
       .catch(() => {
         if (controller.signal.aborted) return;
