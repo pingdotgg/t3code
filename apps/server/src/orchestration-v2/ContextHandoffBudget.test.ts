@@ -203,10 +203,23 @@ describe("handoff budget", () => {
       completedAt: now,
       updatedAt: now,
     });
-    const user = (run: number, text: string) =>
-      historicalMessage({ ...item(`u${run}`, run), type: "user_message", text })!;
-    const assistant = (run: number, text: string) =>
-      historicalMessage({ ...item(`a${run}`, run), type: "assistant_message", text })!;
+    const turn = (
+      id: string,
+      run: number,
+      role: "user" | "assistant",
+      text: string,
+    ): OrchestrationV2HistoricalMessage => ({
+      itemId: TurnItemId.make(id),
+      role,
+      text,
+      threadId,
+      runId: RunId.make(`run:${run}`),
+      providerThreadId: providerThread.id,
+      status: "completed",
+      kind: role === "user" ? "user_message" : "assistant_message",
+    });
+    const user = (run: number, text: string) => turn(`u${run}`, run, "user", text);
+    const assistant = (run: number, text: string) => turn(`a${run}`, run, "assistant", text);
     const command = (run: number, n: number, output: string) =>
       historicalMessage(
         limitCommandOutput({
