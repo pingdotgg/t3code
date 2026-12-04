@@ -404,9 +404,7 @@ const layerRelayClient = Layer.unwrap(
 // NodeServices and NodeHttpServer each output Node's own spawner and file system, so each is
 // followed by these.
 const layerSpawner = SpawnWorker.layerServer.pipe(Layer.provide(NodeServices.layer));
-const layerFileSystem = AsarSafeFileSystem.layer.pipe(
-  Layer.provide(layerNodeServices),
-);
+const layerFileSystem = AsarSafeFileSystem.layer.pipe(Layer.provide(layerNodeServices));
 
 const layerHttpServer = Layer.unwrap(
   Effect.gen(function* () {
