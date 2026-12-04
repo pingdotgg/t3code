@@ -466,9 +466,14 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       Effect.ensuring(Effect.sync(() => importsOf.delete(`?${load}`))),
     );
     const helpers = [...imports].toSorted();
-    return definitions._tag === "Failure"
-      ? ({ problem: loadProblem(definitions.failure, from, name), helpers } as const)
-      : ({ definitions: definitions.success, helpers } as const);
+    if (definitions._tag === "Failure") {
+      return { problem: loadProblem(definitions.failure, from, name), helpers } as const;
+    }
+    // Alone and with no runs to keep, a file can only be wrong by defining a version twice.
+    const twice = definitionProblems([{ name, definitions: definitions.success }], [])[0];
+    return twice === undefined
+      ? ({ definitions: definitions.success, helpers } as const)
+      : ({ problem: { ...twice.problem, file: name }, helpers } as const);
   });
   /** What would run with these files, in the folder's order. */
   const gathered = (files: ReadonlyMap<string, ReadonlyArray<WorkflowDefinition>>) =>
