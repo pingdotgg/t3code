@@ -74,6 +74,11 @@ and permission claims match what the protocol can enforce.
   bypass a provider's sandbox or approval rules.
 - **T3 MCP tools.** Inject the thread's authenticated MCP server so agents can reach T3 tools, and
   keep turns working if that server is unreachable.
+- **Typed-result turns need their own MCP credential.** A turn that asks for (or may answer) a typed
+  result gets a token bound to its run and attempt, so a stopped run's late `t3_submit_output`
+  cannot land on the next one. Each runtime declares in `mcpCredentialRotation` how it picks up a new
+  token: `live`, by reloading the thread, or `none`. Declaring more than the runtime can do lets a
+  stale token answer; with `none`, a typed turn fails to start rather than reuse another run's token.
 
 ## Model manifest
 

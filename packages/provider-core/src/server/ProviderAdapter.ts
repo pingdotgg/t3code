@@ -348,7 +348,7 @@ export class ProviderAdapterMcpRotationBlockedError extends Schema.TaggedError<P
       case "reload_failed":
         return "Could not reload the thread to refresh MCP credentials.";
       case "continuation_query":
-        return "Cannot refresh MCP credentials on a retained Claude continuation query.";
+        return "Cannot refresh MCP credentials while the provider is still answering a continuation.";
       case "rotation_unsupported":
         return "This provider runtime cannot refresh MCP credentials for a new typed-result turn.";
     }
