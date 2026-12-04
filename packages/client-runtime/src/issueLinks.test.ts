@@ -160,6 +160,41 @@ describe("resolveIssueLinkTarget", () => {
     ]).toEqual(["p2", "p1"]);
   });
 
+  it("reads a Jira Cloud link through the project bound to its Jira project", () => {
+    const trackers = {
+      trackers: [
+        {
+          tracker: IssueTrackerKind.make("jira"),
+          displayName: "Jira",
+          host: "atlassian.net",
+          scopeNoun: "project",
+          credential: { label: "API token", helpUrl: null },
+          connected: true,
+          account: "julius",
+          detail: null,
+          workspace: "acme.atlassian.net",
+          scopes: [],
+        },
+      ],
+      bindings: {
+        [ProjectId.make("p2")]: { tracker: IssueTrackerKind.make("jira"), scope: "ENG" },
+      },
+    };
+    expect(
+      resolveIssueLinkTarget({
+        url: "https://acme.atlassian.net/browse/ENG-123",
+        projects,
+        trackers,
+      })?.ref,
+    ).toEqual({
+      projectId: "p2",
+      tracker: "jira",
+      host: "atlassian.net",
+      scope: "ENG",
+      key: "ENG-123",
+    });
+  });
+
   it.each([
     "https://github.com.evil.example/acme/web/issues/7",
     "https://github.com/acme/web/pull/7",
@@ -173,6 +208,7 @@ describe("mayContainStandaloneIssueLink", () => {
     ["[issue](https://linear.app/acme/issue/WEB-17)", true],
     ["[issue](https://LINEAR.APP/acme/issue/WEB-17)", true],
     ["[issue](https://linear.app:443/acme/issue/WEB-17)", true],
+    ["[issue](https://acme.atlassian.net/browse/ENG-123)", true],
     ["[issue](https://github.com/acme/web/issues/7)", false],
   ])("classifies %s as %s", (text, expected) => {
     expect(mayContainStandaloneIssueLink(text)).toBe(expected);
