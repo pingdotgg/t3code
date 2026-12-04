@@ -3,6 +3,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { assert, describe, expect, it } from "vite-plus/test";
 
+import { collectComposerInlineTokens } from "./composerInlineTokens.ts";
 import {
   detectComposerTrigger,
   parseSideChatCommand,
@@ -174,6 +175,20 @@ describe("detectComposerTrigger", () => {
 });
 
 describe("serializeComposerFileLink", () => {
+  it("round trips project folder links outside known POSIX roots", () => {
+    const path = "/work/Shared code";
+    const markdown = serializeComposerFileLink(path);
+    expect(collectComposerInlineTokens(`${markdown} `)).toMatchObject([
+      { type: "mention", value: path, source: markdown },
+    ]);
+    const paragraph = unified().use(remarkParse).parse(markdown).children[0];
+    assert(paragraph?.type === "paragraph");
+    const link = paragraph.children[0];
+    assert(link?.type === "link");
+    expect(resolveMarkdownFileLinkTarget(link.url, "/tmp/active")).toBe(path);
+    expect(link.url).toBe("file:///work/Shared%20code");
+  });
+
   it.each(["reports:final.md", "file:notes.md"])("disambiguates the colon filename %s", (path) => {
     const link = serializeComposerFileLink(path);
     expect(link).toBe(`[${path}](./${path})`);
