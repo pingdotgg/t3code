@@ -71,6 +71,27 @@ const HubActionResult = Schema.Struct({
     Schema.Array(Schema.Struct({ message: Schema.String, error: Schema.optional(Schema.String) })),
   ),
 });
+const HubRejection = Schema.Struct({ error: Schema.String });
+const isHubRejection = Schema.is(HubRejection);
+
+// serve-sim treats an empty launch lock as held and never reclaims it, so an owner that died between
+// creating the file and writing its pid blocks that simulator for good. Owners write the pid at once.
+const RECLAIM_EMPTY_LAUNCH_LOCKS = String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const dir = process.env.SERVE_SIM_STATE_DIR || path.join(require('node:os').tmpdir(), 'serve-sim');
+let names = [];
+try { names = fs.readdirSync(dir); } catch {}
+for (const name of names) {
+  if (!/^launch-.+\.lock$/.test(name)) continue;
+  const file = path.join(dir, name);
+  try {
+    const info = fs.lstatSync(file);
+    if (info.isFile() && info.size === 0 && Date.now() - info.mtimeMs > 10000) fs.unlinkSync(file);
+  } catch {}
+}
+`;
+
 const ServeEmuHealth = Schema.Struct({
   ok: Schema.Boolean,
   status: Schema.optional(Schema.String),
@@ -102,6 +123,8 @@ export const makeDeviceHubOperations = (options: {
   readonly token?: string | undefined;
   readonly http: HttpClient.HttpClient;
   readonly run: DeviceHostReady["run"];
+  /** Node on the hub's host, which runs host-side repairs before hub requests. */
+  readonly nodePath?: string;
   readonly platformAvailable: (platform: DevicePlatform) => Effect.Effect<boolean>;
   /** Gates listing AVDs, which the hub does not report until they boot. Phones need only adb. */
   readonly avdsAvailable?: Effect.Effect<boolean>;
@@ -133,10 +156,26 @@ export const makeDeviceHubOperations = (options: {
     operation: string,
     timeout: Duration.Input = Duration.seconds(15),
   ) =>
-    fetchJson(request, schema).pipe(
+    httpClient.execute(request).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
+      Effect.catchReason("HttpClientError", "StatusCodeError", ({ response }, cause) =>
+        // The hub's `error` text stays in `cause`; only a boot error may surface it.
+        HttpClientResponse.schemaBodyJson(HubRejection)(response).pipe(
+          Effect.orElseSucceed(() => cause),
+          Effect.flatMap((rejection) =>
+            Effect.fail(
+              new DeviceOperationError({ operation, reason: "hub_rejected", cause: rejection }),
+            ),
+          ),
+        ),
+      ),
+      Effect.scoped,
       Effect.timeout(timeout),
-      Effect.mapError(
-        (cause) => new DeviceOperationError({ operation, reason: "request_failed", cause }),
+      Effect.mapError((cause) =>
+        cause._tag === "DeviceOperationError"
+          ? cause
+          : new DeviceOperationError({ operation, reason: "request_failed", cause }),
       ),
     );
 
@@ -151,8 +190,27 @@ export const makeDeviceHubOperations = (options: {
   // Booting alone does not attach a serve-sim helper; the grid start does both
   // and is idempotent for a booted simulator.
   const attachIosStream = (udid: string, operation: string) =>
-    postJson(`${vendorPrefix("ios")}/grid/api/start`, { udid }, operation).pipe(
+    (options.nodePath === undefined
+      ? Effect.void
+      : run(options.nodePath, ["-e", RECLAIM_EMPTY_LAUNCH_LOCKS])
+    ).pipe(
+      Effect.andThen(postJson(`${vendorPrefix("ios")}/grid/api/start`, { udid }, operation)),
       Effect.flatMap((request) => hubJson(request, HubActionResult, "attach stream", BOOT_TIMEOUT)),
+      Effect.catchIf(
+        (error) => error.reason === "hub_rejected" && isHubRejection(error.cause),
+        (error) => {
+          const diagnostics = isHubRejection(error.cause) ? errorHead(error.cause.error) : "";
+          return Effect.fail(
+            new DeviceBootError({
+              hostId,
+              deviceId: udid,
+              reason: "launch_failed",
+              ...(diagnostics ? { diagnostics: boundDiagnostics(diagnostics) } : {}),
+              cause: error,
+            }),
+          );
+        },
+      ),
     );
 
   // Mirrors the hub's own adb discovery for when it skips it.

@@ -126,7 +126,9 @@ export interface DeviceOperations {
     context?: DeviceOpenContext,
   ) => Effect.Effect<string, DeviceOperationError | DeviceBootError | DeviceHostUnavailableError>;
   /** Prepares the stream of a device that is already booted. */
-  readonly attach: (device: HostDevice) => Effect.Effect<void, DeviceOperationError>;
+  readonly attach: (
+    device: HostDevice,
+  ) => Effect.Effect<void, DeviceOperationError | DeviceBootError>;
   readonly shutdown: (device: {
     readonly id: string;
     readonly platform: DevicePlatform;

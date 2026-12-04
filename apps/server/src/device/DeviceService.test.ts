@@ -105,6 +105,92 @@ it.effect.each([400, 500])(
     }),
 );
 
+const stuckSimulator = {
+  id: "SIM",
+  name: "iPhone 17",
+  version: "iOS 27.2",
+  platform: "ios",
+  booted: true,
+  physical: false,
+} as const;
+
+// regression: #31730 a stuck serve-sim launch lock surfaced as "Could not communicate with device support"
+it.effect("reports the hub's reason as a boot failure when it rejects an iOS stream attach", () =>
+  Effect.gen(function* () {
+    const hubError =
+      "Could not release launch state for SIM: /tmp/serve-sim/launch-SIM.lock is still locked. Retry cleanup after the active command finishes.";
+    const operations = makeDeviceHubOperations({
+      hostId: LOCAL_DEVICE_HOST_ID,
+      origin: "http://device.test",
+      http: HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({ ok: false, error: hubError }, { status: 500 }),
+          ),
+        ),
+      ),
+      run: () => Effect.succeed({ code: 0, stdout: "", stderr: "" }),
+      platformAvailable: () => Effect.succeed(true),
+    });
+    const error = yield* operations.attach(stuckSimulator).pipe(Effect.flip);
+    expect(error).toMatchObject({
+      _tag: "DeviceBootError",
+      reason: "launch_failed",
+      diagnostics: hubError,
+    });
+  }),
+);
+
+// regression: #31730 an empty launch lock left by a dead serve-sim owner blocked the running hub forever
+it.effect(
+  "reclaims an old empty serve-sim launch lock before attaching through a running hub",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const lock = `${stateDir}/launch-SIM.lock`;
+      const freshLock = `${stateDir}/launch-OTHER.lock`;
+      yield* fs.writeFileString(lock, "");
+      yield* fs.utimes(lock, 0, 0);
+      yield* fs.writeFileString(freshLock, "");
+      const operations = makeDeviceHubOperations({
+        hostId: LOCAL_DEVICE_HOST_ID,
+        origin: "http://device.test",
+        nodePath: process.execPath,
+        // Like serve-sim, the hub fails the start while the launch lock exists.
+        http: HttpClient.make((request) =>
+          fs.exists(lock).pipe(
+            Effect.orDie,
+            Effect.map((held) =>
+              HttpClientResponse.fromWeb(
+                request,
+                held
+                  ? Response.json({ ok: false, error: "still locked" }, { status: 500 })
+                  : Response.json({ ok: true }),
+              ),
+            ),
+          ),
+        ),
+        run: (command, args) =>
+          runner
+            .run({ command, args, env: { ...process.env, SERVE_SIM_STATE_DIR: stateDir } })
+            .pipe(
+              Effect.map((result) => ({ ...result, code: Number(result.code ?? 1) })),
+              Effect.orDie,
+            ),
+        platformAvailable: () => Effect.succeed(true),
+      });
+      yield* operations.attach(stuckSimulator);
+      expect(yield* fs.exists(lock)).toBe(false);
+      expect(yield* fs.exists(freshLock)).toBe(true);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+    ),
+);
+
 // regression: #30629 hosts with only Platform-Tools listed no connected phones
 it.effect.each([
   { emulatorTooling: true, adbFails: false },
