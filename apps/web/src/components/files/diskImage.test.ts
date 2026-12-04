@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - a plain test that reads one binary fixture.
 import * as NodeFS from "node:fs";
+import * as NodeZlib from "node:zlib";
 import { describe, expect, it } from "vite-plus/test";
 
 import { bytesSource, listDiskImage } from "./diskImage";
@@ -144,5 +145,48 @@ describe("listDiskImage", () => {
     ).rejects.toMatchObject({
       code: "archive-empty",
     });
+  });
+
+  it("keeps looking for a volume after a catalog it cannot read", async () => {
+    const image = NodeFS.readFileSync(
+      new URL("../../../test/fixtures/disk-images/empty-first-volume.dmg", import.meta.url),
+    );
+    // Rewrites the empty volume with its catalog's B-tree node size zeroed.
+    const trailer = Buffer.from(image.subarray(-512));
+    const plistOffset = Number(trailer.readBigUInt64BE(216));
+    const plist = image.toString("utf8", plistOffset, image.length - 512);
+    const data = /<string>Empty \(Apple_HFS : 1\)<\/string>\s*<key>Data<\/key><data>([^<]+)</.exec(
+      plist,
+    )![1]!;
+    const table = Buffer.from(data, "base64");
+    const start = Number(table.readBigUInt64BE(228));
+    const volume = NodeZlib.inflateSync(
+      image.subarray(start, start + Number(table.readBigUInt64BE(236))),
+    );
+    const blockSize = volume.readUInt32BE(1024 + 40);
+    volume.writeUInt16BE(0, volume.readUInt32BE(1024 + 272 + 16) * blockSize + 32);
+    const compressed = NodeZlib.deflateSync(volume);
+    table.writeBigUInt64BE(BigInt(plistOffset), 228);
+    table.writeBigUInt64BE(BigInt(compressed.length), 236);
+    const metadata = Buffer.from(plist.replace(data, table.toString("base64")));
+    trailer.writeBigUInt64BE(BigInt(plistOffset + compressed.length), 216);
+    trailer.writeBigUInt64BE(BigInt(metadata.length), 224);
+    const damagedImage = new Uint8Array(
+      Buffer.concat([image.subarray(0, plistOffset), compressed, metadata, trailer]),
+    );
+
+    const listing = await listDiskImage(bytesSource(damagedImage));
+    expect(listing.volume).toBe("Demo 1.0");
+    expect(listing.entries.map(({ path }) => path)).toContain("Demo.app/Contents/MacOS/Demo");
+    await expect(
+      listDiskImage(
+        bytesSource(
+          withPlist(
+            (text) => text.replaceAll("Demo (Apple_HFS : 2)", "Demo (Apple_Free : 2)"),
+            damagedImage,
+          ),
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "disk-image-damaged" });
   });
 });
