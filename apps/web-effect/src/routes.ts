@@ -111,6 +111,10 @@ export const AppRoute = Route.union({
       tab: Schema.optional(Schema.String),
       definitions: Schema.optional(Schema.Literal("true")),
       file: Schema.optional(Schema.String),
+      /** Only what needs you, worked through as a queue, instead of every run. */
+      view: Schema.optional(Schema.Literal("queue")),
+      /** The picked question's run shows in place of the question. */
+      detail: Schema.optional(Schema.Literal("run")),
     },
   }),
   Guest: Route.make("/guest"),

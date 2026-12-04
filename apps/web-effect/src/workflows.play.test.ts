@@ -32,19 +32,78 @@ it.effect("answers a workflow question that requires a reason, then lists the ru
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
 
     yield* play.expect(Locator.text("Ship release 2.0.1?")).toExist();
-    yield* play.click(HtmlLocator.role("button", { name: "Hold" }));
-    yield* play.expect(Locator.text("Hold needs a reason.")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: /Hold/ }));
+    yield* play.expect(Locator.text("Hold needs a reason. Write it, then press")).toExist();
 
     yield* play.type(HtmlLocator.label("Reason for Ship release 2.0.1?"), "Waiting on QA");
-    yield* play.click(HtmlLocator.role("button", { name: "Hold" }));
+    yield* play.click(HtmlLocator.role("button", { name: /Hold/ }));
 
-    yield* play.expect(Locator.text("Ship release 2.0.1?")).toBeAbsent();
+    // All runs stays on the run, which goes on.
+    yield* play.expect(HtmlLocator.role("article", { name: "Release 2.0.1" })).toExist();
+    yield* play.expect(pickedOption(/Release 2\.0\.1/)).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Needs you" }));
-    yield* play.expect(Locator.text("Nothing waits on you.")).toExist();
-    yield* play.click(HtmlLocator.role("button", { name: "All" }));
-    yield* play.click(HtmlLocator.role("button", { name: /Nightly PR triage/ }));
+    yield* play.expect(Locator.text("0 waiting · 1 answered")).toExist();
+    yield* play.expect(Locator.text("Answered Hold. The run goes on without you.")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "All runs" }));
+    yield* play.click(HtmlLocator.role("option", { name: /Nightly PR triage/ }));
     yield* play.expect(Locator.text("Posted review summaries on all 4 PRs.")).toExist();
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
+);
+
+const releaseRun = WorkflowsApiFixtures.defaultWorkflowsMemoryState.snapshot.runs[0];
+const releaseQuestion = WorkflowsApiFixtures.defaultWorkflowsMemoryState.snapshot.questions[0];
+const releaseDetail = WorkflowsApiFixtures.defaultWorkflowsMemoryState.details["wf-2"];
+
+/** The default runs with another release waiting on its own question, asked later. */
+const twoReleases = (() => {
+  if (releaseRun === undefined || releaseQuestion === undefined || releaseDetail === undefined) {
+    throw new Error("the default workflows fixture lost its release run");
+  }
+  const state = WorkflowsApiFixtures.defaultWorkflowsMemoryState;
+  const nextRun = {
+    ...releaseRun,
+    runId: "wf-3",
+    title: "Release 2.0.2",
+    updatedAt: "2026-11-26T01:03:00.000Z",
+  };
+  return WorkflowsApiFixtures.makeMemory({
+    ...state,
+    snapshot: {
+      ...state.snapshot,
+      runs: [nextRun, ...state.snapshot.runs],
+      questions: [
+        releaseQuestion,
+        {
+          ...releaseQuestion,
+          runId: "wf-3",
+          request: { title: "Ship release 2.0.2?", choices: ["Ship", "Hold"] },
+          askedAt: "2026-11-26T01:03:00.000Z",
+        },
+      ],
+    },
+    details: { ...state.details, "wf-3": { ...releaseDetail, run: nextRun } },
+  });
+})();
+
+const pickedOption = (name: RegExp) =>
+  Locator.and(HtmlLocator.role("option", { name }), Locator.attr("aria-selected", "true"));
+
+it.effect("Needs you answers with a number and Enter, then moves to the next question", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const questions = HtmlLocator.role("listbox", { name: "Questions" });
+
+    yield* play.expect(pickedOption(/Release 2\.0\.1/)).toExist();
+    yield* play.focus(questions);
+    yield* play.press("1");
+    yield* play.expect(Locator.text("Answer Ship? Press")).toExist();
+    yield* play.press("Enter");
+
+    yield* play.expect(pickedOption(/Release 2\.0\.2/)).toExist();
+    yield* play.expect(Locator.text("1 waiting · 1 answered")).toExist();
+  }).pipe(
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?view=queue" }, twoReleases)),
+  ),
 );
 
 it.effect("a waiting question keeps focus and its typed reason when the run's steps load", () =>
@@ -61,14 +120,13 @@ it.effect("a waiting question keeps focus and its typed reason when the run's st
     ).pipe(Layer.provide(WorkflowsApiFixtures.layerMemory));
     yield* Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Loading steps…")).toExist();
-      yield* play.click(HtmlLocator.role("button", { name: "Add a reason" }));
+      yield* play.expect(Locator.text("Ship release 2.0.1?")).toExist();
       yield* play.type(HtmlLocator.label("Reason for Ship release 2.0.1?"), "Waiting on QA");
-      yield* play.focus(HtmlLocator.role("button", { name: "Hold" }));
+      yield* play.focus(HtmlLocator.role("button", { name: /Hold/ }));
 
       yield* Deferred.succeed(stepsLoaded, undefined);
-      yield* play.expect(HtmlLocator.role("navigation", { name: "Steps so far" })).toExist();
-      yield* play.expect(HtmlLocator.role("button", { name: "Hold" })).toBeFocused();
+      yield* play.expect(Locator.text("What the run did")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: /Hold/ })).toBeFocused();
       yield* play
         .expect(HtmlLocator.label("Reason for Ship release 2.0.1?"))
         .toHaveValue("Waiting on QA");
@@ -76,18 +134,22 @@ it.effect("a waiting question keeps focus and its typed reason when the run's st
   }),
 );
 
-it.effect("opens a run's transcript and pull request in tabs beside it, in the address", () =>
+it.effect("opens a run's transcript and pull request over the run, in the address", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
+    const pane = () =>
+      JSON.parse(
+        new URL(router.location().url, "http://t3.local").searchParams.get("pane") ?? "null",
+      );
 
-    yield* play.click(HtmlLocator.role("button", { name: "All" }));
-    yield* play.click(HtmlLocator.role("button", { name: /Nightly PR triage/ }));
+    yield* play.click(HtmlLocator.role("option", { name: /Nightly PR triage/ }));
     yield* play.click(HtmlLocator.role("button", { name: /Transcript/ }));
     yield* play.expect(HtmlLocator.role("tab", { name: /review-agent · transcript/ })).toExist();
-    yield* play
-      .expect(HtmlLocator.role("button", { name: /Transcript/ }))
-      .toHaveAttribute("aria-pressed", "true");
+    assert.deepStrictEqual(pane(), [{ thread: "thread-1" }]);
+
+    yield* play.click(HtmlLocator.role("button", { name: /Back to run/ }));
+    yield* play.expect(HtmlLocator.role("tab", { name: /review-agent · transcript/ })).toBeAbsent();
     yield* play.click(
       Locator.inside(
         HtmlLocator.role("list", { name: "What the run touched" }),
@@ -97,11 +159,7 @@ it.effect("opens a run's transcript and pull request in tabs beside it, in the a
     yield* play
       .expect(HtmlLocator.role("tab", { name: /port T3 Code web app/ }))
       .toHaveAttribute("aria-selected", "true");
-    const search = new URL(router.location().url, "http://t3.local").searchParams;
-    assert.deepStrictEqual(JSON.parse(search.get("pane") ?? "null"), [
-      { thread: "thread-1" },
-      { kind: "pullRequest", key: "github:pingdotgg/t3code#142" },
-    ]);
+    assert.deepStrictEqual(pane(), [{ kind: "pullRequest", key: "github:pingdotgg/t3code#142" }]);
 
     yield* play.click(HtmlLocator.role("button", { name: "Close the pane" }));
     yield* play.expect(HtmlLocator.role("tab", { name: /port T3 Code web app/ })).toBeAbsent();
@@ -109,26 +167,23 @@ it.effect("opens a run's transcript and pull request in tabs beside it, in the a
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 
-it.effect("closes the run's right panel, reopens it, and shows a run its link names (#46644)", () =>
+it.effect("a link to a run shows that run, and O opens a question's run in its place", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
-    const panel = HtmlLocator.role("complementary", { name: "Release 2.0.1" });
 
-    yield* play.expect(panel).toExist();
-    yield* play.click(HtmlLocator.role("button", { name: "Close Release 2.0.1" }));
-    yield* play.expect(panel).toBeAbsent();
-    assert.notMatch(router.location().url, /run=/);
-
-    yield* play.click(HtmlLocator.role("button", { name: "Toggle right panel" }));
-    yield* play.expect(panel).toExist();
-    assert.match(router.location().url, /run=wf-2/);
-    yield* play.click(HtmlLocator.role("button", { name: "Toggle right panel" }));
-    yield* play.expect(panel).toBeAbsent();
+    yield* play.expect(Locator.text("Ship release 2.0.1?")).toExist();
+    yield* play.press("o");
+    yield* play.expect(HtmlLocator.role("button", { name: /Back to decision/ })).toExist();
+    assert.match(router.location().url, /detail=run/);
+    yield* play.press("Escape");
+    yield* play.expect(HtmlLocator.role("button", { name: /Back to decision/ })).toBeAbsent();
+    assert.notMatch(router.location().url, /detail=/);
 
     // Another page's link to the run, as a thread's "Open run" makes.
     yield* router.push(AppRoute.Workflows({ search: { run: "wf-1" } }));
-    yield* play.expect(HtmlLocator.role("complementary", { name: "Nightly PR triage" })).toExist();
+    yield* play.expect(HtmlLocator.role("article", { name: "Nightly PR triage" })).toExist();
+    yield* play.expect(pickedOption(/Nightly PR triage/)).toExist();
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 

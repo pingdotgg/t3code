@@ -79,6 +79,10 @@ export const WorkflowRunFeedProps = Schema.Struct({
   theme: Schema.Literals(["dark", "light"]),
   /** What shows beside the run now, so the control that opened it reads as pressed. */
   shownTab: Schema.optional(Schema.NullOr(WorkflowPaneTabSchema)),
+  /** Shown inside a view that has its own way back, so the feed shows none. */
+  embedded: Schema.optional(Schema.Boolean),
+  /** The view around it decides the run's questions, so each shows as a way there. */
+  decides: Schema.optional(Schema.Boolean),
 });
 export type WorkflowRunFeedProps = typeof WorkflowRunFeedProps.Type;
 
@@ -104,6 +108,7 @@ export const WorkflowRunFeedMessage = UiSchema.TaggedEnum({
   PressedOpenRun: { runId: Schema.NullOr(Schema.String) },
   PressedOpenThread: { threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) },
   PressedOpenReference: { kind: Schema.String, key: Schema.String },
+  PressedDecide: {},
   PressedChoice: {
     key: Schema.String,
     name: Schema.String,
@@ -123,6 +128,7 @@ export const WorkflowRunFeedEvents = UiSchema.TaggedEnum({
   /** `environmentId` is the linked environment the thread is in, when not the run's own. */
   RequestedOpenThread: { threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) },
   RequestedOpenReference: { kind: Schema.String, key: Schema.String },
+  RequestedDecide: {},
 });
 export type WorkflowRunFeedEvents = typeof WorkflowRunFeedEvents.Type;
 
@@ -197,7 +203,7 @@ const findNode = (snapshot: WorkflowRunsSnapshot, runId: string) => {
  * again whenever the live snapshot changes, since its steps don't move `updatedAt`; an ended
  * run's only when it is updated.
  */
-const revisionOf = (snapshot: WorkflowRunsSnapshot, runId: string) => {
+export const revisionOf = (snapshot: WorkflowRunsSnapshot, runId: string) => {
   const run = snapshot.runs.find((candidate) => candidate.runId === runId);
   if (run !== undefined && run.endedAt !== null) return `${runId}@${run.updatedAt}`;
   return [
@@ -304,6 +310,7 @@ export const WorkflowRunFeed = Html.component({
         $.emit(WorkflowRunFeedEvents.RequestedOpenThread({ threadId, environmentId })),
       PressedOpenReference: ($, { kind, key }) =>
         $.emit(WorkflowRunFeedEvents.RequestedOpenReference({ kind, key })),
+      PressedDecide: ($) => $.emit(WorkflowRunFeedEvents.RequestedDecide()),
       PressedChoice: ($, { key, name, choice, requireReason }) => {
         const given = ($.model.reasons[key] ?? "").trim();
         // The server refuses it without a reason, so the field opens and says so instead.
@@ -727,6 +734,25 @@ export const WorkflowRunFeed = Html.component({
                 ),
           );
       };
+
+      /** A question decided elsewhere: what it asks, and the way to where it is answered. */
+      const DecisionLink = (question: WorkflowQuestion) =>
+        h.div
+          .class("flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2")
+          .children(
+            h.span
+              .class("text-xs font-medium", WORKFLOW_TONE_CLASS.input)
+              .children(m(msg({ context: "the workflow run waits on a person" })`Needs you`)),
+            h.span
+              .class("min-w-0 flex-1 truncate text-sm")
+              .children(readWorkflowQuestion(question).title),
+            h.span
+              .class("text-xs text-muted-foreground")
+              .children(formatRelativeTimeLabel(question.askedAt, clockMs, m)),
+            Button(h, { size: "xs", onPress: WorkflowRunFeedMessage.PressedDecide() }).children(
+              m(msg("Go to decision")),
+            ),
+          );
 
       const AgentCard = (beat: WorkflowBeat) => {
         const under = beat.status === "running";
@@ -1192,7 +1218,7 @@ export const WorkflowRunFeed = Html.component({
               onPress: WorkflowRunFeedMessage.PressedOpenRun({ runId: null }),
             })
               .attr("aria-label", m(msg("Back to the list of runs")))
-              .class("-ms-2 md:hidden")
+              .class("-ms-2 md:hidden", h.props.embedded === true ? "hidden" : "")
               .children(
                 LucideIcon(h, ArrowLeft),
                 m(msg({ context: "noun, the list of workflow runs" })`Runs`),
@@ -1312,7 +1338,12 @@ export const WorkflowRunFeed = Html.component({
           // Above the steps, and the same element whether or not they are there: a card made
           // again when they arrive loses focus.
           node.questions.map((question) =>
-            h.div.key(question.name).class("mt-4").children(QuestionCard(question, false)),
+            h.div
+              .key(question.name)
+              .class("mt-4")
+              .children(
+                h.props.decides === true ? DecisionLink(question) : QuestionCard(question, false),
+              ),
           ),
           withoutSteps || feed === null
             ? null

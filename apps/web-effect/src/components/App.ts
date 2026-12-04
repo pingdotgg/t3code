@@ -987,6 +987,8 @@ export const AppNoDeps = Html.component({
           tab: search.tab,
           definitions: search.definitions,
           file: search.file,
+          view: search.view,
+          detail: search.detail,
         };
         // Leaving the open file is a navigation an unsaved draft can stop (Router.blocked does not
         // stop a search patch), as apps/web's blocker stops it.

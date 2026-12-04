@@ -21,7 +21,7 @@ const HISTORY: ReadonlySet<string> = new Set(["navigation.back", "navigation.for
 
 const ALL = new Set(APP_COMMANDS);
 const WITHOUT_FIND = new Set(APP_COMMANDS.filter((command) => command !== "chat.find"));
-// The Workflows page's right panel holds its run, so the page owns the toggle there.
+// Workflows shows its run in place, with no right panel, so the toggle does nothing there.
 const WORKFLOWS = new Set([...WITHOUT_FIND].filter((command) => command !== "rightPanel.toggle"));
 // The pull request and issue lists' right panel holds the picked row; the page owns its toggle.
 const LISTS = new Set([...ALL].filter((command) => command !== "rightPanel.toggle"));

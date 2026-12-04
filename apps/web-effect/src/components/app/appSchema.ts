@@ -26,6 +26,8 @@ const WorkflowsSearch: Schema.Codec<WorkflowsSearchType> = Schema.Struct({
   tab: Schema.optional(Schema.String),
   definitions: Schema.optional(Schema.Literal("true")),
   file: Schema.optional(Schema.String),
+  view: Schema.optional(Schema.Literal("queue")),
+  detail: Schema.optional(Schema.Literal("run")),
 });
 
 /** What App asks of the page or thread view it shows. */

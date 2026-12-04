@@ -1,54 +1,45 @@
-import { Component, Subscription, UiSchema, type View } from "effect/ui";
+import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
 import { formatRelativeTimeLabel } from "../lib/time.ts";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
   allWorkflowRunNodes,
-  defaultWorkflowListTab,
-  defaultWorkflowRunId,
   groupWorkflowRuns,
   listedWorkflowRuns,
-  workflowQuestionKinds,
-  workflowRunAskingKind,
-  workflowRunAsksKind,
   workflowReferenceThreadId,
+  workflowResultLines,
   workflowRunInvolves,
   workflowRunLists,
-  workflowRunNow,
-  workflowTriggerLine,
-  type WorkflowListTab,
-  type WorkflowQuestionKind,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
 import {
   EnvironmentId,
   ScopedThreadRef,
+  WorkflowRunDetail,
   WorkflowRunsSnapshot,
   type WorkflowRunSubject,
+  type WorkflowStep,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { FileCode2 } from "lucide";
+import { FileCode2, PanelsTopLeft } from "lucide";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg } from "gt-i18n";
-import type { Marked } from "@t3tools/client-runtime/errors";
-import type { M as Messages } from "gt-i18n";
+import { msg, plural, part as gtPart } from "gt-i18n";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
-import { keybindingsOf, resolveHandledCommand } from "../lib/keybindings.ts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { currentPlatform } from "../lib/keybindings.ts";
+import { MountWordsMarkdown } from "../lib/wordsMarkdown.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
-import { storedJson } from "../lib/storage.ts";
 import { GetWorkflowRun } from "../queries/GetWorkflowRun.ts";
 import { LiveWorkflowRuns } from "../queries/LiveWorkflowRuns.ts";
 import { AppRoute } from "../routes.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as WorkflowsApi from "../services/WorkflowsApi.ts";
 import { Icons } from "./Icons.ts";
-import { ResizeHandle } from "./panel/resize.ts";
-import { PanelToggle } from "./pullRequest/listShared.ts";
 import { WorkflowDefinitions } from "./workflows/WorkflowDefinitions.ts";
 import { WorkflowPane } from "./workflows/WorkflowPane.ts";
 import {
@@ -60,57 +51,60 @@ import {
   type WorkflowPaneState,
   type WorkflowPaneTab,
 } from "./workflows/paneTabs.ts";
-import { WorkflowRunFeed } from "./workflows/WorkflowRunFeed.ts";
+import { revisionOf, WorkflowRunFeed } from "./workflows/WorkflowRunFeed.ts";
 import {
-  interleave,
-  part,
-  WorkflowChip,
-  WorkflowReferenceChip,
-  WorkflowStateWord,
-} from "./workflows/workflowUi.ts";
+  workflowInboxLinks,
+  workflowInboxNext,
+  workflowInboxPrimaryLink,
+  workflowInboxQueue,
+  workflowInboxRowData,
+  WorkflowInboxRowData,
+  workflowInboxRowOf,
+  workflowInboxRows,
+  workflowInboxRunList,
+  workflowInboxRunRows,
+  workflowInboxStep,
+  type WorkflowInboxAsk,
+  type WorkflowInboxLinks,
+  type WorkflowInboxRow,
+} from "./workflows/workflowInbox.logic.ts";
+import {
+  WORKFLOW_TONE_TEXT,
+  workflowRunPhase,
+  WorkflowRunTrack,
+} from "./workflows/workflowRunProgress.ts";
+import { interleave, part, WorkflowReferenceChip } from "./workflows/workflowUi.ts";
 import {
   Alert,
   Breadcrumb,
   Button,
   Empty,
+  Input,
+  Kbd,
   LucideIcon,
   NativeSelect,
   PlainButton,
-  TabStrip,
+  Spinner,
+  Textarea,
 } from "../ui/index.ts";
 import { SegmentedControl } from "../ui/ToggleGroup.ts";
 
 const WORKFLOWS_GUIDE_URL = "https://github.com/pingdotgg/t3code/blob/main/docs/user/workflows.md";
 const EVERY_WORKFLOW = "";
-// Never a kind: the questions of no kind are filtered by the empty kind.
 const EVERY_KIND = "*";
+const SKELETON_ROWS = Array.from({ length: 14 }, (_, index) => index);
 
-const ListTab = Schema.Literals(["needs-you", "running", "all"]);
-const TABS: ReadonlyArray<{ readonly value: WorkflowListTab; readonly label: Marked }> = [
-  {
-    value: "needs-you",
-    label: msg({ context: "tab: workflow runs that wait on the user" })`Needs you`,
-  },
-  { value: "running", label: msg({ context: "tab: workflow runs under way" })`Running` },
-  { value: "all", label: msg({ context: "tab: every workflow run" })`All` },
-];
-const runPanelWidthStore = storedJson(
-  "t3code:workflow-run-panel-width",
-  Schema.NullOr(Schema.Number),
-);
-const paneWidthStore = storedJson("t3code:workflow-pane-width", Schema.NullOr(Schema.Number));
-const PANEL_MIN_WIDTH = 360;
-const PANEL_MAX_WIDTH = 2400;
+const ListRef = Html.ref("WorkflowInboxList", "ul");
+const FilterRef = Html.ref("WorkflowInboxFilter", "input");
+const ReasonRef = Html.ref("WorkflowInboxReason", "textarea");
+const focusList = HtmlCommand.focus(ListRef, () => Component.noop);
 
-const NOTHING: Record<WorkflowListTab, string> = {
-  "needs-you": msg("Nothing waits on you."),
-  running: msg("Nothing is running."),
-  all: msg("No runs yet."),
-};
+const rowId = (key: string) => `workflow-inbox-${key.replace(/[^\w-]/g, "_")}`;
 
 /**
- * What the address keeps of the page: the open run and what is open beside it (apps/web's `pane`
- * and `tab`, kept as written), or the definitions and the open file.
+ * What the address keeps of the page: the open run and the linked item over it (apps/web's `pane`
+ * and `tab`, kept as written), the scope and whether the picked question's run shows, or the
+ * definitions and the open file.
  */
 export const WorkflowsSearch = Schema.Struct({
   run: Schema.optional(Schema.String),
@@ -118,6 +112,10 @@ export const WorkflowsSearch = Schema.Struct({
   tab: Schema.optional(Schema.String),
   definitions: Schema.optional(Schema.Literal("true")),
   file: Schema.optional(Schema.String),
+  /** Only what needs you, worked through as a queue, instead of every run. */
+  view: Schema.optional(Schema.Literal("queue")),
+  /** The picked question's run shows in place of the question. */
+  detail: Schema.optional(Schema.Literal("run")),
 });
 export type WorkflowsSearch = typeof WorkflowsSearch.Type;
 
@@ -140,23 +138,45 @@ export const WorkflowsProps = Schema.Struct({
 });
 export type WorkflowsProps = typeof WorkflowsProps.Type;
 
+const Decision = Schema.Struct({ row: WorkflowInboxRowData, choice: Schema.String });
+
 export const WorkflowsModel = Schema.Struct({
-  pickedTab: Schema.NullOr(ListTab),
+  /** All runs' workflow filter. */
   workflow: Schema.String,
-  kind: Schema.String,
   showSkipped: Schema.Boolean,
+  filterText: Schema.String,
+  /** Needs you's kind filter; null for every kind. */
+  filterKind: Schema.NullOr(Schema.String),
+  sort: Schema.Literals(["oldest", "newest"]),
+  /** The row itself, not its key: one closed elsewhere stays shown where it was. */
+  picked: Schema.NullOr(WorkflowInboxRowData),
+  /** A run the address came to name, shown as itself until a row is picked. */
+  named: Schema.NullOr(Schema.String),
+  /** The run the address named when the Model last looked, so a new one is noticed. */
+  seenRunId: Schema.NullOr(Schema.String),
+  /** On narrow screens the list and the detail take turns. */
+  reading: Schema.Boolean,
+  /** Decisions are kept by question, so a draft or an answer is the same in either scope. */
+  answered: Schema.Record(Schema.String, Decision),
+  pending: Schema.Record(Schema.String, Decision),
+  errors: Schema.Record(Schema.String, Schema.String),
+  reasons: Schema.Record(Schema.String, Schema.String),
+  /** A number only arms a choice; Enter sends it, so a stray key never answers. */
+  armed: Schema.NullOr(Schema.Struct({ key: Schema.String, choice: Schema.String })),
+  /** Picks made by the person, so an answer that lands later knows whether they moved on. */
+  picks: Schema.Number,
+  /** The list took focus when it first showed. */
+  listClaimed: Schema.Boolean,
   selectedRunId: Schema.NullOr(Schema.String),
   /** Showing the definition files instead of the runs; `file` is the one open in the editor. */
   editing: Schema.Boolean,
   file: Schema.NullOr(Schema.String),
-  /** What is open beside the run, as the address writes it. */
+  /** The linked item over the detail, as the address writes it. */
   pane: Schema.NullOr(Schema.String),
   tab: Schema.NullOr(Schema.String),
-  /** apps/web's right panel holding the run: closing it closes the run, and a run named opens it. */
-  runPanelOpen: Schema.Boolean,
-  /** The dragged widths of the run's panel and of the pane beside it; null is the default. */
-  runPanelWidth: Schema.NullOr(Schema.Number),
-  paneWidth: Schema.NullOr(Schema.Number),
+  /** Needs you instead of All runs. */
+  queue: Schema.Boolean,
+  runOpen: Schema.Boolean,
   /** Whether the server has workflows on in Labs; null until it says. */
   enabled: Schema.NullOr(Schema.Boolean),
 });
@@ -164,27 +184,49 @@ export type WorkflowsModel = typeof WorkflowsModel.Type;
 
 export const WorkflowsMessage = UiSchema.TaggedEnum({
   ChangedWorkflowsEnabled: { enabled: Schema.Boolean },
-  SelectedTab: { tab: ListTab },
+  ReceivedRuns: {},
+  SelectedScope: { scope: Schema.Literals(["queue", "all"]) },
   SelectedWorkflow: { workflow: Schema.String },
   SelectedKind: { kind: Schema.String },
+  SelectedSort: { sort: Schema.Literals(["oldest", "newest"]) },
+  UpdatedFilter: { text: Schema.String },
+  PressedFilterKey: { key: Schema.String },
   ToggledSkipped: {},
-  SelectedRun: { runId: Schema.NullOr(Schema.String) },
+  PickedRow: { key: Schema.String },
+  PressedListKey: { key: Schema.String },
+  PressedShortcut: { key: Schema.String },
+  PressedReasonKey: { key: Schema.String },
+  UpdatedReason: { key: Schema.String, value: Schema.String },
+  PressedChoice: { choice: Schema.String },
+  PressedCancelArmed: {},
+  SucceededDecideQuestion: {
+    key: Schema.String,
+    choice: Schema.String,
+    picks: Schema.Number,
+    advance: Schema.Boolean,
+  },
+  FailedDecideQuestion: { key: Schema.String, message: Schema.String },
+  PressedOpenRun: {},
+  PressedCloseRun: {},
+  PressedBackToList: {},
+  PressedOpenLink: { kind: Schema.String, key: Schema.String },
+  PressedCloseLinked: {},
+  PressedShowAllQuestions: {},
+  PressedNotHereBack: {},
   PressedOpenDefinitions: {},
   PressedBackToRuns: {},
   RequestedOpenFileDefinitions: { name: Schema.NullOr(Schema.String) },
-  RequestedSelectRunFeed: { runId: Schema.NullOr(Schema.String) },
-  RequestedOpenThreadFeed: { threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) },
-  RequestedOpenReferenceFeed: { kind: Schema.String, key: Schema.String },
-  PressedSubject: { runId: Schema.String, kind: Schema.String, key: Schema.String },
+  RequestedOpenRunFeed: { runId: Schema.String },
+  RequestedOpenThreadFeed: {
+    runId: Schema.String,
+    threadId: Schema.String,
+    environmentId: Schema.NullOr(Schema.String),
+  },
+  RequestedOpenReferenceFeed: { runId: Schema.String, kind: Schema.String, key: Schema.String },
   ChangedPane: { pane: Schema.Array(WorkflowPaneTabSchema), tab: Schema.optional(Schema.Number) },
   RequestedOpenThreadPane: { thread: ScopedThreadRef, via: Schema.NullOr(EnvironmentId) },
   RequestedOpenRoutePane: { route: AppRoute },
   SelectedEnvironment: { environmentId: EnvironmentId },
-  ClosedRunPanel: {},
-  ToggledRunPanel: {},
-  PressedShortcut: { command: Schema.String },
-  ResizedRunPanel: { width: Schema.Number },
-  ResizedPane: { width: Schema.Number },
 });
 export type WorkflowsMessage = typeof WorkflowsMessage.Type;
 
@@ -197,31 +239,74 @@ export const WorkflowsEvents = UiSchema.TaggedEnum({
   /** Asks for the address to name what is open now; "push" for a level Back should step out of. */
   RequestedSearch: { search: WorkflowsSearch, history: Schema.Literals(["push", "replace"]) },
 });
+export type WorkflowsEvents = typeof WorkflowsEvents.Type;
 
-interface Opened {
-  readonly selectedRunId: string | null;
-  readonly editing: boolean;
-  readonly file: string | null;
-  readonly pane: string | null;
-  readonly tab: string | null;
+/** Sends a decision; the reply says which question it was and how many picks came before it. */
+export class DecideWorkflowQuestion extends Command.Service<DecideWorkflowQuestion>()(
+  "workflows/DecideWorkflowQuestion",
+  {
+    args: {
+      runId: Schema.String,
+      name: Schema.String,
+      choice: Schema.String,
+      reason: Schema.NullOr(Schema.String),
+      key: Schema.String,
+      picks: Schema.Number,
+      /** Sent from Needs you, which moves on once it lands. */
+      advance: Schema.Boolean,
+    },
+    success: WorkflowsMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      WorkflowsApi.WorkflowsApi,
+      (api) =>
+        ({ runId, name, choice, reason, key, picks, advance }) =>
+          api.answer({ runId, name, choice, ...(reason === null ? {} : { reason }) }).pipe(
+            Effect.match({
+              onSuccess: () =>
+                WorkflowsMessage.SucceededDecideQuestion({ key, choice, picks, advance }),
+              onFailure: (error) =>
+                WorkflowsMessage.FailedDecideQuestion({
+                  key,
+                  message: WorkflowsApi.workflowsErrorText(error),
+                }),
+            }),
+          ),
+    ),
+  );
 }
 
 /** What is open: from the address when the page has one, else from the Model. */
 const opened = (model: WorkflowsModel, props: WorkflowsProps): WorkflowsModel => {
   const search = props.search;
-  if (search === undefined) return model;
-  return {
-    ...model,
-    selectedRunId: search.run ?? null,
-    editing: search.definitions === "true" || search.file !== undefined,
-    file: search.file ?? null,
-    pane: search.pane ?? null,
-    tab: search.tab ?? null,
-  };
+  const editing =
+    search === undefined
+      ? model.editing
+      : search.definitions === "true" || search.file !== undefined;
+  const fromAddress =
+    search === undefined
+      ? model
+      : {
+          ...model,
+          selectedRunId: search.run ?? null,
+          editing,
+          file: search.file ?? null,
+          pane: search.pane ?? null,
+          tab: search.tab ?? null,
+          queue: search.view === "queue" && !editing,
+          runOpen: search.detail === "run",
+        };
+  const named = fromAddress.selectedRunId;
+  // A run the address comes to name, as from a link, shows as itself; a link to it is read.
+  return named === model.seenRunId
+    ? fromAddress
+    : { ...fromAddress, named, seenRunId: named, reading: named !== null || fromAddress.reading };
 };
 
-/** What is open beside the run, which belongs to the run: picking another one closes it. */
-const paneOf = (model: Opened): WorkflowPaneState =>
+/** The linked item over the detail, which belongs to the run: picking another closes it. */
+const paneOf = (model: WorkflowsModel): WorkflowPaneState =>
   model.editing
     ? {}
     : workflowPaneFromSearch({ pane: model.pane ?? undefined, tab: model.tab ?? undefined });
@@ -232,163 +317,364 @@ const withPane = (state: WorkflowPaneState) => {
 };
 const NO_PANE = { pane: null, tab: null } as const;
 
-const searchOf = (next: Opened): WorkflowsSearch => ({
+const searchOf = (next: WorkflowsModel): WorkflowsSearch => ({
   ...(next.selectedRunId === null ? {} : { run: next.selectedRunId }),
   ...(next.pane === null ? {} : { pane: next.pane }),
   ...(next.tab === null ? {} : { tab: next.tab }),
   ...(next.editing ? { definitions: "true" as const } : {}),
   ...(next.file === null ? {} : { file: next.file }),
+  ...(next.queue && !next.editing ? { view: "queue" as const } : {}),
+  ...(next.runOpen && !next.editing ? { detail: "run" as const } : {}),
 });
-export type WorkflowsEvents = typeof WorkflowsEvents.Type;
-
-/**
- * Opening something pins the run it is from, so the address keeps naming the run it belongs to.
- * A tab of another run's starts a pane of that run's own.
- */
-const paneStep = (current: WorkflowsModel, runId: string, tab: WorkflowPaneTab) => {
-  const next = {
-    ...current,
-    selectedRunId: runId,
-    ...withPane(toggleWorkflowPaneTab(runId === current.selectedRunId ? paneOf(current) : {}, tab)),
-  };
-  return {
-    patch: {
-      selectedRunId: next.selectedRunId,
-      pane: next.pane,
-      tab: next.tab,
-      runPanelOpen: true,
-    },
-    event: WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "replace" }),
-  };
-};
 
 type Runs = AsyncResult.AsyncResult<WorkflowRunsSnapshot, WorkflowsApi.WorkflowsRequestError>;
+type Detail = AsyncResult.AsyncResult<WorkflowRunDetail, WorkflowsApi.WorkflowsRequestError>;
 
 /** The last runs the server pushed, kept through a failure that follows them. */
 const snapshotOf = (runs: Runs): WorkflowRunsSnapshot | null =>
   Option.getOrNull(AsyncResult.value(runs));
 
-/** The run the feed shows, which a control in it opens things beside. */
-const shownRunId = (model: WorkflowsModel, snapshot: WorkflowRunsSnapshot | null): string | null =>
-  snapshot === null ? null : (listState(model, snapshot).shown?.run.runId ?? null);
-
-const runPanelShows = (model: WorkflowsModel) => model.selectedRunId !== null || model.runPanelOpen;
-
-/** Opening the run's panel names the run it shows, so the address keeps it; closing closes the run. */
-const runPanelStep = (
-  current: WorkflowsModel,
-  snapshot: WorkflowRunsSnapshot | null,
-  open: boolean,
-) => {
-  const selectedRunId = open ? shownRunId(current, snapshot) : null;
-  const next = { ...current, selectedRunId, ...NO_PANE };
-  return {
-    patch: { runPanelOpen: open, selectedRunId, ...NO_PANE },
-    event: WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "replace" }),
-  };
+const tabOf = (reference: WorkflowRunSubject): WorkflowPaneTab => {
+  // A thread opens as an agent's does, as its transcript.
+  const threadId = workflowReferenceThreadId(reference);
+  return threadId === null ? { kind: reference.kind, key: reference.key } : { thread: threadId };
 };
 
-/** The step `rightPanel.toggle` and the header's toggle take, or null where the run has no panel. */
-const runPanelToggle = (current: WorkflowsModel, snapshot: WorkflowRunsSnapshot | null) => {
-  if (current.editing) return null;
-  if (runPanelShows(current)) return runPanelStep(current, snapshot, false);
-  return shownRunId(current, snapshot) === null ? null : runPanelStep(current, snapshot, true);
+/** Whether `tab` over the detail shows `reference`. */
+const showsReference = (tab: WorkflowPaneTab | null, reference: WorkflowRunSubject) => {
+  if (tab === null) return false;
+  if ("thread" in tab) return workflowReferenceThreadId(reference) === tab.thread;
+  return tab.kind === reference.kind && tab.key === reference.key;
 };
 
-interface ListState {
-  readonly groups: ReturnType<typeof groupWorkflowRuns>;
-  readonly all: ReadonlyArray<WorkflowRunNode>;
-  readonly visible: ReturnType<typeof listedWorkflowRuns>;
-  readonly openedSkipped: boolean;
-  readonly section: ReturnType<typeof groupWorkflowRuns>["workflows"][number] | null;
-  readonly selected: WorkflowRunNode | null;
-  readonly tab: WorkflowListTab;
-  readonly kind: string;
-  readonly kinds: ReadonlyArray<WorkflowQuestionKind>;
-  readonly listed: ReadonlyArray<WorkflowRunNode>;
-  readonly ofWorkflow: ReadonlyArray<WorkflowRunNode>;
-  readonly shown: WorkflowRunNode | null;
-  readonly listedFor: (node: WorkflowRunNode | null) => string | null;
-}
-
-/** The list a person reads and the run beside it, from the live snapshot and their picks. */
-function listState(model: WorkflowsModel, snapshot: WorkflowRunsSnapshot): ListState {
-  const openedSkipped = snapshot.runs.some(
-    (run) => run.runId === model.selectedRunId && run.status === "skipped",
+/**
+ * The list a person reads and the row picked in it, from the live snapshot and their picks:
+ * apps/web's WorkflowInbox, read in one place by the view and every update.
+ */
+function inboxOf(model: WorkflowsModel, snapshot: WorkflowRunsSnapshot) {
+  const allRuns = !model.queue;
+  const open = workflowInboxRows(snapshot);
+  const openKeys = new Set(open.map((row) => row.key));
+  const isAnswered = (key: string) => model.answered[key] !== undefined;
+  /** A question still to decide here: open on the server and not answered in this session. */
+  const askOpen = (ask: WorkflowInboxAsk | null): ask is WorkflowInboxAsk =>
+    ask !== null && openKeys.has(ask.key) && !isAnswered(ask.key);
+  const groups = groupWorkflowRuns(
+    snapshot.workflows,
+    listedWorkflowRuns(snapshot.runs, true).runs,
+    snapshot.questions,
   );
-  const visible = listedWorkflowRuns(snapshot.runs, model.showSkipped || openedSkipped);
-  const groups = groupWorkflowRuns(snapshot.workflows, visible.runs, snapshot.questions);
-  const lists = workflowRunLists(groups);
-  const all = allWorkflowRunNodes(groups);
-  const section = groups.workflows.find((candidate) => candidate.name === model.workflow) ?? null;
-  const listedFor = (node: WorkflowRunNode | null): string | null => {
-    if (node === null) return null;
-    const parent = all.find((candidate) => candidate.run.runId === node.run.parentRunId);
-    return parent === undefined ? node.run.runId : listedFor(parent);
+  const nodes = allWorkflowRunNodes(groups);
+  const nodeById = new Map(nodes.map((node) => [node.run.runId, node]));
+  // A run another invoked is reached through the piece of work it is part of.
+  const rootOf = (runId: string) => {
+    let node = nodeById.get(runId);
+    while (node?.run.parentRunId != null && nodeById.has(node.run.parentRunId)) {
+      node = nodeById.get(node.run.parentRunId);
+    }
+    return node?.run.runId ?? runId;
   };
-  const selected =
-    model.selectedRunId === null
+  const skipped = listedWorkflowRuns(snapshot.runs, false).skipped;
+  const workflowNames = groups.workflows.filter((section) => !section.neverRan);
+  const section = workflowNames.find((candidate) => candidate.name === model.workflow) ?? null;
+  const picked = model.picked === null ? null : workflowInboxRowOf(model.picked);
+  const answeredRows = Object.values(model.answered).map((entry) => workflowInboxRowOf(entry.row));
+  const closedElsewhere =
+    !allRuns &&
+    picked !== null &&
+    picked.ask !== null &&
+    picked.key === picked.ask.key &&
+    !openKeys.has(picked.key) &&
+    !isAnswered(picked.key)
+      ? picked
+      : null;
+  const queue = allRuns
+    ? workflowInboxRunList(
+        workflowInboxRunRows(
+          workflowRunLists(groups).all.filter(
+            (node) =>
+              (section === null || workflowRunInvolves(node, section.name)) &&
+              (model.showSkipped ||
+                node.run.status !== "skipped" ||
+                node.run.runId === picked?.runId),
+          ),
+        ),
+        model.filterText,
+      )
+    : workflowInboxQueue(
+        open,
+        closedElsewhere === null ? answeredRows : [...answeredRows, closedElsewhere],
+        { text: model.filterText, kind: model.filterKind, sort: model.sort },
+      );
+  const queueByKey = new Map(queue.map((row) => [row.key, row]));
+  // Under Needs you the list moves over answered rows; under All runs every run is a stop.
+  const stops = (key: string) => allRuns || askOpen(queueByKey.get(key)?.ask ?? null);
+  const names = (row: WorkflowInboxRow, runId: string | null) =>
+    runId !== null &&
+    (row.runId === runId || row.runId === rootOf(runId) || row.ask?.question.runId === runId);
+  const waiting = open.filter((row) => !isAnswered(row.key)).length;
+  const shownWaiting = allRuns ? 0 : queue.filter((row) => askOpen(row.ask)).length;
+  const named = model.named;
+  const namedNode = named === null ? undefined : nodeById.get(named);
+  const namedMissing = named !== null && namedNode === undefined;
+  const namedRow = namedNode === undefined ? null : (workflowInboxRunRows([namedNode])[0] ?? null);
+  /** The row of the list that stands for `row`: itself, its question, or its piece of work. */
+  const listedRow = (row: WorkflowInboxRow) =>
+    queueByKey.get(row.key) ??
+    (row.ask === null
+      ? undefined
+      : queue.find((candidate) => candidate.ask?.key === row.ask?.key)) ??
+    (allRuns ? queueByKey.get(`run:${rootOf(row.runId)}`) : undefined) ??
+    null;
+  // The pick follows across scopes: the same question, else the same run, else the first stop.
+  const pickedRow =
+    picked === null
       ? null
-      : (all.find((node) => node.run.runId === model.selectedRunId) ?? null);
-  const opening = defaultWorkflowListTab(groups);
-  const holds = (candidate: WorkflowListTab) =>
-    lists[candidate].some((node) => node.run.runId === listedFor(selected));
-  const tab =
-    model.pickedTab ??
-    (model.selectedRunId === null || holds(opening)
-      ? opening
-      : holds("running")
-        ? "running"
-        : "all");
-  const ofWorkflow = lists[tab].filter(
-    (node) => section === null || workflowRunInvolves(node, section.name),
-  );
-  const kind = tab === "needs-you" ? model.kind : EVERY_KIND;
-  const kinds =
-    tab === "needs-you"
-      ? workflowQuestionKinds(
-          [{ workflows: snapshot.workflows, nodes: ofWorkflow }],
-          kind === EVERY_KIND ? null : kind,
-        )
-      : [];
-  const openRunId = listedFor(selected);
-  const listed =
-    kind === EVERY_KIND
-      ? ofWorkflow
-      : ofWorkflow.filter(
-          (node) =>
-            workflowRunAsksKind(snapshot.workflows, node, kind) || node.run.runId === openRunId,
-        );
-  // As apps/web: with no run named, the one shown is one the list has, so a workflow filter
-  // never shows a run of another workflow.
-  const fallback = all.find((node) => node.run.runId === defaultWorkflowRunId(groups)) ?? null;
-  const shown =
-    model.selectedRunId !== null
-      ? selected
-      : kind === EVERY_KIND
-        ? fallback !== null && listed.some((node) => node.run.runId === listedFor(fallback))
-          ? fallback
-          : (listed[0] ?? null)
-        : workflowRunAskingKind(snapshot.workflows, listed, kind);
+      : (queueByKey.get(picked.key) ??
+        queue.find(
+          (row) =>
+            names(row, picked.runId) || (picked.ask !== null && row.ask?.key === picked.ask.key),
+        ) ??
+        null);
+  const selected: WorkflowInboxRow | null =
+    named !== null
+      ? namedRow === null
+        ? null
+        : (queueByKey.get(namedRow.key) ?? namedRow)
+      : (pickedRow ?? queue.find((row) => stops(row.key)) ?? null);
+  /** The row the list highlights and J and K move from. */
+  const current = selected === null ? null : listedRow(selected);
+  // What shows is kept as picked, so the list reordering under it, an answer closing its question
+  // or a switch of scope never moves the detail to another run, including one a link opened.
+  const shownRow = current ?? selected;
+  const keptPick =
+    shownRow !== null && (picked === null || (named !== null && picked.key !== shownRow.key))
+      ? shownRow
+      : picked;
+  const ask = selected?.ask ?? null;
+  const runLayer = model.runOpen && ask !== null;
+  const kindCounts = new Map<string, number>();
+  for (const row of open) {
+    const kind = row.ask?.kind ?? "";
+    if (!isAnswered(row.key)) kindCounts.set(kind, (kindCounts.get(kind) ?? 0) + 1);
+  }
   return {
-    groups,
-    all,
-    visible,
-    openedSkipped,
+    allRuns,
+    open,
+    openKeys,
+    askOpen,
+    nodeById,
+    skipped,
+    workflowNames,
     section,
+    queue,
+    stops,
+    waiting,
+    shownWaiting,
+    hiddenWaiting: waiting - shownWaiting,
+    namedMissing,
+    closedElsewhere,
     selected,
-    tab,
-    kind,
-    kinds,
-    listed,
-    ofWorkflow,
-    shown,
-    listedFor,
+    current,
+    keptPick,
+    ask,
+    deciding: askOpen(ask),
+    runLayer,
+    runShown: selected !== null && (ask === null || model.runOpen),
+    runNode: selected === null ? undefined : nodeById.get(selected.runId),
+    detailRunId: ask?.question.runId ?? selected?.runId ?? null,
+    kindCounts,
   };
 }
+type Inbox = ReturnType<typeof inboxOf>;
 
-const kindLabel = (candidate: WorkflowQuestionKind, m: Messages) =>
-  candidate.label ?? m(msg({ context: "workflow questions that have no kind" })`Other`);
+interface Resolved {
+  readonly model: WorkflowsModel;
+  readonly snapshot: WorkflowRunsSnapshot | null;
+  readonly inbox: Inbox | null;
+}
+
+/** The Model as the page reads it now: the address applied and the shown row kept as picked. */
+const resolve = (stored: WorkflowsModel, props: WorkflowsProps, runs: Runs): Resolved => {
+  const model = opened(stored, props);
+  const snapshot = snapshotOf(runs);
+  if (snapshot === null || model.enabled !== true) return { model, snapshot, inbox: null };
+  const inbox = inboxOf(model, snapshot);
+  const picked = inbox.keptPick === null ? null : workflowInboxRowData(inbox.keptPick);
+  return { model: { ...model, picked }, snapshot, inbox };
+};
+
+/** What `resolve` settled, written back so the next message starts from it. */
+const settled = (model: WorkflowsModel) => ({
+  picked: model.picked,
+  named: model.named,
+  seenRunId: model.seenRunId,
+  reading: model.reading,
+});
+
+const detailOf = (result: Detail, runId: string | null): WorkflowRunDetail | null =>
+  Option.getOrNull(
+    Option.filter(AsyncResult.value(result), (detail) => detail.run.runId === runId),
+  );
+
+const linksOf = (
+  inbox: Inbox,
+  detail: WorkflowRunDetail | null,
+  rowDetail: WorkflowRunDetail | null,
+): WorkflowInboxLinks | null =>
+  inbox.selected === null
+    ? null
+    : workflowInboxLinks(inbox.selected, [
+        ...(detail?.references ?? []),
+        ...(inbox.selected.runId === inbox.detailRunId ? [] : (rowDetail?.references ?? [])),
+      ]);
+
+const setIn = <V>(
+  record: Readonly<Record<string, V>>,
+  key: string,
+  value: NoInfer<V> | undefined,
+) => {
+  const next = { ...record };
+  if (value === undefined) delete next[key];
+  else next[key] = value;
+  return next;
+};
+
+const focusFilter = HtmlCommand.focus(FilterRef, () => Component.noop);
+const focusReason = HtmlCommand.focus(ReasonRef, () => Component.noop);
+type PlanCommand =
+  | typeof focusList
+  | typeof focusFilter
+  | typeof focusReason
+  | ReturnType<typeof DecideWorkflowQuestion.make>;
+
+/** What a message does: the Model's new fields, what the parent hears, and what runs. */
+interface Plan {
+  readonly patch: Partial<WorkflowsModel>;
+  readonly events: ReadonlyArray<WorkflowsEvents>;
+  readonly commands: ReadonlyArray<PlanCommand>;
+}
+
+const stay = (r: Resolved, patch: Partial<WorkflowsModel> = {}): Plan => ({
+  patch: { ...settled(r.model), ...patch },
+  events: [],
+  commands: [],
+});
+
+const withCommands = (plan: Plan, ...commands: ReadonlyArray<PlanCommand>): Plan => ({
+  ...plan,
+  commands: [...plan.commands, ...commands],
+});
+
+/** A change to what is open, which the address keeps; "push" for a level Back steps out of. */
+const address = (
+  r: Resolved,
+  change: Partial<WorkflowsModel>,
+  history: "push" | "replace",
+): Plan => ({
+  patch: { ...settled(r.model), ...change },
+  events: [
+    WorkflowsEvents.RequestedSearch({ search: searchOf({ ...r.model, ...change }), history }),
+  ],
+  commands: [],
+});
+
+/** Opening a linked item pins the run it is from; a tab of another run's starts its own. */
+const paneChange = (r: Resolved, runId: string, tab: WorkflowPaneTab) => ({
+  selectedRunId: runId,
+  ...withPane(toggleWorkflowPaneTab(runId === r.model.selectedRunId ? paneOf(r.model) : {}, tab)),
+});
+
+const togglePane = (r: Resolved, runId: string, tab: WorkflowPaneTab) =>
+  address(r, paneChange(r, runId, tab), "replace");
+
+const closeLinked = (r: Resolved) => withCommands(address(r, NO_PANE, "replace"), focusList);
+
+const closeRun = (r: Resolved) =>
+  withCommands(address(r, { runOpen: false }, "replace"), focusList);
+
+/** O: the run, in place of the question; a run that asks nothing already shows. */
+const openRun = (r: Resolved) => {
+  const selected = r.inbox?.selected ?? null;
+  if (selected === null) return stay(r);
+  if (r.inbox?.ask == null) return stay(r, { reading: true });
+  return address(r, { selectedRunId: selected.runId, runOpen: true, reading: true }, "push");
+};
+
+const paneShows = (model: WorkflowsModel) => activeWorkflowPaneTab(paneOf(model)) !== null;
+
+/** While a linked item is open, moving on shows the next row's own, or closes it. */
+const follow = (r: Resolved, row: WorkflowInboxRow | null): Partial<WorkflowsModel> | null => {
+  if (!paneShows(r.model) || row === null || row.key === r.inbox?.current?.key) return null;
+  const primary = workflowInboxPrimaryLink(row);
+  return primary === null ? NO_PANE : paneChange(r, row.runId, tabOf(primary));
+};
+
+const pick = (r: Resolved, key: string | null): Plan => {
+  const row = r.inbox?.queue.find((candidate) => candidate.key === key) ?? null;
+  const patch: Partial<WorkflowsModel> = {
+    picked: row === null ? null : workflowInboxRowData(row),
+    named: null,
+    armed: null,
+    picks: r.model.picks + 1,
+    reading: key !== null ? true : r.model.reading,
+  };
+  const followed = follow(r, row);
+  return followed === null ? stay(r, patch) : address(r, { ...patch, ...followed }, "replace");
+};
+
+const move = (r: Resolved, step: 1 | -1) =>
+  r.inbox === null
+    ? stay(r)
+    : pick(r, workflowInboxStep(r.inbox.queue, r.inbox.current?.key ?? null, step, r.inbox.stops));
+
+const submit = (r: Resolved, value: string): Plan => {
+  const inbox = r.inbox;
+  const selected = inbox?.selected ?? null;
+  const ask = inbox?.ask ?? null;
+  if (inbox === null || selected === null || !inbox.askOpen(ask)) return stay(r);
+  if (r.model.pending[ask.key] !== undefined) return stay(r);
+  const choice = ask.view.choices.find((candidate) => candidate.value === value);
+  if (choice === undefined) return stay(r);
+  const reason = (r.model.reasons[ask.key] ?? "").trim();
+  if (choice.requireReason && reason === "") {
+    return withCommands(stay(r, { armed: { key: ask.key, choice: value } }), focusReason);
+  }
+  return withCommands(
+    stay(r, {
+      armed: null,
+      errors: setIn(r.model.errors, ask.key, undefined),
+      pending: setIn(r.model.pending, ask.key, {
+        row: workflowInboxRowData(selected),
+        choice: value,
+      }),
+    }),
+    DecideWorkflowQuestion.make({
+      runId: ask.question.runId,
+      name: ask.question.name,
+      choice: value,
+      reason: reason === "" ? null : reason,
+      key: ask.key,
+      picks: r.model.picks,
+      advance: !inbox.allRuns,
+    }),
+    // The choices are locked while it sends; the list keeps the keys.
+    focusList,
+  );
+};
+
+const toggleRun = (r: Resolved) =>
+  r.inbox?.selected == null ? stay(r) : r.inbox.runLayer ? closeRun(r) : openRun(r);
+
+/** L: the subject, or else the first linked item, over the detail; again, closed. */
+const toggleLinked = (r: Resolved, links: WorkflowInboxLinks | null) => {
+  const selected = r.inbox?.selected ?? null;
+  if (selected === null || links === null) return stay(r);
+  if (paneShows(r.model)) return closeLinked(r);
+  const target = links.inApp[0];
+  if (target === undefined) return stay(r);
+  return togglePane(r, selected.runId, tabOf(target));
+};
 
 const WorkflowsViewBase = Html.component({
   name: "WorkflowsView",
@@ -402,190 +688,343 @@ const WorkflowsViewBase = Html.component({
       query: LiveWorkflowRuns,
       args: ({ props, model }) =>
         model.enabled === true ? { environmentId: props.environmentId } : undefined,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) ? WorkflowsMessage.ReceivedRuns() : undefined,
     },
-    config: {
-      query: LiveServerConfig,
-      args: ({ props }) => ({ environmentId: props.environmentId }),
-      restore: false,
+    detail: {
+      query: GetWorkflowRun,
+      args: ({ props, model, queries }) => {
+        const { snapshot, inbox } = resolve(model, props, queries.runs);
+        const runId = inbox?.detailRunId ?? null;
+        return snapshot === null || runId === null
+          ? undefined
+          : { environmentId: props.environmentId, runId, revision: revisionOf(snapshot, runId) };
+      },
+    },
+    // A question asked by a run the row's run invoked: the row's own run lists items too.
+    rowDetail: {
+      query: GetWorkflowRun,
+      args: ({ props, model, queries }) => {
+        const { snapshot, inbox } = resolve(model, props, queries.runs);
+        const runId = inbox?.selected?.runId ?? null;
+        return snapshot === null || runId === null || runId === inbox?.detailRunId
+          ? undefined
+          : { environmentId: props.environmentId, runId, revision: revisionOf(snapshot, runId) };
+      },
     },
   },
 }).make({
-  init: () => ({
-    pickedTab: null,
-    workflow: EVERY_WORKFLOW,
-    kind: EVERY_KIND,
-    showSkipped: false,
-    selectedRunId: null,
-    editing: false,
-    file: null,
-    pane: null,
-    tab: null,
-    runPanelOpen: true,
-    runPanelWidth: runPanelWidthStore.readOr(null),
-    paneWidth: paneWidthStore.readOr(null),
-    enabled: null,
-  }),
+  init: ({ props }) => {
+    const run = props.search?.run ?? null;
+    return {
+      workflow: EVERY_WORKFLOW,
+      showSkipped: false,
+      filterText: "",
+      filterKind: null,
+      sort: "oldest",
+      picked: null,
+      named: run,
+      seenRunId: run,
+      // On narrow screens a link to a run or an item opens on it.
+      reading: run !== null || props.search?.pane !== undefined,
+      answered: {},
+      pending: {},
+      errors: {},
+      reasons: {},
+      armed: null,
+      picks: 0,
+      listClaimed: false,
+      selectedRunId: run,
+      editing: false,
+      file: null,
+      pane: null,
+      tab: null,
+      queue: false,
+      runOpen: false,
+      enabled: null,
+    };
+  },
   update: {
     ChangedWorkflowsEnabled: ($, { enabled }) => $.evolve({ enabled }),
-    SelectedTab: ($, { tab }) => $.evolve({ pickedTab: tab }),
-    SelectedWorkflow: ($, { workflow }) => $.evolve({ workflow }),
-    SelectedKind: ($, { kind }) => {
-      // Held here, so answering the kind's last question does not move the list on.
-      const step = $.evolve({ kind, pickedTab: "needs-you" });
-      const current = opened($.model, $.props);
-      const snapshot = snapshotOf($.queries.runs);
-      if (snapshot === null || kind === EVERY_KIND) return step;
-      const state = listState({ ...current, kind, pickedTab: "needs-you" }, snapshot);
-      if (state.selected === null) return step;
-      // The open run would keep another kind's question beside the narrowed list, so the
-      // selection moves to a run that asks this kind, or to none.
-      if (
-        workflowRunAskingKind(snapshot.workflows, [state.selected], kind)?.run.runId ===
-        state.selected.run.runId
-      ) {
-        return step;
-      }
-      const next = {
-        ...current,
-        ...NO_PANE,
-        selectedRunId:
-          workflowRunAskingKind(snapshot.workflows, state.ofWorkflow, kind)?.run.runId ?? null,
-      };
-      return step
-        .evolve({ selectedRunId: next.selectedRunId, ...NO_PANE })
-        .emit(WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "replace" }));
+    ReceivedRuns: ($) => {
+      const r = resolve($.model, $.props, $.queries.runs);
+      // The list is where the keys work, so it takes focus when it first shows.
+      const plan =
+        r.inbox === null || $.model.listClaimed
+          ? stay(r)
+          : withCommands(stay(r, { listClaimed: true }), focusList);
+      return $.evolve(plan.patch).run(...plan.commands);
     },
-    ToggledSkipped: ($) => $.evolve({ showSkipped: (shown) => !shown }),
-    SelectedRun: ($, { runId }) => {
-      const current = opened($.model, $.props);
-      const snapshot = snapshotOf($.queries.runs);
-      const state = snapshot === null || runId === null ? null : listState(current, snapshot);
-      // A run listed for a question a run it invoked asks opens on that run.
-      const row = state?.listed.find((node) => node.run.runId === runId);
-      const asking =
-        state === null || state.kind === EVERY_KIND || row === undefined || snapshot === null
-          ? null
-          : (workflowRunAskingKind(snapshot.workflows, [row], state.kind)?.run.runId ?? null);
-      const selectedRunId = asking ?? runId;
-      const next = { ...current, selectedRunId, ...NO_PANE };
-      return $.evolve({
-        selectedRunId,
-        ...NO_PANE,
-        runPanelOpen: true,
-        ...(state !== null && state.kind !== EVERY_KIND ? { pickedTab: "needs-you" as const } : {}),
-      }).emit(WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "replace" }));
-    },
-    PressedOpenDefinitions: ($) => {
-      const next = { ...opened($.model, $.props), editing: true, file: null, ...NO_PANE };
-      return $.evolve({ editing: true, file: null, ...NO_PANE }).emit(
-        WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "push" }),
+    SelectedScope: ($, { scope }) => {
+      const r = resolve($.model, $.props, $.queries.runs);
+      if ((scope === "queue") === r.model.queue) return $;
+      // The two views are one list in two scopes; the list keeps its own pick across the switch.
+      const plan = address(
+        r,
+        { queue: scope === "queue", selectedRunId: null, runOpen: false, ...NO_PANE },
+        "push",
       );
+      return $.evolve(plan.patch).emit(...plan.events);
+    },
+    SelectedWorkflow: ($, { workflow }) => {
+      const plan = stay(resolve($.model, $.props, $.queries.runs), { workflow });
+      return $.evolve(plan.patch).run(focusList);
+    },
+    SelectedKind: ($, { kind }) => {
+      const plan = stay(resolve($.model, $.props, $.queries.runs), {
+        filterKind: kind === EVERY_KIND ? null : kind,
+      });
+      return $.evolve(plan.patch).run(focusList);
+    },
+    SelectedSort: ($, { sort }) => {
+      const plan = stay(resolve($.model, $.props, $.queries.runs), { sort });
+      return $.evolve(plan.patch).run(focusList);
+    },
+    UpdatedFilter: ($, { text }) =>
+      $.evolve(stay(resolve($.model, $.props, $.queries.runs), { filterText: text }).patch),
+    PressedFilterKey: ($) => $.run(focusList),
+    ToggledSkipped: ($) => $.evolve({ showSkipped: (shown) => !shown }),
+    PickedRow: ($, { key }) => {
+      const plan = pick(resolve($.model, $.props, $.queries.runs), key);
+      return $.evolve(plan.patch).emit(...plan.events);
+    },
+    PressedListKey: ($, { key }) => {
+      const r = resolve($.model, $.props, $.queries.runs);
+      const ask = r.inbox?.ask ?? null;
+      const plan = ((): Plan => {
+        if (key === "ArrowDown") return move(r, 1);
+        if (key === "ArrowUp") return move(r, -1);
+        if (key === "Enter") {
+          const armed = r.model.armed;
+          return armed === null || ask === null || armed.key !== ask.key
+            ? stay(r)
+            : submit(r, armed.choice);
+        }
+        if (r.inbox === null || !r.inbox.askOpen(ask)) return stay(r);
+        if (key === "r") return withCommands(stay(r), focusReason);
+        const choice = ask.view.choices[Number(key) - 1];
+        if (choice === undefined || r.model.pending[ask.key] !== undefined) return stay(r);
+        const armed = stay(r, { armed: { key: ask.key, choice: choice.value } });
+        return choice.requireReason && (r.model.reasons[ask.key] ?? "").trim() === ""
+          ? withCommands(armed, focusReason)
+          : armed;
+      })();
+      return $.evolve(plan.patch)
+        .emit(...plan.events)
+        .run(...plan.commands);
+    },
+    PressedShortcut: ($, { key }) => {
+      const r = resolve($.model, $.props, $.queries.runs);
+      const plan = ((): Plan => {
+        switch (key) {
+          case "j":
+            return move(r, 1);
+          case "k":
+            return move(r, -1);
+          case "o":
+            return toggleRun(r);
+          case "/":
+            return withCommands(stay(r), focusFilter);
+          case "l":
+            return r.inbox === null
+              ? stay(r)
+              : toggleLinked(
+                  r,
+                  linksOf(
+                    r.inbox,
+                    detailOf($.queries.detail, r.inbox.detailRunId),
+                    detailOf($.queries.rowDetail, r.inbox.selected?.runId ?? null),
+                  ),
+                );
+          case "Escape":
+            return r.model.armed !== null
+              ? stay(r, { armed: null })
+              : paneShows(r.model)
+                ? closeLinked(r)
+                : r.inbox?.runLayer === true
+                  ? closeRun(r)
+                  : stay(r);
+          default:
+            return stay(r);
+        }
+      })();
+      return $.evolve(plan.patch)
+        .emit(...plan.events)
+        .run(...plan.commands);
+    },
+    PressedReasonKey: ($, { key }) => {
+      const r = resolve($.model, $.props, $.queries.runs);
+      const armed = r.model.armed;
+      // The reason field's own way to send the choice it is armed with.
+      const plan =
+        key === "Enter" && armed !== null && armed.key === r.inbox?.ask?.key
+          ? submit(r, armed.choice)
+          : key === "Escape"
+            ? withCommands(stay(r), focusList)
+            : stay(r);
+      return $.evolve(plan.patch)
+        .emit(...plan.events)
+        .run(...plan.commands);
+    },
+    UpdatedReason: ($, { key, value }) =>
+      $.evolve({ reasons: (reasons) => ({ ...reasons, [key]: value }) }),
+    PressedChoice: ($, { choice }) => {
+      const plan = submit(resolve($.model, $.props, $.queries.runs), choice);
+      return $.evolve(plan.patch).run(...plan.commands);
+    },
+    PressedCancelArmed: ($) => $.evolve({ armed: null }),
+    SucceededDecideQuestion: ($, { key, choice, picks, advance }) => {
+      const r = resolve($.model, $.props, $.queries.runs);
+      const listed = r.inbox?.open.find((row) => row.key === key);
+      const row = listed === undefined ? r.model.pending[key]?.row : workflowInboxRowData(listed);
+      const answered =
+        row === undefined ? r.model.answered : setIn(r.model.answered, key, { row, choice });
+      const pending = setIn(r.model.pending, key, undefined);
+      // Needs you is worked through, so it moves on; not if the person picked something else
+      // meanwhile. Not by the row's key: the live runs can drop the question before the reply.
+      if (r.snapshot === null || !advance || r.model.picks !== picks) {
+        return $.evolve(stay(r, { answered, pending }).patch);
+      }
+      const after: Resolved = {
+        ...r,
+        inbox: inboxOf({ ...r.model, answered, pending }, r.snapshot),
+      };
+      const queue = after.inbox?.queue ?? [];
+      const next = workflowInboxNext(
+        queue,
+        key,
+        (candidate) => candidate !== key && after.inbox?.stops(candidate) === true,
+      );
+      const nextRow = queue.find((candidate) => candidate.key === next) ?? null;
+      const patch: Partial<WorkflowsModel> = {
+        answered,
+        pending,
+        picked: nextRow === null ? null : workflowInboxRowData(nextRow),
+        named: null,
+      };
+      const followed = follow(after, nextRow);
+      const plan =
+        followed === null
+          ? stay(after, patch)
+          : address(after, { ...patch, ...followed }, "replace");
+      return $.evolve(plan.patch).emit(...plan.events);
+    },
+    FailedDecideQuestion: ($, { key, message }) =>
+      $.evolve({
+        pending: (pending) => setIn(pending, key, undefined),
+        errors: (errors) => setIn(errors, key, message),
+      }),
+    PressedOpenRun: ($) => {
+      const plan = toggleRun(resolve($.model, $.props, $.queries.runs));
+      return $.evolve(plan.patch)
+        .emit(...plan.events)
+        .run(...plan.commands);
+    },
+    PressedCloseRun: ($) => {
+      const plan = closeRun(resolve($.model, $.props, $.queries.runs));
+      return $.evolve(plan.patch)
+        .emit(...plan.events)
+        .run(...plan.commands);
+    },
+    PressedBackToList: ($) =>
+      $.evolve(stay(resolve($.model, $.props, $.queries.runs), { reading: false }).patch),
+    PressedOpenLink: ($, { kind, key }) => {
+      const r = resolve($.model, $.props, $.queries.runs);
+      const selected = r.inbox?.selected ?? null;
+      if (selected === null) return $;
+      const reference = { kind, key };
+      const plan = showsReference(activeWorkflowPaneTab(paneOf(r.model)), {
+        ...reference,
+        address: null,
+        title: "",
+        url: null,
+      })
+        ? closeLinked(r)
+        : togglePane(r, selected.runId, { kind, key });
+      return $.evolve(plan.patch)
+        .emit(...plan.events)
+        .run(...plan.commands);
+    },
+    PressedCloseLinked: ($) => {
+      const plan = closeLinked(resolve($.model, $.props, $.queries.runs));
+      return $.evolve(plan.patch)
+        .emit(...plan.events)
+        .run(...plan.commands);
+    },
+    PressedShowAllQuestions: ($) => $.evolve({ filterText: "", filterKind: null }),
+    PressedNotHereBack: ($) =>
+      $.evolve(
+        stay(resolve($.model, $.props, $.queries.runs), { named: null, reading: false }).patch,
+      ),
+    PressedOpenDefinitions: ($) => {
+      const r = resolve($.model, $.props, $.queries.runs);
+      const plan = address(r, { editing: true, file: null, ...NO_PANE }, "push");
+      return $.evolve(plan.patch).emit(...plan.events);
     },
     PressedBackToRuns: ($) => {
-      const next = { ...opened($.model, $.props), editing: false, file: null, ...NO_PANE };
-      return $.evolve({ editing: false, file: null, ...NO_PANE }).emit(
-        WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "push" }),
-      );
+      const r = resolve($.model, $.props, $.queries.runs);
+      const plan = address(r, { editing: false, file: null, ...NO_PANE }, "push");
+      return $.evolve(plan.patch).emit(...plan.events);
     },
     RequestedOpenFileDefinitions: ($, { name }) => {
-      const next = { ...opened($.model, $.props), editing: true, file: name, ...NO_PANE };
-      return $.evolve({ editing: true, file: name, ...NO_PANE }).emit(
-        WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "push" }),
-      );
+      const r = resolve($.model, $.props, $.queries.runs);
+      const plan = address(r, { editing: true, file: name, ...NO_PANE }, "push");
+      return $.evolve(plan.patch).emit(...plan.events);
     },
-    RequestedSelectRunFeed: ($, { runId }) => {
-      const next = { ...opened($.model, $.props), selectedRunId: runId, ...NO_PANE };
-      return $.evolve({ selectedRunId: runId, ...NO_PANE, runPanelOpen: true }).emit(
-        WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "replace" }),
+    RequestedOpenRunFeed: ($, { runId }) => {
+      const r = resolve($.model, $.props, $.queries.runs);
+      // Another run, such as the one this one was started by, opens among all runs.
+      const plan = address(
+        r,
+        { selectedRunId: runId, queue: false, runOpen: false, ...NO_PANE },
+        "push",
       );
+      return $.evolve(plan.patch).emit(...plan.events);
     },
-    SelectedEnvironment: ($, { environmentId }) =>
-      $.emit(WorkflowsEvents.RequestedEnvironment({ environmentId })),
-    RequestedOpenThreadFeed: ($, { threadId, environmentId }) => {
-      const runId = shownRunId(opened($.model, $.props), snapshotOf($.queries.runs));
-      if (runId === null) return $;
-      const step = paneStep(opened($.model, $.props), runId, {
+    RequestedOpenThreadFeed: ($, { runId, threadId, environmentId }) => {
+      const plan = togglePane(resolve($.model, $.props, $.queries.runs), runId, {
         thread: threadId,
         ...(environmentId === null ? {} : { env: environmentId }),
       });
-      return $.evolve(step.patch).emit(step.event);
+      return $.evolve(plan.patch).emit(...plan.events);
     },
-    RequestedOpenReferenceFeed: ($, { kind, key }) => {
-      const runId = shownRunId(opened($.model, $.props), snapshotOf($.queries.runs));
-      if (runId === null) return $;
-      const step = paneStep(opened($.model, $.props), runId, { kind, key });
-      return $.evolve(step.patch).emit(step.event);
-    },
-    PressedSubject: ($, { runId, kind, key }) => {
-      const current = opened($.model, $.props);
-      const subject = snapshotOf($.queries.runs)?.runs.find((run) => run.runId === runId)?.subject;
-      // A thread opens as an agent's does, as its transcript.
-      const threadId = subject === undefined ? null : workflowReferenceThreadId(subject);
-      const step = paneStep(
-        current,
-        runId,
-        threadId === null ? { kind, key } : { thread: threadId },
-      );
-      return $.evolve(step.patch).emit(step.event);
+    RequestedOpenReferenceFeed: ($, { runId, kind, key }) => {
+      const plan = togglePane(resolve($.model, $.props, $.queries.runs), runId, { kind, key });
+      return $.evolve(plan.patch).emit(...plan.events);
     },
     ChangedPane: ($, { pane, tab }) => {
-      const next = {
-        ...opened($.model, $.props),
-        ...withPane({ pane, ...(tab === undefined ? {} : { tab }) }),
-      };
-      return $.evolve({ pane: next.pane, tab: next.tab }).emit(
-        WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "replace" }),
-      );
+      const r = resolve($.model, $.props, $.queries.runs);
+      const plan = address(r, withPane({ pane, ...(tab === undefined ? {} : { tab }) }), "replace");
+      return $.evolve(plan.patch).emit(...plan.events);
     },
     RequestedOpenThreadPane: ($, { thread, via }) =>
       $.emit(WorkflowsEvents.RequestedOpenThread({ thread, via })),
     RequestedOpenRoutePane: ($, { route }) => $.emit(WorkflowsEvents.RequestedOpenRoute({ route })),
-    ClosedRunPanel: ($) => {
-      const step = runPanelStep(opened($.model, $.props), snapshotOf($.queries.runs), false);
-      return $.evolve(step.patch).emit(step.event);
-    },
-    ToggledRunPanel: ($) => {
-      const step = runPanelToggle(opened($.model, $.props), snapshotOf($.queries.runs));
-      return step === null ? $ : $.evolve(step.patch).emit(step.event);
-    },
-    PressedShortcut: ($, { command }) => {
-      const current = opened($.model, $.props);
-      const snapshot = snapshotOf($.queries.runs);
-      const step =
-        command !== "rightPanel.close"
-          ? runPanelToggle(current, snapshot)
-          : current.editing || !runPanelShows(current)
-            ? null
-            : runPanelStep(current, snapshot, false);
-      return step === null ? $ : $.evolve(step.patch).emit(step.event);
-    },
-    ResizedRunPanel: ($, { width }) =>
-      $.evolve({ runPanelWidth: width }).run(runPanelWidthStore.save(width)),
-    ResizedPane: ($, { width }) => $.evolve({ paneWidth: width }).run(paneWidthStore.save(width)),
+    SelectedEnvironment: ($, { environmentId }) =>
+      $.emit(WorkflowsEvents.RequestedEnvironment({ environmentId })),
   },
   subscriptions: ({ model: stored, props, queries }) => {
     const model = opened(stored, props);
-    // App leaves `rightPanel.toggle` to this page, whose right panel holds the run.
-    const shortcuts: ReadonlySet<string> = new Set(
-      model.editing
-        ? []
-        : runPanelShows(model)
-          ? ["rightPanel.toggle", "rightPanel.close"]
-          : ["rightPanel.toggle"],
-    );
+    const listShows = !model.editing && snapshotOf(queries.runs) !== null;
     return [
-      HtmlSubscription.onDocument(
-        "keydown",
-        (press) => {
-          if (press.defaultPrevented || press.composing || press.repeat) return undefined;
-          const command = resolveHandledCommand(press, shortcuts, {
-            keybindings: keybindingsOf(queries.config),
-            context: { rightPanelOpen: runPanelShows(model) },
-          });
-          return command === null ? undefined : WorkflowsMessage.PressedShortcut({ command });
-        },
-        { preventDefault: true },
-      ),
+      // J, K and L move through the list from anywhere they mean nothing else; numbers and Enter,
+      // which decide, stay on the list.
+      listShows &&
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) =>
+            press.defaultPrevented ||
+            press.composing ||
+            press.modal ||
+            press.editable ||
+            press.meta ||
+            press.ctrl ||
+            press.alt ||
+            !["j", "k", "l", "o", "/", "Escape"].includes(press.key)
+              ? undefined
+              : WorkflowsMessage.PressedShortcut({ key: press.key }),
+          { preventDefault: true },
+        ),
       Subscription.make(
         "workflows-enabled",
         Stream.unwrap(
@@ -601,12 +1040,14 @@ const WorkflowsViewBase = Html.component({
     ];
   },
   view: (h, stored) => {
-    const model = opened(stored, h.props);
+    const r = resolve(stored, h.props, h.queries.runs);
+    const model = r.model;
     const m = messagesFor(h.reads.i18n.locale);
     const away = h.props.away ?? null;
     const definitionsLabel = m(msg({ context: "workflow definition files" })`Definitions`);
     const theme = h.props.theme ?? "dark";
     const nowMs = Date.now();
+    const since = (iso: string) => formatRelativeTimeLabel(iso, nowMs, m);
     // apps/web's WorkspaceBreadcrumb trail; an ancestor is a muted button back to it.
     const ancestor = (message: WorkflowsMessage, label: string) =>
       PlainButton(h, { onPress: message })
@@ -615,100 +1056,102 @@ const WorkflowsViewBase = Html.component({
         )
         .children(Breadcrumb.Text(h).children(label));
 
-    /** The header's right-panel toggle, off until there is a run to show in the panel. */
-    const header = (runPanel: { readonly available: boolean; readonly open: boolean }) =>
-      h.header
-        .class(
-          "workspace-titlebar flex h-[52px] shrink-0 items-center gap-3 border-b border-border px-5",
-        )
-        .children(
-          Breadcrumb.Root(h, {
-            label: m(msg("Workflows breadcrumb")),
-            children: [
-              Breadcrumb.Item(h, { current: !model.editing })
-                .key("workflows")
-                .children(
-                  model.editing
-                    ? ancestor(WorkflowsMessage.PressedBackToRuns(), m(msg("Workflows")))
-                    : h.h1.class("truncate").children(m(msg("Workflows"))),
-                ),
-              model.editing ? Breadcrumb.Separator(h).key("definitions-separator") : null,
-              model.editing
-                ? Breadcrumb.Item(h, { current: model.file === null })
-                    .key("definitions")
-                    .children(
-                      model.file === null
-                        ? h.h1.class("truncate").children(definitionsLabel)
-                        : ancestor(
-                            WorkflowsMessage.RequestedOpenFileDefinitions({ name: null }),
-                            definitionsLabel,
-                          ),
-                    )
-                : null,
-              model.file === null ? null : Breadcrumb.Separator(h).key("file-separator"),
-              model.file === null
-                ? null
-                : Breadcrumb.Item(h, { current: true, fill: true })
-                    .key("file")
-                    .children(
-                      h.h1
-                        .class("min-w-0")
-                        .children(Breadcrumb.Text(h).class("font-mono").children(model.file)),
-                    ),
-            ],
-          }).class("flex-1"),
-          (h.props.environments ?? []).length > 1 ||
-            (away !== null && (h.props.environments ?? []).length > 0)
-            ? NativeSelect(h, {
-                label: m(msg({ context: "a T3 Code server to pick" })`Environment`),
-                size: "sm",
-                width: "w-auto max-w-72",
-                value: away?.environmentId ?? h.props.environmentId,
-                options: [...(away === null ? [] : [away]), ...(h.props.environments ?? [])].map(
-                  (environment) => ({
-                    value: environment.environmentId,
-                    label: environment.label,
-                  }),
-                ),
-                onChange: (value) => {
-                  const picked = (h.props.environments ?? []).find(
-                    (environment) => environment.environmentId === value,
-                  );
-                  return picked === undefined
-                    ? undefined
-                    : WorkflowsMessage.SelectedEnvironment({ environmentId: picked.environmentId });
+    const header = h.header
+      .class(
+        "workspace-titlebar flex h-[52px] shrink-0 items-center gap-3 border-b border-border px-5",
+      )
+      .children(
+        Breadcrumb.Root(h, {
+          label: m(msg("Workflows breadcrumb")),
+          children: [
+            Breadcrumb.Item(h, { current: !model.editing })
+              .key("workflows")
+              .children(
+                model.editing
+                  ? ancestor(WorkflowsMessage.PressedBackToRuns(), m(msg("Workflows")))
+                  : h.h1.class("truncate").children(m(msg("Workflows"))),
+              ),
+            model.editing ? Breadcrumb.Separator(h).key("definitions-separator") : null,
+            model.editing
+              ? Breadcrumb.Item(h, { current: model.file === null })
+                  .key("definitions")
+                  .children(
+                    model.file === null
+                      ? h.h1.class("truncate").children(definitionsLabel)
+                      : ancestor(
+                          WorkflowsMessage.RequestedOpenFileDefinitions({ name: null }),
+                          definitionsLabel,
+                        ),
+                  )
+              : null,
+            model.file === null ? null : Breadcrumb.Separator(h).key("file-separator"),
+            model.file === null
+              ? null
+              : Breadcrumb.Item(h, { current: true, fill: true })
+                  .key("file")
+                  .children(
+                    h.h1
+                      .class("min-w-0")
+                      .children(Breadcrumb.Text(h).class("font-mono").children(model.file)),
+                  ),
+          ],
+        }).class("flex-1"),
+        (h.props.environments ?? []).length > 1 ||
+          (away !== null && (h.props.environments ?? []).length > 0)
+          ? NativeSelect(h, {
+              label: m(msg({ context: "a T3 Code server to pick" })`Environment`),
+              size: "sm",
+              width: "w-auto max-w-72",
+              value: away?.environmentId ?? h.props.environmentId,
+              options: [...(away === null ? [] : [away]), ...(h.props.environments ?? [])].map(
+                (environment) => ({
+                  value: environment.environmentId,
+                  label: environment.label,
+                }),
+              ),
+              onChange: (value) => {
+                const picked = (h.props.environments ?? []).find(
+                  (environment) => environment.environmentId === value,
+                );
+                return picked === undefined
+                  ? undefined
+                  : WorkflowsMessage.SelectedEnvironment({ environmentId: picked.environmentId });
+              },
+            })
+          : null,
+        model.editing || model.enabled !== true || away !== null
+          ? null
+          : SegmentedControl(h, {
+              key: "scope",
+              label: m(msg("How to show workflows")),
+              size: "sm",
+              value: model.queue ? "queue" : "all",
+              options: [
+                {
+                  value: "queue",
+                  label: m(
+                    msg({
+                      context: "workflow runs that wait on the user, worked through one by one",
+                    })`Needs you`,
+                  ),
                 },
-              })
-            : null,
-          model.editing || model.enabled !== true
-            ? null
-            : Button(h, {
-                variant: "outline",
-                size: "sm",
-                onPress: WorkflowsMessage.PressedOpenDefinitions(),
-              }).children(LucideIcon(h, FileCode2), definitionsLabel),
-          model.editing
-            ? null
-            : PanelToggle(h, {
-                pressed: runPanel.open,
-                disabled: !runPanel.available,
-                unavailableLabel: m(msg("Select a run first")),
-                onToggle: WorkflowsMessage.ToggledRunPanel(),
-                m,
-              }),
-        );
+                { value: "all", label: m(msg({ context: "every workflow run" })`All runs`) },
+              ],
+              onChange: (scope) => WorkflowsMessage.SelectedScope({ scope }),
+            }),
+        model.editing || model.enabled !== true
+          ? null
+          : Button(h, {
+              variant: "outline",
+              size: "sm",
+              onPress: WorkflowsMessage.PressedOpenDefinitions(),
+            }).children(LucideIcon(h, FileCode2), definitionsLabel),
+      );
 
-    const frame = <C extends View.Input<WorkflowsMessage, any>>(
-      body: C,
-      besidePane = false,
-      runPanel = { available: false, open: false },
-    ) =>
+    const frame = <R>(body: View.Input<WorkflowsMessage, R>) =>
       h.section
-        .class(
-          "min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground",
-          besidePane ? "hidden md:flex" : "flex",
-        )
-        .children(header(runPanel), body);
+        .class("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground")
+        .children(header, body);
 
     if (model.editing) {
       return frame(
@@ -758,27 +1201,24 @@ const WorkflowsViewBase = Html.component({
       );
     }
 
-    const snapshot = snapshotOf(h.queries.runs);
+    const snapshot = r.snapshot;
     const error = Option.getOrNull(
       Option.map(AsyncResult.error(h.queries.runs), WorkflowsApi.workflowsErrorText),
     );
-    if (snapshot === null) {
+    if (snapshot === null && error !== null) {
       return frame(
-        error !== null
-          ? Empty(h, {
-              icon: Icons.workflow(h, 16),
-              title: m(msg("Could not load workflow runs")),
-              description: error,
-            })
-          : h.p
-              .attr("role", "status")
-              .class("p-6 text-sm text-muted-foreground")
-              .children(m(msg("Loading workflow runs…"))),
+        Empty(h, {
+          icon: Icons.workflow(h, 16),
+          title: m(msg("Could not load workflow runs")),
+          description: error,
+        }),
       );
     }
 
+    const shownTab = activeWorkflowPaneTab(paneOf(model));
+    // A broken file is said even where nothing has run, or its workflows would just seem missing.
     const problemAlert =
-      snapshot.definition?.problem == null
+      snapshot?.definition?.problem == null
         ? null
         : Alert(h, { variant: "error", size: "sm" })
             .class("mx-3 mt-3 flex shrink-0 items-center gap-3")
@@ -810,275 +1250,821 @@ const WorkflowsViewBase = Html.component({
           size: "micro",
           padding: "text",
           textSize: "sm",
-          onPress: WorkflowsMessage.SelectedRun({ runId: null }),
+          onPress: WorkflowsMessage.PressedNotHereBack(),
         })
           .class("text-foreground")
           .children(m(msg("Back to the runs"))),
       ],
     });
 
-    if (snapshot.runs.length === 0 && snapshot.workflows.length === 0) {
+    const inbox = r.inbox;
+    const runsInDetail = inbox?.runShown === true;
+    /** The linked item over the detail, with the way back above it. */
+    const viewer =
+      shownTab === null
+        ? null
+        : h.div
+            .key("viewer")
+            .class("absolute inset-0 isolate z-20 flex flex-col bg-background")
+            .children(
+              h.div.class("flex h-9 shrink-0 items-center gap-1 border-b px-2").children(
+                Button(h, {
+                  size: "compact",
+                  variant: "ghost",
+                  onPress: WorkflowsMessage.PressedCloseLinked(),
+                }).children(
+                  Icons.arrowLeft(h, 14),
+                  runsInDetail ? m(msg("Back to run")) : m(msg("Back to question")),
+                  Kbd(h).children("Esc"),
+                ),
+              ),
+              h.div.class("flex min-h-0 flex-1 flex-col").children(
+                WorkflowPane(h, {
+                  props: {
+                    environmentId: h.props.environmentId,
+                    environmentLabel:
+                      (h.props.environments ?? []).find(
+                        (environment) => environment.environmentId === h.props.environmentId,
+                      )?.label ?? m(msg("this environment")),
+                    runId: model.selectedRunId,
+                    pane: paneOf(model).pane ?? [],
+                    ...(paneOf(model).tab === undefined ? {} : { tab: paneOf(model).tab }),
+                    theme,
+                  },
+                  onEmit: (event) => {
+                    switch (event._tag) {
+                      case "Changed":
+                        return WorkflowsMessage.ChangedPane({
+                          pane: event.pane,
+                          ...(event.tab === undefined ? {} : { tab: event.tab }),
+                        });
+                      case "RequestedOpenThread":
+                        return WorkflowsMessage.RequestedOpenThreadPane({
+                          thread: event.thread,
+                          via: event.via,
+                        });
+                      case "RequestedOpenRoute":
+                        return WorkflowsMessage.RequestedOpenRoutePane({ route: event.route });
+                    }
+                  },
+                }),
+              ),
+            );
+
+    if (snapshot !== null && snapshot.runs.length === 0 && snapshot.workflows.length === 0) {
+      // A link to an item or a run still shows, saying why it cannot, rather than vanishing.
+      if (viewer !== null) {
+        return frame(h.div.class("relative flex min-h-0 min-w-0 flex-1 flex-col").children(viewer));
+      }
+      if (inbox?.namedMissing === true) return frame(notHere);
       return frame(
         h.div.class("flex min-h-0 min-w-0 flex-1 flex-col").children(
           problemAlert,
-          model.selectedRunId !== null
-            ? notHere
-            : Empty(h, {
-                icon: Icons.workflow(h, 16),
-                title: m(msg("No workflow runs yet")),
-                description: interleave(
-                  m(
-                    msg`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one under ${{ definitions: part("definitions") }}, or ask an agent to. ${{ guide: part("guide") }}`,
-                  ),
-                  {
-                    definitions: PlainButton(h, {
-                      onPress: WorkflowsMessage.PressedOpenDefinitions(),
-                    })
-                      .key("definitions")
-                      .class("underline underline-offset-2 hover:text-foreground")
-                      .children(definitionsLabel),
-                    guide: h.a
-                      .key("guide")
-                      .attr("href", WORKFLOWS_GUIDE_URL)
-                      .attr("target", "_blank")
-                      .attr("rel", "noreferrer")
-                      .class("underline underline-offset-2 hover:text-foreground")
-                      .children(m(msg("Read the guide"))),
-                  },
-                ),
-              }),
+          Empty(h, {
+            icon: Icons.workflow(h, 16),
+            title: m(msg("No workflow runs yet")),
+            description: interleave(
+              m(
+                msg`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one under ${{ definitions: part("definitions") }}, or ask an agent to. ${{ guide: part("guide") }}`,
+              ),
+              {
+                definitions: PlainButton(h, {
+                  onPress: WorkflowsMessage.PressedOpenDefinitions(),
+                })
+                  .key("definitions")
+                  .class("underline underline-offset-2 hover:text-foreground")
+                  .children(definitionsLabel),
+                guide: h.a
+                  .key("guide")
+                  .attr("href", WORKFLOWS_GUIDE_URL)
+                  .attr("target", "_blank")
+                  .attr("rel", "noreferrer")
+                  .class("underline underline-offset-2 hover:text-foreground")
+                  .children(m(msg("Read the guide"))),
+              },
+            ),
+          }),
         ),
       );
     }
 
-    const state = listState(model, snapshot);
-    const currentRunId = state.listedFor(state.shown);
-    const pane = paneOf(model);
-    const paneOpen = pane.pane !== undefined;
-    const shownTab = activeWorkflowPaneTab(pane);
-    /** Whether `shownTab` is the subject's tab: a thread's is its transcript. */
-    const subjectShows = (subject: WorkflowRunSubject) =>
-      shownTab !== null &&
-      ("thread" in shownTab
-        ? shownTab.thread === workflowReferenceThreadId(subject)
-        : shownTab.kind === subject.kind && shownTab.key === subject.key);
+    const allRuns = !model.queue;
+    const kindLabels = new Map(
+      (snapshot?.workflows ?? []).flatMap((workflow) =>
+        (workflow.asks ?? []).map(({ kind, label }) => [kind, label] as const),
+      ),
+    );
+    const kindLabel = (kind: string) =>
+      kindLabels.get(kind) ?? m(msg({ context: "workflow questions that have no kind" })`Other`);
+    const detail = inbox === null ? null : detailOf(h.queries.detail, inbox.detailRunId);
+    const rowDetail =
+      inbox === null ? null : detailOf(h.queries.rowDetail, inbox.selected?.runId ?? null);
+    const links = inbox === null ? null : linksOf(inbox, detail, rowDetail);
+    const selected = inbox?.selected ?? null;
+    const ask = inbox?.ask ?? null;
+    const listHidden =
+      model.reading && (selected !== null || inbox?.namedMissing === true || shownTab !== null);
 
-    const RunListItem = (node: WorkflowRunNode) => {
-      const { run } = node;
-      const current = run.runId === currentRunId;
-      return h.li
-        .key(run.runId)
-        .class("rounded-lg", current ? "bg-surface-raised" : "")
-        .children(
-          PlainButton(h, { onPress: WorkflowsMessage.SelectedRun({ runId: run.runId }) })
-            .attr("aria-current", current ? "true" : "false")
-            .class(
-              "flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left",
-              current ? "" : "hover:bg-surface-raised/50",
-            )
-            .children(
-              h.span
-                .class("flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground")
-                .children(
-                  WorkflowChip(h, run.workflow),
-                  h.span.class("min-w-0 flex-1 truncate").children(run.workflow),
-                  WorkflowStateWord(h, node, m),
-                ),
-              h.span.class("truncate text-sm text-foreground").children(run.title),
-              h.span
-                .class("flex min-w-0 gap-1.5 text-xs text-muted-foreground")
-                .children(
-                  h.span.class("min-w-0 flex-1 truncate").children(workflowRunNow(node, m)),
-                  h.span
-                    .class("shrink-0")
-                    .children(formatRelativeTimeLabel(run.updatedAt, nowMs, m)),
-                ),
-            ),
-          run.subject === undefined
-            ? null
-            : h.div.class("flex min-w-0 px-2 pb-1.5").children(
-                WorkflowReferenceChip(h, {
-                  reference: run.subject,
-                  small: true,
-                  open: run.runId === model.selectedRunId && subjectShows(run.subject),
-                  onOpen: WorkflowsMessage.PressedSubject({
-                    runId: run.runId,
-                    kind: run.subject.kind,
-                    key: run.subject.key,
-                  }),
-                }),
-              ),
-        );
-    };
-
-    const list = h.div
-      .class(
-        "min-h-0 min-w-0 flex-1 flex-col",
-        model.selectedRunId === null ? "flex" : "hidden",
-        paneOpen ? "xl:flex" : "md:flex",
-      )
+    const filterBar = h.div
+      .class("flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1.5")
       .children(
-        h.div.class("space-y-2 p-2 pb-1").children(
-          h.div.class("[&>[data-slot=toggle-group]]:w-full [&_[data-slot=toggle]]:flex-1").children(
-            SegmentedControl(h, {
-              key: "tabs",
-              label: m(msg("Which runs")),
-              value: state.tab,
-              options: TABS.map((tab) => ({ value: tab.value, label: m(tab.label) })),
-              onChange: (tab) => WorkflowsMessage.SelectedTab({ tab }),
-            }),
-          ),
-          state.groups.workflows.length > 1
+        h.div.class("relative min-w-36 flex-1").children(
+          Input(h, {
+            value: model.filterText,
+            size: "sm",
+            onUpdate: (text) => WorkflowsMessage.UpdatedFilter({ text }),
+          })
+            .ref(FilterRef)
+            .attr("type", "search")
+            .attr("placeholder", m(msg("Filter")))
+            .attr("aria-label", allRuns ? m(msg("Filter runs")) : m(msg("Filter questions")))
+            .on(
+              "keydown",
+              ({ key }) =>
+                key === "Enter" || key === "ArrowDown" || key === "Escape"
+                  ? WorkflowsMessage.PressedFilterKey({ key })
+                  : undefined,
+              { preventDefault: true },
+            ),
+          model.filterText === ""
+            ? Kbd(h).class("absolute top-1/2 right-1.5 -translate-y-1/2").children("/")
+            : null,
+        ),
+        allRuns
+          ? (inbox?.workflowNames.length ?? 0) > 1
             ? NativeSelect(h, {
                 label: m(msg({ context: "picker that filters runs by workflow" })`Workflow`),
                 size: "sm",
+                width: "w-auto",
                 value: model.workflow,
                 options: [
-                  {
-                    value: EVERY_WORKFLOW,
-                    label: m(msg`All ${{ count: state.groups.workflows.length }} workflows`),
-                  },
-                  ...state.groups.workflows.map((candidate) => ({
+                  { value: EVERY_WORKFLOW, label: m(msg("All workflows")) },
+                  ...(inbox?.workflowNames ?? []).map((candidate) => ({
                     value: candidate.name,
                     label: candidate.name,
                   })),
                 ],
                 onChange: (workflow) => WorkflowsMessage.SelectedWorkflow({ workflow }),
               })
-            : null,
-          state.kinds.length === 0
-            ? null
-            : NativeSelect(h, {
-                label: m(
-                  msg({
-                    context: "picker that filters workflow runs by the kind of question they ask",
-                  })`Kind of question`,
-                ),
+            : null
+          : [
+              NativeSelect(h, {
+                label: m(msg("Kind of question")),
                 size: "sm",
-                value: state.kind,
+                width: "w-auto",
+                value: model.filterKind ?? EVERY_KIND,
                 options: [
                   { value: EVERY_KIND, label: m(msg("All kinds")) },
-                  ...state.kinds.map((candidate) => ({
-                    value: candidate.kind,
-                    label: `${kindLabel(candidate, m)} ${candidate.count}`,
+                  ...[...(inbox?.kindCounts ?? [])].map(([kind, count]) => ({
+                    value: kind,
+                    label: `${kindLabel(kind)} ${count}`,
                   })),
                 ],
                 onChange: (kind) => WorkflowsMessage.SelectedKind({ kind }),
               }),
-          state.kinds.length === 0 || state.kind !== EVERY_KIND
-            ? null
-            : h.p
-                .class("px-1 text-xs text-muted-foreground")
-                .children(
-                  state.kinds
-                    .map((candidate) => `${kindLabel(candidate, m)} ${candidate.count}`)
-                    .join(" · "),
-                ),
-          state.section === null
-            ? null
-            : h.p
-                .class("px-1 text-xs text-muted-foreground")
-                .children(workflowTriggerLine(state.section, m)),
-        ),
-        h.nav
-          .attr("aria-label", m(msg("Workflow runs")))
-          .class("min-h-0 flex-1 overflow-y-auto p-2 pt-1")
-          .children(
-            state.listed.length === 0
-              ? h.p
-                  .class("px-2 py-6 text-center text-xs text-muted-foreground")
+              NativeSelect(h, {
+                label: m(msg("Order")),
+                size: "sm",
+                width: "w-auto",
+                value: model.sort,
+                options: [
+                  { value: "oldest" as const, label: m(msg("Oldest first")) },
+                  { value: "newest" as const, label: m(msg("Newest first")) },
+                ],
+                onChange: (sort) => WorkflowsMessage.SelectedSort({ sort }),
+              }),
+            ],
+      );
+
+    const RowAge = (value: string | null) =>
+      h.span
+        .attr("data-row-age", "")
+        .class(
+          "w-16 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums",
+        )
+        .children(value === null ? null : since(value));
+
+    /**
+     * One row, the same in either scope: what it is, its title, its run's progress, where it
+     * stands and since when. A row with a question open says the question's kind.
+     */
+    const RowItem = (row: WorkflowInboxRow) => {
+      const node = inbox?.nodeById.get(row.runId) ?? null;
+      const askKey = row.ask?.key ?? "";
+      const current = row.key === inbox?.current?.key;
+      const asks = inbox?.askOpen(row.ask) === true;
+      const answered =
+        model.answered[askKey]?.choice ??
+        (row.key === inbox?.closedElsewhere?.key ? m(msg("Closed elsewhere")) : null);
+      const pending = model.pending[askKey]?.choice ?? null;
+      const failed = model.errors[askKey] !== undefined;
+      const phase = node === null ? null : workflowRunPhase(node, nowMs, m);
+      return h.li
+        .key(row.key)
+        .attr("id", rowId(row.key))
+        .attr("role", "option")
+        .attr("aria-selected", current ? "true" : "false")
+        .class(
+          "group flex h-8 cursor-pointer items-center gap-2 border-l-2 pr-3 pl-2.5 text-sm",
+          current
+            ? "border-l-primary bg-accent group-focus-visible/list:ring-1 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset"
+            : "border-l-transparent hover:bg-accent/50",
+          answered !== null ? "text-muted-foreground" : "",
+        )
+        .on("click", WorkflowsMessage.PickedRow({ key: row.key }))
+        .children(
+          answered !== null
+            ? h.span.class("shrink-0 text-success").children(Icons.check(h, 14))
+            : pending !== null
+              ? Spinner(h, { size: 14 })
+              : h.span
+                  .class("shrink-0 text-muted-foreground")
                   .children(
-                    state.section?.neverRan
-                      ? m(msg("Has not run yet."))
-                      : state.kind === EVERY_KIND
-                        ? m(NOTHING[state.tab])
-                        : m(msg("No questions of this kind wait on you.")),
-                  )
-              : h.ul.class("space-y-0.5").children(state.listed.map(RunListItem)),
-            state.tab === "all" && state.visible.skipped > 0 && !state.openedSkipped
-              ? h.div.class("flex justify-center pt-2").children(
-                  Button(h, {
-                    variant: "ghost-muted",
-                    size: "xs",
-                    onPress: WorkflowsMessage.ToggledSkipped(),
-                  }).children(
-                    model.showSkipped
-                      ? m(msg("Hide skipped"))
-                      : m(msg`Show ${{ count: state.visible.skipped }} skipped`),
+                    row.item === "pr"
+                      ? Icons.gitPullRequest(h, 14)
+                      : row.item === "issue"
+                        ? Icons.circleDot(h, 14)
+                        : Icons.workflow(h, 14),
                   ),
+          h.span
+            .class("min-w-0 flex-1 truncate", answered !== null ? "line-through" : "")
+            .children(row.run?.title ?? row.ask?.view.title ?? row.runId),
+          node === null ? null : WorkflowRunTrack(h, node, m),
+          answered !== null || pending !== null || asks || phase === null
+            ? [
+                h.span
+                  .class(
+                    "w-28 shrink-0 truncate text-xs",
+                    failed
+                      ? "text-destructive-foreground"
+                      : asks && pending === null
+                        ? "text-warning-foreground"
+                        : "text-muted-foreground",
+                  )
+                  .children(answered ?? pending ?? kindLabel(row.ask?.kind ?? "")),
+                RowAge(row.ask?.question.askedAt ?? row.run?.updatedAt ?? null),
+              ]
+            : [
+                h.span
+                  .class("w-28 shrink-0 truncate text-xs", WORKFLOW_TONE_TEXT[phase.tone])
+                  .children(phase.text),
+                RowAge(phase.since),
+              ],
+        );
+    };
+
+    const listBody =
+      inbox === null
+        ? h.div
+            .attr("role", "status")
+            .attr("aria-label", m(msg("Loading workflow runs")))
+            .class("py-1")
+            .children(
+              SKELETON_ROWS.map((index) =>
+                h.div
+                  .key(String(index))
+                  .class("flex h-8 items-center gap-2 px-3")
+                  .children(
+                    h.span.class("size-3.5 rounded-full bg-muted"),
+                    h.span
+                      .class("h-2.5 rounded bg-muted")
+                      .style({ width: `${40 + ((index * 17) % 45)}%` }),
+                  ),
+              ),
+            )
+        : inbox.queue.length === 0
+          ? h.p
+              .class("px-3 py-8 text-center text-xs text-muted-foreground")
+              .children(
+                allRuns
+                  ? inbox.section?.neverRan
+                    ? m(msg("Has not run yet."))
+                    : m(msg("No run matches the filter."))
+                  : inbox.open.length === 0
+                    ? m(msg("Nothing waits on you."))
+                    : m(msg("No question matches the filter.")),
+              )
+          : h.ul
+              .ref(ListRef)
+              .attr("role", "listbox")
+              .attr("tabindex", "0")
+              .attr("aria-label", allRuns ? m(msg("Runs")) : m(msg("Questions")))
+              .attr(
+                "aria-activedescendant",
+                inbox.current === null ? undefined : rowId(inbox.current.key),
+              )
+              .class("group/list py-1 outline-none")
+              .on(
+                "keydown",
+                ({ key, editable, meta, ctrl, alt }) =>
+                  editable || meta || ctrl || alt
+                    ? undefined
+                    : key === "ArrowDown" || key === "ArrowUp" || key === "Enter" || key === "r"
+                      ? WorkflowsMessage.PressedListKey({ key })
+                      : /^[1-9]$/.test(key)
+                        ? WorkflowsMessage.PressedListKey({ key })
+                        : undefined,
+                { preventDefault: true },
+              )
+              .children(inbox.queue.map(RowItem));
+
+    const answeredCount = Object.keys(model.answered).length;
+    const list = h.section
+      .attr("aria-label", allRuns ? m(msg("Workflow runs")) : m(msg("Questions waiting on you")))
+      .class(
+        "flex min-h-0 w-full flex-col border-r md:w-[42%] md:max-w-[620px] md:min-w-[340px]",
+        listHidden ? "max-md:hidden" : "",
+      )
+      .children(
+        filterBar,
+        h.div.class("min-h-0 flex-1 overflow-y-auto").children(listBody),
+        h.footer
+          .class(
+            "flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-xs text-muted-foreground",
+          )
+          .children(
+            h.span
+              .class("min-w-0 flex-1 truncate tabular-nums")
+              .children(
+                inbox === null
+                  ? null
+                  : allRuns
+                    ? `${m(msg`${plural({ count: inbox.queue.length }, { one: gtPart`${{ count: inbox.queue.length }} run`, other: gtPart`${{ count: inbox.queue.length }} runs` })}`)} · ${m(msg`${{ count: inbox.waiting }} waiting on you`)}`
+                    : m(msg`${{ count: inbox.shownWaiting }} waiting`),
+                answeredCount === 0 ? null : ` · ${m(msg`${{ count: answeredCount }} answered`)}`,
+              ),
+            allRuns && (inbox?.skipped ?? 0) > 0
+              ? Button(h, {
+                  variant: "ghost",
+                  size: "xs",
+                  onPress: WorkflowsMessage.ToggledSkipped(),
+                }).children(
+                  model.showSkipped
+                    ? m(msg("Hide skipped"))
+                    : m(msg`Show ${{ count: inbox?.skipped ?? 0 }} skipped`),
                 )
               : null,
           ),
       );
 
-    const panelRunId = state.shown?.run.runId ?? model.selectedRunId;
-    const runPanelOpen = panelRunId !== null && runPanelShows(model);
-    const runTitle = state.shown?.run.title ?? m(msg("Workflow run"));
-    const runTabId = `workflow-run:${h.props.environmentId}:${panelRunId ?? ""}`;
-    // Below md (xl beside an open pane) the run takes the row, in place of the list.
-    const runPanel = !runPanelOpen
-      ? null
-      : SidePanel(h, {
-          label: runTitle,
-          width: model.runPanelWidth,
-          fallback: "50vw",
-          inlineFrom: paneOpen ? "xl" : "md",
-          onResize: (width) => WorkflowsMessage.ResizedRunPanel({ width }),
-          m,
-          children: [
-            h.div.class("flex h-[52px] min-h-[52px] shrink-0 items-center pr-3 pl-2").children(
-              h.div.class("min-w-0 flex-1").children(
-                TabStrip(h, {
-                  label: m(msg("Panel tabs")),
-                  tabs: [
-                    {
-                      id: runTabId,
-                      title: runTitle,
-                      icon: Icons.workflow(h, 12),
-                      closable: true,
-                    },
-                  ],
-                  activeId: runTabId,
-                  onSelect: () => undefined,
-                  onClose: () => WorkflowsMessage.ClosedRunPanel(),
-                  variant: "panel",
-                  resolve: m,
-                }),
+    const runFeed = (node: WorkflowRunNode, decides: boolean) =>
+      WorkflowRunFeed(h, {
+        key: node.run.runId,
+        props: {
+          environmentId: h.props.environmentId,
+          runId: node.run.runId,
+          theme,
+          shownTab,
+          embedded: true,
+          decides,
+        },
+        onEmit: (event) => {
+          switch (event._tag) {
+            case "RequestedSelectRun":
+              return event.runId === null
+                ? undefined
+                : WorkflowsMessage.RequestedOpenRunFeed({ runId: event.runId });
+            case "RequestedOpenThread":
+              return WorkflowsMessage.RequestedOpenThreadFeed({
+                runId: node.run.runId,
+                threadId: event.threadId,
+                environmentId: event.environmentId,
+              });
+            case "RequestedOpenReference":
+              return WorkflowsMessage.RequestedOpenReferenceFeed({
+                runId: node.run.runId,
+                kind: event.kind,
+                key: event.key,
+              });
+            case "RequestedDecide":
+              return WorkflowsMessage.PressedCloseRun();
+          }
+        },
+      });
+    const loadingRun = h.p
+      .attr("role", "status")
+      .class("p-4 text-xs text-muted-foreground")
+      .children(m(msg("Loading the run…")));
+    /** The picked row's run, as its detail or in place of its question. */
+    const RunLayer = <R>(children: View.Input<WorkflowsMessage, R>) =>
+      h.div
+        .key("run-layer")
+        .attr("inert", shownTab === null ? undefined : "")
+        .class("absolute inset-0 isolate z-10 flex flex-col bg-background")
+        .children(
+          h.div
+            .attr("role", "region")
+            .attr("tabindex", "-1")
+            .attr("aria-label", m(msg("The run")))
+            .class("@container/feed min-h-0 flex-1 overflow-y-auto outline-none")
+            .children(children),
+        );
+
+    const asked = (iso: string) => m(msg`asked ${{ time: since(iso) }}`);
+
+    /** What a question adds above its run: the way back to the decision, and the question. */
+    const RunContext = (current: WorkflowInboxAsk, runTitle: string) => {
+      const asks = current.view.title.trim() === runTitle.trim() ? null : current.view.title;
+      return h.div.class("space-y-0.5 px-5 pt-4").children(
+        h.div.class("-ms-2.5 flex items-center gap-1").children(
+          Button(h, {
+            size: "compact",
+            variant: "ghost",
+            onPress: WorkflowsMessage.PressedCloseRun(),
+          }).children(Icons.arrowLeft(h, 14), m(msg("Back to decision")), Kbd(h).children("Esc")),
+        ),
+        h.p
+          .class("flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground")
+          .children(
+            h.span.class("font-medium text-warning-foreground").children(kindLabel(current.kind)),
+            asks === null
+              ? null
+              : h.span.class("min-w-0 truncate text-foreground/80").children(asks),
+            h.span.attr("aria-hidden", "true").children("·"),
+            h.span.children(asked(current.question.askedAt)),
+          ),
+      );
+    };
+
+    const backToList = Button(h, {
+      size: "compact",
+      variant: "ghost",
+      onPress: WorkflowsMessage.PressedBackToList(),
+    })
+      .class("-ms-2.5 mb-2 md:hidden")
+      .children(Icons.arrowLeft(h, 14), m(msg("Back to the list")));
+
+    /** What the run did before it asked, one line per step: enough to decide without opening it. */
+    const Evidence = (all: ReadonlyArray<WorkflowStep>) => {
+      const steps = all.filter((step) => step.kind !== "ask");
+      return steps.length === 0
+        ? null
+        : h.section.class("mt-4 border-t pt-3").children(
+            h.h4
+              .class("text-xs font-medium text-muted-foreground")
+              .children(m(msg("What the run did"))),
+            h.ul.class("mt-1.5 space-y-1 text-xs").children(
+              steps.map((step) =>
+                h.li
+                  .key(step.name)
+                  .class("flex min-w-0 gap-2")
+                  .children(
+                    h.span
+                      .class(
+                        "w-24 shrink-0 truncate font-medium",
+                        step.status === "failed" ? "text-destructive-foreground" : "",
+                      )
+                      .children(step.name),
+                    h.span.class("min-w-0 flex-1 truncate text-muted-foreground").children(
+                      (step.said ??
+                        workflowResultLines(step.result)
+                          .map((line) =>
+                            line.label === null ? line.value : `${line.label}: ${line.value}`,
+                          )
+                          .join(", ")) ||
+                        step.status,
+                    ),
+                  ),
               ),
             ),
-            h.div.class("min-h-0 min-w-0 flex-1 overflow-y-auto").children(
-              state.shown === null
-                ? notHere
-                : WorkflowRunFeed(h, {
-                    key: state.shown.run.runId,
-                    props: {
-                      environmentId: h.props.environmentId,
-                      runId: state.shown.run.runId,
-                      theme,
-                      shownTab,
-                    },
-                    onEmit: (event) => {
-                      switch (event._tag) {
-                        case "RequestedSelectRun":
-                          return WorkflowsMessage.RequestedSelectRunFeed({ runId: event.runId });
-                        case "RequestedOpenThread":
-                          return WorkflowsMessage.RequestedOpenThreadFeed({
-                            threadId: event.threadId,
-                            environmentId: event.environmentId,
-                          });
-                        case "RequestedOpenReference":
-                          return WorkflowsMessage.RequestedOpenReferenceFeed({
-                            kind: event.kind,
-                            key: event.key,
-                          });
-                      }
-                    },
-                  }),
-            ),
-          ],
-        }).class(model.selectedRunId === null ? "max-md:hidden" : "");
+          );
+    };
 
-    const runs = frame(
+    const Preview = (row: WorkflowInboxRow, current: WorkflowInboxAsk) => {
+      const { view } = current;
+      const answered = model.answered[current.key]?.choice ?? null;
+      const closedElsewhere = inbox?.openKeys.has(current.key) !== true && answered === null;
+      const pending = model.pending[current.key]?.choice ?? null;
+      const error = model.errors[current.key] ?? null;
+      const armed = model.armed?.key === current.key ? model.armed.choice : null;
+      const reason = model.reasons[current.key] ?? "";
+      const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;
+      const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
+      const locked = answered !== null || closedElsewhere || pending !== null;
+      const runOpen = inbox?.runLayer === true;
+      const linked = links ?? { inApp: [], external: [] };
+      const runNode = inbox?.runNode;
+      return h.div.class("flex min-h-0 flex-1 flex-col").children(
+        // The run's own header stands in for this one while the run shows.
+        h.header
+          .attr("hidden", runOpen ? "" : undefined)
+          .class("flex shrink-0 items-start gap-2 border-b px-4 py-2.5")
+          .children(
+            Button(h, {
+              size: "icon-sm",
+              variant: "ghost",
+              onPress: WorkflowsMessage.PressedBackToList(),
+            })
+              .attr("aria-label", m(msg("Back to the list")))
+              .class("md:hidden")
+              .children(Icons.arrowLeft(h, 14)),
+            h.div.class("min-w-0 flex-1").children(
+              h.h2
+                .class("text-sm leading-5 font-semibold break-words")
+                .children(row.run?.title ?? view.title),
+              h.p
+                .class("mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground")
+                .children(
+                  h.span.class("font-medium text-foreground/80").children(kindLabel(current.kind)),
+                  h.span.children(row.run?.workflow ?? ""),
+                  h.span.children(asked(current.question.askedAt)),
+                ),
+              linked.inApp.length === 0 && linked.external.length === 0
+                ? null
+                : h.div
+                    .attr("role", "group")
+                    .attr("aria-label", m(msg("Linked items")))
+                    .class("mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5")
+                    .children(
+                      linked.inApp.map((reference, index) =>
+                        // The item on screen is not offered again.
+                        h.span
+                          .key(`${reference.kind}:${reference.key}`)
+                          .attr("hidden", showsReference(shownTab, reference) ? "" : undefined)
+                          .class("flex items-center gap-1")
+                          .children(
+                            WorkflowReferenceChip(h, {
+                              reference,
+                              open: showsReference(shownTab, reference),
+                              onOpen: WorkflowsMessage.PressedOpenLink({
+                                kind: reference.kind,
+                                key: reference.key,
+                              }),
+                            }),
+                            index === 0 ? Kbd(h).children("L") : null,
+                          ),
+                      ),
+                      // Kinds the app has no view for open on the web, and say so with their icon.
+                      linked.external.map((link) =>
+                        h.a
+                          .key(link.url)
+                          .attr("href", link.url)
+                          .attr("target", "_blank")
+                          .attr("rel", "noreferrer")
+                          .class(
+                            "inline-flex items-center gap-1 rounded-sm px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
+                          )
+                          .children(link.label, Icons.externalLink(h, 12)),
+                      ),
+                    ),
+            ),
+            h.div.class("flex shrink-0 items-center gap-1.5").children(
+              Button(h, {
+                size: "compact",
+                variant: "ghost",
+                onPress: WorkflowsMessage.PressedOpenRun(),
+              })
+                .attr("aria-pressed", runOpen ? "true" : "false")
+                .children(
+                  LucideIcon(h, PanelsTopLeft, { size: 14 }),
+                  m(msg("Open run")),
+                  Kbd(h).children("O"),
+                ),
+            ),
+          ),
+        // The linked item covers the question rather than replacing it, so the question keeps
+        // its scroll and nothing around it moves when the item opens or closes.
+        h.div.class("relative flex min-h-0 flex-1 flex-col").children(
+          h.div
+            .attr("inert", viewer !== null || runOpen ? "" : undefined)
+            .class("min-h-0 flex-1 overflow-y-auto")
+            .children(
+              h.div.class("max-w-[72ch] px-4 py-3").children(
+                h.h3.class("text-sm font-medium").children(view.title),
+                view.body
+                  ? h.div
+                      .key(`body:${current.key}`)
+                      .class("t3-words-markdown mt-1.5 text-sm")
+                      .onMount(MountWordsMarkdown({ markdown: view.body, theme }))
+                      .children(view.body)
+                  : null,
+                Evidence(detail?.steps ?? []),
+              ),
+            ),
+          runOpen
+            ? RunLayer([
+                RunContext(current, runNode?.run.title ?? row.run?.title ?? view.title),
+                runNode === undefined ? loadingRun : runFeed(runNode, true),
+              ])
+            : null,
+          viewer,
+        ),
+        h.div.class("shrink-0 border-t bg-card px-4 py-3").children(
+          closedElsewhere
+            ? h.p
+                .class("text-sm text-muted-foreground")
+                .children(
+                  m(
+                    msg(
+                      "This question was closed somewhere else, so nothing here can answer it. Press J for the next one.",
+                    ),
+                  ),
+                )
+            : answered !== null
+              ? h.p
+                  .class("flex items-center gap-2 text-sm")
+                  .children(
+                    h.span.class("text-success").children(Icons.check(h, 16)),
+                    m(msg`Answered ${{ choice: answered }}. The run goes on without you.`),
+                  )
+              : [
+                  h.div
+                    .class("grid gap-2 sm:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]")
+                    .children(
+                      view.choices.map((choice, index) =>
+                        PlainButton(h, {
+                          onPress: WorkflowsMessage.PressedChoice({ choice: choice.value }),
+                          props: { disabled: locked },
+                        })
+                          .key(choice.value)
+                          .attr("aria-pressed", choice.value === armed ? "true" : "false")
+                          .class(
+                            "flex cursor-pointer flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
+                            choice.value === armed
+                              ? "border-primary bg-primary/8 ring-1 ring-primary"
+                              : "hover:border-foreground/25 hover:bg-accent/50",
+                          )
+                          .children(
+                            h.span
+                              .class("flex w-full items-center gap-2 text-sm font-medium")
+                              .children(
+                                Kbd(h, { variant: "outline" }).children(String(index + 1)),
+                                h.span.class("min-w-0 flex-1 truncate").children(choice.value),
+                                choice.value === pending ? Spinner(h, { size: 14 }) : null,
+                              ),
+                            choice.description === null
+                              ? null
+                              : h.span
+                                  .class("line-clamp-2 text-xs text-muted-foreground")
+                                  .children(choice.description),
+                          ),
+                      ),
+                    ),
+                  Textarea(h, { size: "sm" })
+                    .ref(ReasonRef)
+                    .attr("rows", "2")
+                    .class("mt-2")
+                    .value(reason)
+                    .disabled(locked)
+                    .attr("aria-label", m(msg`Reason for ${{ title: view.title }}`))
+                    .attr("placeholder", m(msg("Reason (r). Goes with whichever answer you pick.")))
+                    .on("input", ({ value }) =>
+                      WorkflowsMessage.UpdatedReason({ key: current.key, value }),
+                    )
+                    .on(
+                      "keydown",
+                      ({ key, meta, ctrl }) =>
+                        key === "Escape" || (key === "Enter" && (meta || ctrl))
+                          ? WorkflowsMessage.PressedReasonKey({ key })
+                          : undefined,
+                      { preventDefault: true },
+                    ),
+                  h.div
+                    .attr("aria-live", "polite")
+                    .class("mt-2 flex min-h-5 items-center gap-2 text-xs")
+                    .children(
+                      pending !== null
+                        ? h.span
+                            .class("text-muted-foreground")
+                            .children(m(msg`Sending ${{ choice: pending }}…`))
+                        : error !== null
+                          ? h.span
+                              .class("text-destructive-foreground")
+                              .children(
+                                m(msg`Not answered: ${{ error }}. Nothing changed; try again.`),
+                              )
+                          : armedChoice !== null
+                            ? [
+                                h.span.children(
+                                  needsReason
+                                    ? m(
+                                        msg`${{ choice: armedChoice.value }} needs a reason. Write it, then press`,
+                                      )
+                                    : m(msg`Answer ${{ choice: armedChoice.value }}? Press`),
+                                ),
+                                Kbd(h).children(
+                                  armedChoice.requireReason !== true
+                                    ? "Enter"
+                                    : isMacPlatform(currentPlatform())
+                                      ? "⌘ Enter"
+                                      : "Ctrl Enter",
+                                ),
+                                Button(h, {
+                                  size: "xs",
+                                  variant: "ghost",
+                                  onPress: WorkflowsMessage.PressedCancelArmed(),
+                                }).children(m(msg("Cancel")), Kbd(h).children("Esc")),
+                              ]
+                            : h.span
+                                .class("text-muted-foreground")
+                                .children(
+                                  m(
+                                    msg(
+                                      "Pick with a number, then confirm with Enter, or click a choice.",
+                                    ),
+                                  ),
+                                ),
+                    ),
+                ],
+        ),
+      );
+    };
+
+    const QueueClear = () => {
+      const hiddenWaiting = inbox?.hiddenWaiting ?? 0;
+      return h.div
+        .class("flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center")
+        .children(
+          h.span.class("text-success").children(Icons.check(h, 24)),
+          h.p
+            .class("text-sm font-medium")
+            .children(
+              answeredCount === 0 ? m(msg("Nothing here waits on you.")) : m(msg("Queue clear.")),
+            ),
+          h.p.class("text-xs text-muted-foreground").children(
+            answeredCount === 0
+              ? null
+              : m(msg`${{ count: answeredCount }} answered in this session. `),
+            hiddenWaiting > 0
+              ? m(
+                  msg`${plural(
+                    { count: hiddenWaiting },
+                    {
+                      one: gtPart`${{ count: hiddenWaiting }} more waits outside this filter.`,
+                      other: gtPart`${{ count: hiddenWaiting }} more wait outside this filter.`,
+                    },
+                  )}`,
+                )
+              : null,
+          ),
+          hiddenWaiting > 0
+            ? Button(h, {
+                size: "sm",
+                variant: "outline",
+                onPress: WorkflowsMessage.PressedShowAllQuestions(),
+              }).children(m(msg("Show all")))
+            : null,
+        );
+    };
+
+    const detailBody =
+      inbox === null
+        ? h.div.class("flex-1")
+        : viewer !== null && (inbox.namedMissing || selected === null)
+          ? h.div.class("relative flex min-h-0 flex-1 flex-col").children(viewer)
+          : inbox.namedMissing
+            ? notHere
+            : selected === null
+              ? allRuns
+                ? h.div.class("flex-1")
+                : QueueClear()
+              : ask === null
+                ? h.div
+                    .class("relative flex min-h-0 flex-1 flex-col")
+                    .children(
+                      RunLayer(
+                        inbox.runNode === undefined
+                          ? loadingRun
+                          : [
+                              h.div.class("px-5 pt-4 md:hidden").children(backToList),
+                              runFeed(inbox.runNode, false),
+                            ],
+                      ),
+                      viewer,
+                    )
+                : Preview(selected, ask);
+
+    const detailSection = h.section
+      .attr("aria-label", allRuns ? m(msg("The picked run")) : m(msg("The picked question")))
+      .class("min-h-0 min-w-0 flex-1 flex-col", listHidden ? "flex" : "flex max-md:hidden")
+      .children(detailBody);
+
+    const Hint = (keys: ReadonlyArray<string>, label: string) =>
+      h.span
+        .key(keys.join(" "))
+        .class("flex items-center gap-1")
+        .children(
+          keys.map((key) => Kbd(h).key(key).children(key)),
+          label,
+        );
+    const deciding = inbox?.deciding === true;
+    const legend = h.footer
+      .attr("aria-label", m(msg("Keyboard shortcuts")))
+      .class(
+        "hidden shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t px-3 py-1.5 text-xs text-muted-foreground md:flex",
+      )
+      .children(
+        Hint(["J", "K"], m(msg("move"))),
+        deciding ? Hint(["1–9"], m(msg("pick a choice"))) : null,
+        deciding ? Hint(["Enter"], m(msg("confirm"))) : null,
+        deciding ? Hint(["Esc"], m(msg("cancel"))) : null,
+        (links?.inApp.length ?? 0) > 0 ? Hint(["L"], m(msg("open linked item"))) : null,
+        deciding ? Hint(["R"], m(msg("reason"))) : null,
+        Hint(["O"], deciding ? m(msg("open run")) : m(msg("read the run"))),
+        Hint(["/"], m(msg("filter"))),
+      );
+
+    return frame(
       h.div
         .class("flex min-h-0 min-w-0 flex-1 flex-col")
         .children(
@@ -1086,109 +2072,25 @@ const WorkflowsViewBase = Html.component({
           error === null
             ? null
             : Alert(h, { variant: "error", size: "sm" }).class("mx-3 mt-3").children(error),
-          h.div.class("flex min-h-0 min-w-0 flex-1").children(list, runPanel),
+          h.div.class("flex min-h-0 min-w-0 flex-1").children(list, detailSection),
+          legend,
         ),
-      paneOpen,
-      { available: panelRunId !== null, open: runPanelOpen },
-    );
-    if (!paneOpen) return runs;
-    // Below md there is room for one thing, and an open pane is that thing.
-    return h.div.class("flex min-h-0 min-w-0 flex-1").children(
-      runs,
-      SidePanel(h, {
-        label: m(msg("Beside the run")),
-        width: model.paneWidth,
-        fallback: "min(672px, 50vw)",
-        inlineFrom: "md",
-        onResize: (width) => WorkflowsMessage.ResizedPane({ width }),
-        m,
-        children: [
-          WorkflowPane(h, {
-            props: {
-              environmentId: h.props.environmentId,
-              environmentLabel:
-                (h.props.environments ?? []).find(
-                  (environment) => environment.environmentId === h.props.environmentId,
-                )?.label ?? m(msg("this environment")),
-              runId: model.selectedRunId,
-              pane: pane.pane ?? [],
-              ...(pane.tab === undefined ? {} : { tab: pane.tab }),
-              theme,
-            },
-            onEmit: (event) => {
-              switch (event._tag) {
-                case "Changed":
-                  return WorkflowsMessage.ChangedPane({
-                    pane: event.pane,
-                    ...(event.tab === undefined ? {} : { tab: event.tab }),
-                  });
-                case "RequestedOpenThread":
-                  return WorkflowsMessage.RequestedOpenThreadPane({
-                    thread: event.thread,
-                    via: event.via,
-                  });
-                case "RequestedOpenRoute":
-                  return WorkflowsMessage.RequestedOpenRoutePane({ route: event.route });
-              }
-            },
-          }),
-        ],
-      }),
     );
   },
 });
-
-/**
- * apps/web's resizable right panel: the dragged width from `inlineFrom` up, at most 70% of the
- * window and leaving the column beside it 360px, and the whole row below that.
- */
-function SidePanel<M, C extends View.Children<M>>(
-  h: Html.H<M>,
-  input: {
-    readonly label: string;
-    readonly width: number | null;
-    /** The width until the user drags the panel's edge. */
-    readonly fallback: string;
-    readonly inlineFrom: "md" | "xl";
-    readonly onResize: (width: number) => M;
-    readonly m: Messages;
-    readonly children: C;
-  },
-) {
-  const md = input.inlineFrom === "md";
-  return h.aside
-    .attr("aria-label", input.label)
-    .class(
-      "relative flex min-h-0 shrink-0 flex-col overflow-hidden bg-background text-foreground",
-      md
-        ? "max-md:w-full! md:min-w-[360px] md:max-w-[70vw] md:border-s md:border-border"
-        : "max-xl:w-full! xl:min-w-[360px] xl:max-w-[70vw] xl:border-s xl:border-border",
-    )
-    .style({ width: input.width === null ? input.fallback : `${input.width}px` })
-    .children(
-      ResizeHandle(h, {
-        edge: "left",
-        label: input.m(msg("Resize workspace panel")),
-        value: input.width ?? PANEL_MIN_WIDTH,
-        min: PANEL_MIN_WIDTH,
-        max: PANEL_MAX_WIDTH,
-        siblingMin: PANEL_MIN_WIDTH,
-        maxFraction: 0.7,
-        onResize: input.onResize,
-      }).class(md ? "max-md:hidden" : "max-xl:hidden"),
-      input.children,
-    );
-}
 
 /**
  * The runs, feeds and definitions below all read the chosen environment, as apps/web's page. The
  * queries name their environment in their args, so their Layers sit above the keyed provide and
  * use the root's services.
  */
-export const WorkflowsView = Component.provide(WorkflowsViewBase, {
-  key: (props) => props.environmentId,
-  layer: EnvironmentServices.environmentLayer,
-}).pipe(
+export const WorkflowsView = Component.provide(
+  WorkflowsViewBase.pipe(Component.provide(DecideWorkflowQuestion.layer)),
+  {
+    key: (props) => props.environmentId,
+    layer: EnvironmentServices.environmentLayer,
+  },
+).pipe(
   Component.provide(
     Layer.mergeAll(LiveWorkflowRuns.layer, GetWorkflowRun.layer, LiveServerConfig.layer),
   ),
