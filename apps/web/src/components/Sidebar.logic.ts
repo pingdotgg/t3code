@@ -43,7 +43,7 @@ import {
   toSortableTimestamp,
   type ThreadSortInput,
 } from "@t3tools/client-runtime/state/thread-sort";
-import type { SidebarThreadSummary, Thread } from "../types";
+import type { Project, SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
@@ -1498,7 +1498,9 @@ export function sortLogicalProjectsForSidebar<
 }
 
 export function sortSidebarV2ProjectGroups<
-  TProject extends LogicalSidebarProject,
+  TProject extends LogicalSidebarProject & {
+    readonly memberProjects: ReadonlyArray<Pick<Project, "pinnedAt">>;
+  },
   TThread extends ScopedSidebarThread &
     Pick<SidebarThreadSummary, "environmentId" | "id" | "lineage">,
 >(
@@ -1507,11 +1509,28 @@ export function sortSidebarV2ProjectGroups<
   sortOrder: SidebarProjectSortOrder,
   delegatedUnderParent: ReadonlySet<string>,
 ): TProject[] {
-  return sortLogicalProjectsForSidebar(
+  const activityOrder = sortLogicalProjectsForSidebar(
     projects,
     filterSidebarV2VisibleThreads(threads, null, delegatedUnderParent),
     sortOrder,
   );
+  return activityOrder
+    .map((project) => ({
+      project,
+      firstPin: project.memberProjects.reduce(
+        (first, member) =>
+          Math.min(first, toSortableTimestamp(member.pinnedAt ?? undefined) ?? Infinity),
+        Infinity,
+      ),
+    }))
+    .sort((left, right) => {
+      if (left.firstPin !== right.firstPin) return left.firstPin - right.firstPin;
+      // Keep the selected sort order within the unpinned group.
+      return left.firstPin === Infinity
+        ? 0
+        : left.project.projectKey.localeCompare(right.project.projectKey);
+    })
+    .map(({ project }) => project);
 }
 
 export function sortScopedProjectsForSidebar<
