@@ -68,6 +68,19 @@ describe("fxPromptFailure", () => {
       "fx needs a Codex subscription login for this model. Run fx login codex.",
     );
 
+    const googleLogin = fxPromptFailure(
+      new EffectAcpErrors.AcpRequestError({
+        code: -32600,
+        errorMessage:
+          "fx needs a Google login or Gemini API key for this model. Run fx login google, fx login google --api-key, or set GEMINI_API_KEY.",
+        method: "session/prompt",
+      }),
+    );
+    expect(googleLogin.class).toBe("permission_error");
+    expect(googleLogin.message).toBe(
+      "fx needs a Google login or Gemini API key for this model. Run fx login google, fx login google --api-key, or set GEMINI_API_KEY.",
+    );
+
     const unknown = fxPromptFailure(
       new EffectAcpErrors.AcpRequestError({
         code: -32603,
