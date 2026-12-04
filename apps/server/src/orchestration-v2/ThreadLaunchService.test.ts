@@ -2978,15 +2978,17 @@ it.effect("does not report a native ACP session as imported when its history rea
 
   return Effect.gen(function* () {
     const sessions = yield* AcpRegistrySessions.AcpRegistrySessions;
-    const reported = yield* sessions
-      .importSession({ projectId, instanceId, sessionId: "native-session-unreadable-history" })
-      .pipe(
-        Effect.match({
-          onFailure: () => "failed",
-          onSuccess: (result) => (result.imported ? "imported" : "not imported"),
-        }),
-      );
-    assert.notStrictEqual(reported, "imported");
+    const sessionId = "native-session-unreadable-history";
+    const failedImportThreadId = sessions.importSession({ projectId, instanceId, sessionId }).pipe(
+      Effect.flip,
+      Effect.map((error) => (error._tag === "AcpRegistryOperationError" ? error.threadId : null)),
+    );
+    const launched = yield* failedImportThreadId;
+    const owner = yield* sessions.findOwner({ driver, instanceId, sessionId });
+    // The thread owns the session, so the client must know it to block deletion.
+    assert.isNotNull(owner);
+    assert.strictEqual(launched, owner);
+    assert.strictEqual(yield* failedImportThreadId, owner);
   }).pipe(Effect.provide(importLayer));
 });
 
@@ -4347,6 +4349,38 @@ it.effect.each(["origin/master", ":/initial"])(
         });
       }).pipe(Effect.provide(harness.layer));
     }),
+);
+
+it.effect("refuses a worktree in a project whose repository Git cannot use", () =>
+  Effect.gen(function* () {
+    const failure = new VcsProcessExitError({
+      operation: "GitVcsDriver.probeWorkTree",
+      command: "git rev-parse",
+      cwd: project.workspaceRoot,
+      exitCode: 0,
+      detail: "The repository's core.worktree points outside this folder.",
+    });
+    const harness = makeHarness({
+      git: { repositoryRoot: () => Effect.succeed(null) },
+      isGitRepository: () => Effect.fail(failure),
+    });
+    const result = yield* ThreadLaunch.ThreadLaunchService.pipe(
+      Effect.flatMap((launches) =>
+        launches.checkWorktreeBase({
+          projectId,
+          workspaceStrategy: { type: "worktree", baseRef: "HEAD" },
+        }),
+      ),
+      Effect.result,
+      Effect.provide(harness.layer),
+    );
+    assert.isTrue(Result.isFailure(result));
+    if (Result.isFailure(result)) {
+      assert.instanceOf(result.failure, ThreadLaunch.ThreadLaunchRepositoryUnusableError);
+      assert.strictEqual(result.failure.cause, failure);
+      assert.include(result.failure.message, "core.worktree");
+    }
+  }),
 );
 
 it.effect("runs a person's worktree request in a plain folder with nothing to check out", () =>
