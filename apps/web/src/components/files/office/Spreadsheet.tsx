@@ -61,6 +61,8 @@ export default function Spreadsheet(props: {
   const picking = useRef<AbortController | null>(null);
   const sheetView = useRef<HTMLDivElement>(null);
   const selectedRef = useRef<{ sheet: number; selection: Selection }>(undefined);
+  // Preview-only resizes live in the worker's engine, so a reopened workbook replays them.
+  const resized = useRef<SheetMethods["resize"]["input"][]>([]);
   // A sheet switch that stopped the worker reopens the workbook in a new one, on the sheet to show.
   const [restart, setRestart] = useState<{
     source: ArrayBuffer;
@@ -82,13 +84,20 @@ export default function Spreadsheet(props: {
     worker.addEventListener("error", fail);
     worker.addEventListener("messageerror", fail);
     const bytes = source.slice(0);
+    if (!resume) resized.current = [];
     void engine
       .call("open", { bytes, view }, { transfer: [bytes], signal: controller.signal })
       .then(async (value) => {
         if (!value) throw new Error(m(msg("This workbook has no visible sheets.")));
         let opened: Opened = { ...value, engine };
         let error = resume?.error;
-        if (resume?.sheet === value.layout.info.activeSheet)
+        const tracks = resume ? resized.current : [];
+        for (const track of tracks)
+          await engine.call("resize", track, { signal: controller.signal }).catch(() => undefined);
+        if (controller.signal.aborted) return;
+        // A replay that stops this worker too must not repeat on the next one.
+        if (engine.failed()) resized.current = [];
+        if (resume?.sheet === value.layout.info.activeSheet && tracks.length === 0)
           opened = { ...opened, target: resume.target };
         else if (resume) {
           const layout = await engine
@@ -184,6 +193,7 @@ export default function Spreadsheet(props: {
         initialCell={opened.target}
         initialSelection={opened.selection}
         selectedRef={selectedRef}
+        resized={resized}
         onNavigate={(name, cell) => {
           const tab = opened.tabs.find((tab) => tab.name.toLowerCase() === name.toLowerCase());
           if (tab) show(tab.index, cell);
@@ -247,10 +257,19 @@ function SpreadsheetGrid(props: {
   initialCell: CellAddr | undefined;
   initialSelection: Selection | undefined;
   selectedRef: RefObject<{ sheet: number; selection: Selection } | undefined>;
+  resized: RefObject<SheetMethods["resize"]["input"][]>;
   onNavigate: (sheet: string, cell: CellAddr) => void;
 }) {
-  const { onNavigate, layout, engine, initialCell, initialSelection, selectedRef, scroller } =
-    props;
+  const {
+    onNavigate,
+    layout,
+    engine,
+    initialCell,
+    initialSelection,
+    selectedRef,
+    resized,
+    scroller,
+  } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const columnHeaderBand = useRef<HTMLDivElement>(null);
@@ -639,14 +658,12 @@ function SpreadsheetGrid(props: {
         if (track.delta === 0) return;
         resizingPending = true;
         setNotice(m(msg("Resizing preview...")));
+        const input = { sheet, axis: track.axis, index: track.index, delta: track.delta };
         void engine
-          .call(
-            "resize",
-            { sheet, axis: track.axis, index: track.index, delta: track.delta },
-            { signal: controller.signal },
-          )
+          .call("resize", input, { signal: controller.signal })
           .then((nextLayout) => {
             if (controller.signal.aborted) return;
+            resized.current.push(input);
             info = nextLayout.info;
             chartWidth = nextLayout.chartWidth;
             chartHeight = nextLayout.chartHeight;
@@ -802,7 +819,7 @@ function SpreadsheetGrid(props: {
       root.removeEventListener("lostpointercapture", cancel);
       root.removeEventListener("pointerleave", leave);
     };
-  }, [engine, layout, initialCell, initialSelection, selectedRef, scroller]);
+  }, [engine, layout, initialCell, initialSelection, selectedRef, resized, scroller]);
   return (
     <div className="relative flex min-h-0 flex-1">
       <div
