@@ -67,7 +67,6 @@ export class DesktopBackendOutputLogFactory extends Context.Service<
 >()("@t3tools/desktop/app/DesktopObservability/DesktopBackendOutputLogFactory") {}
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
 
 export type DesktopLogAnnotations = Record<string, unknown>;
 
@@ -475,6 +474,7 @@ const makeBackendOutputLogShape = (
       const writeFailure = Effect.fn("desktop.observability.backendOutput.writeFailure")(function* (
         session: BackendOutputSession,
         details: string,
+        terminal: boolean,
       ) {
         yield* writeBackendChildLogRecord(logFile, {
           message: "backend child process failure output start",
@@ -487,7 +487,14 @@ const makeBackendOutputLogShape = (
             details: session.startDetails,
           },
         });
-        for (const output of session.chunks) {
+        // Pipe reads can split a UTF-8 character, so each stream decodes across its chunks.
+        // A snapshot leaves a trailing partial character for the next read to complete.
+        const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() };
+        const lastIndex = {
+          stdout: session.chunks.findLastIndex((output) => output.streamName === "stdout"),
+          stderr: session.chunks.findLastIndex((output) => output.streamName === "stderr"),
+        };
+        for (const [index, output] of session.chunks.entries()) {
           yield* writeBackendChildLogRecord(logFile, {
             message: "backend child process output",
             level: output.streamName === "stderr" ? "ERROR" : "INFO",
@@ -496,7 +503,9 @@ const makeBackendOutputLogShape = (
               runId: session.runId,
               instanceId: id,
               stream: output.streamName,
-              text: textDecoder.decode(output.chunk.subarray(output.offset)),
+              text: decoders[output.streamName].decode(output.chunk.subarray(output.offset), {
+                stream: !terminal || index !== lastIndex[output.streamName],
+              }),
             },
           });
         }
@@ -541,7 +550,7 @@ const makeBackendOutputLogShape = (
         )(function* ({ details }) {
           const session = yield* Ref.get(sessionRef);
           if (Option.isSome(session)) {
-            yield* writeFailure(session.value, details);
+            yield* writeFailure(session.value, details, false);
           }
         }),
         persistFailure: Effect.fn("desktop.observability.backendOutput.persistFailure")(function* ({
@@ -549,7 +558,7 @@ const makeBackendOutputLogShape = (
         }) {
           const session = yield* Ref.modify(sessionRef, (current) => [current, Option.none()]);
           if (Option.isNone(session)) return;
-          yield* writeFailure(session.value, details);
+          yield* writeFailure(session.value, details, true);
         }),
         discardSession: Ref.set(sessionRef, Option.none()),
       } satisfies DesktopBackendOutputLogShape;
