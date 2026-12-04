@@ -7678,6 +7678,22 @@
   "1f5e04895bb5ed00": ["Tråd, ", ["title"]],
   "06bdcfa05cbfd906": "Välj en tråd",
   "113f80410a1d881b": "Sök trådar eller projekt...",
+  "06a8cac168bb5f7d": [
+    "Inga aktiva trådar på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Trådar i andra miljöer kan inte länkas här."
+  ],
+  "250b26e22ab65d29": [
+    "Inga matchande aktiva trådar på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Trådar i andra miljöer kan inte länkas här."
+  ],
   "2f664754d005d9a7": "Inga aktiva trådar hittades.",
   "6095e59daf8ac2d6": "Länkad",
   "957f597e50409e51": "Tråden slutfördes",
@@ -12155,6 +12171,7 @@
   "15c077af28a80771": "Endast cellvärden. Diagram, bilder och formatering visas inte. Förhandsvisningen är begränsad till 250 000 rader, 1 024 kolumner och begränsad celltext.",
   "05222a2449fdb67e": "Endast cellvärden. Diagram, bilder och formatering visas inte.",
   "9fd5e1a67eef8abb": "Text och bilder. Layout och inbäddade objekt kan skilja sig från originalet.",
+  "a50be788ea7f39dd": "Det här bladet har värden utanför kolumnerna i förhandsvisningen.",
   "4e847c438e6e8535": "Det här bladet är tomt.",
   "1b663256ff527feb": "Kunde inte rendera det här Office-dokumentet.",
   "5cf1904d8d2547e8": "Kunde inte läsa in Office-visaren.",
@@ -17825,6 +17842,8 @@
   "5316e9d9a5da0eb9": [["value"], " s"],
   "0c53d0b57b217d4b": [["value"], " min"],
   "23fe7d8dce85d3f8": [["value"], " h"],
+  "2c50aed59a4f08c7": [["value"], " min"],
+  "7fd6e543b3d475d1": [["value"], " tim"],
   "f0d5a188e60dd51a": "Samplar vid behov",
   "b0e5817c14c6f615": ["Samplar var ", ["ms"], " ms"],
   "bc3ae76f5d649085": [
@@ -22111,5 +22130,13 @@
         "v": "v"
       }
     }
-  ]
+  ],
+  "ce02217e83bceb77": "Den här skivavbilden är skadad.",
+  "e18015e452847023": "Förhandsvisningen stöder skivavbilder med en HFS+-volym.",
+  "9e9790c111ff47b6": "Den här skivavbilden använder APFS, som ännu inte kan förhandsvisas.",
+  "77d412cf9a4857cc": "Den här skivavbilden är krypterad.",
+  "08ec49219b8af68b": "Att lista den här skivavbilden kräver mer än 128 MB data.",
+  "4759a926847895e6": "Den här skivavbilden innehåller fler än 100 000 poster.",
+  "329513aa4f6f5551": "Den här skivavbilden använder ett komprimeringsformat som inte kan förhandsvisas. Zlib- och ADC-avbilder stöds.",
+  "9f09c8b236bb151d": "Den här filen är lagrad komprimerad och kan inte förhandsvisas."
 }

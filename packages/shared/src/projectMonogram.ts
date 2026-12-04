@@ -1,5 +1,10 @@
 // One ideograph or syllable block already reads as a compact mark; two look bulky.
 const SINGLE_GLYPH_SCRIPT = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
+const TAI_THAM_CONSONANT = "[\u1A20-\u1A54]";
+const TAI_THAM_EXTEND = "[\u1A56\u1A58-\u1A5E\u1A62\u1A65-\u1A6C\u1A73-\u1A7C\u1A7F\u200D]";
+const TAI_THAM_CONJUNCT = `\u1A60${TAI_THAM_EXTEND}*${TAI_THAM_CONSONANT}`;
+const TAI_THAM_STACK = `(${TAI_THAM_CONSONANT})(?:${TAI_THAM_EXTEND}*${TAI_THAM_CONJUNCT})+`;
+const taiThamStack = new RegExp(TAI_THAM_STACK, "gu");
 
 // A Brahmic virama or Khmer coeng joins the next consonant of its own script into one conjunct (क्ष, ক্ষ, ខ្ម, က္က, ᬓ᭄ᬱ, ꦏ꧀ꦱ).
 // Malayalam virama + ZWJ spells a legacy chillu (ര്\u200D = ർ), not a conjunct, so it takes no optional ZWJ.
@@ -20,12 +25,20 @@ const CONJUNCT = `${INDIC_CONJUNCT}|\u17D2[\u1780-\u17A2]|${STACKED_CONJUNCT}`;
 const LONE_INDIC_CONJUNCT = INDIC_CONJUNCTS.map(
   ([script, pattern]) => `^\\p{sc=${script}}\\p{M}*${pattern}`,
 ).join("|");
-const LONE_STACK = new RegExp(`\u17D2|${STACKED_CONJUNCT}|${LONE_INDIC_CONJUNCT}`, "u");
-const GLYPH = new RegExp(`\\P{M}(?:${CONJUNCT}|\\p{M})*`, "gu");
+const LONE_STACK = new RegExp(
+  `\u17D2|${STACKED_CONJUNCT}|${TAI_THAM_STACK}|${LONE_INDIC_CONJUNCT}`,
+  "u",
+);
+const GLYPH = new RegExp(`${TAI_THAM_STACK}\\p{M}*|\\P{M}(?:${CONJUNCT}|\\p{M})*`, "gu");
 const WORD = new RegExp(
-  `[\\p{L}\\p{N}](?:(?=${CONJUNCT})\\p{M}\u200D|[\\p{L}\\p{N}\\p{M}])*`,
+  `(?:${TAI_THAM_STACK}|[\\p{L}\\p{N}])(?:${TAI_THAM_STACK}|(?=${CONJUNCT})\\p{M}\u200D|[\\p{L}\\p{N}\\p{M}])*`,
   "gu",
 );
+
+// Older ICU versions split a sakot stack into two graphemes; count it as one on every runtime.
+export function countProjectMonogramGraphemes(text: string, segmenter: Intl.Segmenter): number {
+  return Array.from(segmenter.segment(text.replace(taiThamStack, "$1"))).length;
+}
 
 function splitGlyphs(value: string) {
   return value.match(GLYPH) ?? [];

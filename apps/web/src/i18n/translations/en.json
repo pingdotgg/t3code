@@ -7601,6 +7601,22 @@
   "1f5e04895bb5ed00": ["Thread, ", ["title"]],
   "06bdcfa05cbfd906": "Choose a thread",
   "113f80410a1d881b": "Search threads or projects...",
+  "06a8cac168bb5f7d": [
+    "No active threads on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Threads on other environments can't be linked here."
+  ],
+  "250b26e22ab65d29": [
+    "No matching active threads on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Threads on other environments can't be linked here."
+  ],
   "2f664754d005d9a7": "No active threads found.",
   "6095e59daf8ac2d6": "Linked",
   "957f597e50409e51": "Thread completed",
@@ -12008,6 +12024,7 @@
   "15c077af28a80771": "Cell values only. Charts, images, and formatting are not shown. Preview limited to 250,000 rows, 1,024 columns, and bounded cell text.",
   "05222a2449fdb67e": "Cell values only. Charts, images, and formatting are not shown.",
   "9fd5e1a67eef8abb": "Text and images. Layout and embedded objects may differ from the original.",
+  "a50be788ea7f39dd": "This sheet has values beyond the previewed columns.",
   "4e847c438e6e8535": "This sheet is empty.",
   "1b663256ff527feb": "Could not render this Office document.",
   "5cf1904d8d2547e8": "Could not load the Office viewer.",
@@ -17694,6 +17711,8 @@
   "5316e9d9a5da0eb9": [["value"], "s"],
   "0c53d0b57b217d4b": [["value"], "m"],
   "23fe7d8dce85d3f8": [["value"], "h"],
+  "2c50aed59a4f08c7": [["value"], "m"],
+  "7fd6e543b3d475d1": [["value"], "h"],
   "f0d5a188e60dd51a": "Sampling on demand",
   "b0e5817c14c6f615": ["Sampling every ", ["ms"], " ms"],
   "bc3ae76f5d649085": [
@@ -21957,5 +21976,13 @@
         "v": "v"
       }
     }
-  ]
+  ],
+  "ce02217e83bceb77": "This disk image is damaged.",
+  "e18015e452847023": "Previews support disk images with an HFS+ volume.",
+  "9e9790c111ff47b6": "This disk image uses APFS, which cannot be previewed yet.",
+  "77d412cf9a4857cc": "This disk image is encrypted.",
+  "08ec49219b8af68b": "Listing this disk image needs more than 128 MB of data.",
+  "4759a926847895e6": "This disk image contains more than 100,000 entries.",
+  "329513aa4f6f5551": "This disk image uses a compression format that cannot be previewed. Zlib and ADC images are supported.",
+  "9f09c8b236bb151d": "This file is stored compressed and cannot be previewed."
 }
