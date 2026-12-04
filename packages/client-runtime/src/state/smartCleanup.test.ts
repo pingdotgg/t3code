@@ -8,12 +8,16 @@ import {
   type SmartCleanupRow,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { threadKey } from "./entities.ts";
 import {
   buildSmartCleanupView,
+  currentSmartCleanupReport,
   mergeSmartCleanupRows,
   remoteWorkParentKeys,
   smartCleanupLiveDelta,
@@ -221,7 +225,7 @@ describe("withholdReadyForRemoteWork", () => {
       // A settled task is done.
       task("settled", { settledOverride: "settled", settledAt: assessedAt }),
     ];
-    const rows = new Map(
+    const taskRows = new Map(
       [
         row("task:ready", "queue_held"),
         row("task:asks", "follows_parent"),
@@ -230,6 +234,7 @@ describe("withholdReadyForRemoteWork", () => {
     );
     const parentKeys = (ids: ReadonlyArray<string>) =>
       new Set(ids.map((id) => threadKey({ environmentId: desk, threadId: ThreadId.make(id) })));
+    const rows = taskRows;
     const working = remoteWorkParentKeys([{ environmentId: laptop, threads: tasks, rows }]);
     expect(working).toEqual(parentKeys(["ready", "asks", "unassessed"]));
     // With no report (it loads, it failed, or Smart cleanup is off there), no task is known done.
@@ -259,6 +264,63 @@ describe("withholdReadyForRemoteWork", () => {
     ]);
     // The merged pull request is not what the row waits for now.
     expect(next.get(ThreadId.make("ready"))).not.toHaveProperty("reasonPullRequestUrl");
+  });
+});
+
+describe("remoteWorkParentKeys", () => {
+  it("passes a hold up a chain of tasks on three machines", () => {
+    const phone = EnvironmentId.make("phone");
+    const first = ThreadId.make("first");
+    const second = ThreadId.make("second");
+    const third = ThreadId.make("third");
+    const keys = remoteWorkParentKeys([
+      { environmentId: desk, threads: [thread({ id: first })], rows: null },
+      {
+        environmentId: laptop,
+        threads: [
+          thread({
+            id: second,
+            delegatedFrom: { environmentId: desk, threadId: first, title: "first" },
+          }),
+        ],
+        // The second thread reads idle: only the third knows about the new work.
+        rows: new Map([[second, row("second", "follows_parent")]]),
+      },
+      {
+        environmentId: phone,
+        threads: [
+          thread({
+            id: third,
+            status: "running",
+            latestRunId: RunId.make("run"),
+            delegatedFrom: { environmentId: laptop, threadId: second, title: "second" },
+          }),
+        ],
+        rows: new Map([[third, row("third", "follows_parent")]]),
+      },
+    ]);
+
+    expect(keys).toEqual(
+      new Set([
+        threadKey({ environmentId: laptop, threadId: second }),
+        threadKey({ environmentId: desk, threadId: first }),
+      ]),
+    );
+  });
+});
+
+describe("currentSmartCleanupReport", () => {
+  it("does not take the report a failed rescan left behind", () => {
+    const report = { generatedAt: assessedAt, rows: [row("a", "follows_parent")] };
+    const failed = AsyncResult.failure<typeof report, Error>(Cause.fail(new Error("offline")), {
+      previousSuccess: Option.some(AsyncResult.success(report)),
+    });
+
+    // The result still holds the old report, which is why the rows are not read from it.
+    expect(AsyncResult.getOrElse(failed, () => null)).toBe(report);
+    expect(currentSmartCleanupReport(failed)).toBeNull();
+    expect(currentSmartCleanupReport(AsyncResult.success(report, { waiting: true }))).toBeNull();
+    expect(currentSmartCleanupReport(AsyncResult.success(report))).toBe(report);
   });
 });
 

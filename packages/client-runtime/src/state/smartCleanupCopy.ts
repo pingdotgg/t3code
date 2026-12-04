@@ -104,8 +104,8 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
     next: msg("Continue the work on that machine."),
   },
   pull_request_unsynced: {
-    why: msg("The linked pull request changed on its host after the last sync."),
-    next: msg("Check the pull request again after the next sync."),
+    why: msg("The linked pull request is not synced with its host."),
+    next: msg("Check the pull request on its host."),
   },
   pull_request_unverified: {
     why: msg("The linked pull request could not be read."),

@@ -152,20 +152,36 @@ export function remoteWorkParentKeys(
   }>,
 ): ReadonlySet<string> {
   const keys = new Set<string>();
+  // Every active task's thread, with the thread that gave it its work.
+  const givers = new Map<string, string>();
   for (const { environmentId, threads, rows } of environments) {
     for (const thread of threads) {
       const parent = thread.delegatedFrom;
-      if (parent === undefined || parent.environmentId === environmentId || !isActive(thread)) {
-        continue;
-      }
+      if (parent === undefined || !isActive(thread)) continue;
+      givers.set(threadKey({ environmentId, threadId: thread.id }), threadKey(parent));
+      if (parent.environmentId === environmentId) continue;
       const row = rows?.get(thread.id);
       if (row?.reason !== "follows_parent" || liveRevision(thread) !== row.revision) {
         keys.add(threadKey(parent));
       }
     }
   }
+  // A hold passes up a chain of tasks: the thread that gave a held thread its work waits too.
+  for (const held of keys) {
+    const giver = givers.get(held);
+    if (giver !== undefined) keys.add(giver);
+  }
   return keys;
 }
+
+/**
+ * The report, only while it is the current one. A result keeps its last success through a
+ * rescan and after a failed one, and those rows must not vouch for another machine's threads.
+ */
+export const currentSmartCleanupReport = <E>(
+  result: AsyncResult.AsyncResult<SmartCleanupReport, E>,
+): SmartCleanupReport | null =>
+  result._tag === "Success" && !result.waiting ? result.value : null;
 
 /**
  * A task a thread gave to another machine can get new work there, which only a client connected
@@ -487,7 +503,11 @@ export function createSmartCleanupAtoms<R, E>(
           environmentId,
           threads: get(options.liveThreadsAtom(environmentId)).values(),
           // Only a machine with Smart cleanup on has a report to read.
-          rows: scanned.has(environmentId) ? get(mergedRowsAtom(environmentId)) : null,
+          rows:
+            scanned.has(environmentId) &&
+            currentSmartCleanupReport(get(reportAtom(environmentId))) !== null
+              ? get(mergedRowsAtom(environmentId))
+              : null,
         })),
     );
     if (

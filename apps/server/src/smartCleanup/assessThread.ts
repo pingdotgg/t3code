@@ -126,13 +126,12 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
         : input.freshPullRequests?.get(threadPullRequestKeyOf(link));
     const observed: PullRequestFacts | null = fresh === undefined ? snapshot : fresh;
     // Only a merge is final. Any other host answer can change back before a sync records it,
-    // and no client is told when it does. So one that differs from the synced snapshot decides
+    // and no client is told when it does. So one with no synced snapshot that agrees decides
     // nothing: the row shows it, and the link counts as unsynced until the two agree.
     const unsynced =
       fresh != null &&
       fresh.state !== "merged" &&
-      snapshot !== null &&
-      standingOf(fresh) !== standingOf(snapshot);
+      (snapshot === null || standingOf(fresh) !== standingOf(snapshot));
     const facts = unsynced ? null : observed;
     // A link added after its pull request merged records finished work, as in auto-settlement.
     // Only a merge is final: one added after a close can reopen, so it keeps counting.
@@ -166,6 +165,7 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     readonly link?: (typeof links)[number] | undefined;
   } => {
     if (thread.handoff?.state === "departed") return { reason: "moved" };
+    const rewound = thread.status === "rolled_back";
     // A reason about the thread's pull requests as a set names the one, when there is only one.
     const sole = (among: typeof links) => (among.length === 1 ? among[0] : undefined);
     // The snooze rule reads the shell, which can show a cancelled follow-up in front of the
@@ -267,7 +267,11 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     // A subagent (local, or delegated from a linked machine), side chat or workflow step is part
     // of other work. Its own merge does not prove that work done, so it is never Ready.
     if (!isListedThreadLineage(thread.lineage) || isDelegatedAppThread(thread)) {
-      return { reason: "follows_parent" };
+      // "Follows its parent" tells the work it belongs to that this thread is idle. After a
+      // rewind the shell hides work an earlier run left running, so that is not known.
+      return rewound
+        ? { reason: "no_recorded_outcome", at: thread.latestRunCompletedAt }
+        : { reason: "follows_parent" };
     }
 
     const open = links.filter((link) => link.facts?.state === "open");
@@ -308,11 +312,7 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     // any merge after a rewind: the shell then reports no background work, so a subagent an
     // earlier run left running is unknown here.
     const mergedAtMs = links.map((link) => parseMs(link.view.endedAt));
-    if (
-      thread.status !== "rolled_back" &&
-      mergedAtMs.length > 0 &&
-      mergedAtMs.every((ms) => ms !== null)
-    ) {
+    if (!rewound && mergedAtMs.length > 0 && mergedAtMs.every((ms) => ms !== null)) {
       // Every merge has to follow the last request: a later merge does not vouch for an earlier
       // one, and a message after a merge is a request no recorded result covers.
       if (Math.min(...mergedAtMs) >= DateTime.toEpochMillis(requestAt ?? thread.createdAt)) {

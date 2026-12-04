@@ -22287,6 +22287,6 @@
   "2a8c4399600a60fd": "Check the work it belongs to.",
   "34a46a2fa634101f": "A task this thread gave to another machine is not confirmed as done.",
   "b5dc609f12b4a92e": "Check that task. Settle it when it is done.",
-  "0e20c827cd37efff": "The linked pull request changed on its host after the last sync.",
-  "9e846e727a6bec7e": "Check the pull request again after the next sync."
+  "42a93085c4fc8a25": "The linked pull request is not synced with its host.",
+  "cb0cdb7329c04f06": "Check the pull request on its host."
 }

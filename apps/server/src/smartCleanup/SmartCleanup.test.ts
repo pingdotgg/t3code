@@ -689,6 +689,19 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           "no_recorded_outcome",
         ],
         [
+          "a rewound task is not known to be idle, so it does not follow its parent",
+          {
+            ...merged,
+            status: "rolled_back",
+            delegatedFrom: {
+              environmentId: EnvironmentId.make("laptop"),
+              threadId: ThreadId.make("thread:remote-parent"),
+              title: "Remote parent",
+            },
+          },
+          "no_recorded_outcome",
+        ],
+        [
           "a snooze that outlasts the limit reset is what the thread waits for",
           {
             status: "failed",
@@ -917,6 +930,12 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         [
           "a host answer that differs from the last sync can change back, so it decides nothing",
           { pullRequests: [link("closed", { closedAt: DateTime.formatIso(hoursAgo(12)) })] },
+          "pull_request_unsynced",
+          { fresh: reopened },
+        ],
+        [
+          "so does one for a change that never synced: nothing confirms it",
+          { pullRequests: [link(null)] },
           "pull_request_unsynced",
           { fresh: reopened },
         ],

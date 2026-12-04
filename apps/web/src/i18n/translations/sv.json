@@ -22432,6 +22432,6 @@
   "2a8c4399600a60fd": "Kontrollera arbetet som den hör till.",
   "34a46a2fa634101f": "En uppgift som den här tråden gav till en annan dator är inte bekräftad som klar.",
   "b5dc609f12b4a92e": "Kontrollera den uppgiften. Markera den som klar när den är färdig.",
-  "0e20c827cd37efff": "Den länkade pull requesten ändrades på sin värd efter den senaste synkroniseringen.",
-  "9e846e727a6bec7e": "Kontrollera pull requesten igen efter nästa synkronisering."
+  "42a93085c4fc8a25": "Den länkade pull requesten är inte synkroniserad med sin värd.",
+  "cb0cdb7329c04f06": "Kontrollera pull requesten på dess värd."
 }

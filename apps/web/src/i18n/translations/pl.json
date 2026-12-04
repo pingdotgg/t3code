@@ -24202,6 +24202,6 @@
   "2a8c4399600a60fd": "Sprawdź pracę, do której należy.",
   "34a46a2fa634101f": "Zadanie przekazane przez ten wątek na inny komputer nie jest potwierdzone jako ukończone.",
   "b5dc609f12b4a92e": "Sprawdź to zadanie. Dokończ je, gdy będzie ukończone.",
-  "0e20c827cd37efff": "Powiązany pull request zmienił się na hoście po ostatniej synchronizacji.",
-  "9e846e727a6bec7e": "Sprawdź pull request ponownie po następnej synchronizacji."
+  "42a93085c4fc8a25": "Powiązany pull request nie jest zsynchronizowany z hostem.",
+  "cb0cdb7329c04f06": "Sprawdź pull request na hoście."
 }

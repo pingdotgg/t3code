@@ -22690,6 +22690,6 @@
   "2a8c4399600a60fd": "Vérifiez le travail auquel il appartient.",
   "34a46a2fa634101f": "Une tâche que ce fil a confiée à une autre machine n'est pas confirmée comme terminée.",
   "b5dc609f12b4a92e": "Vérifiez cette tâche. Clôturez-la quand elle est terminée.",
-  "0e20c827cd37efff": "La pull request associée a changé sur son hôte depuis la dernière synchronisation.",
-  "9e846e727a6bec7e": "Vérifiez de nouveau la pull request après la prochaine synchronisation."
+  "42a93085c4fc8a25": "La pull request associée n'est pas synchronisée avec son hôte.",
+  "cb0cdb7329c04f06": "Vérifiez la pull request sur son hôte."
 }

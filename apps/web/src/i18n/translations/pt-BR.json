@@ -22595,6 +22595,6 @@
   "2a8c4399600a60fd": "Verifique o trabalho ao qual ela pertence.",
   "34a46a2fa634101f": "Uma tarefa que esta thread passou para outra máquina não está confirmada como concluída.",
   "b5dc609f12b4a92e": "Verifique essa tarefa. Conclua-a quando ela terminar.",
-  "0e20c827cd37efff": "O pull request vinculado mudou no host depois da última sincronização.",
-  "9e846e727a6bec7e": "Verifique o pull request novamente depois da próxima sincronização."
+  "42a93085c4fc8a25": "O pull request vinculado não está sincronizado com o host.",
+  "cb0cdb7329c04f06": "Verifique o pull request no host."
 }
