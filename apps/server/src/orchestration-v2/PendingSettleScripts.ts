@@ -27,16 +27,14 @@ export class PendingSettleScripts extends Context.Service<
 const sameInstant = (stored: string | null, settledAtMs: number) =>
   stored !== null && Date.parse(stored) === settledAtMs;
 
-export const layer = Layer.effect(
-  PendingSettleScripts,
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    // Loaded while the server builds, so storage cleanup sees these before its first sweep.
-    const rows = yield* sql<{
-      readonly threadId: string;
-      readonly settledAt: string;
-      readonly startedFor: string | null;
-    }>`
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Loaded while the server builds, so storage cleanup sees these before its first sweep.
+  const rows = yield* sql<{
+    readonly threadId: string;
+    readonly settledAt: string;
+    readonly startedFor: string | null;
+  }>`
       SELECT * FROM (
         SELECT
           t.thread_id AS "threadId",
@@ -52,45 +50,46 @@ export const layer = Layer.effect(
       WHERE "settledAt" IS NOT NULL AND ("startedFor" IS NULL OR "startedFor" <> "settledAt")
       ORDER BY "settledAt"
     `.pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("reading unstarted settle scripts failed", { cause }).pipe(Effect.as([])),
+    Effect.catchCause((cause) =>
+      Effect.logWarning("reading unstarted settle scripts failed", { cause }).pipe(Effect.as([])),
+    ),
+  );
+  const unstarted = rows
+    .filter((row) => !sameInstant(row.startedFor, Date.parse(row.settledAt)))
+    .map((row) => ThreadId.make(row.threadId));
+  const awaitingRecovery = new Set(unstarted);
+  const counts = new Map<ThreadId, number>();
+  return PendingSettleScripts.of({
+    has: (threadId) => counts.has(threadId) || awaitingRecovery.has(threadId),
+    track: (threadId) => (effect) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => counts.set(threadId, (counts.get(threadId) ?? 0) + 1)),
+        () => effect,
+        () =>
+          Effect.sync(() => {
+            awaitingRecovery.delete(threadId);
+            const count = (counts.get(threadId) ?? 1) - 1;
+            if (count === 0) counts.delete(threadId);
+            else counts.set(threadId, count);
+          }),
       ),
-    );
-    const unstarted = rows
-      .filter((row) => !sameInstant(row.startedFor, Date.parse(row.settledAt)))
-      .map((row) => ThreadId.make(row.threadId));
-    const awaitingRecovery = new Set(unstarted);
-    const counts = new Map<ThreadId, number>();
-    return {
-      has: (threadId) => counts.has(threadId) || awaitingRecovery.has(threadId),
-      track: (threadId) => (effect) =>
-        Effect.acquireUseRelease(
-          Effect.sync(() => counts.set(threadId, (counts.get(threadId) ?? 0) + 1)),
-          () => effect,
-          () =>
-            Effect.sync(() => {
-              awaitingRecovery.delete(threadId);
-              const count = (counts.get(threadId) ?? 1) - 1;
-              if (count === 0) counts.delete(threadId);
-              else counts.set(threadId, count);
-            }),
-        ),
-      unstarted,
-      hasStarted: Effect.fn("PendingSettleScripts.hasStarted")(function* (threadId, settledAt) {
-        const found = yield* sql<{ readonly settledAt: string }>`
+    unstarted,
+    hasStarted: Effect.fn("PendingSettleScripts.hasStarted")(function* (threadId, settledAt) {
+      const found = yield* sql<{ readonly settledAt: string }>`
           SELECT settled_at AS "settledAt" FROM settle_script_runs WHERE thread_id = ${threadId}
         `.pipe(Effect.orDie);
-        return found.some((row) => sameInstant(row.settledAt, DateTime.toEpochMillis(settledAt)));
-      }),
-      // A late write for an older settlement must not cover a newer one.
-      markStarted: Effect.fn("PendingSettleScripts.markStarted")(function* (threadId, settledAt) {
-        yield* sql`
+      return found.some((row) => sameInstant(row.settledAt, DateTime.toEpochMillis(settledAt)));
+    }),
+    // A late write for an older settlement must not cover a newer one.
+    markStarted: Effect.fn("PendingSettleScripts.markStarted")(function* (threadId, settledAt) {
+      yield* sql`
           INSERT INTO settle_script_runs (thread_id, settled_at)
           VALUES (${threadId}, ${DateTime.formatIso(settledAt)})
           ON CONFLICT (thread_id) DO UPDATE SET settled_at = excluded.settled_at
           WHERE excluded.settled_at > settle_script_runs.settled_at
         `.pipe(Effect.ignore({ log: true }));
-      }),
-    };
-  }),
-);
+    }),
+  });
+});
+
+export const layer = Layer.effect(PendingSettleScripts, make);
