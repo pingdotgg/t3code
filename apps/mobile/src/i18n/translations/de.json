@@ -5740,6 +5740,8 @@
   ],
   "c0866aaf188ceac1": ["heute ", ["hour"]],
   "0104ebdbc1ec7df1": ["gestern ", ["hour"]],
+  "f413d30365e4c579": ["Bis zu ", ["percent"], "% deines Wochenlimits"],
+  "82434a29a0f08eaf": ["Bis zu ", ["percent"], "% deines ", ["limit"], "-Limits"],
   "d940d01c67aba38b": "Gesamt",
   "94edf69eaf5edc87": "Gesamte Nutzung deines Tarifs in diesem Abrechnungszeitraum.",
   "9de99270831274a7": "Cursor-Modelle",

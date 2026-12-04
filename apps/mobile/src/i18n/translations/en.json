@@ -5577,6 +5577,8 @@
   ],
   "c0866aaf188ceac1": [["hour"], " today"],
   "0104ebdbc1ec7df1": [["hour"], " yesterday"],
+  "f413d30365e4c579": ["Up to ", ["percent"], "% of your weekly limit"],
+  "82434a29a0f08eaf": ["Up to ", ["percent"], "% of your ", ["limit"], " limit"],
   "d940d01c67aba38b": "Overall",
   "94edf69eaf5edc87": "All usage on your plan this billing cycle.",
   "9de99270831274a7": "Cursor Models",

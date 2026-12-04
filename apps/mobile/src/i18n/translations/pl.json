@@ -6326,6 +6326,8 @@
   ],
   "c0866aaf188ceac1": [["hour"], " dziś"],
   "0104ebdbc1ec7df1": [["hour"], " wczoraj"],
+  "f413d30365e4c579": ["Do ", ["percent"], "% Twojego limitu tygodniowego"],
+  "82434a29a0f08eaf": ["Do ", ["percent"], "% Twojego limitu ", ["limit"]],
   "d940d01c67aba38b": "Ogółem",
   "94edf69eaf5edc87": "Całe użycie na Twoim planie w tym cyklu rozliczeniowym.",
   "9de99270831274a7": "Modele Cursor",
