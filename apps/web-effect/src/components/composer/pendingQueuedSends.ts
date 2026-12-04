@@ -13,6 +13,12 @@ export const PendingQueuedSend = Schema.Struct({
   text: Schema.String,
   images: Schema.Array(ImageRef),
   files: Schema.Array(Schema.String),
+  /**
+   * apps/web's held send: a message waiting for its uploads, which the timeline shows as sent
+   * (with these local pictures) rather than queued.
+   */
+  held: Schema.optional(Schema.Boolean),
+  previews: Schema.optional(Schema.Array(Schema.String)),
 });
 export type PendingQueuedSend = typeof PendingQueuedSend.Type;
 

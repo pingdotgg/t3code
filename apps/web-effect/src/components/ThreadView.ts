@@ -52,6 +52,7 @@ import { msg, plural, part } from "gt-i18n";
 import {
   collectComposerContextReferences,
   restoreAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import {
   ArrowUpLeft,
@@ -161,7 +162,11 @@ import { minimapTurnAt, renderMinimap } from "./thread/TimelineRows.ts";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { QueuedMessages } from "./thread/queuedMessages.ts";
 import { CodexFeedbackSubmissions, withFeedbackRows } from "./composer/codexFeedback.ts";
-import { PendingQueuedSends, pendingQueuedKey } from "./composer/pendingQueuedSends.ts";
+import {
+  PendingQueuedSends,
+  pendingQueuedKey,
+  type PendingQueuedSend,
+} from "./composer/pendingQueuedSends.ts";
 import {
   ThreadRow,
   ThreadSnapshot,
@@ -234,6 +239,51 @@ const PreloadPanelOnIntent = Mount.make("PreloadPanelOnIntent", { args: {} }, (n
 
 // The dev replay provider, used while neither the thread nor its fallback names one.
 const FALLBACK_PROVIDER = ProviderInstanceId.make("devReplay");
+
+/**
+ * apps/web's optimistic user message for a send still waiting on its uploads: its pictures and
+ * text, right-aligned as the message will be, until the server has it.
+ */
+function HeldMessage(h: Html.H<ThreadViewMessage>, entry: PendingQueuedSend) {
+  const text = replaceComposerContextReferences(
+    entry.text,
+    (occurrence) => occurrence.label,
+  ).trim();
+  const previews = entry.previews ?? [];
+  return h.div
+    .key(`held:${entry.id}`)
+    .attr("data-held-send", entry.id)
+    .class("flex flex-col items-end gap-1 pb-6")
+    .children(
+      previews.length > 0 &&
+        h.div
+          .class(
+            previews.length === 1
+              ? "w-80 max-w-[80%]"
+              : "grid w-80 max-w-[80%] grid-cols-2 gap-px overflow-hidden rounded-2xl",
+          )
+          .children(
+            previews.map((src, index) =>
+              h.img
+                .key(`preview:${index}`)
+                .attr("src", src)
+                .attr("alt", "")
+                .class(
+                  previews.length === 1
+                    ? "max-h-80 w-full rounded-2xl object-cover"
+                    : "aspect-[4/3] w-full object-cover",
+                ),
+            ),
+          ),
+      text.length > 0 &&
+        h.div
+          .attr("data-user-message-bubble", "")
+          .class(
+            "relative min-w-0 max-w-[80%] whitespace-pre-wrap wrap-break-word rounded-2xl bg-message p-3 text-sm text-message-foreground",
+          )
+          .children(text),
+    );
+}
 
 export const ThreadViewProps = Schema.Struct({
   threadId: ThreadId,
@@ -2752,12 +2802,16 @@ const ThreadViewBase = Html.component({
       const worktreeSetup = Option.getOrNull(AsyncResult.value(h.queries.worktreeSetup));
       const hasRows = snapshot !== null && snapshot.rows.length > 0;
       // After the rows, inside the timeline's list while it has rows.
+      // apps/web's held send shows as the message it will be; a queued one stays in the queue.
+      const heldSends = h.reads.pendingQueued.filter((entry) => entry.held === true);
+      const queuedSends = h.reads.pendingQueued.filter((entry) => entry.held !== true);
       const footer = [
+        ...heldSends.map((entry) => HeldMessage(h, entry)),
         meta !== null &&
-          (meta.queued.length > 0 || h.reads.pendingQueued.length > 0) &&
+          (meta.queued.length > 0 || queuedSends.length > 0) &&
           QueuedMessages(h, m, {
             meta,
-            pending: h.reads.pendingQueued,
+            pending: queuedSends,
             workspaceMissing: missingWorkspace !== null,
             showAll: model.showAllQueued,
             editingRunId: model.editingQueuedRunId,

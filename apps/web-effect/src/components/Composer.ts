@@ -681,6 +681,8 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
      */
     waitFor: Schema.optional(Schema.Array(HeldUpload)),
     owner: Schema.optional(Schema.String),
+    /** The pictures a held send shows in the timeline until its images land. */
+    heldPreviews: Schema.optional(Schema.Array(Schema.String)),
   },
   success: Schema.Union([ComposerMessage, Component.Noop]),
   mode: "queue",
@@ -689,7 +691,14 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
       const registry = yield* AtomRegistry.AtomRegistry;
-      return Effect.fn("SendPrompt")(function* ({ input, previews, queuedKey, waitFor, owner }) {
+      return Effect.fn("SendPrompt")(function* ({
+        input,
+        previews,
+        queuedKey,
+        waitFor,
+        owner,
+        heldPreviews,
+      }) {
         if (
           waitFor !== undefined &&
           waitFor.length > 0 &&
@@ -701,7 +710,13 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
           const id = yield* nextId("held");
           registry.update(rows, (list) => [
             ...list,
-            pendingQueuedSendOf(id, input.text, input.attachments),
+            {
+              ...pendingQueuedSendOf(id, input.text, input.attachments),
+              // A send behind a running turn stays a queued row; any other shows as sent.
+              ...(input.dispatchMode === "queue"
+                ? {}
+                : { held: true, previews: [...(heldPreviews ?? [])] }),
+            },
           ]);
           yield* api.sendWhenUploaded(input, waitFor, (failure) =>
             Effect.sync(() => {
@@ -5357,7 +5372,22 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
             ...(input.dispatchMode === "queue" || waitFor.length > 0
               ? { queuedKey: threadKeyOf($.props) }
               : {}),
-            ...(waitFor.length > 0 ? { waitFor, owner: uploadOwner($.props) } : {}),
+            ...(waitFor.length > 0
+              ? {
+                  waitFor,
+                  owner: uploadOwner($.props),
+                  heldPreviews: [
+                    ...attachments.flatMap((attachment) =>
+                      attachment.type === "image" && previews[attachment.id] !== undefined
+                        ? [previews[attachment.id] ?? ""]
+                        : [],
+                    ),
+                    ...$.model.pending.flatMap((entry) =>
+                      entry.type === "image" && entry.previewUrl !== null ? [entry.previewUrl] : [],
+                    ),
+                  ],
+                }
+              : {}),
           }),
     );
     return variant === "newThread" && side === null
