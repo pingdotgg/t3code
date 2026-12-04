@@ -5,6 +5,7 @@ import { Tool } from "effect/ai";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
+import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 
@@ -103,4 +104,16 @@ it("advertises target.options and modelSelection.options as an object map, not a
     expect(options, tool.name).not.toHaveProperty("anyOf");
     expect(options, tool.name).not.toHaveProperty("items");
   }
+});
+
+it("keeps descriptions written on trimmed-string and id fields", () => {
+  const description = (tool: Parameters<typeof advertisedJsonSchema>[0], path: Array<string>) =>
+    (advertisedOptions(tool, path) as { description?: string } | undefined)?.description;
+  const watch = PullRequestsToolkit.tools.watch_pull_request;
+
+  expect(description(watch, ["repository"])).toBe("With `number`, when no `url`.");
+  expect(description(watch, ["host"])).toBe("Default: this project's host.");
+  expect(description(watch, ["environmentId"])).toBe(
+    "Linked environment to act in. Omit for this one. Ids are then that environment's.",
+  );
 });
