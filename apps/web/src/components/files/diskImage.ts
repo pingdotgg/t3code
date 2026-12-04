@@ -554,27 +554,32 @@ export async function listDiskImage(source: ByteSource): Promise<DiskImageListin
   const plist = new TextDecoder().decode(await source.read(plistOffset, plistLength));
   const partitions = parsePartitions(plist, u64(trailerView, 24));
   let apfs = false;
+  let failure: unknown;
   for (const partition of partitions) {
-    // UDIF names end in "(<type> : <index>)"; inspect the type so volume labels are not skipped.
-    const partitionType = /\(([^():]+):\s*-?\d+\)\s*$/.exec(partition.name)?.[1] ?? partition.name;
-    if (/Apple_APFS/i.test(partitionType)) {
+    // UDIF names end in "(<type> : <index>)". A name without one is only a volume label, so
+    // the partition is probed instead of being skipped by a word in it.
+    const type = /\(([^():]+):\s*-?\d+\)\s*$/.exec(partition.name)?.[1] ?? "";
+    if (/Apple_APFS/i.test(type)) {
       apfs = true;
       continue;
     }
     // Partition maps, free space and the GPT copies cannot hold a volume.
-    if (/\b(?:MBR|GPT|DDM)\b|Apple_Free|Apple_partition_map|Driver|Patches/i.test(partitionType))
-      continue;
+    if (/\b(?:MBR|GPT|DDM)\b|Apple_Free|Apple_partition_map|Driver|Patches/i.test(type)) continue;
     const disk = new PartitionReader(source, partition);
     if (disk.size < 1536) continue;
-    const opened = await HfsVolume.open(disk);
-    if (!opened) {
-      const superblock = await disk.read(0, 64);
-      if (ascii(superblock, 32, 4) === "NXSB") apfs = true;
+    let opened: Awaited<ReturnType<typeof HfsVolume.open>>;
+    try {
+      opened = await HfsVolume.open(disk);
+      if (!opened && ascii(await disk.read(0, 64), 32, 4) === "NXSB") apfs = true;
+    } catch (error) {
+      // One unreadable partition must not hide a later volume.
+      failure ??= error;
       continue;
     }
-    return readCatalog(opened.volume, opened.catalog);
+    if (opened) return readCatalog(opened.volume, opened.catalog);
   }
-  throw new PreviewError({ code: apfs ? "disk-image-apfs" : "disk-image-unsupported" });
+  if (apfs) throw new PreviewError({ code: "disk-image-apfs" });
+  throw failure ?? new PreviewError({ code: "disk-image-unsupported" });
 }
 
 async function readCatalog(volume: HfsVolume, catalog: Fork): Promise<DiskImageListing> {
