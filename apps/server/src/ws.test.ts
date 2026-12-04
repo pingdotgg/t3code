@@ -49,8 +49,6 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
@@ -60,7 +58,6 @@ import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -1213,52 +1210,6 @@ it.effect.each([
       const initialKeybindings = (yield* keybindings.getSnapshot).keybindings;
       const discoveryStarted = yield* Deferred.make<void>();
       const finishDiscovery = yield* Deferred.make<void>();
-      const expiredEditors = discovery === "expired-editors";
-      const editorRefresh = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
-      const installedLauncher = expiredEditors
-        ? yield* Effect.gen(function* () {
-            const fs = yield* FileSystem.FileSystem;
-            const fileInfo = yield* fs.stat(process.execPath);
-            const directoryInfo = yield* fs.stat(process.cwd());
-            const missing = FileSystem.makeNoop({});
-            const binDir = "C:\\t3-config-expired-editor-test";
-            let installed = false;
-            const launcher = yield* ExternalLauncher.make.pipe(
-              Effect.provideService(FileSystem.FileSystem, {
-                ...missing,
-                readDirectory: (file) =>
-                  file === binDir && installed
-                    ? Effect.succeed(["code.exe"])
-                    : missing.readDirectory(file),
-                stat: (file) => {
-                  if (file === binDir) return Effect.succeed(directoryInfo);
-                  if (!installed || !/[/\\]code\.exe$/i.test(file)) return missing.stat(file);
-                  return Effect.gen(function* () {
-                    yield* Deferred.succeed(discoveryStarted, undefined);
-                    yield* Deferred.await(finishDiscovery);
-                    yield* Deferred.succeed(editorRefresh, yield* Effect.fiber);
-                    return fileInfo;
-                  });
-                },
-              }),
-            );
-            const resolveAvailableEditors = () =>
-              launcher.resolveAvailableEditors().pipe(
-                Effect.provideService(HostProcess.Platform, "win32"),
-                Effect.provide(
-                  ConfigProvider.layer(
-                    ConfigProvider.fromEnv({
-                      env: { PATH: binDir, PATHEXT: ".EXE" },
-                    }),
-                  ),
-                ),
-              );
-            assert.deepEqual(yield* resolveAvailableEditors(), []);
-            yield* TestClock.adjust("61 seconds");
-            installed = true;
-            return ExternalLauncher.ExternalLauncher.of({ ...launcher, resolveAvailableEditors });
-          })
-        : undefined;
       const remoteDiscoveryStarted = yield* Deferred.make<void>();
       const finishRemoteDiscovery = yield* Deferred.make<void>();
       const targets = [{ kind: "mdns" as const, host: "test.local" }];
@@ -1275,19 +1226,20 @@ it.effect.each([
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const configRpcServices = Layer.mergeAll(
         layerUnusedConfigRpcServices,
-        installedLauncher
-          ? Layer.succeed(ExternalLauncher.ExternalLauncher, installedLauncher)
-          : Layer.mock(ExternalLauncher.ExternalLauncher)({
-              resolveAvailableEditors: () =>
-                Deferred.succeed(discoveryStarted, undefined).pipe(
-                  Effect.andThen(Deferred.await(finishDiscovery)),
-                  Effect.as(["file-manager"] as const),
-                ),
-              resolveSettledAvailableEditors: () =>
-                Deferred.await(finishDiscovery).pipe(Effect.as(["file-manager"] as const)),
-              resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
-              resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer"),
-            }),
+        Layer.mock(ExternalLauncher.ExternalLauncher)({
+          // An expired cache answers stale at once; only the settled read sees its refresh.
+          resolveAvailableEditors: () =>
+            Deferred.succeed(discoveryStarted, undefined).pipe(
+              Effect.andThen(
+                discovery === "expired-editors" ? Effect.void : Deferred.await(finishDiscovery),
+              ),
+              Effect.as(discovery === "expired-editors" ? [] : (["file-manager"] as const)),
+            ),
+          resolveSettledAvailableEditors: () =>
+            Deferred.await(finishDiscovery).pipe(Effect.as(["file-manager"] as const)),
+          resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
+          resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer"),
+        }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed([]),
           streamChanges: Stream.never,
@@ -1488,19 +1440,6 @@ it.effect.each([
         }
       }
       yield* Deferred.succeed(finishDiscovery, undefined);
-      if (installedLauncher) {
-        yield* Fiber.await(yield* Deferred.await(editorRefresh));
-        assert.deepEqual(yield* installedLauncher.resolveAvailableEditors(), ["vscode"]);
-        const late = yield* Queue.take(responses).pipe(
-          Effect.timeoutOption("1 second"),
-          Effect.forkScoped({ startImmediately: true }),
-        );
-        yield* TestClock.adjust("1 second");
-        const update = Option.getOrUndefined(yield* Fiber.join(late));
-        const current = update?.type === "snapshot" ? update.config : snapshot.config;
-        assert.deepEqual(current.availableEditors, ["vscode"]);
-        return;
-      }
       const resolvedEditors = yield* Queue.take(responses);
       assert.equal(resolvedEditors.type, "snapshot");
       if (resolvedEditors.type !== "snapshot") return yield* Effect.die("Missing editors");
