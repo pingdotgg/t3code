@@ -636,6 +636,9 @@ function OpenCommandPaletteDialog(props: {
           });
     return {
       pathname: router.latestLocation.pathname,
+      claim: () => {
+        latestProjectOpen.set(draftId, request);
+      },
       isCurrent: () => !draftProjectChanged && latestProjectOpen.get(draftId) === request,
       [Symbol.dispose]: () => {
         unsubscribe?.();
@@ -2092,12 +2095,14 @@ function OpenCommandPaletteDialog(props: {
     readonly platform: string;
     readonly currentProjectCwd: string | null;
   };
-  // A held Enter submits the same folder again before the first add replies; a second
-  // create would take over the draft's project pick from the add that succeeds.
-  const addProjectSubmission = useRef<{
-    readonly key: string;
+  type AddProjectSubmission = {
     readonly isCurrentView: () => boolean;
-  } | null>(null);
+    claimOpen: () => void;
+  };
+  // Submitting a folder whose add is still pending reuses that add; a second create
+  // would fail on the claimed folder and supersede the add that succeeds.
+  const addProjectSubmission = useRef<AddProjectSubmission | null>(null);
+  const pendingAddProjects = useRef(new Map<string, AddProjectSubmission>());
   const handleAddProjectForEnvironment = async (
     input: AddProjectInput,
     closeProjectView = captureProjectViewClose(),
@@ -2107,20 +2112,41 @@ function OpenCommandPaletteDialog(props: {
       input.currentProjectCwd,
       input.platform,
     )}`;
-    const pending = addProjectSubmission.current;
-    if (pending?.key === key && pending.isCurrentView()) return;
-    const submission = { key, isCurrentView: captureProjectViewCurrent() };
+    const pending = pendingAddProjects.current.get(key);
+    if (pending?.isCurrentView()) {
+      addProjectSubmission.current = pending;
+      pending.claimOpen();
+      return;
+    }
+    const submission: AddProjectSubmission = {
+      isCurrentView: captureProjectViewCurrent(),
+      claimOpen: () => {},
+    };
+    pendingAddProjects.current.set(key, submission);
     addProjectSubmission.current = submission;
     const isLatest = () => addProjectSubmission.current === submission;
     try {
-      await addProjectForEnvironment(input, () => {
-        if (isLatest()) closeProjectView();
-      });
+      await addProjectForEnvironment(
+        input,
+        () => {
+          if (isLatest()) closeProjectView();
+        },
+        (claimOpen) => {
+          submission.claimOpen = claimOpen;
+        },
+      );
     } finally {
+      if (pendingAddProjects.current.get(key) === submission) {
+        pendingAddProjects.current.delete(key);
+      }
       if (isLatest()) addProjectSubmission.current = null;
     }
   };
-  const addProjectForEnvironment = async (input: AddProjectInput, closeProjectView: () => void) => {
+  const addProjectForEnvironment = async (
+    input: AddProjectInput,
+    closeProjectView: () => void,
+    onProjectOpen: (claim: () => void) => void,
+  ) => {
     const environment = environments.find(
       (candidate) => candidate.environmentId === input.environmentId,
     );
@@ -2222,6 +2248,7 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
     using projectOpen = captureProjectOpen();
+    onProjectOpen(projectOpen.claim);
     const projectId = newProjectId();
     const createResult = await createProject({
       environmentId: input.environmentId,
