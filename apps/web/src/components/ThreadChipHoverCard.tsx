@@ -80,7 +80,7 @@ export function ThreadChipHoverCard(props: {
         </div>
       ) : null}
       {shell?.settledOverride === "settled" ? (
-        <div className="text-muted-foreground">{gt("Settled", { $context: "thread status" })}</div>
+        <div className="text-muted-foreground">{gt({ context: "thread status" })`Settled`}</div>
       ) : null}
       {props.unreadable ? (
         <div className="flex min-w-0 items-start gap-2 text-warning">
