@@ -38,13 +38,24 @@ export function buildNumber(build = process.env.INVINCIBLE_BUILD): string {
   return build;
 }
 
+/**
+ * Android's version code: the build's minutes since 2026 began, UTC, as the existing app's were, so a build installs over it
+ * (Android takes only a higher code). 1 for a build nobody uploads.
+ */
+export function versionCode(build = process.env.INVINCIBLE_BUILD): number {
+  const number = buildNumber(build);
+  if (number === "1") return 1;
+  const [, y, mo, d, h, mi] = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(number)!;
+  return (Date.UTC(+y!, +mo! - 1, +d!, +h!, +mi!) - Date.UTC(2026, 0, 1)) / 60_000;
+}
+
 /** As much of Expo's config as this changes (its types resolve only inside apps/mobile). */
 type Plugin = string | [] | [string] | [string, any];
 interface Config {
   readonly name?: string;
   readonly scheme?: string | ReadonlyArray<string>;
   readonly ios?: { readonly bundleIdentifier?: string; readonly infoPlist?: Record<string, any> };
-  readonly android?: { readonly package?: string };
+  readonly android?: { readonly package?: string; readonly versionCode?: number };
   readonly plugins?: Plugin[];
   readonly extra?: Record<string, any>;
 }
@@ -116,7 +127,12 @@ export function withFork<C extends Config>(upstream: C): C {
         tinted: "../../fork/mobile/icon/tinted.png",
       },
     },
-    android: { ...config.android, package: `${ANDROID_PACKAGE}${suffix}`, intentFilters: [] },
+    android: {
+      ...config.android,
+      package: `${ANDROID_PACKAGE}${suffix}`,
+      versionCode: versionCode(),
+      intentFilters: [],
+    },
     plugins: [
       "../../fork/mobile/plugin.cjs",
       ...(config.plugins ?? []).filter((one) => !DROPPED.has(nameOf(one))).map(plugin),

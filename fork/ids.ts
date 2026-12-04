@@ -23,8 +23,8 @@ export const MOBILE_VERSION = "0.2.0";
 /** The last build of the app this one takes over from, in TestFlight: every build here has a number above it. */
 export const LAST_SWIFT_BUILD = 202612010212;
 
-/** Android: beside the existing app (sh.invincible.bot) until the owner says it replaces it. */
-export const ANDROID_PACKAGE = "sh.invincible.app";
+/** Android: it becomes the existing Invincible app (the owner, 4 Dec), so it takes that app's id, and that app's release key signs it. */
+export const ANDROID_PACKAGE = "sh.invincible.bot";
 
 /** RFC 6761: names under `.invalid` never resolve, so nothing built from this can reach a T3 host. */
 export const NOWHERE = "unset.invalid";

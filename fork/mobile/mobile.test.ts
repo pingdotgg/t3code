@@ -8,7 +8,7 @@ import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 
 import { ANDROID_PACKAGE, IOS_BUNDLE_ID, IOS_SCHEME, MOBILE_VERSION, SCHEME } from "../ids.ts";
-import { buildNumber, withFork } from "./config.ts";
+import { buildNumber, versionCode, withFork } from "./config.ts";
 import { EDITS, prepared } from "./prepare.mjs";
 
 const ROOT = NodePath.resolve(import.meta.dirname, "../..");
@@ -83,6 +83,42 @@ NodeTest.test("a build's number is the UTC minute, above the last SwiftUI build"
   NodeAssert.equal(buildNumber("202612031200"), "202612031200");
   for (const wrong of ["202612010212", "2026120312", "x"])
     NodeAssert.throws(() => buildNumber(wrong));
+});
+
+// Android installs a build over the existing app only with a higher version code, and that app's were the minutes since 2026
+// began, from the same UTC-minute build number (apps/android/app/build.gradle.kts in the old repository).
+NodeTest.test(
+  "Android's version code is the build's minutes since 2026 began, as the existing app's were",
+  () => {
+    NodeAssert.equal(versionCode(undefined), 1);
+    // A build no later than the existing app's last has no version code: it wouldn't install over that app.
+    NodeAssert.throws(() => versionCode("202611302151"));
+    NodeAssert.equal(
+      versionCode("202612031200"),
+      (Date.UTC(2026, 11, 3, 12, 0) - Date.UTC(2026, 0, 1)) / 60_000,
+    );
+    // Above the existing app's last release, android-202611302151.
+    NodeAssert.ok(
+      versionCode("202612031200") >
+        (Date.UTC(2026, 10, 30, 21, 51) - Date.UTC(2026, 0, 1)) / 60_000,
+    );
+    for (const variant of ["production", "preview"] as const) {
+      const before = process.env.INVINCIBLE_BUILD;
+      process.env.INVINCIBLE_BUILD = "202612031200";
+      try {
+        const config = withFork(upstream(variant, "com.t3tools.t3code")) as any;
+        NodeAssert.equal(config.android.versionCode, versionCode("202612031200"));
+      } finally {
+        if (before === undefined) delete process.env.INVINCIBLE_BUILD;
+        else process.env.INVINCIBLE_BUILD = before;
+      }
+    }
+  },
+);
+
+NodeTest.test("the Android app is the existing Invincible app", () => {
+  NodeAssert.equal(ANDROID_PACKAGE, "sh.invincible.bot");
+  NodeAssert.equal(ANDROID_PACKAGE, IOS_BUNDLE_ID);
 });
 
 NodeTest.test("upstream's config and Metro config end where the fork's are put, once each", () => {
