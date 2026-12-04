@@ -6,6 +6,7 @@ import type {
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
+  getProjectOrderKey,
   isPickableProjectMember,
   resolveScratchProjectScopeKey,
   selectGroupDefaultProject,
@@ -13,6 +14,8 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { msg } from "gt-react";
 
+import { orderItemsByPreferredIds } from "./components/Sidebar.logic";
+import { legacyProjectCwdPreferenceKey, projectGroupOrderKey } from "./uiStateStore";
 import { m, type MessageResolver } from "./i18n/messages";
 import type { Project } from "./types";
 
@@ -164,6 +167,7 @@ export function buildSidebarProjectSnapshots(
     projects: ReadonlyArray<Project>;
     settings: ProjectGroupingSettings;
     groupScratchProjects?: boolean;
+    projectOrder?: readonly string[];
     primaryEnvironmentId: EnvironmentId | null;
     resolveEnvironmentLabel: (environmentId: EnvironmentId) => string | null;
     isDesktopLocalEnvironment?: (environmentId: EnvironmentId) => boolean;
@@ -171,9 +175,22 @@ export function buildSidebarProjectSnapshots(
   },
   resolve: MessageResolver = m,
 ): SidebarProjectSnapshot[] {
-  return buildProjectGroups(
+  const projectOrder = input.projectOrder ?? [];
+  const projects =
+    projectOrder.length === 0
+      ? input.projects
+      : orderItemsByPreferredIds({
+          items: input.projects,
+          preferredIds: projectOrder,
+          getId: getProjectOrderKey,
+          getPreferenceIds: (project) => [
+            getProjectOrderKey(project),
+            legacyProjectCwdPreferenceKey(project.workspaceRoot),
+          ],
+        });
+  const snapshots = buildProjectGroups(
     {
-      projects: input.projects,
+      projects,
       groupScratchProjects: input.groupScratchProjects ?? false,
       settings: input.settings,
       preferredEnvironmentId: input.primaryEnvironmentId,
@@ -231,6 +248,30 @@ export function buildSidebarProjectSnapshots(
       pinned: group.pinned,
       archived: group.archived,
     };
+  });
+
+  if (projectOrder.length === 0) return snapshots;
+  const savedKeys = new Set(projectOrder);
+  const groupOrderKeys = new Map(
+    snapshots.flatMap((group) => {
+      const key = projectGroupOrderKey(group);
+      return key !== null && savedKeys.has(key) ? [[group.projectKey, key] as const] : [];
+    }),
+  );
+  if (groupOrderKeys.size === 0) return snapshots;
+
+  return orderItemsByPreferredIds({
+    items: snapshots,
+    preferredIds: projectOrder,
+    getId: (group) => group.projectKey,
+    getPreferenceIds: (group) => {
+      const key = groupOrderKeys.get(group.projectKey);
+      if (key !== undefined) return [key];
+      return group.memberProjects.flatMap((member) => [
+        member.physicalProjectKey,
+        legacyProjectCwdPreferenceKey(member.workspaceRoot),
+      ]);
+    },
   });
 }
 

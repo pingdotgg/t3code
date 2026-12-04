@@ -148,10 +148,7 @@ import {
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
-import {
-  reorderSidebarProjectGroup,
-  useSidebarProjectGroups,
-} from "../hooks/useSidebarProjectGroups";
+import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
@@ -1385,7 +1382,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const source = readProjectOrderDropSource(target);
       if (source === null) return;
       setDraggedFolder(null);
-      reorderSidebarProjectGroup(projects, source, target);
+      useUiStateStore
+        .getState()
+        .reorderProjects(projectGroups, source.projectKey, target.projectKey);
     }),
   };
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);

@@ -86,26 +86,34 @@ describe("uiStateStore pure functions", () => {
     const keyARemote = "env-remote:proj-a";
     const keyB = "env-local:proj-b";
     const keyC = "env-local:proj-c";
-    const currentOrder = [keyALocal, keyARemote, keyB, keyC];
-
+    const groupA = {
+      projectKey: "github.com/example/alpha",
+      memberProjects: [
+        { physicalProjectKey: keyALocal, workspaceRoot: "/alpha" },
+        { physicalProjectKey: keyARemote, workspaceRoot: "/remote/alpha" },
+      ],
+    };
+    const groupB = {
+      projectKey: keyB,
+      memberProjects: [{ physicalProjectKey: keyB, workspaceRoot: "/beta" }],
+    };
+    const groupC = {
+      projectKey: keyC,
+      memberProjects: [{ physicalProjectKey: keyC, workspaceRoot: "/charlie" }],
+    };
     const legacyLocal = legacyProjectCwdPreferenceKey("/alpha");
     const offlineFirst = "env-offline:/first";
     const offlineSecond = legacyProjectCwdPreferenceKey("/second");
     const state = makeUiState({
       projectOrder: [legacyLocal, offlineFirst, keyARemote, keyB, offlineSecond, keyC],
     });
-    const next = reorderProjects(
-      state,
-      currentOrder,
-      [keyALocal, keyARemote],
-      [keyC],
-      [legacyLocal],
-    );
+    const next = reorderProjects(state, [groupA, groupB, groupC], groupA.projectKey, keyC);
 
     expect(next.projectOrder).toEqual([
       keyB,
       offlineFirst,
       keyC,
+      "\0project-group:github.com/example/alpha",
       keyALocal,
       offlineSecond,
       keyARemote,

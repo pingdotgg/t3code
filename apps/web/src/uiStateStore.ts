@@ -378,58 +378,73 @@ export function setProjectExpanded(
   };
 }
 
+interface ProjectOrderGroup {
+  readonly projectKey: string;
+  readonly isScratch?: boolean | undefined;
+  readonly memberProjects: ReadonlyArray<{
+    readonly physicalProjectKey: string;
+    readonly workspaceRoot: string;
+  }>;
+}
+
+export function projectGroupOrderKey(group: ProjectOrderGroup): string | null {
+  if (
+    group.isScratch ||
+    group.memberProjects.some((member) => member.physicalProjectKey === group.projectKey)
+  ) {
+    return null;
+  }
+  return `\0project-group:${group.projectKey}`;
+}
+
 export function reorderProjects(
   state: UiState,
-  currentProjectOrder: readonly string[],
-  draggedProjectIds: readonly string[],
-  targetProjectIds: readonly string[],
-  currentLegacyKeys: readonly string[],
+  currentGroups: readonly ProjectOrderGroup[],
+  sourceKey: string,
+  targetKey: string,
 ): UiState {
-  if (draggedProjectIds.length === 0) {
-    return state;
-  }
-  const draggedSet = new Set(draggedProjectIds);
-  const targetSet = new Set(targetProjectIds);
-  if (draggedProjectIds.every((id) => targetSet.has(id))) {
-    return state;
-  }
+  if (sourceKey === targetKey) return state;
+  const sourceIndex = currentGroups.findIndex((group) => group.projectKey === sourceKey);
+  const targetIndex = currentGroups.findIndex((group) => group.projectKey === targetKey);
+  if (sourceIndex < 0 || targetIndex < 0) return state;
 
-  const originalTargetIndex = currentProjectOrder.findIndex((id) => targetSet.has(id));
-  if (originalTargetIndex < 0) {
-    return state;
-  }
+  const groups = [...currentGroups];
+  const [source] = groups.splice(sourceIndex, 1);
+  groups.splice(targetIndex, 0, source!);
 
-  const projectOrder = [...currentProjectOrder];
-
-  const removed: string[] = [];
-  let draggedBeforeTarget = 0;
-  for (let i = projectOrder.length - 1; i >= 0; i--) {
-    if (draggedSet.has(projectOrder[i]!)) {
-      removed.unshift(projectOrder.splice(i, 1)[0]!);
-      if (i < originalTargetIndex) {
-        draggedBeforeTarget++;
-      }
+  const knownPhysicalKeys = new Set<string>();
+  const knownGroupKeys = new Set<string>();
+  const groupKeyByFirstMember = new Map<string, string>();
+  const physicalOrder = groups.flatMap((group) => {
+    const groupKey = projectGroupOrderKey(group);
+    const firstMember = group.memberProjects[0];
+    if (groupKey !== null && firstMember !== undefined) {
+      knownGroupKeys.add(groupKey);
+      groupKeyByFirstMember.set(firstMember.physicalProjectKey, groupKey);
     }
-  }
-  if (removed.length === 0) {
-    return state;
-  }
+    return group.memberProjects.map((member) => {
+      knownPhysicalKeys.add(member.physicalProjectKey);
+      knownPhysicalKeys.add(legacyProjectCwdPreferenceKey(member.workspaceRoot));
+      return member.physicalProjectKey;
+    });
+  });
 
-  const insertIndex = originalTargetIndex - Math.max(0, draggedBeforeTarget - 1);
-  projectOrder.splice(insertIndex, 0, ...removed);
-
-  // Refill slots for known projects and keep the saved slots for projects that are unavailable.
-  const currentKeys = new Set([...currentProjectOrder, ...currentLegacyKeys]);
+  // Unavailable checkouts retain their slots. A group key takes precedence when its members return.
   let nextIndex = 0;
-  const savedOrder = state.projectOrder.flatMap((key) => {
-    if (!currentKeys.has(key)) return [key];
-    const replacement = projectOrder[nextIndex++];
+  const projectOrder = state.projectOrder.flatMap((key) => {
+    if (knownGroupKeys.has(key)) return [];
+    if (!knownPhysicalKeys.has(key)) return [key];
+    const replacement = physicalOrder[nextIndex++];
     return replacement === undefined ? [] : [replacement];
   });
-  savedOrder.push(...projectOrder.slice(nextIndex));
+  projectOrder.push(...physicalOrder.slice(nextIndex));
+
   return {
     ...state,
-    projectOrder: savedOrder,
+    projectOrder: projectOrder.flatMap((key) => {
+      const groupKey = groupKeyByFirstMember.get(key);
+      return groupKey === undefined ? [key] : [groupKey, key];
+    }),
   };
 }
 
@@ -442,10 +457,9 @@ interface UiStateStore extends UiState {
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
   reorderProjects: (
-    currentProjectOrder: readonly string[],
-    draggedProjectIds: readonly string[],
-    targetProjectIds: readonly string[],
-    currentLegacyKeys: readonly string[],
+    currentGroups: readonly ProjectOrderGroup[],
+    sourceKey: string,
+    targetKey: string,
   ) => void;
 }
 
@@ -464,16 +478,8 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
-  reorderProjects: (currentProjectOrder, draggedProjectIds, targetProjectIds, currentLegacyKeys) =>
-    set((state) =>
-      reorderProjects(
-        state,
-        currentProjectOrder,
-        draggedProjectIds,
-        targetProjectIds,
-        currentLegacyKeys,
-      ),
-    ),
+  reorderProjects: (currentGroups, sourceKey, targetKey) =>
+    set((state) => reorderProjects(state, currentGroups, sourceKey, targetKey)),
 }));
 
 useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));
