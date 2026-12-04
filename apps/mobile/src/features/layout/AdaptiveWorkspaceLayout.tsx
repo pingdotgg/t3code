@@ -134,6 +134,7 @@ import {
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
+import { useAppWindowId } from "../../lib/appWindows";
 
 export { useAdaptiveWorkspaceLayout, useWorkspacePaneState };
 
@@ -276,6 +277,7 @@ function AdaptiveWorkspaceLayoutContent(
     readonly savedThreadListFilters?: ThreadListFilters | undefined;
   },
 ) {
+  const windowId = useAppWindowId();
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const projectGroupingMode = props.projectGroupingMode;
@@ -566,7 +568,7 @@ function AdaptiveWorkspaceLayoutContent(
     const next = workspaceTabNavigationState(
       { ...state, routes: workspace },
       tab,
-      currentWorkspaceSelections(),
+      currentWorkspaceSelections(windowId),
       {
         columns: workspaceTabColumns(Platform.OS, tab, options?.columns ?? layout.usesSplitView),
         check: workspaceSelectionCheck,

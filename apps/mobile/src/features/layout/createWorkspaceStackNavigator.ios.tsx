@@ -80,6 +80,7 @@ import {
   WorkspaceSlotOptionsContext,
   slotScreenOptions,
 } from "../../native/v5-workspace-context";
+import { useAppWindowId } from "../../lib/appWindows";
 
 type ViewProps = ComponentProps<typeof NativeStackView>;
 type Descriptor = ViewProps["descriptors"][string];
@@ -487,6 +488,7 @@ function WorkspaceColumns(
 
 function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean }) {
   const { layout } = useAdaptiveWorkspaceLayout();
+  const windowId = useAppWindowId();
   const deviceType = useDeviceType();
   const workspace = useWorkspaceTabs()!;
   // Native dismiss commits the route pop after the transition. Restore the dock
@@ -534,7 +536,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
           // so that page is already on screen in the tab when it's selected.
           const tab = slotWorkspace.settingsOpen ? "settings" : slotWorkspace.state.selectedTab;
           const page = headerOnly
-            ? (workspaceTabPage(props.state, tab, currentWorkspaceSelections(), {
+            ? (workspaceTabPage(props.state, tab, currentWorkspaceSelections(windowId), {
                 columns: workspaceTabColumns(Platform.OS, tab, layout.usesSplitView),
                 check: workspaceSelectionCheck,
                 seedPullRequest: withKnownPullRequestSummary,

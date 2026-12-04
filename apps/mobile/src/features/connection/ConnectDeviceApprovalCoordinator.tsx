@@ -27,6 +27,20 @@ import {
  * Asks to approve T3 Connect devices waiting on hosts that require it and this phone manages,
  * and tells it about devices that got in on hosts that do not.
  */
+// Every window mounts a coordinator (lib/appWindows), so a host's watcher runs once per window. Its
+// shared state is dropped only when the last window watching it lets go.
+const hostWatchers = new Map<string, number>();
+
+function watchHost(key: string): () => boolean {
+  hostWatchers.set(key, (hostWatchers.get(key) ?? 0) + 1);
+  return () => {
+    const remaining = (hostWatchers.get(key) ?? 1) - 1;
+    if (remaining > 0) hostWatchers.set(key, remaining);
+    else hostWatchers.delete(key);
+    return remaining === 0;
+  };
+}
+
 export function ConnectDeviceApprovalCoordinator() {
   const { environments } = useEnvironments();
   const connected = environments.filter(
@@ -159,7 +173,9 @@ function NewConnectDeviceWatcher(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets this host and drops its queued notice when it goes away
   useEffect(() => {
     const environmentId = props.environmentId;
+    const release = watchHost(`announce:${environmentId}`);
     return () => {
+      if (!release()) return;
       announcedHosts.delete(environmentId);
       newDeviceNotices.drop((notice) => notice.environmentId === environmentId);
     };
@@ -264,7 +280,9 @@ function EnvironmentApprovalWatcher(props: {
   useEffect(() => {
     const environmentId = props.environmentId;
     watchedEnvironments.add(environmentId);
+    const release = watchHost(`approve:${environmentId}`);
     return () => {
+      if (!release()) return;
       watchedEnvironments.delete(environmentId);
       approvalPrompts.drop((prompt) => prompt.environmentId === environmentId);
     };

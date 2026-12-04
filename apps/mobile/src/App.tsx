@@ -99,6 +99,7 @@ import {
   settingsLinkAction,
 } from "./features/settings/settings-navigation";
 import {
+  forgetWorkspaceSelections,
   hydrateWorkspaceSelections,
   launchWorkspaceURL,
   recordWorkspaceSelections,
@@ -238,7 +239,7 @@ function handleNavigationStateChange(): void {
   // A window that is still mounting reports once its container is ready.
   if (!rootNavigationRef.isReady()) return;
   const state = rootNavigationRef.getRootState();
-  recordWorkspaceSelections(state);
+  recordWorkspaceSelections(state, rootNavigationWindowId() ?? undefined);
   presentPendingIncomingShare();
   resolvePendingNewTaskPromptLink(state);
   resolvePendingThreadPromptLink(state);
@@ -413,6 +414,7 @@ function AppContent(props: { readonly launch: AppWindowLaunch }) {
     return () => {
       closeAppWindow(windowId);
       forgetAppWindowPath(windowId);
+      forgetWorkspaceSelections(windowId);
     };
   }, [windowId]);
 

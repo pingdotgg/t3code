@@ -38,6 +38,9 @@ const REMEMBERS = Platform.OS === "ios";
 // the foreground rather than on every chat switch.
 let selections: WorkspaceSelections = {};
 let saved = selections;
+// mTalk: each window's own pages, so a tab switch in one window never reopens another window's
+// page. The shared selections above are the window used last, saved, and seed a new window.
+const windowSelections = new Map<AppWindowId, WorkspaceSelections>();
 let hydration: Promise<void> | null = null;
 
 function save() {
@@ -87,17 +90,31 @@ export function hydrateWorkspaceSelections() {
   return hydration;
 }
 
-export function currentWorkspaceSelections() {
-  return selections;
+export function currentWorkspaceSelections(windowId?: AppWindowId) {
+  return (windowId === undefined ? undefined : windowSelections.get(windowId)) ?? selections;
+}
+
+export function forgetWorkspaceSelections(windowId: AppWindowId) {
+  windowSelections.delete(windowId);
 }
 
 /**
  * The navigation container's `onReady` and `onStateChange`: remembers the page each tab is
  * showing. The initial state, such as a cold start's reopened chat, reaches only `onReady`.
  */
-export function recordWorkspaceSelections(state: NavigationState | undefined) {
+export function recordWorkspaceSelections(
+  state: NavigationState | undefined,
+  windowId?: AppWindowId,
+) {
   if (!REMEMBERS || !state) return;
-  selections = workspaceSelectionsIn(state.routes.slice(0, state.index + 1), selections);
+  const visible = state.routes.slice(0, state.index + 1);
+  if (windowId !== undefined) {
+    windowSelections.set(
+      windowId,
+      workspaceSelectionsIn(visible, currentWorkspaceSelections(windowId)),
+    );
+  }
+  selections = workspaceSelectionsIn(visible, selections);
 }
 
 function environmentRemoved(environmentId: string) {

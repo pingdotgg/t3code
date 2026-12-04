@@ -63,7 +63,12 @@ vi.mock("../../../state/threads", () => ({
   threadEnvironment: { snapshotAtom: () => undefined },
 }));
 
-import { launchWorkspaceURL } from "./workspace-selection-store";
+import {
+  currentWorkspaceSelections,
+  forgetWorkspaceSelections,
+  recordWorkspaceSelections,
+  launchWorkspaceURL,
+} from "./workspace-selection-store";
 
 it("reopens a remembered chat whose id has reserved characters at that same chat", async () => {
   const url = await launchWorkspaceURL(1);
@@ -77,4 +82,30 @@ it("reopens a remembered chat whose id has reserved characters at that same chat
     name: "Thread",
     params: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID },
   });
+});
+
+it("keeps each window's chat when another window opens a different one", () => {
+  const showing = (threadId: string) =>
+    ({
+      index: 1,
+      routes: [
+        { key: "home", name: "Home" },
+        {
+          key: `thread-${threadId}`,
+          name: "Thread",
+          params: { environmentId: ENVIRONMENT_ID, threadId },
+        },
+      ],
+    }) as unknown as Parameters<typeof recordWorkspaceSelections>[0];
+
+  recordWorkspaceSelections(showing("thread-a"), 1);
+  recordWorkspaceSelections(showing("thread-b"), 2);
+
+  expect(currentWorkspaceSelections(1).threads?.threadId).toBe("thread-a");
+  expect(currentWorkspaceSelections(2).threads?.threadId).toBe("thread-b");
+  // The window used last is what the app saves and what a new window starts from.
+  expect(currentWorkspaceSelections().threads?.threadId).toBe("thread-b");
+
+  forgetWorkspaceSelections(1);
+  expect(currentWorkspaceSelections(1).threads?.threadId).toBe("thread-b");
 });

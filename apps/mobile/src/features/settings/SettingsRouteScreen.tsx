@@ -36,6 +36,7 @@ import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { filterSettingsSections } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useMessages } from "gt-react-native";
+import { useAppWindowId } from "../../lib/appWindows";
 
 export function SettingsRouteScreen() {
   const list = useSettingsListPlacement();
@@ -56,13 +57,14 @@ export function WorkspaceSettingsList() {
 
 function useSettingsListPlacement() {
   const sidebar = usePaneRole() === "sidebar";
+  const windowId = useAppWindowId();
   // The page open beside the list: the route right above the Settings tab's route. While
   // another tab is open this list stays mounted, hidden, and must keep showing the page Settings
   // reopens on; otherwise returning shows it unselected for a frame before the page arrives.
   const selected = useNavigationState((state) => {
     const list = state.routes.findIndex((route) => route.name === "Settings");
     return list < 0
-      ? rememberedSettingsPage(currentWorkspaceSelections())
+      ? rememberedSettingsPage(currentWorkspaceSelections(windowId))
       : (state.routes[list + 1]?.name ?? null);
   });
   return { sidebar, selected };
