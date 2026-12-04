@@ -123,15 +123,6 @@ export function useWorktreeSetup(input: {
       ? worktreeSetup.phase === "running" && !worktreeSetupAgentStarted(worktreeSetup)
       : isPreparingWorktree);
 
-  // A retryable run that never bound its worktree can be prepared in the project folder instead.
-  const localRetryRunId =
-    activeThread?.worktreePath === null
-      ? (serverProjection?.runs.findLast(
-          (run) =>
-            run.workspacePreparation?.type === "worktree" &&
-            retryableRunIdsKey.split("\n").includes(run.id),
-        )?.id ?? null)
-      : null;
   const [retryableRunIds, setRetryableRunIds] = useState({
     key: retryableRunIdsKey,
     ids: new Set(retryableRunIdsKey === "" ? [] : (retryableRunIdsKey.split("\n") as RunId[])),
@@ -178,7 +169,6 @@ export function useWorktreeSetup(input: {
     isPreparingWorktree,
     blocksSend,
     retryableRunIds: retryableRunIds.ids,
-    localRetryRunId,
     begin,
     cancel,
     retryPreparation,
