@@ -432,6 +432,14 @@ export const makeCliproxyApi = Effect.gen(function* () {
     path: string,
     body?: unknown,
   ) {
+    // Node's fetch refuses a header holding anything outside printable ASCII before it connects,
+    // which reaches the page as an unnamed transport failure. Name the key instead.
+    if (/[^\x20-\x7e]/.test(hub.managementKey)) {
+      return yield* new UsageLimitSourceError({
+        detail:
+          "The hub management key holds characters that cannot be sent in an HTTP header. Enter the key again in Settings.",
+      });
+    }
     const url = yield* Effect.try({
       try: () => {
         const base = new URL(hub.url);

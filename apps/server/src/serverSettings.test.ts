@@ -2298,6 +2298,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect("does not store a redaction marker a copied settings file mangled as a hub key", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const hub = UsageLimitSourceId.make("hub");
+      // A settings file written through a Latin-1 round trip holds the marker's mojibake, so an
+      // exact comparison reads it as a copied key and stores one no HTTP client can send.
+      const mangled = "\u00e2\u20ac\u00a2".repeat(6);
+      const saved = yield* service.updateSettings({
+        usageLimitSources: {
+          [hub]: {
+            kind: "cliproxy",
+            url: "https://hub.test",
+            managementKey: mangled,
+            enabled: true,
+          },
+        },
+      });
+      const secretName = `usage-limit-source-${Buffer.from("hub").toString("base64url")}.bin`;
+      assert.isFalse(yield* fs.exists(path.join(config.secretsDir, secretName)));
+      // The page then says the key is missing rather than sending the marker as one.
+      assert.equal(saved.usageLimitSources[hub]?.managementKey, "");
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("knows every strictly decoded field that can hold a secret reference", () =>
     Effect.sync(() => {
       // Shipped clients decode these as strings. Each must be covered by the older-client case above.

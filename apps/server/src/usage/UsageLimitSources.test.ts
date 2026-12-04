@@ -251,6 +251,58 @@ it.effect("reads a management key from its secret provider", () => {
   );
 });
 
+it.effect("treats a copied settings file's redaction marker as no key", () => {
+  const requests: string[] = [];
+  return Effect.gen(function* () {
+    const sources = yield* UsageLimitSources.make;
+    yield* sources.refresh;
+    const snapshots = yield* sources.current;
+    expect(snapshots.map(({ id, error }) => ({ id, error }))).toEqual([
+      { id: "marker-hub", error: "No management key configured." },
+      { id: "mangled-marker-hub", error: "No management key configured." },
+    ]);
+    expect(requests).toEqual([]);
+  }).pipe(
+    Effect.provide([
+      ServerSettings.layerTest({
+        usageLimitSources: {
+          // The marker a machine displays, and the mojibake a Latin-1 round trip leaves behind.
+          [UsageLimitSourceId.make("marker-hub")]: {
+            kind: "cliproxy",
+            url: "https://marker.test",
+            managementKey: "\u2022".repeat(6),
+            enabled: true,
+          },
+          [UsageLimitSourceId.make("mangled-marker-hub")]: {
+            kind: "cliproxy",
+            url: "https://mangled.test",
+            managementKey: "\u00e2\u20ac\u00a2".repeat(6),
+            enabled: true,
+          },
+        },
+      }),
+      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+        shouldRunScopeWork: () => Effect.succeed(false),
+      }),
+      Layer.succeed(SecretResolver.SecretResolver, {
+        label: (provider) => Effect.succeed(provider),
+        read: (references) => Effect.succeed(references.map(() => undefined)),
+        invalidate: () => Effect.void,
+      }),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            requests.push(new URL(request.url).host);
+            return HttpClientResponse.fromWeb(request, Response.json({ files: [] }));
+          }),
+        ),
+      ),
+      NodeCrypto.layer,
+    ]),
+  );
+});
+
 it.effect("keeps an account's last good reading when the hub's next read of it is refused", () => {
   let refused = true;
   let workspace = "account-a";

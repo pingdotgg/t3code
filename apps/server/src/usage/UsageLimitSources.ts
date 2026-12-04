@@ -32,6 +32,7 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
+import { isSecretRedaction } from "../settingsSecrets.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 
@@ -138,7 +139,10 @@ export const make = Effect.gen(function* () {
     config: UsageLimitSourceConfig,
   ) {
     const resolved = yield* resolveSettingsSecrets(secrets, UsageLimitSourceConfig, config);
-    return settingsSecretLiteral(resolved.managementKey);
+    const value = settingsSecretLiteral(resolved.managementKey);
+    // A settings file copied from another machine keeps the redaction marker where that machine's
+    // stored key was. Sending it, or storing it, gives the hub a credential it can never accept.
+    return isSecretRedaction(value) ? "" : value;
   });
   const stateRef = yield* Ref.make<ReadonlyArray<UsageLimitSourceSnapshot>>([]);
   const changes = yield* Effect.acquireRelease(
