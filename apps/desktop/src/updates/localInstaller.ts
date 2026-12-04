@@ -29,7 +29,7 @@ export function decodeLocalInstallerManifest(value: unknown): LocalInstallerMani
     !/^0\.0\.\d+$/.test(manifest.version) ||
     typeof manifest.artifact !== "string" ||
     NodePath.basename(manifest.artifact) !== manifest.artifact ||
-    !manifest.artifact.endsWith(".dmg") ||
+    !/\.(dmg|exe)$/.test(manifest.artifact) ||
     manifest.artifact.includes("\\") ||
     typeof manifest.sha256 !== "string" ||
     !/^[a-f0-9]{64}$/.test(manifest.sha256) ||
@@ -75,11 +75,15 @@ export function directorySource(directory: string): LocalInstallerSource {
 }
 
 /** Builds published as files under one HTTPS address, such as a GitHub release. */
-export function feedSource(feed: string, cache: string): LocalInstallerSource {
+export function feedSource(
+  feed: string,
+  cache: string,
+  manifestName = "latest.json",
+): LocalInstallerSource {
   const address = (name: string) => `${feed.replace(/\/+$/, "")}/${encodeURIComponent(name)}`;
   return {
     async manifest() {
-      const response = await fetch(address("latest.json"), { cache: "no-store" });
+      const response = await fetch(address(manifestName), { cache: "no-store" });
       if (!response.ok) throw new Error(`The update feed answered ${response.status}.`);
       return response.json();
     },
@@ -109,7 +113,7 @@ export function feedSource(feed: string, cache: string): LocalInstallerSource {
         await NodeFSP.rename(partial, artifact);
       }
       for (const name of await NodeFSP.readdir(cache))
-        if (/\.dmg(\.part)?$/.test(name) && name !== manifest.artifact)
+        if (/\.(dmg|exe)(\.part)?$/.test(name) && name !== manifest.artifact)
           await NodeFSP.rm(NodePath.join(cache, name), { force: true });
       return artifact;
     },
@@ -274,6 +278,25 @@ export function macLocalInstallerHost(input: {
       );
       await NodeEvents.EventEmitter.once(helper, "spawn");
       helper.unref();
+      input.quit();
+    },
+  };
+}
+
+export function windowsLocalInstallerHost(input: { quit: () => void }): LocalInstallerHost {
+  return {
+    async stage(artifactPath) {
+      if (!artifactPath.endsWith(".exe")) throw new Error("Expected a Windows installer.");
+      return artifactPath;
+    },
+    async swapAndRelaunch(installer) {
+      const child = NodeChildProcess.spawn(installer, [], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: false,
+      });
+      await NodeEvents.EventEmitter.once(child, "spawn");
+      child.unref();
       input.quit();
     },
   };

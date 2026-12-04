@@ -98,7 +98,14 @@ it("does not offer the installed build or an older local build", async () => {
 
 it("rejects manifests that escape the local installer directory", async () => {
   await using data = await fixture();
-  for (const artifact of ["../other.dmg", "/other.dmg", "..\\other.dmg", "other.app"]) {
+  for (const artifact of [
+    "../other.dmg",
+    "/other.dmg",
+    "..\\other.dmg",
+    "../other.exe",
+    "..\\other.exe",
+    "other.app",
+  ]) {
     expect(() => decodeLocalInstallerManifest({ ...data.manifest, artifact })).toThrow();
   }
 });
@@ -184,35 +191,51 @@ async function feedFixture(files: Record<string, string>) {
   };
 }
 
-function feedFiles(contents: string, published = contents) {
+function feedFiles(contents: string, published = contents, extension = "dmg") {
   const manifest = {
     version: "0.0.200",
-    artifact: "T3 Code 0.0.200.dmg",
+    artifact: `T3 Code 0.0.200.${extension}`,
     sha256: NodeCrypto.createHash("sha256").update(published).digest("hex"),
     changes: ["Shared builds update themselves"],
   };
-  return { "latest.json": JSON.stringify(manifest), [manifest.artifact]: contents };
+  return {
+    [extension === "exe" ? "latest-win-x64.json" : "latest.json"]: JSON.stringify(manifest),
+    [manifest.artifact]: contents,
+  };
 }
 
-it("downloads a published build once, reports progress, and drops older downloads", async () => {
-  await using data = await feedFixture(feedFiles("published installer"));
-  await NodeFSP.writeFile(NodePath.join(data.cache, "T3 Code 0.0.100.dmg"), "previous");
-  const host = fakeHost();
-  const updater = new LocalInstaller(feedSource(data.feed, data.cache), "0.0.100", host);
-  const progress = vi.fn();
-  updater.on("download-progress", progress);
-  await updater.checkForUpdates();
-  await updater.downloadUpdate();
-  const artifact = NodePath.join(data.cache, "T3 Code 0.0.200.dmg");
-  expect(host.stage).toHaveBeenCalledWith(artifact, "0.0.200");
-  expect(await NodeFSP.readFile(artifact, "utf8")).toBe("published installer");
-  expect(progress).toHaveBeenLastCalledWith({ percent: 100 });
-  expect(await NodeFSP.readdir(data.cache)).toEqual(["T3 Code 0.0.200.dmg"]);
-  progress.mockClear();
-  await updater.downloadUpdate();
-  expect(progress).not.toHaveBeenCalled();
-  expect(host.stage).toHaveBeenCalledTimes(2);
-});
+it.each(["dmg", "exe"])(
+  "downloads a published %s build once, reports progress, and drops older downloads",
+  async (extension) => {
+    await using data = await feedFixture(
+      feedFiles("published installer", "published installer", extension),
+    );
+    await NodeFSP.writeFile(NodePath.join(data.cache, "T3 Code 0.0.100.dmg"), "previous");
+    const host = fakeHost();
+    const updater = new LocalInstaller(
+      feedSource(
+        data.feed,
+        data.cache,
+        extension === "exe" ? "latest-win-x64.json" : "latest.json",
+      ),
+      "0.0.100",
+      host,
+    );
+    const progress = vi.fn();
+    updater.on("download-progress", progress);
+    await updater.checkForUpdates();
+    await updater.downloadUpdate();
+    const artifact = NodePath.join(data.cache, `T3 Code 0.0.200.${extension}`);
+    expect(host.stage).toHaveBeenCalledWith(artifact, "0.0.200");
+    expect(await NodeFSP.readFile(artifact, "utf8")).toBe("published installer");
+    expect(progress).toHaveBeenLastCalledWith({ percent: 100 });
+    expect(await NodeFSP.readdir(data.cache)).toEqual([`T3 Code 0.0.200.${extension}`]);
+    progress.mockClear();
+    await updater.downloadUpdate();
+    expect(progress).not.toHaveBeenCalled();
+    expect(host.stage).toHaveBeenCalledTimes(2);
+  },
+);
 
 it("discards a published build that does not match its checksum", async () => {
   await using data = await feedFixture(feedFiles("tampered", "published installer"));

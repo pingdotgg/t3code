@@ -1,0 +1,44 @@
+name: Usage Build for Windows
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing usage-build-0.0.<build> release tag"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'usage-build-')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - uses: voidzero-dev/setup-vp@v1
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - run: vp i
+      - name: Build unsigned Windows installer
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^usage-build-(0\.0\.\d+)$') { throw 'Invalid Usage Build tag' }
+          $env:T3_USAGE_VERSION = $Matches[1]
+          node scripts/build-usage-windows.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Attach Windows installer and update manifest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload $env:RELEASE_TAG .t3/usage-windows/*.exe .t3/usage-windows/latest-win-x64.json --repo $env:GITHUB_REPOSITORY --clobber

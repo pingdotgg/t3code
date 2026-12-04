@@ -173,7 +173,7 @@ it.effect("opens a bounded panel from the tray, updates it, and releases it on d
       window.webContents.emit("did-finish-load");
       await vi.waitFor(() =>
         expect(window.setBounds).toHaveBeenLastCalledWith(
-          expect.objectContaining({ width: 328, height: 240 }),
+          expect.objectContaining({ width: 400, height: 240 }),
         ),
       );
       expect(window.show).toHaveBeenCalledOnce();

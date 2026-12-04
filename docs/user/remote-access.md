@@ -468,3 +468,23 @@ history, and saved connections are kept, and you keep working through pairing, T
 
 Switch **Local environment** back on in the same place to restart with your previous local
 settings.
+
+## Keep project files on two machines
+
+In builds that include file sync, enable **Linked environments** under **Settings → Labs**
+on both machines and create a full-access link under **Settings → Environments**.
+Register the same Git repository once on each machine. Select one environment and project
+in Settings, then choose the other machine under **Source control → Sync files with another machine**.
+Configure this on one machine only; it copies changes in both directions while both servers are running.
+Choose **Off** to stop. Existing files stay on both machines.
+
+The first sync combines files from both folders. Later edits and deletions copy automatically.
+When both copies of a file change, the initiating machine's version stays at the original path;
+the other version is saved beside it as a `.t3-conflict-…` file on both machines.
+Settings shows recent conflicts and connection errors. Compare the copies, edit the original,
+and remove the conflict copy when finished. Files over 16 MiB, ignored files, Git history,
+and separate thread worktrees do not sync. Branch switches remain independent.
+
+To see and control chats from either computer, add both environments to each app's connections.
+A chat and its running agent stay on the environment where they started; file sync does not
+copy chat databases or move a running agent. Both computers need a build that includes file sync.

@@ -86,6 +86,10 @@ export function createSourceControlEnvironmentAtoms<R, E>(
       label: "environment-data:source-control:sign-in-cancel",
       tag: WS_METHODS.sourceControlSignInCancel,
     }),
+    fileSync: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:project-file-sync",
+      tag: WS_METHODS.subscribeProjectFileSync,
+    }),
     projectClones: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:source-control:project-clones",
       tag: WS_METHODS.subscribeProjectClones,

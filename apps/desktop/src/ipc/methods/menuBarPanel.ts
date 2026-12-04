@@ -54,12 +54,12 @@ export function menuBarTitle(projects: readonly MenuBarProject[], unseenFinished
 type MenuBarItem = DesktopMenuBarSummary["items"][number];
 
 const SIZES = {
-  compact: { body: 11, small: 10, title: 13, pad: 8, gap: 6 },
-  comfortable: { body: 12, small: 11, title: 14, pad: 10, gap: 8 },
-  large: { body: 13, small: 12, title: 15, pad: 12, gap: 10 },
+  compact: { body: 12, small: 11, title: 14, pad: 9, gap: 7 },
+  comfortable: { body: 13, small: 12, title: 15, pad: 11, gap: 8 },
+  large: { body: 14, small: 13, title: 16, pad: 12, gap: 10 },
 } as const;
 
-export const MENU_BAR_PANEL_WIDTHS = { compact: 264, comfortable: 296, large: 328 } as const;
+export const MENU_BAR_PANEL_WIDTHS = { compact: 320, comfortable: 360, large: 400 } as const;
 
 const percent = (item: MenuBarItem) => Math.max(0, Math.min(100, item.usedPercent ?? 0));
 const shortReset = (reset: string | undefined) =>

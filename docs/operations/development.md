@@ -378,3 +378,9 @@ publish to the fork after pushing the commit. Shared builds read updates from
 that repository's latest release, rather than a directory on the builder's Mac.
 The release includes the install command. These builds are unsigned; use a signed
 and notarized build for distribution that requires Apple's trusted-app experience.
+
+The **Usage Build for Windows** workflow attaches an unsigned x64 NSIS installer and
+`latest-win-x64.json` to a published `usage-build-0.0.<build>` release. For an existing
+release, dispatch the workflow with its tag. Install that release's `.exe` once on Windows;
+subsequent builds use the same Update button and the Windows manifest in the shared feed.
+The Windows machine and Mac must both run the fork to use project file sync.

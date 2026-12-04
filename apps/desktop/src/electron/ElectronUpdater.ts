@@ -14,6 +14,7 @@ import {
   feedSource,
   LocalInstaller,
   macLocalInstallerHost,
+  windowsLocalInstallerHost,
 } from "../updates/localInstaller.ts";
 
 type AutoUpdater = typeof autoUpdater;
@@ -198,7 +199,7 @@ export const layer = Layer.effect(
   ElectronUpdater,
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
-    if (platform !== "darwin" || !app.isPackaged) return make;
+    if ((platform !== "darwin" && platform !== "win32") || !app.isPackaged) return make;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const configPath = path.join(process.resourcesPath, "local-updates.json");
@@ -225,14 +226,24 @@ export const layer = Layer.effect(
         ? path.join(app.getPath("userData"), "usage-build-updates")
         : config.directory;
     const installer = new LocalInstaller(
-      "feed" in config ? feedSource(config.feed, directory) : directorySource(config.directory),
+      "feed" in config
+        ? feedSource(
+            config.feed,
+            directory,
+            platform === "win32"
+              ? `latest-win-${yield* HostProcess.Architecture}.json`
+              : "latest.json",
+          )
+        : directorySource(config.directory),
       app.getVersion(),
-      macLocalInstallerHost({
-        appBundle: path.resolve(app.getPath("exe"), "../../.."),
-        directory,
-        pid: process.pid,
-        quit: () => app.quit(),
-      }),
+      platform === "win32"
+        ? windowsLocalInstallerHost({ quit: () => app.quit() })
+        : macLocalInstallerHost({
+            appBundle: path.resolve(app.getPath("exe"), "../../.."),
+            directory,
+            pid: process.pid,
+            quit: () => app.quit(),
+          }),
     );
     return ElectronUpdater.of({
       ...make,

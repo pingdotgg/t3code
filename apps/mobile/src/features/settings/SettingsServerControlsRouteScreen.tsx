@@ -1,3 +1,4 @@
+import { ProjectFileSyncSettings } from "./ProjectFileSyncSettings";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
@@ -62,7 +63,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
   ],
-  "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
+  "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge", "fileSyncEnvironmentId"],
   worktrees: [
     "newWorktreesStartFromOrigin",
     "worktreeSubmodules",
@@ -419,6 +420,15 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     onValueChange={(value) => write({ removeAgentCreditsOnMerge: value })}
                   />
                 </SettingsSection>
+                {projectSelected && targets.length === 1 && targets[0]?.projectId ? (
+                  <ProjectFileSyncSettings
+                    environmentId={targets[0].environment.environmentId}
+                    projectId={targets[0].projectId}
+                    value={uniform("fileSyncEnvironmentId") ?? null}
+                    disabled={disabledFor("fileSyncEnvironmentId")}
+                    onChange={(value) => write({ fileSyncEnvironmentId: value })}
+                  />
+                ) : null}
                 <SettingsSection title="Default branch">
                   <SettingsSwitchRow
                     icon="arrow.down.circle"

@@ -2854,7 +2854,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       : { asarUnpack: ["**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}"] }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
-      ...(platform === "mac" && Option.isSome(localUpdateConfig)
+      ...((platform === "mac" || platform === "win") && Option.isSome(localUpdateConfig)
         ? [{ from: localUpdateConfig.value, to: "local-updates.json" }]
         : []),
       ...(platform === "mac" ? MAC_DICTATION_EXTRA_RESOURCES : []),

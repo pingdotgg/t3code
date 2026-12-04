@@ -39,14 +39,18 @@ fi
 name="$(basename "$bundle" .app)"
 target="${T3_USAGE_BUILD_APPLICATIONS:-/Applications}/$name.app"
 
-if pgrep -xq "$name"; then
+is_running() {
+  [ "$(osascript -e 'on run argv' -e 'return running of application (item 1 of argv)' -e 'end run' "$target")" = "true" ]
+}
+
+if is_running; then
   echo "Closing the running copy..."
   osascript -e "quit app \"$name\"" >/dev/null 2>&1 || true
   for _ in $(seq 1 60); do
-    pgrep -xq "$name" || break
+    is_running || break
     sleep 0.5
   done
-  if pgrep -xq "$name"; then
+  if is_running; then
     echo "$name is still running. Quit it, then run this again." >&2
     exit 1
   fi

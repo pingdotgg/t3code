@@ -8,6 +8,7 @@ import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 
+import { ProjectFileSyncSettings } from "./ProjectFileSyncSettings";
 import { useClientSettings } from "../../hooks/useSettings";
 import {
   defaultModelSelectionsAreMixed,
@@ -413,6 +414,14 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         </>
       ) : (
         <>
+          {isProjectScope && targets.length === 1 && target?.projectId ? (
+            <ProjectFileSyncSettings
+              environmentId={target.environmentId}
+              projectId={target.projectId}
+              value={settings.fileSyncEnvironmentId}
+              onChange={(value) => updateSettings({ fileSyncEnvironmentId: value })}
+            />
+          ) : null}
           <SettingsRow
             serverScoped
             settingKeys={["defaultAutoPull"]}
