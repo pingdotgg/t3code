@@ -217,6 +217,22 @@ describe("incoming native shares", () => {
     expect(hasIncomingShareContent(result)).toBe(false);
   });
 
+  it("reports an empty shared image without calling it oversized", async () => {
+    const removeOwnedFile = vi.fn(async (_uri: string) => undefined);
+
+    const result = await buildIncomingShareDraft({
+      id: "share-empty-img",
+      createdAt: "2026-07-15T10:00:00.000Z",
+      payloads: [{ shareType: "image", value: "file:///shared/empty.png", mimeType: "image/png" }],
+      resolvedPayloads: [],
+      fileReader: { readBase64: async () => "", removeOwnedFile },
+    });
+
+    expect(result.attachments).toEqual([]);
+    expect(result.warnings).toEqual(["'empty.png' is empty or could not be read."]);
+    expect(removeOwnedFile).toHaveBeenCalledWith("file:///shared/empty.png");
+  });
+
   it("keeps a shared PDF on disk without converting its contents to base64", async () => {
     const file: SharePayload = {
       shareType: "file",
