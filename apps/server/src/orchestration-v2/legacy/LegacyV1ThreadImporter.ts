@@ -627,6 +627,14 @@ const make = Effect.gen(function* () {
             { discard: true },
           );
           yield* eventSink.write({ events });
+          // A settlement imported from V1 already had its settle script; see migration 128.
+          if (thread.settledOverride === "settled" && thread.settledAt !== null) {
+            yield* sql`
+              INSERT INTO settle_script_runs (thread_id, settled_at)
+              VALUES (${thread.id}, ${DateTime.formatIso(thread.settledAt)})
+              ON CONFLICT(thread_id) DO NOTHING
+            `;
+          }
           yield* sql`
             INSERT INTO orchestration_v2_legacy_imports (
               thread_id,

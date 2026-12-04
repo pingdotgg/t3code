@@ -570,8 +570,8 @@ export const make = Effect.gen(function* () {
       terminalId,
       onStartupPrompt: observed?.flushPartialLine ?? Effect.void,
     });
-    const { completionShell, commandLine } = yield* Effect.gen(function* () {
-      const shell = yield* terminalManager
+    const { completionShell, commandLine, shellPid } = yield* Effect.gen(function* () {
+      const opened = yield* terminalManager
         .open(
           {
             threadId: input.threadId,
@@ -584,10 +584,11 @@ export const make = Effect.gen(function* () {
           { closeOnInterrupt: true },
         )
         .pipe(
-          Effect.andThen(() =>
-            terminalManager
-              .getShell({ threadId: input.threadId, terminalId })
-              .pipe(Effect.catchTags({ TerminalNotRunningError: () => Effect.succeed(null) })),
+          Effect.flatMap((snapshot) =>
+            terminalManager.getShell({ threadId: input.threadId, terminalId }).pipe(
+              Effect.catchTags({ TerminalNotRunningError: () => Effect.succeed(null) }),
+              Effect.map((shell) => ({ shell, pid: snapshot.pid })),
+            ),
           ),
           Effect.mapError(
             (cause) =>
@@ -598,9 +599,10 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
+      const { shell } = opened;
       if (shell === null) {
         yield* observed?.abandon ?? Effect.void;
-        return { completionShell: null, commandLine: null };
+        return { completionShell: null, commandLine: null, shellPid: null };
       }
       const completionShell = resolveCompletionShell(shell);
       let commandLine = script.command;
@@ -616,7 +618,7 @@ export const make = Effect.gen(function* () {
         );
       }
       echoedWrapperLines.push(...commandLine.split("\r").filter((line) => line.length > 0));
-      return { completionShell, commandLine };
+      return { completionShell, commandLine, shellPid: opened.pid };
     }).pipe(
       Effect.onError(() =>
         Effect.sync(() => {
@@ -644,6 +646,8 @@ export const make = Effect.gen(function* () {
               .write({
                 threadId: input.threadId,
                 terminalId,
+                // A shell that exited before this write would otherwise drop it without an error.
+                ...(shellPid === null ? {} : { expectedPid: shellPid }),
                 // macOS zsh garbles long typed-ahead multiline input; a live line editor takes it as one paste.
                 data: projectScriptTerminalInput(
                   shell === "ready" && completionShell === "posix" && commandLine.includes("\r")

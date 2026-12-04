@@ -17,6 +17,7 @@ import * as Statement from "effect/sql/Statement";
 
 import { listLinkedPullRequestThreads } from "../../pullRequest/linkedThreads.ts";
 import * as EventSink from "../EventSink.ts";
+import * as PendingSettleScripts from "../PendingSettleScripts.ts";
 import * as EventStore from "../EventStore.ts";
 import * as LegacyV1ThreadImporter from "./LegacyV1ThreadImporter.ts";
 import * as ProjectionReplay from "../testkit/ProjectionReplay.ts";
@@ -271,6 +272,38 @@ it.effect("imports legacy rows with malformed timestamps and keeps the archive m
       projection.messages.map((message) => message.text),
       ["Question"],
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("does not owe a settle script for a settlement imported from V1", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+    yield* sql`
+      INSERT INTO projection_projects (
+        project_id, title, workspace_root, scripts_json, created_at, updated_at
+      ) VALUES (
+        'project:settled', 'Legacy project', '/tmp/legacy-settled', '[]',
+        '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+      )
+    `;
+    yield* sql`
+      INSERT INTO projection_threads (
+        thread_id, project_id, title, model_selection_json, runtime_mode, interaction_mode,
+        worktree_path, created_at, updated_at, settled_override, settled_at
+      ) VALUES (
+        'thread:settled', 'project:settled', 'Legacy thread',
+        '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', 'default',
+        '/tmp/legacy-settled/worktree', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z',
+        'settled', '2026-01-02T00:00:00.000Z'
+      )
+    `;
+
+    yield* importer.reconcileShells;
+    const pending = yield* Effect.service(PendingSettleScripts.PendingSettleScripts).pipe(
+      Effect.provide(PendingSettleScripts.layer),
+    );
+    assert.deepStrictEqual(pending.unstarted, []);
   }).pipe(Effect.provide(layerTest)),
 );
 
