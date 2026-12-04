@@ -13,6 +13,7 @@ import {
   historyGapSeamsByRow,
   mergeOlderHistoryIntoProjection,
   mergeOlderSubagentsIntoProjection,
+  shouldContinueLoadingEarlierHistory,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
@@ -796,5 +797,46 @@ describe("threadHistoryMerge", () => {
       { partialTimeline: true },
     );
     expect(hidden?.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual(["item-5"]);
+  });
+
+  it("keeps paging across notifications and agent turns when hasEarlierUserMessage is set", () => {
+    const notification = {
+      ...row(1),
+      item: {
+        ...row(1).item,
+        type: "notification" as const,
+        source: { kind: "monitor" as const },
+        outcome: "completed" as const,
+        summary: "Checks finished",
+      },
+    };
+    expect(
+      shouldContinueLoadingEarlierHistory({
+        items: [notification],
+        hasMoreHistory: true,
+        hasEarlierUserMessage: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldContinueLoadingEarlierHistory({
+        items: [notification],
+        hasMoreHistory: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldContinueLoadingEarlierHistory({
+        items: [row(1)],
+        hasMoreHistory: true,
+        detached: true,
+        hasEarlierUserMessage: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldContinueLoadingEarlierHistory({
+        items: [row(1)],
+        hasMoreHistory: false,
+        hasEarlierUserMessage: true,
+      }),
+    ).toBe(false);
   });
 });

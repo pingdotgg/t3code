@@ -1,7 +1,9 @@
 import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2Subagent,
+  OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
 
@@ -394,4 +396,34 @@ export function historyGapSeamsByRow<Row extends { readonly id: string }>(
 
 export function shouldShowLoadEarlierControl(history: ThreadHistoryMeta): boolean {
   return history.hasMoreHistory || history.error !== null;
+}
+
+// Steers join a running turn; every other user message opens one. The timeline shows every
+// notification as a response boundary, whether it opened its run or arrived mid-run.
+function startsTurn(item: OrchestrationV2TurnItem): boolean {
+  return (
+    item.type === "notification" ||
+    (item.type === "user_message" &&
+      item.inputIntent !== "steer" &&
+      item.inputIntent !== "promoted_queued_to_steer")
+  );
+}
+
+/**
+ * Whether "Load earlier" should fetch another page to reach the preceding user message
+ * (or, when none exists earlier, an agent turn or notification boundary).
+ */
+export function shouldContinueLoadingEarlierHistory(
+  page: Pick<
+    OrchestrationV2ThreadHistoryPage,
+    "items" | "hasMoreHistory" | "detached" | "hasEarlierUserMessage"
+  >,
+): boolean {
+  if (page.detached === true || !page.hasMoreHistory) {
+    return false;
+  }
+  if (page.hasEarlierUserMessage === true) {
+    return true;
+  }
+  return !page.items.some(({ item }) => startsTurn(item));
 }

@@ -62,6 +62,7 @@ import {
   mergeOlderHistoryIntoProjection,
   mergeOlderSubagentsIntoProjection,
   oldestHistorySeam,
+  shouldContinueLoadingEarlierHistory,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
@@ -110,17 +111,6 @@ function formatHistoryError(error: unknown): string {
     return error.message;
   }
   return HISTORY_LOAD_ERROR;
-}
-
-// Steers join a running turn; every other user message opens one. The timeline shows every
-// notification as a response boundary, whether it opened its run or arrived mid-run.
-function startsTurn(item: OrchestrationV2TurnItem): boolean {
-  return (
-    item.type === "notification" ||
-    (item.type === "user_message" &&
-      item.inputIntent !== "steer" &&
-      item.inputIntent !== "promoted_queued_to_steer")
-  );
 }
 
 function historyMetaFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot): ThreadHistoryMeta {
@@ -888,6 +878,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         if (Result.isFailure(pageResult))
           return yield* failLoad(formatHistoryError(pageResult.failure));
         const page = pageResult.success;
+        const closesGap =
+          fromGap &&
+          gap !== undefined &&
+          page.items.some(
+            (row) =>
+              row.item.type !== "run_interrupt_request" && row.item.ordinal <= gap.afterOrdinal,
+          );
         const keepPaging =
           workAnchorId !== undefined
             ? page.nextCursor !== null
@@ -895,7 +892,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               page.hasMoreHistory &&
               (jumping
                 ? !page.items.some(({ item }) => reachesTarget(item))
-                : !fromGap && !page.items.some(({ item }) => startsTurn(item)));
+                : !closesGap && shouldContinueLoadingEarlierHistory(page));
         if (keepPaging && (page.nextCursor === null || page.nextCursor === fetchCursor))
           return yield* failLoad(
             workAnchorId === undefined
@@ -930,12 +927,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   workAnchorId !== undefined
                     ? { ...history, expanded: true }
                     : placed
-                      ? applyHistoryRangeMeta(
-                          history,
-                          projection.visibleTurnItems,
-                          entry,
-                          pageCursor,
-                        )
+                      ? {
+                          ...applyHistoryRangeMeta(
+                            history,
+                            projection.visibleTurnItems,
+                            entry,
+                            pageCursor,
+                          ),
+                          loading: keepPaging,
+                        }
                       : { ...applyHistoryPageMeta(history, entry), loading: keepPaging };
                 projection = mergeOlderSubagentsIntoProjection(
                   mergeOlderHistoryIntoProjection(

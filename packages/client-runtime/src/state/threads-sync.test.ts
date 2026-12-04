@@ -1367,6 +1367,145 @@ describe("EnvironmentThreads", () => {
         expect(requests).toEqual(expected);
       }),
     );
+    it.effect(
+      "keeps paging past notifications and agent turns when hasEarlierUserMessage is set",
+      () =>
+        Effect.gen(function* () {
+          const notice = boundary({
+            type: "notification",
+            source: { kind: "delegated_task", taskIds: [] },
+            outcome: "completed",
+            summary: "Checks finished",
+          });
+          const agentPrompt = message("turn_start", "agent", "agent-turn", 1);
+          const userPrompt = message("turn_start", "user", "opener", 0);
+          const pages: Record<
+            string,
+            {
+              readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+              readonly nextCursor: string | null;
+              readonly hasEarlierUserMessage?: true;
+            }
+          > = {
+            "3": {
+              items: [notice as OrchestrationV2TurnItem],
+              nextCursor: "2",
+              hasEarlierUserMessage: true,
+            },
+            "2": {
+              items: [agentPrompt as OrchestrationV2TurnItem],
+              nextCursor: "1",
+              hasEarlierUserMessage: true,
+            },
+            "1": { items: [userPrompt as OrchestrationV2TurnItem], nextCursor: "0" },
+          };
+          const requests: string[] = [];
+          const harness = yield* makeHarness({
+            cached: cachedItem(command("tail", "completed", 0, 3)),
+            cachedHistory: { historyCursor: "3", hasMoreHistory: true },
+            historyHttpClient: HttpClient.make((request, url) => {
+              const cursor = url.searchParams.get("cursor")!;
+              requests.push(cursor);
+              const entry = pages[cursor]!;
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                    items: entry.items.map(localRow),
+                    nextCursor: entry.nextCursor,
+                    hasMoreHistory: entry.nextCursor !== null,
+                    ...(entry.hasEarlierUserMessage ? { hasEarlierUserMessage: true } : {}),
+                  }),
+                ),
+              );
+            }),
+          });
+          expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
+          expect(requests).toEqual(["3", "2", "1"]);
+          const state = yield* SubscriptionRef.get(harness.threadState);
+          expect(
+            Option.getOrThrow(state.data).visibleTurnItems.some(
+              (row) => row.sourceItemId === userPrompt.id,
+            ),
+          ).toBe(true);
+          expect(state.history.loading).toBe(false);
+        }),
+    );
+
+    it.effect("pages through a gap until reaching a user message or closing the gap", () =>
+      Effect.gen(function* () {
+        const retainedStop = boundary(
+          { type: "run_interrupt_request", message: "Stop" },
+          "retained-stop",
+          5,
+        );
+        const notice = boundary(
+          {
+            type: "notification",
+            source: { kind: "monitor" },
+            outcome: "completed",
+            summary: "Update",
+          },
+          "notice-in-gap",
+          50,
+        );
+        const userInGap = message("turn_start", "user", "user-in-gap", 30);
+        const above = command("above-gap", "completed", 0, 10);
+        const below = command("below-gap", "completed", 0, 100);
+        const requests: string[] = [];
+        const harness = yield* makeHarness({
+          cached: cachedItem(below),
+          cachedHistory: { historyCursor: "gap-100", hasMoreHistory: true },
+          historyHttpClient: HttpClient.make((request, url) => {
+            const cursor = url.searchParams.get("cursor")!;
+            requests.push(cursor);
+            const body =
+              cursor === "gap-100" && url.searchParams.get("detach") === "1"
+                ? {
+                    snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                    items: [localRow(above, 0)],
+                    nextCursor: null,
+                    hasMoreHistory: false,
+                    detached: true as const,
+                  }
+                : cursor === "gap-100"
+                  ? {
+                      snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                      items: [
+                        localRow(retainedStop as OrchestrationV2TurnItem, 0),
+                        localRow(notice as OrchestrationV2TurnItem, 1),
+                      ],
+                      nextCursor: "gap-50",
+                      hasMoreHistory: true,
+                      hasEarlierUserMessage: true as const,
+                    }
+                  : {
+                      snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                      items: [localRow(userInGap as OrchestrationV2TurnItem, 0)],
+                      nextCursor: "gap-30",
+                      hasMoreHistory: true,
+                    };
+            return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body)));
+          }),
+        });
+        expect(yield* harness.loadEarlier(above.id, { detach: true })).toEqual({ _tag: "loaded" });
+        requests.length = 0;
+        expect(yield* harness.loadEarlier(undefined, { gapSeamItemId: below.id })).toEqual({
+          _tag: "loaded",
+        });
+        expect(requests).toEqual(["gap-100", "gap-50"]);
+        const state = yield* SubscriptionRef.get(harness.threadState);
+        expect(
+          Option.getOrThrow(state.data).visibleTurnItems.map((row) => row.sourceItemId),
+        ).toEqual([retainedStop.id, above.id, userInGap.id, notice.id, below.id]);
+        expect(state.history.loading).toBe(false);
+        expect(state.history.gaps).toEqual([
+          { seamItemId: userInGap.id, ordinal: 30, afterOrdinal: 10, cursor: "gap-30" },
+        ]);
+      }),
+    );
+
     it.effect("loads deferred work on demand and resumes a failed page", () =>
       Effect.gen(function* () {
         const anchor = {

@@ -3,6 +3,8 @@ import * as NodeTimersPromises from "node:timers/promises";
 import {
   EnvironmentId,
   EventId,
+  TurnItemId,
+  type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadStreamItem,
   type PeerLinkClientPairingResult,
@@ -240,6 +242,81 @@ it.effect("brings back the turns a closed view had loaded when it opens again", 
     ]);
     expect(asked).toEqual(["before-recent", "before-latest", "before-recent"]);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "continues loading earlier linked history past notifications until a user message arrives",
+  () =>
+    Effect.gen(function* () {
+      const prompt = v2MessageRow("Prompt", 1);
+      const noticeId = TurnItemId.make("Notice");
+      const notice: OrchestrationV2ProjectedTurnItem = {
+        position: 0,
+        visibility: "local",
+        sourceThreadId: prompt.sourceThreadId,
+        sourceItemId: noticeId,
+        item: {
+          id: noticeId,
+          threadId: prompt.sourceThreadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "completed",
+          title: null,
+          startedAt: v2Now,
+          completedAt: v2Now,
+          updatedAt: v2Now,
+          type: "notification",
+          source: { kind: "monitor" },
+          outcome: "completed",
+          summary: "Update",
+        },
+      };
+      const asked: string[] = [];
+      const views = yield* Queue.unbounded<LinkedThreadView>();
+      yield* followLinkedThread({
+        items: Stream.make(snapshot(1, "cursor-2")).pipe(Stream.concat(Stream.never)),
+        historyPage: (cursor) =>
+          Effect.sync((): OrchestrationV2ThreadHistoryPage => {
+            asked.push(cursor);
+            if (cursor === "cursor-2") {
+              return {
+                snapshotSequence: 1,
+                items: [notice],
+                nextCursor: "cursor-1",
+                hasMoreHistory: true,
+                hasEarlierUserMessage: true,
+              };
+            }
+            return {
+              snapshotSequence: 1,
+              items: [prompt],
+              nextCursor: "cursor-0",
+              hasMoreHistory: true,
+            };
+          }),
+      }).pipe(
+        Stream.runForEach((view) => Queue.offer(views, view)),
+        Effect.forkScoped,
+      );
+
+      const shown = yield* Queue.take(views);
+      shown.loadEarlier();
+      let settled = yield* Queue.take(views);
+      while (settled.history.loading || asked.length < 2) {
+        settled = yield* Queue.take(views);
+      }
+      expect(asked).toEqual(["cursor-2", "cursor-1"]);
+      expect(settled.thread.projection?.visibleTurnItems.map((row) => row.sourceItemId)).toEqual([
+        prompt.sourceItemId,
+        notice.sourceItemId,
+      ]);
+      expect(settled.thread.historyCursor).toBe("cursor-0");
+    }).pipe(Effect.scoped),
 );
 
 describe("connectLinkedEnvironment", () => {
