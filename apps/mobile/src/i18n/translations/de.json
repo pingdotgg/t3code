@@ -12859,5 +12859,8 @@
   "0ee67c40e79362f8": "Arbeitsordner fehlt",
   "2df76011417604dd": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
-  "6837963e9a802a65": "Aktueller Ordner"
+  "6837963e9a802a65": "Aktueller Ordner",
+  "db2ab9179ba7afa9": "Server konnte nicht gestoppt werden",
+  "09592a930d28bb13": "Server",
+  "09756246b4f00416": ["localhost:", ["port"], " stoppen"]
 }

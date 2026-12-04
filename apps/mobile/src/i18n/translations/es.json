@@ -12822,5 +12822,8 @@
   "0ee67c40e79362f8": "Falta la carpeta de trabajo",
   "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
   "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
-  "6837963e9a802a65": "Carpeta actual"
+  "6837963e9a802a65": "Carpeta actual",
+  "db2ab9179ba7afa9": "No se pudo detener el servidor",
+  "09592a930d28bb13": "Servidores",
+  "09756246b4f00416": ["Detener localhost:", ["port"]]
 }

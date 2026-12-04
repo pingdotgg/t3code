@@ -12687,5 +12687,8 @@
   "0ee67c40e79362f8": "Arbetsmappen saknas",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "6837963e9a802a65": "Nuvarande mapp",
+  "db2ab9179ba7afa9": "Kunde inte stoppa servern",
+  "09592a930d28bb13": "Servrar",
+  "09756246b4f00416": ["Stoppa localhost:", ["port"]]
 }

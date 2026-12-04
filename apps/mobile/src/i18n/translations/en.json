@@ -12614,5 +12614,8 @@
   "0ee67c40e79362f8": "Workspace folder missing",
   "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
-  "6837963e9a802a65": "Current folder"
+  "6837963e9a802a65": "Current folder",
+  "db2ab9179ba7afa9": "Could not stop server",
+  "09592a930d28bb13": "Servers",
+  "09756246b4f00416": ["Stop localhost:", ["port"]]
 }

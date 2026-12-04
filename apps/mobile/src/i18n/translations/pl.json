@@ -13858,5 +13858,8 @@
   "0ee67c40e79362f8": "Brak folderu roboczego",
   "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
-  "6837963e9a802a65": "Bieżący folder"
+  "6837963e9a802a65": "Bieżący folder",
+  "db2ab9179ba7afa9": "Nie udało się zatrzymać serwera",
+  "09592a930d28bb13": "Serwery",
+  "09756246b4f00416": ["Zatrzymaj localhost:", ["port"]]
 }
