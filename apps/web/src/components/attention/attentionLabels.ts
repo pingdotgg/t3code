@@ -1,6 +1,6 @@
 import type { AttentionReason } from "@t3tools/client-runtime/state/attention-ranking";
 import type { AttentionMatcher } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, part, plural } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -33,13 +33,13 @@ export function attentionAskLine(
   if (detail === null || detail.length === 0) return attentionKindLabel(kind, resolve);
   switch (kind) {
     case "approval":
-      return resolve(msg("Approve: {detail}"), { detail });
+      return resolve(msg`Approve: ${{ detail }}`);
     case "input":
-      return resolve(msg("Answer: {detail}"), { detail });
+      return resolve(msg`Answer: ${{ detail }}`);
     case "plan":
-      return resolve(msg("Review plan: {detail}"), { detail });
+      return resolve(msg`Review plan: ${{ detail }}`);
     case "failed":
-      return resolve(msg("Failed: {detail}"), { detail });
+      return resolve(msg`Failed: ${{ detail }}`);
     default:
       return detail;
   }
@@ -57,36 +57,32 @@ const signed = (points: number) => (points > 0 ? `+${points}` : `${points}`);
 export function attentionReasonLine(reason: AttentionReason, resolve: MessageResolver): string {
   switch (reason.code) {
     case "signal":
-      return resolve(msg("{label} ({points})"), {
-        label: attentionKindLabel(reason.kind, resolve),
-        points: signed(reason.points),
-      });
-    case "age":
-      return resolve(msg("Waiting {hours, plural, one {# hour} other {# hours}} ({points})"), {
-        hours: Math.floor(reason.hours),
-        points: signed(reason.points),
-      });
-    case "weight":
       return resolve(
-        msg(
-          "{direction, select, more {Your rule: more like} other {Your rule: less like}} {rule} ({points})",
-        ),
-        {
-          direction: reason.direction,
-          rule: formatAttentionMatcher(reason.match),
-          points: signed(reason.points),
-        },
+        msg`${{ label: attentionKindLabel(reason.kind, resolve) }} (${{ points: signed(reason.points) }})`,
       );
+    case "age":
+      return resolve(
+        msg`${plural(
+          { hours: Math.floor(reason.hours) },
+          {
+            one: part`Waiting ${{ hours: Math.floor(reason.hours) }} hour (${{ points: signed(reason.points) }})`,
+            other: part`Waiting ${{ hours: Math.floor(reason.hours) }} hours (${{ points: signed(reason.points) }})`,
+          },
+        )}`,
+      );
+    case "weight":
+      return reason.direction === "more"
+        ? resolve(
+            msg`Your rule: more like ${{ rule: formatAttentionMatcher(reason.match) }} (${{ points: signed(reason.points) }})`,
+          )
+        : resolve(
+            msg`Your rule: less like ${{ rule: formatAttentionMatcher(reason.match) }} (${{ points: signed(reason.points) }})`,
+          );
     case "learning":
-      return resolve(msg("You acted on {acted} of {total} like this, {feature} ({points})"), {
-        acted: reason.acted,
-        total: reason.total,
-        feature: reason.feature,
-        points: signed(reason.points),
-      });
+      return resolve(
+        msg`You acted on ${{ acted: reason.acted }} of ${{ total: reason.total }} like this, ${{ feature: reason.feature }} (${{ points: signed(reason.points) }})`,
+      );
     case "mute":
-      return resolve(msg("Muted by your rule: {rule}"), {
-        rule: formatAttentionMatcher(reason.match),
-      });
+      return resolve(msg`Muted by your rule: ${{ rule: formatAttentionMatcher(reason.match) }}`);
   }
 }

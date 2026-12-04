@@ -30,9 +30,11 @@ import {
   type PullRequestState,
   PullRequestOperationError,
   PullRequestSummary,
+  type ThreadPullRequestLink,
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { persistPullRequestStats } from "./pullRequestStatsPersistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
@@ -42,6 +44,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
   type AtomCommand,
+  awaitAtomResult,
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -51,6 +54,7 @@ import {
   type QueryAnswerHandler,
 } from "./runtime.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
+import { resendAfterSocketLoss } from "../operations/commands.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -411,6 +415,76 @@ function samePullRequest(reader: PullRequestRef, acted: PullRequestRef) {
     reader.number === acted.number &&
     reader.expectedAccountId === acted.expectedAccountId
   );
+}
+
+type PullRequestStatusOrder = Pick<PullRequestSummary, "state" | "updatedAt" | "observedAt">;
+
+/** Positive when `incoming` is the newer answer: merged is final, then the host's date, then arrival. */
+export function comparePullRequestSummaries(
+  current: PullRequestStatusOrder,
+  incoming: PullRequestStatusOrder,
+): number {
+  const merged = Number(incoming.state === "merged") - Number(current.state === "merged");
+  if (merged !== 0) return merged;
+  const updated = Date.parse(incoming.updatedAt) - Date.parse(current.updatedAt);
+  if (updated !== 0) return updated;
+  if (current.observedAt === undefined && incoming.observedAt === undefined) return 0;
+  return (incoming.observedAt ?? -Infinity) - (current.observedAt ?? -Infinity);
+}
+
+export function newestPullRequestSummary(
+  current: PullRequestSummary | null,
+  observed: PullRequestSummary | null,
+): PullRequestSummary | null {
+  if (current === null) return observed;
+  if (observed === null) return current;
+  return comparePullRequestSummaries(current, observed) >= 0 ? observed : current;
+}
+
+export type ObservedPullRequestStatus = Pick<
+  PullRequestSummary,
+  "state" | "isDraft" | "title" | "updatedAt"
+>;
+
+/**
+ * Overlays each saved link snapshot with a host answer at least as new, so a pull request that
+ * merged since the thread last synced its links shows it. Returns `links` when nothing changes.
+ */
+export function reconcileThreadPullRequestSnapshots(
+  links: ReadonlyArray<ThreadPullRequestLink>,
+  observed: (link: ThreadPullRequestLink) => ObservedPullRequestStatus | undefined,
+): ReadonlyArray<ThreadPullRequestLink> {
+  let changed = false;
+  const next = links.map((link) => {
+    const snapshot = link.snapshot;
+    const answer = observed(link);
+    if (snapshot === null || answer === undefined) return link;
+    // Undated snapshots still count, so a saved merged state is never replaced by an open one.
+    const saved = {
+      state: snapshot.state,
+      updatedAt: snapshot.updatedAt ?? "1970-01-01T00:00:00.000Z",
+    };
+    if (comparePullRequestSummaries(saved, answer) < 0) return link;
+    const isDraft = answer.isDraft ?? snapshot.isDraft;
+    if (
+      answer.state === snapshot.state &&
+      isDraft === snapshot.isDraft &&
+      answer.title === snapshot.title
+    )
+      return link;
+    changed = true;
+    return {
+      ...link,
+      snapshot: {
+        ...snapshot,
+        state: answer.state,
+        isDraft,
+        title: answer.title,
+        updatedAt: answer.updatedAt,
+      },
+    };
+  });
+  return changed ? next : links;
 }
 
 export function applyPullRequestSummaryEdits(
@@ -1132,7 +1206,14 @@ export function createPullRequestEnvironmentAtoms<R, E>(
             detail: cause instanceof Error ? cause.message : "Could not choose a merge method.",
           }),
       });
-      preparedInput = { ...actionInput, mergeMethod };
+      // Without a head the caller showed, pin to the one this read judged mergeable.
+      preparedInput = {
+        ...actionInput,
+        mergeMethod,
+        ...(actionInput.expectedHeadSha === undefined && detail.headSha !== undefined
+          ? { expectedHeadSha: detail.headSha }
+          : {}),
+      };
     }
     return yield* routedRequest(WS_METHODS.pullRequestsRunAction, {
       ...preparedInput,
@@ -1308,7 +1389,9 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     diffFileContents: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:diff-file-contents",
       tag: WS_METHODS.pullRequestsDiffFileContents,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsDiffFileContents, input),
+      // A read is safe to resend, and the viewer keeps a failed load, so a line link would stop.
+      execute: (input) =>
+        resendAfterSocketLoss(routedRequest(WS_METHODS.pullRequestsDiffFileContents, input)),
       scheduler: commandScheduler,
       concurrency: {
         mode: "singleFlight",
@@ -1366,21 +1449,34 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         execute: runAction,
         onStart: (_target, registry) => readsInFlight(registry),
         // Loaded readers show the reply, or re-read when the host's reply lacked the pull request.
-        onSuccess: ({ environmentId, input }, registry, reply, readsBeforeSend) =>
-          applyActionReply(
+        onSuccess: Effect.fnUntraced(function* (
+          { environmentId, input },
+          registry,
+          reply,
+          readsBeforeSend: ReadonlySet<object> | undefined,
+        ) {
+          const reference = pullRequestReference(input);
+          yield* applyActionReply(
             registry,
             environmentId,
-            pullRequestReference(input),
+            reference,
             reply,
             readsBeforeSend ?? new Set(),
-          ).pipe(
-            // The re-read a bare reply starts would otherwise show the old state until it answers.
-            Effect.andThen(
-              reply === undefined
-                ? acceptEdit(registry, environmentId, actionEdit(input), true)
-                : Effect.void,
-            ),
-          ),
+          );
+          // The re-read a bare reply starts would otherwise show the old state until it answers.
+          if (reply === undefined)
+            yield* acceptEdit(registry, environmentId, actionEdit(input), true);
+          if (input.action !== "approve-workflows") return;
+          const query = checks({ environmentId, input: reference });
+          if (!registry.getNodes().get(query)?.listeners.size) return;
+          if (
+            Option.getOrUndefined(loadedValue<PullRequestChecks | null>(registry, query)) === null
+          )
+            return;
+          // A pending read may have started before GitHub applied the approval.
+          if (registry.get(query).waiting) registry.refresh(query);
+          yield* awaitAtomResult(registry, query, { refresh: true }).pipe(Effect.ignore);
+        }),
         scheduler: commandScheduler,
         concurrency: serialPerEnvironment,
       }),
@@ -1542,6 +1638,11 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         concurrency: serialPerEnvironment,
         onSuccess: (target, registry) =>
           acceptEdit(registry, target.environmentId, labelEdit(registry, target)),
+        // The host may have applied part of a change it then rejected.
+        onSettled: (target, registry, exit) =>
+          Effect.sync(() => {
+            if (Exit.isFailure(exit)) registry.refresh(labelCandidates(target));
+          }),
       }),
       labelEdit,
     ),

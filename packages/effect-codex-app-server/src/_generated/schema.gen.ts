@@ -20515,7 +20515,8 @@ export type V2GetAccountResponse__Account =
       readonly planType: V2GetAccountResponse__PlanType;
       readonly type: "chatgpt";
     }
-  | { readonly type: "amazonBedrock"; readonly usesCodexManagedCredentials?: boolean };
+  | { readonly type: "amazonBedrock"; readonly usesCodexManagedCredentials?: boolean }
+  | { readonly type: "gcp" };
 export const V2GetAccountResponse__Account = Schema.Union(
   [
     Schema.Struct({
@@ -20530,6 +20531,9 @@ export const V2GetAccountResponse__Account = Schema.Union(
       type: Schema.Literal("amazonBedrock").annotate({ title: "AmazonBedrockAccountType" }),
       usesCodexManagedCredentials: Schema.optionalKey(Schema.Boolean.annotate({ default: false })),
     }).annotate({ title: "AmazonBedrockAccount" }),
+    Schema.Struct({ type: Schema.Literal("gcp").annotate({ title: "GcpAccountType" }) }).annotate({
+      title: "GcpAccount",
+    }),
   ],
   { mode: "oneOf" },
 ).annotate({ identifier: "V2GetAccountResponse__Account" });
@@ -53340,13 +53344,15 @@ export const V2ModelVerificationNotification = Schema.Struct({
   verifications: Schema.Array(V2ModelVerificationNotification__ModelVerification),
 }).annotate({ title: "ModelVerificationNotification" });
 
-export type V2NullableGetAccountRateLimitsParams = V2NullableGetAccountRateLimitsParams__GetAccountRateLimitsParams | null;
+export type V2NullableGetAccountRateLimitsParams =
+  V2NullableGetAccountRateLimitsParams__GetAccountRateLimitsParams | null;
 export const V2NullableGetAccountRateLimitsParams = Schema.Union([
   V2NullableGetAccountRateLimitsParams__GetAccountRateLimitsParams,
   Schema.Null,
 ]).annotate({ title: "Nullable_GetAccountRateLimitsParams" });
 
-export type V2NullableGetAccountTokenUsageParams = V2NullableGetAccountTokenUsageParams__GetAccountTokenUsageParams | null;
+export type V2NullableGetAccountTokenUsageParams =
+  V2NullableGetAccountTokenUsageParams__GetAccountTokenUsageParams | null;
 export const V2NullableGetAccountTokenUsageParams = Schema.Union([
   V2NullableGetAccountTokenUsageParams__GetAccountTokenUsageParams,
   Schema.Null,

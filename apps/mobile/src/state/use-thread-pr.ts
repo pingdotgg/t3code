@@ -12,6 +12,10 @@ import { use, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
+import {
+  observePullRequestSummary,
+  useReconciledThreadPullRequests,
+} from "./pull-request-observations";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells } from "./threads";
 import { useEnvironmentQuery } from "./query";
@@ -49,7 +53,8 @@ const pullRequestSummaryAtom = createLinkedPullRequestSummaryAtomFamily(
   connectionAtomRuntime,
   undefined,
   ({ environmentId, input }, summary, registry) =>
-    Effect.sync(() =>
+    Effect.sync(() => {
+      observePullRequestSummary(registry, environmentId, summary);
       registry.update(pullRequestSnapshotsAtom, (current) =>
         rememberBounded(
           current,
@@ -57,8 +62,8 @@ const pullRequestSummaryAtom = createLinkedPullRequestSummaryAtomFamily(
           summary,
           MAX_PULL_REQUEST_SNAPSHOTS,
         ),
-      ),
-    ),
+      );
+    }),
 );
 
 export { type ThreadPr, type ThreadPrPresentation } from "./thread-pr-presentation";
@@ -85,24 +90,19 @@ export function useThreadPr(thread: EnvironmentThreadShell): ThreadPrPresentatio
     serverEnvironment.configValueAtom(thread.environmentId),
     (config) => config !== null,
   );
+  const pullRequests = useReconciledThreadPullRequests(thread.environmentId, thread.pullRequests);
   const { linkedPresentation, pullRequestRef } = useMemo(
     () =>
       resolveThreadPrSource(
         {
-          pullRequests: thread.pullRequests,
+          pullRequests,
           linkedPullRequest: thread.linkedPullRequest,
           branchPullRequest: thread.branchPullRequest,
         },
         supportsLinks,
         resolve,
       ),
-    [
-      thread.pullRequests,
-      thread.linkedPullRequest,
-      thread.branchPullRequest,
-      supportsLinks,
-      resolve,
-    ],
+    [pullRequests, thread.linkedPullRequest, thread.branchPullRequest, supportsLinks, resolve],
   );
   const key = pullRequestRef === null ? null : snapshotKey(thread.environmentId, pullRequestRef);
   // Select this row's entry so answers for other pull requests do not re-render it.

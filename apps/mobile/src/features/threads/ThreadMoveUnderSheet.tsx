@@ -62,14 +62,14 @@ function ThreadMoveUnderSheet(props: { threadKey: string; onClose: () => void })
           <SafeAreaView style={{ flex: 1 }}>
             <SheetHeader
               presentation="inline"
-              title={gt("Move under…", { $context: "nest this thread under another" })}
+              title={gt({ context: "nest this thread under another" })`Move under…`}
               onClose={props.onClose}
             />
             <ScrollView contentContainerClassName="pb-8">
               {currentParentKey !== null ? (
                 <MoveUnderRow
                   icon="arrow.turn.left.up"
-                  title={gt("Move to top level")}
+                  title={gt`Move to top level`}
                   onPress={() => move(null)}
                 />
               ) : null}

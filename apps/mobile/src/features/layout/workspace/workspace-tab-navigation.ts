@@ -270,7 +270,7 @@ export function workspaceTabNavigationState<
     const settings = settingsNavigationState(
       state,
       page,
-      undefined,
+      page && state.routes.find((route) => route.name === page)?.params,
       page === selections.settings ? selections.settingsKey : undefined,
     );
     const [home, list, current] = settings.routes;
@@ -283,7 +283,7 @@ export function workspaceTabNavigationState<
   }
   const home = state.routes.find((route) => route.name === "Home") ?? { name: "Home" };
   const detail =
-    options.columns && tab !== "usage"
+    options.columns && (tab === "threads" || tab === "pullRequests")
       ? detailRoute(state, tab, selections, options.check, options.seedPullRequest)
       : undefined;
   const routes = [keyed(home), ...(detail ? [keyedPage(detail)] : []), ...overlays];

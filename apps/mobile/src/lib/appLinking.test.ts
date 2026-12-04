@@ -1,7 +1,9 @@
+import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { NavigationState } from "@react-navigation/native";
 import {
+  FILE_PATH_LINK_PARAM,
   findLinkedRoute,
   findStackRoute,
   restoreDraftLinkState,
@@ -19,6 +21,7 @@ describe("shouldHandleAppLink", () => {
 
   it.each([
     "t3code://threads/env-1/thread-1",
+    "t3code-dev://threads/env-1/thread-1/files/packages/expo-development-client.ts",
     "t3code://pair?pairingUrl=x",
     "t3code-dev://settings/usage?tab=limits",
     "https://app.t3.codes/threads/env/thread?prompt=Fix%20expo-development-client%20and%20t3code://expo-sharing",
@@ -30,6 +33,37 @@ describe("shouldHandleAppLink", () => {
     "ignores lifecycle URL %s",
     (url) => {
       expect(shouldHandleAppLink(url, true)).toBe(false);
+    },
+  );
+});
+
+describe("file deep links", () => {
+  const { getStateFromPath } = NodeModule.createRequire(
+    NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
+  )("@react-navigation/core") as {
+    readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
+  };
+  const screens = {
+    ThreadFiles: "threads/:environmentId/:threadId/files",
+    ThreadFile: `threads/:environmentId/:threadId/files/${FILE_PATH_LINK_PARAM}`,
+    NotFound: "*",
+  };
+
+  it.each(["package.json", "packages/expo-development-client.ts", "a%20b/c.ts"])(
+    "opens the file %s",
+    (path) => {
+      expect(getStateFromPath(`threads/env-1/thread-1/files/${path}`, { screens })?.routes).toEqual(
+        [
+          expect.objectContaining({
+            name: "ThreadFile",
+            params: {
+              environmentId: "env-1",
+              threadId: "thread-1",
+              path: decodeURIComponent(path),
+            },
+          }),
+        ],
+      );
     },
   );
 });
@@ -75,6 +109,7 @@ describe("draft deep links", () => {
   it.each([
     ["environment", "NewTaskEnvironment"],
     ["branch", "NewTaskBranch"],
+    ["repositories", "NewTaskRepositories"],
     ["files", "NewTaskFiles"],
     ["files/src/index.ts", "NewTaskFile"],
     ["attachments/attachment-1", "NewTaskAttachment"],
@@ -87,6 +122,16 @@ describe("draft deep links", () => {
     ).toEqual({
       index: 2,
       routes: [{ name: "Home" }, { name: "Thread", params: { draft: params } }, target],
+    });
+  });
+
+  it.each(["/new/draft", "/new/draft/branch"])("drops the checkout a %s link names", (path) => {
+    const project = { environmentId: "env-1", projectId: "project-1" };
+    const linked = { ...project, branch: "other", worktreePath: "/elsewhere" };
+    const name = path === "/new/draft" ? "Thread" : "NewTaskBranch";
+    expect(restoreDraftLinkState({ routes: [{ name, params: linked }] }, path)?.routes[0]).toEqual({
+      name: "Thread",
+      params: { draft: project },
     });
   });
 

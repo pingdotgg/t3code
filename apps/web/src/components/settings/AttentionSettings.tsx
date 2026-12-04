@@ -41,14 +41,14 @@ export function AttentionSettingsSection() {
   const patchAttention = (patch: Partial<AttentionSettings>) =>
     updateSettings({ attention: patch });
   const kindLabels: Record<(typeof GITHUB_KINDS)[number], string> = {
-    githubReviewRequested: gt("Review requested from you"),
-    githubFailingCi: gt("Your pull requests with failing CI"),
-    githubChangesRequested: gt("Changes requested on your pull requests"),
-    githubReadyToMerge: gt("Your pull requests approved and ready to merge"),
+    githubReviewRequested: gt`Review requested from you`,
+    githubFailingCi: gt`Your pull requests with failing CI`,
+    githubChangesRequested: gt`Changes requested on your pull requests`,
+    githubReadyToMerge: gt`Your pull requests approved and ready to merge`,
   };
 
   return (
-    <SettingsSection id="attention" title={gt("Working board")}>
+    <SettingsSection id="attention" title={gt`Working board`}>
       <SettingsRow
         {...setting("attention-now-limit")}
         description={
@@ -62,7 +62,7 @@ export function AttentionSettingsSection() {
             value={String(settings.attentionNowLimit)}
             onValueChange={(value) => updateSettings({ attentionNowLimit: Number(value) })}
           >
-            <SelectTrigger aria-label={gt("Items in Now")}>
+            <SelectTrigger aria-label={gt`Items in Now`}>
               <SelectValue />
             </SelectTrigger>
             <SelectPopup>
@@ -98,7 +98,7 @@ export function AttentionSettingsSection() {
             settingKeys={["attention"]}
             checked={attention.githubEnabled}
             onCheckedChange={(checked) => patchAttention({ githubEnabled: Boolean(checked) })}
-            aria-label={gt("Pull requests in the attention panel")}
+            aria-label={gt`Pull requests in the attention panel`}
           />
         }
       />
@@ -135,7 +135,7 @@ export function AttentionSettingsSection() {
             settingKeys={["attention"]}
             checked={attention.completionSummaries}
             onCheckedChange={(checked) => patchAttention({ completionSummaries: Boolean(checked) })}
-            aria-label={gt("Summarize finished threads")}
+            aria-label={gt`Summarize finished threads`}
           />
         }
       />
@@ -154,7 +154,7 @@ export function AttentionSettingsSection() {
             settingKeys={["attention"]}
             checked={attention.llmRerank}
             onCheckedChange={(checked) => patchAttention({ llmRerank: Boolean(checked) })}
-            aria-label={gt("AI re-ranking")}
+            aria-label={gt`AI re-ranking`}
           />
         }
       />
@@ -193,22 +193,21 @@ function AttentionPreferencesEditor(props: {
     });
     if (result._tag === "Success") {
       setDraft(null);
-      toastManager.add({ type: "success", title: gt("Preferences saved") });
+      toastManager.add({ type: "success", title: gt`Preferences saved` });
     }
   };
   const reset = async () => {
     const api = readLocalApi();
     const confirmed = api
       ? await api.dialogs.confirm(
-          gt("Forget every decision the attention panel learned from on this environment?"),
+          gt`Forget every decision the attention panel learned from on this environment?`,
         )
       : window.confirm(
-          gt("Forget every decision the attention panel learned from on this environment?"),
+          gt`Forget every decision the attention panel learned from on this environment?`,
         );
     if (!confirmed) return;
     const result = await resetLearning({ environmentId: props.environmentId, input: {} });
-    if (result._tag === "Success")
-      toastManager.add({ type: "success", title: gt("Learning reset") });
+    if (result._tag === "Success") toastManager.add({ type: "success", title: gt`Learning reset` });
   };
 
   return (
@@ -228,7 +227,7 @@ function AttentionPreferencesEditor(props: {
             value={text}
             rows={14}
             spellCheck={false}
-            aria-label={gt("Attention preferences file")}
+            aria-label={gt`Attention preferences file`}
             onChange={(event) =>
               setDraft({ base: loaded?.text ?? "", text: event.currentTarget.value })
             }

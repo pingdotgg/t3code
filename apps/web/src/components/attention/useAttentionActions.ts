@@ -280,7 +280,7 @@ export function useAttentionActions(onAct: (entry: AttentionEntry) => void) {
     void record(entry, "muted", { match });
     const toastId = toastManager.add({
       type: "success",
-      title: m(msg("Muted {rule}"), { rule: formatAttentionMatcher(match) }),
+      title: m(msg`Muted ${{ rule: formatAttentionMatcher(match) }}`),
       actionProps: {
         children: m(msg("Undo")),
         onClick: () => {

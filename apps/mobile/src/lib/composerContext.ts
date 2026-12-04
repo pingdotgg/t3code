@@ -40,6 +40,7 @@ import {
   composerMathRanges,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
+import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 
 const isMessageContext = Schema.is(OrchestrationMessageContext);
 const decodeMessageContext = Schema.decodeUnknownOption(OrchestrationMessageContext);
@@ -57,9 +58,7 @@ export function composerContextSendBlockReason(
   if (!context) return null;
   if (context.records.length > COMPOSER_CONTEXT_MAX_RECORDS) {
     return m(
-      msg("Remove context items until there are at most {max}.", {
-        max: COMPOSER_CONTEXT_MAX_RECORDS,
-      }),
+      msg`Remove context items until there are at most ${{ max: COMPOSER_CONTEXT_MAX_RECORDS }}.`,
     );
   }
   return !isMessageContext(context) || decodeMessageContext(context)._tag === "None"
@@ -73,7 +72,7 @@ export function composerMentionPath(source: string, context?: OrchestrationMessa
     const record = context?.records.find((entry) => entry.contextId === reference.contextId);
     return record?.kind === "mention" && "path" in record ? record.path : null;
   }
-  const token = collectComposerInlineTokens(`${source} `)[0];
+  const token = collectComposerInlineTokens(`${source} `, { findMath: markdownMathRanges })[0];
   return token?.type === "mention" && token.source === source ? token.value : null;
 }
 
@@ -222,7 +221,12 @@ export function composerContextEditorTokens(
       !references.some((ref) => token.start < ref.end && token.end > ref.start) &&
       !citations.some((ref) => token.start < ref.end && token.end > ref.start),
   );
-  const taken = [...inlineTokens, ...references, ...citations, ...composerMathRanges(text)];
+  const taken = [
+    ...inlineTokens,
+    ...references,
+    ...citations,
+    ...composerMathRanges(text, markdownMathRanges),
+  ];
   const models = modelTokens.filter(
     (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
   );

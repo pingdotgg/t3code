@@ -1,4 +1,5 @@
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
 import { CheckIcon, MicIcon, XIcon } from "lucide-react";
 import { useEffect, useState, type PointerEvent, type ReactElement } from "react";
@@ -9,7 +10,7 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 type DownloadProgress = { downloaded: number; total: number } | null;
 
@@ -30,16 +31,19 @@ export function resolveSpeechPresentation(
       return {
         status: progress
           ? resolve(
-              msg("Downloading model {percent}%", {
-                percent: Math.round((progress.downloaded / Math.max(1, progress.total)) * 100),
-              }),
+              msg`Downloading model ${{
+                percent: speechModelDownloadPercent(
+                  progress.downloaded,
+                  Math.max(1, progress.total),
+                ),
+              }}%`,
             )
           : resolve(msg("Starting…")),
         active: true,
       };
     case "recording":
       return {
-        status: resolve(msg("Recording", { $context: "voice input status" })),
+        status: resolve(msg({ context: "voice input status" })`Recording`),
         active: true,
       };
     case "transcribing":
@@ -55,29 +59,37 @@ function formatElapsed(seconds: number) {
 
 function RecordingStatus(props: {
   level: number;
+  preparing: boolean;
   recordingStartedAt?: number | null | undefined;
   recordingLimitSeconds?: number | undefined;
 }) {
-  const { recordingStartedAt } = props;
+  const { preparing, recordingStartedAt } = props;
   const [elapsedSeconds, setElapsedSeconds] = useState(() =>
     recordingStartedAt ? Math.max(0, Math.floor((Date.now() - recordingStartedAt) / 1_000)) : 0,
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the timer displaying the native recording duration
   useEffect(() => {
+    if (preparing) return;
     const startedAt = recordingStartedAt ?? Date.now();
     const timer = window.setInterval(
       () => setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1_000)),
       250,
     );
     return () => window.clearInterval(timer);
-  }, [recordingStartedAt]);
+  }, [preparing, recordingStartedAt]);
 
   return (
     <>
-      <span aria-hidden className="size-2 shrink-0 rounded-full bg-destructive" />
+      <span
+        aria-hidden
+        className={cn(
+          "size-2 shrink-0 rounded-full",
+          preparing ? "bg-muted-foreground/40" : "bg-destructive",
+        )}
+      />
       <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-        {formatElapsed(elapsedSeconds)}
+        {formatElapsed(preparing ? 0 : elapsedSeconds)}
         {props.recordingLimitSeconds !== undefined
           ? ` / ${formatElapsed(props.recordingLimitSeconds)}`
           : ""}
@@ -95,13 +107,15 @@ function ShortcutTooltip(props: {
   children: ReactElement;
 }) {
   return (
-    <Tooltip>
-      <TooltipTrigger render={props.children} />
-      <TooltipPopup side="top">
-        {props.label}
-        {props.shortcut ? ` (${props.shortcut})` : ""}
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={props.children}
+      label={
+        <>
+          {props.label}
+          {props.shortcut ? ` (${props.shortcut})` : ""}
+        </>
+      }
+    />
   );
 }
 
@@ -115,7 +129,7 @@ export function ComposerSpeechButton(props: {
 }) {
   const gt = useGT();
   if (props.state.phase !== "idle") return null;
-  const label = gt("Start voice input");
+  const label = gt`Start voice input`;
 
   return (
     <ShortcutTooltip label={label} shortcut={props.shortcutLabel}>
@@ -174,16 +188,18 @@ export function ComposerSpeechRecordingPill(props: {
   const presentation = resolveSpeechPresentation(props.state, props.progress, m);
   if (!presentation.active) return null;
   const recording = phase === "recording";
-  const trailing = recording || phase === "post-processing";
+  const starting = phase === "preparing" && props.progress === null;
+  const showRecordingLayout = starting || recording;
+  const trailing = showRecordingLayout || phase === "post-processing";
 
   return (
     <VoiceInputPill size={props.size}>
-      <ShortcutTooltip label={gt("Cancel voice input")} shortcut={props.cancelShortcutLabel}>
+      <ShortcutTooltip label={gt`Cancel voice input`} shortcut={props.cancelShortcutLabel}>
         <Button
           type="button"
-          size={compact ? "icon-xs" : "icon-sm-pill"}
+          size={compact ? "icon-xs-pill" : "icon-sm-pill"}
           variant="ghost"
-          aria-label={gt("Cancel voice input")}
+          aria-label={gt`Cancel voice input`}
           onPointerDown={keepFocus}
           onClick={props.onCancel}
           className="shrink-0"
@@ -200,12 +216,16 @@ export function ComposerSpeechRecordingPill(props: {
         aria-live={recording ? "off" : "polite"}
         aria-label={presentation.status ?? undefined}
       >
-        {recording ? (
-          <RecordingStatus
-            level={props.level}
-            recordingStartedAt={props.recordingStartedAt}
-            recordingLimitSeconds={props.recordingLimitSeconds}
-          />
+        {showRecordingLayout ? (
+          <>
+            {starting && <span className="sr-only">{presentation.status}</span>}
+            <RecordingStatus
+              preparing={starting}
+              level={starting ? 0 : props.level}
+              recordingStartedAt={props.recordingStartedAt}
+              recordingLimitSeconds={props.recordingLimitSeconds}
+            />
+          </>
         ) : (
           <>
             <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />
@@ -218,25 +238,26 @@ export function ComposerSpeechRecordingPill(props: {
       {phase === "post-processing" ? (
         <Button
           type="button"
-          size={compact ? "xs" : "sm-pill"}
+          size={compact ? "xs-pill" : "sm-pill"}
           variant="ghost"
           onPointerDown={keepFocus}
           onClick={props.onSkipPostProcessing}
           className="shrink-0"
         >
-          {gt("Skip", { $context: "verb, skips cleaning up the transcript" })}
+          {gt({ context: "verb, skips cleaning up the transcript" })`Skip`}
         </Button>
-      ) : recording ? (
-        <ShortcutTooltip label={gt("Finish voice input")} shortcut={props.finishShortcutLabel}>
+      ) : showRecordingLayout ? (
+        <ShortcutTooltip label={gt`Finish voice input`} shortcut={props.finishShortcutLabel}>
           <Button
             type="button"
-            size={compact ? "icon-xs" : "icon-sm-pill"}
-            aria-label={gt("Finish voice input")}
+            size={compact ? "icon-xs-pill" : "icon-sm-pill"}
+            aria-label={gt`Finish voice input`}
+            disabled={starting}
             onPointerDown={keepFocus}
             onClick={props.onStop}
             className="shrink-0"
           >
-            <CheckIcon />
+            {starting ? <Spinner aria-hidden /> : <CheckIcon />}
           </Button>
         </ShortcutTooltip>
       ) : null}

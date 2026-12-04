@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/attention-ranking";
 import type { AttentionThreadAsk } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
   BotIcon,
   CheckIcon,
@@ -90,7 +90,7 @@ export function AttentionPage() {
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-          <WorkspaceBreadcrumb ariaLabel={gt("Working board breadcrumb")}>
+          <WorkspaceBreadcrumb ariaLabel={gt`Working board breadcrumb`}>
             <WorkspaceBreadcrumbItem current>
               <h1 className="truncate">
                 <T>Working board</T>
@@ -102,7 +102,7 @@ export function AttentionPage() {
           ) : null}
           {model.running.length > 0 ? (
             <span className="truncate text-xs text-muted-foreground">
-              {gt("{count} running", { count: model.running.length })}
+              {gt`${{ count: model.running.length }} running`}
             </span>
           ) : null}
           <div className="min-w-0 flex-1" />
@@ -113,7 +113,7 @@ export function AttentionPage() {
                   <Button
                     variant="ghost-muted"
                     size="icon-sm"
-                    aria-label={gt("Attention settings")}
+                    aria-label={gt`Attention settings`}
                     onClick={() => void navigate({ to: "/settings/threads", hash: "attention" })}
                   />
                 }
@@ -244,10 +244,14 @@ function AttentionBody({ model }: { model: AttentionModel }) {
           className="mt-0.5 w-full cursor-pointer rounded-md px-2 py-1 text-left text-muted-foreground hover:bg-accent hover:text-foreground"
         >
           {showOverflow
-            ? gt("Show fewer")
-            : gt("{count, plural, one {# more needs you} other {# more need you}}", {
-                count: model.overflow.length,
-              })}
+            ? gt`Show fewer`
+            : gt`${plural(
+                { count: model.overflow.length },
+                {
+                  one: part`${{ count: model.overflow.length }} more needs you`,
+                  other: part`${{ count: model.overflow.length }} more need you`,
+                },
+              )}`}
         </button>
       ) : null}
       {model.running.length > 0 ? (
@@ -275,7 +279,7 @@ function AttentionBody({ model }: { model: AttentionModel }) {
             ) : (
               <ChevronRightIcon aria-hidden className="size-3" />
             )}
-            {gt("Later ({count})", { count: model.later.length + model.muted.length })}
+            {gt`Later (${{ count: model.later.length + model.muted.length }})`}
           </button>
           {laterOpen ? <LaterRows model={model} actions={actions} /> : null}
         </>
@@ -353,10 +357,7 @@ function GroupRows(props: {
     );
   }
   const childCount = group.members.filter((member) => member.id !== group.lead.id).length;
-  const summary = gt("{needing} of {total} subthreads need you", {
-    needing: childCount,
-    total: group.descendantCount,
-  });
+  const summary = gt`${{ needing: childCount }} of ${{ total: group.descendantCount }} subthreads need you`;
   return (
     <li>
       <AttentionRow
@@ -473,7 +474,7 @@ function AttentionRow(props: {
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt("Dismiss")}
+                  aria-label={gt`Dismiss`}
                   onClick={() => actions.dismiss(entry)}
                 />
               }
@@ -491,7 +492,7 @@ function AttentionRow(props: {
       {props.rollup ? (
         <div>
           <Button size="xs" variant="outline" onClick={props.rollup.onToggle}>
-            {props.rollup.expanded ? gt("Hide subthreads") : gt("Show subthreads")}
+            {props.rollup.expanded ? gt`Hide subthreads` : gt`Show subthreads`}
           </Button>
         </div>
       ) : null}
@@ -639,8 +640,8 @@ function ReplyBox({ entry, actions }: { entry: RankedEntry; actions: AttentionAc
         rows={1}
         value={text}
         disabled={sending}
-        aria-label={gt("Reply to the agent")}
-        placeholder={gt("Reply to the agent…")}
+        aria-label={gt`Reply to the agent`}
+        placeholder={gt`Reply to the agent…`}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -654,7 +655,7 @@ function ReplyBox({ entry, actions }: { entry: RankedEntry; actions: AttentionAc
         type="submit"
         size="icon-sm"
         variant="default"
-        aria-label={gt("Send reply")}
+        aria-label={gt`Send reply`}
         disabled={sending || text.trim().length === 0}
       >
         <SendIcon />
@@ -673,7 +674,7 @@ function WhyShown({ entry }: { entry: RankedEntry }) {
         render={
           <button
             type="button"
-            aria-label={gt("Why this is shown")}
+            aria-label={gt`Why this is shown`}
             className="shrink-0 cursor-help text-muted-foreground opacity-0 group-hover/attention:opacity-100 focus-visible:opacity-100"
           />
         }
@@ -692,7 +693,7 @@ function WhyShown({ entry }: { entry: RankedEntry }) {
           {signals.length > 0 ? (
             <div className="text-muted-foreground">{signals.join(" · ")}</div>
           ) : null}
-          <div className="text-muted-foreground">{gt("Score {score}", { score: entry.score })}</div>
+          <div className="text-muted-foreground">{gt`Score ${{ score: entry.score }}`}</div>
         </div>
       </TooltipPopup>
     </Tooltip>
@@ -792,8 +793,8 @@ function InlineAnswer(props: {
           <input
             value={text}
             onChange={(event) => setText(event.target.value)}
-            placeholder={gt("Type an answer")}
-            aria-label={gt("Answer")}
+            placeholder={gt`Type an answer`}
+            aria-label={gt`Answer`}
             disabled={sending}
             className="h-6 min-w-0 flex-1 rounded-sm border border-border bg-transparent px-1.5 text-xs outline-none focus:border-ring"
           />
@@ -801,7 +802,7 @@ function InlineAnswer(props: {
             type="submit"
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Send answer")}
+            aria-label={gt`Send answer`}
             disabled={sending || text.trim().length === 0}
           >
             <SendIcon />
@@ -847,7 +848,7 @@ function ItemActions({ entry, actions }: { entry: RankedEntry; actions: Attentio
           }}
         >
           <BotIcon />
-          {gt("Hand to agent")}
+          {gt`Hand to agent`}
         </Button>
       ) : null}
       {canHandOff && item.actions.includes("prepare_thread") ? (
@@ -890,7 +891,7 @@ function MoreMenu({ entry, actions }: { entry: RankedEntry; actions: AttentionAc
   return (
     <Menu>
       <MenuTrigger
-        render={<Button size="icon-xs" variant="ghost-muted" aria-label={gt("More actions")} />}
+        render={<Button size="icon-xs" variant="ghost-muted" aria-label={gt`More actions`} />}
       >
         <MoreHorizontalIcon />
       </MenuTrigger>
@@ -915,12 +916,12 @@ function MoreMenu({ entry, actions }: { entry: RankedEntry; actions: AttentionAc
             {mutes.map(({ by, match }) => (
               <MenuItem key={by} onClick={() => actions.mute(entry, match)}>
                 {by === "author"
-                  ? gt("Everything from {value}", { value: match.author ?? "" })
+                  ? gt`Everything from ${{ value: match.author ?? "" }}`
                   : by === "repo"
-                    ? gt("Everything in {value}", { value: match.repo ?? "" })
+                    ? gt`Everything in ${{ value: match.repo ?? "" }}`
                     : by === "project"
-                      ? gt("Everything in project {value}", { value: match.project ?? "" })
-                      : gt("All like this: {value}", { value: match.kind ?? "" })}
+                      ? gt`Everything in project ${{ value: match.project ?? "" }}`
+                      : gt`All like this: ${{ value: match.kind ?? "" }}`}
               </MenuItem>
             ))}
           </MenuSubPopup>
@@ -955,17 +956,17 @@ function RunningRow({ entry, nowMs }: { entry: RunningEntry; nowMs: number }) {
         <span className="min-w-0 flex-1 truncate text-foreground">{entry.shell.title}</span>
         {entry.items.length > 0 ? (
           <span className="shrink-0 text-xs text-muted-foreground">
-            {gt("on {pullRequests}", {
+            {gt`on ${{
               pullRequests: [
                 ...new Set(
                   entry.items.map((item) => (item.number ? `#${item.number}` : item.title)),
                 ),
               ].join(", "),
-            })}
+            }}`}
           </span>
         ) : null}
         {entry.blockedOnWait ? (
-          <span className="shrink-0 text-xs text-warning">{gt("waiting on subthread")}</span>
+          <span className="shrink-0 text-xs text-warning">{gt`waiting on subthread`}</span>
         ) : null}
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
           {formatElapsedDurationLabel(entry.since, nowMs)}
@@ -994,7 +995,7 @@ function LaterRows({ model, actions }: { model: AttentionModel; actions: Attenti
             {entry.payload.type === "thread" ? entry.payload.shell.title : entry.payload.item.title}
           </button>
           <span className="shrink-0 text-xs text-muted-foreground">
-            {gt("until {time}", { time: formatShortTimestamp(wakeAt, timestampFormat) })}
+            {gt`until ${{ time: formatShortTimestamp(wakeAt, timestampFormat) }}`}
           </span>
           <Button size="xs" variant="ghost-muted" onClick={() => actions.unsnooze(entry)}>
             <T>Wake</T>

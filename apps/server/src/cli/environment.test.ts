@@ -5,13 +5,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
+import { CliError, Command } from "effect/cli";
 
 import { cli } from "../binCli.ts";
 import * as ServerConfig from "../config.ts";
@@ -63,6 +64,23 @@ it.effect("links a file of environments, reports each line, and fails when one d
       const link = (from: string) =>
         runCli(["environment", "link", "--from", from, "--access", "auto", "--base-dir", baseDir]);
 
+      const conflict = yield* runCli([
+        "environment",
+        "link",
+        "--from",
+        file,
+        "--url",
+        "http://ignored.invalid",
+        "--access",
+        "auto",
+        "--base-dir",
+        baseDir,
+      ]).pipe(Effect.flip);
+      expect(conflict).toMatchObject({
+        _tag: "EnvironmentLinkUsageError",
+        detail: "--from takes its addresses and pairing codes from the file.",
+      });
+
       const failed = yield* link(file).pipe(Effect.flip);
       expect(failed).toMatchObject({ _tag: "EnvironmentLinkBatchError", failed: 1, total: 3 });
       const report = (yield* reports).at(-1) ?? "";
@@ -84,7 +102,7 @@ it.effect("links a file of environments, reports each line, and fails when one d
         retry,
         `${one.url} ${firstCode}\n${two.url} ${yield* codeFor(two)}\n${three.url} never-valid\n`,
       );
-      yield* link(retry);
+      yield* link("~/retry.txt").pipe(Effect.provideService(HostProcess.HomeDirectory, baseDir));
       const retried = (yield* reports).at(-1) ?? "";
       expect(retried).toContain(
         `${one.url}: already linked as VM 1 (environment-vm-1), left as it is`,
@@ -122,4 +140,35 @@ it.effect("links a file of environments, reports each line, and fails when one d
       expect(redacted).not.toMatch(/alice|hunter2|s3cret/);
     }),
   ).pipe(Effect.provide(Layer.mergeAll(layerCliRuntime, TestConsole.layer))),
+);
+
+it.effect(
+  "rejects a blank environment id during unlink argument parsing without opening state",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-environment-unlink-cli-" });
+
+        const error = yield* runCli(["environment", "unlink", "--base-dir", baseDir, " "]).pipe(
+          Effect.flip,
+        );
+
+        expect(CliError.isCliError(error)).toBe(true);
+        if (!CliError.isCliError(error) || error._tag !== "ShowHelp") {
+          expect.unreachable(`Expected ShowHelp, got ${String(error)}`);
+        }
+        expect(error.errors[0]).toMatchObject({
+          _tag: "InvalidValue",
+          option: "environment-id",
+          value: " ",
+        });
+        expect(yield* fs.readDirectory(baseDir)).toEqual([]);
+
+        // Padded nonblank IDs stay untrimmed so unlink never targets a different peer key.
+        yield* runCli(["environment", "unlink", "--base-dir", baseDir, " env-123 "]);
+        const lines = yield* TestConsole.logLines;
+        expect(lines).toContain("No linked environment  env-123 .\n");
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(layerCliRuntime, TestConsole.layer))),
 );

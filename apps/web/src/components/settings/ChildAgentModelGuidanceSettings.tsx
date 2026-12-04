@@ -28,13 +28,11 @@ export function ChildAgentModelGuidanceSettings() {
       serverScoped
       settingKeys={["childAgentModelGuidance"]}
       {...searchableSetting("child-agent-model-guidance")}
-      description={gt(
-        "How agents pick a provider and model for threads they start. Leave empty to let them choose freely.",
-      )}
+      description={gt`How agents pick a provider and model for threads they start. Leave empty to let them choose freely.`}
       resetAction={
         mixed || settings.childAgentModelGuidance !== defaultGuidance ? (
           <SettingResetButton
-            ariaLabel={gt("Reset agent model guidance to default")}
+            ariaLabel={gt`Reset agent model guidance to default`}
             onClick={() => updateSettings({ childAgentModelGuidance: defaultGuidance })}
           />
         ) : null
@@ -43,7 +41,7 @@ export function ChildAgentModelGuidanceSettings() {
       <div className="mt-3 max-w-2xl pb-3.5">
         <Textarea
           key={`${scopeKey}:${mixed}:${settings.childAgentModelGuidance}`}
-          aria-label={gt("Agent model guidance")}
+          aria-label={gt`Agent model guidance`}
           onChange={() => {
             edited.current = true;
           }}
@@ -51,8 +49,8 @@ export function ChildAgentModelGuidanceSettings() {
           defaultValue={mixed ? "" : settings.childAgentModelGuidance}
           placeholder={
             mixed
-              ? gt("Mixed. Enter guidance to apply to all selected targets.")
-              : gt("Claude for large builds. Codex for investigations.")
+              ? gt`Mixed. Enter guidance to apply to all selected targets.`
+              : gt`Claude for large builds. Codex for investigations.`
           }
           onBlur={(event) => {
             const value = event.target.value.trim();
