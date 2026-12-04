@@ -157,6 +157,12 @@ describe("getCachedNativeReviewDiffData", () => {
       comment: { startIndex: 0, endIndex: 0, diff: "" },
       anchor: "old 1",
     },
+    {
+      scenario: "excerpt matching neither block, past the first block's end",
+      blocks: [["-target"], ["+new 1", "+new 2"]],
+      comment: { startIndex: 1, endIndex: 1, diff: "" },
+      anchor: "new 2",
+    },
   ])("shows a note on one block of a git type change: $scenario", ({ blocks, comment, anchor }) => {
     const patch = blocks
       .map((lines) =>

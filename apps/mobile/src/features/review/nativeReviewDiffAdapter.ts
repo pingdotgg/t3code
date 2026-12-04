@@ -599,7 +599,8 @@ function prepareNativeReviewDiffData(parsedDiff: ReviewParsedDiff): PreparedNati
 /**
  * A git type change (file to symlink) emits two blocks for one path. The note's excerpt keeps
  * the +/- side it was written on, so it goes to the one block whose rows still start that way.
- * Prefix match: the block may have lost trailing rows since. Otherwise it shows once, first.
+ * Prefix match: the block may have lost trailing rows since. Otherwise it shows once, on the
+ * first block long enough to hold it.
  */
 function pickCommentedFile(
   files: ReadonlyArray<PreparedNativeReviewFileRows>,
@@ -610,7 +611,8 @@ function pickCommentedFile(
     const prefix = file.changeMarkers.slice(comment.startIndex, comment.endIndex + 1);
     return prefix.length > 0 && sides.startsWith(prefix);
   });
-  return matches.length === 1 ? matches[0]! : files[0]!;
+  if (matches.length === 1) return matches[0]!;
+  return files.find((file) => file.lineCount > comment.startIndex) ?? files[0]!;
 }
 
 function buildCommentedNativeReviewDiffData(
