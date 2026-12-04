@@ -49,6 +49,7 @@ vi.mock("../components/settings/settingsLayout", () => ({
   ),
 }));
 
+vi.mock("../i18n/runtime", () => ({ getFormattingLocale: () => "en" }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironment: () => null }));
 vi.mock("../state/session", () => ({
   readEnvironmentScope: () => true,
@@ -310,4 +311,81 @@ describe("resource monitor retry", () => {
       .element(screen.getByRole("button", { name: "Refresh resource telemetry" }))
       .toBeEnabled();
   });
+});
+
+it.each([
+  [1, 0, "1 start · 0 exits"],
+  [2, 1, "2 starts · 1 exit"],
+])(
+  "pluralizes process starts and exits independently (%i, %i)",
+  async (processStarts, processExits, detail) => {
+    using fixture = setup();
+    const { groups } = fixture.snapshot;
+    const liveTelemetry = Atom.make<
+      AsyncResult.AsyncResult<ResourceTelemetrySnapshot, MonitorError>
+    >(
+      AsyncResult.success({
+        ...fixture.snapshot,
+        groups: { ...groups, allT3: { ...groups.allT3, processStarts, processExits } },
+      }),
+    ).pipe(Atom.keepAlive);
+    monitor.telemetry.mockImplementation(() => liveTelemetry);
+
+    await using screen = await render(
+      <RegistryContext.Provider value={fixture.registry}>
+        <ResourceTelemetryDiagnostics environmentId={environmentId} />
+      </RegistryContext.Provider>,
+    );
+    const processDetail = screen.getByText(/^\d+ starts? · \d+ exits?$/);
+    await expect.element(processDetail).toBeVisible();
+    expect(processDetail.element().textContent).toBe(detail);
+  },
+);
+
+it("shows process counts, I/O totals and the process scan in German", async () => {
+  using fixture = setup();
+  const { groups, health } = fixture.snapshot;
+  const liveTelemetry = Atom.make<AsyncResult.AsyncResult<ResourceTelemetrySnapshot, MonitorError>>(
+    AsyncResult.success({
+      ...fixture.snapshot,
+      groups: {
+        ...groups,
+        backend: { ...groups.backend, processCount: 3 },
+        electron: { ...groups.electron, processCount: 1 },
+        allT3: { ...groups.allT3, ioReadBytes: 512, ioWriteBytes: 300 },
+      },
+      health: { ...health, scannedProcessCount: 40, retainedProcessCount: 12 },
+    }),
+  ).pipe(Atom.keepAlive);
+  monitor.telemetry.mockImplementation(() => liveTelemetry);
+
+  await using screen = await render(
+    <RegistryContext.Provider value={fixture.registry}>
+      <ResourceTelemetryDiagnostics environmentId={environmentId} />
+    </RegistryContext.Provider>,
+    { locale: "de" },
+  );
+  await expect.element(screen.getByText("3 Prozesse", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("1 Prozess", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("512 B beobachtet", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("300 B beobachtet", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("12/40 gespeichert", { exact: true })).toBeVisible();
+});
+
+it("translates resource history period controls for Russian", async () => {
+  using fixture = setup();
+  await using screen = await render(
+    <RegistryContext.Provider value={fixture.registry}>
+      <ResourceTelemetryDiagnostics environmentId={environmentId} />
+    </RegistryContext.Provider>,
+    { locale: "ru" },
+  );
+
+  const periodGroup = screen.getByRole("group", { name: "Период истории ресурсов" });
+  await expect.element(periodGroup).toBeVisible();
+  for (const label of ["5 мин", "15 мин", "30 мин", "1 ч"]) {
+    await expect
+      .element(periodGroup.getByRole("button", { name: label, exact: true }))
+      .toBeVisible();
+  }
 });

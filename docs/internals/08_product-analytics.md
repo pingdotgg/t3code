@@ -1,8 +1,8 @@
 # Product analytics
 
 The server owns analytics delivery, opt-out, and identity for every connected client. Clients never
-load the PostHog browser SDK, PostHog person profiles stay disabled, and visiting hosted web without
-an authenticated connection does not count as product use.
+load an analytics browser SDK, and visiting hosted web without an authenticated connection does not
+count as product use.
 
 ## Identity
 
@@ -38,7 +38,12 @@ an authenticated connection does not count as product use.
   values, and secret-shaped strings, and only attaches bounded conversation traces when the user
   explicitly previews and sends them. Each report is sent under its own id without `installId` or
   host properties, in a request of its own, so it links to no install or other report; reports sent
-  without a preview carry only their categories.
+  without a preview carry only their categories and the closed code of the tool failure they
+  follow. With no install to count, the machine dedupes instead: it sends one such report per
+  subject and code a day and keeps repeats local, so a day's reports of a problem count machines.
+- A declared tool failure reaches the MCP result as its message alone. Its code is only known where
+  the handler fails, so [`ToolFailures.ts`](../../apps/server/src/mcp/ToolFailures.ts) carries it
+  to `mcp.tool.invoked` and to feedback; reading it from the result reports `unknown`.
 - Delivery ([`AnalyticsService.ts`](../../apps/server/src/telemetry/AnalyticsService.ts)) attaches a
   UUID per event, backs off on failure, and drops batches after bounded retries so a stuck batch
   cannot loop forever.

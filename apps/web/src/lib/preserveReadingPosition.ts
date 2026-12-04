@@ -5,13 +5,14 @@ export function preserveReadingPosition(
   scroller: HTMLElement,
   enabled: () => boolean = () => true,
 ): () => void {
-  // Seeded by the observer's first report, which follows the browser's own layout; reading it
-  // here would force a layout mid-commit.
+  // Seeded by the observer's first report or an earlier scroll, never read here: that would force
+  // a layout mid-commit. A resize before either is not corrected.
   let width: number | null = null;
   let anchor: { range: Range; top: number } | null = null;
   let frame: number | null = null;
 
   const capture = () => {
+    width ??= scroller.clientWidth;
     if (frame !== null || scroller.clientWidth !== width) return;
     anchor = null;
     if (!enabled() || scroller.scrollTop === 0) return;
@@ -38,20 +39,13 @@ export function preserveReadingPosition(
     for (let inset = Math.min(24, box.height / 2); inset < Math.min(64, box.height); inset += 8) {
       const y = box.top + inset;
       const position = document.caretPositionFromPoint?.(x, y);
+      const fallback = position ? null : document.caretRangeFromPoint?.(x, y);
+      // Inside an <input> or <textarea> the caret node is the element and the offset indexes its value.
+      const node = position?.offsetNode ?? fallback?.startContainer;
+      if (!node || node.nodeType !== Node.TEXT_NODE || !scroller.contains(node)) continue;
       const range = document.createRange();
-      if (position) {
-        range.setStart(position.offsetNode, position.offset);
-      } else {
-        const fallback = document.caretRangeFromPoint?.(x, y);
-        if (!fallback) continue;
-        range.setStart(fallback.startContainer, fallback.startOffset);
-      }
+      range.setStart(node, position?.offset ?? fallback?.startOffset ?? 0);
       range.collapse(true);
-      if (
-        !scroller.contains(range.startContainer) ||
-        range.startContainer.nodeType !== Node.TEXT_NODE
-      )
-        continue;
       const top = range.getBoundingClientRect().top - box.top;
       if (top >= 0 && top < scroller.clientHeight) {
         anchor = { range, top };

@@ -1,6 +1,12 @@
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import { filterComposerPullRequestMatches } from "@t3tools/shared/composerPullRequestMatches";
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ProviderDriverKind,
+  ThreadId,
+  type AssistantCitation,
+} from "@t3tools/contracts";
 import {
   collectAssistantCitations,
   expandAssistantCitationsForProvider,
@@ -25,7 +31,10 @@ import {
   isPathSuggestionCurrent,
   replaceTextRange,
 } from "./composer-logic";
-import { slashCommandItemsForPromptPosition } from "./components/chat/composerSlashCommandSearch";
+import {
+  searchSlashCommandItems,
+  slashCommandItemsForPromptPosition,
+} from "./components/chat/composerSlashCommandSearch";
 import { carryDisplacedCustomAnswerIntoPrompt } from "./pendingUserInput";
 import { formatTerminalContextReference } from "./lib/terminalContext";
 
@@ -269,6 +278,24 @@ describe("composerSubmissionIntentForKey", () => {
 });
 
 describe("detectComposerTrigger", () => {
+  it.each(["\u3000", "\u00a0"])("detects completion after Unicode space %j", (space) => {
+    for (const [token, kind, query] of [
+      ["@src", "path", "src"],
+      ["#123", "pull-request", "123"],
+      ["$review", "skill", "review"],
+      ["/model", "slash-command", "model"],
+    ]) {
+      const prefix = `日本語${space}`;
+      const text = `${prefix}${token}`;
+      expect(detectComposerTrigger(text, text.length)).toEqual({
+        kind,
+        query,
+        rangeStart: prefix.length,
+        rangeEnd: text.length,
+      });
+    }
+  });
+
   it.each([
     ["Run /tmp/build.sh", "Run /tmp/build.sh".length],
     ["/etc/hosts", "/etc/hosts".length],
@@ -604,6 +631,55 @@ describe("side chat slash commands", () => {
     }));
     expect(slashCommandItemsForPromptPosition(items, false).map((item) => item.id)).toEqual([
       "slash:model",
+    ]);
+  });
+});
+
+describe("searchSlashCommandItems", () => {
+  it("matches translated descriptions when the query uses decomposed accents", () => {
+    const items = [
+      {
+        id: "slash:model",
+        type: "slash-command" as const,
+        command: "model" as const,
+        label: "/model",
+        description: "Changer le mod\u00e8le de r\u00e9ponse de ce fil",
+      },
+      {
+        id: "slash:clear",
+        type: "slash-command" as const,
+        command: "clear" as const,
+        label: "/clear",
+        description:
+          "D\u00e9marrer une nouvelle session ; les messages pr\u00e9c\u00e9dents restent visibles",
+      },
+    ];
+    expect(searchSlashCommandItems(items, "/mode\u0300le").map((item) => item.id)).toEqual([
+      "slash:model",
+    ]);
+    expect(searchSlashCommandItems(items, "/De\u0301marrer").map((item) => item.id)).toEqual([
+      "slash:clear",
+    ]);
+  });
+
+  it("keeps matching skills whose metadata uses decomposed accents", () => {
+    const items = [
+      {
+        id: "skill:codex:mode-skill",
+        type: "skill" as const,
+        provider: ProviderDriverKind.make("codex"),
+        skill: {
+          name: "mode-skill",
+          description: "mode\u0300le",
+          path: "/repo/.codex/skills/mode-skill/SKILL.md",
+          enabled: true,
+        },
+        label: "/skill:mode-skill",
+        description: "mode\u0300le",
+      },
+    ];
+    expect(searchSlashCommandItems(items, "/skill:mode\u0300le").map((item) => item.id)).toEqual([
+      "skill:codex:mode-skill",
     ]);
   });
 });
