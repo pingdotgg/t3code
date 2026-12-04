@@ -1321,8 +1321,8 @@ describe("chunked Markdown footnotes", () => {
     const oddSlash = `First[^a\\] ${padding}\n\n# Second\n\n[^a\\]: Escaped closing bracket`;
     expect(splitMarkdown(oddSlash).footnotes).toBeUndefined();
 
-    const escapedSpace = `First[^a\\ b] ${padding}\n\n# Second\n\n[^a\\ b]: Not a definition`;
-    expect(splitMarkdown(escapedSpace).footnotes).toBeUndefined();
+    const escapedSpace = `First[^a\\ b] ${padding}\n\n# Second\n\n[^a\\ b]: Escaped space`;
+    expect(splitMarkdown(escapedSpace).footnotes?.chunkRefs).toEqual([["a\\ b"], []]);
 
     const invalidDef = `First[^a\\\\]] ${padding}\n\n# Second\n\n[^a\\\\]]: Not a definition`;
     expect(splitMarkdown(invalidDef).footnotes).toBeUndefined();
