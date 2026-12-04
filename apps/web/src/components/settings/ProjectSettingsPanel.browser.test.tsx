@@ -658,6 +658,7 @@ describe("project settings scope", () => {
     setup();
     state.projects = [
       "Préprod",
+      "Pre\u0301vu",
       ...Array.from({ length: 6 }, (_, index) => `Project ${index}`),
     ].map((title, index) => ({
       ...state.projects[0]!,
@@ -675,6 +676,9 @@ describe("project settings scope", () => {
 
     await expect.element(page.getByRole("option", { name: /^Project 0/ })).not.toBeInTheDocument();
     await expect.element(match).toBeVisible();
+
+    await page.getByPlaceholder("Search projects").fill("Pre");
+    await expect.element(page.getByRole("option", { name: /^Pre\u0301vu/ })).toBeVisible();
   });
 
   it("offers every environment while no project is selected", async () => {

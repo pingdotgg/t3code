@@ -213,10 +213,10 @@ function ScopeMenu({
   );
   const choices = allOption ? [allOption, ...options] : options;
   if (options.length > 6) {
-    const needle = query.trim().normalize("NFC").toLowerCase();
+    const needle = query.trim().normalize("NFD").toLowerCase();
     const filteredItems = choices.filter((option) =>
       `${option.label} ${option.secondary ?? ""} ${option.value}`
-        .normalize("NFC")
+        .normalize("NFD")
         .toLowerCase()
         .includes(needle),
     );
