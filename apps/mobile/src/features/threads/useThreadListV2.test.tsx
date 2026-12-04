@@ -41,6 +41,7 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   const environmentIds = new Set([environmentId, otherEnvironmentId]);
   const input: Parameters<typeof useThreadListV2>[0] = {
     threads,
+    projects: [],
     pendingTasks: [],
     environmentId: null,
     projectRefs: null,
@@ -92,12 +93,14 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
     );
     expect(seen.at(-1)!.layout).toBe(initial.layout);
     expect(seen.at(-1)!.items).toBe(initial.items);
+    expect(seen.at(-1)!.repositoryLabels).toBe(initial.repositoryLabels);
   }
 
   const nextMinute = { ...input, now: "2026-01-02T00:01:00.000Z" };
   await act(async () => root.render(<Probe input={nextMinute} tab="chats" />));
   expect(seen.at(-1)!.layout).toBe(initial.layout);
   expect(seen.at(-1)!.items).not.toBe(initial.items);
+  expect(seen.at(-1)!.repositoryLabels).toBe(initial.repositoryLabels);
   expect(seen.at(-1)!.items.find((item) => item.type === "v2-thread")).toMatchObject({
     snoozePresetMinute: nextMinute.now,
   });

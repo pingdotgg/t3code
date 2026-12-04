@@ -603,6 +603,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   readonly pendingTask: PendingNewTask;
   readonly selected?: boolean;
   readonly project: EnvironmentProject | null;
+  readonly repositoryLabel: string | undefined;
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly pane?: "screen" | "sidebar";
@@ -656,6 +657,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
     [deleteLabel, gt, handleDelete, isDraft, pendingTask.title],
   );
   const projectCwd = props.project?.workspaceRoot || null;
+  const scopeLabel = [props.repositoryLabel, props.environmentLabel].filter(Boolean).join(" · ");
   // Drafts only; the reads are shared per-project atoms, and queued rows skip them.
   const projectDefaults = useNewTaskProjectDefaults(isDraft ? props.project : null);
   const draftDefaults = {
@@ -762,7 +764,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
           </Text>
         </View>
       ) : null}
-      {branch || props.environmentLabel ? (
+      {branch || scopeLabel ? (
         <View className="mt-1 flex-row items-center gap-1" style={{ paddingLeft: titleTextInset }}>
           {props.environmentLabel && props.environmentMachine ? (
             <EnvironmentMachineSymbol
@@ -796,8 +798,8 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
                 {branch}
               </Text>
             ) : null}
-            {branch && props.environmentLabel ? "  ·  " : null}
-            {props.environmentLabel ? (
+            {branch && scopeLabel ? "  ·  " : null}
+            {scopeLabel ? (
               <Text
                 className={cn(
                   "text-xs",
@@ -806,7 +808,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
                     : rowAppearance.tertiaryForegroundClassName,
                 )}
               >
-                {props.environmentLabel}
+                {scopeLabel}
               </Text>
             ) : null}
           </Text>
@@ -858,7 +860,9 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
                   ? gt`Opens the draft in the new task composer. Swipe left to discard.`
                   : gt`Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.`
               }
-              accessibilityLabel={pendingTask.title}
+              accessibilityLabel={[pendingTask.title, props.repositoryLabel]
+                .filter(Boolean)
+                .join(", ")}
               accessibilityRole="button"
               accessibilityState={{ selected: props.selected ?? false }}
               key={pendingTask.key}
@@ -898,6 +902,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly snoozePresetMinute: string | undefined;
   readonly resolvedSnoozePresets: ReadonlyArray<SnoozePreset> | undefined;
   readonly project: EnvironmentProject | null;
+  readonly repositoryLabel: string | undefined;
   readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
   readonly providerInstance: ThreadRowProviderInstance | null;
   readonly environmentLabel: string | null;
@@ -1050,10 +1055,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     },
     m,
   );
-  const rowAccessibilityLabel =
-    hostPressure === null
-      ? baseAccessibilityLabel
-      : `${baseAccessibilityLabel}, ${hostPressure.title}`;
+  const rowAccessibilityLabel = [baseAccessibilityLabel, props.repositoryLabel, hostPressure?.title]
+    .filter(Boolean)
+    .join(", ");
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -1578,8 +1582,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     pullRequestAction: prBadgeLabel
       ? { label: prBadgeLabel, onPress: handleOpenPullRequests }
       : null,
-    environmentLabel: props.environmentLabel,
-    environmentMachine: props.environmentMachine,
+    environmentLabel:
+      [props.repositoryLabel, props.environmentLabel].filter(Boolean).join(" · ") || null,
+    environmentMachine: props.environmentLabel ? props.environmentMachine : undefined,
     agents: providerInstance
       ? {
           instance: providerInstance,
@@ -1614,7 +1619,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       error={
         showsError
           ? {
-              text: thread.runtime?.lastError ?? "",
+              text: [props.repositoryLabel, thread.runtime?.lastError].filter(Boolean).join(" · "),
               className: selected
                 ? selectedThreadRowColors.mutedForegroundClassName
                 : status === "limited"
@@ -1771,7 +1776,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             >
               {thread.title}
             </Text>
-            {providerNameLabel ? (
+            {providerNameLabel || props.repositoryLabel ? (
               <Text
                 className={cn(
                   "text-xs",
@@ -1782,7 +1787,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 ellipsizeMode="middle"
                 numberOfLines={1}
               >
-                {providerNameLabel}
+                {[props.repositoryLabel, providerNameLabel].filter(Boolean).join(" · ")}
               </Text>
             ) : null}
             {props.searchMatch ? (
