@@ -79,9 +79,9 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
     why: msg("You snoozed this thread."),
     next: msg("Wait for the snooze to end, or wake the thread."),
   },
-  delivery_pending: {
-    why: msg("The parent thread has not taken this result."),
-    next: msg("Wait for the parent thread to read the result."),
+  follows_parent: {
+    why: msg("This thread is part of another thread and settles with it."),
+    next: msg("Settle the parent thread when its work is done."),
   },
   pull_request_open: {
     why: msg("The linked pull request is open."),

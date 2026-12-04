@@ -1,20 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   SMART_CLEANUP_BUCKETS,
-  smartCleanupNeedsPullRequestRefresh,
   type SmartCleanupEntry,
 } from "@t3tools/client-runtime/state/smart-cleanup";
+import { isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { smartCleanupReasonCopy } from "@t3tools/client-runtime/state/smart-cleanup-copy";
 import type { SmartCleanupExcerpt, SmartCleanupPullRequest } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Clipboard from "expo-clipboard";
 import { msg, part, plural, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Linking, Pressable, ScrollView, View } from "react-native";
+import { Linking, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironments } from "../../state/environments";
 import { environmentProjects } from "../../state/projects";
@@ -34,6 +35,9 @@ const BUCKET_LABELS: Record<Bucket, string> = {
   waiting: msg("Waiting"),
 };
 
+/** Rows a section mounts at first, and adds with each "Show more". */
+const SECTION_PAGE = 50;
+
 const at = (value: DateTime.Utc | string) =>
   formatMessageTimestamp(typeof value === "string" ? value : DateTime.formatIso(value));
 
@@ -49,6 +53,8 @@ export function SmartCleanupRouteScreen() {
   const [closed, setClosed] = useState<ReadonlySet<Bucket>>(new Set(["waiting"]));
   // Kept here so a row keeps its evidence open when a check moves it to another section.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [pages, setPages] = useState<Partial<Record<Bucket, number>>>({});
+  const scannable = useAtomValue(smartCleanup.scannedEnvironmentIdsAtom);
   const toggleExpanded = (key: string) => {
     const next = new Set(expanded);
     if (!next.delete(key)) next.add(key);
@@ -60,11 +66,13 @@ export function SmartCleanupRouteScreen() {
   const projectTitles = new Map(
     projects.map((entry) => [`${entry.environmentId}:${entry.id}`, entry.title]),
   );
-  const scanning = view.environments.some((environment) => environment.status === "scanning");
+  const scanning = view.scanning;
+  const anyScanned = view.environments.some((environment) => environment.status === "scanned");
   // An offline machine still has the feature on: it is named and not counted.
   const anyScan = view.environments.some((environment) => environment.status !== "off");
   const refresh = () => {
-    for (const environmentId of appAtomRegistry.get(smartCleanup.scannedEnvironmentIdsAtom)) {
+    setExpanded(new Set());
+    for (const environmentId of scannable) {
       appAtomRegistry.refresh(smartCleanup.reportAtom(environmentId));
     }
   };
@@ -74,10 +82,10 @@ export function SmartCleanupRouteScreen() {
       refresh={{
         accessibilityLabel: gt`Scan again`,
         onPress: refresh,
-        disabled: scanning || !anyScan,
+        disabled: scanning || scannable.length === 0,
       }}
     >
-      <ScrollView
+      <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
@@ -91,32 +99,36 @@ export function SmartCleanupRouteScreen() {
         ) : (
           <>
             <View className="gap-1">
-              <Text textRole="title" className="font-t3-bold text-foreground">
-                {gt`${plural(
-                  { count: view.counts.ready },
-                  {
-                    one: part`${{ count: view.counts.ready }} ready to settle.`,
-                    other: part`${{ count: view.counts.ready }} ready to settle.`,
-                  },
-                )}`}{" "}
-                {gt`${plural(
-                  { count: view.counts.needs_you },
-                  {
-                    one: part`${{ count: view.counts.needs_you }} needs you.`,
-                    other: part`${{ count: view.counts.needs_you }} need you.`,
-                  },
-                )}`}
-              </Text>
-              <Text className="text-sm text-foreground-muted">
-                {gt`Threads: ${{ total: view.total }} · Assessed: ${{
-                  assessed: view.counts.ready + view.counts.needs_you + view.counts.waiting,
-                }} · Not proven: ${{ gaps: view.counts.gap }} · Changed: ${{
-                  changed: view.counts.changed,
-                }}`}
-              </Text>
-              <Text className="text-sm text-foreground-muted">
-                {gt`This report only reads. It changed no thread.`}
-              </Text>
+              {anyScanned ? (
+                <>
+                  <Text textRole="title" className="font-t3-bold text-foreground">
+                    {gt`${plural(
+                      { count: view.counts.ready },
+                      {
+                        one: part`${{ count: view.counts.ready }} ready to settle.`,
+                        other: part`${{ count: view.counts.ready }} ready to settle.`,
+                      },
+                    )}`}{" "}
+                    {gt`${plural(
+                      { count: view.counts.needs_you },
+                      {
+                        one: part`${{ count: view.counts.needs_you }} needs you.`,
+                        other: part`${{ count: view.counts.needs_you }} need you.`,
+                      },
+                    )}`}
+                  </Text>
+                  <Text className="text-sm text-foreground-muted">
+                    {gt`Threads: ${{ total: view.total }} · Assessed: ${{
+                      assessed: view.counts.ready + view.counts.needs_you + view.counts.waiting,
+                    }} · Not proven: ${{ gaps: view.counts.gap }} · Changed: ${{
+                      changed: view.counts.changed,
+                    }}`}
+                  </Text>
+                  <Text className="text-sm text-foreground-muted">
+                    {gt`This report only reads. It changed no thread.`}
+                  </Text>
+                </>
+              ) : null}
               {view.complete && view.environments.length < 2 ? null : (
                 <Text className="text-sm text-foreground-muted">
                   {view.environments
@@ -182,42 +194,53 @@ export function SmartCleanupRouteScreen() {
                     <Text className="text-foreground-muted">{entries.length}</Text>
                   </Pressable>
                   {open
-                    ? entries.map((entry) => (
-                        <SmartCleanupRowView
-                          key={entry.key}
-                          entry={entry}
-                          expanded={expanded}
-                          onToggleExpanded={toggleExpanded}
-                          place={[
-                            entry.parentTitle === null
-                              ? undefined
-                              : gt`Part of ${{ parent: entry.parentTitle }}`,
-                            projectTitles.get(`${entry.environmentId}:${entry.row.projectId}`),
-                            view.environments.length > 1
-                              ? hostLabel(entry.environmentId)
-                              : undefined,
-                          ]
-                            .filter((value) => value !== undefined)
-                            .join(" · ")}
-                        />
-                      ))
+                    ? entries
+                        .slice(0, pages[bucket] ?? SECTION_PAGE)
+                        .map((entry) => (
+                          <SmartCleanupRowView
+                            key={entry.key}
+                            entry={entry}
+                            expanded={expanded}
+                            onToggleExpanded={toggleExpanded}
+                            place={[
+                              entry.parentTitle === null
+                                ? undefined
+                                : gt`Part of ${{ parent: entry.parentTitle }}`,
+                              projectTitles.get(`${entry.environmentId}:${entry.row.projectId}`),
+                              view.environments.length > 1
+                                ? hostLabel(entry.environmentId)
+                                : undefined,
+                            ]
+                              .filter((value) => value !== undefined)
+                              .join(" · ")}
+                          />
+                        ))
                     : null}
+                  {open && entries.length > (pages[bucket] ?? SECTION_PAGE) ? (
+                    <Button
+                      tone="text"
+                      size="compact"
+                      label={gt`Show more`}
+                      onPress={() =>
+                        setPages({
+                          ...pages,
+                          [bucket]: (pages[bucket] ?? SECTION_PAGE) + SECTION_PAGE,
+                        })
+                      }
+                    />
+                  ) : null}
                 </View>
               );
             })}
 
-            {view.total === 0 &&
-            view.environments.some(
-              (environment) =>
-                environment.status === "scanning" || environment.status === "scanned",
-            ) ? (
+            {view.total === 0 && (scanning || anyScanned) ? (
               <Text className="text-sm text-foreground-muted">
                 {scanning ? gt`Scanning threads.` : gt`No unsettled threads.`}
               </Text>
             ) : null}
           </>
         )}
-      </ScrollView>
+      </ScreenScrollView>
     </SettingsScreen>
   );
 }
@@ -245,18 +268,16 @@ function SmartCleanupRowView({
   const changed = entry.bucket === "changed";
   const nextStep = copy.next;
 
-  const check = async (refreshPullRequests: boolean) => {
+  // Reads the thread again, and its unmerged pull requests from their host.
+  const check = async () => {
     setChecking(true);
-    await inspect({
-      environmentId: entry.environmentId,
-      input: { threadId: entry.threadId, refreshPullRequests },
-    });
+    await inspect({ environmentId: entry.environmentId, input: { threadId: entry.threadId } });
     setChecking(false);
   };
   const toggle = () => {
     onToggleExpanded(entry.key);
     // Opening the proof reads the row again, so a verdict is never older than its evidence.
-    if (!expanded) void check(smartCleanupNeedsPullRequestRefresh(row, Date.now()));
+    if (!expanded) void check();
   };
 
   return (
@@ -303,11 +324,7 @@ function SmartCleanupRowView({
         />
       </View>
       {expanded ? (
-        <SmartCleanupEvidence
-          entry={entry}
-          checking={checking}
-          onCheckAgain={() => void check(true)}
-        />
+        <SmartCleanupEvidence entry={entry} checking={checking} onCheckAgain={() => void check()} />
       ) : null}
     </View>
   );
@@ -348,7 +365,9 @@ function SmartCleanupEvidence({
       ? null
       : gt`Last run ended: ${{ time: at(row.resultAt) }}`,
     row.reason === "snoozed" && row.reasonAt !== null
-      ? gt`Snoozed until ${{ time: at(row.reasonAt) }}`
+      ? isIndefiniteSnooze(DateTime.formatIso(row.reasonAt))
+        ? gt`Snoozed until you wake it`
+        : gt`Snoozed until ${{ time: at(row.reasonAt) }}`
       : null,
     (row.reason === "usage_limit" || row.reason === "usage_limit_reset") && row.reasonAt !== null
       ? gt`The limit resets ${{ time: at(row.reasonAt) }}`
@@ -382,9 +401,7 @@ function SmartCleanupEvidence({
       ))}
       {entry.bucket === "ready" ? (
         <Text className="text-sm text-foreground-muted">
-          {row.settleRunsScript
-            ? gt`Settling closes idle terminals, stops actions set to stop, and ends pull request watches. This project also runs its settle action in the worktree. Un-settle does not undo these.`
-            : gt`Settling closes idle terminals, stops actions set to stop, and ends pull request watches. Un-settle does not undo these.`}
+          {gt`Settling closes idle terminals, stops actions set to stop, ends pull request watches, and can run the project's settle action. Un-settle does not undo these.`}
         </Text>
       ) : null}
       <Button size="compact" label={gt`Check again`} loading={checking} onPress={onCheckAgain} />

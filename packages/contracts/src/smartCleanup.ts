@@ -39,7 +39,7 @@ export const SMART_CLEANUP_REASON_OUTCOMES = {
   pull_request_watch: "waiting",
   usage_limit_reset: "waiting",
   snoozed: "waiting",
-  delivery_pending: "waiting",
+  follows_parent: "waiting",
   pull_request_open: "waiting",
   moved: "waiting",
   pull_request_unverified: "gap",
@@ -97,8 +97,6 @@ export const SmartCleanupRow = Schema.Struct({
   /** When the last run ended. */
   resultAt: Schema.NullOr(Schema.DateTimeUtc),
   pullRequests: Schema.Array(SmartCleanupPullRequest),
-  /** Settling runs the project's settle action in the thread's worktree. */
-  settleRunsScript: Schema.Boolean,
 });
 export type SmartCleanupRow = typeof SmartCleanupRow.Type;
 
@@ -117,8 +115,6 @@ export type SmartCleanupExcerpt = typeof SmartCleanupExcerpt.Type;
 
 export const SmartCleanupInspectInput = Schema.Struct({
   threadId: ThreadId,
-  /** Read each linked pull request from its host instead of the synced snapshot. */
-  refreshPullRequests: Schema.Boolean,
 });
 export type SmartCleanupInspectInput = typeof SmartCleanupInspectInput.Type;
 
@@ -140,9 +136,12 @@ const epochMs = (value: DateTime.Utc | null | undefined) =>
  */
 export function smartCleanupRevision(thread: OrchestrationV2ThreadShell): string {
   const facts = JSON.stringify([
+    thread.title,
     thread.status,
     thread.activityRunStatus ?? null,
     thread.latestRunId,
+    epochMs(thread.latestRunRequestedAt),
+    epochMs(thread.latestRunStartedAt),
     epochMs(thread.latestRunCompletedAt),
     epochMs(thread.latestUserMessageAt),
     epochMs(thread.latestUserAuthoredMessageAt),
@@ -158,7 +157,10 @@ export function smartCleanupRevision(thread: OrchestrationV2ThreadShell): string
       ? null
       : [thread.limitRecovery.autoResume, thread.limitRecovery.resetAt],
     thread.lastErrorClass ?? null,
+    thread.lastError ?? null,
+    thread.usageLimitResetAt ?? null,
     epochMs(thread.snoozedUntil),
+    epochMs(thread.snoozedAt),
     epochMs(thread.pinnedAt),
     epochMs(thread.autoSettleDisabledAt),
     thread.settledOverride,
@@ -168,6 +170,8 @@ export function smartCleanupRevision(thread: OrchestrationV2ThreadShell): string
     (thread.pullRequests ?? []).map((link) => [
       link.url,
       link.source,
+      link.linkedAt,
+      link.snapshot?.isDraft ?? null,
       link.snapshot?.state ?? null,
       link.snapshot?.mergedAt ?? null,
       link.snapshot?.closedAt ?? null,

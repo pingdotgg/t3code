@@ -22320,8 +22320,6 @@
   "75652a02a01f37b6": "Vänta tills gränsen återställs.",
   "932a6e22a4151d78": "Du snoozade den här tråden.",
   "fbf783e922764fcf": "Vänta tills snoozen är slut, eller väck tråden.",
-  "2609fc75ca525c1f": "Den överordnade tråden har inte tagit emot det här resultatet.",
-  "d6b9fbb3ee81942b": "Vänta tills den överordnade tråden läser resultatet.",
   "ab5eb472b1c4b26e": "Den länkade pull requesten är öppen.",
   "0601ec08a54dcb15": "Vänta på granskning och kontroller och merga den sedan.",
   "5ced86f22f98baba": "Den här tråden flyttades till en annan dator.",
@@ -22423,6 +22421,8 @@
   "d6cce3962297f627": "Inga ej klara trådar.",
   "2da9205e3d1fa2a6": "Varför?",
   "3fde09f51a1de2dc": "Kopiera nästa steg",
-  "99e587ddc6b73325": "När en tråd markeras som klar stängs inaktiva terminaler, åtgärder som är inställda på att stoppas stoppas och bevakningar av pull requests avslutas. Det här projektet kör också sin åtgärd för klarmarkering i worktreen. Markera som ej klar ångrar inte detta.",
-  "e3e3888931a862ac": "När en tråd markeras som klar stängs inaktiva terminaler, åtgärder som är inställda på att stoppas stoppas och bevakningar av pull requests avslutas. Markera som ej klar ångrar inte detta."
+  "c90d4f56a0726506": "Den här tråden hör till en annan tråd och markeras som klar tillsammans med den.",
+  "455e9be67ff1cf8a": "Markera den överordnade tråden som klar när dess arbete är färdigt.",
+  "289a26d3d03e0125": "Snoozad tills du väcker den",
+  "7eece0312bea73cd": "När en tråd markeras som klar stängs inaktiva terminaler, åtgärder som är inställda på att stoppas stoppas, bevakningar av pull requests avslutas och projektets åtgärd för klarmarkering kan köras. Markera som ej klar ångrar inte detta."
 }

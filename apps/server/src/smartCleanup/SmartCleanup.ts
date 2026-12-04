@@ -1,17 +1,13 @@
 import {
-  isListedThreadLineage,
   SmartCleanupDisabledError,
   SmartCleanupError,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadShell,
-  type ProjectId,
-  type PullRequestSummary,
   type SmartCleanupExcerpt,
   type SmartCleanupInspectInput,
   type SmartCleanupInspectResult,
   type SmartCleanupReport,
 } from "@t3tools/contracts";
-import { resolveProjectScripts, settleProjectScript } from "@t3tools/shared/projectScripts";
 import { truncate } from "@t3tools/shared/String";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -19,7 +15,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -30,15 +25,22 @@ import {
 import { assessThread } from "./assessThread.ts";
 
 const EXCERPT_CHARACTERS = 400;
-/** Wakes and agent messages share the user role, so the user's last message can sit behind them. */
-const RECENT_USER_MESSAGES = 30;
+/** A reply can end on an empty message, so a few are read to find the last one with text. */
+const RECENT_REPLIES = 5;
 
 const excerptOf = (
   message: OrchestrationV2ConversationMessage | undefined,
 ): SmartCleanupExcerpt | null =>
-  message === undefined || message.text.trim() === ""
+  message === undefined
     ? null
     : { text: truncate(message.text, EXCERPT_CHARACTERS), at: message.createdAt };
+
+const isUnsettled = (thread: OrchestrationV2ThreadShell | null) =>
+  thread !== null &&
+  thread.deletedAt === null &&
+  thread.archivedAt === null &&
+  thread.settledAt === null &&
+  thread.settledOverride !== "settled";
 
 /**
  * Reports which unsettled threads recorded facts say are done, need the user, or are waiting.
@@ -60,43 +62,8 @@ export class SmartCleanup extends Context.Service<
 
 const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const projects = yield* ProjectStore.ProjectStoreV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const pullRequests = yield* PullRequestService.PullRequestService;
-
-  const projectsWithSettleScript = Effect.fn("SmartCleanup.projectsWithSettleScript")(function* (
-    projectIds?: ReadonlyArray<ProjectId>,
-  ) {
-    const current = yield* settings.getSettings;
-    const shells = yield* projects.listShells(
-      projectIds === undefined ? undefined : { projectIds },
-    );
-    return new Set(
-      shells
-        .filter((project) => settleProjectScript(resolveProjectScripts(current, project)) !== null)
-        .map((project) => project.id),
-    );
-  });
-
-  // Runs once per thread of a report, so the report's span covers it.
-  const assess = Effect.fnUntraced(function* (
-    thread: OrchestrationV2ThreadShell,
-    scripted: ReadonlySet<ProjectId>,
-    freshPullRequests?: ReadonlyMap<string, PullRequestSummary | null>,
-  ) {
-    const idle = thread.activityRunStatus == null && thread.pendingRuntimeRequest === null;
-    return assessThread({
-      thread,
-      nowMs: DateTime.toEpochMillis(yield* DateTime.now),
-      // Only a delegated thread has a result for a parent to take.
-      deliveryPending:
-        idle && !isListedThreadLineage(thread.lineage)
-          ? yield* projections.hasPendingDelegatedCompletion(thread.id)
-          : false,
-      settleRunsScript: thread.worktreePath !== null && scripted.has(thread.projectId),
-      ...(freshPullRequests === undefined ? {} : { freshPullRequests }),
-    });
-  });
 
   // The Labs switch is the server's to honor: a client that skips it gets nothing.
   const requireEnabled = settings.getSettings.pipe(
@@ -114,11 +81,16 @@ const make = Effect.gen(function* () {
       location: "active",
       unsettledOnly: true,
     });
-    const scripted = yield* projectsWithSettleScript();
-    const rows = yield* Effect.forEach(snapshot.threads, (thread) => assess(thread, scripted), {
-      concurrency: 8,
-    });
-    return { generatedAt: yield* DateTime.now, rows };
+    // One read for every thread: the shell hides a held queued run.
+    const queued = new Set(yield* projections.getRecoveryThreadIds("queued-runs"));
+    const now = yield* DateTime.now;
+    const nowMs = DateTime.toEpochMillis(now);
+    return {
+      generatedAt: now,
+      rows: snapshot.threads.map((thread) =>
+        assessThread({ thread, nowMs, queuedRun: queued.has(thread.id) }),
+      ),
+    };
   }).pipe(
     Effect.mapError((cause) => new SmartCleanupError({ cause })),
     (read) => Effect.andThen(requireEnabled, read),
@@ -127,61 +99,63 @@ const make = Effect.gen(function* () {
 
   const inspect: SmartCleanup["Service"]["inspect"] = Effect.fn("SmartCleanup.inspect")(
     function* (input) {
-      const thread = yield* projections.getThreadShell(input.threadId);
-      if (
-        thread === null ||
-        thread.deletedAt !== null ||
-        thread.archivedAt !== null ||
-        thread.settledAt !== null ||
-        thread.settledOverride === "settled"
-      ) {
-        return { row: null, request: null, reply: null };
-      }
-      // A failed read stays in the map as null, so the row cannot reuse the synced snapshot.
-      const freshPullRequests = input.refreshPullRequests
-        ? new Map(
-            yield* Effect.forEach(
-              visibleThreadPullRequests(thread.pullRequests ?? []),
-              (link) =>
-                pullRequests
-                  .summary(
-                    {
-                      projectId: thread.projectId,
-                      host: normalizeThreadPullRequestKey(link).host,
-                      repository: link.repository,
-                      number: link.number,
-                      allowStale: false,
-                    },
-                    { bypassCache: true, recoverTransientFailure: false },
-                  )
-                  .pipe(
-                    Effect.orElseSucceed(() => null),
-                    Effect.map((summary) => [threadPullRequestKeyOf(link), summary] as const),
-                  ),
-              { concurrency: 4 },
-            ),
-          )
-        : undefined;
-      const row = yield* assess(
-        thread,
-        yield* projectsWithSettleScript([thread.projectId]),
-        freshPullRequests,
+      yield* Effect.annotateCurrentSpan({ threadId: input.threadId });
+      const before = yield* projections.getThreadShell(input.threadId);
+      if (before === null || !isUnsettled(before)) return { row: null, request: null, reply: null };
+      // A merge is final, so only the other links are read from their host. A failed read stays
+      // in the map as null, so the row cannot reuse the synced snapshot.
+      const freshPullRequests = new Map(
+        yield* Effect.forEach(
+          visibleThreadPullRequests(before.pullRequests ?? []).filter(
+            (link) => link.snapshot?.state !== "merged",
+          ),
+          (link) =>
+            pullRequests
+              .summary(
+                {
+                  projectId: before.projectId,
+                  host: normalizeThreadPullRequestKey(link).host,
+                  repository: link.repository,
+                  number: link.number,
+                  allowStale: false,
+                },
+                { bypassCache: true, recoverTransientFailure: false },
+              )
+              .pipe(
+                Effect.orElseSucceed(() => null),
+                Effect.map((summary) => [threadPullRequestKeyOf(link), summary] as const),
+              ),
+          { concurrency: 4 },
+        ),
       );
-      // Read by role: a long reply is many assistant messages, which would crowd the request out.
-      const recent = (role: OrchestrationV2ConversationMessage["role"], limit: number) =>
+      // Host reads are slow. The thread, its queue and its messages are read after them, so the
+      // verdict and the text beside it describe the same moment.
+      const thread = yield* projections.getThreadShell(input.threadId);
+      if (thread === null || !isUnsettled(thread)) return { row: null, request: null, reply: null };
+      const row = assessThread({
+        thread,
+        nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+        queuedRun: (yield* projections.getHeldQueuedRuns(input.threadId)).length > 0,
+        freshPullRequests,
+      });
+      const recent = (filter: ProjectionStore.ProjectionRecordFilter) =>
         projections
-          .getThreadRecords(input.threadId, ["messages"], {
-            messageRoles: [role],
-            recentMessageLimit: limit,
-          })
+          .getThreadRecords(input.threadId, ["messages"], filter)
           .pipe(Effect.map((records) => records.messages.toReversed()));
-      const userMessages = yield* recent("user", RECENT_USER_MESSAGES);
+      // A wake or an agent's message is never quoted as the user's words.
+      const [request] = yield* recent({
+        messageRoles: ["user"],
+        userAuthoredMessagesOnly: true,
+        recentMessageLimit: 1,
+      });
+      const replies = yield* recent({
+        messageRoles: ["assistant"],
+        recentMessageLimit: RECENT_REPLIES,
+      });
       return {
         row,
-        // A wake or an agent's message is never quoted as the user's words: with no message of
-        // theirs in reach, the row cites none.
-        request: excerptOf(userMessages.find((message) => message.createdBy === "user")),
-        reply: excerptOf((yield* recent("assistant", 1))[0]),
+        request: excerptOf(request),
+        reply: excerptOf(replies.find((message) => message.text.trim() !== "")),
       };
     },
     (effect, input) =>

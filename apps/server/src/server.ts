@@ -496,7 +496,7 @@ const layerGitManager = GitManager.layer.pipe(
 
 // Given stores and pull request reads only: the report has no way to change a thread.
 const layerSmartCleanup = SmartCleanup.layer.pipe(
-  Layer.provide(Layer.merge(ProjectionStoreV2.layer, ProjectStore.layer)),
+  Layer.provide(ProjectionStoreV2.layer),
   Layer.provide(layerPullRequestService.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
 );
 

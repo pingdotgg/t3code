@@ -52,7 +52,6 @@ const row = (
   requestAt: assessedAt,
   resultAt: null,
   pullRequests: [],
-  settleRunsScript: false,
 });
 
 const scanned = (
@@ -78,7 +77,7 @@ describe("buildSmartCleanupView", () => {
       scanned(desk, [
         row("a", "running"),
         row("child", "question", "a"),
-        row("orphan", "delivery_pending", "settled-parent"),
+        row("orphan", "follows_parent", "settled-parent"),
       ]),
       scanned(laptop, [row("a", "pull_request_merged")]),
       {
@@ -98,6 +97,7 @@ describe("buildSmartCleanupView", () => {
     expect(view.entries.find((entry) => entry.threadId === "orphan")?.parentTitle).toBeNull();
     // An offline environment is unknown, never an empty one.
     expect(view.complete).toBe(false);
+    expect(view.scanning).toBe(false);
   });
 
   it("withdraws a Ready row once its live thread's facts change", () => {
@@ -123,7 +123,7 @@ describe("buildSmartCleanupView", () => {
           row("steady", "pull_request_merged"),
           // Archiving or deleting a listed thread takes it out of the live list.
           row("archived-since", "pull_request_merged"),
-          row("idle-child", "delivery_pending", "steady"),
+          row("idle-child", "follows_parent", "steady"),
         ],
         [
           // A pull request sync changes a link without moving the thread's updatedAt.
@@ -147,6 +147,14 @@ describe("buildSmartCleanupView", () => {
     expect(
       buildSmartCleanupView([scanned(desk, [row("a", "pull_request_merged")], [])]).counts,
     ).toMatchObject({ ready: 0, changed: 1 });
+  });
+
+  it("reports a rescan while the last report's rows stay listed", () => {
+    const view = buildSmartCleanupView([
+      { ...scanned(desk, [row("a", "pull_request_merged")]), refreshing: true },
+    ]);
+
+    expect(view).toMatchObject({ scanning: true, total: 1 });
   });
 
   it("sees a thread that arrives after an empty report", () => {

@@ -22467,8 +22467,6 @@
   "75652a02a01f37b6": "Espera a que se restablezca el límite.",
   "932a6e22a4151d78": "Pospusiste este hilo.",
   "fbf783e922764fcf": "Espera a que termine el aplazamiento, o reactiva el hilo.",
-  "2609fc75ca525c1f": "El hilo principal aún no ha recogido este resultado.",
-  "d6b9fbb3ee81942b": "Espera a que el hilo principal lea el resultado.",
   "ab5eb472b1c4b26e": "La pull request vinculada está abierta.",
   "0601ec08a54dcb15": "Espera la revisión y las comprobaciones, y luego fusiónala.",
   "5ced86f22f98baba": "Este hilo se movió a otra máquina.",
@@ -22570,6 +22568,8 @@
   "d6cce3962297f627": "No hay hilos sin resolver.",
   "2da9205e3d1fa2a6": "¿Por qué?",
   "3fde09f51a1de2dc": "Copiar el siguiente paso",
-  "99e587ddc6b73325": "Resolver cierra las terminales inactivas, detiene las acciones configuradas para detenerse y termina los seguimientos de pull requests. Este proyecto también ejecuta su acción al resolver en el worktree. Quitar de resueltos no deshace esto.",
-  "e3e3888931a862ac": "Resolver cierra las terminales inactivas, detiene las acciones configuradas para detenerse y termina los seguimientos de pull requests. Quitar de resueltos no deshace esto."
+  "c90d4f56a0726506": "Este hilo forma parte de otro hilo y se resuelve con él.",
+  "455e9be67ff1cf8a": "Resuelve el hilo principal cuando su trabajo esté terminado.",
+  "289a26d3d03e0125": "Pospuesto hasta que lo reactives",
+  "7eece0312bea73cd": "Resolver cierra las terminales inactivas, detiene las acciones configuradas para detenerse, termina los seguimientos de pull requests y puede ejecutar la acción de resolución del proyecto. Quitar de resueltos no deshace esto."
 }

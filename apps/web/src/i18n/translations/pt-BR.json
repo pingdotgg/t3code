@@ -22483,8 +22483,6 @@
   "75652a02a01f37b6": "Aguarde o limite renovar.",
   "932a6e22a4151d78": "Você adiou esta thread.",
   "fbf783e922764fcf": "Aguarde o fim do adiamento ou desperte a thread.",
-  "2609fc75ca525c1f": "A thread principal ainda não pegou este resultado.",
-  "d6b9fbb3ee81942b": "Aguarde a thread principal ler o resultado.",
   "ab5eb472b1c4b26e": "O pull request vinculado está aberto.",
   "0601ec08a54dcb15": "Aguarde a revisão e as verificações e depois mescle-o.",
   "5ced86f22f98baba": "Esta thread foi movida para outra máquina.",
@@ -22586,6 +22584,8 @@
   "d6cce3962297f627": "Nenhuma thread não concluída.",
   "2da9205e3d1fa2a6": "Por quê?",
   "3fde09f51a1de2dc": "Copiar próximo passo",
-  "99e587ddc6b73325": "Concluir fecha os terminais ociosos, para as ações configuradas para parar e encerra os acompanhamentos de pull requests. Este projeto também executa sua ação de conclusão no worktree. Reabrir não desfaz isso.",
-  "e3e3888931a862ac": "Concluir fecha os terminais ociosos, para as ações configuradas para parar e encerra os acompanhamentos de pull requests. Reabrir não desfaz isso."
+  "c90d4f56a0726506": "Esta thread faz parte de outra thread e é concluída junto com ela.",
+  "455e9be67ff1cf8a": "Conclua a thread principal quando o trabalho dela terminar.",
+  "289a26d3d03e0125": "Adiada até você reativá-la",
+  "7eece0312bea73cd": "Concluir fecha os terminais ociosos, para as ações configuradas para parar, encerra os acompanhamentos de pull requests e pode executar a ação de conclusão do projeto. Reabrir não desfaz isso."
 }

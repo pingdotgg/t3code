@@ -12898,8 +12898,6 @@
   "75652a02a01f37b6": "Warte, bis das Limit zurückgesetzt wird.",
   "932a6e22a4151d78": "Du hast diesen Thread zurückgestellt.",
   "fbf783e922764fcf": "Warte, bis die Zurückstellung endet, oder wecke den Thread.",
-  "2609fc75ca525c1f": "Der übergeordnete Thread hat dieses Ergebnis noch nicht übernommen.",
-  "d6b9fbb3ee81942b": "Warte, bis der übergeordnete Thread das Ergebnis liest.",
   "ab5eb472b1c4b26e": "Der verknüpfte Pull Request ist offen.",
   "0601ec08a54dcb15": "Warte auf Review und Checks und merge ihn dann.",
   "5ced86f22f98baba": "Dieser Thread wurde auf einen anderen Rechner verschoben.",
@@ -12984,6 +12982,8 @@
   "cfc2614e69e3f6d6": "Du hast diesen Thread zurück nach „Aktiv“ verschoben.",
   "63291a5107cc2715": "Deine letzte Nachricht",
   "602c742d38234748": "Letzte Antwort",
-  "bdedc584bbb97c63": "Das Erledigen schließt inaktive Terminals, stoppt Aktionen, die zum Stoppen eingestellt sind, und beendet Pull-Request-Beobachtungen. Dieses Projekt führt außerdem seine Aktion beim Erledigen im Worktree aus. „Erledigt aufheben“ macht das nicht rückgängig.",
-  "8648198f13d3515e": "Das Erledigen schließt inaktive Terminals, stoppt Aktionen, die zum Stoppen eingestellt sind, und beendet Pull-Request-Beobachtungen. „Erledigt aufheben“ macht das nicht rückgängig."
+  "c90d4f56a0726506": "Dieser Thread gehört zu einem anderen Thread und wird mit ihm erledigt.",
+  "455e9be67ff1cf8a": "Erledige den übergeordneten Thread, wenn seine Arbeit fertig ist.",
+  "289a26d3d03e0125": "Zurückgestellt, bis du ihn weckst",
+  "dcfefeaff045f17c": "Das Erledigen schließt inaktive Terminals, stoppt Aktionen, die zum Stoppen eingestellt sind, beendet Pull-Request-Beobachtungen und kann die Erledigen-Aktion des Projekts ausführen. „Erledigt aufheben“ macht das nicht rückgängig."
 }

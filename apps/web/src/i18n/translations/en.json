@@ -22175,8 +22175,6 @@
   "75652a02a01f37b6": "Wait for the limit to reset.",
   "932a6e22a4151d78": "You snoozed this thread.",
   "fbf783e922764fcf": "Wait for the snooze to end, or wake the thread.",
-  "2609fc75ca525c1f": "The parent thread has not taken this result.",
-  "d6b9fbb3ee81942b": "Wait for the parent thread to read the result.",
   "ab5eb472b1c4b26e": "The linked pull request is open.",
   "0601ec08a54dcb15": "Wait for review and checks, then merge it.",
   "5ced86f22f98baba": "This thread moved to another machine.",
@@ -22278,6 +22276,8 @@
   "d6cce3962297f627": "No unsettled threads.",
   "2da9205e3d1fa2a6": "Why?",
   "3fde09f51a1de2dc": "Copy next step",
-  "99e587ddc6b73325": "Settling closes idle terminals, stops actions set to stop, and ends pull request watches. This project also runs its settle action in the worktree. Un-settle does not undo these.",
-  "e3e3888931a862ac": "Settling closes idle terminals, stops actions set to stop, and ends pull request watches. Un-settle does not undo these."
+  "c90d4f56a0726506": "This thread is part of another thread and settles with it.",
+  "455e9be67ff1cf8a": "Settle the parent thread when its work is done.",
+  "289a26d3d03e0125": "Snoozed until you wake it",
+  "7eece0312bea73cd": "Settling closes idle terminals, stops actions set to stop, ends pull request watches, and can run the project's settle action. Un-settle does not undo these."
 }

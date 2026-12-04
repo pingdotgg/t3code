@@ -12,6 +12,7 @@ import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { truncate } from "@t3tools/shared/String";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -26,21 +27,22 @@ import {
 /** What one read of a pull request says about it, from the synced snapshot or a fresh read. */
 type PullRequestFacts = Pick<
   PullRequestSummary,
-  "state" | "mergedAt" | "closedAt" | "checksState" | "reviewDecision" | "mergeability"
+  "state" | "mergedAt" | "closedAt" | "checksState" | "reviewDecision" | "mergeability" | "isDraft"
 >;
 
 export interface AssessThreadInput {
   readonly thread: OrchestrationV2ThreadShell;
   readonly nowMs: number;
-  /** The parent has not taken this delegated thread's result. */
-  readonly deliveryPending: boolean;
-  readonly settleRunsScript: boolean;
+  /** A queued run waits in the thread. The shell hides a held one, so the caller reads it. */
+  readonly queuedRun: boolean;
   /**
    * Reads made for this assessment, by `threadPullRequestKeyOf`. Null is a read that failed, which
    * never falls back to the synced snapshot.
    */
   readonly freshPullRequests?: ReadonlyMap<string, PullRequestSummary | null>;
 }
+
+const ERROR_CHARACTERS = 400;
 
 const LIVE_STATUSES: ReadonlySet<OrchestrationV2ThreadShell["status"]> = new Set([
   "queued",
@@ -82,11 +84,11 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
   const links = visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) => {
     const fresh = input.freshPullRequests?.get(threadPullRequestKeyOf(link));
     const facts: PullRequestFacts | null = fresh === undefined ? link.snapshot : fresh;
-    // A link added after its pull request merged or closed records finished work, as in
-    // auto-settlement. Judged on the facts the row uses, so one reopened since counts again.
-    const endedAtMs = facts === null || facts.state === "open" ? null : parseMs(endedAtOf(facts));
+    // A link added after its pull request merged records finished work, as in auto-settlement.
+    // Only a merge is final: one added after a close can reopen, so it keeps counting.
+    const mergeMs = facts?.state === "merged" ? parseMs(endedAtOf(facts)) : null;
     const linkedAtMs = parseMs(link.linkedAt);
-    if (endedAtMs !== null && linkedAtMs !== null && endedAtMs < linkedAtMs) return [];
+    if (mergeMs !== null && linkedAtMs !== null && mergeMs < linkedAtMs) return [];
     const view: SmartCleanupPullRequest = {
       url: link.url,
       repository: link.repository,
@@ -115,6 +117,7 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     }
     if ((thread.pendingGuestMessageCount ?? 0) > 0) return { reason: "guest_message" };
     if (
+      input.queuedRun ||
       thread.activityRunStatus != null ||
       LIVE_STATUSES.has(thread.status) ||
       threadHasQueuedTurnStart(thread, nowMs)
@@ -131,7 +134,6 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
         at: DateTime.makeUnsafe(thread.limitRecovery.resetAt),
       };
     }
-    if (input.deliveryPending) return { reason: "delivery_pending" };
     if (thread.status === "failed") {
       return thread.lastErrorClass === "usage_limit"
         ? {
@@ -144,8 +146,10 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
         : { reason: "failed", at: thread.latestRunCompletedAt };
     }
     if (isSnoozed(thread, nowMs)) return { reason: "snoozed", at: thread.snoozedUntil };
+    // A subagent, side chat or workflow step is settled through its parent, never on its own,
+    // so it is never Ready however its own work ended.
+    if (!isListedThreadLineage(thread.lineage)) return { reason: "follows_parent" };
 
-    if (links.some((link) => link.facts === null)) return { reason: "pull_request_unverified" };
     const open = links.flatMap((link) => (link.facts?.state === "open" ? [link.facts] : []));
     if (open.length > 0) {
       // Any open pull request that needs the user outranks one that only waits.
@@ -168,9 +172,14 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
         at: closedAtMs === null ? null : DateTime.makeUnsafe(closedAtMs),
       };
     }
+    // After the known problems, so an unread change does not hide one that needs the user.
+    if (links.some((link) => link.facts === null)) return { reason: "pull_request_unverified" };
     if (open.length > 0) {
       const approved = open.some(
-        (facts) => facts.reviewDecision === "approved" && facts.checksState !== "pending",
+        (facts) =>
+          facts.reviewDecision === "approved" &&
+          facts.checksState !== "pending" &&
+          facts.isDraft !== true,
       );
       return { reason: approved ? "approved" : "pull_request_open" };
     }
@@ -202,11 +211,12 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     revision: smartCleanupRevision(thread),
     reason,
     reasonAt: at ?? null,
-    ...(reason === "failed" && thread.lastError != null ? { errorMessage: thread.lastError } : {}),
+    ...(reason === "failed" && thread.lastError != null
+      ? { errorMessage: truncate(thread.lastError, ERROR_CHARACTERS) }
+      : {}),
     protections,
     requestAt,
     resultAt: thread.latestRunCompletedAt ?? null,
     pullRequests: links.map((link) => link.view),
-    settleRunsScript: input.settleRunsScript,
   };
 }

@@ -21,9 +21,6 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { arrayElementsEqual, threadKey } from "./entities.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
 
-/** A pull request that has not merged can still change, so its facts are read again after this. */
-const PULL_REQUEST_MAX_AGE_MS = 5 * 60_000;
-
 /** What one inspect returned, and the report it was started against. */
 interface InspectedThread extends ScopedThreadRef {
   readonly generatedAtMs: number;
@@ -39,6 +36,8 @@ export interface SmartCleanupLiveDelta {
 export interface SmartCleanupEnvironmentInput extends SmartCleanupLiveDelta {
   readonly environmentId: EnvironmentId;
   readonly status: SmartCleanupEnvironmentState["status"];
+  /** A new scan is under way while the last report's rows stay listed. */
+  readonly refreshing?: boolean;
   readonly rows: ReadonlyMap<ThreadId, SmartCleanupRow>;
 }
 
@@ -68,6 +67,8 @@ export interface SmartCleanupView {
   readonly outdated: number;
   /** False unless every environment was scanned: the threads of the others are unknown. */
   readonly complete: boolean;
+  /** A first scan or a rescan is under way somewhere. */
+  readonly scanning: boolean;
 }
 
 /** The buckets in display order: decisions first, waits last. */
@@ -112,10 +113,9 @@ export function mergeSmartCleanupRows(
 }
 
 /**
- * Compares rows with the live thread list. A row is `changed` when the facts it was assessed
- * from differ from the live thread's, or when a listed thread left the list (archived or
- * deleted). The list omits idle nested threads, so a nested row that is absent proves nothing.
- * `liveThreads` is null until the list has loaded.
+ * A row is `changed` when its live thread's facts differ from the row's, or when a listed thread
+ * left the list. An absent nested row proves nothing (the list omits idle subagents), and none is
+ * ever Ready. `liveThreads` is null until the list has loaded.
  */
 export function smartCleanupLiveDelta(
   rows: ReadonlyMap<ThreadId, SmartCleanupRow>,
@@ -181,16 +181,10 @@ export function buildSmartCleanupView(
     total: entries.length,
     outdated,
     complete: environments.every((environment) => environment.status === "scanned"),
+    scanning: environments.some(
+      (environment) => environment.status === "scanning" || environment.refreshing === true,
+    ),
   };
-}
-
-/** Whether an inspect should read the row's pull requests from their host again. */
-export function smartCleanupNeedsPullRequestRefresh(row: SmartCleanupRow, nowMs: number): boolean {
-  return row.pullRequests.some((pullRequest) => {
-    if (pullRequest.state === "merged") return false;
-    const observedAtMs = Date.parse(pullRequest.observedAt ?? "");
-    return Number.isNaN(observedAtMs) || nowMs - observedAtMs > PULL_REQUEST_MAX_AGE_MS;
-  });
 }
 
 export function createSmartCleanupAtoms<R, E>(
@@ -199,7 +193,15 @@ export function createSmartCleanupAtoms<R, E>(
     readonly environmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
     readonly connectedEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
     readonly serverConfigsAtom: Atom.Atom<
-      ReadonlyMap<EnvironmentId, { readonly settings: Pick<ServerSettings, "smartCleanupEnabled"> }>
+      ReadonlyMap<
+        EnvironmentId,
+        {
+          readonly settings: Pick<ServerSettings, "smartCleanupEnabled">;
+          readonly environment: {
+            readonly capabilities: { readonly smartCleanup?: boolean | undefined };
+          };
+        }
+      >
     >;
     readonly liveThreadsAtom: (
       environmentId: EnvironmentId,
@@ -221,11 +223,13 @@ export function createSmartCleanupAtoms<R, E>(
     return value === null ? null : DateTime.toEpochMillis(value.generatedAt);
   };
 
+  // Not kept alive: closing the report releases the quoted messages with it.
   const inspectedAtom = Atom.make<ReadonlyMap<string, InspectedThread>>(new Map()).pipe(
-    Atom.keepAlive,
     Atom.withLabel("smart-cleanup:inspected"),
   );
+  // The newest inspect under way per thread, by a number no two inspects share.
   const latestInspect = new Map<string, number>();
+  let inspectTurns = 0;
   const inspect = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:smart-cleanup:inspect",
     tag: WS_METHODS.smartCleanupInspect,
@@ -233,7 +237,8 @@ export function createSmartCleanupAtoms<R, E>(
     // and a slow answer must not replace the one a later inspect of the same thread already gave.
     onStart: ({ environmentId, input }, registry) => {
       const key = threadKey({ environmentId, threadId: input.threadId });
-      const turn = (latestInspect.get(key) ?? 0) + 1;
+      inspectTurns += 1;
+      const turn = inspectTurns;
       latestInspect.set(key, turn);
       return { stamp: generatedAtMs(registry.get(reportAtom(environmentId))), turn };
     },
@@ -248,14 +253,16 @@ export function createSmartCleanupAtoms<R, E>(
         ) {
           return;
         }
+        // Entries of this environment's earlier reports go as the first one for a new report lands.
+        const kept = Array.from(registry.get(inspectedAtom)).filter(
+          ([, entry]) => entry.environmentId !== environmentId || entry.generatedAtMs === stamp,
+        );
         registry.set(
           inspectedAtom,
-          new Map(registry.get(inspectedAtom)).set(threadKey(ref), {
-            ...ref,
-            generatedAtMs: stamp,
-            result,
-          }),
+          new Map(kept).set(threadKey(ref), { ...ref, generatedAtMs: stamp, result }),
         );
+        // Turns are never reused, so an older inspect still under way finds no match and is dropped.
+        latestInspect.delete(threadKey(ref));
       }),
   });
 
@@ -312,9 +319,14 @@ export function createSmartCleanupAtoms<R, E>(
   /** Connected environments with Smart cleanup on in Labs: the ones a report reads. */
   const scannedEnvironmentIdsAtom = Atom.make((get) => {
     const configs = get(options.serverConfigsAtom);
-    const next = get(options.connectedEnvironmentIdsAtom).filter(
-      (environmentId) => configs.get(environmentId)?.settings.smartCleanupEnabled === true,
-    );
+    const next = get(options.connectedEnvironmentIdsAtom).filter((environmentId) => {
+      const config = configs.get(environmentId);
+      // Both: a server downgraded below the feature keeps the setting it stored.
+      return (
+        config?.settings.smartCleanupEnabled === true &&
+        config.environment.capabilities.smartCleanup === true
+      );
+    });
     const previous = Option.getOrNull(get.self<ReadonlyArray<EnvironmentId>>());
     return previous !== null && arrayElementsEqual(previous, next) ? previous : next;
   }).pipe(Atom.withLabel("smart-cleanup:scanned-environments"));
@@ -344,6 +356,7 @@ export function createSmartCleanupAtoms<R, E>(
         return {
           environmentId,
           status: "scanned",
+          refreshing: result.waiting,
           rows: get(rowsAtom(environmentId)) ?? NO_ROWS,
           ...get(liveDeltaAtom(environmentId)),
         };

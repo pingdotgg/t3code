@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   SMART_CLEANUP_BUCKETS,
-  smartCleanupNeedsPullRequestRefresh,
   type SmartCleanupEntry,
 } from "@t3tools/client-runtime/state/smart-cleanup";
+import { isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { smartCleanupReasonCopy } from "@t3tools/client-runtime/state/smart-cleanup-copy";
 import type { SmartCleanupExcerpt, SmartCleanupPullRequest } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -39,6 +39,8 @@ const BUCKET_LABELS: Record<Bucket, string> = {
 };
 
 const ALL = "all";
+/** Rows a section mounts at first, and adds with each "Show more". */
+const SECTION_PAGE = 50;
 
 /** The read-only Smart cleanup report: which unsettled threads are done, and what the rest need. */
 export function SmartCleanupPage() {
@@ -53,6 +55,8 @@ export function SmartCleanupPage() {
   const [closed, setClosed] = useState<ReadonlySet<Bucket>>(new Set(["waiting"]));
   // Kept here so a row keeps its evidence open when a check moves it to another section.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [pages, setPages] = useState<Partial<Record<Bucket, number>>>({});
+  const scannable = useAtomValue(smartCleanup.scannedEnvironmentIdsAtom);
   const toggleExpanded = (key: string) => {
     const next = new Set(expanded);
     if (!next.delete(key)) next.add(key);
@@ -67,28 +71,29 @@ export function SmartCleanupPage() {
     projects.map((entry) => [`${entry.environmentId}:${entry.id}`, entry.title]),
   );
   const scannedHosts = view.environments.filter((environment) => environment.status === "scanned");
-  const listedProjects = [...new Set(view.entries.map(projectKey))].filter((key) =>
-    projectTitles.has(key),
-  );
   // A choice whose selector is gone no longer filters, or its rows could not be brought back.
   const host =
     scannedHosts.length > 1 &&
     scannedHosts.some((environment) => environment.environmentId === selectedHost)
       ? selectedHost
       : ALL;
+  const onHost = view.entries.filter((entry) => host === ALL || entry.environmentId === host);
+  // Only the selected machine's projects, so the two filters cannot exclude every row.
+  const listedProjects = [...new Set(onHost.map(projectKey))].filter((key) =>
+    projectTitles.has(key),
+  );
   const project =
     listedProjects.length > 1 && listedProjects.includes(selectedProject) ? selectedProject : ALL;
-  const shown = view.entries.filter(
-    (entry) =>
-      (host === ALL || entry.environmentId === host) &&
-      (project === ALL || projectKey(entry) === project),
-  );
-  const scanning = view.environments.some((environment) => environment.status === "scanning");
+  const shown = onHost.filter((entry) => project === ALL || projectKey(entry) === project);
+  // The headline counts what the filters show, so it never contradicts the sections below.
+  const count = (bucket: Bucket) => shown.filter((entry) => entry.bucket === bucket).length;
+  const scanning = view.scanning;
   // An offline machine still has the feature on: it is named and not counted.
   const anyScan = view.environments.some((environment) => environment.status !== "off");
 
   const refresh = () => {
-    for (const environmentId of appAtomRegistry.get(smartCleanup.scannedEnvironmentIdsAtom)) {
+    setExpanded(new Set());
+    for (const environmentId of scannable) {
       appAtomRegistry.refresh(smartCleanup.reportAtom(environmentId));
     }
   };
@@ -149,7 +154,7 @@ export function SmartCleanupPage() {
             onClick={refresh}
             aria-label={gt`Scan again`}
             aria-busy={scanning}
-            disabled={scanning || !anyScan}
+            disabled={scanning || scannable.length === 0}
             size="icon-sm"
             variant="ghost"
           >
@@ -170,32 +175,36 @@ export function SmartCleanupPage() {
             ) : (
               <>
                 <div className="space-y-1">
-                  <p className="text-xl font-semibold">
-                    {gt`${plural(
-                      { count: view.counts.ready },
-                      {
-                        one: part`${{ count: view.counts.ready }} ready to settle.`,
-                        other: part`${{ count: view.counts.ready }} ready to settle.`,
-                      },
-                    )}`}{" "}
-                    {gt`${plural(
-                      { count: view.counts.needs_you },
-                      {
-                        one: part`${{ count: view.counts.needs_you }} needs you.`,
-                        other: part`${{ count: view.counts.needs_you }} need you.`,
-                      },
-                    )}`}
-                  </p>
-                  <p className="text-sm text-muted-foreground">
-                    {gt`Threads: ${{ total: view.total }} · Assessed: ${{
-                      assessed: view.counts.ready + view.counts.needs_you + view.counts.waiting,
-                    }} · Not proven: ${{ gaps: view.counts.gap }} · Changed: ${{
-                      changed: view.counts.changed,
-                    }}`}
-                  </p>
-                  <p className="text-sm text-muted-foreground">
-                    <T>This report only reads. It changed no thread.</T>
-                  </p>
+                  {scannedHosts.length === 0 ? null : (
+                    <>
+                      <p className="text-xl font-semibold">
+                        {gt`${plural(
+                          { count: count("ready") },
+                          {
+                            one: part`${{ count: count("ready") }} ready to settle.`,
+                            other: part`${{ count: count("ready") }} ready to settle.`,
+                          },
+                        )}`}{" "}
+                        {gt`${plural(
+                          { count: count("needs_you") },
+                          {
+                            one: part`${{ count: count("needs_you") }} needs you.`,
+                            other: part`${{ count: count("needs_you") }} need you.`,
+                          },
+                        )}`}
+                      </p>
+                      <p className="text-sm text-muted-foreground">
+                        {gt`Threads: ${{ total: shown.length }} · Assessed: ${{
+                          assessed: count("ready") + count("needs_you") + count("waiting"),
+                        }} · Not proven: ${{ gaps: count("gap") }} · Changed: ${{
+                          changed: count("changed"),
+                        }}`}
+                      </p>
+                      <p className="text-sm text-muted-foreground">
+                        <T>This report only reads. It changed no thread.</T>
+                      </p>
+                    </>
+                  )}
                   {view.complete && view.environments.length < 2 ? null : (
                     <p className="text-sm text-muted-foreground">
                       {view.environments
@@ -262,7 +271,7 @@ export function SmartCleanupPage() {
                       </button>
                       {open ? (
                         <ul className="divide-y border-y">
-                          {entries.map((entry) => (
+                          {entries.slice(0, pages[bucket] ?? SECTION_PAGE).map((entry) => (
                             <SmartCleanupRowView
                               key={entry.key}
                               entry={entry}
@@ -282,6 +291,20 @@ export function SmartCleanupPage() {
                             />
                           ))}
                         </ul>
+                      ) : null}
+                      {open && entries.length > (pages[bucket] ?? SECTION_PAGE) ? (
+                        <Button
+                          size="compact"
+                          variant="ghost"
+                          onClick={() =>
+                            setPages({
+                              ...pages,
+                              [bucket]: (pages[bucket] ?? SECTION_PAGE) + SECTION_PAGE,
+                            })
+                          }
+                        >
+                          {gt`Show more`}
+                        </Button>
                       ) : null}
                     </section>
                   );
@@ -324,18 +347,16 @@ function SmartCleanupRowView({
   const copy = smartCleanupReasonCopy(row.reason, m);
   const changed = entry.bucket === "changed";
 
-  const check = async (refreshPullRequests: boolean) => {
+  // Reads the thread again, and its unmerged pull requests from their host.
+  const check = async () => {
     setChecking(true);
-    await inspect({
-      environmentId: entry.environmentId,
-      input: { threadId: entry.threadId, refreshPullRequests },
-    });
+    await inspect({ environmentId: entry.environmentId, input: { threadId: entry.threadId } });
     setChecking(false);
   };
   const toggle = () => {
     onToggleExpanded(entry.key);
     // Opening the proof reads the row again, so a verdict is never older than its evidence.
-    if (!expanded) void check(smartCleanupNeedsPullRequestRefresh(row, Date.now()));
+    if (!expanded) void check();
   };
 
   return (
@@ -385,11 +406,7 @@ function SmartCleanupRowView({
         </div>
       </div>
       {expanded ? (
-        <SmartCleanupEvidence
-          entry={entry}
-          checking={checking}
-          onCheckAgain={() => void check(true)}
-        />
+        <SmartCleanupEvidence entry={entry} checking={checking} onCheckAgain={() => void check()} />
       ) : null}
     </li>
   );
@@ -440,7 +457,9 @@ function SmartCleanupEvidence({
       ? null
       : gt`Last run ended: ${{ time: at(row.resultAt) }}`,
     row.reason === "snoozed" && row.reasonAt !== null
-      ? gt`Snoozed until ${{ time: at(row.reasonAt) }}`
+      ? isIndefiniteSnooze(DateTime.formatIso(row.reasonAt))
+        ? gt`Snoozed until you wake it`
+        : gt`Snoozed until ${{ time: at(row.reasonAt) }}`
       : null,
     (row.reason === "usage_limit" || row.reason === "usage_limit_reset") && row.reasonAt !== null
       ? gt`The limit resets ${{ time: at(row.reasonAt) }}`
@@ -479,18 +498,10 @@ function SmartCleanupEvidence({
       </ul>
       {entry.bucket === "ready" ? (
         <p className="text-muted-foreground">
-          {row.settleRunsScript ? (
-            <T>
-              Settling closes idle terminals, stops actions set to stop, and ends pull request
-              watches. This project also runs its settle action in the worktree. Un-settle does not
-              undo these.
-            </T>
-          ) : (
-            <T>
-              Settling closes idle terminals, stops actions set to stop, and ends pull request
-              watches. Un-settle does not undo these.
-            </T>
-          )}
+          <T>
+            Settling closes idle terminals, stops actions set to stop, ends pull request watches,
+            and can run the project's settle action. Un-settle does not undo these.
+          </T>
         </p>
       ) : null}
       <Button size="compact" variant="outline" disabled={checking} onClick={onCheckAgain}>

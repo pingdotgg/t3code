@@ -20,7 +20,6 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -127,7 +126,30 @@ const completeRun = Effect.fn(function* (threadId: ThreadId) {
         updatedAt: at,
       },
     });
+  // Sent with the user role by an agent, as a wake is: never the user's request.
+  const wake = (text: string, at: DateTime.Utc) =>
+    store.apply({
+      id: EventId.make(`event:${runId}:wake`),
+      type: "message.updated",
+      threadId,
+      occurredAt: at,
+      payload: {
+        id: MessageId.make(`message:${runId}:wake`),
+        threadId,
+        runId,
+        nodeId: null,
+        role: "user",
+        text,
+        attachments: [],
+        streaming: false,
+        createdBy: "agent",
+        creationSource: "web",
+        createdAt: at,
+        updatedAt: at,
+      },
+    });
   yield* message("user", "Fix duplicate uploads", hoursAgo(5));
+  yield* wake("A background check finished.", hoursAgo(4));
   yield* store.apply({
     id: EventId.make(`event:${runId}`),
     type: "run.created",
@@ -154,6 +176,36 @@ const completeRun = Effect.fn(function* (threadId: ThreadId) {
   yield* message("assistant", "Uploads are now deduplicated.", hoursAgo(4));
 });
 
+/** A follow-up the user queued and held: the thread's shell still reads as idle. */
+const queueHeldRun = Effect.fn(function* (threadId: ThreadId) {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const runId = RunId.make(`run:${threadId}:held`);
+  yield* store.apply({
+    id: EventId.make(`event:${runId}`),
+    type: "run.created",
+    threadId,
+    occurredAt: hoursAgo(3),
+    payload: {
+      id: runId,
+      threadId,
+      ordinal: 2,
+      providerInstanceId,
+      modelSelection,
+      providerThreadId: null,
+      userMessageId: MessageId.make(`message:${runId}`),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "queued",
+      queueHeld: true,
+      requestedAt: hoursAgo(3),
+      startedAt: null,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    },
+  });
+});
+
 /** Fresh reads the fake host answers, by `owner/repo#number`; anything else fails. */
 const hostAnswers = new Map<string, PullRequestSummary["state"]>();
 
@@ -170,7 +222,6 @@ const makeLayer = (smartCleanupEnabled: boolean) =>
       } as unknown as PullRequestService.PullRequestService["Service"]),
     ),
     Layer.provide(ServerSettings.layerTest({ smartCleanupEnabled })),
-    Layer.provideMerge(ProjectStore.layer),
     Layer.provideMerge(ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest))),
     Layer.provideMerge(SqlitePersistence.layerMemory),
   );
@@ -200,7 +251,7 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           name: string,
           overrides: Partial<OrchestrationV2ThreadShell>,
           expected: SmartCleanupReason,
-          extra?: { deliveryPending?: boolean; fresh?: typeof failedRead },
+          extra?: { queuedRun?: boolean; fresh?: typeof failedRead },
         ]
       > = [
         ["a finished run proves only that it ended", {}, "no_recorded_outcome"],
@@ -263,11 +314,18 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           "snoozed",
         ],
         ["a failed run needs a repair", { ...merged, status: "failed" }, "failed"],
+        ["a held queued run blocks the same merge", merged, "running", { queuedRun: true }],
         [
-          "an undelivered result holds the child",
-          merged,
-          "delivery_pending",
-          { deliveryPending: true },
+          "a nested thread follows its parent even after its change merged",
+          {
+            ...merged,
+            lineage: {
+              parentThreadId: ThreadId.make("thread:cleanup:parent"),
+              relationshipToParent: "subagent",
+              rootThreadId: ThreadId.make("thread:cleanup:parent"),
+            },
+          },
+          "follows_parent",
         ],
         [
           "closing without a merge needs a check",
@@ -306,12 +364,36 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         ["an open change is a wait", { pullRequests: [link("open")] }, "pull_request_open"],
         ["a change never read is a gap", { pullRequests: [link(null)] }, "pull_request_unverified"],
         [
-          "a change linked after it closed does not count",
-          { pullRequests: [link("closed", { closedAt: DateTime.formatIso(hoursAgo(12)) })] },
+          "a change linked after it merged is a record, not proof",
+          { pullRequests: [link("merged", { mergedAt: DateTime.formatIso(hoursAgo(12)) })] },
           "no_recorded_outcome",
         ],
         [
-          "until a fresh read finds it open again",
+          "a change linked after it closed can reopen, so it still counts",
+          { pullRequests: [link("closed", { closedAt: DateTime.formatIso(hoursAgo(12)) })] },
+          "pull_request_closed",
+        ],
+        [
+          "an approved draft is not ready to merge",
+          {
+            pullRequests: [
+              link("open", { reviewDecision: "approved", checksState: "passing", isDraft: true }),
+            ],
+          },
+          "pull_request_open",
+        ],
+        [
+          "an unread change does not hide one that needs the user",
+          {
+            pullRequests: [
+              link("open", { checksState: "failing" }),
+              { ...link(null), number: 5, url: "https://github.com/acme/app/pull/5" },
+            ],
+          },
+          "checks_failing",
+        ],
+        [
+          "a fresh read that finds a closed change open again makes it a wait",
           { pullRequests: [link("closed", { closedAt: DateTime.formatIso(hoursAgo(12)) })] },
           "pull_request_open",
           { fresh: reopened },
@@ -327,8 +409,7 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         const row = assessThread({
           thread: { ...base, ...overrides },
           nowMs,
-          deliveryPending: extra?.deliveryPending ?? false,
-          settleRunsScript: false,
+          queuedRun: extra?.queuedRun ?? false,
           ...(extra?.fresh === undefined ? {} : { freshPullRequests: extra.fresh }),
         });
         assert.equal(row.reason, expected, name);
@@ -340,8 +421,11 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const cleanup = yield* SmartCleanup.SmartCleanup;
-      const parent = yield* createThread("parent", { pullRequests: [link("merged")] });
+      const parent = yield* createThread("parent", { pullRequests: [link("open")] });
       yield* completeRun(parent);
+      const held = yield* createThread("held", { pullRequests: [link("merged")] });
+      yield* completeRun(held);
+      yield* queueHeldRun(held);
       const child = yield* createThread("child", {
         lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
       });
@@ -369,18 +453,18 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       );
       assert.includeMembers(expected, [parent, child, reactivated]);
       assert.equal(report.rows.find((row) => row.threadId === child)?.parentThreadId, parent);
+      // The shell reports this thread as idle; only the run table knows a message waits in it.
+      assert.equal(report.rows.find((row) => row.threadId === held)?.reason, "running");
 
       hostAnswers.clear();
-      const unreachable = yield* cleanup.inspect({ threadId: parent, refreshPullRequests: true });
+      const unreachable = yield* cleanup.inspect({ threadId: parent });
       assert.equal(unreachable.row?.reason, "pull_request_unverified");
       hostAnswers.set("acme/app#7", "merged");
-      const fresh = yield* cleanup.inspect({ threadId: parent, refreshPullRequests: true });
+      const fresh = yield* cleanup.inspect({ threadId: parent });
       assert.equal(fresh.row?.reason, "pull_request_merged");
       assert.equal(fresh.request?.text, "Fix duplicate uploads");
       assert.equal(fresh.reply?.text, "Uploads are now deduplicated.");
-      assert.isNull(
-        (yield* cleanup.inspect({ threadId: settled, refreshPullRequests: false })).row,
-      );
+      assert.isNull((yield* cleanup.inspect({ threadId: settled })).row);
 
       assert.equal(yield* writes, before);
     }),
@@ -392,5 +476,7 @@ it.effect("refuses to read while the Labs switch is off", () =>
     const cleanup = yield* SmartCleanup.SmartCleanup;
     const refused = yield* Effect.flip(cleanup.report);
     assert.equal(refused._tag, "SmartCleanupDisabledError");
+    const inspected = yield* Effect.flip(cleanup.inspect({ threadId: ThreadId.make("any") }));
+    assert.equal(inspected._tag, "SmartCleanupDisabledError");
   }).pipe(Effect.provide(makeLayer(false))),
 );

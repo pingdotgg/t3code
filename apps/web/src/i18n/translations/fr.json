@@ -22578,8 +22578,6 @@
   "75652a02a01f37b6": "Attendez la réinitialisation de la limite.",
   "932a6e22a4151d78": "Vous avez reporté ce fil.",
   "fbf783e922764fcf": "Attendez la fin du report, ou réveillez le fil.",
-  "2609fc75ca525c1f": "Le fil parent n’a pas encore récupéré ce résultat.",
-  "d6b9fbb3ee81942b": "Attendez que le fil parent lise le résultat.",
   "ab5eb472b1c4b26e": "La pull request associée est ouverte.",
   "0601ec08a54dcb15": "Attendez la revue et les checks, puis fusionnez-la.",
   "5ced86f22f98baba": "Ce fil a été déplacé vers une autre machine.",
@@ -22681,6 +22679,8 @@
   "d6cce3962297f627": "Aucun fil non clos.",
   "2da9205e3d1fa2a6": "Pourquoi ?",
   "3fde09f51a1de2dc": "Copier la prochaine étape",
-  "99e587ddc6b73325": "La clôture ferme les terminaux inactifs, arrête les actions configurées pour s’arrêter et met fin aux surveillances de pull requests. Ce projet exécute aussi son action de clôture dans le worktree. Rouvrir n’annule pas ces effets.",
-  "e3e3888931a862ac": "La clôture ferme les terminaux inactifs, arrête les actions configurées pour s’arrêter et met fin aux surveillances de pull requests. Rouvrir n’annule pas ces effets."
+  "c90d4f56a0726506": "Ce fil fait partie d’un autre fil et se clôt avec lui.",
+  "455e9be67ff1cf8a": "Clôturez le fil parent quand son travail est terminé.",
+  "289a26d3d03e0125": "Reporté jusqu’à ce que vous le réveilliez",
+  "7eece0312bea73cd": "La clôture ferme les terminaux inactifs, arrête les actions configurées pour s’arrêter, met fin aux surveillances de pull requests et peut lancer l’action de clôture du projet. Rouvrir n’annule pas ces effets."
 }

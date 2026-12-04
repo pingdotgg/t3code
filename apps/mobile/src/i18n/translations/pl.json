@@ -13897,8 +13897,6 @@
   "75652a02a01f37b6": "Poczekaj na reset limitu.",
   "932a6e22a4151d78": "Ten wątek został przez Ciebie uśpiony.",
   "fbf783e922764fcf": "Poczekaj na koniec uśpienia albo wybudź wątek.",
-  "2609fc75ca525c1f": "Wątek nadrzędny nie odebrał jeszcze tego wyniku.",
-  "d6b9fbb3ee81942b": "Poczekaj, aż wątek nadrzędny odczyta wynik.",
   "ab5eb472b1c4b26e": "Powiązany pull request jest otwarty.",
   "0601ec08a54dcb15": "Poczekaj na przegląd i sprawdzenia, a potem go scal.",
   "5ced86f22f98baba": "Ten wątek został przeniesiony na inny komputer.",
@@ -13989,6 +13987,8 @@
   "cfc2614e69e3f6d6": "Ten wątek został przez Ciebie przeniesiony z powrotem do Aktywnych.",
   "63291a5107cc2715": "Twoja ostatnia wiadomość",
   "602c742d38234748": "Ostatnia odpowiedź",
-  "bdedc584bbb97c63": "Dokończenie zamyka bezczynne terminale, zatrzymuje działania ustawione do zatrzymania i kończy obserwowanie pull requestów. Ten projekt uruchamia też w worktree swoje działanie przy dokończeniu. Cofnięcie dokończenia tego nie odwraca.",
-  "8648198f13d3515e": "Dokończenie zamyka bezczynne terminale, zatrzymuje działania ustawione do zatrzymania i kończy obserwowanie pull requestów. Cofnięcie dokończenia tego nie odwraca."
+  "c90d4f56a0726506": "Ten wątek jest częścią innego wątku i zostanie dokończony razem z nim.",
+  "455e9be67ff1cf8a": "Dokończ wątek nadrzędny, gdy jego praca będzie gotowa.",
+  "289a26d3d03e0125": "Uśpiony, dopóki go nie obudzisz",
+  "dcfefeaff045f17c": "Dokończenie zamyka bezczynne terminale, zatrzymuje działania ustawione do zatrzymania, kończy obserwowanie pull requestów i może uruchomić działanie projektu przy dokończeniu. Cofnięcie dokończenia tego nie odwraca."
 }
