@@ -2583,6 +2583,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const firstInputs = new WeakMap<PtyAdapter.PtyProcess, Deferred.Deferred<boolean> | true>();
   // Shells whose first input already started a watch, so later short input skips it.
   const watchedInputs = new WeakSet<PtyAdapter.PtyProcess>();
+  // A held line resolves `true` once written; input typed after a failed one is dropped with it.
+  const heldLines = new WeakMap<
+    PtyAdapter.PtyProcess,
+    { readonly written: Deferred.Deferred<boolean>; readonly cancel: Deferred.Deferred<void> }
+  >();
   // Output that keeps arriving would otherwise start a probe as soon as the last one ends.
   const rawInputProbeSpacing = "250 millis";
   // Long enough for slow startup files; a shell with no line editor never reads raw.
@@ -4666,10 +4671,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       }),
     );
 
-  const performWrite = Effect.fn("terminal.write")(function* (
+  const writeInput = Effect.fnUntraced(function* (
     input: TerminalWriteInput,
-    viewerId?: string,
-    canWrite?: Effect.Effect<boolean>,
+    viewerId: string | undefined,
+    hold: { release?: (written: boolean) => void },
+    canWrite: Effect.Effect<boolean> | undefined,
   ) {
     const terminalId = input.terminalId;
     const phase = input.bracketedPaste ?? input.plainWrite;
@@ -4760,12 +4766,45 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     // A command can reach a new shell before its line editor reads raw. Only a line the kernel
     // would cut waits for that, so a startup prompt can still be answered.
     if (!input.reply && canonicalLineBytes !== undefined) {
+      // Input after a held line that has no Enter yet continues that line, so it keeps its place.
+      let held = heldLines.get(process);
+      // Ctrl+C or Ctrl+D cancels the held line and reaches the shell at once.
+      if (held && /[\x03\x04]/.test(input.data)) {
+        Deferred.doneUnsafe(held.cancel, Effect.void);
+        held = undefined;
+      }
+      while (held) {
+        const written = yield* Deferred.await(held.written);
+        if (session.process !== process || session.status !== "running") {
+          return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
+        }
+        if (!written) return;
+        held = heldLines.get(process);
+      }
       const overlong = exceedsCanonicalLine(input.data);
       const raw =
         firstInputs.get(process) ??
         (overlong || !watchedInputs.has(process) ? yield* watchRawInput(session, process) : true);
       if (overlong && raw !== true) {
-        const ready = yield* Deferred.await(raw);
+        const line = /[\r\n]$/.test(input.data)
+          ? undefined
+          : { written: Deferred.makeUnsafe<boolean>(), cancel: Deferred.makeUnsafe<void>() };
+        if (line) {
+          heldLines.set(process, line);
+          hold.release = (written) => {
+            if (heldLines.get(process) === line) heldLines.delete(process);
+            Deferred.doneUnsafe(line.written, Effect.succeed(written));
+          };
+        }
+        const ready = yield* line
+          ? Effect.raceFirst(
+              Deferred.await(raw),
+              Deferred.await(line.cancel).pipe(Effect.as("cancelled" as const)),
+            )
+          : Deferred.await(raw);
+        if (ready === "cancelled") {
+          return yield* writeError("Input cancelled before the shell was ready");
+        }
         if (session.process !== process || session.status !== "running") {
           return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
         }
@@ -4835,6 +4874,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           if (activePastes.get(process) === paste) releasePaste(process);
         }).pipe(Effect.interruptible, Effect.forkIn(workerScope));
       }),
+    );
+  });
+
+  const performWrite = Effect.fn("terminal.write")(function* (
+    input: TerminalWriteInput,
+    viewerId?: string,
+    canWrite?: Effect.Effect<boolean>,
+  ) {
+    const hold: { release?: (written: boolean) => void } = {};
+    // A held line lets later input through only once it is written or has failed.
+    return yield* writeInput(input, viewerId, hold, canWrite).pipe(
+      Effect.onExit((exit) =>
+        Effect.sync(() => hold.release?.(Exit.isSuccess(exit) && exit.value !== false)),
+      ),
     );
   });
   const write: TerminalManager["Service"]["write"] = (input, viewerId) =>
