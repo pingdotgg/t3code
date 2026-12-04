@@ -248,9 +248,16 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
         () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
       ),
     )).toSorted();
-  const codeWorkspaceFile = names.find((name) => name.endsWith(CODE_WORKSPACE_EXTENSION)) ?? null;
-  const listed =
-    codeWorkspaceFile === null ? null : yield* readCodeWorkspaceFolders(root, codeWorkspaceFile);
+  // The first workspace file that reads is used: a broken one must not hide a valid one after it.
+  let codeWorkspaceFile: string | null = null;
+  let listed: ReadonlyArray<{ readonly path: string; readonly name: string }> | null = null;
+  for (const name of names.filter((name) => name.endsWith(CODE_WORKSPACE_EXTENSION))) {
+    listed = yield* readCodeWorkspaceFolders(root, name);
+    if (listed !== null) {
+      codeWorkspaceFile = name;
+      break;
+    }
+  }
   // A worktree of another repository is that repository's, so only folders with their own
   // history are offered. A plain child is looked into once: wrappers keep repositories under
   // folders such as `src` or `packages`.
@@ -314,8 +321,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   return {
     workspaceRoot: root,
     isGitRepository: yield* exists(path.join(root, ".git")),
-    codeWorkspaceFile:
-      listed === null || codeWorkspaceFile === null ? null : path.join(root, codeWorkspaceFile),
+    codeWorkspaceFile: codeWorkspaceFile === null ? null : path.join(root, codeWorkspaceFile),
     folders: folders.flat().slice(0, limit),
   };
 });
