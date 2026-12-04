@@ -143,9 +143,24 @@ export function evaluatePullRequestWatch(
   }
   const required = checks.filter((check) => check.required === true);
   const gate = required.length > 0 ? required : checks;
+  // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
+  // push.
+  const awaitedBefore =
+    headMoved || watch.awaitingBaseline === "all"
+      ? DateTime.formatIso(DateTime.makeUnsafe(now))
+      : (watch.checksAwaitedSince ?? null);
+  // Skipped and neutral checks can finish before real CI registers, so a gate of only those waits
+  // on the no-checks clock like an empty list, and passes once that runs out.
+  const inertSince =
+    checks.length > 0 &&
+    gate.every((check) => check.status === "skipped" || check.status === "neutral")
+      ? (awaitedBefore ?? DateTime.formatIso(DateTime.makeUnsafe(now)))
+      : null;
+  const inertHeld =
+    inertSince !== null && now - Date.parse(inertSince) < PULL_REQUEST_WATCH_NO_CHECKS_MS;
   const passedNow =
     awaitingApproval.length === 0 &&
-    gate.some((check) => check.status === "success") &&
+    !inertHeld &&
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
@@ -209,14 +224,9 @@ export function evaluatePullRequestWatch(
         : [...new Set([...told, ...gateNames])];
   }
 
-  // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
-  // push. CI can register late on any host, so every host waits, but running out of time is news
-  // only where a host always reports checks: elsewhere an empty list can mean there are none.
-  const awaitedBefore =
-    headMoved || watch.awaitingBaseline === "all"
-      ? DateTime.formatIso(DateTime.makeUnsafe(now))
-      : (watch.checksAwaitedSince ?? null);
-  let checksAwaitedSince = checks.length > 0 ? null : awaitedBefore;
+  // CI can register late on any host, so every host waits, but running out of time is news only
+  // where a host always reports checks: elsewhere an empty list can mean there are none.
+  let checksAwaitedSince = checks.length > 0 ? (inertHeld ? inertSince : null) : awaitedBefore;
   const awaitedMs = checksAwaitedSince === null ? 0 : now - Date.parse(checksAwaitedSince);
   if (!unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
     if (detail.capabilities.checksAlwaysReport === true) {

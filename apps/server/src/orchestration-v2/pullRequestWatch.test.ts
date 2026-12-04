@@ -688,6 +688,13 @@ describe("evaluatePullRequestWatch", () => {
     const next = detail({ checks: [skipped, check("test", "success")] });
     const result = evaluatePullRequestWatch(first.next, next, noRemarks);
     assert.deepEqual(result.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+
+    const inert = detail({ checks: [skipped, check("docs", "neutral")] });
+    const held = evaluate(watch(), inert, noRemarks, 0);
+    assert.isTrue(held.next.checksPending);
+    const later = evaluate(held.next, inert, noRemarks, 15 * 60_000);
+    assert.deepEqual(later.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+    assert.isFalse(later.next.checksPending);
   });
 
   it("reports an owed non-required failure once after the required notice", () => {
