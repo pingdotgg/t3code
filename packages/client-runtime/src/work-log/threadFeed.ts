@@ -1000,6 +1000,84 @@ export async function resolveWorkRowCopyText(input: {
   }
 }
 
+export interface WorkRowCopyRequest {
+  readonly row: ThreadFeedActivity;
+  readonly fetchedItem: OrchestrationV2TurnItem | null;
+  readonly isRead: boolean;
+}
+
+export interface WorkRowCopyCoordinator {
+  copy(
+    input: WorkRowCopyRequest & {
+      readonly resolve?: MessageResolver;
+      readonly fetchTurnItem: (
+        request: OrchestrationV2GetTurnItemInput,
+        signal: AbortSignal,
+      ) => Promise<OrchestrationV2TurnItem | null>;
+      readonly onCopy: (rowId: string, value: string) => void;
+      readonly timeoutMs?: number;
+    },
+  ): Promise<void>;
+  cancel(): void;
+}
+
+export function createWorkRowCopyCoordinator(): WorkRowCopyCoordinator {
+  let generation = 0;
+  let activeController: AbortController | null = null;
+
+  const cancel = () => {
+    generation += 1;
+    activeController?.abort();
+    activeController = null;
+  };
+
+  const copy: WorkRowCopyCoordinator["copy"] = (input) => {
+    generation += 1;
+    const requestGeneration = generation;
+    activeController?.abort();
+    activeController = null;
+
+    const resolve = input.resolve ?? m;
+    if (input.fetchedItem !== null) {
+      input.onCopy(
+        input.row.id,
+        formatItemCopyText(input.row.projectedItem, input.fetchedItem, resolve, {
+          isRead: input.isRead,
+        }),
+      );
+      return Promise.resolve();
+    }
+    if (!input.row.fetchesDetail) {
+      input.onCopy(input.row.id, input.row.getCopyText());
+      return Promise.resolve();
+    }
+
+    const controller = new AbortController();
+    activeController = controller;
+    return resolveWorkRowCopyText({
+      row: input.row,
+      fetchedItem: null,
+      isRead: input.isRead,
+      resolve,
+      signal: controller.signal,
+      ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+      fetchTurnItem: input.fetchTurnItem,
+    })
+      .then((text) => {
+        if (text !== null && requestGeneration === generation && !controller.signal.aborted) {
+          input.onCopy(input.row.id, text);
+        }
+      })
+      .finally(() => {
+        if (activeController === controller) {
+          activeController = null;
+        }
+      });
+  };
+
+  return { copy, cancel };
+}
+
 function toFeedActivity(
   row: OrchestrationV2ProjectedTurnItem,
   attemptId: RunAttemptId | null,

@@ -22,6 +22,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   buildThreadFeed,
+  createWorkRowCopyCoordinator,
   formatItemCopyText,
   resolveWorkRowCopyText,
   workEntryRowLabel,
@@ -2680,4 +2681,241 @@ it("fetches full detail on unexpanded long-press copy for compacted reasoning an
   });
   abortController.abort();
   expect(await pendingCopy).toBeNull();
+});
+
+describe("createWorkRowCopyCoordinator", () => {
+  function createDeferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((res) => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  }
+
+  function buildCopyRows() {
+    const at = "2026-06-20T00:00:02.000Z";
+    const compactedA: OrchestrationV2TurnItem = {
+      ...base("compacted-row-a", at, 1),
+      type: "reasoning",
+      text: "Preview A…",
+      textOmitted: true,
+      streaming: false,
+    };
+    const fullA: OrchestrationV2TurnItem = {
+      ...base("compacted-row-a", at, 1),
+      type: "reasoning",
+      text: "Full detail body for row A.",
+      streaming: false,
+    };
+    const compactedB: OrchestrationV2TurnItem = {
+      ...base("compacted-row-b", at, 2),
+      type: "reasoning",
+      text: "Preview B…",
+      textOmitted: true,
+      streaming: false,
+    };
+    const fullB: OrchestrationV2TurnItem = {
+      ...base("compacted-row-b", at, 2),
+      type: "reasoning",
+      text: "Full detail body for row B.",
+      streaming: false,
+    };
+    const plainB: OrchestrationV2TurnItem = {
+      ...base("plain-row-b", at, 3),
+      type: "reasoning",
+      text: "Uncompacted row B text.",
+      streaming: false,
+    };
+    const [rowA, rowBAsync, rowBSync] = buildThreadFeed([
+      projected(compactedA, 0),
+      projected(compactedB, 1),
+      projected(plainB, 2),
+    ]).flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []));
+    return { rowA: rowA!, rowBAsync: rowBAsync!, rowBSync: rowBSync!, fullA, fullB };
+  }
+
+  it("aborts row A and ignores its late resolution after a newer synchronous copy of row B completes", async () => {
+    const { rowA, rowBSync, fullA } = buildCopyRows();
+    const coordinator = createWorkRowCopyCoordinator();
+    const deferredA = createDeferred<OrchestrationV2TurnItem | null>();
+    let signalA: AbortSignal | undefined;
+
+    let clipboard: string | null = null;
+    let copiedRowId: string | null = null;
+    const onCopy = vi.fn((rowId: string, value: string) => {
+      copiedRowId = rowId;
+      clipboard = value;
+    });
+
+    const copyA = coordinator.copy({
+      row: rowA,
+      fetchedItem: null,
+      isRead: false,
+      onCopy,
+      fetchTurnItem: async (_request, signal) => {
+        signalA = signal;
+        return deferredA.promise;
+      },
+    });
+    expect(signalA?.aborted).toBe(false);
+    expect(onCopy).not.toHaveBeenCalled();
+
+    const copyB = coordinator.copy({
+      row: rowBSync,
+      fetchedItem: null,
+      isRead: false,
+      onCopy,
+      fetchTurnItem: vi.fn(async () => null),
+    });
+
+    expect(signalA?.aborted).toBe(true);
+    expect(copiedRowId).toBe(rowBSync.id);
+    expect(clipboard).toBe(rowBSync.getCopyText());
+    await copyB;
+
+    // Even if row A's fetch ignores AbortSignal and resolves later, row B stays intact.
+    deferredA.resolve(fullA);
+    await copyA;
+
+    expect(onCopy).toHaveBeenCalledTimes(1);
+    expect(copiedRowId).toBe(rowBSync.id);
+    expect(clipboard).toBe(rowBSync.getCopyText());
+  });
+
+  it("ignores a slow detail fetch for row A that resolves after a newer async copy of row B starts or completes", async () => {
+    const { rowA, rowBAsync, fullA, fullB } = buildCopyRows();
+    const coordinator = createWorkRowCopyCoordinator();
+    const deferredA = createDeferred<OrchestrationV2TurnItem | null>();
+    const deferredB = createDeferred<OrchestrationV2TurnItem | null>();
+    let signalA: AbortSignal | undefined;
+    let signalB: AbortSignal | undefined;
+
+    let clipboard: string | null = null;
+    let copiedRowId: string | null = null;
+    const onCopy = vi.fn((rowId: string, value: string) => {
+      copiedRowId = rowId;
+      clipboard = value;
+    });
+
+    const copyA = coordinator.copy({
+      row: rowA,
+      fetchedItem: null,
+      isRead: false,
+      onCopy,
+      fetchTurnItem: async (_request, signal) => {
+        signalA = signal;
+        return deferredA.promise;
+      },
+    });
+    const copyB = coordinator.copy({
+      row: rowBAsync,
+      fetchedItem: null,
+      isRead: false,
+      onCopy,
+      fetchTurnItem: async (_request, signal) => {
+        signalB = signal;
+        return deferredB.promise;
+      },
+    });
+
+    expect(signalA?.aborted).toBe(true);
+    expect(signalB?.aborted).toBe(false);
+
+    // Row B finishes first; then row A resolves late.
+    deferredB.resolve(fullB);
+    await copyB;
+    expect(copiedRowId).toBe(rowBAsync.id);
+    expect(clipboard).toContain(fullB.text);
+
+    deferredA.resolve(fullA);
+    await copyA;
+    expect(onCopy).toHaveBeenCalledTimes(1);
+    expect(copiedRowId).toBe(rowBAsync.id);
+    expect(clipboard).toContain(fullB.text);
+
+    // Also verify when superseded row A resolves while row B's fetch is still pending.
+    const deferredA2 = createDeferred<OrchestrationV2TurnItem | null>();
+    const deferredB2 = createDeferred<OrchestrationV2TurnItem | null>();
+    const copyA2 = coordinator.copy({
+      row: rowA,
+      fetchedItem: null,
+      isRead: false,
+      onCopy,
+      fetchTurnItem: async () => deferredA2.promise,
+    });
+    const copyB2 = coordinator.copy({
+      row: rowBAsync,
+      fetchedItem: null,
+      isRead: false,
+      onCopy,
+      fetchTurnItem: async () => deferredB2.promise,
+    });
+
+    deferredA2.resolve(fullA);
+    await copyA2;
+    expect(onCopy).toHaveBeenCalledTimes(1);
+    expect(copiedRowId).toBe(rowBAsync.id);
+    expect(clipboard).toContain(fullB.text);
+
+    deferredB2.resolve(fullB);
+    await copyB2;
+    expect(onCopy).toHaveBeenCalledTimes(2);
+    expect(copiedRowId).toBe(rowBAsync.id);
+    expect(clipboard).toContain(fullB.text);
+  });
+
+  it("drops an already-resolved fetch for row A when row B starts before A's continuation runs, and cancels cleanly on feed teardown", async () => {
+    const { rowA, rowBSync, fullA } = buildCopyRows();
+    const coordinator = createWorkRowCopyCoordinator();
+    const deferredA = createDeferred<OrchestrationV2TurnItem | null>();
+
+    let clipboard: string | null = null;
+    let copiedRowId: string | null = null;
+    const onCopy = vi.fn((rowId: string, value: string) => {
+      copiedRowId = rowId;
+      clipboard = value;
+    });
+
+    const copyA = coordinator.copy({
+      row: rowA,
+      fetchedItem: null,
+      isRead: false,
+      onCopy,
+      fetchTurnItem: async () => deferredA.promise,
+    });
+
+    // Resolve A's fetch before B starts, then start B synchronously before A's microtasks run.
+    deferredA.resolve(fullA);
+    const copyB = coordinator.copy({
+      row: rowBSync,
+      fetchedItem: null,
+      isRead: false,
+      onCopy,
+      fetchTurnItem: vi.fn(async () => null),
+    });
+
+    await Promise.all([copyA, copyB]);
+    expect(onCopy).toHaveBeenCalledTimes(1);
+    expect(copiedRowId).toBe(rowBSync.id);
+    expect(clipboard).toBe(rowBSync.getCopyText());
+
+    // Cancel aborts in-flight requests and prevents late clipboard writes.
+    const deferredAfterCancel = createDeferred<OrchestrationV2TurnItem | null>();
+    let cancelSignal: AbortSignal | undefined;
+    const copyC = coordinator.copy({
+      row: rowA,
+      fetchedItem: null,
+      isRead: false,
+      onCopy,
+      fetchTurnItem: async (_request, signal) => {
+        cancelSignal = signal;
+        return deferredAfterCancel.promise;
+      },
+    });
+    coordinator.cancel();
+    expect(cancelSignal?.aborted).toBe(true);
+    deferredAfterCancel.resolve(fullA);
+    await copyC;
+    expect(onCopy).toHaveBeenCalledTimes(1);
+  });
 });

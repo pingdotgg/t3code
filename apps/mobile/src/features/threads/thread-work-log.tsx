@@ -78,10 +78,9 @@ import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../../lib/layout";
 import {
-  formatItemCopyText,
   formatItemFullDetail,
-  resolveWorkRowCopyText,
   type ThreadFeedActivity,
+  type WorkRowCopyRequest,
   workEntryRowLabel,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
@@ -125,7 +124,6 @@ import { useThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { startShimmerSteps } from "./work-shimmer-steps";
 import { useMcpServerIcon } from "./McpServerIconsContext";
@@ -497,7 +495,7 @@ interface ThreadWorkLogProps {
   readonly iconSubtleColor: ColorValue;
   readonly edgeFadeColor: string;
   readonly themeAppearance: "light" | "dark";
-  readonly onCopyRow: (rowId: string, value: string) => void;
+  readonly onCopyRow: (request: WorkRowCopyRequest) => void;
   /** `groupId` is the group a lone call stands in for; it opens and closes with the row. */
   readonly onToggleRow: (rowId: string, anchorKey: string, groupId?: string) => void;
   readonly renderImage: MarkdownImageRenderer;
@@ -1049,12 +1047,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       ? { environmentId: props.environmentId, row: row.projectedItem }
       : null,
   );
-  const fetchTurnItem = useAtomQueryRunner(orchestrationEnvironment.turnItem, {
-    reportFailure: false,
-  });
-  const copyRequestRef = useRef<AbortController | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts an in-flight long-press detail fetch when the row unmounts
-  useEffect(() => () => copyRequestRef.current?.abort(), []);
   const failureItem = row.projectedItem.item;
   if (failureItem.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
@@ -1082,7 +1074,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             : gt`${{ summary: row.summary }}: ${{ message: failureItem.failure.message }}`
         }
         accessibilityHint={gt`Long press to copy.`}
-        onLongPress={() => props.onCopyRow(row.id, row.getCopyText())}
+        onLongPress={() => props.onCopyRow({ row, fetchedItem: null, isRead: false })}
       >
         <View className="flex-1 py-1">
           <View className="flex-row items-center gap-1.5">
@@ -1336,46 +1328,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             props.onToggleRow(row.id, props.anchorKey, row.groupStandIn?.groupId);
           }
         }}
-        onLongPress={() => {
-          if (fetchedItem !== null) {
-            props.onCopyRow(
-              row.id,
-              formatItemCopyText(row.projectedItem, fetchedItem, messages, { isRead }),
-            );
-            return;
-          }
-          if (!row.fetchesDetail) {
-            props.onCopyRow(row.id, row.getCopyText());
-            return;
-          }
-          copyRequestRef.current?.abort();
-          const controller = new AbortController();
-          copyRequestRef.current = controller;
-          void resolveWorkRowCopyText({
-            row,
-            fetchedItem: null,
-            isRead,
-            resolve: messages,
-            signal: controller.signal,
-            fetchTurnItem: async (input, signal) => {
-              const result = await fetchTurnItem(
-                { environmentId: props.environmentId, input },
-                { signal },
-              );
-              return result._tag === "Success" ? result.value.item : null;
-            },
-          })
-            .then((text) => {
-              if (text !== null && !controller.signal.aborted) {
-                props.onCopyRow(row.id, text);
-              }
-            })
-            .finally(() => {
-              if (copyRequestRef.current === controller) {
-                copyRequestRef.current = null;
-              }
-            });
-        }}
+        onLongPress={() => props.onCopyRow({ row, fetchedItem, isRead })}
       >
         {row.live && !expanded ? (
           <ShimmeringWorkContent
