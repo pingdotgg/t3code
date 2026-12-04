@@ -457,6 +457,17 @@ function resolvePhysicalProjects<TProject extends EnvironmentProject>(
   return resolved;
 }
 
+function memberWithResolvedIdentity<TProject extends EnvironmentProject>(
+  entry: ResolvedPhysicalProject<TProject>,
+): Pick<EnvironmentProject, "title" | "hasCustomTitle" | "repositoryIdentity" | "workspaceRoot"> {
+  return {
+    title: entry.winner.title,
+    hasCustomTitle: entry.winner.hasCustomTitle,
+    repositoryIdentity: entry.identitySource.repositoryIdentity,
+    workspaceRoot: entry.winner.workspaceRoot,
+  };
+}
+
 export function buildProjectGroups<TProject extends EnvironmentProject>(
   input: {
     readonly projects: ReadonlyArray<TProject>;
@@ -471,14 +482,13 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
     input.settings,
     input.groupScratchProjects ?? false,
   );
-  const groupedMembers = new Map<string, ProjectGroupMember<TProject>[]>();
-  for (const { physicalProjectKey, winner, logicalKey } of resolvedPhysicalProjects.values()) {
-    const member = { physicalProjectKey, project: winner };
-    const existing = groupedMembers.get(logicalKey);
+  const groupedMembers = new Map<string, ResolvedPhysicalProject<TProject>[]>();
+  for (const entry of resolvedPhysicalProjects.values()) {
+    const existing = groupedMembers.get(entry.logicalKey);
     if (existing) {
-      existing.push(member);
+      existing.push(entry);
     } else {
-      groupedMembers.set(logicalKey, [member]);
+      groupedMembers.set(entry.logicalKey, [entry]);
     }
   }
 
@@ -504,8 +514,14 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
   }
 
   const preferredEnvironmentId = input.preferredEnvironmentId ?? null;
-  return Array.from(groupedMembers, ([key, members]) => {
-    const projects = members.map((member) => member.project);
+  return Array.from(groupedMembers, ([key, entries]) => {
+    const members: ProjectGroupMember<TProject>[] = entries.map(
+      ({ physicalProjectKey, winner }) => ({
+        physicalProjectKey,
+        project: winner,
+      }),
+    );
+    const projects = entries.map((entry) => entry.winner);
     const representative =
       (preferredEnvironmentId
         ? selectGroupDefaultProject(
@@ -521,7 +537,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
             ? deriveProjectGroupLabel({
                 groupKey: key,
                 representative,
-                members: members.map((member) => member.project),
+                members: entries.map(memberWithResolvedIdentity),
               })
             : representative.title,
       representative,
@@ -573,12 +589,7 @@ export function resolveProjectDisplayTitle(
   > = [];
   for (const entry of resolved.values()) {
     if (entry.logicalKey !== target.logicalKey) continue;
-    groupMembers.push({
-      title: entry.winner.title,
-      hasCustomTitle: entry.winner.hasCustomTitle,
-      repositoryIdentity: entry.identitySource.repositoryIdentity,
-      workspaceRoot: entry.winner.workspaceRoot,
-    });
+    groupMembers.push(memberWithResolvedIdentity(entry));
   }
   if (groupMembers.length <= 1) {
     return project.title;

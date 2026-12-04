@@ -713,6 +713,27 @@ describe("resolveProjectDisplayTitle", () => {
         settings("repository"),
       ),
     ).toBe("web");
+    const identitylessRenamedSubfolder = makeProject(
+      "web-renamed-newer",
+      "/remote/t3code/apps/web",
+      {
+        environmentId: remote,
+        title: "Web",
+        hasCustomTitle: true,
+        repositoryIdentity: null,
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      },
+    );
+    const subfolderRenameGroupProjects = [joined, renamedSubfolder, identitylessRenamedSubfolder];
+    expect(
+      resolveProjectDisplayTitle(joined, subfolderRenameGroupProjects, settings("repository")),
+    ).toBe("t3code");
+    expect(
+      buildProjectGroups({
+        projects: subfolderRenameGroupProjects,
+        settings: settings("repository"),
+      })[0]?.label,
+    ).toBe("T3 Code");
     const staleDuplicate = checkout("stale", "/work/t3code", {
       title: "t3code",
       updatedAt: "2025-12-31T00:00:00.000Z",
