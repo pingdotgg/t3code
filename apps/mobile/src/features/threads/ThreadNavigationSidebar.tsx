@@ -74,6 +74,7 @@ import {
   captureHomeFirstScreenSnapshot,
   homeFirstScreenFilterKey,
   homeFirstScreenSignature,
+  mergeBootFirstScreenProjects,
   readHomeBootFirstScreenSync,
   shouldSkipHomeBootSnapshotCapture,
 } from "../home/home-boot-snapshot";
@@ -249,8 +250,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       : null;
   const usingBootFirstScreen = bootFirstScreen !== null;
   const effectiveThreads = bootFirstScreen ? bootFirstScreen.threads : launchingThreads;
-  const effectiveProjects =
-    bootFirstScreen && projects.length === 0 ? bootFirstScreen.projects : projects;
+  const effectiveProjects = bootFirstScreen
+    ? mergeBootFirstScreenProjects(bootFirstScreen.projects, projects)
+    : projects;
   const searchEnvironmentIds =
     options.selectedEnvironmentId === null
       ? workspaceEnvironments

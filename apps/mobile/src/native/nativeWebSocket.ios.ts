@@ -408,7 +408,7 @@ export class Connection implements WebSocketWithUpgradeStatus {
     }
     if (
       this.earlyClaimed &&
-      this.readyState !== Connection.CLOSING &&
+      (this.readyState !== Connection.CLOSING || this.bufferOverflowed) &&
       !this.#closeListenerEverAttached &&
       !this.#hasListeners("close")
     ) {

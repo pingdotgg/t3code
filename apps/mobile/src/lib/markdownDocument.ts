@@ -631,6 +631,10 @@ function scanNativeMarkdownFast(
       if (COMPLEX_INLINE_CHARS.test(segment)) {
         fastRewriteEligible = false;
       }
+      // Emphasis delimiters adjacent to a path (e.g. `**/tmp/y.log**`) need AST boundary resolution.
+      if (segment.includes("/") && /[*_~]/.test(segment)) {
+        fastRewriteEligible = false;
+      }
       const matches = absoluteFilePathMatches(segment);
       if (matches.length === 0) return;
       hasAnyCandidate = true;

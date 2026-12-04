@@ -573,6 +573,25 @@ it("skips flow hooks when disabled and keeps children mounted across enabled tra
         <RegistryContext.Provider value={registry}>
           <NewTaskFlowProvider enabled={false} active={false}>
             <StableChild />
+            <RequiredFlowProbe />
+          </NewTaskFlowProvider>
+        </RegistryContext.Provider>,
+      ),
+    );
+
+    // Optional subscribers immediately observe null while a closing screen finishing its exit
+    // animation still renders cleanly without throwing from useNewTaskFlow().
+    expect(observedOptionalFlow).toBeNull();
+    expect(observedRequiredFlow).not.toBeNull();
+    expect(observedActive).toBeNull();
+    expect(childMounts).toBe(1);
+    expect(childUnmounts).toBe(0);
+
+    await act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <NewTaskFlowProvider enabled={false} active={false}>
+            <StableChild />
           </NewTaskFlowProvider>
         </RegistryContext.Provider>,
       ),

@@ -343,6 +343,7 @@ const makeInternal = Effect.fn("MobileEnvironmentCacheStore.make")(function* () 
     yieldToHost: yieldToScrollIdle,
   });
   const threadWriteOrder = makeThreadCacheWriteOrder();
+  const shellWriteGeneration = new Map<EnvironmentId, number>();
   const memoryServerConfigDigests = new Map<EnvironmentId, CachedServerConfigEntry>();
   const configDigestWriteGeneration = new Map<EnvironmentId, number>();
   const configDigestWriteLocks = new Map<EnvironmentId, Semaphore.Semaphore>();
@@ -515,14 +516,19 @@ const makeInternal = Effect.fn("MobileEnvironmentCacheStore.make")(function* () 
     }),
     saveShell: Effect.fn("MobileEnvironmentCache.saveShell")(
       function* (environmentId, snapshot, origin) {
+        const generation = (shellWriteGeneration.get(environmentId) ?? 0) + 1;
+        shellWriteGeneration.set(environmentId, generation);
         yield* waitUntilScrollIdle;
+        if (shellWriteGeneration.get(environmentId) !== generation) return;
         const payload = yield* encodeStoredShellSnapshot({
           schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
           environmentId,
           snapshot,
           ...(origin === undefined ? {} : { origin }),
         }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
+        if (shellWriteGeneration.get(environmentId) !== generation) return;
         yield* waitUntilScrollIdle;
+        if (shellWriteGeneration.get(environmentId) !== generation) return;
         yield* database
           .saveCache(
             environmentId,
@@ -532,6 +538,7 @@ const makeInternal = Effect.fn("MobileEnvironmentCacheStore.make")(function* () 
             payload,
           )
           .pipe(Effect.mapError(mapDatabaseError("save-shell")));
+        if (shellWriteGeneration.get(environmentId) !== generation) return;
         const existingCursor = readBootSnapshotSync()?.syncCursors?.[environmentId];
         if (origin !== undefined) {
           const nextIdentities =
@@ -708,6 +715,7 @@ const makeInternal = Effect.fn("MobileEnvironmentCacheStore.make")(function* () 
     ),
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
+      shellWriteGeneration.set(environmentId, (shellWriteGeneration.get(environmentId) ?? 0) + 1);
       const generation = (configDigestWriteGeneration.get(environmentId) ?? 0) + 1;
       configDigestWriteGeneration.set(environmentId, generation);
       memoryServerConfigDigests.delete(environmentId);

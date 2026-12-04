@@ -11,7 +11,11 @@ describe("runCachePersistence", () => {
     Effect.gen(function* () {
       const queue = yield* Queue.sliding<number>(1);
       const saved: Array<number> = [];
-      yield* runCachePersistence(queue, (value) => Effect.sync(() => saved.push(value))).pipe(
+      yield* runCachePersistence(queue, (value) =>
+        Effect.sync(() => {
+          saved.push(value);
+        }),
+      ).pipe(
         Effect.provideService(Persistence.FirstCacheSaveDelay, "3 seconds"),
         Effect.forkScoped,
       );

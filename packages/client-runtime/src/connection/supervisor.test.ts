@@ -3681,75 +3681,98 @@ describe("EnvironmentSupervisor background fibers", () => {
     "emits leaseVerified only when a resubscribing wake probe succeeds and commits adopted replacements",
     () =>
       Effect.gen(function* () {
-        const verified = yield* Ref.make<ReadonlyArray<RpcSession.RpcSession>>([]);
-        const firstVerified = yield* Deferred.make<void>();
-        const networkProbeDone = yield* Deferred.make<void>();
-        const remembered = yield* Ref.make<ReadonlyArray<string>>([]);
-        const probeCount = yield* Ref.make(0);
-        const harness = yield* makeHarness({
-          initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
-          probe: (attempt) =>
-            Ref.updateAndGet(probeCount, (n) => n + 1).pipe(
-              Effect.flatMap((n) => {
-                if (attempt === 1 && n === 1) {
-                  return Deferred.succeed(networkProbeDone, undefined).pipe(Effect.asVoid);
-                }
-                if (attempt === 1 && n === 2) {
-                  return Effect.void;
-                }
-                return Effect.never;
-              }),
-            ),
-          checkHost: () => Effect.succeed("answered"),
-        });
-        const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
-          initiallyDesired: true,
-          lastRouteId: "saved-route-id",
-          rememberRoute: (routeId) => Ref.update(remembered, (list) => [...list, routeId]),
-        }).pipe(Effect.provide(harness.dependencies));
-
-        if (supervisor.leaseVerified !== undefined) {
-          yield* supervisor.leaseVerified.pipe(
-            Stream.runForEach((session) =>
-              Ref.update(verified, (list) => [...list, session]).pipe(
-                Effect.andThen(Deferred.succeed(firstVerified, undefined)),
+        const connectedNotifications: Array<string> = [];
+        const previousProbe = (globalThis as { __t3PerfProbe?: unknown }).__t3PerfProbe;
+        (
+          globalThis as {
+            __t3PerfProbe?: { onEnvironmentConnected: (environmentId: string) => void };
+          }
+        ).__t3PerfProbe = {
+          onEnvironmentConnected: (environmentId) => {
+            connectedNotifications.push(environmentId);
+          },
+        };
+        return yield* Effect.gen(function* () {
+          const verified = yield* Ref.make<ReadonlyArray<RpcSession.RpcSession>>([]);
+          const firstVerified = yield* Deferred.make<void>();
+          const networkProbeDone = yield* Deferred.make<void>();
+          const remembered = yield* Ref.make<ReadonlyArray<string>>([]);
+          const probeCount = yield* Ref.make(0);
+          const harness = yield* makeHarness({
+            initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+            probe: (attempt) =>
+              Ref.updateAndGet(probeCount, (n) => n + 1).pipe(
+                Effect.flatMap((n) => {
+                  if (attempt === 1 && n === 1) {
+                    return Deferred.succeed(networkProbeDone, undefined).pipe(Effect.asVoid);
+                  }
+                  if (attempt === 1 && n === 2) {
+                    return Effect.void;
+                  }
+                  return Effect.never;
+                }),
               ),
-            ),
-            Effect.forkScoped,
+            checkHost: () => Effect.succeed("answered"),
+          });
+          const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+            initiallyDesired: true,
+            lastRouteId: "saved-route-id",
+            rememberRoute: (routeId) => Ref.update(remembered, (list) => [...list, routeId]),
+          }).pipe(Effect.provide(harness.dependencies));
+
+          if (supervisor.leaseVerified !== undefined) {
+            yield* supervisor.leaseVerified.pipe(
+              Stream.runForEach((session) =>
+                Ref.update(verified, (list) => [...list, session]).pipe(
+                  Effect.andThen(Deferred.succeed(firstVerified, undefined)),
+                ),
+              ),
+              Effect.forkScoped,
+            );
+          }
+
+          yield* awaitState(
+            supervisor.state,
+            (state) => state.phase === "connected" && state.generation === 1,
           );
-        }
+          expect((yield* Ref.get(harness.connectOptions))[0]).toEqual({
+            lastRouteId: "saved-route-id",
+          });
+          expect(yield* Ref.get(remembered)).toHaveLength(1);
+          expect(connectedNotifications).toHaveLength(1);
 
-        yield* awaitState(
-          supervisor.state,
-          (state) => state.phase === "connected" && state.generation === 1,
+          // Non-resubscribing network-changed probe succeeds -> must NOT emit leaseVerified.
+          yield* harness.wake("network-changed");
+          yield* Deferred.await(networkProbeDone);
+          yield* Effect.yieldNow;
+          expect(yield* Ref.get(verified)).toHaveLength(0);
+          expect(connectedNotifications).toHaveLength(1);
+
+          // Healthy foreground wake probe succeeds -> emits leaseVerified once without committing a replacement.
+          yield* harness.wake("application-active-probe");
+          yield* Deferred.await(firstVerified);
+          expect(yield* Ref.get(verified)).toHaveLength(1);
+          expect(yield* Ref.get(harness.committedLeases)).toHaveLength(0);
+          expect(connectedNotifications).toHaveLength(2);
+
+          // Silent wake -> replacement connects with speculative: true and commits once adopted.
+          yield* harness.wake("application-active-probe");
+          yield* TestClock.adjust("500 millis");
+          yield* awaitState(
+            supervisor.state,
+            (state) => state.phase === "connected" && state.generation === 2,
+          );
+          expect((yield* Ref.get(harness.connectOptions)).at(-1)).toEqual({ speculative: true });
+          expect(yield* Ref.get(harness.committedLeases)).toHaveLength(1);
+          expect(yield* Ref.get(verified)).toHaveLength(1);
+          expect(connectedNotifications).toHaveLength(3);
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              (globalThis as { __t3PerfProbe?: unknown }).__t3PerfProbe = previousProbe;
+            }),
+          ),
         );
-        expect((yield* Ref.get(harness.connectOptions))[0]).toEqual({
-          lastRouteId: "saved-route-id",
-        });
-        expect(yield* Ref.get(remembered)).toHaveLength(1);
-
-        // Non-resubscribing network-changed probe succeeds -> must NOT emit leaseVerified.
-        yield* harness.wake("network-changed");
-        yield* Deferred.await(networkProbeDone);
-        yield* Effect.yieldNow;
-        expect(yield* Ref.get(verified)).toHaveLength(0);
-
-        // Healthy foreground wake probe succeeds -> emits leaseVerified once without committing a replacement.
-        yield* harness.wake("application-active-probe");
-        yield* Deferred.await(firstVerified);
-        expect(yield* Ref.get(verified)).toHaveLength(1);
-        expect(yield* Ref.get(harness.committedLeases)).toHaveLength(0);
-
-        // Silent wake -> replacement connects with speculative: true and commits once adopted.
-        yield* harness.wake("application-active-probe");
-        yield* TestClock.adjust("500 millis");
-        yield* awaitState(
-          supervisor.state,
-          (state) => state.phase === "connected" && state.generation === 2,
-        );
-        expect((yield* Ref.get(harness.connectOptions)).at(-1)).toEqual({ speculative: true });
-        expect(yield* Ref.get(harness.committedLeases)).toHaveLength(1);
-        expect(yield* Ref.get(verified)).toHaveLength(1);
       }).pipe(Effect.provide(TestClock.layer())),
   );
 

@@ -404,6 +404,63 @@ describe("workspace-selection-store", () => {
       },
       settings: "SettingsKeyboard",
     });
+
+    // Returning explicitly from B back to boot-seeded A while preferences are pending remembers A.
+    resetWorkspaceSelectionStoreForTests();
+    mocks.bootSnapshot = {
+      preferences: {
+        workspaceSelections: {
+          threads: { environmentId: ENVIRONMENT_ID, threadId: "boot-thread" },
+        },
+      },
+    };
+    mocks.loadPreferences.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolvePreferences = resolve;
+      }),
+    );
+    const secondHydration = hydrateWorkspaceSelections();
+    recordWorkspaceSelections({
+      index: 1,
+      key: "stack",
+      routeNames: ["Home", "Thread"],
+      routes: [
+        { key: "home-1", name: "Home" },
+        {
+          key: "thread-b",
+          name: "Thread",
+          params: { environmentId: ENVIRONMENT_ID, threadId: "other-thread" },
+        },
+      ],
+      stale: false,
+      type: "stack",
+    });
+    recordWorkspaceSelections({
+      index: 1,
+      key: "stack",
+      routeNames: ["Home", "Thread"],
+      routes: [
+        { key: "home-1", name: "Home" },
+        {
+          key: "thread-a-return",
+          name: "Thread",
+          params: { environmentId: ENVIRONMENT_ID, threadId: "boot-thread" },
+        },
+      ],
+      stale: false,
+      type: "stack",
+    });
+    resolvePreferences({
+      workspaceSelections: {
+        threads: { environmentId: ENVIRONMENT_ID, threadId: "db-thread" },
+      },
+    });
+    await secondHydration;
+    expect(currentWorkspaceSelections().threads).toEqual({
+      environmentId: ENVIRONMENT_ID,
+      threadId: "boot-thread",
+      key: "thread-a-return",
+    });
   });
 
   it("clears removed-environment selections from live state and prevents in-flight hydration from restoring them", async () => {

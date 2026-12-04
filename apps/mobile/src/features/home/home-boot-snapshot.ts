@@ -428,6 +428,23 @@ export function applyBootFirstScreenShelfCounts(
   });
 }
 
+/** Merges persisted boot projects with partially hydrated live projects (live entries win). */
+export function mergeBootFirstScreenProjects(
+  bootProjects: ReadonlyArray<EnvironmentProject>,
+  liveProjects: ReadonlyArray<EnvironmentProject>,
+): ReadonlyArray<EnvironmentProject> {
+  if (liveProjects.length === 0) return bootProjects;
+  if (bootProjects.length === 0) return liveProjects;
+  const merged = new Map<string, EnvironmentProject>();
+  for (const project of bootProjects) {
+    merged.set(scopedProjectKey(project.environmentId, project.id), project);
+  }
+  for (const project of liveProjects) {
+    merged.set(scopedProjectKey(project.environmentId, project.id), project);
+  }
+  return [...merged.values()];
+}
+
 export function shouldSkipHomeBootSnapshotCapture(input: {
   readonly visible: boolean;
   readonly itemCount: number;

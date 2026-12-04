@@ -3451,6 +3451,7 @@ describe("EnvironmentThreads", () => {
       Effect.gen(function* () {
         const releaseCache =
           yield* Deferred.make<Option.Option<OrchestrationV2ThreadDetailSnapshot>>();
+        const streamConsumed = yield* Deferred.make<void>();
         const harness = yield* makeHarness({
           completionMarker: true,
           initialConfig: Effect.never,
@@ -3459,6 +3460,16 @@ describe("EnvironmentThreads", () => {
             threadSequence: CACHED_SNAPSHOT_SEQUENCE,
           }),
           loadCached: Deferred.await(releaseCache),
+          streamFor: () =>
+            Stream.make(
+              titleUpdated("Boot pipelined", CACHED_SNAPSHOT_SEQUENCE + 1),
+              synchronized(),
+            ).pipe(
+              Stream.concat(
+                Stream.fromEffect(Deferred.succeed(streamConsumed, undefined)).pipe(Stream.drain),
+              ),
+              Stream.concat(Stream.never),
+            ),
         });
 
         // subscribeThread fires immediately from the boot cursor without waiting on loadThread or initialConfig!
@@ -3466,13 +3477,10 @@ describe("EnvironmentThreads", () => {
         expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
         expect(yield* Ref.get(harness.loaderCalls)).toBe(0);
 
-        // Delta + synchronized arrive before loadThread completes; held until cache hydrates.
-        yield* Queue.offerAll(harness.inputs, [
-          titleUpdated("Boot pipelined", CACHED_SNAPSHOT_SEQUENCE + 1),
-          synchronized(),
-        ]);
-        yield* TestClock.adjust("5 millis");
+        // Wait until the subscription stream has pulled both items while loadThread is still pending.
+        yield* Deferred.await(streamConsumed);
         expect(Option.isNone((yield* Ref.get(harness.latest)).data)).toBe(true);
+        expect((yield* Ref.get(harness.latest)).status).not.toBe("live");
 
         // Completing loadThread hydrates the thread and applies the buffered delta cleanly.
         yield* Deferred.succeed(

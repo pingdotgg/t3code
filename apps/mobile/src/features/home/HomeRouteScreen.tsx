@@ -23,7 +23,11 @@ import {
 } from "../layout/AdaptiveWorkspaceLayout";
 import { AndroidHomeFabLayout } from "./AndroidHomeFab";
 import { HomeScreen } from "./HomeScreen";
-import { homeFirstScreenFilterKey, readHomeBootFirstScreenSync } from "./home-boot-snapshot";
+import {
+  homeFirstScreenFilterKey,
+  mergeBootFirstScreenProjects,
+  readHomeBootFirstScreenSync,
+} from "./home-boot-snapshot";
 import { useHomeFirstPaintReady } from "./home-first-paint-gate";
 import { useHomeListOptions } from "./home-list-options";
 import {
@@ -161,8 +165,9 @@ export function HomeRouteScreen() {
     };
   })();
   const effectiveThreads = bootFirstScreen ? bootFirstScreen.threads : threads;
-  const effectiveProjects =
-    bootFirstScreen && projects.length === 0 ? bootFirstScreen.projects : projects;
+  const effectiveProjects = bootFirstScreen
+    ? mergeBootFirstScreenProjects(bootFirstScreen.projects, projects)
+    : projects;
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
   const projectScopes = useMemo(
     () =>

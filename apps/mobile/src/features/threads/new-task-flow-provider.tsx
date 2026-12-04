@@ -250,8 +250,10 @@ type ActiveNewTaskValue = { readonly pendingKey: string | null } | null;
 
 type NewTaskFlowStore = {
   readonly getValue: () => NewTaskFlowContextValue | null;
+  readonly getRequiredValue: () => NewTaskFlowContextValue | null;
   readonly getActiveNewTask: () => ActiveNewTaskValue;
   readonly subscribe: (listener: () => void) => () => void;
+  readonly subscribeRequired: (listener: () => void) => () => void;
   readonly subscribeActive: (listener: () => void) => () => void;
   readonly seed: (value: NewTaskFlowContextValue) => void;
   readonly commit: (value: NewTaskFlowContextValue) => void;
@@ -264,17 +266,31 @@ function sameActiveNewTask(a: ActiveNewTaskValue, b: ActiveNewTaskValue): boolea
 
 function createNewTaskFlowStore(): NewTaskFlowStore {
   let current: NewTaskFlowContextValue | null = null;
+  // Frozen snapshot retained while a closing NewTask/draft screen finishes its exit animation
+  // after the provider disables; cleared as soon as the last required consumer unmounts.
+  let retainedForExit: NewTaskFlowContextValue | null = null;
   let active: ActiveNewTaskValue = null;
   const listeners = new Set<() => void>();
+  const requiredListeners = new Set<() => void>();
   const activeListeners = new Set<() => void>();
 
   return {
     getValue: () => current,
+    getRequiredValue: () => current ?? retainedForExit,
     getActiveNewTask: () => active,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
+      };
+    },
+    subscribeRequired: (listener) => {
+      requiredListeners.add(listener);
+      return () => {
+        requiredListeners.delete(listener);
+        if (requiredListeners.size === 0 && current === null) {
+          retainedForExit = null;
+        }
       };
     },
     subscribeActive: (listener) => {
@@ -288,18 +304,21 @@ function createNewTaskFlowStore(): NewTaskFlowStore {
     seed: (value) => {
       if (current === null) {
         current = value;
+        retainedForExit = null;
         active = value.activeNewTask;
       }
     },
     commit: (value) => {
       const prevActive = active;
       current = value;
+      retainedForExit = null;
       const nextActive = value.activeNewTask;
       const activeChanged = !sameActiveNewTask(prevActive, nextActive);
       if (activeChanged) {
         active = nextActive;
       }
       for (const listener of listeners) listener();
+      for (const listener of requiredListeners) listener();
       if (activeChanged) {
         for (const listener of activeListeners) listener();
       }
@@ -307,10 +326,14 @@ function createNewTaskFlowStore(): NewTaskFlowStore {
     clear: () => {
       const valueChanged = current !== null;
       const activeChanged = active !== null;
+      retainedForExit = requiredListeners.size > 0 ? current : null;
       current = null;
       active = null;
       if (valueChanged) {
         for (const listener of listeners) listener();
+        if (retainedForExit === null) {
+          for (const listener of requiredListeners) listener();
+        }
       }
       if (activeChanged) {
         for (const listener of activeListeners) listener();
@@ -1173,7 +1196,11 @@ export function useOptionalNewTaskFlow(): NewTaskFlowContextValue | null {
 }
 
 export function useNewTaskFlow() {
-  const value = useOptionalNewTaskFlow();
+  const store = React.use(NewTaskFlowStoreContext);
+  const value = useSyncExternalStore(
+    store ? store.subscribeRequired : NOOP_SUBSCRIBE,
+    store ? store.getRequiredValue : RETURN_NULL,
+  );
   if (value === null) {
     throw new Error("useNewTaskFlow must be used within NewTaskFlowProvider.");
   }

@@ -635,7 +635,7 @@ describe("NativeWebSocket", () => {
     expect(sock.readyState).toBe(NativeWebSocket.Connection.CLOSED);
   });
 
-  it("bounds post-claim buffered frames and closes on overflow", () => {
+  it("bounds post-claim buffered frames, closes on overflow, and delivers the retained close to late listeners", async () => {
     const { native, emit, sockets } = setup();
     Object.assign(native, {
       claimEarlyConnection: vi.fn(() => ({
@@ -662,5 +662,18 @@ describe("NativeWebSocket", () => {
     expect(sock.bufferOverflowed).toBe(true);
     expect(sock.readyState).toBe(NativeWebSocket.Connection.CLOSING);
     expect(native.close).toHaveBeenCalledWith(92, 1008, "Early WebSocket buffer overflow");
+
+    // Native close arrives before any JS close listener attaches; a late listener still receives it.
+    emit("close", {
+      id: 92,
+      code: 1008,
+      reason: "Early WebSocket buffer overflow",
+      wasClean: true,
+    });
+    expect(sock.readyState).toBe(NativeWebSocket.Connection.CLOSED);
+    const lateClose: Array<number | undefined> = [];
+    sock.addEventListener("close", (event) => lateClose.push(event.code));
+    await flushMicrotasks();
+    expect(lateClose).toEqual([1008]);
   });
 });

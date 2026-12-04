@@ -164,6 +164,7 @@ let databaseProvider: BootSnapshotDatabaseProvider | null = null;
 let loadState: BootSnapshotLoadState = "unloaded";
 let cachedSnapshot: BootSnapshot | null = null;
 let pendingOps: PendingBootSnapshotOp[] = [];
+let pendingClear = false;
 let dirty = false;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let appStateSubscription: { readonly remove: () => void } | null = null;
@@ -813,6 +814,17 @@ export function readBootSnapshotSync(): BootSnapshot | null {
   return cachedSnapshot;
 }
 
+function deleteSnapshotSync(): boolean {
+  const database = getDatabaseSync();
+  if (!database || typeof database.runSync !== "function") return false;
+  try {
+    database.runSync("DELETE FROM client_boot_snapshot WHERE singleton = 1");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Flushes any pending boot-snapshot writes synchronously to SQLite. Called automatically when
  * AppState transitions to background/inactive.
@@ -822,7 +834,17 @@ export function flushBootSnapshotSync(): void {
     clearTimeout(flushTimer);
     flushTimer = null;
   }
-  if (!dirty) return;
+  if (!dirty && !pendingClear) return;
+  if (pendingClear) {
+    if (!deleteSnapshotSync()) {
+      return;
+    }
+    pendingClear = false;
+    if (cachedSnapshot === null) {
+      dirty = false;
+      return;
+    }
+  }
   // Never overwrite an unreadable SQLite row with a partial in-memory patch; retry once readable.
   if (loadState !== "loaded" && !tryLoadFromDisk()) {
     return;
@@ -994,20 +1016,13 @@ export function clearBootSnapshot(): void {
   loadState = "loaded";
   cachedSnapshot = null;
   pendingOps = [];
-  dirty = false;
-  const database = getDatabaseSync();
-  if (!database) return;
-  try {
-    if (typeof database.runSync === "function") {
-      database.runSync("DELETE FROM client_boot_snapshot WHERE singleton = 1");
-    } else if (typeof database.runAsync === "function") {
-      void database
-        .runAsync("DELETE FROM client_boot_snapshot WHERE singleton = 1")
-        .catch(() => {});
-    }
-  } catch {
-    // Best-effort clear.
+  if (deleteSnapshotSync()) {
+    pendingClear = false;
+    dirty = false;
+    return;
   }
+  pendingClear = true;
+  dirty = true;
 }
 
 /** Resets in-memory boot snapshot cache and timers for isolated unit tests. */
@@ -1021,5 +1036,6 @@ export function resetBootSnapshotMemoryCacheForTests(): void {
   loadState = "unloaded";
   cachedSnapshot = null;
   pendingOps = [];
+  pendingClear = false;
   dirty = false;
 }

@@ -187,6 +187,14 @@ describe("fast single-pass inline file link rewriting", () => {
     expect(markdownWithInlineFileLinks(commented, ENRICHED_INLINE_FILE_LINK_REGEX)).toContain(
       "[src/app.ts:42](<src/app.ts:42>)",
     );
+
+    const emphasized = "See /tmp/x.log and **/tmp/y.log**.";
+    const rewrittenEmphasized = markdownWithInlineFileLinks(
+      emphasized,
+      ENRICHED_INLINE_FILE_LINK_REGEX,
+    );
+    expect(rewrittenEmphasized).toContain("[/tmp/x.log](</tmp/x.log>)");
+    expect(rewrittenEmphasized).toContain("[/tmp/y.log](</tmp/y.log>)");
   });
 
   it("leaves plain prose with no link candidates completely unchanged", () => {

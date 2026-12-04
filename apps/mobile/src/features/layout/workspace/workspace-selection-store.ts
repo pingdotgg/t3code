@@ -442,9 +442,26 @@ export function recordWorkspaceSelections(state: NavigationState | undefined) {
     ? workspaceSelectionsIn(routes, sessionSelections)
     : (() => {
         const userDelta = stripBootSeedEchoes(observed, bootSeedSelections);
-        return Object.keys(userDelta).length === 0
-          ? sessionSelections
-          : { ...sessionSelections, ...userDelta };
+        if (Object.keys(userDelta).length === 0) return sessionSelections;
+        // Once the user navigates a tab away from its boot seed, clear that tab's seed so
+        // explicitly returning to the boot route later is preserved as user navigation (A -> B -> A).
+        const remainingSeed: {
+          threads?: WorkspaceSelections["threads"];
+          pullRequests?: WorkspaceSelections["pullRequests"];
+          issues?: WorkspaceSelections["issues"];
+          settings?: WorkspaceSelections["settings"];
+          settingsKey?: WorkspaceSelections["settingsKey"];
+          threadsDraft?: WorkspaceSelections["threadsDraft"];
+        } = { ...bootSeedSelections };
+        if (userDelta.threads !== undefined) delete remainingSeed.threads;
+        if (userDelta.pullRequests !== undefined) delete remainingSeed.pullRequests;
+        if (userDelta.issues !== undefined) delete remainingSeed.issues;
+        if (userDelta.settings !== undefined) {
+          delete remainingSeed.settings;
+          delete remainingSeed.settingsKey;
+        }
+        bootSeedSelections = remainingSeed;
+        return { ...sessionSelections, ...userDelta };
       })();
   const next = workspaceSelectionsIn(routes, selections);
   if (nextSession === sessionSelections && next === selections) return;

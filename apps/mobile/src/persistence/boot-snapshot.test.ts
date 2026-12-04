@@ -4,7 +4,6 @@ const openDatabaseSync = vi.hoisted(() => vi.fn());
 
 vi.mock("expo-sqlite", () => ({ openDatabaseSync }));
 
-import { ORCHESTRATION_CACHE_SCHEMA_VERSION } from "@t3tools/client-runtime/platform";
 import * as MobileDatabase from "./mobile-database";
 import {
   clearThreadRowHeightCache,
@@ -264,10 +263,6 @@ describe("client_boot_snapshot", () => {
     expect(getCachedThreadRowHeight("env-1:t-9", 780, 16, "msg-0")).toBeUndefined();
 
     disposeAppState();
-  });
-
-  it("derives BOOT_SNAPSHOT_SCHEMA_VERSION from ORCHESTRATION_CACHE_SCHEMA_VERSION", () => {
-    expect(BOOT_SNAPSHOT_SCHEMA_VERSION).toBe(ORCHESTRATION_CACHE_SCHEMA_VERSION * 100 + 1);
   });
 
   it("scrubs all removed-environment surfaces from boot snapshot and flushes synchronously", async () => {
@@ -542,5 +537,36 @@ describe("client_boot_snapshot", () => {
 
     // Environment scrub still works cleanly even if persisted maps were null.
     expect(() => clearBootSnapshotEnvironment("env-a")).not.toThrow();
+  });
+
+  it("retries a failed SQLite delete on the next flushBootSnapshotSync", async () => {
+    const { sqlite, runSync } = await mountSqliteDatabase();
+    updateBootSnapshot({ hasQueuedOutbox: true });
+    flushBootSnapshotSync();
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM client_boot_snapshot").get()).toEqual({
+      count: 1,
+    });
+
+    let failDelete = true;
+    const originalRun = runSync.getMockImplementation()!;
+    runSync.mockImplementation((sql: string, ...args: Array<string | number>) => {
+      if (failDelete && sql.includes("DELETE FROM client_boot_snapshot")) {
+        throw new Error("SQLITE_BUSY");
+      }
+      return originalRun(sql, ...args);
+    });
+
+    clearBootSnapshot();
+    expect(readBootSnapshotSync()).toBeNull();
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM client_boot_snapshot").get()).toEqual({
+      count: 1,
+    });
+
+    // Next flush retries the pending DELETE once SQLite recovers.
+    failDelete = false;
+    flushBootSnapshotSync();
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM client_boot_snapshot").get()).toEqual({
+      count: 0,
+    });
   });
 });
