@@ -127,28 +127,15 @@ export const make = (config: ServerConfig["Service"]) => ServerConfig.of(config)
 export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "scratch");
 
-/** Whether `workspaceRoot` is the server's No project scratch folder (including via symlink). */
-export const isScratchWorkspaceRoot = Effect.fnUntraced(function* (
-  workspaceRoot: string,
-  baseDir: string,
-) {
+/** Matches the No project scratch root, as configured or through the symlink it resolves to. */
+export const makeIsScratchWorkspaceRoot = Effect.fnUntraced(function* (baseDir: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const scratchRoot = scratchFolderRoot(baseDir, path);
-  const resolved = path.resolve(workspaceRoot);
-  if (
-    normalizeProjectPathForComparison(resolved) === normalizeProjectPathForComparison(scratchRoot)
-  ) {
-    return true;
-  }
-  const [realWorkspace, realScratch] = yield* Effect.all([
-    fileSystem.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved)),
-    fileSystem.realPath(scratchRoot).pipe(Effect.orElseSucceed(() => scratchRoot)),
-  ]);
-  return (
-    normalizeProjectPathForComparison(realWorkspace) ===
-    normalizeProjectPathForComparison(realScratch)
-  );
+  const root = scratchFolderRoot(baseDir, path);
+  const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+  const roots = new Set([root, realRoot].map(normalizeProjectPathForComparison));
+  return (workspaceRoot: string) =>
+    roots.has(normalizeProjectPathForComparison(path.resolve(workspaceRoot)));
 });
 
 export const otlpResource = (

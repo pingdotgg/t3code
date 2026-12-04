@@ -207,6 +207,9 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const isScratchWorkspaceRoot = yield* ServerConfig.makeIsScratchWorkspaceRoot(
+    serverConfig.baseDir,
+  );
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const isWorktreeContainer = yield* makeIsWorktreeContainer.pipe(
     Effect.provide(ProcessRunner.layer),
@@ -890,22 +893,17 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const enrichShell = Effect.fnUntraced(function* (shell: OrchestrationProjectShell) {
-    const enrichment = yield* projectEnrichment.getAvailable(shell.workspaceRoot);
-    const trackedFolders =
-      shell.trackedFolders?.some((folder) => folder.discovered === true) &&
-      (yield* ServerConfig.isScratchWorkspaceRoot(shell.workspaceRoot, serverConfig.baseDir).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-      ))
-        ? shell.trackedFolders.filter((folder) => folder.discovered !== true)
-        : shell.trackedFolders;
-    return {
-      ...shell,
-      ...(trackedFolders === undefined ? {} : { trackedFolders }),
-      repositoryIdentity: enrichment.repositoryIdentity,
-    };
-  });
+  // Stores from before scratch discovery was skipped still hold the scratch root's folders.
+  const enrichShell = (shell: OrchestrationProjectShell) =>
+    projectEnrichment.getAvailable(shell.workspaceRoot).pipe(
+      Effect.map((enrichment) => ({
+        ...shell,
+        ...(shell.trackedFolders !== undefined && isScratchWorkspaceRoot(shell.workspaceRoot)
+          ? { trackedFolders: shell.trackedFolders.filter((folder) => folder.discovered !== true) }
+          : {}),
+        repositoryIdentity: enrichment.repositoryIdentity,
+      })),
+    );
 
   const getShell: ProjectService["Service"]["getShell"] = Effect.fn("ProjectService.getShell")(
     function* (projectId) {

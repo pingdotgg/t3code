@@ -348,7 +348,7 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
   const { realPath, ownsHistory } = yield* folderProbes;
   const root = path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
   // Each folder inside the No project scratch root belongs to an independent thread, not one multi-repo project.
-  if (yield* ServerConfig.isScratchWorkspaceRoot(root, serverConfig.baseDir)) return [];
+  if ((yield* ServerConfig.makeIsScratchWorkspaceRoot(serverConfig.baseDir))(root)) return [];
   const ignored = (
     parseT3ProjectFile(
       yield* fileSystem
