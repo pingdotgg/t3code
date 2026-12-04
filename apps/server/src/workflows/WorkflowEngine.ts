@@ -981,7 +981,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   );
   const snapshot = Effect.all({
     workflows: Effect.succeed(summaries),
-    runs: Effect.map(store.runs(undefined), (rows) => rows.map(toRun)),
+    runs: Effect.flatMap(store.runs(undefined), (rows) =>
+      Effect.map(store.progress(rows.map((row) => row.run_id)), (progress) =>
+        rows.map((row) => {
+          const found = progress.get(row.run_id);
+          return found === undefined ? toRun(row) : { ...toRun(row), progress: found };
+        }),
+      ),
+    ),
     questions,
   });
   const watch: Workflows["Service"]["watch"] = Stream.unwrap(
