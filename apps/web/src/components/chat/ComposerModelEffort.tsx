@@ -458,7 +458,8 @@ function OptionMenuRow(props: {
         data-model-picker-option-menu
         {...composerFloatingLayerProps}
         onBlur={(event) => {
-          // Base UI skips focus-out on programmatic moves; positioner keeps focus guards intact.
+          // Base UI skips focus-out dismissal when a shortcut moves focus programmatically.
+          // Check the positioner, not the popup, so Tab through its focus guards still works.
           const container = event.currentTarget.parentElement ?? event.currentTarget;
           if (
             event.relatedTarget instanceof Node &&
