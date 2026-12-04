@@ -311,11 +311,6 @@ patchedDependencies:
   # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of
   # SVG icons on Hermes.
   "@react-native/normalize-colors@0.88.1": patches/@react-native__normalize-colors@0.88.1.patch
-  # knip --cache: plugins reading one config file overwrote each other's cached result, so warm
-  # runs reported setup files and their packages unused, and a cached config ignored edits to
-  # the files it imports. Config files are now loaded on every run. The cache also re-added each
-  # package import on every warm run and grew without bound.
-  knip@6.34.0: patches/knip@6.34.0.patch
   # The v2 SSE reader rescanned its whole buffer on every chunk, so one large OpenCode event
   # (tens of MB) blocked the server's event loop for seconds; it now scans only new text.
   "@opencode-ai/sdk@1.15.13": patches/@opencode-ai__sdk@1.15.13.patch
@@ -345,6 +340,8 @@ permissions:
   drizzle-kit:
     skills: false
   expo-sqlite:
+    skills: false
+  fallow:
     skills: false
 
 # @cursor/sdk finds its platform package (sandbox helper, rg, tree-sitter) by
