@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import {
+  commentSendShortcut,
   keybindingsOf,
   resolveShortcutCommand,
   shortcutLabelForCommand,
@@ -674,7 +675,7 @@ const fileCommentDraftView = (
       h.div.class("mt-1.5 flex flex-wrap items-center gap-1").children(
         h.span
           .class("mr-auto text-3xs text-muted-foreground/70")
-          .children(m(msg("⌘/Ctrl Enter to send"))),
+          .children(m(msg`${{ shortcut: commentSendShortcut() }} to send`)),
         Button(h, {
           variant: "ghost-muted",
           size: "xs",

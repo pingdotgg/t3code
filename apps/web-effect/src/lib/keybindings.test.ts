@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import { AsyncResult } from "effect/reactivity";
 
 import {
+  commentSendShortcut,
   DEFAULT_RESOLVED_KEYBINDINGS,
   keybindingsOf,
   resolveHandledCommand,
@@ -65,4 +66,9 @@ it("keeps a Shift+İ binding ahead of the dotted-I fallback to Shift+i", () => {
     }),
     "sidebar.toggle",
   );
+});
+
+it("names the platform's own shortcut for sending an inline comment, as apps/web", () => {
+  assert.strictEqual(commentSendShortcut("MacIntel"), "⌘ + Enter");
+  assert.strictEqual(commentSendShortcut("Win32"), "Ctrl + Enter");
 });

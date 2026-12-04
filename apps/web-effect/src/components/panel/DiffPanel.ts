@@ -105,6 +105,7 @@ import type { M as Messages } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { isElectron } from "../../lib/desktop.ts";
+import { commentSendShortcut } from "../../lib/keybindings.ts";
 import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import { FileTypeIcon } from "./panelIcons.ts";
@@ -3313,7 +3314,7 @@ const commentDraftView = (
       h.div.class("mt-1.5 flex flex-wrap items-center gap-1").children(
         h.span
           .class("mr-auto text-3xs text-muted-foreground/70")
-          .children(m(msg("⌘/Ctrl Enter to send"))),
+          .children(m(msg`${{ shortcut: commentSendShortcut() }} to send`)),
         Button(h, {
           variant: "ghost-muted",
           size: "xs",

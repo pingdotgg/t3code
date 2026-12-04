@@ -61,6 +61,10 @@ export interface ShortcutOptions {
   readonly keybindings: ResolvedKeybindingsConfig;
 }
 
+/** apps/web's inline comment hint: the platform's own send shortcut. */
+export const commentSendShortcut = (platform = currentPlatform()) =>
+  `${isMacPlatform(platform) ? "⌘" : "Ctrl"} + Enter`;
+
 export function currentPlatform(): string {
   return typeof navigator === "undefined" ? "" : navigator.platform;
 }
