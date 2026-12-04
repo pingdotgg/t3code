@@ -80,6 +80,10 @@ test(
 
     const atlasRow = screen.getByRole("button", /^Review release,.*Atlas$/);
     const beaconRow = screen.getByRole("button", /^Review release,.*Beacon$/);
+    await screen.getByRole("button", /^Earlier release,.*Atlas$/).press("Enter");
+    await expect(browser).toHaveURL(new RegExp(`/${earlier}$`));
+    await expect(screen.getByRole("heading", "Earlier release")).toBeVisible();
+    await atlasRow.tap();
     await atlasRow.hover();
     await atlasRow.getByRole("button", "Settle thread", { exact: true }).tap();
     await screen.getByRole("button", /to undo|^Undo$/).waitFor();

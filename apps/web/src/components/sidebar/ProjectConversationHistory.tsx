@@ -6,7 +6,12 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ScopedProjectRef,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { CheckCircle2Icon } from "lucide-react";
 import { useState } from "react";
@@ -20,6 +25,34 @@ import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../
 
 const HISTORY_PAGE_SIZE = 25;
 
+function projectConversationScopes(projects: readonly ScopedProjectRef[]): OlderSettledScope[] {
+  const projectIdsByEnvironment = new Map<EnvironmentId, ProjectId[]>();
+  for (const { environmentId, projectId } of projects) {
+    const ids = projectIdsByEnvironment.get(environmentId) ?? [];
+    ids.push(projectId);
+    projectIdsByEnvironment.set(environmentId, ids);
+  }
+  return Array.from(projectIdsByEnvironment, ([environmentId, projectIds]) => ({
+    environmentId,
+    projectIds,
+  }));
+}
+
+// An open folder can need threads below the environment-wide shell cut even before history opens.
+export function LoadRecentProjectSettledThreads(props: {
+  readonly projects: readonly ScopedProjectRef[];
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly visibleCount: number;
+}) {
+  const shelf = useOlderSettledShelf({
+    scopes: projectConversationScopes(props.projects),
+    expanded: true,
+    visibleCount: props.visibleCount,
+  });
+  useOlderSettledShelfGrowth(shelf, props.threads.filter(shelf.isListed));
+  return null;
+}
+
 export function ProjectConversationHistory(props: {
   readonly project: SidebarProjectSnapshot;
   readonly delegatedUnderParent: ReadonlySet<string>;
@@ -28,22 +61,7 @@ export function ProjectConversationHistory(props: {
 }) {
   const gt = useGT();
   const [visibleCount, setVisibleCount] = useState(HISTORY_PAGE_SIZE);
-  const projectIdsByEnvironment = new Map<EnvironmentId, ProjectId[]>();
-  const projectKeys = new Set<string>();
-  for (const ref of props.project.memberProjectRefs) {
-    const { environmentId, projectId } = ref;
-    projectKeys.add(scopedProjectKey(ref));
-    const ids = projectIdsByEnvironment.get(environmentId) ?? [];
-    ids.push(projectId);
-    projectIdsByEnvironment.set(environmentId, ids);
-  }
-  const scopes: OlderSettledScope[] = Array.from(
-    projectIdsByEnvironment,
-    ([environmentId, projectIds]) => ({
-      environmentId,
-      projectIds,
-    }),
-  );
+  const projectKeys = new Set(props.project.memberProjectRefs.map(scopedProjectKey));
   const threads = filterSidebarV2VisibleThreads(
     useQuietThreadShells(),
     projectKeys,
@@ -55,7 +73,7 @@ export function ProjectConversationHistory(props: {
     (thread.settledOverride === "settled" ? settled : unsettled).push(thread);
   }
   const shelf = useOlderSettledShelf({
-    scopes,
+    scopes: projectConversationScopes(props.project.memberProjectRefs),
     expanded: true,
     visibleCount: Math.max(0, visibleCount - unsettled.length),
   });

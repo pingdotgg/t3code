@@ -121,7 +121,10 @@ import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
-import { ProjectConversationHistory } from "./sidebar/ProjectConversationHistory";
+import {
+  LoadRecentProjectSettledThreads,
+  ProjectConversationHistory,
+} from "./sidebar/ProjectConversationHistory";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
   isPickableProjectMember,
@@ -581,37 +584,40 @@ function useSidebarThreads(input: {
     ? workingThreads
     : routeThreadOnly(workingThreads, routeRowThreadKey);
   const settledThreadKeys = new Set(settledThreads.map(threadShellKey));
+  const hasOlderSettledThreads = ({ environmentId, projectId }: ScopedProjectRef) =>
+    (olderSettledShelf.environments.get(environmentId)?.older?.counts.get(projectId) ?? 0) > 0;
   const projectFolders =
     folderGroups === null
       ? null
       : groupSidebarThreadsByProject(
           folderGroups,
           [...activeThreads, ...settledThreads],
-          (group) =>
-            keepEmpty(group) ||
-            group.memberProjectRefs.some(
-              ({ environmentId, projectId }) =>
-                (olderSettledShelf.environments.get(environmentId)?.older?.counts.get(projectId) ??
-                  0) > 0,
-            ),
+          (group) => keepEmpty(group) || group.memberProjectRefs.some(hasOlderSettledThreads),
         ).map((folder) => {
           const collapsed = !resolveProjectExpanded(
             projectExpandedById,
             sidebarFolderExpansionKeys(folder.group),
           );
           const recentThreads = [];
-          let recentSettled = 0;
+          const recentSettledThreads: EnvironmentThreadShell[] = [];
           for (const thread of folder.threads) {
             const key = threadShellKey(thread);
             if (settledThreadKeys.has(key)) {
-              recentSettled += 1;
-              if (recentSettled > RECENT_SETTLED_PER_PROJECT && key !== routeRowThreadKey) continue;
+              if (recentSettledThreads.length < RECENT_SETTLED_PER_PROJECT) {
+                recentSettledThreads.push(thread);
+              } else if (key !== routeRowThreadKey) {
+                continue;
+              }
             }
             recentThreads.push(thread);
           }
           return {
             group: folder.group,
             collapsed,
+            projectsWithOlderSettledThreads: collapsed
+              ? []
+              : folder.group.memberProjectRefs.filter(hasOlderSettledThreads),
+            recentSettledThreads,
             threads: collapsed ? routeThreadOnly(recentThreads, routeRowThreadKey) : recentThreads,
             hiddenThreads: collapsed
               ? recentThreads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
@@ -3995,6 +4001,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               const folderRow = sidebarFolderRowId(folder.group.projectKey);
                               items.push(
                                 <li key={`${folderRow}:history`} className="list-none">
+                                  {folder.projectsWithOlderSettledThreads.length > 0 ? (
+                                    <LoadRecentProjectSettledThreads
+                                      projects={folder.projectsWithOlderSettledThreads}
+                                      threads={folder.recentSettledThreads}
+                                      visibleCount={RECENT_SETTLED_PER_PROJECT}
+                                    />
+                                  ) : null}
                                   <button
                                     type="button"
                                     data-sidebar-row={`${folderRow}:history`}
