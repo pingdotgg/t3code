@@ -2405,8 +2405,8 @@ it.effect.each([
           : []),
       ],
     });
-    // Reading this run fails. The child's own Stop still reads every run.
-    if (!scenario.stopped)
+    // Reading this run fails. Ending an open wake still reads the whole child.
+    if (!("older" in scenario && "delegatedCompletion" in scenario.older))
       yield* sql`INSERT INTO orchestration_v2_projection_runs
       (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
       VALUES ('obsolete-run', ${child.id}, 1, 'codex', 'completed', '1969-01-01T00:00:00.000Z',
