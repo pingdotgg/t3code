@@ -132,14 +132,16 @@ describe("listDiskImage", () => {
     const listing = await listDiskImage(bytesSource(image));
     expect(listing.volume).toBe("Demo 1.0");
     expect(listing.entries.map(({ path }) => path)).toContain("Demo.app/Contents/MacOS/Demo");
-    await expect(listDiskImage(
+    await expect(
+      listDiskImage(
         bytesSource(
           withPlist(
             (plist) => plist.replaceAll("Demo (Apple_HFS : 2)", "Demo (Apple_Free : 2)"),
             image,
           ),
         ),
-      ),).rejects.toMatchObject({
+      ),
+    ).rejects.toMatchObject({
       code: "archive-empty",
     });
   });
