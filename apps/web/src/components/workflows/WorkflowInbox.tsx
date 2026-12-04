@@ -355,11 +355,18 @@ export function WorkflowInbox({
       ? null
       : serverEnvironment.workflowRun({ environmentId, input: { runId: lookupRunId } }),
   );
+  const namedRun = namedDetail.data?.run;
   const namedNode: WorkflowRunNode | undefined =
     listedNamedNode ??
-    (snapshot === undefined || namedDetail.data === null
+    (snapshot === undefined || namedRun === undefined
       ? undefined
-      : { run: namedDetail.data.run, children: [], questions: [] });
+      : {
+          run: namedRun,
+          children: nodes
+            .filter((node) => node.run.parentRunId === namedRun.runId)
+            .toSorted((left, right) => left.run.startedAt.localeCompare(right.run.startedAt)),
+          questions: [],
+        });
   const namedError = namedNode === undefined ? namedDetail.error : null;
   // The RPC carries the server's missing-run reason in the message, including on older servers.
   const namedMissing =

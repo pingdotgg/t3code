@@ -161,17 +161,27 @@ vi.mock(import("./WorkflowRunFeed"), async (original) => ({
   WorkflowRunFeed: (({
     node,
     onDecide,
+    onSelect,
     context,
     referencesAfter,
   }: {
-    readonly node: { readonly run: { readonly title: string } };
+    readonly node: {
+      readonly run: WorkflowRun;
+      readonly children: ReadonlyArray<{ readonly run: WorkflowRun }>;
+    };
     readonly onDecide?: () => void;
+    readonly onSelect: (runId: string) => void;
     readonly context?: React.ReactNode;
     readonly referencesAfter?: React.ReactNode;
   }) => (
     <div>
       {context}
       <p>{`Run detail ${node.run.title}`}</p>
+      {node.children.map(({ run }) => (
+        <button key={run.runId} type="button" onClick={() => onSelect(run.runId)}>
+          Open {run.title}
+        </button>
+      ))}
       {referencesAfter}
       <button type="button" onClick={() => onDecide?.()}>
         Go to decision
@@ -322,7 +332,7 @@ function QueueWithPane({
           setRunOpen(true);
         }}
         onCloseRunDetail={() => setRunOpen(false)}
-        onOpenRun={vi.fn()}
+        onOpenRun={setRunId}
         shownTab={activeWorkflowPaneTab(pane)}
         onOpenReference={(next, reference) => {
           setPane(toggleWorkflowPaneTab(next === runId ? pane : {}, reference));
@@ -343,7 +353,14 @@ describe("WorkflowInbox linked items", () => {
   ])("opens a saved $item link to a run outside the recent list", async ({ subject, label }) => {
     setup();
     await using _ = await desktop();
-    state.snapshot = { workflows: [], runs: [run("recent", "Recent run")], questions: [] };
+    state.snapshot = {
+      workflows: [],
+      runs: [
+        run("recent", "Recent run"),
+        { ...run("child", "Invoked run"), parentRunId: "old", parentStep: "invoke" },
+      ],
+      questions: [],
+    };
     state.historicalRuns[environmentId] = {
       old: { ...run("old", "Older run"), status: "completed", endedAt: at(1) },
     };
@@ -351,13 +368,16 @@ describe("WorkflowInbox linked items", () => {
 
     const { kind, key } = subject;
     await using screen = await render(
-      <QueueWithPane scope="all" deepLink="old" pane={{ pane: [{ kind, key }] }} />,
+      <QueueWithPane scope="all" deepLink="old" linkTo="old" pane={{ pane: [{ kind, key }] }} />,
     );
     const viewer = screen.getByRole("region", { name: "Linked item" });
     await expect.element(viewer.getByText(label)).toBeVisible();
     await screen.getByRole("button", { name: /Back to run/ }).click();
     await expect.element(screen.getByText("Run detail Older run")).toBeVisible();
     expect(selectedRow()).toBeUndefined();
+    await screen.getByRole("button", { name: "Open Invoked run" }).click();
+    await expect.element(screen.getByText("Run detail Invoked run")).toBeVisible();
+    await screen.getByRole("button", { name: "Follow link" }).click();
     await screen.getByRole("option", { name: /Recent run/ }).click();
     await expect.element(screen.getByText("Run detail Recent run")).toBeVisible();
   });
