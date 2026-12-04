@@ -72,12 +72,12 @@ export function usePullRequestImageSource(
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, { reportFailure: false });
   return (image) =>
     pullRequestImageRequest(resolveUrl(image.href), context, async (environmentId, resource) => {
-      if (httpBaseUrl === null) return null;
+      if (httpBaseUrl === null) return { _tag: "Failure", reason: "disconnected" };
       const state = assetUrlStateFromResult(
         await createUrl({ environmentId, input: { resource } }),
         httpBaseUrl,
       );
-      return state._tag === "Success" ? state.url : null;
+      return state._tag === "Failure" ? { _tag: "Failure", reason: "failed" } : state;
     });
 }
 
