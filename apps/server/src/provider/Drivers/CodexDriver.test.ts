@@ -38,7 +38,7 @@ import {
   createProviderVersionAdvisory,
   resolveLatestProviderVersion,
 } from "@t3tools/provider-core/server/maintenanceResolver";
-import { codexAppServerArgs } from "../codexLaunchArgs.ts";
+import { codexAppServerArgs, resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
 import { CodexDriver } from "./CodexDriver.ts";
 import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -389,6 +389,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
       const launches: Array<
         Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
       > = [];
+      const host: NodeJS.ProcessEnv = {
+        PATH: "/usr/bin",
+        T3CODE_CODEX_LAUNCH_ARGS: "-c model_auto_compact_token_limit=250000",
+      };
       const instance = yield* CodexDriver.create({
         instanceId: ProviderInstanceId.make("codex-shadow"),
         displayName: "Codex test",
@@ -398,7 +402,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           ...CodexDriver.defaultConfig(),
           homePath: sharedHome,
           shadowHomePath: shadowHome,
-          launchArgs: "-c model_auto_compact_token_limit=250000",
+          launchArgs: "-c model_auto_compact_token_limit=100000",
         },
       }).pipe(
         Effect.provideService(
@@ -410,7 +414,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
               ),
           }),
         ),
+        Effect.provideService(HostProcess.Environment, host),
       );
+      // A login-shell refresh after the instance exists must still reach its launches.
+      host.PATH = "/usr/bin:/opt/new-tools/bin";
 
       yield* instance.orchestrationAdapter
         .openSession({
@@ -426,15 +433,16 @@ it.layer(layerTest)("CodexDriver", (it) => {
         .pipe(Effect.scoped, Effect.exit);
 
       expect(launches).toHaveLength(1);
-      const settings = launches[0]!.settings;
+      const { settings, environment } = launches[0]!;
       expect(settings.homePath).toBe(shadowHome);
+      expect({ ...environment }).toEqual({ PATH: "/usr/bin:/opt/new-tools/bin" });
       const bundledSource = NodePath.join(
         shadowHome,
         ".tmp",
         "bundled-marketplaces",
         "openai-bundled",
       );
-      expect(codexAppServerArgs(settings.launchArgs)).toEqual([
+      expect(codexAppServerArgs(resolveCodexLaunchArgs(settings.launchArgs, environment))).toEqual([
         "app-server",
         "-c",
         "thread_unload_delay_secs=0",
