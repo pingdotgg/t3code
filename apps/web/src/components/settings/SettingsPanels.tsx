@@ -861,7 +861,7 @@ function PossiblyStuckHoursInput({
           setDraft(null);
         }
       }}
-      aria-label={gt("Hours before a thread is marked possibly stuck")}
+      aria-label={gt`Hours before a thread is marked possibly stuck`}
     />
   );
 }
@@ -2135,19 +2135,17 @@ export function ThreadsSettingsPanel() {
         />
       </SettingsSection>
 
-      <SettingsSection id="possibly-stuck" title={gt("Possibly stuck")}>
+      <SettingsSection id="possibly-stuck" title={gt`Possibly stuck`}>
         <SettingsRow
           serverScoped
           settingKeys={["possiblyStuckAfterHours"]}
           {...setting("possibly-stuck-after-hours")}
-          description={gt(
-            "A thread whose last turn ended while background work kept running for this many hours is listed under Possibly stuck. Pull request watches never count. 0 turns it off.",
-          )}
+          description={gt`A thread whose last turn ended while background work kept running for this many hours is listed under Possibly stuck. Pull request watches never count. 0 turns it off.`}
           resetAction={
             settings.possiblyStuckAfterHours !==
             DEFAULT_UNIFIED_SETTINGS.possiblyStuckAfterHours ? (
               <SettingResetButton
-                ariaLabel={gt("Reset possibly stuck to default")}
+                ariaLabel={gt`Reset possibly stuck to default`}
                 onClick={() =>
                   updateSettings({
                     possiblyStuckAfterHours: DEFAULT_UNIFIED_SETTINGS.possiblyStuckAfterHours,

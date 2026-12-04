@@ -440,13 +440,13 @@ export const ChatHeader = memo(function ChatHeader({
           className="relative shrink-0"
           aria-label={
             coordinatorUnread
-              ? gt("Coordinator (new reply)")
-              : gt("Coordinator", { $context: "pipeline coordinator chat" })
+              ? gt`Coordinator (new reply)`
+              : gt({ context: "pipeline coordinator chat" })`Coordinator`
           }
           onClick={onOpenCoordinator}
         >
           <MessageSquareIcon className="size-3" />
-          {gt("Coordinator", { $context: "pipeline coordinator chat" })}
+          {gt({ context: "pipeline coordinator chat" })`Coordinator`}
           {coordinatorUnread ? (
             <span aria-hidden className="absolute end-0.5 top-0.5 size-1.5 rounded-full bg-info" />
           ) : null}

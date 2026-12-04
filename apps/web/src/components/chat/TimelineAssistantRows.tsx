@@ -348,7 +348,7 @@ function AssistantFeedbackButton({
           type="button"
           size="xs"
           variant="ghost-muted"
-          aria-label={gt("Send feedback")}
+          aria-label={gt`Send feedback`}
           onClick={() => onSendFeedback(feedbackQuoteExcerpt(text))}
         />
       }

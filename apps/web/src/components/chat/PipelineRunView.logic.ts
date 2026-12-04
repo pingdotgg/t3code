@@ -8,7 +8,7 @@ import {
 import type { PipelineStepWait } from "@t3tools/client-runtime/state/pipeline-nesting";
 import type { ModelSelection, PipelineRun, PipelineRunStep } from "@t3tools/contracts";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -42,10 +42,10 @@ export function pipelineStepModelLabel(
 
 export type PipelineChildLiveState = "approval" | "input" | "working";
 
-const PIPELINE_CHILD_LIVE_STATE_LABEL: Record<PipelineChildLiveState, string> = {
+const PIPELINE_CHILD_LIVE_STATE_LABEL: Record<PipelineChildLiveState, string | Msg> = {
   approval: msg("Needs approval"),
   input: msg("Needs input"),
-  working: msg("Working", { $context: "pipeline step status" }),
+  working: msg({ context: "pipeline step status" })`Working`,
 };
 
 /** What the step's thread is doing right now, or null when it is idle or not loaded. */
@@ -96,7 +96,7 @@ export function pipelineStepStatusDisplay(
   }
   if (step.status === "running" && awaitingHandoff) {
     return {
-      label: resolve(msg("No handoff", { $context: "pipeline step status" })),
+      label: resolve(msg({ context: "pipeline step status" })`No handoff`),
       tone: "attention",
     };
   }

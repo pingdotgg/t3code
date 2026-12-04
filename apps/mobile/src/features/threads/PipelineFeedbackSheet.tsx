@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react-native";
+import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react-native";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   buildCoordinatorFeedbackMessage,
@@ -57,15 +57,16 @@ type Route = "coordinator" | number;
 function lengthValidationMessage(text: string, resolve: MessageResolver): string | null {
   const excess = text.length - PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
   if (excess <= 0) return null;
+  const limit = PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US");
+  const shown = excess.toLocaleString("en-US");
   return resolve(
-    msg(
-      "{count, plural, one {Feedback is {excess} character over the {limit}-character limit. Shorten it before sending.} other {Feedback is {excess} characters over the {limit}-character limit. Shorten it before sending.}}",
-    ),
-    {
-      count: excess,
-      excess: excess.toLocaleString("en-US"),
-      limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US"),
-    },
+    msg`${plural(
+      { count: excess },
+      {
+        one: part`Feedback is ${{ excess: shown }} character over the ${{ limit }}-character limit. Shorten it before sending.`,
+        other: part`Feedback is ${{ excess: shown }} characters over the ${{ limit }}-character limit. Shorten it before sending.`,
+      },
+    )}`,
   );
 }
 
@@ -128,7 +129,7 @@ export function PipelineFeedbackSheet({ route }: StaticScreenProps<PipelineFeedb
     if (run === null) return;
     if (coordinatorText !== null) {
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
-        Dialog.alert(gt("Could not send feedback"), gt("You cannot message this pipeline."));
+        Dialog.alert(gt`Could not send feedback`, gt`You cannot message this pipeline.`);
         return;
       }
       const metadata = makeQueuedMessageMetadata();
@@ -164,16 +165,14 @@ export function PipelineFeedbackSheet({ route }: StaticScreenProps<PipelineFeedb
       navigation.goBack();
       const revisedThreadId = run.steps[target]?.childThreadId ?? null;
       Dialog.alert(
-        gt("Feedback sent"),
-        gt("{step} is revising. Later steps redo their work after it.", {
-          step: stepName(run, target, m),
-        }),
+        gt`Feedback sent`,
+        gt`${{ step: stepName(run, target, m) }} is revising. Later steps redo their work after it.`,
         revisedThreadId === null
           ? undefined
           : [
-              { text: gt("Done"), style: "cancel" },
+              { text: gt`Done`, style: "cancel" },
               {
-                text: gt("Open step"),
+                text: gt`Open step`,
                 onPress: () =>
                   openThread({
                     environmentId: params.environmentId,
@@ -183,7 +182,7 @@ export function PipelineFeedbackSheet({ route }: StaticScreenProps<PipelineFeedb
             ],
       );
     } else if (!isAtomCommandInterrupted(result)) {
-      Dialog.alert(gt("Could not send feedback"), String(squashAtomCommandFailure(result)));
+      Dialog.alert(gt`Could not send feedback`, String(squashAtomCommandFailure(result)));
     }
   };
 
@@ -194,7 +193,7 @@ export function PipelineFeedbackSheet({ route }: StaticScreenProps<PipelineFeedb
       await deliver();
     } catch (error) {
       Dialog.alert(
-        gt("Could not send feedback"),
+        gt`Could not send feedback`,
         error instanceof Error ? error.message : String(error),
       );
     }
@@ -219,11 +218,11 @@ export function PipelineFeedbackSheet({ route }: StaticScreenProps<PipelineFeedb
       ) : null}
       <SheetHeader
         presentation={Platform.OS === "android" ? "inline" : "native"}
-        title={gt("Send feedback")}
+        title={gt`Send feedback`}
         onCancel={() => navigation.goBack()}
-        accessibilityLabel={gt("Cancel feedback")}
+        accessibilityLabel={gt`Cancel feedback`}
         confirm={{
-          label: gt("Send", { $context: "button, sends feedback" }),
+          label: gt({ context: "button, sends feedback" })`Send`,
           onPress: () => void send(),
           disabled: !canSend,
           loading: sending,
@@ -252,7 +251,7 @@ export function PipelineFeedbackSheet({ route }: StaticScreenProps<PipelineFeedb
           ) : null}
           {run === null ? (
             <Text className="text-sm text-foreground-muted">
-              {runQuery.error ?? gt("Loading pipeline…")}
+              {runQuery.error ?? gt`Loading pipeline…`}
             </Text>
           ) : null}
           {targetName !== null && !chooserVisible ? (
@@ -269,10 +268,10 @@ export function PipelineFeedbackSheet({ route }: StaticScreenProps<PipelineFeedb
             <TextInput
               multiline
               autoFocus
-              accessibilityLabel={gt("Feedback", { $context: "noun, feedback text field" })}
+              accessibilityLabel={gt({ context: "noun, feedback text field" })`Feedback`}
               value={note}
               onChangeText={setNote}
-              placeholder={gt("What should change?")}
+              placeholder={gt`What should change?`}
               textAlignVertical="top"
               className="min-h-24 rounded-xl bg-subtle px-4 py-3 text-base"
             />
@@ -286,8 +285,8 @@ export function PipelineFeedbackSheet({ route }: StaticScreenProps<PipelineFeedb
                 <T>Send to</T>
               </Text>
               <RouteRow
-                label={gt("Coordinator decides")}
-                hint={gt("The coordinator picks which step to revise.")}
+                label={gt`Coordinator decides`}
+                hint={gt`The coordinator picks which step to revise.`}
                 selected={target === "coordinator"}
                 onPress={() => setSelected("coordinator")}
               />

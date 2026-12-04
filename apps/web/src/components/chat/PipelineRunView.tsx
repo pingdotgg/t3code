@@ -165,7 +165,7 @@ export function PipelineRunView(props: {
     >
       {run === null ? (
         <p className="chat-content-lane py-2 text-sm text-muted-foreground">
-          {query.error ?? gt("Loading pipeline run...")}
+          {query.error ?? gt`Loading pipeline run...`}
         </p>
       ) : (
         <PipelineRunStatusBar
@@ -217,7 +217,7 @@ function PipelineRunStatusBar(props: {
   const currentName = stepName(run, run.currentStepIndex, m);
   const canRestoreFiles = run.steps[run.currentStepIndex]?.canRestoreWorkspace === true;
   const retryCurrent = (restoreWorkspace: boolean) =>
-    void perform("retry", gt("Could not retry step"), () =>
+    void perform("retry", gt`Could not retry step`, () =>
       retryStep({
         environmentId,
         input: restoreWorkspace ? { ...stepAction, restoreWorkspace } : stepAction,
@@ -226,14 +226,11 @@ function PipelineRunStatusBar(props: {
 
   const confirmCancel = async () => {
     if (busy) return;
-    const message = gt(
-      'Cancel "{name}"?\nThe running step is stopped. You can retry or skip it afterwards.',
-      { name: run.definition.name },
-    );
+    const message = gt`Cancel "${{ name: run.definition.name }}"?\\nThe running step is stopped. You can retry or skip it afterwards.`;
     const confirmed =
       (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
     if (!confirmed) return;
-    await perform("cancel", gt("Could not cancel pipeline"), () =>
+    await perform("cancel", gt`Could not cancel pipeline`, () =>
       cancelRun({ environmentId, input: { runId: run.id } }),
     );
   };
@@ -294,14 +291,14 @@ function PipelineRunStatusBar(props: {
             size="xs"
             disabled={busy || !canContinue}
             onClick={() =>
-              void perform("continue", gt("Could not continue pipeline"), () =>
+              void perform("continue", gt`Could not continue pipeline`, () =>
                 continueRun({ environmentId, input: stepAction }),
               )
             }
           >
             {run.pauseReason === "awaiting_handoff"
-              ? gt("Continue with last message")
-              : gt("Continue", { $context: "verb, resumes a paused pipeline" })}
+              ? gt`Continue with last message`
+              : gt({ context: "verb, resumes a paused pipeline" })`Continue`}
           </Button>
         ) : null}
         {actions.retry && canRestoreFiles ? (
@@ -352,7 +349,7 @@ function PipelineRunStatusBar(props: {
             variant="outline"
             disabled={busy || !canSkip}
             onClick={() =>
-              void perform("skip", gt("Could not skip step"), () =>
+              void perform("skip", gt`Could not skip step`, () =>
                 skipStep({ environmentId, input: stepAction }),
               )
             }
@@ -399,7 +396,7 @@ export function PipelineRunPanel(props: {
   if (run === null) {
     return (
       <p className="p-4 text-sm text-muted-foreground">
-        {query.error ?? gt("Loading pipeline run...")}
+        {query.error ?? gt`Loading pipeline run...`}
       </p>
     );
   }
@@ -457,13 +454,10 @@ function PipelineRunPanelBody(props: {
 
   const confirmRerun = async (stepIndex: number) => {
     if (busy) return;
-    const message = gt(
-      'Rerun from "{name}"?\nThis step and every step after it run again. Earlier steps keep their results.',
-      { name: stepName(run, stepIndex, m) },
-    );
+    const message = gt`Rerun from "${{ name: stepName(run, stepIndex, m) }}"?\\nThis step and every step after it run again. Earlier steps keep their results.`;
     const confirmed = (await requestConfirmDialog(message)) ?? window.confirm(message);
     if (!confirmed) return;
-    await perform(`rerun:${stepIndex}`, gt("Could not rerun step"), () =>
+    await perform(`rerun:${stepIndex}`, gt`Could not rerun step`, () =>
       rerunFromStep({ environmentId, input: { runId: run.id, stepIndex } }),
     );
   };
@@ -479,7 +473,7 @@ function PipelineRunPanelBody(props: {
           <span className="truncate text-xs text-muted-foreground">{statusLabel}</span>
         </div>
 
-        <section aria-label={gt("Pipeline steps")} className="flex flex-col gap-1">
+        <section aria-label={gt`Pipeline steps`} className="flex flex-col gap-1">
           <div className="flex items-center gap-2 px-2 text-xs font-medium text-muted-foreground">
             <span className="flex-1">
               <T>Steps</T>
@@ -517,7 +511,7 @@ function PipelineRunPanelBody(props: {
                   canSendFeedback={canRevise && !busy && actions.revise(step.index)}
                   onSendFeedback={() => setFeedbackStepIndex(step.index)}
                   onPauseBeforeChange={(pauseBefore) =>
-                    void perform(`pause:${step.index}`, gt("Could not update pause"), () =>
+                    void perform(`pause:${step.index}`, gt`Could not update pause`, () =>
                       setPauseBefore({
                         environmentId,
                         input: { runId: run.id, stepId: step.stepId, pauseBefore },
@@ -530,7 +524,7 @@ function PipelineRunPanelBody(props: {
           </ol>
         </section>
 
-        <section aria-label={gt("Starting prompt")} className="flex flex-col gap-1.5">
+        <section aria-label={gt`Starting prompt`} className="flex flex-col gap-1.5">
           <CollapsibleSectionHeader
             expanded={promptOpen}
             onClick={() => setPromptOpen((open) => !open)}
@@ -652,7 +646,7 @@ function PipelineStepRow(props: {
         <Icon aria-hidden className={cn("size-4 shrink-0", iconClassName)} />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{name}</span>
         {step.pauseBefore && step.status === "pending" ? (
-          <PauseIcon aria-label={gt("Pauses before this step")} className="size-3 shrink-0" />
+          <PauseIcon aria-label={gt`Pauses before this step`} className="size-3 shrink-0" />
         ) : null}
         {step.attempt > 1 ? (
           <Badge variant="outline" size="sm">
@@ -736,7 +730,7 @@ function PipelineStepRow(props: {
                 <Button
                   size="xs"
                   variant="ghost-muted"
-                  aria-label={gt("Open thread for {name}", { name })}
+                  aria-label={gt`Open thread for ${{ name }}`}
                   onClick={() => openThread(childThreadId)}
                 >
                   <ExternalLinkIcon className="size-3" />
@@ -747,7 +741,7 @@ function PipelineStepRow(props: {
                 <Button
                   size="xs"
                   variant="ghost-muted"
-                  aria-label={gt("Send feedback to {name}", { name })}
+                  aria-label={gt`Send feedback to ${{ name }}`}
                   onClick={props.onSendFeedback}
                 >
                   <MessageSquareIcon className="size-3" />
@@ -758,7 +752,7 @@ function PipelineStepRow(props: {
                 <Button
                   size="xs"
                   variant="ghost-muted"
-                  aria-label={gt("Rerun from {name}", { name })}
+                  aria-label={gt`Rerun from ${{ name }}`}
                   onClick={props.onRerun}
                 >
                   <RotateCcwIcon className="size-3" />
@@ -773,7 +767,7 @@ function PipelineStepRow(props: {
                     checked={step.pauseBefore}
                     disabled={!props.canTogglePauseBefore}
                     onCheckedChange={(checked) => props.onPauseBeforeChange(checked)}
-                    aria-label={gt("Pause before {name}", { name })}
+                    aria-label={gt`Pause before ${{ name }}`}
                   />
                 </label>
               ) : null}
@@ -801,12 +795,12 @@ function PipelineStepFeedback(props: { readonly run: PipelineRun; readonly stepI
         expanded={open}
         aria-label={
           open
-            ? gt("Collapse feedback on {name}", { name: stepName(props.run, props.stepIndex, m) })
-            : gt("Expand feedback on {name}", { name: stepName(props.run, props.stepIndex, m) })
+            ? gt`Collapse feedback on ${{ name: stepName(props.run, props.stepIndex, m) }}`
+            : gt`Expand feedback on ${{ name: stepName(props.run, props.stepIndex, m) }}`
         }
         onClick={() => setOpen((value) => !value)}
       >
-        {gt("Feedback ({count})", { count: revisions.length })}
+        {gt`Feedback (${{ count: revisions.length }})`}
       </CollapsibleSectionHeader>
       {open ? (
         <ul className="m-0 flex list-none flex-col gap-2 px-2 pb-1 text-sm">

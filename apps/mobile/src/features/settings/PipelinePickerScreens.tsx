@@ -15,7 +15,7 @@ import type { PipelineStepDraft } from "@t3tools/client-runtime/pipeline-editor"
 function MissingPipelineDraft() {
   const gt = useGT();
   return (
-    <SettingsScreen title={gt("Pipeline")}>
+    <SettingsScreen title={gt`Pipeline`}>
       <Text className="p-5 text-base text-foreground-muted">
         <T>Open a pipeline form first.</T>
       </Text>

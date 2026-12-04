@@ -2355,6 +2355,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               resolveCommit: ({ cwd }) => Effect.fail(notARepository(cwd)),
             }),
           ),
+          Layer.provide(Layer.mock(PipelineService.PipelineService)({})),
           Layer.provide(dependencies),
         );
         yield* Effect.gen(function* () {

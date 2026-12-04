@@ -321,8 +321,8 @@ it("every shipped starter's previous step lists are recorded before its steps ch
   // previousFingerprints, so unedited copies upgrade, then update it here. A new starter adds its
   // current fingerprint here.
   const pinned: Record<string, string> = {
-    "feature-delivery": "p2bra1h15t",
-    "pr-visual-review": "803581ncl2",
+    "feature-delivery": "yn9bcqmgiu",
+    "pr-visual-review": "14rxnqloi0r",
   };
   assert.deepStrictEqual(
     PIPELINE_STARTERS.map((starter) => starter.key).toSorted(),

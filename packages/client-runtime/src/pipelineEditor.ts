@@ -14,8 +14,8 @@ import {
   resolvePipelineStepCompaction,
 } from "@t3tools/contracts";
 import { resolveStepIds } from "@t3tools/shared/pipelineStepIds";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, part, plural } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 /**
  * Pure pipeline-editor logic shared by the web and mobile settings forms: draft shape, step ids,
@@ -195,18 +195,18 @@ export interface PipelineDraftIssues {
 export function pipelineDraftIssues(
   draft: PipelineDraft,
   availableInstanceIds?: ReadonlySet<string>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): PipelineDraftIssues {
   const name = draft.name.trim()
     ? draft.name.trim().length > PIPELINE_NAME_MAX_LENGTH
-      ? resolve(msg("Use at most {max} characters.", { max: PIPELINE_NAME_MAX_LENGTH }))
+      ? resolve(msg`Use at most ${{ max: PIPELINE_NAME_MAX_LENGTH }} characters.`)
       : null
     : resolve(msg("Give the pipeline a name."));
   const stepCount =
     draft.steps.length === 0
       ? resolve(msg("Add at least one step."))
       : draft.steps.length > PIPELINE_MAX_STEPS
-        ? resolve(msg("A pipeline has at most {max} steps.", { max: PIPELINE_MAX_STEPS }))
+        ? resolve(msg`A pipeline has at most ${{ max: PIPELINE_MAX_STEPS }} steps.`)
         : null;
 
   const ids = resolveStepIds(draft.steps);
@@ -221,16 +221,12 @@ export function pipelineDraftIssues(
 
   draft.steps.forEach((step, index) => {
     const stepName = step.name.trim();
-    const label = stepName || resolve(msg("Step {number}", { number: index + 1 }));
+    const label = stepName || resolve(msg`Step ${{ number: index + 1 }}`);
     const own = (message: string) =>
-      add(step.key, message, resolve(msg("{step}: {message}", { step: label, message })));
+      add(step.key, message, resolve(msg`${{ step: label }}: ${{ message }}`));
     if (!stepName) own(resolve(msg("Give the step a name.")));
     else if (stepName.length > PIPELINE_NAME_MAX_LENGTH) {
-      own(
-        resolve(
-          msg("Use at most {max} characters for the name.", { max: PIPELINE_NAME_MAX_LENGTH }),
-        ),
-      );
+      own(resolve(msg`Use at most ${{ max: PIPELINE_NAME_MAX_LENGTH }} characters for the name.`));
     }
     if (step.modelSelection === null) own(resolve(msg("Choose a model.")));
     else if (
@@ -239,15 +235,13 @@ export function pipelineDraftIssues(
     ) {
       own(
         resolve(
-          msg("Provider {instance} isn't available here.", {
-            instance: step.modelSelection.instanceId,
-          }),
+          msg`Provider ${{ instance: step.modelSelection.instanceId }} isn't available here.`,
         ),
       );
     }
     if (!step.promptTemplate.trim()) own(resolve(msg("Write a prompt template.")));
     if (step.skills.length > PIPELINE_STEP_SKILLS_MAX) {
-      own(resolve(msg("A step has at most {max} skills.", { max: PIPELINE_STEP_SKILLS_MAX })));
+      own(resolve(msg`A step has at most ${{ max: PIPELINE_STEP_SKILLS_MAX }} skills.`));
     }
     if (step.skills.some((skill) => normalizeSkillName(skill) !== skill)) {
       own(resolve(msg("A skill name has an invalid character.")));
@@ -347,16 +341,15 @@ export function pipelineStepSummary(
 /** "3 steps: Plan, Build, Review" for a list row. */
 export function describePipelineSteps(
   steps: ReadonlyArray<{ readonly name: string }>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const count = steps.length;
   if (count === 0) {
-    return resolve(msg("{count, plural, one {{count} step} other {{count} steps}}", { count }));
+    return resolve(
+      msg`${plural({ count }, { one: part`${{ count }} step`, other: part`${{ count }} steps` })}`,
+    );
   }
   return resolve(
-    msg("{count, plural, one {{count} step: {names}} other {{count} steps: {names}}}", {
-      count,
-      names: steps.map((step) => step.name).join(", "),
-    }),
+    msg`${plural({ count }, { one: part`${{ count }} step: ${{ names: steps.map((step) => step.name).join(", ") }}`, other: part`${{ count }} steps: ${{ names: steps.map((step) => step.name).join(", ") }}` })}`,
   );
 }

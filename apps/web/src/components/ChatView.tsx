@@ -1153,7 +1153,7 @@ export default function ChatView(props: ChatViewProps) {
       const parentRef = pipelineParentThreadRef;
       return {
         title: pipelineStepBreadcrumbTitle(pipelineStepRun, pipelineStepId, messages),
-        label: gt("Parent", { $context: "link to a pipeline step's parent thread" }),
+        label: gt({ context: "link to a pipeline step's parent thread" })`Parent`,
         open: (): void => {
           void navigate({
             to: "/$environmentId/$threadId",

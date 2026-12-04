@@ -8,7 +8,7 @@ import {
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M, Msg } from "gt-i18n";
 
 export interface PipelineRunActions {
   readonly continue: boolean;
@@ -69,9 +69,9 @@ export function availablePipelineActions(run: PipelineRun): PipelineRunActions {
 export function stepName(
   run: Pick<PipelineRun, "definition">,
   index: number,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
-  return run.definition.steps[index]?.name ?? resolve(msg("Step {number}", { number: index + 1 }));
+  return run.definition.steps[index]?.name ?? resolve(msg`Step ${{ number: index + 1 }}`);
 }
 
 /** Whether the run is paused because the step at `stepIndex` ended its turn without a handoff. */
@@ -93,10 +93,7 @@ export function pipelineAwaitingHandoffThreadId(run: PipelineRun | null) {
 }
 
 /** A step row's status while its thread waits after ending its turn without a handoff. */
-export function pipelineStepWaitLabel(
-  wait: PipelineStepWait,
-  resolve: MFunctionType = mFallback,
-): string {
+export function pipelineStepWaitLabel(wait: PipelineStepWait, resolve: M = mFallback): string {
   switch (wait) {
     case "pull_request":
       return resolve(msg("Waiting on pull request"));
@@ -108,12 +105,10 @@ export function pipelineStepWaitLabel(
 }
 
 /** `hours`: how long a step may wait on background work before the label calls it stuck. */
-function maybeStuckText(name: string, hours: number | undefined, resolve: MFunctionType): string {
+function maybeStuckText(name: string, hours: number | undefined, resolve: M): string {
   return hours === undefined
-    ? resolve(msg("{name} may be stuck: background work has run for a long time", { name }))
-    : resolve(
-        msg("{name} may be stuck: background work has run for over {hours} h", { name, hours }),
-      );
+    ? resolve(msg`${{ name }} may be stuck: background work has run for a long time`)
+    : resolve(msg`${{ name }} may be stuck: background work has run for over ${{ hours }} h`);
 }
 
 /**
@@ -126,7 +121,7 @@ export function pipelineRunStatusLabel(
   feedingActive = false,
   wait: PipelineStepWait | null = null,
   stuckAfterHours?: number,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const name = stepName(run, run.currentStepIndex, resolve);
   switch (run.status) {
@@ -134,45 +129,41 @@ export function pipelineRunStatusLabel(
       const feeding = pipelineFeedingStep(run, resolve);
       if (feeding !== null) {
         return feedingActive
-          ? resolve(msg("Finishing {name}", { name: feeding.name }))
-          : resolve(msg("Starting {name}", { name }));
+          ? resolve(msg`Finishing ${{ name: feeding.name }}`)
+          : resolve(msg`Starting ${{ name }}`);
       }
       return resolve(
-        msg("Running step {number} of {total} · {name}", {
-          number: run.currentStepIndex + 1,
-          total: run.definition.steps.length,
-          name,
-        }),
+        msg`Running step ${{ number: run.currentStepIndex + 1 }} of ${{ total: run.definition.steps.length }} · ${{ name }}`,
       );
     }
     case "paused":
       switch (run.pauseReason) {
         case "awaiting_continue":
-          return resolve(msg("Paused before {name}", { name }));
+          return resolve(msg`Paused before ${{ name }}`);
         case "awaiting_handoff":
           switch (wait) {
             case "pull_request":
-              return resolve(msg("{name} is waiting on a pull request", { name }));
+              return resolve(msg`${{ name }} is waiting on a pull request`);
             case "background_work":
-              return resolve(msg("{name} is waiting on background work", { name }));
+              return resolve(msg`${{ name }} is waiting on background work`);
             case "possibly_stuck":
               return maybeStuckText(name, stuckAfterHours, resolve);
             default:
-              return resolve(msg("{name} ended without handing off", { name }));
+              return resolve(msg`${{ name }} ended without handing off`);
           }
         case "step_failed":
-          return resolve(msg("Step {name} failed", { name }));
+          return resolve(msg`Step ${{ name }} failed`);
         case "step_stopped":
-          return resolve(msg("Step {name} stopped", { name }));
+          return resolve(msg`Step ${{ name }} stopped`);
         default:
-          return resolve(msg("Paused", { $context: "pipeline run status" }));
+          return resolve(msg({ context: "pipeline run status" })`Paused`);
       }
     case "completed":
-      return resolve(msg("Completed", { $context: "pipeline run status" }));
+      return resolve(msg({ context: "pipeline run status" })`Completed`);
     case "cancelled":
-      return resolve(msg("Cancelled", { $context: "pipeline run status" }));
+      return resolve(msg({ context: "pipeline run status" })`Cancelled`);
     default:
-      return resolve(msg("Unknown", { $context: "pipeline run status" }));
+      return resolve(msg({ context: "pipeline run status" })`Unknown`);
   }
 }
 
@@ -180,58 +171,58 @@ export function pipelineRunStatusLabel(
 export function pipelineRunStateLabel(
   run: Pick<PipelineRun, "status" | "pauseReason">,
   wait: PipelineStepWait | null = null,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   switch (run.status) {
     case "running":
-      return resolve(msg("Running", { $context: "pipeline run status" }));
+      return resolve(msg({ context: "pipeline run status" })`Running`);
     case "paused":
       switch (run.pauseReason) {
         case "awaiting_handoff":
           return wait === "pull_request"
             ? resolve(msg("Waiting on pull request"))
             : wait === "background_work"
-              ? resolve(msg("Background work", { $context: "pipeline run status" }))
+              ? resolve(msg({ context: "pipeline run status" })`Background work`)
               : wait === "possibly_stuck"
                 ? resolve(msg("Possibly stuck"))
-                : resolve(msg("No handoff", { $context: "pipeline run status" }));
+                : resolve(msg({ context: "pipeline run status" })`No handoff`);
         case "step_failed":
-          return resolve(msg("Failed", { $context: "pipeline run status" }));
+          return resolve(msg({ context: "pipeline run status" })`Failed`);
         case "step_stopped":
-          return resolve(msg("Stopped", { $context: "pipeline run status" }));
+          return resolve(msg({ context: "pipeline run status" })`Stopped`);
         default:
-          return resolve(msg("Paused", { $context: "pipeline run status" }));
+          return resolve(msg({ context: "pipeline run status" })`Paused`);
       }
     case "completed":
-      return resolve(msg("Completed", { $context: "pipeline run status" }));
+      return resolve(msg({ context: "pipeline run status" })`Completed`);
     case "cancelled":
-      return resolve(msg("Cancelled", { $context: "pipeline run status" }));
+      return resolve(msg({ context: "pipeline run status" })`Cancelled`);
     default:
-      return resolve(msg("Unknown", { $context: "pipeline run status" }));
+      return resolve(msg({ context: "pipeline run status" })`Unknown`);
   }
 }
 
 export function pipelineStepStatusLabel(
   step: Pick<PipelineRunStep, "status">,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   switch (step.status) {
     case "pending":
-      return resolve(msg("Pending", { $context: "pipeline step status" }));
+      return resolve(msg({ context: "pipeline step status" })`Pending`);
     case "running":
-      return resolve(msg("Running", { $context: "pipeline step status" }));
+      return resolve(msg({ context: "pipeline step status" })`Running`);
     case "completed":
-      return resolve(msg("Completed", { $context: "pipeline step status" }));
+      return resolve(msg({ context: "pipeline step status" })`Completed`);
     case "failed":
-      return resolve(msg("Failed", { $context: "pipeline step status" }));
+      return resolve(msg({ context: "pipeline step status" })`Failed`);
     case "stopped":
-      return resolve(msg("Stopped", { $context: "pipeline step status" }));
+      return resolve(msg({ context: "pipeline step status" })`Stopped`);
     case "skipped":
-      return resolve(msg("Skipped", { $context: "pipeline step status" }));
+      return resolve(msg({ context: "pipeline step status" })`Skipped`);
     case "cancelled":
-      return resolve(msg("Cancelled", { $context: "pipeline step status" }));
+      return resolve(msg({ context: "pipeline step status" })`Cancelled`);
     default:
-      return resolve(msg("Unknown", { $context: "pipeline step status" }));
+      return resolve(msg({ context: "pipeline step status" })`Unknown`);
   }
 }
 
@@ -239,7 +230,7 @@ export function pipelineStepStatusLabel(
 export function pipelineStepPosition(
   run: Pick<PipelineRun, "definition" | "steps">,
   stepId: string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): { readonly number: number; readonly total: number; readonly name: string } | null {
   const index = run.steps.findIndex((step) => step.stepId === stepId);
   if (index < 0) return null;
@@ -254,19 +245,15 @@ export function pipelineStepPosition(
 export function pipelineStepBreadcrumbTitle(
   run: Pick<PipelineRun, "definition" | "steps">,
   stepId: string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const position = pipelineStepPosition(run, stepId, resolve);
   const name = run.definition.name;
   return position
     ? resolve(
-        msg("Pipeline: {name} · step {number}/{total}", {
-          name,
-          number: position.number,
-          total: position.total,
-        }),
+        msg`Pipeline: ${{ name }} · step ${{ number: position.number }}/${{ total: position.total }}`,
       )
-    : resolve(msg("Pipeline: {name}", { name }));
+    : resolve(msg`Pipeline: ${{ name }}`);
 }
 
 export interface PipelineFeedingStep {
@@ -282,7 +269,7 @@ export interface PipelineFeedingStep {
  */
 export function pipelineFeedingStep(
   run: PipelineRun,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): PipelineFeedingStep | null {
   if (run.status !== "running") return null;
   const current = run.steps[run.currentStepIndex];
@@ -320,7 +307,7 @@ export interface PipelineFeedbackRoute {
  */
 export function pipelineFeedbackRoutes(
   run: PipelineRun,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<PipelineFeedbackRoute> {
   const actions = availablePipelineActions(run);
   const routes: PipelineFeedbackRoute[] = [];
@@ -340,15 +327,15 @@ export function pipelineFeedbackRoutes(
   return routes;
 }
 
-const REVISION_AUTHOR_LABELS: Record<PipelineRun["revisions"][number]["author"], string> = {
-  user: msg("You", { $context: "author of a pipeline revision" }),
-  coordinator: msg("Coordinator", { $context: "author of a pipeline revision" }),
-  agent: msg("Agent", { $context: "author of a pipeline revision" }),
+const REVISION_AUTHOR_LABELS: Record<PipelineRun["revisions"][number]["author"], string | Msg> = {
+  user: msg({ context: "author of a pipeline revision" })`You`,
+  coordinator: msg({ context: "author of a pipeline revision" })`Coordinator`,
+  agent: msg({ context: "author of a pipeline revision" })`Agent`,
 };
 
 export function pipelineRevisionAuthorLabel(
   author: PipelineRun["revisions"][number]["author"],
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return resolve(REVISION_AUTHOR_LABELS[author]);
 }
@@ -467,7 +454,7 @@ export function pipelineRunNeedsYou<T extends PipelineNestable & { readonly titl
   threadStatus: (step: T) => string,
   waitOf?: PipelineStepWaitOf<T>,
   stuckAfterHours?: number,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): PipelineNeedsYou | null {
   const { target } = pipelineAttentionTargets(
     {
@@ -489,7 +476,7 @@ export function pipelineRunNeedsYou<T extends PipelineNestable & { readonly titl
     if (run.status === "paused" && run.pauseReason === "awaiting_continue") {
       const name = stepName(run, run.currentStepIndex, resolve);
       return {
-        text: resolve(msg("Paused before {name}", { name })),
+        text: resolve(msg`Paused before ${{ name }}`),
         threadId: null,
         stepName: name,
         stepIndex: run.currentStepIndex,
@@ -507,19 +494,19 @@ export function pipelineRunNeedsYou<T extends PipelineNestable & { readonly titl
   const pausedHere = run.status === "paused" && stepIndex === run.currentStepIndex;
   const text =
     own === "approval"
-      ? resolve(msg("{name} is asking for approval", { name }))
+      ? resolve(msg`${{ name }} is asking for approval`)
       : own === "input"
-        ? resolve(msg("{name} is asking for input", { name }))
+        ? resolve(msg`${{ name }} is asking for input`)
         : own === "request"
-          ? resolve(msg("{name} is waiting for your response", { name }))
+          ? resolve(msg`${{ name }} is waiting for your response`)
           : pausedHere && run.pauseReason === "awaiting_handoff"
             ? waitOf?.(target) === "possibly_stuck"
               ? maybeStuckText(name, stuckAfterHours, resolve)
-              : resolve(msg("{name} ended without handing off", { name }))
+              : resolve(msg`${{ name }} ended without handing off`)
             : pausedHere && run.pauseReason === "step_failed"
-              ? resolve(msg("{name} failed", { name }))
+              ? resolve(msg`${{ name }} failed`)
               : pausedHere && run.pauseReason === "step_stopped"
-                ? resolve(msg("{name} stopped", { name }))
-                : resolve(msg("{name} needs you", { name }));
+                ? resolve(msg`${{ name }} stopped`)
+                : resolve(msg`${{ name }} needs you`);
   return { text, threadId: target.id, stepName: name, stepIndex };
 }

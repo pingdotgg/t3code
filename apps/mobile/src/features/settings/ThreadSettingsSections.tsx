@@ -180,7 +180,7 @@ export function AutoSettleSettingsRows(props: {
         </SettingsSection>
       ) : null}
       {!projectSelected ? (
-        <SettingsSection title={gt("Possibly stuck")}>
+        <SettingsSection title={gt`Possibly stuck`}>
           <View className="flex-row items-center gap-4 px-4 py-4 android:min-h-14 android:py-3">
             <View className="flex-1 gap-1">
               <Text className="text-foreground text-lg android:text-base">
@@ -318,16 +318,16 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly label: string;
   readonly description: string;
 }> = [
-  { mode: "off", label: msg`Off`, description: msg`Agents send no feedback to the T3 team.` },
+  { mode: "off", label: msg("Off"), description: msg("Agents send no feedback to the T3 team.") },
   {
     mode: "on-request",
-    label: msg`When I ask`,
-    description: msg`When you ask, you see a short report and send it if you approve.`,
+    label: msg("When I ask"),
+    description: msg("When you ask, you see a short report and send it if you approve."),
   },
   {
     mode: "auto",
-    label: msg`Automatic`,
-    description: msg`Agents also report T3 Code problems they hit on their own.`,
+    label: msg("Automatic"),
+    description: msg("Agents also report T3 Code problems they hit on their own."),
   },
 ];
 

@@ -680,9 +680,9 @@ function surfaceTitle(
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
     case "pipeline-coordinator":
-      return resolve(msg("Coordinator", { $context: "pipeline coordinator chat tab" }));
+      return resolve(msg({ context: "pipeline coordinator chat tab" })`Coordinator`);
     case "pipeline-run":
-      return resolve(msg("Run", { $context: "pipeline run tab" }));
+      return resolve(msg({ context: "pipeline run tab" })`Run`);
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
     case "thread":

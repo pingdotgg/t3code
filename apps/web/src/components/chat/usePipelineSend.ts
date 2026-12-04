@@ -154,7 +154,7 @@ export function usePipelineSend(input: PipelineSendInput) {
           type: "success",
           title: m(msg("Pipeline started")),
           actionProps: {
-            children: m(msg("Open", { $context: "verb, opens the pipeline run" })),
+            children: m(msg({ context: "verb, opens the pipeline run" })`Open`),
             onClick: () => {
               void navigate({
                 to: "/$environmentId/$threadId",

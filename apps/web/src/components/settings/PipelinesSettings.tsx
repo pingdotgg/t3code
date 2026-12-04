@@ -49,7 +49,7 @@ import {
   WorkflowIcon,
   XIcon,
 } from "lucide-react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -166,7 +166,7 @@ export function PipelinesSettings() {
   return (
     <SettingsPageContainer>
       <SettingsSection
-        title={gt("Pipelines")}
+        title={gt`Pipelines`}
         variant="plain"
         headerAction={
           <Menu>
@@ -219,7 +219,7 @@ export function PipelinesSettings() {
         }
       >
         {scope.kind === "unavailable" ? (
-          <SettingsSection title={gt("Unavailable selection")}>
+          <SettingsSection title={gt`Unavailable selection`}>
             <SettingsRow title={scope.message} />
           </SettingsSection>
         ) : scopedEnvironments.length === 0 ? (
@@ -301,34 +301,26 @@ function PipelinesEnvironmentList({
           >
             {entry.connection.phase !== "connected" || entry.serverConfig === null ? (
               <SettingsRow
-                title={gt("Environment disconnected")}
-                description={gt("Reconnect {environment} to view its pipelines ({status}).", {
-                  environment: entry.label,
-                  status: connectionStatusTitle(entry.connection),
-                })}
+                title={gt`Environment disconnected`}
+                description={gt`Reconnect ${{ environment: entry.label }} to view its pipelines (${{ status: connectionStatusTitle(entry.connection) }}).`}
               />
             ) : !supportsPipelines(entry) ? (
               <SettingsRow
-                title={gt("Update this server to use pipelines")}
-                description={gt(
-                  "The T3 Code server on {environment} is too old to run pipelines. Update it, then reload.",
-                  { environment: entry.label },
-                )}
+                title={gt`Update this server to use pipelines`}
+                description={gt`The T3 Code server on ${{ environment: entry.label }} is too old to run pipelines. Update it, then reload.`}
                 role="status"
               />
             ) : query?._tag === "Failure" ? (
               <SettingsRow
-                title={gt("Could not load pipelines")}
+                title={gt`Could not load pipelines`}
                 description={formatEnvironmentQueryError(query.cause)}
               />
             ) : !data ? (
-              <SettingsRow title={gt("Loading pipelines…")} role="status" />
+              <SettingsRow title={gt`Loading pipelines…`} role="status" />
             ) : data.pipelines.length === 0 ? (
               <SettingsRow
-                title={gt("No pipelines")}
-                description={gt(
-                  "Chain agent steps, each with its own model and prompt, and start the whole run from a new thread.",
-                )}
+                title={gt`No pipelines`}
+                description={gt`Chain agent steps, each with its own model and prompt, and start the whole run from a new thread.`}
               />
             ) : (
               data.pipelines.map((pipeline) => (
@@ -376,7 +368,7 @@ function PipelineRow({
 
   const confirmDelete = async () => {
     if (busy || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
-    const message = `${gt('Delete "{name}"?', { name: pipeline.name })}\n${gt("Runs already started keep their own copy of the steps.")}`;
+    const message = `${gt`Delete "${{ name: pipeline.name }}"?`}\n${gt`Runs already started keep their own copy of the steps.`}`;
     const confirmed =
       (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
     if (!confirmed) return;
@@ -384,7 +376,7 @@ function PipelineRow({
     const result = await remove({ environmentId, input: { id: pipeline.id } });
     setBusy(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      reportFailure(gt("Could not delete pipeline"), squashAtomCommandFailure(result));
+      reportFailure(gt`Could not delete pipeline`, squashAtomCommandFailure(result));
     }
   };
 
@@ -394,9 +386,13 @@ function PipelineRow({
       description={<span className="line-clamp-2">{summary}</span>}
       status={
         <Badge variant="outline">
-          {gt("{count, plural, one {{count} step} other {{count} steps}}", {
-            count: pipeline.steps.length,
-          })}
+          {gt`${plural(
+            { count: pipeline.steps.length },
+            {
+              one: part`${{ count: pipeline.steps.length }} step`,
+              other: part`${{ count: pipeline.steps.length }} steps`,
+            },
+          )}`}
         </Badge>
       }
       control={
@@ -405,7 +401,7 @@ function PipelineRow({
             size="icon-sm"
             variant="ghost"
             disabled={busy || !canEdit}
-            aria-label={gt("Edit {name}", { name: pipeline.name })}
+            aria-label={gt`Edit ${{ name: pipeline.name }}`}
             onClick={onEdit}
           >
             <PencilIcon className="size-4" />
@@ -414,7 +410,7 @@ function PipelineRow({
             size="icon-sm"
             variant="ghost"
             disabled={busy || !canDelete}
-            aria-label={gt("Delete {name}", { name: pipeline.name })}
+            aria-label={gt`Delete ${{ name: pipeline.name }}`}
             onClick={() => void confirmDelete()}
           >
             <Trash2Icon className="size-4" />
@@ -490,7 +486,7 @@ function PipelineEditorDialog({
   const requestClose = async () => {
     if (saving) return;
     if (hasPipelineDraftChanges(baseline, draft)) {
-      const message = gt("Discard your changes to this pipeline?");
+      const message = gt`Discard your changes to this pipeline?`;
       const confirmed =
         (await requestConfirmDialog(message, { variant: "destructive" })) ??
         window.confirm(message);
@@ -516,7 +512,7 @@ function PipelineEditorDialog({
     if (result._tag === "Failure") {
       submissionPending.current = false;
       if (!isAtomCommandInterrupted(result)) {
-        reportFailure(gt("Could not save pipeline"), squashAtomCommandFailure(result));
+        reportFailure(gt`Could not save pipeline`, squashAtomCommandFailure(result));
       }
       return;
     }
@@ -532,7 +528,7 @@ function PipelineEditorDialog({
     >
       <DialogPopup className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{pipeline ? gt("Edit pipeline") : gt("New pipeline")}</DialogTitle>
+          <DialogTitle>{pipeline ? gt`Edit pipeline` : gt`New pipeline`}</DialogTitle>
           <DialogDescription>
             <T>
               Run steps one after another, each in its own thread with its own model and prompt.
@@ -551,7 +547,7 @@ function PipelineEditorDialog({
               </p>
             ) : null}
             {capableEnvironments.length > 1 ? (
-              <Field label={gt("Runs on")} htmlFor="pipeline-environment">
+              <Field label={gt`Runs on`} htmlFor="pipeline-environment">
                 <Select
                   value={environmentId}
                   disabled={pipeline !== null || saving}
@@ -561,7 +557,7 @@ function PipelineEditorDialog({
                   }}
                 >
                   <SelectTrigger id="pipeline-environment" size="sm">
-                    <SelectValue>{environment?.label ?? gt("Unavailable environment")}</SelectValue>
+                    <SelectValue>{environment?.label ?? gt`Unavailable environment`}</SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
                     {capableEnvironments.map((entry) => (
@@ -577,10 +573,10 @@ function PipelineEditorDialog({
                 </Select>
               </Field>
             ) : null}
-            <Field label={gt("Name", { $context: "pipeline name" })} htmlFor="pipeline-name">
+            <Field label={gt({ context: "pipeline name" })`Name`} htmlFor="pipeline-name">
               <Input
                 id="pipeline-name"
-                placeholder={gt("e.g. Plan, implement, review")}
+                placeholder={gt`e.g. Plan, implement, review`}
                 maxLength={PIPELINE_NAME_MAX_LENGTH}
                 aria-invalid={issues.name !== null && draft.name.length > 0 ? true : undefined}
                 value={draft.name}
@@ -658,7 +654,7 @@ function PipelineEditorDialog({
             <T>Cancel</T>
           </Button>
           <Button size="sm" disabled={!canSubmit} onClick={() => void submit()}>
-            {pipeline ? gt("Save pipeline") : gt("Create pipeline")}
+            {pipeline ? gt`Save pipeline` : gt`Create pipeline`}
           </Button>
         </DialogFooter>
       </DialogPopup>
@@ -703,6 +699,7 @@ function PipelineStepEditor({
   readonly onRemove: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const selection = step.modelSelection;
   const activeEntry = selection
     ? (instanceEntries.find((entry) => entry.instanceId === selection.instanceId) ?? null)
@@ -732,7 +729,7 @@ function PipelineStepEditor({
             size="icon-sm"
             variant="ghost"
             disabled={disabled || index === 0}
-            aria-label={gt("Move step {number} up", { number: index + 1 })}
+            aria-label={gt`Move step ${{ number: index + 1 }} up`}
             onClick={() => onMove(-1)}
           >
             <ArrowUpIcon />
@@ -741,7 +738,7 @@ function PipelineStepEditor({
             size="icon-sm"
             variant="ghost"
             disabled={disabled || index === count - 1}
-            aria-label={gt("Move step {number} down", { number: index + 1 })}
+            aria-label={gt`Move step ${{ number: index + 1 }} down`}
             onClick={() => onMove(1)}
           >
             <ArrowDownIcon />
@@ -750,7 +747,7 @@ function PipelineStepEditor({
             size="icon-sm"
             variant="ghost"
             disabled={disabled || count <= 1}
-            aria-label={gt("Remove step {number}", { number: index + 1 })}
+            aria-label={gt`Remove step ${{ number: index + 1 }}`}
             onClick={onRemove}
           >
             <Trash2Icon />
@@ -758,17 +755,17 @@ function PipelineStepEditor({
         </div>
       </div>
 
-      <Field label={gt("Name", { $context: "pipeline step name" })} htmlFor={`${idPrefix}-name`}>
+      <Field label={gt({ context: "pipeline step name" })`Name`} htmlFor={`${idPrefix}-name`}>
         <Input
           id={`${idPrefix}-name`}
-          placeholder={gt("e.g. Plan")}
+          placeholder={gt`e.g. Plan`}
           maxLength={PIPELINE_NAME_MAX_LENGTH}
           value={step.name}
           onChange={(event) => onChange({ name: event.target.value })}
         />
       </Field>
 
-      <Field label={gt("Model")}>
+      <Field label={gt`Model`}>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <ProviderModelPicker
             environmentId={environmentId}
@@ -806,7 +803,7 @@ function PipelineStepEditor({
         </div>
       </Field>
 
-      <Field label={gt("Permissions")} htmlFor={`${idPrefix}-runtime`}>
+      <Field label={gt`Permissions`} htmlFor={`${idPrefix}-runtime`}>
         <Select
           value={step.runtimeMode}
           onValueChange={(value) => {
@@ -814,7 +811,7 @@ function PipelineStepEditor({
           }}
         >
           <SelectTrigger size="sm" id={`${idPrefix}-runtime`}>
-            <SelectValue>{runtimeModeConfig[step.runtimeMode].label}</SelectValue>
+            <SelectValue>{m(runtimeModeConfig[step.runtimeMode].label)}</SelectValue>
           </SelectTrigger>
           <SelectPopup>
             {runtimeModeOptions.map((mode) => {
@@ -825,10 +822,10 @@ function PipelineStepEditor({
                   <div className="grid gap-0.5">
                     <span className="inline-flex items-center gap-1.5 font-medium">
                       <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                      {option.label}
+                      {m(option.label)}
                     </span>
                     <span className="text-xs leading-4 text-muted-foreground">
-                      {option.description}
+                      {m(option.description)}
                     </span>
                   </div>
                 </SelectItem>
@@ -846,23 +843,16 @@ function PipelineStepEditor({
         onChange={(skills) => onChange({ skills })}
       />
 
-      <Field label={gt("Prompt")} htmlFor={`${idPrefix}-template`}>
+      <Field label={gt`Prompt`} htmlFor={`${idPrefix}-template`}>
         <Textarea
           id={`${idPrefix}-template`}
           className="max-h-64 overflow-y-auto"
-          placeholder={gt("What should this step do?")}
+          placeholder={gt`What should this step do?`}
           value={step.promptTemplate}
           onChange={(event) => onChange({ promptTemplate: event.target.value })}
         />
         <p className="text-xs text-muted-foreground">
-          {gt(
-            "Variables: {input} is the text the run starts with, {previous} the last message of the step before, {steps} an earlier step by id or name.",
-            {
-              input: "{{input}}",
-              previous: "{{previous.output}}",
-              steps: "{{steps.<id>.output}}",
-            },
-          )}
+          {gt`Variables: ${{ input: "{{input}}" }} is the text the run starts with, ${{ previous: "{{previous.output}}" }} the last message of the step before, ${{ steps: "{{steps.<id>.output}}" }} an earlier step by id or name.`}
         </p>
       </Field>
 
@@ -890,10 +880,8 @@ function PipelineStepEditor({
           </Label>
           <p className="text-sm text-muted-foreground">
             {index === count - 1
-              ? gt("Compacts this step's thread when the run completes.")
-              : gt(
-                  "Compacts this step's thread once the next step starts, so returning to it costs less.",
-                )}
+              ? gt`Compacts this step's thread when the run completes.`
+              : gt`Compacts this step's thread once the next step starts, so returning to it costs less.`}
           </p>
         </div>
         <Switch
@@ -943,10 +931,7 @@ function StepSkillsField({
   };
 
   return (
-    <Field
-      label={gt("Skills")}
-      hint={gt("optional, up to {max}", { max: PIPELINE_STEP_SKILLS_MAX })}
-    >
+    <Field label={gt`Skills`} hint={gt`optional, up to ${{ max: PIPELINE_STEP_SKILLS_MAX }}`}>
       {skills.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {skills.map((skill) => (
@@ -956,7 +941,7 @@ function StepSkillsField({
                 type="button"
                 className="rounded-sm text-muted-foreground hover:text-foreground"
                 disabled={disabled}
-                aria-label={gt("Remove skill {skill}", { skill })}
+                aria-label={gt`Remove skill ${{ skill }}`}
                 onClick={() => onChange(skills.filter((entry) => entry !== skill))}
               >
                 <XIcon className="size-3" />
@@ -970,9 +955,9 @@ function StepSkillsField({
           nativeInput
           size="sm"
           list={`${idPrefix}-skills`}
-          aria-label={gt("Add skill")}
+          aria-label={gt`Add skill`}
           placeholder={
-            suggestions.length > 0 ? gt("Pick or type a skill name") : gt("Type a skill name")
+            suggestions.length > 0 ? gt`Pick or type a skill name` : gt`Type a skill name`
           }
           disabled={disabled || full}
           aria-invalid={text.trim() && normalized === null ? true : undefined}
@@ -996,7 +981,7 @@ function StepSkillsField({
           disabled={disabled || full || normalized === null}
           onClick={add}
         >
-          {gt("Add", { $context: "verb, adds a skill" })}
+          {gt({ context: "verb, adds a skill" })`Add`}
         </Button>
       </div>
     </Field>

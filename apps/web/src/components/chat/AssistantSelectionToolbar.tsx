@@ -278,11 +278,11 @@ export function AssistantSelectionToolbar({
           type="button"
           size="sm"
           variant="ghost"
-          aria-label={gt("Send selection as feedback to the pipeline")}
+          aria-label={gt`Send selection as feedback to the pipeline`}
           onClick={sendFeedback}
         >
           <MessageSquareIcon aria-hidden="true" />
-          {gt("Send feedback")}
+          {gt`Send feedback`}
         </Button>
       ) : null}
     </div>,

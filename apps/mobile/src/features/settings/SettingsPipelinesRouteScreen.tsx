@@ -100,16 +100,16 @@ export function SettingsPipelinesRouteScreen() {
 
   return (
     <SettingsScreen
-      title={gt("Pipelines")}
+      title={gt`Pipelines`}
       menus={[
         environmentMenu,
         {
-          title: gt("New pipeline"),
+          title: gt`New pipeline`,
           icon: "plus",
           items: [
             {
               id: BLANK_PIPELINE_ACTION,
-              title: gt("Blank pipeline"),
+              title: gt`Blank pipeline`,
               disabled: pipelineTargets.length === 0,
               onPress: () => newPipeline(null),
             },
@@ -152,8 +152,8 @@ export function SettingsPipelinesRouteScreen() {
         ) : (
           <Text className="px-2 text-base text-foreground-muted">
             {availableTargets.length === 0
-              ? gt("Connect an environment to view and create pipelines.")
-              : gt("No environments match these filters. Change the filter above.")}
+              ? gt`Connect an environment to view and create pipelines.`
+              : gt`No environments match these filters. Change the filter above.`}
           </Text>
         )}
       </ScrollView>
@@ -165,12 +165,12 @@ export function SettingsPipelinesRouteScreen() {
 // default target.
 export function SettingsPipelineNewRouteScreen() {
   const gt = useGT();
-  return <SettingsPipelineEditorScreen title={gt("New pipeline")} />;
+  return <SettingsPipelineEditorScreen title={gt`New pipeline`} />;
 }
 
 export function SettingsPipelineEditRouteScreen() {
   const gt = useGT();
-  return <SettingsPipelineEditorScreen title={gt("Edit pipeline")} />;
+  return <SettingsPipelineEditorScreen title={gt`Edit pipeline`} />;
 }
 
 function SettingsPipelineEditorScreen({ title }: { readonly title: string }) {
@@ -189,16 +189,13 @@ function SettingsPipelineEditorScreen({ title }: { readonly title: string }) {
       return;
     }
     if (saving) {
-      Dialog.alert(
-        gt("Saving pipeline"),
-        gt("Wait for the pipeline to finish saving before leaving."),
-      );
+      Dialog.alert(gt`Saving pipeline`, gt`Wait for the pipeline to finish saving before leaving.`);
       return;
     }
-    Dialog.alert(gt("Discard changes?"), gt("Your unsaved changes will be lost."), [
-      { text: gt("Keep editing"), style: "cancel" },
+    Dialog.alert(gt`Discard changes?`, gt`Your unsaved changes will be lost.`, [
+      { text: gt`Keep editing`, style: "cancel" },
       {
-        text: gt("Discard changes"),
+        text: gt`Discard changes`,
         style: "destructive",
         onPress: () => {
           discardPipelineEditor();
@@ -220,7 +217,7 @@ function SettingsPipelineEditorScreen({ title }: { readonly title: string }) {
               withNativeGlassHeaderItem({
                 type: "button",
                 label: "",
-                accessibilityLabel: gt("Back", { $context: "navigation button" }),
+                accessibilityLabel: gt({ context: "navigation button" })`Back`,
                 icon: { type: "sfSymbol", name: "chevron.backward" },
                 onPress: () => navigation.goBack(),
               }),
@@ -284,9 +281,9 @@ function SettingsPipelineEditorScreen({ title }: { readonly title: string }) {
                 return;
               }
               Dialog.confirm({
-                title: gt("Save on {name}?", { name: target.label }),
-                message: gt("Step models belong to the machine, so they reset to its default."),
-                confirmText: gt("Reset models"),
+                title: gt`Save on ${{ name: target.label }}?`,
+                message: gt`Step models belong to the machine, so they reset to its default.`,
+                confirmText: gt`Reset models`,
                 destructive: true,
                 onConfirm: change,
               });
@@ -369,10 +366,7 @@ function PipelineForm({
       return;
     const input = issues.length === 0 ? draftToUpsertInput(draft) : null;
     if (!input) {
-      Dialog.alert(
-        gt("Incomplete pipeline"),
-        issues[0] ?? gt("Fix the highlighted problems first."),
-      );
+      Dialog.alert(gt`Incomplete pipeline`, issues[0] ?? gt`Fix the highlighted problems first.`);
       return;
     }
     submissionPending.current = true;
@@ -381,7 +375,7 @@ function PipelineForm({
     setSaving(false);
     if (result._tag === "Failure") {
       submissionPending.current = false;
-      reportFailure(gt("Could not save pipeline"), result);
+      reportFailure(gt`Could not save pipeline`, result);
       return;
     }
     onSaved();
@@ -410,7 +404,7 @@ function PipelineForm({
         ) : null}
         <SettingsSection>
           <SelectRow
-            label={gt("Saved on")}
+            label={gt`Saved on`}
             value={environmentLabel}
             valueIcon={
               <EnvironmentMachineSymbol
@@ -438,12 +432,12 @@ function PipelineForm({
             }}
           />
         </SettingsSection>
-        <SettingsSection title={gt("Pipeline")}>
+        <SettingsSection title={gt`Pipeline`}>
           <FormField
-            label={gt("Name", { $context: "pipeline name field" })}
+            label={gt({ context: "pipeline name field" })`Name`}
             disabled={saving}
             value={draft.name}
-            placeholder={gt("Plan, build, review")}
+            placeholder={gt`Plan, build, review`}
             onChange={(name) => setDraft({ ...draft, name })}
           />
         </SettingsSection>
@@ -477,8 +471,8 @@ function PipelineForm({
         <Button
           label={
             draft.steps.length >= PIPELINE_MAX_STEPS
-              ? gt("Up to {count} steps", { count: PIPELINE_MAX_STEPS })
-              : gt("Add step")
+              ? gt`Up to ${{ count: PIPELINE_MAX_STEPS }} steps`
+              : gt`Add step`
           }
           icon="plus"
           disabled={saving || draft.steps.length >= PIPELINE_MAX_STEPS}
@@ -516,9 +510,7 @@ function PipelineForm({
         loading={saving}
         disabled={!canOperate || pipelineMissing || environmentUnavailable || issues.length > 0}
         onPress={() => void save()}
-        label={
-          saving ? gt("Saving…") : draft.editingId ? gt("Save changes") : gt("Create pipeline")
-        }
+        label={saving ? gt`Saving…` : draft.editingId ? gt`Save changes` : gt`Create pipeline`}
       />
     </View>
   );
@@ -598,23 +590,23 @@ function StepSection(props: {
 
   return (
     <SettingsSection
-      title={gt("Step {number}", { number: index + 1 })}
+      title={gt`Step ${{ number: index + 1 }}`}
       trailing={
         <View className="flex-row items-center pr-2">
           <IconAction
-            label={gt("Move step {number} up", { number: index + 1 })}
+            label={gt`Move step ${{ number: index + 1 }} up`}
             name="chevron.up"
             disabled={props.disabled || index === 0}
             onPress={() => props.onMove(-1)}
           />
           <IconAction
-            label={gt("Move step {number} down", { number: index + 1 })}
+            label={gt`Move step ${{ number: index + 1 }} down`}
             name="chevron.down"
             disabled={props.disabled || index === props.count - 1}
             onPress={() => props.onMove(1)}
           />
           <IconAction
-            label={gt("Remove step {number}", { number: index + 1 })}
+            label={gt`Remove step ${{ number: index + 1 }}`}
             name="trash"
             danger
             disabled={props.disabled || props.count <= 1}
@@ -624,20 +616,20 @@ function StepSection(props: {
       }
     >
       <FormField
-        label={gt("Step name")}
+        label={gt`Step name`}
         disabled={props.disabled}
         value={step.name}
         onChange={(name) => props.onChange({ name })}
       />
       <PickerRow
-        label={gt("Model", { $context: "AI model picker label" })}
+        label={gt({ context: "AI model picker label" })`Model`}
         borderTop
         value={props.modelLabel}
         disabled={props.disabled}
         onPress={props.onPickModel}
       />
       <SelectRow
-        label={gt("Permissions", { $context: "agent runtime access level" })}
+        label={gt({ context: "agent runtime access level" })`Permissions`}
         borderTop
         value={runtimeLabel}
         actions={RUNTIME_MODE_CHOICES.map((choice) => ({
@@ -660,7 +652,7 @@ function StepSection(props: {
               <Pressable
                 key={skill}
                 accessibilityRole="button"
-                accessibilityLabel={gt("Remove skill {skill}", { skill })}
+                accessibilityLabel={gt`Remove skill ${{ skill }}`}
                 disabled={props.disabled}
                 onPress={() => props.onChange({ skills: step.skills.filter((s) => s !== skill) })}
                 className="flex-row items-center gap-1 rounded-full bg-subtle px-3 py-1.5 active:opacity-70"
@@ -673,7 +665,7 @@ function StepSection(props: {
         ) : null}
         {step.skills.length < PIPELINE_STEP_SKILLS_MAX ? (
           <RNTextInput
-            accessibilityLabel={gt("Add skill")}
+            accessibilityLabel={gt`Add skill`}
             value={skillInput}
             readOnly={props.disabled}
             onChangeText={setSkillInput}
@@ -683,7 +675,7 @@ function StepSection(props: {
             autoCorrect={false}
             returnKeyType="done"
             submitBehavior="blurAndSubmit"
-            placeholder={gt("Add a skill name")}
+            placeholder={gt`Add a skill name`}
             placeholderTextColorClassName="accent-foreground-muted"
             className="min-h-8 font-sans text-base text-foreground"
           />
@@ -694,7 +686,7 @@ function StepSection(props: {
           <T>Prompt template</T>
         </Text>
         <RNTextInput
-          accessibilityLabel={gt("Prompt template for step {number}", { number: index + 1 })}
+          accessibilityLabel={gt`Prompt template for step ${{ number: index + 1 }}`}
           value={step.promptTemplate}
           readOnly={props.disabled}
           onChangeText={(promptTemplate) => props.onChange({ promptTemplate })}
@@ -709,17 +701,8 @@ function StepSection(props: {
         />
         <Text className="text-sm text-foreground-muted">
           {index === 0
-            ? gt("Variables: {input}, {stepOutput}. This step's id is {id}.", {
-                input: "{{input}}",
-                stepOutput: "{{steps.<id>.output}}",
-                id: props.stepId,
-              })
-            : gt("Variables: {input}, {previousOutput}, {stepOutput}. This step's id is {id}.", {
-                input: "{{input}}",
-                previousOutput: "{{previous.output}}",
-                stepOutput: "{{steps.<id>.output}}",
-                id: props.stepId,
-              })}
+            ? gt`Variables: ${{ input: "{{input}}" }}, ${{ stepOutput: "{{steps.<id>.output}}" }}. This step's id is ${{ id: props.stepId }}.`
+            : gt`Variables: ${{ input: "{{input}}" }}, ${{ previousOutput: "{{previous.output}}" }}, ${{ stepOutput: "{{steps.<id>.output}}" }}. This step's id is ${{ id: props.stepId }}.`}
         </Text>
       </View>
       <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
@@ -727,7 +710,7 @@ function StepSection(props: {
           <T>Pause before this step</T>
         </Text>
         <ThemedSwitch
-          accessibilityLabel={gt("Pause before step {number}", { number: index + 1 })}
+          accessibilityLabel={gt`Pause before step ${{ number: index + 1 }}`}
           value={step.pauseBefore}
           disabled={props.disabled}
           onValueChange={(pauseBefore) => props.onChange({ pauseBefore })}
@@ -738,7 +721,7 @@ function StepSection(props: {
           <T>Compact after handoff</T>
         </Text>
         <ThemedSwitch
-          accessibilityLabel={gt("Compact step {number} after handoff", { number: index + 1 })}
+          accessibilityLabel={gt`Compact step ${{ number: index + 1 }} after handoff`}
           value={props.compactAfterHandoff}
           disabled={props.disabled}
           onValueChange={(compactAfterHandoff) => props.onChange({ compactAfterHandoff })}
@@ -769,15 +752,15 @@ function EnvironmentPipelines({
   });
 
   const confirmDelete = (pipeline: PipelineDefinition) =>
-    Dialog.alert(gt("Delete pipeline?"), pipeline.name, [
-      { text: gt("Cancel"), style: "cancel" },
+    Dialog.alert(gt`Delete pipeline?`, pipeline.name, [
+      { text: gt`Cancel`, style: "cancel" },
       {
-        text: gt("Delete", { $context: "verb, deletes a pipeline" }),
+        text: gt({ context: "verb, deletes a pipeline" })`Delete`,
         style: "destructive",
         onPress: () => {
           if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
           void remove({ environmentId, input: { id: pipeline.id } }).then((result) =>
-            reportFailure(gt("Could not delete pipeline"), result),
+            reportFailure(gt`Could not delete pipeline`, result),
           );
         },
       },
@@ -822,7 +805,7 @@ function EnvironmentPipelines({
           >
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Edit {name}", { name: pipeline.name })}
+              accessibilityLabel={gt`Edit ${{ name: pipeline.name }}`}
               onPress={() => onEdit(pipeline)}
               className="min-w-0 flex-1 gap-1 active:opacity-70"
             >
@@ -835,10 +818,10 @@ function EnvironmentPipelines({
             </Pressable>
             <Menu
               actions={[
-                { id: "edit", title: gt("Edit", { $context: "verb, edits a pipeline" }) },
+                { id: "edit", title: gt({ context: "verb, edits a pipeline" })`Edit` },
                 {
                   id: "delete",
-                  title: gt("Delete", { $context: "verb, deletes a pipeline" }),
+                  title: gt({ context: "verb, deletes a pipeline" })`Delete`,
                   attributes: { destructive: true, disabled: !canOperate },
                 },
               ]}
@@ -849,7 +832,7 @@ function EnvironmentPipelines({
             >
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("Actions for {name}", { name: pipeline.name })}
+                accessibilityLabel={gt`Actions for ${{ name: pipeline.name }}`}
                 className="h-11 w-11 items-center justify-center"
               >
                 <SymbolView
