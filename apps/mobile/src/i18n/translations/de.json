@@ -11451,6 +11451,10 @@
   "fb66d39aaa1fec32": ["Nebenchat ", ["title"], " öffnen, Genehmigung erforderlich"],
   "3ed6c4abd72e6b31": ["Nebenchat ", ["title"], " öffnen, Eingabe erforderlich"],
   "0393de22f4c75ab3": "Nebenchats",
+  "923f23c203c37117": "Aufgaben",
+  "8e87a705b94895b2": "Wird ausgeführt",
+  "915c92ecde05b381": "Ausstehend",
+  "7ead7eba403ccf8d": "Keine Aufgaben in diesem Thread.",
   "7f2677966de2725a": ["Workflow ", ["label"], ", ", ["status"]],
   "f59949f88261d67a": "Klappt den Workflow ein",
   "b176915355b94aa1": "Öffnet die aktuelle Phase",
@@ -11522,6 +11526,7 @@
   "3d99040e64e890ed": "Zeigt den vollständigen Pi-Status",
   "fb9c21fffbf9a7a4": ["Agenten öffnen, ", ["agents"]],
   "da53e8b2e6b0f117": "Öffnet die Subagenten dieser Runde",
+  "feb4bd98889159fa": ["Aufgaben öffnen, ", ["done"], " von ", ["total"], " abgeschlossen"],
   "f7868e6f4f77c279": [
     [
       "count",

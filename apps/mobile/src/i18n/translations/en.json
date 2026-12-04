@@ -11221,6 +11221,10 @@
   "fb66d39aaa1fec32": ["Open side chat ", ["title"], ", needs approval"],
   "3ed6c4abd72e6b31": ["Open side chat ", ["title"], ", needs input"],
   "0393de22f4c75ab3": "Side chats",
+  "923f23c203c37117": "Tasks",
+  "8e87a705b94895b2": "Running",
+  "915c92ecde05b381": "Pending",
+  "7ead7eba403ccf8d": "No tasks in this thread.",
   "7f2677966de2725a": [["label"], " workflow, ", ["status"]],
   "f59949f88261d67a": "Collapses the workflow",
   "b176915355b94aa1": "Opens the current phase",
@@ -11290,6 +11294,7 @@
   "3d99040e64e890ed": "Shows the full Pi status",
   "fb9c21fffbf9a7a4": ["Open agents, ", ["agents"]],
   "da53e8b2e6b0f117": "Opens this turn's subagents",
+  "feb4bd98889159fa": ["Open tasks, ", ["done"], " of ", ["total"], " completed"],
   "f7868e6f4f77c279": [
     [
       "count",

@@ -26,6 +26,7 @@ import {
 
 export function ThreadHeader(props: {
   readonly title: string;
+  readonly tasksAction?: AppBarAction | null;
   readonly subtitle: string;
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
@@ -59,6 +60,7 @@ export function ThreadHeader(props: {
         },
       ]
     : [];
+  if (props.tasksAction) actions.push(props.tasksAction);
   if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
     actions.push({
       accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,

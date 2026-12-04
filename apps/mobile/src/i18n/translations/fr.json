@@ -11458,6 +11458,10 @@
   "fb66d39aaa1fec32": ["Ouvrir la discussion annexe ", ["title"], ", approbation requise"],
   "3ed6c4abd72e6b31": ["Ouvrir la discussion annexe ", ["title"], ", réponse requise"],
   "0393de22f4c75ab3": "Discussions annexes",
+  "923f23c203c37117": "Tâches",
+  "8e87a705b94895b2": "En cours",
+  "915c92ecde05b381": "En attente",
+  "7ead7eba403ccf8d": "Aucune tâche dans ce fil.",
   "7f2677966de2725a": ["Workflow ", ["label"], ", ", ["status"]],
   "f59949f88261d67a": "Réduit le workflow",
   "b176915355b94aa1": "Ouvre la phase actuelle",
@@ -11529,6 +11533,7 @@
   "3d99040e64e890ed": "Affiche le statut complet de Pi",
   "fb9c21fffbf9a7a4": ["Ouvrir les agents, ", ["agents"]],
   "da53e8b2e6b0f117": "Ouvre les sous-agents de ce tour",
+  "feb4bd98889159fa": ["Ouvrir les tâches, ", ["done"], " sur ", ["total"], " terminées"],
   "f7868e6f4f77c279": [
     [
       "count",
