@@ -296,7 +296,7 @@ function hasImportantDisplayNone(style: string): boolean {
     return false;
   let badString = false;
   const declarations = style.replaceAll(
-    /(?<![\w-])url\((?![\t\n\f\r ]*["'])[^)]*(?:\)|$)|\/\*[\s\S]*?(?:\*\/|$)|"[^"]*(?:"|$)|'[^']*(?:'|$)/gi,
+    /(?<![#@\w\u{80}-\u{10FFFF}-])url\((?![\t\n\f\r ]*["'])[^)]*(?:\)|$)|\/\*[\s\S]*?(?:\*\/|$)|"[^"]*(?:"|$)|'[^']*(?:'|$)/giu,
     (token) => {
       if (token.startsWith("/")) return " ";
       // Unquoted URLs keep comment and bracket characters as content.
