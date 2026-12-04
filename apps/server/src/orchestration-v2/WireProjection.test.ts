@@ -760,6 +760,87 @@ describe("compactItemBodies wire projection", () => {
     expect("resultOmitted" in detail).toBe(false);
   });
 
+  it("preserves failed subagent error results in full across records, items, history, and live streams", () => {
+    const failedError = `Unhandled rejection in worker:\n${"at frame() src/worker.ts:42\n".repeat(30)}`;
+    const failedItem = makeSubagentItem({ status: "failed", result: failedError });
+    const failedRecord = makeSubagentRecord({ status: "failed", result: failedError });
+
+    const compactedItem = projectTurnItemForWire(failedItem, { compactItemBodies: true });
+    expect(compactedItem).toMatchObject({
+      status: "failed",
+      prompt: "",
+      promptOmitted: true,
+      result: failedError,
+    });
+    expect("resultOmitted" in compactedItem).toBe(false);
+
+    const projection = {
+      thread: { id: base.threadId },
+      runs: [],
+      attempts: [],
+      nodes: [],
+      subagents: [failedRecord],
+      providerSessions: [],
+      providerThreads: [],
+      providerTurns: [],
+      runtimeRequests: [],
+      messages: [],
+      plans: [],
+      turnItems: [failedItem],
+      checkpointScopes: [],
+      checkpoints: [],
+      contextHandoffs: [],
+      contextTransfers: [],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local" as const,
+          sourceThreadId: base.threadId,
+          sourceItemId: failedItem.id,
+          item: failedItem,
+        },
+      ],
+      updatedAt: at,
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    const projected = projectThreadProjectionForWire(projection, { compactItemBodies: true });
+    expect(projected.subagents[0]?.result).toBe(failedError);
+    expect(projected.subagents[0]?.resultOmitted).toBeUndefined();
+    expect(projected.turnItems[0]).toMatchObject({ result: failedError });
+    expect("resultOmitted" in projected.turnItems[0]!).toBe(false);
+
+    const page = compactHistoryPageForWire({
+      items: projection.visibleTurnItems,
+      subagents: [failedRecord],
+    });
+    expect(page.subagents?.[0]?.result).toBe(failedError);
+    expect(page.subagents?.[0]?.resultOmitted).toBeUndefined();
+    expect(page.items[0]?.item).toMatchObject({ result: failedError });
+    expect("resultOmitted" in page.items[0]!.item).toBe(false);
+
+    const streamedRecord = compactThreadStreamItemForWire({
+      kind: "event",
+      sequence: 1,
+      event: {
+        id: EventId.make("compact-failed-subagent"),
+        threadId: base.threadId,
+        occurredAt: at,
+        type: "subagent.updated",
+        payload: failedRecord,
+      } as OrchestrationV2DomainEvent,
+    });
+    expect(
+      streamedRecord.kind === "event" &&
+        streamedRecord.event.type === "subagent.updated" &&
+        streamedRecord.event.payload.result,
+    ).toBe(failedError);
+    expect(
+      streamedRecord.kind === "event" &&
+        streamedRecord.event.type === "subagent.updated" &&
+        streamedRecord.event.payload.resultOmitted,
+    ).toBeUndefined();
+  });
+
   it("empties checkpoint turn item files with exact totals while leaving projection.checkpoints untouched", () => {
     const checkpointItem = makeCheckpointItem();
     const checkpointRecord = {

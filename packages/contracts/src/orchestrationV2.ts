@@ -1146,7 +1146,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   updatedAt: Schema.DateTimeUtc,
-  /** Omitted on the wire by body deduplication or `compactItemBodies`; fetch full detail via `getTurnItem`. */
+  /** Omitted or preview-compacted on the wire by body deduplication or `compactItemBodies` (non-failed settled records); a matching `subagent` turn item can fetch full detail via `getTurnItem`. */
   promptOmitted: DedupedBodyMarker,
   resultOmitted: DedupedBodyMarker,
 });
