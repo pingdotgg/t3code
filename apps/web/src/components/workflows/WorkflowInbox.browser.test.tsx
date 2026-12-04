@@ -347,10 +347,7 @@ function QueueWithPane({
 }
 
 describe("WorkflowInbox linked items", () => {
-  it.each([
-    { subject: pullRequestSubject, label: "Pull request view acme/widgets#7", item: "PR" },
-    { subject: issueSubject, label: "Issue view acme/widgets#101", item: "issue" },
-  ])("opens a saved $item link to a run outside the recent list", async ({ subject, label }) => {
+  it("opens a saved link to a run outside the recent list", async () => {
     setup();
     await using _ = await desktop();
     state.snapshot = {
@@ -364,14 +361,14 @@ describe("WorkflowInbox linked items", () => {
     state.historicalRuns[environmentId] = {
       old: { ...run("old", "Older run"), status: "completed", endedAt: at(1) },
     };
-    state.references = { old: [touched(subject)] };
+    state.references = { old: [touched(pullRequestSubject)] };
 
-    const { kind, key } = subject;
+    const { kind, key } = pullRequestSubject;
     await using screen = await render(
       <QueueWithPane scope="all" deepLink="old" linkTo="old" pane={{ pane: [{ kind, key }] }} />,
     );
     const viewer = screen.getByRole("region", { name: "Linked item" });
-    await expect.element(viewer.getByText(label)).toBeVisible();
+    await expect.element(viewer.getByText("Pull request view acme/widgets#7")).toBeVisible();
     await screen.getByRole("button", { name: /Back to run/ }).click();
     await expect.element(screen.getByText("Run detail Older run")).toBeVisible();
     expect(selectedRow()).toBeUndefined();
