@@ -6045,6 +6045,13 @@
     ["port"],
     " roda em outra máquina, e o encaminhamento de portas não está disponível para ela agora."
   ],
+  "e7773be7000268d7": [
+    "Nada responde em ",
+    ["address"],
+    ". O servidor de localhost:",
+    ["port"],
+    " pode aceitar conexões apenas da própria máquina."
+  ],
   "fe1dd442722d35a9": "Não foi possível ler o estado do vínculo com o T3 Connect.",
   "1bd3d2043eeca3bf": "Não foi possível abrir o armazenamento da chave DPoP.",
   "2921b05cd53a6a10": "Não foi possível ler a chave DPoP.",

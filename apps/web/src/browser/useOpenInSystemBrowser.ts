@@ -15,6 +15,7 @@ import {
 import { useEnvironmentScope } from "~/state/session";
 
 import {
+  browserRefusesUrl,
   resolveReachableExternalServerUrl,
   tunnelsEnvironmentLoopback,
 } from "./browserTargetResolver";
@@ -66,6 +67,15 @@ export function useOpenInSystemBrowser(
         reachable = resolveReachableExternalServerUrl(environmentId, url);
       } catch {
         throw unreachable();
+      }
+      // The private address is a guess: a server bound only to its own loopback refuses it.
+      const address = new URL(reachable);
+      if (!isLoopbackHost(address.hostname) && (await browserRefusesUrl(reachable))) {
+        throw new Error(
+          m(
+            msg`Nothing answers at ${{ address: address.host }}. The server for localhost:${{ port }} may only accept connections from its own machine.`,
+          ),
+        );
       }
       await api.shell.openExternal(reachable);
       return;

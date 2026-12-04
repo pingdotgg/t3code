@@ -6080,6 +6080,13 @@
     ["port"],
     " tourne sur une autre machine, et la redirection de ports n’est pas disponible pour elle pour le moment."
   ],
+  "e7773be7000268d7": [
+    "Rien ne répond à ",
+    ["address"],
+    ". Le serveur de localhost:",
+    ["port"],
+    " n'accepte peut-être que les connexions de sa propre machine."
+  ],
   "fe1dd442722d35a9": "Impossible de lire l’état de l’association T3 Connect.",
   "1bd3d2043eeca3bf": "Impossible d’ouvrir le stockage des clés DPoP.",
   "2921b05cd53a6a10": "Impossible de lire la clé DPoP.",

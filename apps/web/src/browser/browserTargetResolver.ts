@@ -116,3 +116,23 @@ export const resolveReachableExternalServerUrl = (
   environmentId: EnvironmentId,
   rawUrl: string,
 ): string => resolveLoopbackUrlOrThrow(environmentId, rawUrl, false);
+
+/**
+ * Whether this page's request to `url` fails outright, as when nothing there accepts the connection.
+ * A slow answer, or an http URL an https page may not request, proves nothing.
+ */
+export const browserRefusesUrl = async (url: string): Promise<boolean> => {
+  if (globalThis.location?.protocol === "https:" && new URL(url).protocol === "http:") return false;
+  try {
+    await fetch(url, {
+      method: "HEAD",
+      mode: "no-cors",
+      cache: "no-store",
+      credentials: "omit",
+      signal: AbortSignal.timeout(1_000),
+    });
+    return false;
+  } catch (error) {
+    return !(error instanceof DOMException && error.name === "TimeoutError");
+  }
+};

@@ -6045,6 +6045,13 @@
     ["port"],
     " se ejecuta en otro equipo y el reenvío de puertos no está disponible para él ahora."
   ],
+  "e7773be7000268d7": [
+    "Nada responde en ",
+    ["address"],
+    ". Es posible que el servidor de localhost:",
+    ["port"],
+    " solo acepte conexiones desde su propia máquina."
+  ],
   "fe1dd442722d35a9": "No se pudo leer el estado del vínculo con T3 Connect.",
   "1bd3d2043eeca3bf": "No se pudo abrir el almacenamiento de claves DPoP.",
   "2921b05cd53a6a10": "No se pudo leer la clave DPoP.",

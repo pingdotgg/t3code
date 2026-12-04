@@ -5998,6 +5998,13 @@
     ["port"],
     " körs på en annan dator, och portvidarebefordring är inte tillgänglig för den just nu."
   ],
+  "e7773be7000268d7": [
+    "Inget svarar på ",
+    ["address"],
+    ". Servern för localhost:",
+    ["port"],
+    " kanske bara tar emot anslutningar från sin egen dator."
+  ],
   "fe1dd442722d35a9": "Kunde inte läsa T3 Connect-länkens status.",
   "1bd3d2043eeca3bf": "Kunde inte öppna lagringen för DPoP-nycklar.",
   "2921b05cd53a6a10": "Kunde inte läsa DPoP-nyckeln.",

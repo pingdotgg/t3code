@@ -5925,6 +5925,13 @@
     ["port"],
     " runs on another machine, and port forwarding isn't available for it right now."
   ],
+  "e7773be7000268d7": [
+    "Nothing answers at ",
+    ["address"],
+    ". The server for localhost:",
+    ["port"],
+    " may only accept connections from its own machine."
+  ],
   "fe1dd442722d35a9": "Could not read T3 Connect link state.",
   "1bd3d2043eeca3bf": "Could not open DPoP key storage.",
   "2921b05cd53a6a10": "Could not read DPoP key.",
