@@ -1007,6 +1007,9 @@ describe("chunked Markdown footnotes", () => {
     ["a second paragraph", "100. Sources\n\n     [^b]: First\n\n         Second"],
     ["trailing item text", "100. Sources\n\n     [^b]: Note\n\n     More item text"],
     ["sibling definitions", "100. Sources\n\n     [^b]: First\n     [^c]: Second"],
+    ["a tab-indented paragraph", "10. Source details\n\n\t[^b]: Tab\n\tnote"],
+    ["a paragraph indented by spaces and a tab", "1. Sources\n\n  \t[^b]: Mixed\n\tnote"],
+    ["tab-indented siblings", "10. Sources\n\n\t[^b]: First\n\t[^c]: Second"],
   ])("collects a footnote definition from a later paragraph of %s", (_name, list) => {
     const source = `Real[^b][^c]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${list}`;
     const { chunks, definitions, footnotes } = splitMarkdown(source);
@@ -1015,6 +1018,10 @@ describe("chunked Markdown footnotes", () => {
     const section = buildMarkdownFootnotesSection(definitions, footnotes)!;
     const definitionStart = section.text.indexOf("[^b]:");
     expect(section.fileOffset(definitionStart)).toBe(source.indexOf("[^b]:"));
+    const lastWord = section.text.slice(section.text.lastIndexOf(" ") + 1);
+    expect(section.fileOffset(section.text.length - lastWord.length)).toBe(
+      source.lastIndexOf(lastWord),
+    );
     const parser = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
     const footnotesHtml = (text: string) =>
       /<section data-footnotes[\s\S]*/.exec(toHtml(parser.runSync(parser.parse(text))))?.[0];
