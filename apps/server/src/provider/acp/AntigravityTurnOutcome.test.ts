@@ -507,4 +507,78 @@ describe("watchAntigravityPromptOutcome", () => {
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("resumes a follow-up's first-call 404 only after the same model answered earlier", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversations, { recursive: true });
+      const input = Buffer.from("Follow up.");
+      const makeSession = (sessionId: string) => {
+        let nextIndex = 0;
+        const append = (steps: ReadonlyArray<readonly [number, Uint8Array]>) => {
+          const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
+          try {
+            database.exec(
+              "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+            );
+            const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?)");
+            for (const [type, payload] of steps) insert.run(nextIndex++, type, payload);
+          } finally {
+            database.close();
+          }
+        };
+        const turn = (
+          modelAnsweredEarlier: boolean,
+          steps: ReadonlyArray<readonly [number, Uint8Array]>,
+        ) =>
+          Effect.gen(function* () {
+            const check = yield* watchAntigravityPromptOutcome(
+              profileDirectory,
+              sessionId,
+              undefined,
+              {
+                modelAnsweredEarlier,
+              },
+            );
+            append(steps);
+            return failureOf(yield* check({ stopReason: "end_turn" }));
+          });
+        return turn;
+      };
+      const notFound = [
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+      ] as const;
+
+      const answered = makeSession("e6aba774-5472-4277-b6ee-27b2e05570a8");
+      assert.isUndefined(
+        yield* answered(false, [
+          [USER_INPUT, input],
+          [PLANNER_RESPONSE, Buffer.from("FIXTURE_OK")],
+        ]),
+      );
+      assert.deepEqual(yield* answered(true, notFound), {
+        ...reusable({
+          class: "provider_error",
+          message: "Requested entity was not found.",
+          code: "NOT_FOUND",
+          retryable: true,
+        }),
+        resumeWith: "continue",
+      });
+      // A switched model has not answered here, so the same 404 still means an unknown model.
+      const switched = yield* answered(false, notFound);
+      assert.equal(switched?.failure.retryable, false);
+      assert.isUndefined(switched?.resumeWith);
+
+      // The flag alone is not enough: the session log must hold a reply.
+      const unanswered = makeSession("e6aba774-5472-4277-b6ee-27b2e05570a9");
+      const neverAnswered = yield* unanswered(true, notFound);
+      assert.equal(neverAnswered?.failure.retryable, false);
+      assert.isUndefined(neverAnswered?.resumeWith);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

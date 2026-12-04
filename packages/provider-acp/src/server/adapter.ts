@@ -464,14 +464,15 @@ export interface AcpAdapterV2Flavor {
   /** The flavor's runtime refuses a version the policy rates broken when it starts. */
   readonly checksVersionAtHandshake?: boolean;
   /**
-   * Runs before `session/prompt`; the check reports a failure hidden by a clean stop or a
-   * retired (silent) prompt, or `completed` if the agent had finished. A failure restarts the
-   * runtime; a `broken` thread starts a fresh session. A prompt-steer passes its turn's first
-   * check as `turnStart`, so evidence from earlier in the turn still counts.
+   * Runs before `session/prompt`; the check reports a failure hidden by a clean stop or a retired
+   * prompt, or `completed` if the agent had finished. A failure restarts the runtime; a `broken`
+   * thread starts a fresh session. Earlier evidence counts from `turnStart` (a prompt-steer's
+   * turn) or, with `modelAnsweredEarlier`, from earlier turns on this session and model.
    */
   readonly watchPromptOutcome?: (
     sessionId: string,
     turnStart?: AcpPromptOutcomeCheck,
+    options?: { readonly modelAnsweredEarlier?: boolean },
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
@@ -11519,7 +11520,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const checkPromptOutcome =
               flavor.watchPromptOutcome === undefined
                 ? undefined
-                : yield* flavor.watchPromptOutcome(requestedSessionId);
+                : yield* flavor.watchPromptOutcome(requestedSessionId, undefined, {
+                    modelAnsweredEarlier: turnInput.nativeThreadHasCompletedSameModelTurn === true,
+                  });
             context.turnOutcomeCheck = checkPromptOutcome;
             const promptGeneration = yield* Ref.get(runtimeCallbackGeneration);
             const promptOptions = {
@@ -11632,6 +11635,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   : yield* flavor.watchPromptOutcome(
                       context.nativeThreadId,
                       context.turnOutcomeCheck,
+                      {
+                        modelAnsweredEarlier:
+                          context.input.nativeThreadHasCompletedSameModelTurn === true,
+                      },
                     );
               const dispatched = yield* Deferred.make<void, never>();
               const steered = yield* runRuntimeCallbackAtGeneration(

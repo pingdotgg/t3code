@@ -950,6 +950,177 @@ describe("AntigravityAdapterV2 silent prompts", () => {
       );
     }).pipe(Effect.provide(layerSession), Effect.scoped),
   );
+
+  it.effect(
+    "auto-resumes a follow-up turn first-call 404 on the unchanged model and fails fast after a model switch",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-followup-404-",
+        });
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const statusNotFound = Buffer.concat([
+          Buffer.from([0x12, 0x37]),
+          Buffer.from(
+            'NOT_FOUND (code 404): Requested entity was not found.\u001a\u0080\u0001HTTP 404 Not Found\n\n{"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND"}}',
+          ),
+        ]);
+        const appendSteps = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) => {
+          const database = new NodeSqlite.DatabaseSync(
+            path.join(conversations, "mock-session-1.db"),
+          );
+          try {
+            database.exec(
+              "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+            );
+            const insert = database.prepare(
+              "INSERT INTO steps (step_type, status, step_payload) VALUES (?, ?, ?)",
+            );
+            for (const [type, status, payload] of steps) insert.run(type, status, payload);
+          } finally {
+            database.close();
+          }
+        };
+        const promptTexts: Array<string> = [];
+        let promptCall = 0;
+        const instanceId = ProviderInstanceId.make("antigravity-followup-404-test");
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          profileDirectory,
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_AGENT_VERSION: "1.5.18" },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime) => ({
+                ...runtime,
+                prompt: (payload, promptOptions) =>
+                  Effect.gen(function* () {
+                    if (promptOptions?.dispatched !== undefined) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    promptCall += 1;
+                    promptTexts.push(
+                      payload.prompt
+                        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                        .join("\n"),
+                    );
+                    if (promptCall === 1 || promptCall === 3) {
+                      appendSteps([
+                        [14, 3, Buffer.from("user")],
+                        [15, 3, Buffer.from("assistant reply")],
+                      ]);
+                    } else {
+                      appendSteps([
+                        [14, 3, Buffer.from("user")],
+                        [17, 3, statusNotFound],
+                      ]);
+                    }
+                    return { stopReason: "end_turn" as const };
+                  }),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const threadId = ThreadId.make("thread-antigravity-followup-404");
+        const modelLow = { instanceId, model: "gemini-test-low" } as const;
+        const modelHigh = { instanceId, model: "gemini-test-high" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-followup-404"),
+          modelSelection: modelLow,
+          runtimePolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection: modelLow,
+          runtimePolicy,
+        });
+        const runTurn = (
+          ordinal: number,
+          modelSelection: typeof modelLow | typeof modelHigh,
+          nativeThreadHasCompletedSameModelTurn: boolean,
+        ) =>
+          Effect.gen(function* () {
+            const eventsFiber = yield* session.events.pipe(
+              Stream.takeUntil((event) => event.type === "turn.terminal"),
+              Stream.runCollect,
+              Effect.forkScoped,
+            );
+            yield* session.startTurn({
+              ...makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                modelSelection,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal,
+              }),
+              nativeThreadHasCompletedSameModelTurn,
+            });
+            return Array.from(yield* Fiber.join(eventsFiber));
+          });
+
+        const turn1Events = yield* runTurn(1, modelLow, false);
+        const turn1Terminal = turn1Events.at(-1);
+        assert.equal(
+          turn1Terminal?.type === "turn.terminal" ? turn1Terminal.status : null,
+          "completed",
+        );
+
+        // The same model's follow-up hits a 404 before it answers and resumes once.
+        const turn2Events = yield* runTurn(2, modelLow, true);
+        const turn2Terminal = turn2Events.at(-1);
+        assert.equal(
+          turn2Terminal?.type === "turn.terminal" ? turn2Terminal.status : null,
+          "completed",
+        );
+        assert.equal(promptTexts[2], "continue");
+        assert.deepEqual(
+          turn2Events.flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "error" &&
+            event.turnItem.retry !== undefined
+              ? [event.turnItem.title]
+              : [],
+          ),
+          ["Provider retry", "Provider recovered"],
+        );
+
+        // A switched model has not answered on this session, so its 404 still fails fast.
+        const turn3Events = yield* runTurn(3, modelHigh, false);
+        const turn3Terminal = turn3Events.at(-1);
+        if (turn3Terminal?.type !== "turn.terminal" || turn3Terminal.status !== "failed") {
+          return assert.fail("expected switched-model first-call 404 to fail fast");
+        }
+        assert.equal(turn3Terminal.failure?.code, "NOT_FOUND");
+        assert.equal(turn3Terminal.failure?.retryable, false);
+        assert.lengthOf(promptTexts, 4);
+      }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
 });
 
 describe("AntigravityAdapterV2 html_render pages", () => {

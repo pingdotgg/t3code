@@ -728,13 +728,21 @@ function makeLocalCommandHarness(input: {
   readonly recoveryReadFailure?: string;
   readonly previousTurn?: {
     readonly runStatus: "failed" | "completed" | "interrupted";
-    readonly turnStatus: "running" | "completed" | "interrupted";
+    readonly turnStatus: "running" | "completed" | "interrupted" | "failed";
     readonly differentThread?: boolean;
     readonly liveSession?: boolean;
     readonly interruptFailure?: boolean;
     readonly interruptCurrentRun?: boolean;
     /** Puts the running turn on an attempt a steering restart superseded. */
     readonly supersededTurn?: boolean;
+    readonly model?: string;
+    readonly nativeThreadId?: string;
+    readonly earlierTurns?: ReadonlyArray<{
+      readonly runStatus: "failed" | "completed" | "interrupted";
+      readonly turnStatus: "running" | "completed" | "interrupted" | "failed";
+      readonly model: string;
+      readonly nativeThreadId?: string;
+    }>;
   };
   /**
    * A side chat whose context targets this run, an earlier run that failed or was cancelled before
@@ -1209,9 +1217,56 @@ function makeLocalCommandHarness(input: {
     const previousProviderThreadId = input.previousTurn.differentThread
       ? oldProviderThreadId
       : providerThreadId;
+    const earlier = (input.previousTurn.earlierTurns ?? []).map((entry, index) => {
+      const ordinal = index + 1;
+      const earlierRunId = RunId.make(`earlier-run-${ordinal}`);
+      const earlierAttemptId = RunAttemptId.make(`earlier-attempt-${ordinal}`);
+      const earlierRootNodeId = NodeId.make(`earlier-root-${ordinal}`);
+      return {
+        attempt: {
+          id: earlierAttemptId,
+          runId: earlierRunId,
+          attemptOrdinal: 1,
+          rootNodeId: earlierRootNodeId,
+          providerInstanceId: newInstanceId,
+          providerThreadId: previousProviderThreadId,
+          ...(entry.nativeThreadId === undefined ? {} : { nativeThreadId: entry.nativeThreadId }),
+          providerTurnId: null,
+          reason: "initial" as const,
+          status: "completed" as const,
+          startedAt: now,
+          completedAt: now,
+        },
+        run: {
+          ...run,
+          id: earlierRunId,
+          ordinal,
+          modelSelection: { ...run.modelSelection, model: entry.model },
+          status: entry.runStatus,
+          rootNodeId: earlierRootNodeId,
+          activeAttemptId: earlierAttemptId,
+          providerThreadId: previousProviderThreadId,
+          completedAt: now,
+        },
+        turn: {
+          id: ProviderTurnId.make(`earlier-provider-turn-${ordinal}`),
+          providerThreadId: previousProviderThreadId,
+          nodeId: earlierRootNodeId,
+          runAttemptId: earlierAttemptId,
+          ordinal,
+          nativeTurnRef: null,
+          status: entry.turnStatus,
+          startedAt: now,
+          completedAt: entry.turnStatus === "running" ? null : now,
+        },
+      };
+    });
+    const previousOrdinal = earlier.length + 1;
+    const currentRun = earlier.length === 0 ? run : { ...run, ordinal: previousOrdinal + 1 };
     projection = {
       ...projection,
       attempts: [
+        ...earlier.map((entry) => entry.attempt),
         {
           id: previousAttemptId,
           runId: previousRunId,
@@ -1219,6 +1274,9 @@ function makeLocalCommandHarness(input: {
           rootNodeId: NodeId.make("previous-root"),
           providerInstanceId: newInstanceId,
           providerThreadId: previousProviderThreadId,
+          ...(input.previousTurn.nativeThreadId === undefined
+            ? {}
+            : { nativeThreadId: input.previousTurn.nativeThreadId }),
           providerTurnId: null,
           reason: "initial",
           status: input.previousTurn.supersededTurn === true ? "superseded" : "interrupted",
@@ -1245,10 +1303,19 @@ function makeLocalCommandHarness(input: {
         ...projection.attempts,
       ],
       runs: [
+        ...earlier.map((entry) => entry.run),
         {
           ...run,
           id: previousRunId,
-          ordinal: 1,
+          ordinal: previousOrdinal,
+          ...(input.previousTurn.model === undefined
+            ? {}
+            : {
+                modelSelection: {
+                  ...run.modelSelection,
+                  model: input.previousTurn.model,
+                },
+              }),
           status: input.previousTurn.runStatus,
           rootNodeId:
             input.previousTurn.supersededTurn === true
@@ -1259,7 +1326,7 @@ function makeLocalCommandHarness(input: {
           providerThreadId: previousProviderThreadId,
           completedAt: now,
         },
-        run,
+        currentRun,
       ],
       providerThreads: [
         {
@@ -1272,6 +1339,7 @@ function makeLocalCommandHarness(input: {
         },
       ],
       providerTurns: [
+        ...earlier.map((entry) => entry.turn),
         // The steered attempt reached the provider once; only the earlier attempt's
         // turn is still running when the run was interrupted.
         ...(input.previousTurn.supersededTurn === true
@@ -1294,7 +1362,7 @@ function makeLocalCommandHarness(input: {
           providerThreadId: previousProviderThreadId,
           nodeId: NodeId.make("previous-root"),
           runAttemptId: previousAttemptId,
-          ordinal: 1,
+          ordinal: previousOrdinal,
           nativeTurnRef: null,
           status: input.previousTurn.turnStatus,
           startedAt: now,
@@ -4138,3 +4206,85 @@ effectIt.effect("rejects citation expansion before opening a provider session", 
     expect(harness.projection().messages[0]?.text).toBe(text);
   }),
 );
+
+for (const scenario of [
+  {
+    name: "marks nativeThreadHasCompletedSameModelTurn when an earlier turn on the same native thread and model completed",
+    previousTurn: {
+      runStatus: "completed" as const,
+      turnStatus: "completed" as const,
+      model: "gpt-5.4",
+      nativeThreadId: "existing-native-conversation",
+    },
+    expected: true,
+  },
+  {
+    name: "clears nativeThreadHasCompletedSameModelTurn when the user switched models",
+    previousTurn: {
+      runStatus: "completed" as const,
+      turnStatus: "completed" as const,
+      model: "gpt-5.3",
+      nativeThreadId: "existing-native-conversation",
+    },
+    expected: false,
+  },
+  {
+    name: "clears nativeThreadHasCompletedSameModelTurn when the prior turn ran on a different native session",
+    previousTurn: {
+      runStatus: "completed" as const,
+      turnStatus: "completed" as const,
+      model: "gpt-5.4",
+      nativeThreadId: "different-native-conversation",
+    },
+    expected: false,
+  },
+  {
+    name: "clears nativeThreadHasCompletedSameModelTurn after an A -> B -> A model switch",
+    previousTurn: {
+      earlierTurns: [
+        {
+          runStatus: "completed" as const,
+          turnStatus: "completed" as const,
+          model: "gpt-5.4",
+          nativeThreadId: "existing-native-conversation",
+        },
+      ],
+      runStatus: "completed" as const,
+      turnStatus: "completed" as const,
+      model: "gpt-5.3",
+      nativeThreadId: "existing-native-conversation",
+    },
+    expected: false,
+  },
+  {
+    name: "keeps nativeThreadHasCompletedSameModelTurn across a failed same-model retry after an earlier completion",
+    previousTurn: {
+      earlierTurns: [
+        {
+          runStatus: "completed" as const,
+          turnStatus: "completed" as const,
+          model: "gpt-5.4",
+          nativeThreadId: "existing-native-conversation",
+        },
+      ],
+      runStatus: "failed" as const,
+      turnStatus: "failed" as const,
+      model: "gpt-5.4",
+      nativeThreadId: "existing-native-conversation",
+    },
+    expected: true,
+  },
+]) {
+  effectIt.effect(scenario.name, () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Follow up on same thread",
+        previousTurn: scenario.previousTurn,
+      });
+      yield* harness.start;
+      expect(harness.startRootRun).toHaveBeenCalledTimes(1);
+      const call = harness.startRootRun.mock.calls[0]?.[0];
+      expect(call?.nativeThreadHasCompletedSameModelTurn).toBe(scenario.expected);
+    }),
+  );
+}
