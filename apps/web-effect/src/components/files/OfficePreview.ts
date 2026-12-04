@@ -1,5 +1,5 @@
 import { Command, Component, Mount, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -208,8 +208,10 @@ export const OfficePreviewMessage = UiSchema.TaggedEnum({
   PickedPage: { index: Schema.Number },
   PickedRowPage: { index: Schema.Number },
   Navigated: { location: EpubLocation },
+  PressedChapter: { index: Schema.Number },
   PickedContents: { value: Schema.String },
-  ChangedZoom: { zoom: Schema.Number },
+  /** `limit` is the zoom at which the pressed button disables itself. */
+  ChangedZoom: { zoom: Schema.Number, limit: Schema.Number },
   ToggledNarration: {},
   ChangedNarration: { chapter: Schema.Number, playing: Schema.Boolean, failed: Schema.Boolean },
 });
@@ -438,6 +440,11 @@ const columnLabel = (index: number) => {
   return label;
 };
 
+const ReaderRef = Html.ref("OfficePreview.reader", "div");
+
+/** A button that disables itself when pressed would drop keyboard focus out of the reader. */
+const focusReader = HtmlCommand.focus(ReaderRef, () => Component.noop, { preventScroll: true });
+
 export const OfficePreviewNoDeps = Html.component({
   name: "OfficePreview",
   props: OfficePreviewProps,
@@ -502,6 +509,14 @@ export const OfficePreviewNoDeps = Html.component({
       const next = chapterRequest($.model, location);
       return $.evolve(next.model).run(...next.commands);
     },
+    PressedChapter: ($, { index }) => {
+      const next = chapterRequest($.model, { index, anchor: null });
+      const forward = index > $.model.location.index;
+      const atLimit = !($.model.book?.chapters ?? []).some(
+        (chapter, i) => chapter.linear && (forward ? i > index : i < index),
+      );
+      return $.evolve(next.model).run(...next.commands, ...(atLimit ? [focusReader] : []));
+    },
     PickedContents: ($, { value }) => {
       const [index, anchor] = value.split("#", 2);
       const next = chapterRequest($.model, {
@@ -510,7 +525,12 @@ export const OfficePreviewNoDeps = Html.component({
       });
       return $.evolve(next.model).run(...next.commands);
     },
-    ChangedZoom: ($, { zoom }) => $.evolve({ zoom: Math.min(2, Math.max(0.5, zoom)) }),
+    ChangedZoom: ($, { zoom, limit }) => {
+      const next = Math.min(2, Math.max(0.5, zoom));
+      return $.evolve({ zoom: next }).run(
+        ...($.model.book !== null && next === limit ? [focusReader] : []),
+      );
+    },
     ToggledNarration: ($) =>
       $.evolve({ narration: (narration) => ({ ...narration, toggles: narration.toggles + 1 }) }),
     ChangedNarration: ($, { chapter, playing, failed }) =>
@@ -550,7 +570,7 @@ export const OfficePreviewNoDeps = Html.component({
           action(
             m(msg("Decrease reading size")),
             model.zoom <= 0.5,
-            OfficePreviewMessage.ChangedZoom({ zoom: model.zoom - 0.25 }),
+            OfficePreviewMessage.ChangedZoom({ zoom: model.zoom - 0.25, limit: 0.5 }),
             Minus,
           ),
           h.span
@@ -559,13 +579,13 @@ export const OfficePreviewNoDeps = Html.component({
           action(
             m(msg("Increase reading size")),
             model.zoom >= 2,
-            OfficePreviewMessage.ChangedZoom({ zoom: model.zoom + 0.25 }),
+            OfficePreviewMessage.ChangedZoom({ zoom: model.zoom + 0.25, limit: 2 }),
             Plus,
           ),
           action(
             m(msg("Reset reading size")),
             model.zoom === 1,
-            OfficePreviewMessage.ChangedZoom({ zoom: 1 }),
+            OfficePreviewMessage.ChangedZoom({ zoom: 1, limit: 1 }),
             RotateCcw,
           ),
         );
@@ -604,8 +624,7 @@ export const OfficePreviewNoDeps = Html.component({
       const next = book.chapters.findIndex((item, i) => i > index && item.linear);
       const narration =
         model.narration.chapter === index ? model.narration : { playing: false, failed: false };
-      const navigate = (target: number) =>
-        OfficePreviewMessage.Navigated({ location: { index: target, anchor: null } });
+      const navigate = (target: number) => OfficePreviewMessage.PressedChapter({ index: target });
       return h.div.class("flex min-h-0 flex-1 flex-col").children(
         book.chapters.length > 1 || book.contents.length > 1
           ? h.div
@@ -673,35 +692,51 @@ export const OfficePreviewNoDeps = Html.component({
                   : null,
               )
           : null,
-        chapter?.page
-          ? h.div
-              .key(`chapter:${index}`)
-              .class("scrollbar-gutter-both min-h-0 flex-1 overflow-auto")
-              .onMount(
-                MountEpubFrame({
-                  page: chapter.page,
-                  title: `${props.name}: ${chapterLabel(index)}`,
-                  location: model.location,
-                  zoom: model.zoom,
-                  dark: props.theme === "dark",
-                  narrate: model.narration.toggles,
-                }).pipe(
-                  Mount.map((event) =>
-                    event._tag === "Navigated"
-                      ? OfficePreviewMessage.Navigated({ location: event.location })
-                      : OfficePreviewMessage.ChangedNarration({ chapter: index, ...event.state }),
-                  ),
-                ),
-              )
-          : chapter?.error
-            ? h.div
-                .attr("role", "alert")
-                .class("flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center")
-                .children(
-                  h.p.class("text-sm font-medium").children(m(msg("No preview for this file"))),
-                  h.p.class("max-w-sm text-xs text-muted-foreground").children(chapter.error),
-                )
-            : SurfaceLoading(h, m),
+        h.div
+          .key("reader")
+          .ref(ReaderRef)
+          .attr("role", "region")
+          .attr("aria-label", props.name)
+          .attr("tabindex", "-1")
+          .class(
+            "flex min-h-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          )
+          .children(
+            chapter?.page
+              ? h.div
+                  .key(`chapter:${index}`)
+                  .class("scrollbar-gutter-both min-h-0 flex-1 overflow-auto")
+                  .onMount(
+                    MountEpubFrame({
+                      page: chapter.page,
+                      title: `${props.name}: ${chapterLabel(index)}`,
+                      location: model.location,
+                      zoom: model.zoom,
+                      dark: props.theme === "dark",
+                      narrate: model.narration.toggles,
+                    }).pipe(
+                      Mount.map((event) =>
+                        event._tag === "Navigated"
+                          ? OfficePreviewMessage.Navigated({ location: event.location })
+                          : OfficePreviewMessage.ChangedNarration({
+                              chapter: index,
+                              ...event.state,
+                            }),
+                      ),
+                    ),
+                  )
+              : chapter?.error
+                ? h.div
+                    .attr("role", "alert")
+                    .class(
+                      "flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center",
+                    )
+                    .children(
+                      h.p.class("text-sm font-medium").children(m(msg("No preview for this file"))),
+                      h.p.class("max-w-sm text-xs text-muted-foreground").children(chapter.error),
+                    )
+                : SurfaceLoading(h, m),
+          ),
       );
     };
 
