@@ -33,7 +33,8 @@ const ICON_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const HANDLER_PATH = "/home/alice/.local/share/com.t3tools.T3Code/open-url";
 const CURRENT_HANDLER = DesktopLinuxUrlHandler.renderAppImageUrlHandler({
   appImagePath: "/home/alice/Applications/T3-Code.AppImage",
-  mountDir: process.execPath.slice(0, process.execPath.lastIndexOf("/")),
+  executablePath: process.execPath,
+  pid: process.pid,
 });
 
 const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {}) =>

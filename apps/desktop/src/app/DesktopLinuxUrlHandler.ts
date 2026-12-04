@@ -117,17 +117,22 @@ export const appImageUrlHandlerPath = (
 const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 // The AppImage runtime mounts through setuid fusermount, which no_new_privs callers cannot run.
-// A running app's own mount needs no new one; a cold start extracts instead.
+// A running app's own mount needs no new one; a cold start extracts instead. The /tmp mount
+// path outlives the app and anyone can recreate it, so reuse it only while our own process
+// still runs from it.
 export function renderAppImageUrlHandler(input: {
   readonly appImagePath: string;
-  readonly mountDir: string;
+  readonly executablePath: string;
+  readonly pid: number;
 }): string {
   return [
     "#!/bin/sh",
     "# Written by T3 Code: opens links in the AppImage without mounting it again.",
     `app=${shellWord(input.appImagePath)}`,
-    `mount=${shellWord(input.mountDir)}`,
-    'if [ -x "$mount/AppRun" ]; then',
+    `exe=${shellWord(input.executablePath)}`,
+    `pid=${input.pid}`,
+    'if [ -O "/proc/$pid" ] && [ "$(readlink "/proc/$pid/exe")" = "$exe" ]; then',
+    '  mount="${exe%/*}"',
     '  APPDIR="$mount" APPIMAGE="$app" exec "$mount/AppRun" "$@"',
     "fi",
     "if grep -q '^NoNewPrivs:[[:space:]]*1' /proc/self/status 2>/dev/null; then",
@@ -209,7 +214,8 @@ export const make = Effect.gen(function* () {
     if (launcherPath === undefined && appImagePath !== undefined) {
       const script = renderAppImageUrlHandler({
         appImagePath,
-        mountDir: environment.path.dirname(process.execPath),
+        executablePath: process.execPath,
+        pid: process.pid,
       });
       const currentScript = yield* fileSystem
         .readFileString(appImageHandlerPath)

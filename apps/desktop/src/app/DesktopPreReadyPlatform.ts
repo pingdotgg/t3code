@@ -149,17 +149,18 @@ export const make = Effect.gen(function* () {
             linux.linuxDesktopEntryName,
             NodePath.posix.join,
           );
-          const script = renderAppImageUrlHandler({
-            appImagePath: appImagePath.value,
-            mountDir: NodePath.posix.dirname(process.execPath),
-          });
-          let currentScript: string | null = null;
-          try {
-            currentScript = NodeFS.readFileSync(handlerPath, "utf8");
-          } catch {}
-          if (currentScript !== script) {
+          // Only the instance holding the single-instance lock records itself, after startup.
+          if (!NodeFS.existsSync(handlerPath)) {
             NodeFS.mkdirSync(NodePath.posix.dirname(handlerPath), { recursive: true });
-            NodeFS.writeFileSync(handlerPath, script, { encoding: "utf8", mode: 0o755 });
+            NodeFS.writeFileSync(
+              handlerPath,
+              renderAppImageUrlHandler({
+                appImagePath: appImagePath.value,
+                executablePath: process.execPath,
+                pid: process.pid,
+              }),
+              { encoding: "utf8", mode: 0o755 },
+            );
           }
           execTarget = handlerPath;
         }
