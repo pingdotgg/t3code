@@ -5,6 +5,7 @@ import type * as Redacted from "effect/Redacted";
 import {
   DAYTONA_V2_DEFAULT_IDLE_TIMEOUT_SECONDS,
   DAYTONA_V2_DEFAULT_REGION,
+  DAYTONA_V2_OWNER_LABEL,
   DAYTONA_V2_PROVIDER_KIND,
 } from "../daytona/DaytonaV2SandboxProvider.ts";
 
@@ -41,6 +42,8 @@ export interface SandboxContainerEnvInput {
 export interface PlanaDaytonaSandboxRequestInput extends SandboxContainerEnvInput {
   /** Org-scoped Daytona v2 Project or pool identifier. */
   readonly providerInstanceId: string;
+  /** The relay account id of the sandbox's user. Only this account's connects wake it. */
+  readonly ownerUserId: string;
   readonly image?: string;
   readonly region?: string;
   readonly idleTimeoutSeconds?: number;
@@ -184,6 +187,7 @@ export function buildPlanaDaytonaCreateRequest(
       ...input.labels,
       "plana.org_id": input.orgId,
       "t3.environment_id": input.environmentId,
+      [DAYTONA_V2_OWNER_LABEL]: input.ownerUserId,
     },
   };
 }

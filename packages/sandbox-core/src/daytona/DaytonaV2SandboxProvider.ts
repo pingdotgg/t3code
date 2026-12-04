@@ -25,6 +25,12 @@ import * as SandboxProvider from "../SandboxProvider.ts";
 import * as DaytonaV2SandboxPool from "./DaytonaV2SandboxPool.ts";
 
 export const DAYTONA_V2_PROVIDER_KIND = "daytona_v2" as const;
+export const DAYTONA_V2_ENVIRONMENT_LABEL = "t3.environment_id";
+/**
+ * The relay account that may wake the sandbox. An environment id is self-asserted when an
+ * account links an environment, so the id alone does not prove who owns the sandbox.
+ */
+export const DAYTONA_V2_OWNER_LABEL = "t3.user_id";
 export const DAYTONA_V2_DEFAULT_REGION = "us-east-ash-1";
 export const DAYTONA_V2_DEFAULT_IDLE_TIMEOUT_SECONDS = 300;
 export const DAYTONA_V2_DEFAULT_MAX_SESSION_TIMEOUT_SECONDS = 86_400;
@@ -205,7 +211,7 @@ export const makeAdapter: Effect.Effect<
         ...(request.env === undefined ? {} : { env: { ...request.env } }),
         labels: {
           ...request.labels,
-          "t3.environment_id": request.environmentId,
+          [DAYTONA_V2_ENVIRONMENT_LABEL]: request.environmentId,
         },
       })
       .pipe(
@@ -238,6 +244,29 @@ export const makeAdapter: Effect.Effect<
       ...(resolvedRegion ? { region: resolvedRegion } : {}),
     };
   });
+
+  // Bounds the whole wake, the reads before the resume included, so a caller can budget for it.
+  const withWakeDeadline = <E, R>(
+    effect: Effect.Effect<SandboxWakeResponse, E, R>,
+    request: SandboxWakeRequest,
+  ) =>
+    effect.pipe(
+      Effect.timeoutOption(Duration.millis(request.timeoutMs ?? config.defaultWakeTimeoutMs)),
+      Effect.flatMap(
+        Option.match({
+          onNone: () =>
+            Effect.fail(
+              new SandboxProvider.SandboxWakeError({
+                environmentId: request.environmentId,
+                providerKind: DAYTONA_V2_PROVIDER_KIND,
+                externalId: request.ref.externalId,
+                reason: "timeout",
+              }),
+            ),
+          onSome: Effect.succeed,
+        }),
+      ),
+    );
 
   const wake = Effect.fn("DaytonaV2SandboxProvider.wake")(function* (
     request: SandboxWakeRequest,
@@ -345,17 +374,8 @@ export const makeAdapter: Effect.Effect<
       }
     });
 
-    const settled = yield* wakeUntilRunning.pipe(Effect.timeoutOption(Duration.millis(timeoutMs)));
-    if (Option.isNone(settled)) {
-      return yield* new SandboxProvider.SandboxWakeError({
-        environmentId: request.environmentId,
-        providerKind: DAYTONA_V2_PROVIDER_KIND,
-        externalId: request.ref.externalId,
-        reason: "timeout",
-      });
-    }
-    return settled.value;
-  });
+    return yield* wakeUntilRunning;
+  }, withWakeDeadline);
 
   const pause = Effect.fn("DaytonaV2SandboxProvider.pause")(function* (
     request: SandboxPauseRequest,

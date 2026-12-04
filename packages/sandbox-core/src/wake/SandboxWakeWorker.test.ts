@@ -36,11 +36,18 @@ const layerStaticSandboxRegistry = (entries: Readonly<Record<string, SandboxProv
     SandboxWakeWorker.EnvironmentSandboxRegistry,
     SandboxWakeWorker.EnvironmentSandboxRegistry.of({
       findByEnvironment: (target) =>
-        Effect.succeed(
-          Object.hasOwn(entries, target.environmentId)
-            ? Option.some(entries[target.environmentId]!)
-            : Option.none(),
-        ),
+        target.environmentId === "env-lookup-fails"
+          ? Effect.fail(
+              new SandboxWakeWorker.EnvironmentSandboxRegistryError({
+                environmentId: target.environmentId,
+                cause: "daytona unavailable",
+              }),
+            )
+          : Effect.succeed(
+              Object.hasOwn(entries, target.environmentId)
+                ? Option.some(entries[target.environmentId]!)
+                : Option.none(),
+            ),
     }),
   );
 
@@ -119,7 +126,8 @@ describe("SandboxWakeWorker", () => {
           url: "https://sandbox-wake.internal/rpc",
         }).pipe(
           Layer.provide(Layer.succeed(HttpClient.HttpClient, inMemoryHttpClient)),
-          Layer.provide(RpcSerialization.layerJson),
+          // Same serialization as `Cloudflare.RpcWorker.bind`, the relay's real client.
+          Layer.provide(RpcSerialization.layerNdjson),
         );
 
         const client = yield* RpcClient.make(EnvironmentWakeRpcs).pipe(
@@ -132,6 +140,10 @@ describe("SandboxWakeWorker", () => {
         expect(
           yield* client.retainIdleTunnel({ userId: "user-1", environmentId: "env-laptop" }),
         ).toBe(false);
+
+        expect(yield* client.wake({ userId: "user-1", environmentId: "env-lookup-fails" })).toEqual(
+          { outcome: "noop" },
+        );
 
         expect(
           yield* client.retainIdleTunnel({ userId: "user-1", environmentId: "env-sandbox" }),
