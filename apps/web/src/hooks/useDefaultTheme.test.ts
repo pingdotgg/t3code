@@ -200,10 +200,9 @@ describe("adopting both defaults together", () => {
     try {
       setTheme("light");
       appAtomRegistry.set(server.live, false);
-      switchTo("Alpha", "stale");
+      switchTo("Alpha", "alpha");
       expect(getThemeSnapshot().theme).toBe("light");
       appAtomRegistry.set(server.live, true);
-      switchTo("Alpha", "alpha");
       expect(getThemeSnapshot().theme).toBe("alpha");
       setTheme("light");
       switchTo("Beta", "beta");
