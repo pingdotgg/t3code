@@ -292,6 +292,7 @@ export const make = Effect.gen(function* () {
         }),
       { concurrency: 32, discard: true },
     );
+    const allThreads = yield* Effect.cached(orchestrator.getPullRequestSnapshot({}));
     const groups = Map.groupBy(threads, (thread) =>
       JSON.stringify([thread.projectId, lookupCwds.get(thread.id), thread.branch]),
     );
@@ -358,8 +359,9 @@ export const make = Effect.gen(function* () {
             detected !== null &&
             pullRequestPredatesThread(detected, thread.createdAt) &&
             !samePullRequest(thread.branchPullRequest, detectedReference);
-          // Threads on a shared checkout all see its branch; a PR one of them created or linked
-          // belongs to that thread, not to every other thread that happens to share the branch.
+          // Every thread on the shared checkout sees its branch; a PR one of them created or linked
+          // is that thread's. The group may hold only the thread that asked, so owners are read
+          // from every thread in the project.
           const detectedKey =
             detected === null
               ? undefined
@@ -370,11 +372,18 @@ export const make = Effect.gen(function* () {
               (link) =>
                 link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, detectedKey),
             );
-          const ownedElsewhere = group.some(owns);
-          const isBystander = (thread: (typeof group)[number]) =>
-            ownedElsewhere &&
-            !owns(thread) &&
-            !samePullRequest(thread.branchPullRequest, detectedReference);
+          const ownedElsewhere =
+            detectedKey !== undefined &&
+            cwd === project.workspaceRoot &&
+            !group.every(owns) &&
+            (yield* allThreads).threads.some(
+              (thread) =>
+                thread.projectId === project.id &&
+                thread.branch === first.branch &&
+                thread.worktreePath === null &&
+                owns(thread),
+            );
+          const isBystander = (thread: (typeof group)[number]) => ownedElsewhere && !owns(thread);
           const dropsHistorical =
             detected !== null &&
             first.branch !== null &&
@@ -389,6 +398,7 @@ export const make = Effect.gen(function* () {
                   : detectedReference;
               if (
                 branchPullRequest === null &&
+                !isBystander(thread) &&
                 thread.branch !== null &&
                 thread.worktreePath === null &&
                 thread.branchPullRequest != null

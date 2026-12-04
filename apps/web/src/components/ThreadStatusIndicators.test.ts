@@ -140,6 +140,18 @@ describe("resolveDisplayedThreadPr", () => {
     ).toBeNull();
   });
 
+  it("leaves the shared checkout's open PR to the thread the server attributed it to", () => {
+    const branchPr = { ...mergedPr, state: "open" as const };
+    const input = {
+      threadBranch: featureBranch,
+      gitStatus: status({ pr: branchPr, sourceControlProvider: provider }),
+      pullRequests: [],
+      worktreePath: null,
+    };
+    expect(resolveDisplayedThreadPr(input)).toBeNull();
+    expect(resolveDisplayedThreadPrProvider(input)).toBeUndefined();
+  });
+
   it("never attaches a PR reported by main to the feature thread", () => {
     const mainPr = {
       number: 99,

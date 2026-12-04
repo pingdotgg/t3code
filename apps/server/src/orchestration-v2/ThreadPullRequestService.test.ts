@@ -1047,8 +1047,11 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           repositoryKey: "github.com/acme/project",
         };
         // Every thread works in the project checkout (no worktree), which sits on staging.
+        // The owner has settled, so neither a sweep nor a bystander's own refresh reads it.
         const owner = {
           ...threadShell("owner"),
+          settledAt: NOW,
+          branchPullRequest: reference,
           pullRequests: [
             {
               host: "github.com",
@@ -1076,13 +1079,22 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         };
         const activation = yield* Deferred.make<void>();
         const sweepStarted = yield* Deferred.make<void>();
+        const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const lookups = yield* Queue.unbounded<void>();
         const commands: Array<OrchestrationV2ServerCommand> = [];
         const dependencies = Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
-            streamDomainEvents: Stream.never,
-            getPullRequestSnapshot: () =>
+            streamDomainEvents: Stream.fromQueue(domainEvents),
+            getPullRequestSnapshot: ({ threadId, unsettledOnly }) =>
               Deferred.succeed(sweepStarted, undefined).pipe(
-                Effect.as({ snapshotSequence: 1, threads }),
+                Effect.as({
+                  snapshotSequence: 1,
+                  threads: threads.filter(
+                    (thread) =>
+                      (threadId === undefined || thread.id === threadId) &&
+                      (!unsettledOnly || thread.settledAt === null),
+                  ),
+                }),
               ),
             dispatch: (command) =>
               Effect.sync(() => {
@@ -1095,10 +1107,12 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             getShell: () => Effect.succeedSome(project),
           }),
           Layer.mock(GitManager.GitManager)({
-            branchPullRequest: () => Effect.succeed(detected),
+            branchPullRequest: () => Queue.offer(lookups, undefined).pipe(Effect.as(detected)),
             checkedOutPullRequest: () => Effect.succeed(false),
           }),
-          Layer.mock(PullRequestService.PullRequestService)({}),
+          Layer.mock(PullRequestService.PullRequestService)({
+            notifyLinkedThreadsChanged: Effect.void,
+          }),
           Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
             resolve: () =>
               Effect.succeed({
@@ -1127,6 +1141,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           yield* service.start();
           yield* Deferred.succeed(activation, undefined);
           yield* Deferred.await(sweepStarted);
+          yield* service.drain;
+          yield* Queue.clear(lookups);
+          yield* Queue.offer(domainEvents, {
+            type: "checkpoint.captured",
+            threadId: ThreadId.make("bystander-b"),
+          } as OrchestrationV2DomainEvent);
+          yield* Queue.take(lookups);
           yield* service.drain;
         }).pipe(Effect.provide(dependencies));
 

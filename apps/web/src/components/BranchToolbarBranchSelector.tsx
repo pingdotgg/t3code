@@ -771,6 +771,7 @@ export function BranchToolbarBranchSelector({
     threadBranch: branchPrBranch,
     gitStatus: branchStatusQuery.data,
     pullRequests: serverThread?.pullRequests,
+    worktreePath: serverThread?.worktreePath,
   });
   const {
     badge: prBadge,
