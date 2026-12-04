@@ -334,6 +334,7 @@ import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
+import { resolveChatPresentationPolicy } from "../../fork/chatMode/chatPresentation";
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   const armed = Date.now() <= deadline.current;
@@ -492,6 +493,7 @@ export interface ChatComposerProps {
   onComposerOverlayHeightChange: (height: number) => void;
   /** The new-thread strip names the permissions, so the controls row hides its chip. */
   permissionsShownInStrip: boolean;
+  chatPresentation?: boolean;
 
   promptRef: React.RefObject<string>;
   composerImagesRef: React.RefObject<ComposerImageAttachment[]>;
@@ -2831,6 +2833,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : composerControlsCollapsed
       ? 0
       : expandedControlsIconOnlyBlockCount;
+  const chatPolicy = resolveChatPresentationPolicy(props.chatPresentation);
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
@@ -2854,6 +2857,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         composerControlsCollapsed={composerControlsCollapsed}
         effortDisplay={settings.effortDisplay}
         permissionsShownInStrip={props.permissionsShownInStrip}
+        hidePermissions={!chatPolicy.showDraftPermissions}
         composerControlsHidden={composerMenusClosed}
         restingHiddenBlockCount={restingHiddenBlockCount}
         iconOnlyBlockCount={iconOnlyBlockCount}
@@ -4390,6 +4394,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     hideCompactToggle={dictationTakesFooter}
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
+                    showActiveTurnDispatchChrome={chatPolicy.showActiveTurnDispatchChrome}
                   >
                     {speechInput.available ? (
                       <>

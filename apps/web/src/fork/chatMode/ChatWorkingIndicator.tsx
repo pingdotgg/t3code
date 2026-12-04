@@ -1,8 +1,9 @@
-import { type EnvironmentId, isChatThread } from "@t3tools/contracts";
+import type { EnvironmentId, isChatThread } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 
 import { tickTextContent } from "../../lib/tickTextContent";
+import { isChatServerThread } from "./chatPresentation";
 import {
   chatWorkingReservePx,
   type IndicatorRun,
@@ -14,6 +15,7 @@ import {
 
 export function resolveChatModeOverlay(input: {
   readonly isServerThread: boolean;
+  readonly isChatDraft?: boolean;
   readonly projectionThread: Parameters<typeof isChatThread>[0];
   readonly shellSource: Parameters<typeof isChatThread>[0];
   readonly environmentId: EnvironmentId;
@@ -25,9 +27,7 @@ export function resolveChatModeOverlay(input: {
   readonly composerInset: number;
   readonly scrollToEndClearance: number;
 }) {
-  const active =
-    input.isServerThread &&
-    (isChatThread(input.projectionThread) || isChatThread(input.shellSource));
+  const active = isChatServerThread(input) || input.isChatDraft === true;
   const reserve = chatWorkingReservePx(active);
   return {
     active,

@@ -3,6 +3,7 @@ import {
   canShowChatAssistantMeta,
   chatFeedDisplay,
   chatTerminalAssistantMessageIds,
+  resolveChatFeedPolicy,
 } from "../../fork/chatMode/chatFeedPresentation";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
@@ -405,6 +406,7 @@ export interface ThreadFeedHistoryControls {
 export interface ThreadFeedProps {
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly chatPresentation?: boolean;
+  readonly retryableWorkspacePreparationRunIds?: ReadonlySet<RunId> | undefined;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly preparingWorktree?: boolean;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
@@ -458,6 +460,7 @@ function UserMessageCopyButton(props: {
   readonly text: string;
   readonly onCopy: (() => Promise<void>) | undefined;
   readonly tintColor: ColorValue;
+  readonly showPromptLink?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -471,6 +474,9 @@ function UserMessageCopyButton(props: {
       iconSize={13}
     />
   );
+  if (props.showPromptLink === false) {
+    return button;
+  }
   const linkText = replaceComposerContextReferences(props.text, (reference) => reference.label);
   if (
     linkText.length > PROMPT_LINK_MAX_PROMPT_LENGTH ||
@@ -1783,6 +1789,7 @@ function ThreadAutomationMessageRow(props: {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly renderImage: MarkdownImageRenderer;
+  readonly showPromptLink?: boolean;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -1875,6 +1882,7 @@ function ThreadAutomationMessageRow(props: {
             text={props.text}
             onCopy={undefined}
             tintColor={props.iconSubtleColor}
+            showPromptLink={props.showPromptLink}
           />
         </View>
       ) : null}
@@ -2309,7 +2317,9 @@ function renderFeedEntry(
     );
   }
 
+  const chatPolicy = resolveChatFeedPolicy(props.chatPresentation);
   if (entry.type === "activity-group" && isContextCompactionActivityGroup(entry)) {
+    if (!chatPolicy.showCompactionDividers) return null;
     const label = entry.activities[0]!.summary;
     const item = entry.activities[0]!.projectedItem.item;
     const active =
@@ -2381,6 +2391,7 @@ function renderFeedEntry(
       );
     }
     if (isCompactionCommandFeedEntry(entry)) {
+      if (!chatPolicy.showCompactionDividers) return null;
       // Stands in for the compaction item until the provider reports it.
       const active = props.unsettledTurnId !== null && message.runId === props.unsettledTurnId;
       const reason = idleCompactionOf(message);
@@ -2419,6 +2430,7 @@ function renderFeedEntry(
           skills={props.skills}
           linkHandlers={props.markdownLinkHandlers}
           renderImage={props.renderMarkdownImage}
+          showPromptLink={chatPolicy.showUserPromptLinkAction}
         />
       );
     }
@@ -2433,15 +2445,16 @@ function renderFeedEntry(
           : null);
       const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
-      const intentBadge = props.userMessageGrouping.continuesSteer
-        ? null
-        : resolveUserMessageIntentBadge(
-            message.inputIntent,
-            message.projectedItem?.item.status === "pending",
-            props.m,
-            message.projectedItem?.item,
-            props.fyiRuns,
-          );
+      const intentBadge =
+        !chatPolicy.showUserIntentBadge || props.userMessageGrouping.continuesSteer
+          ? null
+          : resolveUserMessageIntentBadge(
+              message.inputIntent,
+              message.projectedItem?.item.status === "pending",
+              props.m,
+              message.projectedItem?.item,
+              props.fyiRuns,
+            );
       const referenceIds = new Set(
         collectComposerContextReferences(message.text).map((reference) => reference.contextId),
       );
@@ -2485,7 +2498,7 @@ function renderFeedEntry(
           className={cn("items-end", props.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2")}
           {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
         >
-          {presentation.attribution === "t3code" ? (
+          {chatPolicy.showSystemAttribution && presentation.attribution === "t3code" ? (
             <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60">
               {m(msg("Sent by T3 Code"))}
             </Text>
@@ -2747,6 +2760,7 @@ function renderFeedEntry(
                       : undefined
                   }
                   tintColor={iconSubtleColor}
+                  showPromptLink={chatPolicy.showUserPromptLinkAction}
                 />
               ) : null}
             </View>
@@ -3106,7 +3120,12 @@ function useThreadFeedPresentation(
       props.activeWorkStartedAt,
       props.runlessWorkActive ?? false,
       feedCache,
-      chatFeedDisplay(props.toolCallVisibility, revealedMessageId, props.chatPresentation),
+      chatFeedDisplay(
+        props.toolCallVisibility,
+        revealedMessageId,
+        props.chatPresentation,
+        props.retryableWorkspacePreparationRunIds,
+      ),
       messages,
       locale,
     ),

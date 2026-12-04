@@ -15,6 +15,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
+import { ComposerPrimaryActions } from "~/components/chat/ComposerPrimaryActions";
 import { MessagesTimeline } from "~/components/chat/MessagesTimeline";
 import { deriveTimelineEntriesFromVisibleTurnItems } from "~/session-logic";
 import type { ChatFileAttachment } from "~/types";
@@ -200,7 +201,7 @@ describe("Chat assistant rows", () => {
     expect(downloadedFiles.map((file) => file.name)).toEqual(["report.pdf"]);
   });
 
-  it("hides the Fork button on published Chat replies while their run is active and reveals it once settled (#522)", async () => {
+  it("hides the Fork button on Chat replies both while active and once settled, while keeping Classic Fork visible", async () => {
     const entries = deriveTimelineEntriesFromVisibleTurnItems({
       visibleTurnItems: [
         makeProjectedAssistant({
@@ -212,13 +213,13 @@ describe("Chat assistant rows", () => {
       optimisticMessages: [],
     });
 
-    const renderTimeline = (running: boolean) => (
+    const renderTimeline = (running: boolean, chatPresentation: boolean) => (
       <div className="h-[600px] w-[720px]">
         <MessagesTimeline
           listRef={createRef()}
           timelineEntries={entries}
           isWorking={running}
-          chatPresentation
+          chatPresentation={chatPresentation}
           runningRunId={running ? runId : null}
           latestRun={{
             runId,
@@ -243,6 +244,7 @@ describe("Chat assistant rows", () => {
           onIsAtEndChange={() => {}}
           onOpenThread={() => {}}
           onForkFromRun={async () => {}}
+          onReplyToResponse={() => true}
           supportsConversationRollback={false}
           onRevertToTurnCount={() => {}}
           isRevertingCheckpoint={false}
@@ -251,14 +253,239 @@ describe("Chat assistant rows", () => {
       </div>
     );
 
-    await using screen = await render(renderTimeline(true));
+    await using screen = await render(renderTimeline(true, true));
     await expect.element(page.getByText("Published progress update")).toBeVisible();
     expect(screen.container.querySelector('button[aria-label="Copy message"]')).not.toBeNull();
+    expect(
+      screen.container.querySelector('button[aria-label="Reply to this response"]'),
+    ).not.toBeNull();
     expect(page.getByRole("button", { name: "Fork from this response" }).query()).toBeNull();
 
-    await screen.rerender(renderTimeline(false));
+    await screen.rerender(renderTimeline(false, true));
+    expect(page.getByRole("button", { name: "Fork from this response" }).query()).toBeNull();
+    expect(screen.container.querySelector('button[aria-label="Copy message"]')).not.toBeNull();
+    expect(
+      screen.container.querySelector('button[aria-label="Reply to this response"]'),
+    ).not.toBeNull();
+
+    await screen.rerender(renderTimeline(false, false));
     expect(
       screen.container.querySelector('button[aria-label="Fork from this response"]'),
     ).not.toBeNull();
+  });
+
+  it("hides Steer, Sent by T3 Code, status pills, Edit from here, and Copy prompt link in Chat mode while keeping Classic intact", async () => {
+    const t0 = DateTime.makeUnsafe("2026-11-21T00:00:00.000Z");
+    const t1 = DateTime.makeUnsafe("2026-11-21T00:00:01.000Z");
+    const t2 = DateTime.makeUnsafe("2026-11-21T00:00:02.000Z");
+    const userStart: OrchestrationV2ProjectedTurnItem = {
+      position: 0,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make("item-u-start"),
+      item: {
+        id: TurnItemId.make("item-u-start"),
+        threadId,
+        runId,
+        nodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        title: null,
+        ordinal: 0,
+        type: "user_message",
+        status: "completed",
+        startedAt: t0,
+        updatedAt: t0,
+        completedAt: t0,
+        messageId: MessageId.make("u-start"),
+        text: "Start task",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+      },
+    };
+    const userSteer: OrchestrationV2ProjectedTurnItem = {
+      position: 1,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make("item-u-steer"),
+      item: {
+        id: TurnItemId.make("item-u-steer"),
+        threadId,
+        runId,
+        nodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        title: null,
+        ordinal: 1,
+        type: "user_message",
+        status: "interrupted",
+        startedAt: t1,
+        updatedAt: t1,
+        completedAt: t1,
+        messageId: MessageId.make("u-steer"),
+        text: "Adjust course",
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "server",
+        inputIntent: "steer",
+      },
+    };
+    const interruptedAssistant: OrchestrationV2ProjectedTurnItem = {
+      position: 2,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make("turn-item:chat-reply:r-int"),
+      item: {
+        id: TurnItemId.make("turn-item:chat-reply:r-int"),
+        threadId,
+        runId,
+        nodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        title: null,
+        ordinal: 2,
+        type: "assistant_message",
+        status: "interrupted",
+        startedAt: t2,
+        updatedAt: t2,
+        completedAt: t2,
+        messageId: MessageId.make("chat-reply:r-int"),
+        text: "Partial answer",
+        attachments: [],
+        streaming: false,
+      },
+    };
+
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [userStart, userSteer, interruptedAssistant],
+      optimisticMessages: [],
+    });
+
+    const renderTimeline = (chatPresentation: boolean) => (
+      <div className="h-[600px] w-[720px]">
+        <MessagesTimeline
+          listRef={createRef()}
+          timelineEntries={entries}
+          isWorking={false}
+          chatPresentation={chatPresentation}
+          latestRun={{
+            runId,
+            status: "interrupted",
+            startedAt: "2026-11-21T00:00:00.000Z",
+            completedAt: "2026-11-21T00:00:02.000Z",
+          }}
+          turnDiffSummaries={[
+            {
+              runId,
+              checkpointTurnCount: 1,
+              checkpointRef: "checkpoint-1" as never,
+              status: "ready",
+              files: [],
+              assistantMessageId: MessageId.make("chat-reply:r-int"),
+              completedAt: "2026-11-21T00:00:02.000Z",
+            },
+          ]}
+          runs={[]}
+          routeThreadKey={`${environmentId}:${threadId}`}
+          activeThreadEnvironmentId={environmentId}
+          markdownCwd={undefined}
+          resolvedTheme="light"
+          timestampFormat="24-hour"
+          workspaceRoot={undefined}
+          anchorMessageId={null}
+          onAnchorReady={() => {}}
+          onAnchorSizeChanged={() => {}}
+          contentInsetEndAdjustment={0}
+          emptyPlaceholderInset={0}
+          liveFollowEnabled={false}
+          onIsAtEndChange={() => {}}
+          onOpenThread={() => {}}
+          supportsConversationRollback
+          threadStartCheckpointAvailable
+          onRevertToTurnCount={() => {}}
+          isRevertingCheckpoint={false}
+          onImageExpand={() => {}}
+        />
+      </div>
+    );
+
+    await using screen = await render(renderTimeline(true));
+    await expect.element(page.getByText("Start task")).toBeVisible();
+    await expect.element(page.getByText("Adjust course")).toBeVisible();
+    await expect.element(page.getByText("Partial answer")).toBeVisible();
+    expect(screen.container.querySelector("[data-user-message-intent]")).toBeNull();
+    expect(screen.container.querySelector('[data-user-message-attribution="t3code"]')).toBeNull();
+    expect(screen.container.querySelector('button[aria-label="Edit from here"]')).toBeNull();
+    expect(screen.container.querySelector('button[aria-label="Copy prompt link"]')).toBeNull();
+    expect(page.getByText("interrupted", { exact: true }).query()).toBeNull();
+    expect(screen.container.querySelectorAll('button[aria-label="Copy message"]').length).toBe(3);
+
+    await screen.rerender(renderTimeline(false));
+    expect(screen.container.querySelector("[data-user-message-intent]")).not.toBeNull();
+    expect(
+      screen.container.querySelector('[data-user-message-attribution="t3code"]'),
+    ).not.toBeNull();
+    expect(screen.container.querySelector('button[aria-label="Edit from here"]')).not.toBeNull();
+    expect(screen.container.querySelector('button[aria-label="Copy prompt link"]')).not.toBeNull();
+    expect(page.getByText("interrupted", { exact: true }).all().length).toBeGreaterThan(0);
+  });
+
+  it("renders plain Submit message without Steer/Queue chrome during active runs while keeping pre-send compaction opt-out", async () => {
+    const baseProps = {
+      compact: false,
+      canOperateThread: true,
+      pendingAction: null,
+      isRunning: true,
+      canInterrupt: true,
+      followUpBehavior: "steer" as const,
+      canSteer: true,
+      isSendBusy: false,
+      sendDisabledReason: null,
+      isEnvironmentUnavailable: false,
+      isPreparingWorktree: false,
+      hasSendableContent: true,
+      onPreviousPendingQuestion: () => {},
+      onInterrupt: () => {},
+    };
+
+    await using screen = await render(
+      <ComposerPrimaryActions {...baseProps} showActiveTurnDispatchChrome={false} />,
+    );
+    await expect.element(page.getByRole("button", { name: "Submit message" })).toBeVisible();
+    expect(page.getByRole("button", { name: "Steer message" }).query()).toBeNull();
+
+    await screen.rerender(
+      <ComposerPrimaryActions
+        {...baseProps}
+        showActiveTurnDispatchChrome={false}
+        isEditingQueuedMessage
+      />,
+    );
+    await expect.element(page.getByRole("button", { name: "Update queued message" })).toBeVisible();
+
+    await screen.rerender(
+      <ComposerPrimaryActions
+        {...baseProps}
+        isRunning={false}
+        canInterrupt={false}
+        compactBeforeSendTokens={120_000}
+        showActiveTurnDispatchChrome={false}
+      />,
+    );
+    await expect.element(page.getByRole("button", { name: "Compact and send" })).toBeVisible();
+    expect(
+      screen.container.querySelector('[data-chat-composer-compact-send="true"]'),
+    ).not.toBeNull();
+
+    await screen.rerender(<ComposerPrimaryActions {...baseProps} showActiveTurnDispatchChrome />);
+    await expect.element(page.getByRole("button", { name: "Steer message" })).toBeVisible();
   });
 });

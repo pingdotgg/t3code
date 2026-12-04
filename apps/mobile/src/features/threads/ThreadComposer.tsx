@@ -107,6 +107,7 @@ import {
   resolveComposerSendPresentation,
   type ComposerSendPresentation,
 } from "./composerSendPresentation";
+import { resolveChatFeedPolicy } from "../../fork/chatMode/chatFeedPresentation";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
@@ -177,6 +178,7 @@ export interface ThreadComposerProps {
   } | null;
   readonly followUpBehavior: FollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
+  readonly chatPresentation?: boolean;
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   readonly onChangeDraftMessage: (value: string) => void;
@@ -396,6 +398,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     codexFeedback: selectedProviderStatus?.driver === "codex",
     freshSession: props.onFreshSession !== undefined && draftContext === undefined,
   });
+  const chatPolicy = resolveChatFeedPolicy(props.chatPresentation);
   const sendPresentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
@@ -405,6 +408,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       deliveryDeferred:
         !draftRunsLocally &&
         (props.connectionState !== "connected" || props.queueCount > 0 || attachmentsUploading),
+      showActiveTurnDispatchChrome: chatPolicy.showActiveTurnDispatchChrome,
     },
     messages,
   );

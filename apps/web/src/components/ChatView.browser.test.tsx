@@ -32,6 +32,10 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "~/diffPanelStore";
+import {
+  CLASSIC_DRAFTS_STORAGE_KEY,
+  hydrateClassicDraftsFromStorage,
+} from "~/fork/chatMode/classicDraft";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import stylesheet from "~/index.css?inline";
 import { environmentContextRecord } from "~/lib/composerContextRecords";
@@ -1428,6 +1432,14 @@ it("opening Settings without a page event closes the composer model picker and p
     .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
       threadId: ThreadId.make("thread-29219"),
     });
+  localStorage.setItem(CLASSIC_DRAFTS_STORAGE_KEY, JSON.stringify([draftId]));
+  hydrateClassicDraftsFromStorage();
+  using _classicDraft = {
+    [Symbol.dispose]: () => {
+      localStorage.removeItem(CLASSIC_DRAFTS_STORAGE_KEY);
+      hydrateClassicDraftsFromStorage();
+    },
+  };
 
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
   await router.load();
@@ -1501,6 +1513,7 @@ it("a new thread on a branch with changes opens them from thread details", async
     // AppRoot brings its own router.
     router: false,
   });
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
   const changesRow = page.getByRole("button", { name: /^Changes\s*vs main\s*\+150/ });
   // The row already shows the branch's totals, so it has to open them.
   await expect.element(changesRow).toBeEnabled();

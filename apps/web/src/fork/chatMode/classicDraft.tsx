@@ -105,6 +105,11 @@ if (typeof window !== "undefined") {
 export const isClassicDraft = (draftId: string | null): boolean =>
   draftId !== null && appAtomRegistry.get(classicDraftIdsAtom).has(draftId);
 
+export function useIsChatDraft(draftId: string | null): boolean {
+  const classicDraftIds = useAtomValue(classicDraftIdsAtom);
+  return draftId !== null && !classicDraftIds.has(draftId);
+}
+
 export function useClassicThreadToggle(draftId: string | null): {
   readonly items: ReadonlyArray<{ readonly value: string; readonly label: string }>;
   readonly owns: (value: string) => boolean;

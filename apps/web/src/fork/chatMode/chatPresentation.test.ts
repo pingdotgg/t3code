@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   MessageId,
   NodeId,
   type OrchestrationV2ProjectedTurnItem,
@@ -12,6 +13,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
+import { resolveChatCanvasModel } from "../../components/chat/canvasStore";
 import { deriveMessagesTimelineRows } from "../../components/chat/MessagesTimeline.logic";
 import {
   type ChatPresentationPolicy,
@@ -218,19 +220,37 @@ describe("Chat timeline presentation", () => {
     expect(classicRows.some((row) => row.kind === "thinking")).toBe(true);
   });
 
-  it("centralizes visibility, fold, working-row, and assistant-meta rules in resolveChatPresentationPolicy (#516, #522)", () => {
+  it("centralizes visibility, fold, working-row, chrome, and assistant-meta rules in resolveChatPresentationPolicy (#516, #522)", () => {
     const classic: ChatPresentationPolicy = resolveChatPresentationPolicy(false);
     const chat: ChatPresentationPolicy = resolveChatPresentationPolicy(true);
 
     expect(classic.active).toBe(false);
     expect(classic.hidesWorkingRow).toBe(false);
     expect(classic.disableFolds).toBe(false);
+    expect(classic.showUserIntentMarker).toBe(true);
+    expect(classic.showUserProjectedStatus).toBe(true);
+    expect(classic.showSystemAttribution).toBe(true);
+    expect(classic.showUserRevertAction).toBe(true);
+    expect(classic.showUserPromptLinkAction).toBe(true);
+    expect(classic.showAssistantStatusBadge).toBe(true);
+    expect(classic.showActiveTurnDispatchChrome).toBe(true);
+    expect(classic.showDraftPermissions).toBe(true);
+    expect(classic.detailsCardPopoverOnly).toBe(false);
     expect(classic.effectiveVisibility("zen")).toBe("zen");
     expect(classic.effectiveVisibility(undefined)).toBe("showAll");
 
     expect(chat.active).toBe(true);
     expect(chat.hidesWorkingRow).toBe(true);
     expect(chat.disableFolds).toBe(true);
+    expect(chat.showUserIntentMarker).toBe(false);
+    expect(chat.showUserProjectedStatus).toBe(false);
+    expect(chat.showSystemAttribution).toBe(false);
+    expect(chat.showUserRevertAction).toBe(false);
+    expect(chat.showUserPromptLinkAction).toBe(false);
+    expect(chat.showAssistantStatusBadge).toBe(false);
+    expect(chat.showActiveTurnDispatchChrome).toBe(false);
+    expect(chat.showDraftPermissions).toBe(false);
+    expect(chat.detailsCardPopoverOnly).toBe(true);
     expect(chat.effectiveVisibility("zen")).toBe("showAll");
 
     expect(
@@ -251,6 +271,20 @@ describe("Chat timeline presentation", () => {
       chat.assistantMeta({
         isAssistant: true,
         isTerminal: false,
+        streaming: false,
+        responseInProgress: false,
+      }),
+    ).toEqual({
+      showMeta: true,
+      showCopy: true,
+      copyStreaming: false,
+      showFork: false,
+    });
+
+    expect(
+      classic.assistantMeta({
+        isAssistant: true,
+        isTerminal: true,
         streaming: false,
         responseInProgress: false,
       }),
@@ -347,5 +381,167 @@ describe("Chat timeline presentation", () => {
     const classicRows = deriveMessagesTimelineRows({ ...common, chatPresentation: false });
     expect(classicRows.some((row) => row.kind === "working")).toBe(true);
     expect(classicRows.some((row) => row.kind === "worktree-setup")).toBe(false);
+  });
+
+  it("suppresses context-compaction and run-interrupt rows in Chat mode while keeping Classic unchanged", () => {
+    const compactionItem: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("item-compact-1"),
+      threadId,
+      runId: run1,
+      nodeId: node1,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      title: null,
+      ordinal: 2,
+      type: "compaction",
+      status: "completed",
+      driver: null,
+      startedAt: ts(2),
+      updatedAt: ts(2),
+      completedAt: ts(2),
+      summary: "Context compacted",
+    };
+    const interruptRequest: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("item-int-req"),
+      threadId,
+      runId: run1,
+      nodeId: node1,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      title: null,
+      ordinal: 3,
+      type: "run_interrupt_request",
+      status: "completed",
+      startedAt: ts(3),
+      updatedAt: ts(3),
+      completedAt: ts(3),
+      message: "Stopping",
+    };
+    const interruptResult: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("item-int-res"),
+      threadId,
+      runId: run1,
+      nodeId: node1,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      title: null,
+      ordinal: 4,
+      type: "run_interrupt_result",
+      status: "completed",
+      startedAt: ts(4),
+      updatedAt: ts(4),
+      completedAt: ts(4),
+      message: "Stopped",
+    };
+
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        projected(0, userItem(0, "u1", "Hello")),
+        projected(1, chatReplyItem(1, "r1", "First reply")),
+        projected(2, compactionItem),
+        projected(3, interruptRequest),
+        projected(4, interruptResult),
+        projected(5, chatReplyItem(5, "r2", "Second reply")),
+      ],
+      optimisticMessages: [],
+    });
+
+    const common = {
+      timelineEntries: entries,
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      latestRun: {
+        runId: run1,
+        status: "completed" as const,
+        startedAt: "2026-11-21T00:00:00.000Z",
+        completedAt: "2026-11-21T00:00:05.000Z",
+      },
+    };
+
+    const chatRows = deriveMessagesTimelineRows({ ...common, chatPresentation: true });
+    expect(chatRows.some((row) => row.kind === "context-compaction")).toBe(false);
+    expect(
+      chatRows.some(
+        (row) =>
+          row.kind === "event" &&
+          (row.projectedItem.item.type === "run_interrupt_request" ||
+            row.projectedItem.item.type === "run_interrupt_result"),
+      ),
+    ).toBe(false);
+    const chatReplies = chatRows.filter(
+      (row): row is Extract<(typeof chatRows)[number], { kind: "message" }> =>
+        row.kind === "message" && row.message.role === "assistant",
+    );
+    expect(chatReplies.map((row) => row.followsAgentMessage === true)).toEqual([false, true]);
+
+    const retryableChatRows = deriveMessagesTimelineRows({
+      ...common,
+      chatPresentation: true,
+      retryableWorkspacePreparationRunIds: new Set([run1]),
+    });
+    expect(
+      retryableChatRows.some(
+        (row) => row.kind === "event" && row.projectedItem.item.type === "run_interrupt_result",
+      ),
+    ).toBe(true);
+    expect(
+      retryableChatRows.some(
+        (row) => row.kind === "event" && row.projectedItem.item.type === "run_interrupt_request",
+      ),
+    ).toBe(false);
+
+    const classicRows = deriveMessagesTimelineRows({ ...common, chatPresentation: false });
+    expect(classicRows.some((row) => row.kind === "context-compaction")).toBe(true);
+    expect(
+      classicRows.some(
+        (row) => row.kind === "event" && row.projectedItem.item.type === "run_interrupt_result",
+      ),
+    ).toBe(true);
+  });
+
+  it("forces the details card into popover-only mode on Chat surfaces while keeping Classic inline on wide viewports", () => {
+    const ref = { environmentId: EnvironmentId.make("env-1"), threadId };
+    const wide = {
+      width: 1400,
+      narrowestWidth: 1400,
+      height: 900,
+      padding: 48,
+      maxChatWidth: 768,
+      maxHtmlPreviewWidth: 768,
+      minChatWidth: 640,
+      detailsCardWidth: 280,
+      composerHeight: 180,
+      timelineGutter: 0,
+      findBar: null,
+    };
+
+    const chatCanvas = resolveChatCanvasModel({
+      measurements: wide,
+      detailsCardMeasurement: { threadRef: ref, width: 280, fullContentHeight: 320 },
+      threadRef: ref,
+      preview: null,
+      detailsCardInlineOpen: true,
+      detailsCardPopoverOnly: resolveChatPresentationPolicy(true).detailsCardPopoverOnly,
+    });
+    expect(chatCanvas.detailsCardPlacement).toBeNull();
+    expect(chatCanvas.detailsCardMode).toBe("popover");
+
+    const classicCanvas = resolveChatCanvasModel({
+      measurements: wide,
+      detailsCardMeasurement: { threadRef: ref, width: 280, fullContentHeight: 320 },
+      threadRef: ref,
+      preview: null,
+      detailsCardInlineOpen: true,
+      detailsCardPopoverOnly: resolveChatPresentationPolicy(false).detailsCardPopoverOnly,
+    });
+    expect(classicCanvas.detailsCardPlacement).not.toBeNull();
+    expect(classicCanvas.detailsCardMode).toBe("inline");
   });
 });

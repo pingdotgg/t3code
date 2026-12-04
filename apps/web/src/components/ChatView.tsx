@@ -434,6 +434,11 @@ import { unfocusedPaneSurface } from "../fork/rightPanelSplit/splitLayout.logic"
 import { useModeSurfaceActions } from "../fork/dashboard/dashboardSurface";
 import { timelineCitation } from "../fork/dashboard/dashboardCitation";
 import { resolveChatModeOverlay } from "../fork/chatMode/ChatWorkingIndicator";
+import {
+  isChatServerThread,
+  resolveChatPresentationPolicy,
+} from "../fork/chatMode/chatPresentation";
+import { useIsChatDraft } from "../fork/chatMode/classicDraft";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
@@ -2267,6 +2272,14 @@ export default function ChatView(props: ChatViewProps) {
       ? activePreviewMiniPlayer
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
+  const isChatDraft = useIsChatDraft(isServerThread ? null : draftId);
+  const isChatSurface =
+    isChatServerThread({
+      isServerThread,
+      projectionThread: serverProjection?.thread,
+      shellSource: activeThreadShell?.source,
+    }) || isChatDraft;
+  const chatSurfacePolicy = resolveChatPresentationPolicy(isChatSurface);
   const threadPanelInlineOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, activeThreadRef, "inline"),
   );
@@ -2281,6 +2294,7 @@ export default function ChatView(props: ChatViewProps) {
         threadRef: activeThreadRef,
         preview: canvasPreview,
         detailsCardInlineOpen: threadPanelInlineOpen,
+        detailsCardPopoverOnly: chatSurfacePolicy.detailsCardPopoverOnly,
       }).detailsCardMode,
   );
   const threadPanelOpen = useRightPanelStore((state) =>
@@ -2434,6 +2448,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const chatOverlay = resolveChatModeOverlay({
     isServerThread,
+    isChatDraft,
     projectionThread: serverProjection?.thread,
     shellSource: activeThreadShell?.source,
     environmentId,
@@ -3833,6 +3848,7 @@ export default function ChatView(props: ChatViewProps) {
             threadRef={activeThreadRef}
             preview={canvasPreview}
             detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
+            detailsCardPopoverOnly={chatSurfacePolicy.detailsCardPopoverOnly}
             composerOverlayElement={isDraftHeroState ? null : composerOverlayElement}
             data-chat-workspace-drop-target="true"
             onDragEnter={workspaceFileDropHandlers.onDragEnter}
@@ -4195,6 +4211,7 @@ export default function ChatView(props: ChatViewProps) {
                                 permissionsShownInStrip={
                                   showComposerContextStrip && !isServerThread
                                 }
+                                chatPresentation={isChatSurface}
                                 promptRef={promptRef}
                                 composerImagesRef={composerImagesRef}
                                 composerFilesRef={composerFilesRef}
@@ -4295,7 +4312,7 @@ export default function ChatView(props: ChatViewProps) {
                                       : undefined
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
-                                  {...(isServerThread
+                                  {...(isServerThread || !chatSurfacePolicy.showDraftPermissions
                                     ? {}
                                     : {
                                         trailing: (

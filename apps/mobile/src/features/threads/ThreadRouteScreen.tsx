@@ -1116,6 +1116,10 @@ function ThreadRouteContent(
     );
   };
   const setupTurnStartedAt = composer.selectedThreadActivityRun?.startedAt ?? null;
+  const retryableWorkspacePreparationRunIds =
+    selectedThreadDetail === null
+      ? undefined
+      : workspacePreparationRetryRunIds(selectedThreadDetail.runs, selectedThreadDetail.turnItems);
   const { visible: worktreeSetup } = useWorktreeSetup({
     environmentId: selectedThread?.environmentId ?? null,
     threadId: selectedThread?.id ?? null,
@@ -1125,10 +1129,7 @@ function ThreadRouteContent(
       (selectedThreadCreation?.message.creation?.workspaceMode === "worktree" &&
         selectedThreadCreation.outcome == null),
     hasWorktree: selectedThread?.worktreePath != null,
-    retryablePreparation:
-      selectedThreadDetail !== null &&
-      workspacePreparationRetryRunIds(selectedThreadDetail.runs, selectedThreadDetail.turnItems)
-        .size > 0,
+    retryablePreparation: (retryableWorkspacePreparationRunIds?.size ?? 0) > 0,
     runs: selectedThreadDetail?.runs ?? [],
     userMessages: [
       ...composer.selectedThreadFeed.flatMap((entry) =>
@@ -1398,6 +1399,7 @@ function ThreadRouteContent(
         respondingUserInputId={requests.respondingUserInputId}
         connectionStateLabel={routeConnectionState}
         historyControls={historyControls}
+        retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
         activeThreadBusy={composer.activeThreadBusy}
         canStopThread={stopTarget !== null}
         queuedRunEdit={composer.queuedRunEdit}

@@ -82,7 +82,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         </div>
         <AssistantMessageAttachments message={row.message} />
         <EditedMark editedAt={row.message.editedAt} />
-        {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
+        {ctx.chatPolicy.showAssistantStatusBadge &&
+        !row.showAssistantMeta &&
+        row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />
           </div>
@@ -240,7 +242,9 @@ function AssistantMessageMeta({
         className,
       )}
     >
-      {projectedItem && projectedItem.item.status !== "completed" ? (
+      {ctx.chatPolicy.showAssistantStatusBadge &&
+      projectedItem &&
+      projectedItem.item.status !== "completed" ? (
         <AssistantStatusBadge status={projectedItem.item.status} />
       ) : null}
       <AssistantCopyButton

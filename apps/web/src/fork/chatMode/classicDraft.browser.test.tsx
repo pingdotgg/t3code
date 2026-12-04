@@ -34,6 +34,7 @@ import {
   hydrateClassicDraftsFromStorage,
   isClassicDraft,
   useClassicThreadToggle,
+  useIsChatDraft,
 } from "./classicDraft";
 
 class LaunchRefused extends Schema.TaggedError<LaunchRefused>()("LaunchRefused", {}) {}
@@ -72,9 +73,10 @@ type Toggle = ReturnType<typeof useClassicThreadToggle>;
 
 function Picker({ draftId, ref }: { draftId: string | null; ref: Ref<Toggle> }) {
   const toggle = useClassicThreadToggle(draftId);
+  const isChat = useIsChatDraft(draftId);
   useImperativeHandle(ref, () => toggle);
   return (
-    <div>
+    <div data-is-chat-draft={String(isChat)}>
       <ul>
         {toggle.items.map((item) => (
           <li key={item.value} data-value={item.value}>
@@ -98,6 +100,9 @@ describe("Classic thread toggle", () => {
     expect(screen.container.querySelectorAll("li")).toHaveLength(0);
     expect(screen.container.textContent).toBe("");
     expect(isClassicDraft(null)).toBe(false);
+    expect(
+      screen.container.querySelector("[data-is-chat-draft]")?.getAttribute("data-is-chat-draft"),
+    ).toBe("false");
   });
 
   it("defaults drafts to Chat and toggles to Classic and back per draft", async () => {
@@ -110,6 +115,9 @@ describe("Classic thread toggle", () => {
     await expect.element(screen.getByText("Classic thread")).toBeVisible();
     expect(screen.container.textContent).toBe("Classic thread");
     expect(isClassicDraft("draft-toggle")).toBe(false);
+    expect(
+      screen.container.querySelector("[data-is-chat-draft]")?.getAttribute("data-is-chat-draft"),
+    ).toBe("true");
 
     const value = screen.container.querySelector("li")!.dataset.value!;
     expect(toggle.current?.select("some-project")).toBe(false);
@@ -118,10 +126,16 @@ describe("Classic thread toggle", () => {
     await expect.element(screen.getByText("Classic", { exact: true })).toBeVisible();
     expect(isClassicDraft("draft-toggle")).toBe(true);
     expect(isClassicDraft("draft-other")).toBe(false);
+    expect(
+      screen.container.querySelector("[data-is-chat-draft]")?.getAttribute("data-is-chat-draft"),
+    ).toBe("false");
 
     await act(() => toggle.current?.select(value));
     expect(screen.container.textContent).toBe("Classic thread");
     expect(isClassicDraft("draft-toggle")).toBe(false);
+    expect(
+      screen.container.querySelector("[data-is-chat-draft]")?.getAttribute("data-is-chat-draft"),
+    ).toBe("true");
   });
 
   it("sends chat: true by default and chat: false when toggled to Classic in DraftHeroHeadline", async () => {
@@ -143,6 +157,8 @@ describe("Classic thread toggle", () => {
       await router.load();
       await using _app = await render(<AppRoot router={router} />, { router: false });
       await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+      expect(page.getByRole("button", { name: /^Permissions: / }).query()).toBeNull();
+      expect(document.querySelector('[data-thread-details-panel="inline"]')).toBeNull();
 
       if (toggleClassic) {
         const trigger = document.querySelector<HTMLElement>("[data-draft-project-trigger]");
@@ -150,6 +166,7 @@ describe("Classic thread toggle", () => {
         await userEvent.click(page.elementLocator(trigger));
         await userEvent.click(page.getByRole("option", { name: "Classic thread" }));
         await expect.element(page.getByText("Classic", { exact: true })).toBeVisible();
+        await expect.element(page.getByRole("button", { name: /^Permissions: / })).toBeVisible();
       }
 
       const editor = page.getByTestId("composer-editor");

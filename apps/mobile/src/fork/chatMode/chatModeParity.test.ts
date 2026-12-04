@@ -16,6 +16,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
+import { resolveComposerSendPresentation } from "../../features/threads/composerSendPresentation";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
 import { buildThreadFeed, deriveThreadFeedPresentation } from "../../lib/threadActivity";
 import { pendingThreadCreationShell } from "../../state/pending-thread-creation";
@@ -28,6 +29,7 @@ import {
   canShowChatAssistantMeta,
   chatTerminalAssistantMessageIds,
   resolveChatFeedDisplay,
+  resolveChatFeedPolicy,
 } from "./chatFeedPresentation";
 
 const threadId = ThreadId.make("mobile-chat-thread");
@@ -473,7 +475,7 @@ describe("mobile Chat mode parity", () => {
     });
   });
 
-  it("marks every assistant message as terminal in Chat mode and blocks Fork while its run is active (#522)", () => {
+  it("marks every assistant message as terminal in Chat mode and hides Fork while keeping Classic Fork intact", () => {
     const ids = chatTerminalAssistantMessageIds([
       { type: "message", message: { role: "user", id: "u1" } },
       { type: "message", message: { role: "assistant", id: "chat-reply:1" } },
@@ -486,10 +488,10 @@ describe("mobile Chat mode parity", () => {
       showMetaForTurn: true,
       canForkForTurn: false,
     });
-    // Chat mode + settled run: both meta and Fork are visible.
+    // Chat mode + settled run: meta stays visible, Fork stays hidden.
     expect(canShowChatAssistantMeta(true, false)).toEqual({
       showMetaForTurn: true,
-      canForkForTurn: true,
+      canForkForTurn: false,
     });
     // Classic mode + active run: neither meta nor Fork is visible.
     expect(canShowChatAssistantMeta(false, true)).toEqual({
@@ -500,6 +502,315 @@ describe("mobile Chat mode parity", () => {
     expect(canShowChatAssistantMeta(false, false)).toEqual({
       showMetaForTurn: true,
       canForkForTurn: true,
+    });
+  });
+
+  it("centralizes Chat vs Classic UI suppression in resolveChatFeedPolicy and filters compaction/interrupt rows", () => {
+    const chatPolicy = resolveChatFeedPolicy(true);
+    const classicPolicy = resolveChatFeedPolicy(false);
+
+    expect(chatPolicy).toEqual({
+      active: true,
+      showUserIntentBadge: false,
+      showUserPromptLinkAction: false,
+      showSystemAttribution: false,
+      showCompactionDividers: false,
+      showRunInterruptRows: false,
+      showAssistantFork: false,
+      showActiveTurnDispatchChrome: false,
+    });
+    expect(classicPolicy).toEqual({
+      active: false,
+      showUserIntentBadge: true,
+      showUserPromptLinkAction: true,
+      showSystemAttribution: true,
+      showCompactionDividers: true,
+      showRunInterruptRows: true,
+      showAssistantFork: true,
+      showActiveTurnDispatchChrome: true,
+    });
+
+    const t0 = DateTime.makeUnsafe("2026-11-21T00:00:00.000Z");
+    const t1 = DateTime.makeUnsafe("2026-11-21T00:00:01.000Z");
+    const t2 = DateTime.makeUnsafe("2026-11-21T00:00:02.000Z");
+    const t3 = DateTime.makeUnsafe("2026-11-21T00:00:03.000Z");
+    const items: OrchestrationV2ProjectedTurnItem[] = [
+      {
+        position: 0,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("item-compact-cmd"),
+        item: {
+          id: TurnItemId.make("item-compact-cmd"),
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          ordinal: 0,
+          type: "user_message",
+          status: "completed",
+          startedAt: t0,
+          updatedAt: t0,
+          completedAt: t0,
+          messageId: MessageId.make("u-compact"),
+          text: "/compact",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "mobile",
+          inputIntent: "turn_start",
+        },
+      },
+      {
+        position: 1,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("item-compact-1"),
+        item: {
+          id: TurnItemId.make("item-compact-1"),
+          threadId,
+          runId: RunId.make("run-2"),
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          ordinal: 1,
+          type: "compaction",
+          status: "completed",
+          driver: null,
+          startedAt: t1,
+          updatedAt: t1,
+          completedAt: t1,
+          summary: "Context compacted",
+        },
+      },
+      {
+        position: 2,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("item-int-res"),
+        item: {
+          id: TurnItemId.make("item-int-res"),
+          threadId,
+          runId: RunId.make("run-3"),
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          ordinal: 2,
+          type: "run_interrupt_result",
+          status: "completed",
+          startedAt: t2,
+          updatedAt: t2,
+          completedAt: t2,
+          message: "Stopped",
+        },
+      },
+      {
+        position: 3,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("item-reply"),
+        item: {
+          id: TurnItemId.make("item-reply"),
+          threadId,
+          runId: RunId.make("run-3"),
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          ordinal: 3,
+          type: "assistant_message",
+          status: "completed",
+          startedAt: t3,
+          updatedAt: t3,
+          completedAt: t3,
+          messageId: MessageId.make("a-1"),
+          text: "Visible reply",
+          attachments: [],
+          streaming: false,
+        },
+      },
+    ];
+
+    const feed = buildThreadFeed(items);
+    const settledRun = {
+      runId: RunId.make("run-3"),
+      status: "completed" as const,
+      startedAt: "2026-11-21T00:00:00.000Z",
+      completedAt: "2026-11-21T00:00:03.000Z",
+    };
+
+    const chatPresented = deriveThreadFeedPresentation(
+      feed,
+      settledRun,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility: "showAll", revealedMessageId: null, chatPresentation: true },
+    );
+    expect(chatPresented).toHaveLength(1);
+    expect(chatPresented[0]?.type).toBe("message");
+
+    const retryableChatPresented = deriveThreadFeedPresentation(
+      feed,
+      settledRun,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      {
+        toolCallVisibility: "showAll",
+        revealedMessageId: null,
+        chatPresentation: true,
+        retryableWorkspacePreparationRunIds: new Set([RunId.make("run-3")]),
+      },
+    );
+    expect(
+      retryableChatPresented.some(
+        (entry) =>
+          entry.type === "activity-group" &&
+          entry.activities.some((a) => a.projectedItem.item.type === "run_interrupt_result"),
+      ),
+    ).toBe(true);
+
+    const activeCompactRun = {
+      runId: RunId.make("run-compact"),
+      status: "running" as const,
+      startedAt: "2026-11-21T00:00:00.000Z",
+      completedAt: null,
+    };
+    const activeCompactFeed = buildThreadFeed([
+      {
+        position: 0,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("item-compact-cmd"),
+        item: {
+          id: TurnItemId.make("item-compact-cmd"),
+          threadId,
+          runId: RunId.make("run-compact"),
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          ordinal: 0,
+          type: "user_message",
+          status: "completed",
+          startedAt: t0,
+          updatedAt: t0,
+          completedAt: t0,
+          messageId: MessageId.make("u-compact"),
+          text: "/compact",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "mobile",
+          inputIntent: "turn_start",
+        },
+      },
+    ]);
+    const chatActiveCompactPresented = deriveThreadFeedPresentation(
+      activeCompactFeed,
+      activeCompactRun,
+      new Set(),
+      new Set(),
+      "2026-11-21T00:00:00.000Z",
+      false,
+      undefined,
+      { toolCallVisibility: "showAll", revealedMessageId: null, chatPresentation: true },
+    );
+    expect(chatActiveCompactPresented.some((entry) => entry.type === "thinking")).toBe(true);
+
+    const classicPresented = deriveThreadFeedPresentation(
+      feed,
+      settledRun,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility: "showAll", revealedMessageId: null, chatPresentation: false },
+    );
+    expect(classicPresented.length).toBeGreaterThan(1);
+    expect(
+      classicPresented.some(
+        (entry) =>
+          entry.type === "activity-group" &&
+          entry.activities.some((a) => a.projectedItem.item.type === "compaction"),
+      ),
+    ).toBe(true);
+    expect(
+      classicPresented.some(
+        (entry) =>
+          entry.type === "activity-group" &&
+          entry.activities.some((a) => a.projectedItem.item.type === "run_interrupt_result"),
+      ),
+    ).toBe(true);
+  });
+
+  it("simplifies active-turn composer send presentation to plain Send in Chat mode while keeping Classic dispatch chrome", () => {
+    const chatSend = resolveComposerSendPresentation({
+      editingQueuedMessage: false,
+      running: true,
+      canSteer: true,
+      followUpBehavior: "steer",
+      deliveryDeferred: false,
+      showActiveTurnDispatchChrome: resolveChatFeedPolicy(true).showActiveTurnDispatchChrome,
+    });
+    expect(chatSend).toEqual({
+      label: "Send",
+      icon: "arrow.up",
+      action: "steer",
+      alternate: null,
+      offersFollowUpChoice: false,
+    });
+
+    const chatDeferredIdleSend = resolveComposerSendPresentation({
+      editingQueuedMessage: false,
+      running: false,
+      canSteer: true,
+      followUpBehavior: "steer",
+      deliveryDeferred: true,
+      showActiveTurnDispatchChrome: resolveChatFeedPolicy(true).showActiveTurnDispatchChrome,
+    });
+    expect(chatDeferredIdleSend).toEqual({
+      label: "Send",
+      icon: "arrow.up",
+      action: null,
+      alternate: null,
+      offersFollowUpChoice: false,
+    });
+    expect(resolveChatFeedPolicy(true).showUserPromptLinkAction).toBe(false);
+    expect(resolveChatFeedPolicy(false).showUserPromptLinkAction).toBe(true);
+
+    const classicSend = resolveComposerSendPresentation({
+      editingQueuedMessage: false,
+      running: true,
+      canSteer: true,
+      followUpBehavior: "steer",
+      deliveryDeferred: false,
+      showActiveTurnDispatchChrome: resolveChatFeedPolicy(false).showActiveTurnDispatchChrome,
+    });
+    expect(classicSend).toEqual({
+      label: "Steer",
+      icon: "arrow.turn.left.up",
+      action: "steer",
+      alternate: "queue",
+      offersFollowUpChoice: true,
     });
   });
 });

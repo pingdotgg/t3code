@@ -109,6 +109,7 @@ import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
+import { resolveChatPresentationPolicy } from "../../fork/chatMode/chatPresentation";
 
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
 import { TimelineMinimap } from "./TimelineMinimap";
@@ -731,6 +732,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     threadStartCheckpointAvailable,
     historyGaps: historyControls?.gaps?.length ? historyControls.gaps : undefined,
     availableRevertTurnCounts,
+    retryableWorkspacePreparationRunIds,
     worktreeSetup,
     toolCallVisibility,
     revealedMessageId,
@@ -1135,6 +1137,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
     onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
     workGroupViewState,
+    chatPolicy: resolveChatPresentationPolicy(chatPresentation),
   };
   const compactionAwaitingRow =
     isCompacting &&
