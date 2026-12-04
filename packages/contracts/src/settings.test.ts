@@ -726,6 +726,12 @@ describe("ServerSettings outbound defaults", () => {
     expect(decodeServerSettings({}).reviewAskEnabled).toBe(false);
   });
 
+  it("defaults GitLab stream hosts to an empty map", () => {
+    expect(DEFAULT_SERVER_SETTINGS.gitlabStreamHosts).toEqual({});
+    expect(decodeServerSettings({}).gitlabStreamHosts).toEqual({});
+    expect(decodeServerSettingsPatch({})).not.toHaveProperty("gitlabStreamHosts");
+  });
+
   it("keeps the upstream model list and version lookups off until the user switches them on", () => {
     expect(decodeServerSettings({}).enableProviderUpdateChecks).toBe(false);
     expect(DEFAULT_SERVER_SETTINGS.enableProviderUpdateChecks).toBe(false);
