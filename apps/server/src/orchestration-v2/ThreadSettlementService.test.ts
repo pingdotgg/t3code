@@ -3,6 +3,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import {
   DEFAULT_SERVER_SETTINGS,
+  DeviceHostUnavailableError,
   EnvironmentId,
   GitManagerError,
   ProjectId,
@@ -41,6 +42,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 
+import * as DeviceService from "../device/DeviceService.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -592,6 +594,10 @@ interface HarnessOptions {
     input: ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput,
   ) => Effect.Effect<ProjectSetupScriptRunner.ProjectSetupScriptRunnerResult | void>;
   readonly onCloseIdle?: () => Effect.Effect<void>;
+  readonly onReleaseDevices?: (
+    threadId: ThreadId,
+    stillApplies: Effect.Effect<boolean>,
+  ) => Effect.Effect<void, DeviceHostUnavailableError>;
   readonly hasActiveSubprocess?: (input: { readonly threadId: string }) => Effect.Effect<boolean>;
   readonly currentThreads?: ReadonlyArray<OrchestrationV2AppThread>;
   readonly projections?: ProjectionStore.ProjectionStoreV2Shape;
@@ -624,6 +630,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
   const domainEvents = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
   const observedEvents = yield* Queue.unbounded<EventId>();
   const closedIdle = yield* Queue.unbounded<{ readonly threadId: string }>();
+  const releasedDevices = yield* Queue.unbounded<ThreadId>();
   const scriptRuns =
     yield* Queue.unbounded<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput>();
 
@@ -746,6 +753,12 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
         Queue.offer(closedIdle, input).pipe(Effect.andThen(options.onCloseIdle?.() ?? Effect.void)),
       hasActiveSubprocess: (input) => options.hasActiveSubprocess?.(input) ?? Effect.succeed(false),
     }),
+    Layer.mock(DeviceService.DeviceService)({
+      releaseThread: (threadId, stillApplies = Effect.succeed(true)) =>
+        Queue.offer(releasedDevices, threadId).pipe(
+          Effect.andThen(options.onReleaseDevices?.(threadId, stillApplies) ?? Effect.void),
+        ),
+    }),
     Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
       runForThread: (input) =>
         Queue.offer(scriptRuns, input).pipe(
@@ -799,6 +812,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     summaryRecovery,
     invalidatedCwds,
     closedIdle,
+    releasedDevices,
     scriptRuns,
     observedEvents,
     publishEvent: (event: OrchestrationV2DomainEvent) => PubSub.publish(domainEvents, event),
@@ -2429,6 +2443,7 @@ describe("ThreadSettlementServiceV2 terminals", () => {
           yield* fixture.publishEvent(settledEvent(settled));
           yield* fixture.publishEvent(settledEvent(marker));
           assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: marker.id });
+          assert.strictEqual(yield* Queue.take(fixture.releasedDevices), marker.id);
           assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, marker.id);
         }).pipe(Effect.provide(fixture.layer));
       }),
@@ -2705,6 +2720,81 @@ describe("ThreadSettlementServiceV2 terminals", () => {
         yield* fixture.publishEvent(settledEvent(thread));
         assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, thread.id);
         assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, thread.id);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect(
+    "releases devices on settlement without blocking later threads, and logs failures",
+    () =>
+      Effect.gen(function* () {
+        const warnings = yield* Queue.unbounded<string>();
+        const logger = Logger.make(({ logLevel, message }) => {
+          if (logLevel === "Warn") Queue.offerUnsafe(warnings, JSON.stringify(message));
+        });
+        const shared = appThread("shared-checkout-thread", "settled");
+        const worktree = appThread("worktree-thread", "settled", "/worktrees/thread");
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([]),
+          currentThreads: [shared, worktree],
+          existingWorktreePaths: ["/worktrees/thread"],
+          onReleaseDevices: (threadId) =>
+            threadId === shared.id
+              ? Effect.never
+              : Effect.fail(
+                  new DeviceHostUnavailableError({
+                    hostId: "ssh-host",
+                    reason: "Device host is reconnecting.",
+                  }),
+                ),
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          yield* fixture.publishEvent(settledEvent(shared));
+          yield* fixture.publishEvent(settledEvent(worktree));
+          assert.strictEqual(yield* Queue.take(fixture.releasedDevices), shared.id);
+          assert.strictEqual(yield* Queue.take(fixture.releasedDevices), worktree.id);
+          assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, worktree.id);
+          assert.include(
+            yield* Queue.take(warnings),
+            "releasing devices for a settled thread failed",
+          );
+        }).pipe(
+          Effect.provide(
+            fixture.layer.pipe(
+              Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false })),
+            ),
+          ),
+        );
+      }),
+  );
+
+  it.effect("a queued device release no longer applies once the thread resumes", () =>
+    Effect.gen(function* () {
+      const settled = appThread("resumed-thread", "settled");
+      const currentThreads = [settled];
+      const unlock = yield* Deferred.make<void>();
+      const applies = yield* Queue.unbounded<boolean>();
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([]),
+        currentThreads,
+        onReleaseDevices: (_threadId, stillApplies) =>
+          Deferred.await(unlock).pipe(
+            Effect.andThen(stillApplies),
+            Effect.flatMap((value) => Queue.offer(applies, value)),
+          ),
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        yield* fixture.publishEvent(settledEvent(settled));
+        assert.strictEqual(yield* Queue.take(fixture.releasedDevices), settled.id);
+        currentThreads[0] = { ...settled, settledOverride: "active" };
+        yield* Deferred.succeed(unlock, undefined);
+        assert.isFalse(yield* Queue.take(applies));
       }).pipe(Effect.provide(fixture.layer));
     }),
   );

@@ -30,6 +30,7 @@ import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as DeviceService from "../device/DeviceService.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -361,6 +362,7 @@ export const make = Effect.gen(function* () {
     quietOpenReadAt.clear();
   });
   const terminals = yield* TerminalManager.TerminalManager;
+  const devices = yield* DeviceService.DeviceService;
   const projectScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   // Repeated thread.settled retains settledAt; run the action only once per settlement.
   const settleActionRunAt = new Map<ThreadId, number>();
@@ -798,6 +800,7 @@ export const make = Effect.gen(function* () {
   // Settle scripts run one at a time: a script may clean up across the repository, and a burst of
   // settlements (a restart sweep, a bulk settle) would otherwise start one shell per thread at once.
   const settleScriptRuns = yield* FiberSet.make<void>();
+  const deviceReleases = yield* FiberSet.make<void>();
   const settleScriptSlot = yield* Semaphore.make(1);
   const pendingSettleScripts = yield* PendingSettleScripts.PendingSettleScripts;
 
@@ -883,6 +886,26 @@ export const make = Effect.gen(function* () {
       const settled = yield* projections.getThread(threadId);
       if (settled.deletedAt !== null || settled.settledOverride !== "settled") return;
       yield* terminals.closeOnSettle({ threadId });
+      // Forked: the release waits on the device lifecycle lock (a tool install, an SSH reconnect),
+      // and events are handled one at a time. By the time it runs the thread may be in use again.
+      const stillSettled = Effect.suspend(() => projections.getThread(threadId)).pipe(
+        Effect.map(
+          (current) =>
+            current.deletedAt === null &&
+            current.settledOverride === "settled" &&
+            toMillis(current.settledAt) === toMillis(settled.settledAt),
+        ),
+        Effect.orElseSucceed(() => false),
+      );
+      yield* devices.releaseThread(threadId, stillSettled).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("releasing devices for a settled thread failed", {
+            threadId,
+            error: error.message,
+          }),
+        ),
+        FiberSet.run(deviceReleases),
+      );
       if (settled.worktreePath === null) return;
       yield* runSettleScript(threadId).pipe(FiberSet.run(settleScriptRuns));
     },
