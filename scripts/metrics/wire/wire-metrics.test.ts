@@ -206,6 +206,34 @@ describe("wire metrics report helpers", () => {
     expect(jitterComparison.hasRegression).toBe(false);
     expect(jitterComparison.markdown).toContain("No scenario changed beyond compression noise");
 
+    // A raw remote increase within the 64 B floor must stay noise even when scaled by bucket weight (6x -> +240 B).
+    const smallBase: WireSnapshot = {
+      schemaVersion: 1,
+      server: makeServerBenchmark({ remoteWire: 1_000 }),
+      client: makeClientBenchmark(),
+    };
+    const smallWeightedNoise: WireSnapshot = {
+      schemaVersion: 1,
+      server: makeServerBenchmark({ remoteWire: 1_040 }),
+      client: makeClientBenchmark(),
+    };
+    const smallNoiseComparison = compareWireSnapshots(smallBase, smallWeightedNoise);
+    expect(smallNoiseComparison.hasCeilingViolation).toBe(false);
+    expect(smallNoiseComparison.hasRegression).toBe(false);
+    expect(smallNoiseComparison.markdown).toContain("No scenario changed beyond compression noise");
+
+    // Newly added passing scenarios should still appear in the default comparison table with an absent baseline.
+    const withAddedScenario: WireSnapshot = {
+      schemaVersion: 1,
+      server: makeServerBenchmark({ includeCommandStream: true }),
+      client: makeClientBenchmark(),
+    };
+    const addedComparison = compareWireSnapshots(base, withAddedScenario);
+    expect(addedComparison.hasCeilingViolation).toBe(false);
+    expect(addedComparison.markdown).not.toContain("No scenario changed beyond compression noise");
+    expect(addedComparison.markdown).toContain("| Remote | command-output-stream | — |");
+    expect(addedComparison.markdown).toContain("| Uncompressed | command-output-stream | — |");
+
     const improved: WireSnapshot = {
       schemaVersion: 1,
       server: makeServerBenchmark({ remoteWire: 2_000, uncompressedWire: 60_000, decoded: 60_000 }),

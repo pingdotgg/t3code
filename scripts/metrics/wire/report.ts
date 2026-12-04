@@ -214,9 +214,9 @@ function modeLabel(mode: (typeof MODES)[number]): string {
   return mode === "remote" ? "Remote" : "Uncompressed";
 }
 
-function isRemoteNoise(beforeWire: number, afterWire: number): boolean {
+function isRemoteNoise(beforeWire: number, afterWire: number, minBytes = 64): boolean {
   const delta = Math.abs(afterWire - beforeWire);
-  return delta <= Math.max(64, Math.round(beforeWire * 0.01));
+  return delta <= Math.max(minBytes, Math.round(beforeWire * 0.01));
 }
 
 export function formatWireSummary(snapshot: WireSnapshot): string {
@@ -334,12 +334,18 @@ export function compareWireSnapshots(
       const wirePass = afterComp.totalWireBytes <= afterComp.ceiling.totalWireBytes;
       const decodedPass = afterComp.totalDecodedBytes <= afterComp.ceiling.totalDecodedBytes;
       if (!wirePass || !decodedPass) hasCeilingViolation = true;
+      const compositeNoiseFloor =
+        after.server.modes[mode].buckets.reduce((sum, bucket) => sum + bucket.weight, 0) * 64;
       if (
         beforeComp &&
         ((mode === "uncompressed" && afterComp.totalWireBytes > beforeComp.totalWireBytes) ||
           (mode === "remote" &&
             afterComp.totalWireBytes > beforeComp.totalWireBytes &&
-            !isRemoteNoise(beforeComp.totalWireBytes, afterComp.totalWireBytes)) ||
+            !isRemoteNoise(
+              beforeComp.totalWireBytes,
+              afterComp.totalWireBytes,
+              compositeNoiseFloor,
+            )) ||
           afterComp.totalDecodedBytes > beforeComp.totalDecodedBytes)
       ) {
         hasRegression = true;
@@ -374,8 +380,8 @@ export function compareWireSnapshots(
             (mode === "uncompressed" &&
               bucket.weighted.totalWireBytes > prev.weighted.totalWireBytes) ||
             (mode === "remote" &&
-              bucket.weighted.totalWireBytes > prev.weighted.totalWireBytes &&
-              !isRemoteNoise(prev.weighted.totalWireBytes, bucket.weighted.totalWireBytes)) ||
+              bucket.raw.totalWireBytes > prev.raw.totalWireBytes &&
+              !isRemoteNoise(prev.raw.totalWireBytes, bucket.raw.totalWireBytes)) ||
             bucket.weighted.totalDecodedBytes > prev.weighted.totalDecodedBytes)
         ) {
           hasRegression = true;
@@ -428,7 +434,7 @@ export function compareWireSnapshots(
           ) {
             hasRegression = true;
           }
-          if (showAll || !pass || wireChanged || decodedChanged) {
+          if (showAll || prev === undefined || !pass || wireChanged || decodedChanged) {
             const sortDelta =
               prev === undefined
                 ? scenario.totalWireBytes
