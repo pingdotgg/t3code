@@ -1603,7 +1603,8 @@ function FilePreviewPanelContent({
     let width = breadcrumbs.getBoundingClientRect().width;
     return observeResize(breadcrumbs, () => {
       const bounds = breadcrumbs.getBoundingClientRect();
-      const crumb = current()?.getBoundingClientRect();
+      const element = current();
+      const crumb = element?.getBoundingClientRect();
       if (
         crumb &&
         bounds.width < width &&
@@ -1611,7 +1612,7 @@ function FilePreviewPanelContent({
         crumb.right <= bounds.left + width + 1 &&
         crumb.right > bounds.right + 1
       ) {
-        current()?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        element?.scrollIntoView({ block: "nearest", inline: "nearest" });
       }
       width = bounds.width;
     });
