@@ -1,7 +1,42 @@
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 
+import type { OrchestrationProjectShell } from "./orchestrationProject.ts";
+import type {
+  OrchestrationV2AppThreadLineage,
+  OrchestrationV2ThreadShell,
+} from "./orchestrationV2.ts";
+
+/**
+ * Opt-in v1 shell wire compaction: omits documented default/derived fields and interns repeated
+ * strings in `ids`. Changing an existing field's rule needs a new opt-in (`compactShell=2` / WS flag).
+ */
 type JsonObject = { [key: string]: unknown };
+
+type ThreadShellEncoded = typeof OrchestrationV2ThreadShell.Encoded;
+type ProjectShellEncoded = typeof OrchestrationProjectShell.Encoded;
+type ThreadLineageEncoded = typeof OrchestrationV2AppThreadLineage.Encoded;
+
+type ScalarDefault = string | number | boolean;
+type ThreadShellDerivedKey = "providerInstanceId" | "visibleItemCount" | "updatedAt" | "lineage";
+type ProjectShellDerivedKey = "updatedAt";
+
+type ShellFieldPolicy<V, Derived extends boolean> =
+  | "keep"
+  | (null extends V ? "null" : never)
+  | (readonly [] extends V ? "empty-array" : never)
+  | (Extract<V, ScalarDefault> extends never
+      ? never
+      : { readonly default: Extract<V, ScalarDefault> })
+  | (Derived extends true ? "derived" : never);
+
+type ShellWirePolicy<T, DerivedKeys extends keyof T> = {
+  readonly [K in keyof T]-?: ShellFieldPolicy<T[K], K extends DerivedKeys ? true : false>;
+};
+
+type StringFieldKey<T> = {
+  readonly [K in keyof T]-?: string extends Extract<T[K], string> ? K : never;
+}[keyof T];
 
 type ShellWireTarget =
   | {
@@ -15,80 +50,167 @@ type ShellWireTarget =
 const isObject = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-// Matches the non-undefined defaults ProjectionStore.shellFromState populates on every row.
-const THREAD_SHELL_NULL_DEFAULT_KEYS = [
-  "branch",
-  "worktreePath",
-  "forkedFrom",
-  "activeProviderThreadId",
-  "latestRunId",
-  "latestRunRequestedAt",
-  "latestRunStartedAt",
-  "latestRunCompletedAt",
-  "activeRunId",
-  "activityRunStartedAt",
-  "activityRunStatus",
-  "lastError",
-  "lastErrorClass",
-  "lastErrorCode",
-  "usageLimitResetAt",
-  "pendingRuntimeRequest",
-  "latestVisibleMessage",
-  "latestUserMessageAt",
-  "latestUserAuthoredMessageAt",
-  "goal",
-  "archivedAt",
-  "settledOverride",
-  "settledAt",
-  "unsettledAt",
-  "snoozedUntil",
-  "snoozedAt",
-  "limitRecovery",
-  "pinnedAt",
-  "autoSettleDisabledAt",
-  "pinOrderKey",
-  "lastVisitedAt",
-  "opens",
-  "titleRegeneration",
-  "lastTitleRegeneration",
-  "deletedAt",
-] as const;
+// Exhaustive against OrchestrationV2ThreadShell.Encoded; matches ProjectionStore.shellFromState defaults.
+export const THREAD_SHELL_WIRE_POLICY = {
+  createdBy: { default: "user" },
+  creationSource: { default: "web" },
+  id: "keep",
+  projectId: "keep",
+  title: "keep",
+  providerInstanceId: "derived",
+  modelSelection: "keep",
+  runtimeMode: { default: "full-access" },
+  interactionMode: { default: "default" },
+  branch: "null",
+  worktreePath: "null",
+  linkedPullRequest: "keep",
+  pullRequests: "empty-array",
+  branchPullRequest: "keep",
+  issues: "keep",
+  lineage: "derived",
+  forkedFrom: "null",
+  activeProviderThreadId: "null",
+  historyOrigin: "keep",
+  linkOrigin: "keep",
+  delegatedFrom: "keep",
+  workflowRun: "keep",
+  handoff: "keep",
+  latestRunId: "null",
+  latestRunRequestedAt: "null",
+  latestRunStartedAt: "null",
+  latestRunCompletedAt: "null",
+  latestRunStopRequested: { default: false },
+  latestRunBackgroundWake: { default: false },
+  activeRunId: "null",
+  activityRunStartedAt: "null",
+  activityRunStatus: "null",
+  blockedOnThreadWait: { default: false },
+  status: { default: "idle" },
+  lastError: "null",
+  lastErrorClass: "null",
+  lastErrorCode: "null",
+  usageLimitResetAt: "null",
+  pendingRuntimeRequest: "null",
+  pendingGuestMessageCount: { default: 0 },
+  latestVisibleMessage: "null",
+  latestUserMessageAt: "null",
+  latestUserAuthoredMessageAt: "null",
+  hasActionableProposedPlan: { default: false },
+  pendingBackgroundTasks: "empty-array",
+  providerInstanceHistory: "empty-array",
+  goal: "null",
+  itemCount: { default: 0 },
+  visibleItemCount: "derived",
+  createdAt: "keep",
+  updatedAt: "derived",
+  archivedAt: "null",
+  settledOverride: "null",
+  settledAt: "null",
+  unsettledAt: "null",
+  snoozedUntil: "null",
+  snoozedAt: "null",
+  limitRecovery: "null",
+  pinnedAt: "null",
+  autoSettleDisabledAt: "null",
+  pinOrderKey: "null",
+  activeOrderKey: "keep",
+  tags: "keep",
+  toolOverrides: "keep",
+  lastVisitedAt: "null",
+  opens: "null",
+  titleRegeneration: "null",
+  lastTitleRegeneration: "null",
+  deletedAt: "null",
+} as const satisfies ShellWirePolicy<ThreadShellEncoded, ThreadShellDerivedKey>;
 
-const THREAD_SHELL_VALUE_DEFAULTS: ReadonlyArray<readonly [string, string | number | boolean]> = [
-  ["createdBy", "user"],
-  ["creationSource", "web"],
-  ["runtimeMode", "full-access"],
-  ["interactionMode", "default"],
-  ["status", "idle"],
-  ["latestRunStopRequested", false],
-  ["latestRunBackgroundWake", false],
-  ["blockedOnThreadWait", false],
-  ["pendingGuestMessageCount", 0],
-  ["hasActionableProposedPlan", false],
-  ["itemCount", 0],
+export const PROJECT_SHELL_WIRE_POLICY = {
+  id: "keep",
+  title: "keep",
+  hasCustomTitle: "keep",
+  workspaceRoot: "keep",
+  repositoryIdentity: "keep",
+  defaultModelSelection: "null",
+  defaultThreadEnvMode: "keep",
+  autoPull: "keep",
+  faviconPath: "keep",
+  projectIcon: "keep",
+  scripts: "empty-array",
+  trackedFolders: "keep",
+  pinnedAt: "keep",
+  archivedAt: "keep",
+  createdAt: "keep",
+  updatedAt: "derived",
+} as const satisfies ShellWirePolicy<ProjectShellEncoded, ProjectShellDerivedKey>;
+
+type PolicyEntry =
+  | "keep"
+  | "null"
+  | "empty-array"
+  | "derived"
+  | { readonly default: ScalarDefault };
+
+interface CompiledShellDefaults {
+  readonly nullKeys: ReadonlyArray<string>;
+  readonly valueDefaults: ReadonlyArray<readonly [string, ScalarDefault]>;
+  readonly emptyArrayKeys: ReadonlyArray<string>;
+}
+
+function compilePolicyDefaults(
+  policy: Readonly<Record<string, PolicyEntry>>,
+): CompiledShellDefaults {
+  const nullKeys: Array<string> = [];
+  const valueDefaults: Array<readonly [string, ScalarDefault]> = [];
+  const emptyArrayKeys: Array<string> = [];
+  for (const [key, entry] of Object.entries(policy)) {
+    if (entry === "null") {
+      nullKeys.push(key);
+    } else if (entry === "empty-array") {
+      emptyArrayKeys.push(key);
+    } else if (typeof entry === "object") {
+      valueDefaults.push([key, entry.default]);
+    }
+  }
+  return { nullKeys, valueDefaults, emptyArrayKeys };
+}
+
+const THREAD_SHELL_DEFAULTS = compilePolicyDefaults(THREAD_SHELL_WIRE_POLICY);
+const PROJECT_SHELL_DEFAULTS = compilePolicyDefaults(PROJECT_SHELL_WIRE_POLICY);
+const LINEAGE_NULL_KEYS: ReadonlyArray<keyof ThreadLineageEncoded> = [
+  "parentThreadId",
+  "relationshipToParent",
 ];
 
-const THREAD_SHELL_EMPTY_ARRAY_KEYS = [
-  "pullRequests",
-  "pendingBackgroundTasks",
-  "providerInstanceHistory",
-] as const;
+function compactByDefaults(out: JsonObject, defaults: CompiledShellDefaults): void {
+  for (const key of defaults.nullKeys) {
+    if (out[key] === null) delete out[key];
+  }
+  for (const [key, fallback] of defaults.valueDefaults) {
+    if (out[key] === fallback) delete out[key];
+  }
+  for (const key of defaults.emptyArrayKeys) {
+    const value = out[key];
+    if (Array.isArray(value) && value.length === 0) delete out[key];
+  }
+}
+
+function expandByDefaults(row: JsonObject, defaults: CompiledShellDefaults): void {
+  for (const key of defaults.nullKeys) {
+    if (!(key in row)) row[key] = null;
+  }
+  for (const [key, fallback] of defaults.valueDefaults) {
+    if (!(key in row)) row[key] = fallback;
+  }
+  for (const key of defaults.emptyArrayKeys) {
+    if (!(key in row)) row[key] = [];
+  }
+}
 
 function compactThreadShell(row: JsonObject): JsonObject {
   const out: JsonObject = { ...row };
   const itemCount = typeof row.itemCount === "number" ? row.itemCount : 0;
   const updatedAtBaseline = typeof row.settledAt === "string" ? row.settledAt : row.createdAt;
 
-  for (const key of THREAD_SHELL_NULL_DEFAULT_KEYS) {
-    if (out[key] === null) delete out[key];
-  }
-  for (const [key, fallback] of THREAD_SHELL_VALUE_DEFAULTS) {
-    if (out[key] === fallback) delete out[key];
-  }
-  for (const key of THREAD_SHELL_EMPTY_ARRAY_KEYS) {
-    const value = out[key];
-    if (Array.isArray(value) && value.length === 0) delete out[key];
-  }
+  compactByDefaults(out, THREAD_SHELL_DEFAULTS);
   if (
     isObject(out.modelSelection) &&
     typeof out.modelSelection.instanceId === "string" &&
@@ -103,37 +225,22 @@ function compactThreadShell(row: JsonObject): JsonObject {
     delete out.updatedAt;
   }
   if (isObject(out.lineage)) {
-    const { parentThreadId, relationshipToParent, rootThreadId, sideChat, workflowStep } =
-      out.lineage;
-    if (
-      parentThreadId === null &&
-      relationshipToParent === null &&
-      rootThreadId === out.id &&
-      sideChat === undefined &&
-      workflowStep === undefined
-    ) {
-      delete out.lineage;
-    } else {
-      const lineage: JsonObject = { ...out.lineage };
-      if (lineage.parentThreadId === null) delete lineage.parentThreadId;
-      if (lineage.relationshipToParent === null) delete lineage.relationshipToParent;
-      if (lineage.rootThreadId === out.id) delete lineage.rootThreadId;
+    const lineage: JsonObject = { ...out.lineage };
+    for (const key of LINEAGE_NULL_KEYS) {
+      if (lineage[key] === null) delete lineage[key];
+    }
+    if (lineage.rootThreadId === out.id) delete lineage.rootThreadId;
+    if (Object.keys(lineage).some((key) => lineage[key] !== undefined)) {
       out.lineage = lineage;
+    } else {
+      delete out.lineage;
     }
   }
   return out;
 }
 
 function expandThreadShell(row: JsonObject): void {
-  for (const key of THREAD_SHELL_NULL_DEFAULT_KEYS) {
-    if (!(key in row)) row[key] = null;
-  }
-  for (const [key, fallback] of THREAD_SHELL_VALUE_DEFAULTS) {
-    if (!(key in row)) row[key] = fallback;
-  }
-  for (const key of THREAD_SHELL_EMPTY_ARRAY_KEYS) {
-    if (!(key in row)) row[key] = [];
-  }
+  expandByDefaults(row, THREAD_SHELL_DEFAULTS);
   if (
     !("providerInstanceId" in row) &&
     isObject(row.modelSelection) &&
@@ -157,8 +264,9 @@ function expandThreadShell(row: JsonObject): void {
       };
     }
   } else if (isObject(row.lineage)) {
-    if (!("parentThreadId" in row.lineage)) row.lineage.parentThreadId = null;
-    if (!("relationshipToParent" in row.lineage)) row.lineage.relationshipToParent = null;
+    for (const key of LINEAGE_NULL_KEYS) {
+      if (!(key in row.lineage)) row.lineage[key] = null;
+    }
     if (!("rootThreadId" in row.lineage) && typeof row.id === "string") {
       row.lineage.rootThreadId = row.id;
     }
@@ -167,8 +275,7 @@ function expandThreadShell(row: JsonObject): void {
 
 function compactProjectShell(row: JsonObject): JsonObject {
   const out: JsonObject = { ...row };
-  if (out.defaultModelSelection === null) delete out.defaultModelSelection;
-  if (Array.isArray(out.scripts) && out.scripts.length === 0) delete out.scripts;
+  compactByDefaults(out, PROJECT_SHELL_DEFAULTS);
   if (typeof out.createdAt === "string" && out.updatedAt === out.createdAt) {
     delete out.updatedAt;
   }
@@ -176,8 +283,7 @@ function compactProjectShell(row: JsonObject): JsonObject {
 }
 
 function expandProjectShell(row: JsonObject): void {
-  if (!("defaultModelSelection" in row)) row.defaultModelSelection = null;
-  if (!("scripts" in row)) row.scripts = [];
+  expandByDefaults(row, PROJECT_SHELL_DEFAULTS);
   if (!("updatedAt" in row) && typeof row.createdAt === "string") {
     row.updatedAt = row.createdAt;
   }
@@ -231,8 +337,11 @@ function expandSnapshotContainer(container: JsonObject, emptyArrays: ReadonlyArr
   }
 }
 
-const PROJECT_INTERN_KEYS = ["id", "workspaceRoot"] as const;
-const THREAD_INTERN_KEYS = [
+const PROJECT_INTERN_KEYS: ReadonlyArray<StringFieldKey<ProjectShellEncoded>> = [
+  "id",
+  "workspaceRoot",
+];
+const THREAD_INTERN_KEYS: ReadonlyArray<StringFieldKey<ThreadShellEncoded>> = [
   "id",
   "projectId",
   "providerInstanceId",
@@ -241,7 +350,7 @@ const THREAD_INTERN_KEYS = [
   "activeProviderThreadId",
   "latestRunId",
   "activeRunId",
-] as const;
+];
 
 function collectStrings(container: JsonObject, counts: Map<string, number>): void {
   const observe = (value: unknown) => {

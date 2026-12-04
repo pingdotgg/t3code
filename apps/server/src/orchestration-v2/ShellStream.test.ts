@@ -930,7 +930,7 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
     );
 
   it.effect(
-    "emits thread.patched (>80% smaller) and cursor heartbeats after an authoritative snapshot",
+    "emits thread.patched (>80% smaller), updatedAt-only patches, and cursor heartbeats after an authoritative snapshot",
     () =>
       Effect.gen(function* () {
         const a0 = fullShell("a");
@@ -940,8 +940,26 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
           visibleItemCount: 2,
           updatedAt: at(2_000),
         });
-        const aFloor = fullShell("a", { itemCount: 2, visibleItemCount: 2, updatedAt: at(7_000) });
-        const aAck = fullShell("a", { itemCount: 2, visibleItemCount: 2, updatedAt: at(7_500) });
+        const aFloorUpdatedAt = fullShell("a", {
+          itemCount: 2,
+          visibleItemCount: 2,
+          updatedAt: at(7_000),
+        });
+        const aNoopAck = fullShell("a", {
+          itemCount: 2,
+          visibleItemCount: 2,
+          updatedAt: at(7_000),
+        });
+        const aUpdatedAtAck = fullShell("a", {
+          itemCount: 2,
+          visibleItemCount: 2,
+          updatedAt: at(7_500),
+        });
+        const aFloorIdentical = fullShell("a", {
+          itemCount: 2,
+          visibleItemCount: 2,
+          updatedAt: at(7_500),
+        });
         const aVisited = fullShell("a", {
           itemCount: 2,
           visibleItemCount: 2,
@@ -959,15 +977,24 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
             { advanceMs: 1_000 },
             { kind: "thread.updated", sequence: 3, location: "active", thread: aUnchanged },
             { advanceMs: 5_000 },
-            { kind: "thread.updated", sequence: 4, location: "active", thread: aFloor },
+            { kind: "thread.updated", sequence: 4, location: "active", thread: aFloorUpdatedAt },
             {
               kind: "thread.updated",
               sequence: 5,
               location: "active",
-              thread: aAck,
+              thread: aNoopAck,
               acknowledgesCommand: true,
             } as OrchestrationV2ShellStreamItem,
-            { kind: "thread.updated", sequence: 6, location: "active", thread: aVisited },
+            {
+              kind: "thread.updated",
+              sequence: 6,
+              location: "active",
+              thread: aUpdatedAtAck,
+              acknowledgesCommand: true,
+            } as OrchestrationV2ShellStreamItem,
+            { advanceMs: 5_000 },
+            { kind: "thread.updated", sequence: 7, location: "active", thread: aFloorIdentical },
+            { kind: "thread.updated", sequence: 8, location: "active", thread: aVisited },
           ],
           { compactShell: true, compactIds: true, acceptShellDeltas: true },
         );
@@ -986,11 +1013,25 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
             threadId: a0.id,
             patch: { itemCount: 2, visibleItemCount: 2, updatedAt: at(1_000) },
           },
-          { kind: "cursor", sequence: 4 },
+          {
+            kind: "thread.patched",
+            sequence: 4,
+            location: "active",
+            threadId: a0.id,
+            patch: { updatedAt: at(7_000) },
+          },
           { kind: "cursor", sequence: 5 },
           {
             kind: "thread.patched",
             sequence: 6,
+            location: "active",
+            threadId: a0.id,
+            patch: { updatedAt: at(7_500) },
+          },
+          { kind: "cursor", sequence: 7 },
+          {
+            kind: "thread.patched",
+            sequence: 8,
             location: "active",
             threadId: a0.id,
             patch: { lastVisitedAt: at(8_000), updatedAt: at(8_000) },
@@ -1001,10 +1042,44 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
           encodeStreamItem({ kind: "thread.updated", sequence: 2, location: "active", thread: a1 }),
         ).length;
         const patchBytes = JSON.stringify(encodeStreamItem(emitted[1]!)).length;
-        const cursorBytes = JSON.stringify(encodeStreamItem(emitted[2]!)).length;
+        const updatedAtPatchBytes = JSON.stringify(encodeStreamItem(emitted[2]!)).length;
+        const cursorBytes = JSON.stringify(encodeStreamItem(emitted[3]!)).length;
         expect(patchBytes).toBeLessThan(fullLegacyBytes * 0.2);
+        expect(updatedAtPatchBytes).toBeLessThan(fullLegacyBytes * 0.15);
         expect(cursorBytes).toBeLessThan(50);
       }),
+  );
+
+  it.effect("preserves project.updated updatedAt-only changes under compactShell", () =>
+    Effect.gen(function* () {
+      const decodeStreamItem = Schema.decodeUnknownEffect(
+        Schema.toCodecJson(ShellStreamItemSchema),
+      );
+      const project = {
+        id: ProjectId.make("project-a"),
+        title: "Project A",
+        workspaceRoot: "/workspace/a",
+        repositoryIdentity: null,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: "2026-10-01T00:00:00.000Z",
+        updatedAt: "2026-10-01T00:05:00.000Z",
+      };
+      const emitted = yield* runWithOptions([{ kind: "project.updated", sequence: 2, project }], {
+        compactShell: true,
+        acceptShellDeltas: true,
+      });
+      const wire = JSON.parse(JSON.stringify(encodeStreamItem(emitted[0]!))) as Record<
+        string,
+        unknown
+      >;
+      expect(wire.compactShell).toBe(true);
+      expect(yield* decodeStreamItem(wire)).toEqual({
+        kind: "project.updated",
+        sequence: 2,
+        project,
+      });
+    }),
   );
 
   it.effect(

@@ -951,19 +951,13 @@ export function applyShellStreamWireOptions<E, R>(
               const previous = lastSent.get(item.thread.id);
               if (previous !== undefined) {
                 if (
+                  !acknowledgesCommand &&
+                  now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
                   sameThreadShell(
                     { ...item.thread, updatedAt: previous.thread.updatedAt },
                     previous.thread,
                   )
                 ) {
-                  if (
-                    acknowledgesCommand ||
-                    now - previous.sentAt >= UNCHANGED_THREAD_SHELL_RESEND_MS
-                  ) {
-                    // Client still holds previous.thread.updatedAt; keep it as the diff base.
-                    rememberSentThread(lastSent, previous.thread, now);
-                    return { kind: "cursor" as const, sequence: item.sequence };
-                  }
                   return null;
                 }
                 const patch = diffThreadShell(previous.thread, item.thread);

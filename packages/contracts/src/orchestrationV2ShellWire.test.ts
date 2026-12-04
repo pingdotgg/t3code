@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import { ProjectId, RunId, ThreadId } from "./baseSchemas.ts";
-import type { OrchestrationProjectShell } from "./orchestrationProject.ts";
+import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 import {
   OrchestrationV2ArchivedShellSnapshot,
   OrchestrationV2GetArchivedShellSnapshotInput,
@@ -11,9 +11,10 @@ import {
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadFamily,
+  OrchestrationV2ThreadShell,
   OrchestrationV2ThreadShellPatch,
-  type OrchestrationV2ThreadShell,
 } from "./orchestrationV2.ts";
+import { PROJECT_SHELL_WIRE_POLICY, THREAD_SHELL_WIRE_POLICY } from "./orchestrationV2ShellWire.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
 const encodeHttp = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot));
@@ -388,5 +389,113 @@ describe("compact shell wire codec", () => {
     wire.threads[0]!.projectId = wire.ids.length + 5;
 
     expect(() => decodeHttp(wire)).toThrow();
+  });
+
+  it("keeps wire policy maps and thread patch fields exhaustive against shell schemas", () => {
+    const threadSchemaKeys = Object.keys(OrchestrationV2ThreadShell.fields).toSorted();
+    expect(Object.keys(THREAD_SHELL_WIRE_POLICY).toSorted()).toEqual(threadSchemaKeys);
+    expect(Object.keys(OrchestrationV2ThreadShellPatch.fields).toSorted()).toEqual(
+      threadSchemaKeys.filter((key) => key !== "id"),
+    );
+    expect(Object.keys(PROJECT_SHELL_WIRE_POLICY).toSorted()).toEqual(
+      Object.keys(OrchestrationProjectShell.fields).toSorted(),
+    );
+
+    // Expanding a minimal compact wire payload must satisfy the full schemas and re-compact cleanly.
+    const minimalWire = {
+      schemaVersion: 1,
+      snapshotSequence: 1,
+      compactShell: true,
+      projects: [
+        {
+          id: projectA,
+          title: "Minimal",
+          workspaceRoot: "/workspace/minimal",
+          createdAt: "2026-10-01T00:00:00.000Z",
+        },
+      ],
+      threads: [
+        {
+          id: ThreadId.make("thread:minimal"),
+          projectId: projectA,
+          title: "Minimal thread",
+          modelSelection: { instanceId: codexInstance, model: "gpt-5.4-codex" },
+          createdAt: "2026-10-01T00:00:00.000Z",
+        },
+      ],
+    };
+    const decoded = decodeHttp(minimalWire);
+    expect(decoded.projects[0]?.defaultModelSelection).toBeNull();
+    expect(decoded.projects[0]?.scripts).toEqual([]);
+    expect(decoded.projects[0]?.updatedAt).toBe("2026-10-01T00:00:00.000Z");
+    expect(decoded.threads[0]?.providerInstanceId).toBe(codexInstance);
+    expect(decoded.threads[0]?.lineage).toEqual({
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: ThreadId.make("thread:minimal"),
+    });
+    const reencoded = JSON.parse(
+      JSON.stringify(encodeHttp({ ...decoded, compactShell: true })),
+    ) as {
+      readonly projects: ReadonlyArray<Record<string, unknown>>;
+      readonly threads: ReadonlyArray<Record<string, unknown>>;
+    };
+    expect(Object.keys(reencoded.projects[0]!).toSorted()).toEqual([
+      "createdAt",
+      "id",
+      "title",
+      "workspaceRoot",
+    ]);
+    expect(Object.keys(reencoded.threads[0]!).toSorted()).toEqual([
+      "createdAt",
+      "id",
+      "modelSelection",
+      "projectId",
+      "title",
+    ]);
+  });
+
+  it("preserves optional lineage flags and rejects unknown compactShell versions or non-string ids", () => {
+    const sideChatThread = makeFullThreadShell("thread:side-chat", {
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: ThreadId.make("thread:side-chat"),
+        sideChat: true,
+      },
+    });
+    const workflowThread = makeFullThreadShell("thread:workflow-step", {
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: ThreadId.make("thread:workflow-step"),
+        workflowStep: true,
+      },
+    });
+    const snapshot: OrchestrationV2ShellHttpSnapshot = {
+      schemaVersion: 1,
+      snapshotSequence: 3,
+      projects: [makeProjectShell(projectA)],
+      threads: [sideChatThread, workflowThread],
+      archivedThreads: [],
+    };
+    const wire = JSON.parse(
+      JSON.stringify(encodeHttp({ ...snapshot, compactShell: true, idTable: true })),
+    ) as Record<string, unknown>;
+    expect(decodeHttp(wire)).toEqual(snapshot);
+
+    // Unsupported future compactShell marker must fail schema decoding rather than silently mis-expanding.
+    const futureWire = JSON.parse(
+      JSON.stringify(encodeHttp({ ...snapshot, compactShell: true })),
+    ) as Record<string, unknown>;
+    futureWire.compactShell = 2;
+    expect(() => decodeHttp(futureWire)).toThrow();
+
+    // Non-string entries in ids must not resolve into string fields.
+    const badIdsWire = JSON.parse(
+      JSON.stringify(encodeHttp({ ...snapshot, compactShell: true, idTable: true })),
+    ) as { ids: Array<unknown> };
+    badIdsWire.ids[0] = 999;
+    expect(() => decodeHttp(badIdsWire)).toThrow();
   });
 });
