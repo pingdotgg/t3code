@@ -68,15 +68,6 @@ export class TriageAgentUnavailableError extends Schema.TaggedError<TriageAgentU
   }
 }
 
-export class TriageAgentChoiceRequiredError extends Schema.TaggedError<TriageAgentChoiceRequiredError>()(
-  "TriageAgentChoiceRequiredError",
-  {},
-) {
-  override get message(): string {
-    return "Multiple supported agent CLIs are installed and there is no terminal to ask which to use. Re-run with --agent claude, --agent codex, or --agent antigravity.";
-  }
-}
-
 export class TriageAgentSpawnError extends Schema.TaggedError<TriageAgentSpawnError>()(
   "TriageAgentSpawnError",
   { command: Schema.String, cause: Schema.Defect() },
@@ -185,13 +176,14 @@ export const triageCommand = Command.make("triage", {
       const baseDir = yield* resolveBaseDir(explicitBaseDir ?? Option.getOrUndefined(envHome));
       const paths = yield* ServerConfig.deriveServerPaths(baseDir, undefined, {});
 
+      const launchedAs = yield* resolveCliCommand("triage");
       const session = yield* writeTriageSession({
         baseDir,
         paths,
         entry: {
           kind: "cli",
           cliVersion: packageJson.version,
-          launchedAs: yield* resolveCliCommand("triage"),
+          launchedAs,
         },
         server: yield* describeServerProcess(paths.serverRuntimeStatePath),
       });
@@ -217,7 +209,20 @@ export const triageCommand = Command.make("triage", {
       } else if (installed.length > 1) {
         // The picker needs terminal output too, or its invisible prompt hangs.
         if (!process.stdin.isTTY || !process.stdout.isTTY) {
-          return yield* new TriageAgentChoiceRequiredError();
+          process.exitCode = 1;
+          yield* Console.error(
+            [
+              "Multiple supported agent CLIs are installed and this shell is not an interactive terminal.",
+              "",
+              "Re-run with one of:",
+              ...installed.map((agent) => `  ${launchedAs} --agent ${agent.id}`),
+              "",
+              ...describeTriageFiles(session),
+              "",
+              "Or paste the prompt file into any coding agent to run triage by hand.",
+            ].join("\n"),
+          );
+          return;
         }
         const picked = yield* pickAgent(installed);
         if (picked === undefined) {

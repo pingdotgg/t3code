@@ -173,10 +173,16 @@ it.live(
     Effect.promise(async () => {
       await using setup = await fixture(["agy", "codex"]);
       const result = await setup.run([]);
+      const output = result.stdout + result.stderr;
       expect(result.code).toBe(1);
-      expect(result.stdout + result.stderr).toContain("--agent antigravity");
-      expect(result.stdout + result.stderr).toContain("--agent codex");
-      expect(result.stdout + result.stderr).not.toContain("Starting");
+      expect(output).toContain("--agent antigravity");
+      expect(output).toContain("--agent codex");
+      expect(output).not.toContain("--agent claude");
+      expect(output).toContain(TRIAGE_PROMPT_FILE_NAME);
+      expect(output).toContain("context.md");
+      expect(output).not.toContain("Starting");
+      expect(output).not.toContain("TriageAgentChoiceRequiredError");
+      expect(output).not.toContain("ERROR (");
       await expect(NodeFSP.stat(setup.record)).rejects.toMatchObject({ code: "ENOENT" });
     }),
 );
