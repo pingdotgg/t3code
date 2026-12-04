@@ -543,8 +543,8 @@ const cleanupFixture = (
         has: (threadId) => pendingSettleThreadIds.includes(threadId),
         track: () => (effect) => effect,
         unstarted: [],
-        hasStarted: () => Effect.succeed(false),
-        markStarted: () => Effect.void,
+        enqueue: () => Effect.void,
+        settle: () => Effect.void,
       }),
       Effect.provideService(ServerActivation, Deferred.await(activated)),
       Effect.provideService(TaskFolders.TaskFolders, {

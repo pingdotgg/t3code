@@ -803,16 +803,16 @@ export const make = Effect.gen(function* () {
 
   // Skip settle scripts in shared checkouts where other threads may still work.
   const runSettleScript = Effect.fn("ThreadSettlementServiceV2.runSettleScript")(
-    function* (threadId: ThreadId) {
+    function* (threadId: ThreadId, queuedAt: DateTime.Utc) {
+      // Leaving the script queued instead runs it again after a restart.
+      const dequeue = pendingSettleScripts.settle(threadId, queuedAt);
       // Read the thread once the slot is held: it may have re-engaged, moved or gone while queued.
       const queued = yield* projections.getThread(threadId);
-      if (queued.deletedAt !== null || queued.settledOverride !== "settled") return;
+      if (queued.deletedAt !== null || queued.settledOverride !== "settled") return yield* dequeue;
       const worktreePath = queued.worktreePath;
-      if (worktreePath === null) return;
+      if (worktreePath === null) return yield* dequeue;
       if (!(yield* fileSystem.exists(worktreePath))) {
-        if (queued.settledAt !== null) {
-          yield* pendingSettleScripts.markStarted(threadId, queued.settledAt);
-        }
+        yield* dequeue;
         // A settle script that tears something down would otherwise be skipped with no trace.
         const project = Option.getOrUndefined(yield* projectStore.getShell(queued.projectId));
         if (
@@ -828,13 +828,12 @@ export const make = Effect.gen(function* () {
       }
       // Recheck after worktree I/O; only live, settled threads may run scripts.
       const thread = yield* projections.getThread(threadId);
-      if (thread.deletedAt !== null || thread.settledOverride !== "settled") return;
-      if (thread.worktreePath !== worktreePath) return;
-      const settledAt = thread.settledAt;
-      const settledAtMs = toMillis(settledAt);
-      if (settledAt === null || settledAtMs === null) return;
-      if (settleActionRunAt.get(threadId) === settledAtMs) return;
-      if (yield* pendingSettleScripts.hasStarted(threadId, settledAt)) return;
+      if (thread.deletedAt !== null || thread.settledOverride !== "settled") return yield* dequeue;
+      if (thread.worktreePath !== worktreePath) return yield* dequeue;
+      const settledAtMs = toMillis(thread.settledAt);
+      if (settledAtMs === null || settleActionRunAt.get(threadId) === settledAtMs) {
+        return yield* dequeue;
+      }
       // The parent's worktree belongs to the parent; shared-worktree children
       // (subagents, forks, side chats) skip duplicate cleanup there.
       if (thread.lineage.parentThreadId !== null) {
@@ -843,9 +842,7 @@ export const make = Effect.gen(function* () {
             ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
           }),
         );
-        if (parent?.worktreePath === worktreePath) {
-          return yield* pendingSettleScripts.markStarted(threadId, settledAt);
-        }
+        if (parent?.worktreePath === worktreePath) return yield* dequeue;
       }
       const run = yield* projectScripts.runForThread({
         threadId,
@@ -855,15 +852,12 @@ export const make = Effect.gen(function* () {
         observeCompletion: {},
       });
       settleActionRunAt.set(threadId, settledAtMs);
-      // A restart before the command reaches the shell runs the script again.
       yield* (
         run.status === "started"
           ? (run.commandWritten ?? Effect.succeed(true))
           : Effect.succeed(true)
       ).pipe(
-        Effect.flatMap((written) =>
-          written ? pendingSettleScripts.markStarted(threadId, settledAt) : Effect.void,
-        ),
+        Effect.flatMap((written) => (written ? dequeue : Effect.void)),
         FiberSet.run(settleScriptRuns),
       );
       if (run.status === "started" && run.completion) {
@@ -902,8 +896,9 @@ export const make = Effect.gen(function* () {
       const settled = yield* projections.getThread(threadId);
       if (settled.deletedAt !== null || settled.settledOverride !== "settled") return;
       yield* terminals.closeOnSettle({ threadId });
-      if (settled.worktreePath === null) return;
-      yield* runSettleScript(threadId).pipe(FiberSet.run(settleScriptRuns));
+      if (settled.worktreePath === null || settled.settledAt === null) return;
+      yield* pendingSettleScripts.enqueue(threadId, settled.settledAt);
+      yield* runSettleScript(threadId, settled.settledAt).pipe(FiberSet.run(settleScriptRuns));
     },
     (effect, threadId) =>
       effect.pipe(
@@ -980,8 +975,8 @@ export const make = Effect.gen(function* () {
     let lastSettlementSettings = autoSettlementSettingsKey(initialSettings);
     // Settlements whose script had not started before the last stop.
     yield* forkParked(
-      Effect.forEach(pendingSettleScripts.unstarted, (threadId) =>
-        runSettleScript(threadId).pipe(FiberSet.run(settleScriptRuns)),
+      Effect.forEach(pendingSettleScripts.unstarted, (script) =>
+        runSettleScript(script.threadId, script.settledAt).pipe(FiberSet.run(settleScriptRuns)),
       ),
     );
     yield* forkParked(

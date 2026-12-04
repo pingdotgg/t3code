@@ -2703,13 +2703,16 @@ describe("ThreadSettlementServiceV2 terminals", () => {
       const first = appThread("first-teardown", "settled", "/worktrees/first");
       const second = appThread("second-teardown", "settled", "/worktrees/second");
       const marker = appThread("settlement-marker", "settled");
-      for (const thread of [first, second, marker]) {
+      // Created already settled, as an imported agent session is, so it never queued a script.
+      const imported = appThread("imported-session", "settled", "/worktrees/imported");
+      for (const thread of [first, second, marker, imported]) {
         yield* projections.apply({
           type: "thread.created",
           id: EventId.make(`create:${thread.id}`),
           threadId: thread.id,
           occurredAt: thread.createdAt,
-          payload: { ...thread, settledOverride: null, settledAt: null },
+          payload:
+            thread === imported ? thread : { ...thread, settledOverride: null, settledAt: null },
         });
       }
       const finishFirst = yield* Deferred.make<void>();
@@ -2733,7 +2736,7 @@ describe("ThreadSettlementServiceV2 terminals", () => {
             },
           ],
         ),
-        existingWorktreePaths: ["/worktrees/first", "/worktrees/second"],
+        existingWorktreePaths: ["/worktrees/first", "/worktrees/second", "/worktrees/imported"],
         projections,
         onScriptRun: (input) =>
           Effect.succeed({
@@ -2774,6 +2777,10 @@ describe("ThreadSettlementServiceV2 terminals", () => {
         yield* TestClock.adjust("0 seconds");
         assert.equal((yield* projections.getThread(second.id)).settledOverride, "settled");
         assert.isFalse(yield* Ref.get(resourceRunning));
+        assert.deepEqual(
+          (yield* Queue.takeAll(afterRestart.scriptRuns)).map((run) => run.threadId),
+          [second.id],
+        );
       }).pipe(Effect.provide(afterRestart.layer));
     }).pipe(Effect.provide(projectionStoreSql)),
   );
