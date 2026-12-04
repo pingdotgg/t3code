@@ -85,6 +85,14 @@ export interface ContentMatch {
   readonly path: string;
   readonly line: number;
   readonly text: string;
+  /** The matched spans of `text`. */
+  readonly ranges: ReadonlyArray<{ readonly start: number; readonly end: number }>;
+}
+
+/** `truncated`: the server stopped at the limit, so there are more matches than these. */
+export interface ContentSearchResult {
+  readonly matches: ReadonlyArray<ContentMatch>;
+  readonly truncated: boolean;
 }
 
 /** A thread's worktree that no other thread uses, which deleting the thread may remove. */
@@ -308,7 +316,7 @@ export class SidebarApi extends Context.Service<
     readonly searchContents: (input: {
       readonly cwd: string;
       readonly query: string;
-    }) => Effect.Effect<ReadonlyArray<ContentMatch>, SidebarError>;
+    }) => Effect.Effect<ContentSearchResult, SidebarError>;
     /**
      * apps/web's delete check: null when another thread, or a failed read, keeps the worktree.
      * Threads in `deleted` (already deleted in the same batch) do not count.
@@ -680,23 +688,29 @@ const make = Effect.gen(function* () {
       return result.entries.map((entry) => ({ path: entry.path, kind: entry.kind }));
     }),
     searchContents: Effect.fn("SidebarApi.searchContents")(function* ({ cwd, query }) {
-      if (query.trim().length === 0 || cwd.length === 0) return [];
+      const empty: ContentSearchResult = { matches: [], truncated: false };
+      if (query.trim().length === 0 || cwd.length === 0) return empty;
       const client = yield* rpc.client;
       const result = yield* client[WS_METHODS.projectsSearchContents]({
         cwd,
         query: query.slice(0, 500),
-        limit: 50,
+        // apps/web's PROJECT_CONTENT_SEARCH_LIMIT.
+        limit: 500,
         caseSensitive: false,
         wholeWord: false,
         useRegex: false,
       }).pipe(
         Effect.mapError((cause) => new SidebarRequestError({ operation: "searchContents", cause })),
       );
-      return result.matches.map((match) => ({
-        path: match.path,
-        line: match.lineNumber,
-        text: match.lineContent,
-      }));
+      return {
+        matches: result.matches.map((match) => ({
+          path: match.path,
+          line: match.lineNumber,
+          text: match.lineContent,
+          ranges: match.matchRanges,
+        })),
+        truncated: result.truncated,
+      };
     }),
     orphanedWorktree: Effect.fn("SidebarApi.orphanedWorktree")(function* (
       threadId: ThreadId,

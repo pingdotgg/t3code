@@ -111,6 +111,13 @@ import {
   Toast,
 } from "../ui/index.ts";
 import { GuestShareDialog } from "./palette/GuestShareDialog.ts";
+import {
+  CONTENT_SEARCH_WINDOW,
+  ContentSearchResults,
+  ContentSearchStatus,
+  contentSearchShown,
+  PaletteRowRef,
+} from "./palette/ProjectContentSearch.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
 import { GetStoredDraft, promptLinksOf } from "./palette/palettePromptLinks.ts";
 import {
@@ -298,10 +305,19 @@ export const CommandPaletteModel = Schema.Struct({
   now: Schema.String,
   /** File or content search results for `searchQuery`. */
   searchResults: Schema.Array(
-    Schema.Struct({ path: Schema.String, line: Schema.Number, text: Schema.String }),
+    Schema.Struct({
+      path: Schema.String,
+      line: Schema.Number,
+      text: Schema.String,
+      ranges: Schema.Array(Schema.Struct({ start: Schema.Number, end: Schema.Number })),
+    }),
   ),
   searchQuery: Schema.String,
   searching: Schema.Boolean,
+  /** Content search stopped at its limit: more matches exist than `searchResults`. */
+  searchTruncated: Schema.Boolean,
+  /** How many content matches render before scrolling reaches the end and shows more. */
+  searchVisible: Schema.Number,
   error: Schema.NullOr(Schema.String),
   features: Schema.NullOr(EnvironmentFeatures),
   /** The thread whose Link pull request dialog is open; it outlives the palette. */
@@ -362,9 +378,17 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   FoundProjectMatches: {
     query: Schema.String,
     results: Schema.Array(
-      Schema.Struct({ path: Schema.String, line: Schema.Number, text: Schema.String }),
+      Schema.Struct({
+        path: Schema.String,
+        line: Schema.Number,
+        text: Schema.String,
+        ranges: Schema.Array(Schema.Struct({ start: Schema.Number, end: Schema.Number })),
+      }),
     ),
+    truncated: Schema.Boolean,
   },
+  /** Content search's rows scrolled to the end of what renders. */
+  ReachedContentSearchEnd: {},
   FailedProjectSearch: { query: Schema.String, message: Schema.String },
   ReceivedEnvironmentFeatures: { features: EnvironmentFeatures },
   ReceivedEnvironments: { environments: Schema.Array(PaletteEnvironmentSchema) },
@@ -748,19 +772,19 @@ export class SearchProjectFiles extends Command.Service<SearchProjectFiles>()(
       const api = yield* SidebarApi.SidebarApi;
       return ({ mode, cwd, query }) =>
         (mode === "files"
-          ? api
-              .searchFiles({ cwd, query })
-              .pipe(
-                Effect.map((files) =>
-                  files
-                    .filter((file) => file.kind === "file")
-                    .map((file) => ({ path: file.path, line: 0, text: "" })),
-                ),
-              )
+          ? api.searchFiles({ cwd, query }).pipe(
+              Effect.map((files) =>
+                files
+                  .filter((file) => file.kind === "file")
+                  .map((file) => ({ path: file.path, line: 0, text: "", ranges: [] })),
+              ),
+              Effect.map((matches) => ({ matches, truncated: false })),
+            )
           : api.searchContents({ cwd, query })
         ).pipe(
           Effect.match({
-            onSuccess: (results) => CommandPaletteMessage.FoundProjectMatches({ query, results }),
+            onSuccess: ({ matches, truncated }) =>
+              CommandPaletteMessage.FoundProjectMatches({ query, results: matches, truncated }),
             onFailure: (error) =>
               CommandPaletteMessage.FailedProjectSearch({
                 query,
@@ -824,11 +848,14 @@ function searchModeGroups(
   ) {
     return [];
   }
-  const items: ReadonlyArray<PaletteItem> = model.searchResults.map((result) => {
+  const items: ReadonlyArray<PaletteItem> = model.searchResults.map((result, index) => {
     const slash = result.path.lastIndexOf("/");
     const name = slash === -1 ? result.path : result.path.slice(slash + 1);
     return {
-      id: `${mode}:${result.path}:${result.line}`,
+      id:
+        mode === "files"
+          ? `files:${result.path}:${result.line}`
+          : `contents:${index}:${result.path}:${result.line}`,
       label: mode === "files" ? name : `${result.path}:${result.line}`,
       description: mode === "files" ? result.path : result.text.trim(),
       keywords: [],
@@ -890,7 +917,6 @@ function searchEmptyState(props: CommandPaletteProps, model: CommandPaletteModel
 }
 
 const PaletteInput = Html.ref("CommandPaletteInput", "input");
-const PaletteRowRef = Html.ref("CommandPaletteOption", "button");
 // SidebarApi sends two letters only for titles below the older-settled cut.
 const MESSAGE_SEARCH_MIN_LENGTH = 2;
 
@@ -1606,6 +1632,8 @@ const reset = {
   searchResults: [],
   searchQuery: "",
   searching: false,
+  searchTruncated: false,
+  searchVisible: CONTENT_SEARCH_WINDOW,
   error: null,
   workspaceFolder: null,
   workspaceFolderPending: false,
@@ -2638,10 +2666,21 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       $.model.previewInFront === preview ? $ : $.evolve({ previewInFront: preview }),
     OpenedWithQuery: ($, { query }) =>
       $.evolve({ ...reset, query }).run(HtmlCommand.focus(PaletteInput, () => Component.noop)),
-    FoundProjectMatches: ($, { query, results }) =>
+    FoundProjectMatches: ($, { query, results, truncated }) =>
       query === $.model.query
-        ? $.evolve({ searchResults: results, searchQuery: query.trim(), searching: false })
+        ? $.evolve({
+            searchResults: results,
+            searchQuery: query.trim(),
+            searching: false,
+            searchTruncated: truncated,
+            searchVisible: CONTENT_SEARCH_WINDOW,
+          })
         : $.model,
+    ReachedContentSearchEnd: ($) =>
+      $.evolve({
+        searchVisible:
+          contentSearchShown($.model.searchVisible, $.model.activeIndex) + CONTENT_SEARCH_WINDOW,
+      }),
     FailedProjectSearch: ($, { query, message }) =>
       query === $.model.query ? $.evolve({ error: message, searching: false }) : $.model,
     ReceivedEnvironmentFeatures: ($, { features }) => $.evolve({ features }),
@@ -2930,195 +2969,238 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                 isWindowsPlatform(currentPlatform()) &&
                 browseInputOf(h.props, model, h.queries.configs).platform === "Linux"
               )));
+        // apps/web's content search: a fixed-height panel, a count line, matches under file headers.
+        const contentSearch = model.submenu === "contents" && paletteSearchRoot(h.props) !== null;
+        const contentTyped = model.query.trim().length > 0;
+        const contentMatches =
+          contentSearch && model.searchQuery === model.query.trim() && contentTyped
+            ? model.searchResults
+            : [];
         return Dialog.Content(h, dialog, {
           position: "top",
           size: "xl",
           showClose: false,
           children: [
-            dialog
-              .title(h.h2)
-              .class("sr-only")
-              .children(title ?? m(msg("Command palette"))),
-            h.div.class("px-2 py-1.5").children(
-              h.div.class("relative flex items-center").children(
-                h.span
-                  .class(
-                    "pointer-events-none absolute inset-y-0 start-0 flex items-center ps-3 text-icon-muted",
-                  )
-                  .children(
-                    inSubview && !searchMode
-                      ? PlainButton(h, { onPress: CommandPaletteMessage.PressedBack() })
-                          .attr("aria-label", m(msg("Back")))
-                          .class("pointer-events-auto flex cursor-pointer items-center")
-                          .children(LucideIcon(h, ArrowLeft, { size: 16 }))
-                      : LucideIcon(h, Search, { size: 16 }).attr("class", "translate-x-0.5"),
-                  ),
-                dialog
-                  .initialFocus(h.input)
-                  .ref(PaletteInput)
-                  .attr("type", "text")
-                  .attr("placeholder", placeholder)
-                  .attr("aria-label", m(msg("Command palette search")))
-                  .attr("role", "combobox")
-                  .attr("aria-expanded", "true")
-                  .attr("aria-controls", "command-palette-results")
-                  .attr("aria-activedescendant", activeId ? `palette-item-${activeId}` : undefined)
-                  .class(
-                    "h-9.5 w-full min-w-0 rounded-lg bg-transparent ps-9 pe-3 text-base text-foreground outline-none placeholder:text-placeholder sm:h-8.5 sm:ps-[calc(0.5rem+1.5rem)] sm:text-sm",
-                  )
-                  .value(model.query)
-                  .on("input", ({ value }) => CommandPaletteMessage.UpdatedQuery({ value }))
-                  .on(
-                    "keydown",
-                    (press) => {
-                      if (press.composing) return undefined;
-                      const command = paletteShortcut(press, keybindings, items);
-                      if (command !== null)
-                        return CommandPaletteMessage.PressedShortcut({ command });
-                      switch (press.key) {
-                        case "ArrowDown":
-                          return CommandPaletteMessage.MovedSelection({ delta: 1 });
-                        case "ArrowUp":
-                          return CommandPaletteMessage.MovedSelection({ delta: -1 });
-                        case "Enter":
-                          return CommandPaletteMessage.PressedEnter({
-                            primaryModifier: isMacPlatform(currentPlatform())
-                              ? press.meta && !press.ctrl
-                              : press.ctrl && !press.meta,
-                          });
-                        case "Tab":
-                          // Claimed only when it browses, completes, or waits on the listing.
-                          return browse.tab === null ||
-                            press.meta ||
-                            press.ctrl ||
-                            press.alt ||
-                            press.shift
-                            ? undefined
-                            : CommandPaletteMessage.PressedTab({
-                                query: browse.tab._tag === "Query" ? browse.tab.query : null,
-                              });
-                        case "Home":
-                          return model.query.length === 0
-                            ? CommandPaletteMessage.PressedHome()
-                            : undefined;
-                        case "End":
-                          return model.query.length === 0
-                            ? CommandPaletteMessage.PressedEnd()
-                            : undefined;
-                        case "Escape":
-                          return inSubview ? CommandPaletteMessage.PressedBack() : undefined;
-                        case "Backspace":
-                          return model.query.length === 0
-                            ? CommandPaletteMessage.PressedBackspaceOnEmpty()
-                            : undefined;
-                        default:
-                          return undefined;
-                      }
-                    },
-                    { preventDefault: true },
-                  ),
-              ),
-            ),
-            model.error !== null &&
-              !searchMode &&
-              h.div
-                .attr("role", "alert")
-                .class("border-y border-error/30 bg-error-surface px-4 py-2 text-xs text-error")
-                .children(model.error),
-            browse.target !== null &&
-              browseDenied(model, browseEnvironmentOf(h.props, model)) &&
-              h.div
-                .attr("role", "alert")
-                .class("px-4 py-3 text-sm text-muted-foreground")
-                .children(m(msg("This connection cannot browse host folders."))),
-            browse.target !== null &&
-              !browseDenied(model, browseEnvironmentOf(h.props, model)) &&
-              AsyncResult.isInitial(h.queries.browse) &&
-              h.div
-                .attr("role", "status")
-                .class("px-4 py-3 text-sm text-muted-foreground")
-                .children(m(msg("Loading folders..."))),
-            h.div
-              .attr("id", "command-palette-results")
-              .attr("role", "listbox")
-              .class(
-                "max-h-[min(28rem,70vh)] min-h-0 scroll-py-2 overflow-y-auto overflow-x-hidden overscroll-y-contain rounded-t-xl not-empty:p-2",
-              )
-              .children(
-                items.length === 0
-                  ? model.inputMode !== null || browse.browsing
-                    ? inputEmptyState(model, browse, createsFolder, m) !== null &&
-                      h.div
-                        .class("px-2 py-4 text-center text-sm text-muted-foreground")
-                        .children(inputEmptyState(model, browse, createsFolder, m))
-                    : (searchMode || model.now !== "") &&
-                      h.div
-                        .class("px-2 py-4 text-center text-sm text-muted-foreground")
-                        .children(
-                          searchMode
-                            ? searchEmptyState(h.props, model, m)
-                            : messageSearch.pending
-                              ? m(msg("Searching thread messages…"))
-                              : messageSearch.error !== null
-                                ? m(msg("Couldn't search thread messages."))
-                                : model.query.startsWith(">")
-                                  ? m(msg("No matching actions."))
-                                  : m(msg("No matching commands, projects, or threads.")),
-                        )
-                  : groups.map((group, groupIndex) =>
-                      h.div
-                        .key(group.id)
-                        .attr("role", "group")
-                        .attr("aria-label", group.label)
-                        .class("flex flex-col", groupIndex > 0 && "pt-1.5")
-                        .children(
-                          h.div
-                            .attr("role", "presentation")
-                            .class("px-2 py-1.5 text-xs font-medium text-muted-foreground")
-                            .children(group.label),
-                          group.items.map((item) =>
-                            PaletteRow(h, item, {
-                              active: item.id === activeId,
-                              index: indexById.get(item.id) ?? 0,
-                              look,
-                              m,
-                            }),
-                          ),
-                        ),
+            h.div.class(contentSearch ? "flex h-105 min-h-0 flex-col" : "contents").children(
+              dialog
+                .title(h.h2)
+                .class("sr-only")
+                .children(title ?? m(msg("Command palette"))),
+              h.div.class("px-2 py-1.5").children(
+                h.div.class("relative flex items-center").children(
+                  h.span
+                    .class(
+                      "pointer-events-none absolute inset-y-0 start-0 flex items-center ps-3 text-icon-muted",
+                    )
+                    .children(
+                      inSubview && !searchMode
+                        ? PlainButton(h, { onPress: CommandPaletteMessage.PressedBack() })
+                            .attr("aria-label", m(msg("Back")))
+                            .class("pointer-events-auto flex cursor-pointer items-center")
+                            .children(LucideIcon(h, ArrowLeft, { size: 16 }))
+                        : LucideIcon(h, Search, { size: 16 }).attr("class", "translate-x-0.5"),
                     ),
-              ),
-            h.div
-              .attr("data-slot", "command-footer")
-              .class(
-                "relative flex items-center justify-between gap-2 rounded-b-[calc(var(--radius-2xl)-1px)] border-t border-foreground/[0.07] bg-foreground/[0.025] px-4 py-2.5 text-sm font-medium text-muted-foreground max-sm:flex-col max-sm:items-start",
-              )
-              .children(
-                h.div.class("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5").children(
-                  FooterHint(h, [ArrowUp, ArrowDown], m(msg("Navigate"))),
-                  // apps/web's file and content pickers open files, and Esc backs out of them.
-                  FooterHint(
-                    h,
-                    browse.browsing && browseRowHighlighted ? [modifierLabel, "Enter"] : ["Enter"],
-                    searchMode ? m(msg("Open file")) : enterLabel,
-                  ),
-                  inSubview && !searchMode && FooterHint(h, ["Backspace"], m(msg("Back"))),
-                  searchMode
-                    ? FooterHint(h, ["Esc"], m(msg("Back")))
-                    : FooterHint(h, ["Esc"], m(msg("Close"))),
+                  dialog
+                    .initialFocus(h.input)
+                    .ref(PaletteInput)
+                    .attr("type", "text")
+                    .attr("placeholder", placeholder)
+                    .attr("aria-label", m(msg("Command palette search")))
+                    .attr("role", "combobox")
+                    .attr("aria-expanded", "true")
+                    .attr("aria-controls", "command-palette-results")
+                    .attr(
+                      "aria-activedescendant",
+                      activeId ? `palette-item-${activeId}` : undefined,
+                    )
+                    .class(
+                      "h-9.5 w-full min-w-0 rounded-lg bg-transparent ps-9 pe-3 text-base text-foreground outline-none placeholder:text-placeholder sm:h-8.5 sm:ps-[calc(0.5rem+1.5rem)] sm:text-sm",
+                    )
+                    .value(model.query)
+                    .on("input", ({ value }) => CommandPaletteMessage.UpdatedQuery({ value }))
+                    .on(
+                      "keydown",
+                      (press) => {
+                        if (press.composing) return undefined;
+                        const command = paletteShortcut(press, keybindings, items);
+                        if (command !== null)
+                          return CommandPaletteMessage.PressedShortcut({ command });
+                        switch (press.key) {
+                          case "ArrowDown":
+                            return CommandPaletteMessage.MovedSelection({ delta: 1 });
+                          case "ArrowUp":
+                            return CommandPaletteMessage.MovedSelection({ delta: -1 });
+                          case "Enter":
+                            return CommandPaletteMessage.PressedEnter({
+                              primaryModifier: isMacPlatform(currentPlatform())
+                                ? press.meta && !press.ctrl
+                                : press.ctrl && !press.meta,
+                            });
+                          case "Tab":
+                            // Claimed only when it browses, completes, or waits on the listing.
+                            return browse.tab === null ||
+                              press.meta ||
+                              press.ctrl ||
+                              press.alt ||
+                              press.shift
+                              ? undefined
+                              : CommandPaletteMessage.PressedTab({
+                                  query: browse.tab._tag === "Query" ? browse.tab.query : null,
+                                });
+                          case "Home":
+                            return model.query.length === 0
+                              ? CommandPaletteMessage.PressedHome()
+                              : undefined;
+                          case "End":
+                            return model.query.length === 0
+                              ? CommandPaletteMessage.PressedEnd()
+                              : undefined;
+                          case "Escape":
+                            return inSubview ? CommandPaletteMessage.PressedBack() : undefined;
+                          case "Backspace":
+                            return model.query.length === 0
+                              ? CommandPaletteMessage.PressedBackspaceOnEmpty()
+                              : undefined;
+                          default:
+                            return undefined;
+                        }
+                      },
+                      { preventDefault: true },
+                    ),
                 ),
-                canPickFolder
-                  ? PlainButton(h, { onPress: CommandPaletteMessage.PressedOpenInFileManager() })
-                      .class(
-                        "shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-                      )
-                      .children(m(msg`Open in ${{ app: localFileManagerName(m) }}`))
-                  : // In the footer, so the list keeps its height while message results arrive.
-                    messageSearch.pending &&
-                      items.length > 0 &&
-                      h.span
-                        .class("text-xs text-muted-foreground")
-                        .children(m(msg("Searching messages…"))),
               ),
+              model.error !== null &&
+                !searchMode &&
+                h.div
+                  .attr("role", "alert")
+                  .class("border-y border-error/30 bg-error-surface px-4 py-2 text-xs text-error")
+                  .children(model.error),
+              browse.target !== null &&
+                browseDenied(model, browseEnvironmentOf(h.props, model)) &&
+                h.div
+                  .attr("role", "alert")
+                  .class("px-4 py-3 text-sm text-muted-foreground")
+                  .children(m(msg("This connection cannot browse host folders."))),
+              browse.target !== null &&
+                !browseDenied(model, browseEnvironmentOf(h.props, model)) &&
+                AsyncResult.isInitial(h.queries.browse) &&
+                h.div
+                  .attr("role", "status")
+                  .class("px-4 py-3 text-sm text-muted-foreground")
+                  .children(m(msg("Loading folders..."))),
+              contentSearch &&
+                (contentTyped || model.searching || model.error !== null) &&
+                ContentSearchStatus(h, m, {
+                  searching: model.searching,
+                  error: model.error,
+                  matches: contentMatches,
+                  truncated: model.searchTruncated,
+                }),
+              contentSearch
+                ? contentMatches.length === 0
+                  ? h.div
+                      .class(
+                        "flex flex-1 items-center justify-center px-6 text-center text-sm text-muted-foreground",
+                      )
+                      .children(
+                        contentTyped && !model.searching && model.error === null
+                          ? m(msg("No results found."))
+                          : m(msg("Type to search across your project.")),
+                      )
+                  : ContentSearchResults(h, {
+                      matches: contentMatches,
+                      ids: items.map((item) => item.id),
+                      activeIndex,
+                      shown: contentSearchShown(model.searchVisible, activeIndex),
+                      onHover: (index) => CommandPaletteMessage.HoveredItem({ index }),
+                      onPress: (paletteItemId) =>
+                        CommandPaletteMessage.PressedItem({ paletteItemId }),
+                      onReachedEnd: CommandPaletteMessage.ReachedContentSearchEnd(),
+                    })
+                : h.div
+                    .attr("id", "command-palette-results")
+                    .attr("role", "listbox")
+                    .class(
+                      "max-h-[min(28rem,70vh)] min-h-0 scroll-py-2 overflow-y-auto overflow-x-hidden overscroll-y-contain rounded-t-xl not-empty:p-2",
+                    )
+                    .children(
+                      items.length === 0
+                        ? model.inputMode !== null || browse.browsing
+                          ? inputEmptyState(model, browse, createsFolder, m) !== null &&
+                            h.div
+                              .class("px-2 py-4 text-center text-sm text-muted-foreground")
+                              .children(inputEmptyState(model, browse, createsFolder, m))
+                          : (searchMode || model.now !== "") &&
+                            h.div
+                              .class("px-2 py-4 text-center text-sm text-muted-foreground")
+                              .children(
+                                searchMode
+                                  ? searchEmptyState(h.props, model, m)
+                                  : messageSearch.pending
+                                    ? m(msg("Searching thread messages…"))
+                                    : messageSearch.error !== null
+                                      ? m(msg("Couldn't search thread messages."))
+                                      : model.query.startsWith(">")
+                                        ? m(msg("No matching actions."))
+                                        : m(msg("No matching commands, projects, or threads.")),
+                              )
+                        : groups.map((group, groupIndex) =>
+                            h.div
+                              .key(group.id)
+                              .attr("role", "group")
+                              .attr("aria-label", group.label)
+                              .class("flex flex-col", groupIndex > 0 && "pt-1.5")
+                              .children(
+                                h.div
+                                  .attr("role", "presentation")
+                                  .class("px-2 py-1.5 text-xs font-medium text-muted-foreground")
+                                  .children(group.label),
+                                group.items.map((item) =>
+                                  PaletteRow(h, item, {
+                                    active: item.id === activeId,
+                                    index: indexById.get(item.id) ?? 0,
+                                    look,
+                                    m,
+                                  }),
+                                ),
+                              ),
+                          ),
+                    ),
+              h.div
+                .attr("data-slot", "command-footer")
+                .class(
+                  "relative flex items-center justify-between gap-2 rounded-b-[calc(var(--radius-2xl)-1px)] border-t border-foreground/[0.07] bg-foreground/[0.025] px-4 py-2.5 text-sm font-medium text-muted-foreground max-sm:flex-col max-sm:items-start",
+                )
+                .children(
+                  h.div.class("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5").children(
+                    FooterHint(h, [ArrowUp, ArrowDown], m(msg("Navigate"))),
+                    // apps/web's file and content pickers open files, and Esc backs out of them.
+                    FooterHint(
+                      h,
+                      browse.browsing && browseRowHighlighted
+                        ? [modifierLabel, "Enter"]
+                        : ["Enter"],
+                      searchMode ? m(msg("Open file")) : enterLabel,
+                    ),
+                    inSubview && !searchMode && FooterHint(h, ["Backspace"], m(msg("Back"))),
+                    searchMode
+                      ? FooterHint(h, ["Esc"], m(msg("Back")))
+                      : FooterHint(h, ["Esc"], m(msg("Close"))),
+                  ),
+                  canPickFolder
+                    ? PlainButton(h, { onPress: CommandPaletteMessage.PressedOpenInFileManager() })
+                        .class(
+                          "shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                        )
+                        .children(m(msg`Open in ${{ app: localFileManagerName(m) }}`))
+                    : // In the footer, so the list keeps its height while message results arrive.
+                      messageSearch.pending &&
+                        items.length > 0 &&
+                        h.span
+                          .class("text-xs text-muted-foreground")
+                          .children(m(msg("Searching messages…"))),
+                ),
+            ),
           ],
         });
       },

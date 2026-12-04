@@ -9,7 +9,7 @@ import {
   DEFAULT_ENVIRONMENT_INFO,
   type OlderSettledPage,
   type FileMatch,
-  type ContentMatch,
+  type ContentSearchResult,
   type ThreadSearchResults,
   SidebarRequestError,
   SidebarApi,
@@ -117,7 +117,8 @@ export const layerMemory = Layer.succeed(SidebarApi, {
   }),
   searchContents: Effect.fn("SidebarApiMemory.searchContents")(function* (_input: unknown) {
     yield* Effect.void;
-    return [] as ReadonlyArray<ContentMatch>;
+    const result: ContentSearchResult = { matches: [], truncated: false };
+    return result;
   }),
   // Memory threads have no worktrees on disk.
   orphanedWorktree: Effect.fn("SidebarApiMemory.orphanedWorktree")(function* (_threadId: ThreadId) {
