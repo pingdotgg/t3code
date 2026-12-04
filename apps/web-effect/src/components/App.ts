@@ -68,6 +68,7 @@ import { ThreadAsk } from "./thread/messages.ts";
 import { parseLinkedPromptReadyToastId } from "./composer/composerState.ts";
 import { PanelAsk } from "./panel/panelRequest.ts";
 import { OpenExternal } from "./pullRequest/listShared.ts";
+import { OpenToastLink, parseOpenLinkToastId } from "./panel/openChangeRequest.ts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   activeThreadOf,
@@ -1215,6 +1216,7 @@ export const AppNoDeps = Html.component({
             return $;
         }
       },
+      PressedToastLink: ($, { toastId }) => $.run(OpenToastLink.make({ toastId })),
       // The device's toast closes once the access list drops the request.
       PressedReplaceLinkedDraft: ($, { threadKey }) =>
         $.evolve(
@@ -1562,6 +1564,12 @@ export const AppNoDeps = Html.component({
                   onPress: AppMessage.PressedReplaceLinkedDraft({ threadKey: linkedThreadKey }),
                 };
               }
+              if (parseOpenLinkToastId(toast.id) !== null) {
+                return {
+                  label: messagesFor(model.locale)(msg("Open link")),
+                  onPress: AppMessage.PressedToastLink({ toastId: toast.id }),
+                };
+              }
               const ref = parseThreadToastId(toast.id);
               return ref === null
                 ? null
@@ -1607,8 +1615,8 @@ export const AppNoDeps = Html.component({
     Component.provide(RunAccessAction.layer),
     Component.provide(PasteAsText.layer),
     Component.provide(OpenLocalWorkspace.layer),
-    Component.provide(Router.Back.layer),
     Component.provide(Router.Forward.layer),
+    Component.provide([OpenToastLink.layer, Router.Back.layer]),
     Component.provide([Confirmations.layer, ImageLightbox.layer, Toaster.layer]),
     Component.provide(
       Layer.mergeAll(LiveShells.layer, LiveServerConfig.layer, LiveClientSettings.layer),

@@ -17,6 +17,8 @@ import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { Toast } from "../../ui/index.ts";
 import { ComposerAsk } from "../composer/composerState.ts";
+import { ResolveChangeRequestLink } from "../panel/openChangeRequest.ts";
+import { PanelAsk } from "../panel/panelRequest.ts";
 import { entryIdOf } from "../thread/threadFind.ts";
 import {
   DeleteSideChat,
@@ -294,5 +296,34 @@ it.effect("leaves the find shortcut to the browser where the server does not sea
       .send(SideChatPaneMessage.PressedFindShortcut())
       .expectNone();
     assert.isFalse(s.model.findOpen);
+  }),
+);
+
+it.effect("opens a commit link pressed in the side chat in its parent's Diff tab", () =>
+  Effect.gen(function* () {
+    const url = "https://github.com/acme/api/commit/0123456789abcdef0123456789abcdef01234567";
+    const ask = PanelAsk.RevealDiff({
+      path: "",
+      scope: "commit:0123456789abcdef0123456789abcdef01234567",
+    });
+    const s = yield* Story.make(SideChatPane, props);
+    s.keepPending("config")
+      .keepPending("client")
+      .keepPending("shells")
+      .loaded("thread", snapshot("Side chat", []))
+      .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: false }))
+      .send(SideChatPaneMessage.PressedChangeRequestLink({ url }))
+      .expectExact(
+        ResolveChangeRequestLink.make({
+          url,
+          environmentId: memoryEnvironmentId,
+          threadId,
+          pullRequestsInApp: true,
+          issuesSupported: false,
+          locale: "en",
+        }),
+      )
+      .resolve(ResolveChangeRequestLink, ask)
+      .emitted(SideChatPaneEvents.RequestedPanelAsk({ ask }));
   }),
 );

@@ -15,7 +15,12 @@ import {
   ThreadDetailsCardEvents,
   ThreadDetailsCardMessage,
 } from "../thread/ThreadDetailsCard.ts";
-import { changeRequestLinkAsk, mayOpenInPanel } from "./openChangeRequest.ts";
+import {
+  changeRequestLinkAsk,
+  mayOpenInPanel,
+  panelHostThread,
+  workspaceCommitOf,
+} from "./openChangeRequest.ts";
 import { PanelAsk } from "./panelRequest.ts";
 
 const project = (id: string, repository: string) =>
@@ -68,6 +73,39 @@ describe("changeRequestLinkAsk", () => {
     assert.isNull(resolve("https://github.com/acme/web/pull/12", { inApp: false }));
     assert.isFalse(mayOpenInPanel("https://example.com/docs"));
     assert.isTrue(mayOpenInPanel("https://github.com/acme/web/pull/12"));
+    // A GitHub Enterprise issue: only a project bound to its host can say it is one.
+    assert.isTrue(mayOpenInPanel("https://ghe.example.com/acme/web/issues/7"));
+  });
+});
+
+describe("commit links (#48573)", () => {
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  it("names a commit in the project's own repository only", () => {
+    assert.isTrue(mayOpenInPanel(`https://github.com/acme/api/commit/${sha}`));
+    assert.strictEqual(
+      workspaceCommitOf(`https://github.com/acme/api/commit/${sha}`, projects[0]),
+      sha,
+    );
+    assert.isNull(workspaceCommitOf(`https://github.com/acme/web/commit/${sha}`, projects[0]));
+    assert.isNull(workspaceCommitOf("https://github.com/acme/api/pull/3", projects[0]));
+  });
+
+  it("opens a side chat's links in its parent's panel", () => {
+    const thread = (id: string, parentThreadId: string | null, sideChat?: boolean) => ({
+      id: ThreadId.make(id),
+      lineage: {
+        parentThreadId: parentThreadId === null ? null : ThreadId.make(parentThreadId),
+        ...(sideChat ? { sideChat } : {}),
+      },
+    });
+    const threads = [
+      thread("parent", null),
+      thread("side", "parent", true),
+      thread("fork", "parent"),
+    ];
+    assert.strictEqual(panelHostThread(threads, ThreadId.make("side")).host?.id, "parent");
+    assert.strictEqual(panelHostThread(threads, ThreadId.make("side")).clicked?.id, "side");
+    assert.strictEqual(panelHostThread(threads, ThreadId.make("fork")).host?.id, "fork");
   });
 });
 

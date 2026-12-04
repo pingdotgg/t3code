@@ -2167,6 +2167,8 @@ export const DiffViewNoDeps = Html.component({
                   });
                 case "RequestedOpenAttachment":
                   return DiffViewMessage.RequestedOpenAttachment({ attachment: event.attachment });
+                case "RequestedPanelAsk":
+                  return requestMessage(event.ask);
               }
             },
           });

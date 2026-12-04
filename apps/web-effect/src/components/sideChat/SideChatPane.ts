@@ -47,7 +47,9 @@ import { Composer } from "../Composer.ts";
 import { ComposerAsk, ComposerRequest } from "../composer/composerState.ts";
 import { FileDropOverlay } from "../composer/FileDropOverlay.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
-import { AttachmentTarget } from "../panel/panelRequest.ts";
+import { OpenExternal } from "../pullRequest/listShared.ts";
+import { ResolveChangeRequestLink } from "../panel/openChangeRequest.ts";
+import { AttachmentTarget, PanelAsk } from "../panel/panelRequest.ts";
 import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
 import { CiteSelectionToolbar, HighlightFindMatches } from "../thread/mounts.ts";
 import {
@@ -175,6 +177,9 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   ComposerHandledRequest: { seq: Schema.Number },
   PressedAttachment: { attachment: AttachmentTarget },
+  /** A pull request, issue or commit link pressed in a message. */
+  PressedChangeRequestLink: { url: Schema.String },
+  ResolvedChangeRequestLink: { ask: PanelAsk },
   /** The find shortcut pressed inside the side chat, which finds in it instead of the thread. */
   PressedFindShortcut: {},
   UpdatedFindQuery: { value: Schema.String },
@@ -203,6 +208,8 @@ export const SideChatPaneEvents = UiSchema.TaggedEnum({
   RequestedAddToChat: { threadId: ThreadId, title: Schema.String },
   /** A sent file pressed in the side chat, which the right panel opens in its own tab. */
   RequestedOpenAttachment: { attachment: AttachmentTarget },
+  /** A link pressed in the side chat, opened in its parent's panel as apps/web's rightPanelHostRef. */
+  RequestedPanelAsk: { ask: PanelAsk },
 });
 export type SideChatPaneEvents = typeof SideChatPaneEvents.Type;
 
@@ -625,6 +632,34 @@ const SideChatPaneBase = Html.component({
     PressedClose: ($) => $.emit(SideChatPaneEvents.RequestedClose()),
     PressedAttachment: ($, { attachment }) =>
       $.emit(SideChatPaneEvents.RequestedOpenAttachment({ attachment })),
+    // A workflow run's embedded side chat has no parent panel to open into.
+    PressedChangeRequestLink: ($, { url }) =>
+      $.props.embedded === true
+        ? $.run(OpenExternal.make({ url }))
+        : $.run(
+            ResolveChangeRequestLink.make({
+              url,
+              environmentId: $.props.environmentId,
+              threadId: $.props.threadId,
+              pullRequestsInApp: Option.match(AsyncResult.value($.queries.client), {
+                onNone: () => true,
+                onSome: (settings) => settings.pullRequestLinksOpenInApp,
+              }),
+              issuesSupported: Option.exists(
+                AsyncResult.value($.queries.config),
+                (config) => config.environment.capabilities.issues === true,
+              ),
+              locale: $.reads.i18n.locale,
+            }).pipe(
+              Command.map((ask) =>
+                ask === null
+                  ? Component.noop
+                  : SideChatPaneMessage.ResolvedChangeRequestLink({ ask }),
+              ),
+            ),
+          ),
+    ResolvedChangeRequestLink: ($, { ask }) =>
+      $.emit(SideChatPaneEvents.RequestedPanelAsk({ ask })),
     FailedAction: ($, { message }) => $.evolve({ actionError: message }),
     // apps/web openThreadFind: the field takes focus with its text selected; asked again while
     // open with a query, find searches again from the first turn on screen.
@@ -884,6 +919,10 @@ const SideChatPaneBase = Html.component({
                             return SideChatPaneMessage.PressedAttachment({
                               attachment: event.attachment,
                             });
+                          case "RequestedOpenChangeRequest":
+                            return SideChatPaneMessage.PressedChangeRequestLink({
+                              url: event.url,
+                            });
                           case "Scrolled":
                             return SideChatPaneMessage.ScrolledTimeline({
                               firstRowId: event.firstRowId,
@@ -1119,6 +1158,7 @@ export const SideChatPane = SideChatPaneBase.pipe(
   Component.provide(Configure.layer),
   Component.provide(DeleteSideChat.layer),
   Component.provide(UpdateQueuedRun.layer),
+  Component.provide(ResolveChangeRequestLink.layer),
   Component.provide([
     LiveThreadSnapshot.layer,
     LiveServerConfig.layer,

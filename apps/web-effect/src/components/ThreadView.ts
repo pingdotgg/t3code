@@ -2413,6 +2413,7 @@ const ThreadViewBase = Html.component({
               threadId: $.props.threadId,
               pullRequestsInApp,
               issuesSupported,
+              locale: $.reads.i18n.locale,
             }).pipe(
               Command.map((resolved) =>
                 resolved === null
