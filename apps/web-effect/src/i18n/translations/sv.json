@@ -5842,6 +5842,7 @@
   "1b724aa461039271": "Neka",
   "24cb27df6ff1c9fc": "Godkänn",
   "dde8a7d665e59257": "Ersätt utkast",
+  "a480b18658a30b68": "Öppna länk",
   "c14ef1651db95d7f": "Öppna tråd",
   "e80ac53c256085a3": "Filer",
   "caf7a1789f8821a8": "Träffar",
@@ -6706,8 +6707,13 @@
   "e9afc8b777d5ad22": "Den här körningen finns inte här",
   "a5ded4534dd82f8b": "Den här miljön har ingen körning med den länken.",
   "0b41a579c39102d5": "Tillbaka till körningarna",
+  "cfb5a6c51e948b3f": "Länken säger inte vilken körning det kommer från.",
+  "c39d3d15fe08b066": "Körningen listar det inte längre.",
   "d589e2a19b300334": "Back to run",
   "e47fca62e87bca7c": "Back to question",
+  "e9fa2a9e07bc739a": "Öppna på en egen sida",
+  "43940245d18474c4": "Öppna på webben",
+  "5b2d286c615193ef": "Länkat objekt",
   "91dd9851247de1ac": "den här miljön",
   "fe37795066feca8e": "Inga arbetsflödeskörningar än",
   "7ea92c9f6ce668b2": [
@@ -8274,11 +8280,6 @@
   "4fcbe53002c54c39": "Kunde inte ändra tilldelade",
   "f0f60d747f7bcd07": "Ärendet kunde inte uppdateras",
   "2da58fddcaa153d6": [["title"], ". ", ["detail"]],
-  "99e4f2999fecdf97": "Länka ärendet till en tråd",
-  "06bdcfa05cbfd906": "Välj en tråd",
-  "113f80410a1d881b": "Sök trådar eller projekt...",
-  "7a306dd1d44fa082": "Inga aktiva trådar hittades.",
-  "6f52b9fcf6a3b509": "Länkad",
   "320bac1830ec4217": "Äldre kommentarer kunde inte läsas",
   "8b025c5face1b204": "Kunde inte länka ärendet",
   "483ba9a20f8226cc": "Kunde inte läsa in det här ärendet",
@@ -8322,6 +8323,22 @@
   "bd9638c8c6126488": "Svara kunden",
   "6a66deb361123960": "Publicerar kommentar",
   "75a44bdd14d5f8f2": "Kommentera",
+  "99e4f2999fecdf97": "Länka ärendet till en tråd",
+  "4fb8f22ba6bb3b31": "Sökningen misslyckades",
+  "b66e83c1f6197b4b": [
+    "Inga aktiva trådar på ",
+    ["environment"],
+    ". Trådar i andra miljöer kan inte länkas här."
+  ],
+  "d49eb2064ba977da": [
+    "Inga matchande aktiva trådar på ",
+    ["environment"],
+    ". Trådar i andra miljöer kan inte länkas här."
+  ],
+  "7a306dd1d44fa082": "Inga aktiva trådar hittades.",
+  "06bdcfa05cbfd906": "Välj en tråd",
+  "113f80410a1d881b": "Sök trådar eller projekt...",
+  "6f52b9fcf6a3b509": "Länkad",
   "6df8a4887307f8cb": "För stor för att kopiera.",
   "36ece9a6a959f73c": "Kunde inte starta kloningen.",
   "4dab407e4b5bb516": "Välj en mapp på den andra datorn.",
@@ -8527,6 +8544,34 @@
   "f0e72f780902f355": "Pull request-URL eller #42",
   "ec4bf0bce12d6b9c": "Länkar...",
   "3e42814d5a07cf27": "Länka",
+  "b22081731a91c44d": [
+    ["results"],
+    "+ resultat i ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
+  ],
+  "3a11ba8042e776cd": [
+    ["results"],
+    " resultat i ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
+  ],
   "540d71acaee1e158": "T3 Code kunde inte öppna en ny tråd.",
   "303ee22b55e168c0": ["Ta med ", ["path"]],
   "89a3fea6475d9385": ["Öppna ", ["path"], " i redigeraren"],
@@ -8689,6 +8734,7 @@
   "a6eca6c52b605d23": "Den här tråden har inga länkade objekt.",
   "386a6a7a91f8971f": "Tillgängligt från en tråd.",
   "a431afada3e32d25": "Tillgängligt efter det första meddelandet.",
+  "c60e1bdea6022614": "Den här commiten finns inte i trådens arbetsyta",
   "28d98f7503ffc06c": ["L", ["start"], " (före)"],
   "f5891060a52467c2": ["L", ["start"], " till L", ["end"], " (före)"],
   "f6297a96d28466a3": ["L", ["start"], " till L", ["end"]],
@@ -9571,6 +9617,7 @@
   ],
   "832f247e367dae53": "Visa äldsta aktivitet först",
   "97c62fbe95afd1cf": "Visa nyaste aktivitet först",
+  "e83073ccb3b6534b": "Länka pull request till en tråd",
   "b4c1ea2f33787ddd": "En avvägning att väga",
   "77e43456845c79a6": "Ett kontrakt att kontrollera",
   "3e2bfa1bf4ad5551": "Ett produktbeslut",
@@ -9878,7 +9925,6 @@
   "01ae2533bad86ff9": "Skapade av mig",
   "aa33f1bf18961089": "Granskning begärd",
   "37305383d6d62f7a": "Andra",
-  "e83073ccb3b6534b": "Länka pull request till en tråd",
   "b60c6f5596506089": "Stack auto-merge cancelled",
   "30f9faf608c0b074": [
     [
@@ -14950,7 +14996,6 @@
       }
     ]
   ],
-  "4fb8f22ba6bb3b31": "Sökningen misslyckades",
   "4764ea56fa675e1b": "Sök i tråden",
   "a2b6a9bf7a33afb7": "Byt projektmapp",
   "16b4c53c12aac779": "Välj mapp",
@@ -15371,15 +15416,6 @@
   "99ea5dbc8f83247c": "Avbryt ny fil",
   "627992fe27dda741": "Inga arbetsflöden än. Skapa den första filen här, eller be en agent skriva en i den mappen.",
   "3a7cb50c01031bdc": "Definierar inga arbetsflöden",
-  "9dfd96ff959515b2": "Agent",
-  "994e0d1af89fc587": [["step"], " · transkript"],
-  "eea8f9ab48458d90": "Öppet bredvid körningen",
-  "fde4e843d123ffe2": "Stäng flik",
-  "4d5b104acfa26dae": "Öppna som en hel tråd",
-  "e9fa2a9e07bc739a": "Öppna på en egen sida",
-  "8d190462c2dd9550": "Stäng panelen",
-  "cfb5a6c51e948b3f": "Länken säger inte vilken körning det kommer från.",
-  "c39d3d15fe08b066": "Körningen listar det inte längre.",
   "2d6ab186583e49a7": "i kö, näst på tur",
   "3b6b67cac10b6869": [
     [

@@ -5891,6 +5891,7 @@
   "1b724aa461039271": "Negar",
   "24cb27df6ff1c9fc": "Aprovar",
   "dde8a7d665e59257": "Substituir rascunho",
+  "a480b18658a30b68": "Abrir link",
   "c14ef1651db95d7f": "Abrir thread",
   "e80ac53c256085a3": "Arquivos",
   "caf7a1789f8821a8": "Resultados",
@@ -6766,8 +6767,13 @@
   "e9afc8b777d5ad22": "Esta execução não está aqui",
   "a5ded4534dd82f8b": "Este ambiente não tem nenhuma execução com esse link.",
   "0b41a579c39102d5": "Voltar às execuções",
+  "cfb5a6c51e948b3f": "Este link não diz de qual execução isto vem.",
+  "c39d3d15fe08b066": "Esta execução não o lista mais.",
   "d589e2a19b300334": "Back to run",
   "e47fca62e87bca7c": "Back to question",
+  "e9fa2a9e07bc739a": "Abrir na própria página",
+  "43940245d18474c4": "Abrir na web",
+  "5b2d286c615193ef": "Item vinculado",
   "91dd9851247de1ac": "este ambiente",
   "fe37795066feca8e": "Nenhuma execução de workflow ainda",
   "7ea92c9f6ce668b2": [
@@ -8336,11 +8342,6 @@
   "4fcbe53002c54c39": "Não foi possível alterar os responsáveis",
   "f0f60d747f7bcd07": "Não foi possível atualizar a issue",
   "2da58fddcaa153d6": [["title"], ". ", ["detail"]],
-  "99e4f2999fecdf97": "Vincular a issue a uma thread",
-  "06bdcfa05cbfd906": "Escolha uma thread",
-  "113f80410a1d881b": "Pesquisar threads ou projetos...",
-  "7a306dd1d44fa082": "Nenhuma thread ativa encontrada.",
-  "6f52b9fcf6a3b509": "Vinculada",
   "320bac1830ec4217": "Não foi possível ler os comentários mais antigos",
   "8b025c5face1b204": "Não foi possível vincular a issue",
   "483ba9a20f8226cc": "Não foi possível carregar esta issue",
@@ -8384,6 +8385,22 @@
   "bd9638c8c6126488": "Responder ao cliente",
   "6a66deb361123960": "Publicando comentário",
   "75a44bdd14d5f8f2": "Comentar",
+  "99e4f2999fecdf97": "Vincular a issue a uma thread",
+  "4fb8f22ba6bb3b31": "Falha na pesquisa",
+  "b66e83c1f6197b4b": [
+    "Nenhuma thread ativa em ",
+    ["environment"],
+    ". Threads de outros ambientes não podem ser vinculadas aqui."
+  ],
+  "d49eb2064ba977da": [
+    "Nenhuma thread ativa corresponde à busca em ",
+    ["environment"],
+    ". Threads de outros ambientes não podem ser vinculadas aqui."
+  ],
+  "7a306dd1d44fa082": "Nenhuma thread ativa encontrada.",
+  "06bdcfa05cbfd906": "Escolha uma thread",
+  "113f80410a1d881b": "Pesquisar threads ou projetos...",
+  "6f52b9fcf6a3b509": "Vinculada",
   "6df8a4887307f8cb": "Grande demais para copiar.",
   "36ece9a6a959f73c": "Não foi possível iniciar o clone.",
   "4dab407e4b5bb516": "Escolha uma pasta na outra máquina.",
@@ -8593,6 +8610,45 @@
   "f0e72f780902f355": "URL do pull request ou #42",
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
+  "b22081731a91c44d": [
+    "Mais de ",
+    ["results"],
+    " resultados",
+    " em ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "arquivo",
+        "other": "arquivos"
+      }
+    ]
+  ],
+  "3a11ba8042e776cd": [
+    ["results"],
+    " ",
+    [
+      "resultCount",
+      "plural",
+      {
+        "one": "resultado",
+        "other": "resultados"
+      }
+    ],
+    " em ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "arquivo",
+        "other": "arquivos"
+      }
+    ]
+  ],
   "540d71acaee1e158": "O T3 Code não conseguiu abrir uma nova thread.",
   "303ee22b55e168c0": ["Incluir ", ["path"]],
   "89a3fea6475d9385": ["Abrir ", ["path"], " no editor"],
@@ -8755,6 +8811,7 @@
   "a6eca6c52b605d23": "Esta thread não tem itens vinculados.",
   "386a6a7a91f8971f": "Disponível a partir de uma thread.",
   "a431afada3e32d25": "Disponível após a primeira mensagem.",
+  "c60e1bdea6022614": "Este commit não está no workspace da thread",
   "28d98f7503ffc06c": ["L", ["start"], " (antes)"],
   "f5891060a52467c2": ["L", ["start"], " a L", ["end"], " (antes)"],
   "f6297a96d28466a3": ["L", ["start"], " a L", ["end"]],
@@ -9637,6 +9694,7 @@
   ],
   "832f247e367dae53": "Mostrar a atividade mais antiga primeiro",
   "97c62fbe95afd1cf": "Mostrar a atividade mais recente primeiro",
+  "e83073ccb3b6534b": "Vincular pull request a uma thread",
   "b4c1ea2f33787ddd": "Um tradeoff a ponderar",
   "77e43456845c79a6": "Um contrato a verificar",
   "3e2bfa1bf4ad5551": "Uma decisão de produto",
@@ -9938,7 +9996,6 @@
   "01ae2533bad86ff9": "De sua autoria",
   "aa33f1bf18961089": "Revisão solicitada",
   "37305383d6d62f7a": "Outros",
-  "e83073ccb3b6534b": "Vincular pull request a uma thread",
   "b60c6f5596506089": "Stack auto-merge cancelled",
   "30f9faf608c0b074": [
     [
@@ -15072,7 +15129,6 @@
       }
     ]
   ],
-  "4fb8f22ba6bb3b31": "Falha na pesquisa",
   "4764ea56fa675e1b": "Localizar na thread",
   "a2b6a9bf7a33afb7": "Alterar pasta do projeto",
   "16b4c53c12aac779": "Escolher pasta",
@@ -15513,15 +15569,6 @@
   "99ea5dbc8f83247c": "Cancelar novo arquivo",
   "627992fe27dda741": "Nenhum workflow ainda. Crie o primeiro arquivo aqui ou peça a um agente para escrever um nessa pasta.",
   "3a7cb50c01031bdc": "Não define nenhum workflow",
-  "9dfd96ff959515b2": "Agente",
-  "994e0d1af89fc587": [["step"], " · transcrição"],
-  "eea8f9ab48458d90": "Aberto ao lado da execução",
-  "fde4e843d123ffe2": "Fechar aba",
-  "4d5b104acfa26dae": "Abrir como thread completa",
-  "e9fa2a9e07bc739a": "Abrir na própria página",
-  "8d190462c2dd9550": "Fechar o painel",
-  "cfb5a6c51e948b3f": "Este link não diz de qual execução isto vem.",
-  "c39d3d15fe08b066": "Esta execução não o lista mais.",
   "2d6ab186583e49a7": "na fila, o próximo",
   "3b6b67cac10b6869": [
     [

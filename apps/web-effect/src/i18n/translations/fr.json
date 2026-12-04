@@ -5924,6 +5924,7 @@
   "1b724aa461039271": "Refuser",
   "24cb27df6ff1c9fc": "Approuver",
   "dde8a7d665e59257": "Remplacer le brouillon",
+  "a480b18658a30b68": "Ouvrir le lien",
   "c14ef1651db95d7f": "Ouvrir le fil",
   "e80ac53c256085a3": "Fichiers",
   "caf7a1789f8821a8": "Correspondances",
@@ -6810,8 +6811,13 @@
   "e9afc8b777d5ad22": "Cette exécution n’est pas ici",
   "a5ded4534dd82f8b": "Cet environnement n’a aucune exécution associée à ce lien.",
   "0b41a579c39102d5": "Retour aux exécutions",
+  "cfb5a6c51e948b3f": "Ce lien n’indique pas de quelle exécution cela provient.",
+  "c39d3d15fe08b066": "Cette exécution ne le mentionne plus.",
   "d589e2a19b300334": "Back to run",
   "e47fca62e87bca7c": "Back to question",
+  "e9fa2a9e07bc739a": "Ouvrir sur sa propre page",
+  "43940245d18474c4": "Ouvrir sur le web",
+  "5b2d286c615193ef": "Élément lié",
   "91dd9851247de1ac": "cet environnement",
   "fe37795066feca8e": "Aucune exécution de workflow pour l’instant",
   "7ea92c9f6ce668b2": [
@@ -8390,11 +8396,6 @@
   "4fcbe53002c54c39": "Impossible de modifier les assignés",
   "f0f60d747f7bcd07": "Le ticket n’a pas pu être mis à jour",
   "2da58fddcaa153d6": [["title"], ". ", ["detail"]],
-  "99e4f2999fecdf97": "Associer le ticket à un fil",
-  "06bdcfa05cbfd906": "Choisir un fil",
-  "113f80410a1d881b": "Rechercher des fils ou des projets...",
-  "7a306dd1d44fa082": "Aucun fil actif trouvé.",
-  "6f52b9fcf6a3b509": "Associé",
   "320bac1830ec4217": "Les commentaires plus anciens n’ont pas pu être lus",
   "8b025c5face1b204": "Impossible d’associer le ticket",
   "483ba9a20f8226cc": "Impossible de charger ce ticket",
@@ -8438,6 +8439,22 @@
   "bd9638c8c6126488": "Répondre au client",
   "6a66deb361123960": "Publication du commentaire",
   "75a44bdd14d5f8f2": "Commenter",
+  "99e4f2999fecdf97": "Associer le ticket à un fil",
+  "4fb8f22ba6bb3b31": "Échec de la recherche",
+  "b66e83c1f6197b4b": [
+    "Aucun fil actif sur ",
+    ["environment"],
+    ". Les fils d’autres environnements ne peuvent pas être associés ici."
+  ],
+  "d49eb2064ba977da": [
+    "Aucun fil actif correspondant à la recherche sur ",
+    ["environment"],
+    ". Les fils d’autres environnements ne peuvent pas être associés ici."
+  ],
+  "7a306dd1d44fa082": "Aucun fil actif trouvé.",
+  "06bdcfa05cbfd906": "Choisir un fil",
+  "113f80410a1d881b": "Rechercher des fils ou des projets...",
+  "6f52b9fcf6a3b509": "Associé",
   "6df8a4887307f8cb": "Trop volumineux pour être copié.",
   "36ece9a6a959f73c": "Impossible de lancer le clonage.",
   "4dab407e4b5bb516": "Choisissez un dossier sur l’autre machine.",
@@ -8651,6 +8668,45 @@
   "f0e72f780902f355": "URL de la pull request ou #42",
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
+  "b22081731a91c44d": [
+    "Plus de ",
+    ["results"],
+    " résultats",
+    " dans ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fichier",
+        "other": "fichiers"
+      }
+    ]
+  ],
+  "3a11ba8042e776cd": [
+    ["results"],
+    " ",
+    [
+      "resultCount",
+      "plural",
+      {
+        "one": "résultat",
+        "other": "résultats"
+      }
+    ],
+    " dans ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fichier",
+        "other": "fichiers"
+      }
+    ]
+  ],
   "540d71acaee1e158": "T3 Code n’a pas pu ouvrir de nouveau fil.",
   "303ee22b55e168c0": ["Inclure ", ["path"]],
   "89a3fea6475d9385": ["Ouvrir ", ["path"], " dans l’éditeur"],
@@ -8813,6 +8869,7 @@
   "a6eca6c52b605d23": "Ce fil n’a aucun élément associé.",
   "386a6a7a91f8971f": "Disponible depuis un fil.",
   "a431afada3e32d25": "Disponible après le premier message.",
+  "c60e1bdea6022614": "Ce commit n’est pas dans l’espace de travail du fil",
   "28d98f7503ffc06c": ["L", ["start"], " (avant)"],
   "f5891060a52467c2": ["L", ["start"], " à L", ["end"], " (avant)"],
   "f6297a96d28466a3": ["L", ["start"], " à L", ["end"]],
@@ -9704,6 +9761,7 @@
   ],
   "832f247e367dae53": "Afficher l’activité la plus ancienne en premier",
   "97c62fbe95afd1cf": "Afficher l’activité la plus récente en premier",
+  "e83073ccb3b6534b": "Associer une pull request à un fil",
   "b4c1ea2f33787ddd": "Un compromis à évaluer",
   "77e43456845c79a6": "Un contrat à vérifier",
   "3e2bfa1bf4ad5551": "Une décision produit",
@@ -10008,7 +10066,6 @@
   "01ae2533bad86ff9": "Créées par moi",
   "aa33f1bf18961089": "Revue demandée",
   "37305383d6d62f7a": "Autres",
-  "e83073ccb3b6534b": "Associer une pull request à un fil",
   "b60c6f5596506089": "Stack auto-merge cancelled",
   "30f9faf608c0b074": [
     [
@@ -15137,7 +15194,6 @@
       }
     ]
   ],
-  "4fb8f22ba6bb3b31": "Échec de la recherche",
   "4764ea56fa675e1b": "Rechercher dans le fil",
   "a2b6a9bf7a33afb7": "Changer le dossier du projet",
   "16b4c53c12aac779": "Choisir un dossier",
@@ -15579,15 +15635,6 @@
   "99ea5dbc8f83247c": "Annuler le nouveau fichier",
   "627992fe27dda741": "Aucun workflow pour l’instant. Créez le premier fichier ici ou demandez à un agent d’en écrire un dans ce dossier.",
   "3a7cb50c01031bdc": "Ne définit aucun workflow",
-  "9dfd96ff959515b2": "Agent",
-  "994e0d1af89fc587": [["step"], " · transcription"],
-  "eea8f9ab48458d90": "Ouvert à côté de l’exécution",
-  "fde4e843d123ffe2": "Fermer l’onglet",
-  "4d5b104acfa26dae": "Ouvrir comme fil complet",
-  "e9fa2a9e07bc739a": "Ouvrir sur sa propre page",
-  "8d190462c2dd9550": "Fermer le panneau",
-  "cfb5a6c51e948b3f": "Ce lien n’indique pas de quelle exécution cela provient.",
-  "c39d3d15fe08b066": "Cette exécution ne le mentionne plus.",
   "2d6ab186583e49a7": "en attente, le prochain",
   "3b6b67cac10b6869": [
     [

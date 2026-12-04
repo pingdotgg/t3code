@@ -6564,6 +6564,7 @@
   "1b724aa461039271": "Odrzuć",
   "24cb27df6ff1c9fc": "Zatwierdź",
   "dde8a7d665e59257": "Zastąp wersję roboczą",
+  "a480b18658a30b68": "Otwórz link",
   "c14ef1651db95d7f": "Otwórz wątek",
   "e80ac53c256085a3": "Pliki",
   "caf7a1789f8821a8": "Dopasowania",
@@ -7463,8 +7464,13 @@
   "e9afc8b777d5ad22": "Tego uruchomienia tu nie ma",
   "a5ded4534dd82f8b": "To środowisko nie ma uruchomienia o tym linku.",
   "0b41a579c39102d5": "Wróć do uruchomień",
+  "cfb5a6c51e948b3f": "Ten link nie wskazuje, z którego uruchomienia to pochodzi.",
+  "c39d3d15fe08b066": "To uruchomienie już go nie listuje.",
   "d589e2a19b300334": "Back to run",
   "e47fca62e87bca7c": "Back to question",
+  "e9fa2a9e07bc739a": "Otwórz na osobnej stronie",
+  "43940245d18474c4": "Otwórz w przeglądarce",
+  "5b2d286c615193ef": "Powiązany element",
   "91dd9851247de1ac": "to środowisko",
   "fe37795066feca8e": "Nie ma jeszcze uruchomień workflowów",
   "7ea92c9f6ce668b2": [
@@ -9057,11 +9063,6 @@
   "4fcbe53002c54c39": "Nie udało się zmienić przypisanych",
   "f0f60d747f7bcd07": "Nie udało się zaktualizować zgłoszenia",
   "2da58fddcaa153d6": [["title"], ". ", ["detail"]],
-  "99e4f2999fecdf97": "Podlinkuj zgłoszenie do wątku",
-  "06bdcfa05cbfd906": "Wybierz wątek",
-  "113f80410a1d881b": "Szukaj wątków lub projektów...",
-  "7a306dd1d44fa082": "Nie znaleziono aktywnych wątków.",
-  "6f52b9fcf6a3b509": "Powiązane",
   "320bac1830ec4217": "Nie udało się odczytać starszych komentarzy",
   "8b025c5face1b204": "Nie udało się podlinkować zgłoszenia",
   "483ba9a20f8226cc": "Nie udało się wczytać tego zgłoszenia",
@@ -9107,6 +9108,22 @@
   "bd9638c8c6126488": "Odpowiedz klientowi",
   "6a66deb361123960": "Publikowanie komentarza",
   "75a44bdd14d5f8f2": "Komentarz",
+  "99e4f2999fecdf97": "Podlinkuj zgłoszenie do wątku",
+  "4fb8f22ba6bb3b31": "Wyszukiwanie nie powiodło się",
+  "b66e83c1f6197b4b": [
+    "Brak aktywnych wątków na ",
+    ["environment"],
+    ". Wątków z innych środowisk nie można tu powiązać."
+  ],
+  "d49eb2064ba977da": [
+    "Brak pasujących aktywnych wątków na ",
+    ["environment"],
+    ". Wątków z innych środowisk nie można tu powiązać."
+  ],
+  "7a306dd1d44fa082": "Nie znaleziono aktywnych wątków.",
+  "06bdcfa05cbfd906": "Wybierz wątek",
+  "113f80410a1d881b": "Szukaj wątków lub projektów...",
+  "6f52b9fcf6a3b509": "Powiązane",
   "6df8a4887307f8cb": "Za duże do skopiowania.",
   "36ece9a6a959f73c": "Nie udało się rozpocząć klonowania.",
   "4dab407e4b5bb516": "Wybierz folder na drugim komputerze.",
@@ -9344,6 +9361,50 @@
   "f0e72f780902f355": "Adres URL pull requesta lub #42",
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
+  "b22081731a91c44d": [
+    ["results"],
+    "+ wyników",
+    " w ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "pliku",
+        "few": "plikach",
+        "many": "plikach",
+        "other": "pliku"
+      }
+    ]
+  ],
+  "3a11ba8042e776cd": [
+    ["results"],
+    " ",
+    [
+      "resultCount",
+      "plural",
+      {
+        "one": "wynik",
+        "few": "wyniki",
+        "many": "wyników",
+        "other": "wyniku"
+      }
+    ],
+    " w ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "pliku",
+        "few": "plikach",
+        "many": "plikach",
+        "other": "pliku"
+      }
+    ]
+  ],
   "540d71acaee1e158": "T3 Code nie mógł otworzyć nowego wątku.",
   "303ee22b55e168c0": ["Uwzględnij ", ["path"]],
   "89a3fea6475d9385": ["Otwórz ", ["path"], " w edytorze"],
@@ -9516,6 +9577,7 @@
   "a6eca6c52b605d23": "Ten wątek nie ma powiązanych elementów.",
   "386a6a7a91f8971f": "Dostępne z wątku.",
   "a431afada3e32d25": "Dostępne po pierwszej wiadomości.",
+  "c60e1bdea6022614": "Ten commit nie znajduje się w obszarze roboczym wątku",
   "28d98f7503ffc06c": ["L", ["start"], " (przed)"],
   "f5891060a52467c2": ["L", ["start"], " do L", ["end"], " (przed)"],
   "f6297a96d28466a3": ["L", ["start"], " do L", ["end"]],
@@ -10565,6 +10627,7 @@
   ],
   "832f247e367dae53": "Pokazuj najpierw najstarszą aktywność",
   "97c62fbe95afd1cf": "Pokazuj najpierw najnowszą aktywność",
+  "e83073ccb3b6534b": "Powiąż pull request z wątkiem",
   "b4c1ea2f33787ddd": "Kompromis do rozważenia",
   "77e43456845c79a6": "Kontrakt do sprawdzenia",
   "3e2bfa1bf4ad5551": "Decyzja produktowa",
@@ -10861,7 +10924,6 @@
   "01ae2533bad86ff9": "Autorstwo",
   "aa33f1bf18961089": "Zażądano przeglądu",
   "37305383d6d62f7a": "Pozostali",
-  "e83073ccb3b6534b": "Powiąż pull request z wątkiem",
   "b60c6f5596506089": "Stack auto-merge cancelled",
   "30f9faf608c0b074": [
     [
@@ -16316,7 +16378,6 @@
       }
     ]
   ],
-  "4fb8f22ba6bb3b31": "Wyszukiwanie nie powiodło się",
   "4764ea56fa675e1b": "Znajdź w wątku",
   "a2b6a9bf7a33afb7": "Zmień folder projektu",
   "16b4c53c12aac779": "Wybierz folder",
@@ -16756,15 +16817,6 @@
   "99ea5dbc8f83247c": "Anuluj nowy plik",
   "627992fe27dda741": "Nie ma jeszcze workflowów. Utwórz tu pierwszy plik albo poproś agenta, żeby napisał jeden w tym folderze.",
   "3a7cb50c01031bdc": "Nie definiuje workflowów",
-  "9dfd96ff959515b2": "Agent",
-  "994e0d1af89fc587": [["step"], " · transkrypt"],
-  "eea8f9ab48458d90": "Otwórz obok uruchomienia",
-  "fde4e843d123ffe2": "Zamknij kartę",
-  "4d5b104acfa26dae": "Otwórz jako pełny wątek",
-  "e9fa2a9e07bc739a": "Otwórz na osobnej stronie",
-  "8d190462c2dd9550": "Zamknij panel",
-  "cfb5a6c51e948b3f": "Ten link nie wskazuje, z którego uruchomienia to pochodzi.",
-  "c39d3d15fe08b066": "To uruchomienie już go nie listuje.",
   "2d6ab186583e49a7": "w kolejce, jako następne",
   "3b6b67cac10b6869": [
     [

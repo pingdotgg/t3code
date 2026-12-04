@@ -5750,6 +5750,7 @@
   "1b724aa461039271": "Deny",
   "24cb27df6ff1c9fc": "Approve",
   "dde8a7d665e59257": "Replace draft",
+  "a480b18658a30b68": "Open link",
   "c14ef1651db95d7f": "Open thread",
   "e80ac53c256085a3": "Files",
   "caf7a1789f8821a8": "Matches",
@@ -6604,8 +6605,13 @@
   "e9afc8b777d5ad22": "This run is not here",
   "a5ded4534dd82f8b": "This environment has no run with that link.",
   "0b41a579c39102d5": "Back to the runs",
+  "cfb5a6c51e948b3f": "This link does not say which run this is from.",
+  "c39d3d15fe08b066": "This run no longer lists it.",
   "d589e2a19b300334": "Back to run",
   "e47fca62e87bca7c": "Back to question",
+  "e9fa2a9e07bc739a": "Open on its own page",
+  "43940245d18474c4": "Open on the web",
+  "5b2d286c615193ef": "Linked item",
   "91dd9851247de1ac": "this environment",
   "fe37795066feca8e": "No workflow runs yet",
   "7ea92c9f6ce668b2": [
@@ -8132,11 +8138,6 @@
   "4fcbe53002c54c39": "Could not change assignees",
   "f0f60d747f7bcd07": "The issue could not be updated",
   "2da58fddcaa153d6": [["title"], ". ", ["detail"]],
-  "99e4f2999fecdf97": "Link issue to a thread",
-  "06bdcfa05cbfd906": "Choose a thread",
-  "113f80410a1d881b": "Search threads or projects...",
-  "7a306dd1d44fa082": "No active threads found.",
-  "6f52b9fcf6a3b509": "Linked",
   "320bac1830ec4217": "Older comments could not be read",
   "8b025c5face1b204": "Could not link the issue",
   "483ba9a20f8226cc": "Could not load this issue",
@@ -8180,6 +8181,22 @@
   "bd9638c8c6126488": "Reply to customer",
   "6a66deb361123960": "Posting comment",
   "75a44bdd14d5f8f2": "Comment",
+  "99e4f2999fecdf97": "Link issue to a thread",
+  "4fb8f22ba6bb3b31": "Search failed",
+  "b66e83c1f6197b4b": [
+    "No active threads on ",
+    ["environment"],
+    ". Threads on other environments can't be linked here."
+  ],
+  "d49eb2064ba977da": [
+    "No matching active threads on ",
+    ["environment"],
+    ". Threads on other environments can't be linked here."
+  ],
+  "7a306dd1d44fa082": "No active threads found.",
+  "06bdcfa05cbfd906": "Choose a thread",
+  "113f80410a1d881b": "Search threads or projects...",
+  "6f52b9fcf6a3b509": "Linked",
   "6df8a4887307f8cb": "Too large to copy.",
   "36ece9a6a959f73c": "Could not start the clone.",
   "4dab407e4b5bb516": "Choose a folder on the other machine.",
@@ -8385,6 +8402,43 @@
   "f0e72f780902f355": "Pull request URL or #42",
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
+  "b22081731a91c44d": [
+    ["results"],
+    "+ results in ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "file",
+        "other": "files"
+      }
+    ]
+  ],
+  "3a11ba8042e776cd": [
+    ["results"],
+    " ",
+    [
+      "resultCount",
+      "plural",
+      {
+        "one": "result",
+        "other": "results"
+      }
+    ],
+    " in ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "file",
+        "other": "files"
+      }
+    ]
+  ],
   "540d71acaee1e158": "T3 Code could not open a new thread.",
   "303ee22b55e168c0": ["Include ", ["path"]],
   "89a3fea6475d9385": ["Open ", ["path"], " in editor"],
@@ -8547,6 +8601,7 @@
   "a6eca6c52b605d23": "This thread has no linked items.",
   "386a6a7a91f8971f": "Available from a thread.",
   "a431afada3e32d25": "Available after the first message.",
+  "c60e1bdea6022614": "This commit is not in the thread's workspace",
   "28d98f7503ffc06c": ["L", ["start"], " (before)"],
   "f5891060a52467c2": ["L", ["start"], " to L", ["end"], " (before)"],
   "f6297a96d28466a3": ["L", ["start"], " to L", ["end"]],
@@ -9447,6 +9502,7 @@
   ],
   "832f247e367dae53": "Show oldest activity first",
   "97c62fbe95afd1cf": "Show newest activity first",
+  "e83073ccb3b6534b": "Link pull request to a thread",
   "b4c1ea2f33787ddd": "A tradeoff to weigh",
   "77e43456845c79a6": "A contract to check",
   "3e2bfa1bf4ad5551": "A product call",
@@ -9735,7 +9791,6 @@
   "01ae2533bad86ff9": "Authored",
   "aa33f1bf18961089": "Review requested",
   "37305383d6d62f7a": "Others",
-  "e83073ccb3b6534b": "Link pull request to a thread",
   "b60c6f5596506089": "Stack auto-merge cancelled",
   "30f9faf608c0b074": [
     [
@@ -14744,7 +14799,6 @@
       }
     ]
   ],
-  "4fb8f22ba6bb3b31": "Search failed",
   "4764ea56fa675e1b": "Find in thread",
   "a2b6a9bf7a33afb7": "Change project folder",
   "16b4c53c12aac779": "Choose folder",
@@ -15183,15 +15237,6 @@
   "99ea5dbc8f83247c": "Cancel new file",
   "627992fe27dda741": "No workflows yet. Make the first file here, or ask an agent to write one in that folder.",
   "3a7cb50c01031bdc": "Defines no workflows",
-  "9dfd96ff959515b2": "Agent",
-  "994e0d1af89fc587": [["step"], " · transcript"],
-  "eea8f9ab48458d90": "Open beside the run",
-  "fde4e843d123ffe2": "Close tab",
-  "4d5b104acfa26dae": "Open as a full thread",
-  "e9fa2a9e07bc739a": "Open on its own page",
-  "8d190462c2dd9550": "Close the pane",
-  "cfb5a6c51e948b3f": "This link does not say which run this is from.",
-  "c39d3d15fe08b066": "This run no longer lists it.",
   "2d6ab186583e49a7": "queued, next in line",
   "3b6b67cac10b6869": [
     [

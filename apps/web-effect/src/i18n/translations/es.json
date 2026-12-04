@@ -5887,6 +5887,7 @@
   "1b724aa461039271": "Denegar",
   "24cb27df6ff1c9fc": "Aprobar",
   "dde8a7d665e59257": "Reemplazar borrador",
+  "a480b18658a30b68": "Abrir enlace",
   "c14ef1651db95d7f": "Abrir hilo",
   "e80ac53c256085a3": "Archivos",
   "caf7a1789f8821a8": "Coincidencias",
@@ -6761,8 +6762,13 @@
   "e9afc8b777d5ad22": "Esta ejecución no está aquí",
   "a5ded4534dd82f8b": "Este entorno no tiene ninguna ejecución con ese enlace.",
   "0b41a579c39102d5": "Volver a las ejecuciones",
+  "cfb5a6c51e948b3f": "Este enlace no indica de qué ejecución proviene.",
+  "c39d3d15fe08b066": "Esta ejecución ya no lo incluye.",
   "d589e2a19b300334": "Back to run",
   "e47fca62e87bca7c": "Back to question",
+  "e9fa2a9e07bc739a": "Abrir en su propia página",
+  "43940245d18474c4": "Abrir en la web",
+  "5b2d286c615193ef": "Elemento vinculado",
   "91dd9851247de1ac": "este entorno",
   "fe37795066feca8e": "Aún no hay ejecuciones de flujos de trabajo",
   "7ea92c9f6ce668b2": [
@@ -8342,11 +8348,6 @@
   "4fcbe53002c54c39": "No se pudieron cambiar los asignados",
   "f0f60d747f7bcd07": "No se pudo actualizar la issue",
   "2da58fddcaa153d6": [["title"], ". ", ["detail"]],
-  "99e4f2999fecdf97": "Vincular la issue a un hilo",
-  "06bdcfa05cbfd906": "Elige un hilo",
-  "113f80410a1d881b": "Buscar hilos o proyectos...",
-  "7a306dd1d44fa082": "No se encontraron hilos activos.",
-  "6f52b9fcf6a3b509": "Vinculado",
   "320bac1830ec4217": "No se pudieron leer los comentarios anteriores",
   "8b025c5face1b204": "No se pudo vincular la issue",
   "483ba9a20f8226cc": "No se pudo cargar esta issue",
@@ -8390,6 +8391,22 @@
   "bd9638c8c6126488": "Responder al cliente",
   "6a66deb361123960": "Publicando comentario",
   "75a44bdd14d5f8f2": "Comentar",
+  "99e4f2999fecdf97": "Vincular la issue a un hilo",
+  "4fb8f22ba6bb3b31": "Falló la búsqueda",
+  "b66e83c1f6197b4b": [
+    "No hay hilos activos en ",
+    ["environment"],
+    ". Los hilos de otros entornos no se pueden vincular aquí."
+  ],
+  "d49eb2064ba977da": [
+    "No se encontraron hilos activos que coincidan con la búsqueda en ",
+    ["environment"],
+    ". Los hilos de otros entornos no se pueden vincular aquí."
+  ],
+  "7a306dd1d44fa082": "No se encontraron hilos activos.",
+  "06bdcfa05cbfd906": "Elige un hilo",
+  "113f80410a1d881b": "Buscar hilos o proyectos...",
+  "6f52b9fcf6a3b509": "Vinculado",
   "6df8a4887307f8cb": "Demasiado grande para copiarlo.",
   "36ece9a6a959f73c": "No se pudo iniciar la clonación.",
   "4dab407e4b5bb516": "Elige una carpeta en la otra máquina.",
@@ -8599,6 +8616,45 @@
   "f0e72f780902f355": "URL de la pull request o #42",
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
+  "b22081731a91c44d": [
+    "Más de ",
+    ["results"],
+    " resultados",
+    " en ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "archivo",
+        "other": "archivos"
+      }
+    ]
+  ],
+  "3a11ba8042e776cd": [
+    ["results"],
+    " ",
+    [
+      "resultCount",
+      "plural",
+      {
+        "one": "resultado",
+        "other": "resultados"
+      }
+    ],
+    " en ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "archivo",
+        "other": "archivos"
+      }
+    ]
+  ],
   "540d71acaee1e158": "T3 Code no pudo abrir un hilo nuevo.",
   "303ee22b55e168c0": ["Incluir ", ["path"]],
   "89a3fea6475d9385": ["Abrir ", ["path"], " en el editor"],
@@ -8761,6 +8817,7 @@
   "a6eca6c52b605d23": "Este hilo no tiene elementos vinculados.",
   "386a6a7a91f8971f": "Disponible desde un hilo.",
   "a431afada3e32d25": "Disponible después del primer mensaje.",
+  "c60e1bdea6022614": "Este commit no está en el espacio de trabajo del hilo",
   "28d98f7503ffc06c": ["L", ["start"], " (antes)"],
   "f5891060a52467c2": ["L", ["start"], " a L", ["end"], " (antes)"],
   "f6297a96d28466a3": ["L", ["start"], " a L", ["end"]],
@@ -9645,6 +9702,7 @@
   ],
   "832f247e367dae53": "Mostrar primero la actividad más antigua",
   "97c62fbe95afd1cf": "Mostrar primero la actividad más reciente",
+  "e83073ccb3b6534b": "Vincular pull request a un hilo",
   "b4c1ea2f33787ddd": "Una disyuntiva que valorar",
   "77e43456845c79a6": "Un contrato que comprobar",
   "3e2bfa1bf4ad5551": "Una decisión de producto",
@@ -9951,7 +10009,6 @@
   "01ae2533bad86ff9": "Creadas por mí",
   "aa33f1bf18961089": "Revisión solicitada",
   "37305383d6d62f7a": "Otras",
-  "e83073ccb3b6534b": "Vincular pull request a un hilo",
   "b60c6f5596506089": "Stack auto-merge cancelled",
   "30f9faf608c0b074": [
     [
@@ -15051,7 +15108,6 @@
       }
     ]
   ],
-  "4fb8f22ba6bb3b31": "Falló la búsqueda",
   "4764ea56fa675e1b": "Buscar en el hilo",
   "a2b6a9bf7a33afb7": "Cambiar la carpeta del proyecto",
   "16b4c53c12aac779": "Elegir carpeta",
@@ -15494,15 +15550,6 @@
   "99ea5dbc8f83247c": "Cancelar archivo nuevo",
   "627992fe27dda741": "Aún no hay flujos de trabajo. Crea aquí el primer archivo o pide a un agente que escriba uno en esa carpeta.",
   "3a7cb50c01031bdc": "No define ningún flujo de trabajo",
-  "9dfd96ff959515b2": "Agente",
-  "994e0d1af89fc587": [["step"], " · transcripción"],
-  "eea8f9ab48458d90": "Abierto junto a la ejecución",
-  "fde4e843d123ffe2": "Cerrar pestaña",
-  "4d5b104acfa26dae": "Abrir como hilo completo",
-  "e9fa2a9e07bc739a": "Abrir en su propia página",
-  "8d190462c2dd9550": "Cerrar el panel",
-  "cfb5a6c51e948b3f": "Este enlace no indica de qué ejecución proviene.",
-  "c39d3d15fe08b066": "Esta ejecución ya no lo incluye.",
   "2d6ab186583e49a7": "en cola, el siguiente",
   "3b6b67cac10b6869": [
     [
