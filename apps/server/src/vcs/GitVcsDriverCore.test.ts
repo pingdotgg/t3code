@@ -1714,7 +1714,7 @@ describe("pullCurrentBranch", () => {
                 }
               }
               const handle = yield* delegate.spawn(command);
-              // A status fetch downloads once, then fetches again only to move refs.
+              // Only the downloading fetch counts; older Git fetches again just to move refs.
               if (!ChildProcess.isStandardCommand(command) || !command.args.includes("--dry-run"))
                 return handle;
               const commandCwd = String(command.options.cwd);
@@ -1866,8 +1866,8 @@ describe("pullCurrentBranch", () => {
           const result = yield* Fiber.join(pull);
           assert.equal(result.status, "pulled");
           assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
-          // The status fetch downloads, then fetches again to move the refs it found.
-          assert.deepEqual(events, ["fetch-exit", "fetch-exit", "pull-spawn"]);
+          assert.equal(events.at(-1), "pull-spawn");
+          assert.isAtLeast(events.indexOf("pull-spawn"), 1);
         }).pipe(Effect.ensuring(Deferred.succeed(releaseFetch, undefined)));
       }),
     ).pipe(Effect.provide(layerTest)),
@@ -6916,7 +6916,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
               const status = yield* (yield* GitVcsDriver.GitVcsDriver).statusDetailsRemote(cwd);
 
-              assert.equal(status.behindCount, behindCount);
+              // Git 2.41+ moves the refs to the download itself, so a push after it cannot strand
+              // them; older Git's second fetch meets the push and moves nothing.
+              const [, minor] = /^git version 2\.(\d+)/.exec(yield* git(cwd, ["version"])) ?? [];
+              const porcelain = minor === undefined || Number(minor) >= 41;
+              assert.equal(
+                status.behindCount,
+                transfer === "followed by a push" && porcelain ? 1 : behindCount,
+              );
               assert.deepEqual(
                 [...NodeFS.readdirSync(objects), ...NodeFS.readdirSync(path.join(objects, "pack"))]
                   .filter((name) => name.startsWith("tmp_"))
