@@ -1168,6 +1168,67 @@ it.layer(
       }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
 
+  it.effect.each(["raw", "deadline", "close", "interrupt"] as const)(
+    "keeps Enter behind a held overlong line that has no newline yet (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const probes = yield* Queue.unbounded<Deferred.Deferred<boolean>>();
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          canonicalInput: () =>
+            Effect.gen(function* () {
+              const probe = yield* Deferred.make<boolean>();
+              yield* Queue.offer(probes, probe);
+              return yield* Deferred.await(probe);
+            }),
+        });
+        yield* manager.open(openInput());
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        const process = ptyAdapter.processes[0]!;
+        process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+        const answerProbe = (canonical: boolean) =>
+          Queue.take(probes).pipe(Effect.flatMap((probe) => Deferred.succeed(probe, canonical)));
+        const line = `echo ${"x".repeat(5_000)}`;
+
+        yield* manager.write({ ...target, data: "y\r" });
+        const pasted = yield* manager
+          .write({ ...target, data: line })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        const enter = yield* manager
+          .write({ ...target, data: "\r" })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* answerProbe(true);
+        expect(process.writes).toEqual(["y\r"]);
+
+        if (outcome === "close") {
+          yield* manager.close(target);
+          expect((yield* Fiber.join(pasted).pipe(Effect.flip))._tag).toBe(
+            "TerminalNotRunningError",
+          );
+          expect((yield* Fiber.join(enter).pipe(Effect.flip))._tag).toBe("TerminalNotRunningError");
+          expect(process.writes).toEqual(["y\r"]);
+          return;
+        }
+        if (outcome === "deadline" || outcome === "interrupt") {
+          // Ctrl+C cancels the held line at once; Enter typed after it would submit a partial line.
+          if (outcome === "interrupt") yield* manager.write({ ...target, data: "\x03" });
+          else yield* TestClock.adjust("60 seconds");
+          expect((yield* Fiber.join(pasted).pipe(Effect.flip))._tag).toBe("TerminalWriteError");
+          yield* Fiber.join(enter);
+          const before = outcome === "interrupt" ? ["y\r", "\x03"] : ["y\r"];
+          expect(process.writes).toEqual(before);
+          yield* manager.write({ ...target, data: "n\r" });
+          expect(process.writes).toEqual([...before, "n\r"]);
+          return;
+        }
+        process.emitData("$ ");
+        yield* TestClock.adjust("250 millis");
+        yield* answerProbe(false);
+        yield* Fiber.join(pasted);
+        yield* Fiber.join(enter);
+        expect(process.writes).toEqual(["y\r", line, "\r"]);
+      }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
+  );
+
   it.effect("does not reserve the terminal when writing a paste start fails", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
@@ -1984,6 +2045,35 @@ it.layer(
       expect(snapshot?.history).toBe("aa😀\rEND");
       expect(snapshot?.sequence).toBe(reopened.sequence);
     }),
+  );
+
+  it.effect("closes a terminal while another terminal's history is still debouncing", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter, logsDir } = yield* createManager();
+      const outputSeen = new Map([
+        ["thread-1", yield* Deferred.make<void>()],
+        ["thread-2", yield* Deferred.make<void>()],
+      ]);
+      const unsubscribe = yield* manager.subscribe((event) => {
+        const seen = event.type === "output" ? outputSeen.get(event.threadId) : undefined;
+        return seen ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid) : Effect.void;
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      yield* manager.open(openInput({ threadId: "thread-2" }));
+      yield* manager.open(openInput());
+      const [busy, closing] = ptyAdapter.processes;
+      for (const process of [busy!, closing!]) {
+        process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+      }
+
+      busy!.emitData("busy output");
+      yield* Deferred.await(outputSeen.get("thread-2")!);
+      closing!.emitData("last words");
+      yield* Deferred.await(outputSeen.get("thread-1")!);
+      yield* manager.close({ threadId: "thread-1" });
+
+      expect(yield* readFileString(yield* historyLogPath(logsDir))).toBe("last words");
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("clears a terminal that keeps printing while its history is saved", () =>
@@ -3791,6 +3881,65 @@ it.layer(
       stop();
       const first = events[0];
       expect(first?.type === "snapshot" ? first.snapshot.status : first?.type).toBe("running");
+    }),
+  );
+
+  it.effect("closes a setup shell when the worktree launch is cancelled during spawn", () =>
+    Effect.gen(function* () {
+      const ptyAdapter = new GatedPtyAdapter();
+      const { manager, baseDir } = yield* createManager(5, { ptyAdapter });
+      const runner = yield* ProjectSetupScriptRunner.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(TerminalManager.TerminalManager, manager),
+            Layer.mock(ProjectService.ProjectService)({}),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getThreadShell: () => Effect.succeed(null),
+            }),
+            ServerSettings.layerTest(),
+          ),
+        ),
+      );
+      const gate = {
+        spawning: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      ptyAdapter.gate = gate;
+      const launch = yield* runner
+        .runForThread({
+          threadId: "thread-1",
+          worktreePath: baseDir,
+          project: {
+            id: ProjectId.make("project-setup"),
+            workspaceRoot: baseDir,
+            scripts: [
+              {
+                id: "setup",
+                name: "Setup",
+                command: "echo setup-ready",
+                icon: "play",
+                runOnWorktreeCreate: true,
+                async: false,
+              },
+            ],
+          },
+          observeCompletion: {},
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(gate.spawning);
+      const cancelled = yield* Fiber.interrupt(launch).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(gate.release, undefined);
+      yield* Fiber.join(cancelled);
+
+      expect(
+        (yield* manager.listMetadata).map(({ terminalId, status }) => ({
+          terminalId,
+          status,
+        })),
+      ).toEqual([]);
+      expect(ptyAdapter.processes.map(({ killed }) => killed)).toEqual([true]);
     }),
   );
 
