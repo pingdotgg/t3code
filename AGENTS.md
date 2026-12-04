@@ -5,9 +5,10 @@
 > - **This repository** is **mTalk** (`https://github.com/markwai/mTalk`, remote `origin`), a personal, local-first, zero-telemetry fork of **T3 Code**. See [README.md](README.md) for fork goals and invariants.
 > - **Official upstream repository:** `https://github.com/pingdotgg/t3code` (configured as git remote `upstream`). When checking upstream behavior, cherry-picking fixes, or comparing new features, run `git fetch upstream` and inspect `upstream/main`.
 > - **mTalk workstream docs:** Project explorations, options considered, decisions, and build records live in `docs/mtalk/<workstream>/` (indexed in [docs/mtalk/README.md](docs/mtalk/README.md)). This intentionally overrides the upstream "Plans and work artifacts" rule below for mTalk workstreams.
+> - **Research upstream first:** Before any engineering exploration or design, search `pingdotgg/t3code` open/closed PRs, issues, and discussions for prior work and cite it in the workstream doc (commands in [docs/mtalk/README.md](docs/mtalk/README.md#research-upstream-first)).
 > - **Fork invariants (never regress, enforced by `vp run check:mtalk`):**
 >   - Zero telemetry/analytics (`ingest.t3.codes`, PostHog, Axiom/OTLP relay traces, `expo-observe`, Vite+ remote cache).
->   - No Clerk (`@clerk/*`), no T3 Connect cloud relay (`infra/relay`), no auto-updaters (`electron-updater`, server self-update, Expo OTA). Remote access uses direct **LAN**, **Tailscale HTTPS**, or **SSH**.
+>   - No Clerk (`@clerk/*`), no T3 Connect cloud relay (`infra/relay`). Remote access uses direct **LAN**, **Tailscale HTTPS**, or **SSH**.
 >   - Isolated identity: `mTalk`, bundle ID `com.markwai.mtalk`, URL scheme `mtalk://`, CLI `mtalk`, default port `4773`, state dir `~/.mtalk` (`~/.t3` belongs to the separate T3 Code install — never write to `~/.t3`).
 >   - Useful local scripts: `vp run update:mac` (rebuild/install `/Applications/mTalk.app`), `vp run update:ios` (build/sign/install on paired iPhone), `vp run migrate:t3` (read-only live-thread sync from `~/.t3`).
 

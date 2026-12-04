@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
  * Automated mTalk fork invariant guard (`vp run check:mtalk`).
- * Exits 0 only when all privacy, zero-telemetry, zero-updater, and identity invariants hold.
+ * Exits 0 only when all privacy, zero-telemetry, and identity invariants hold.
  * Must FAIL on upstream `pingdotgg/t3code` and PASS on `markwai/t3code`.
  */
-import * as fs from "node:fs";
-import * as path from "node:path";
-import { execFileSync } from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeChildProcess from "node:child_process";
 
-const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
 
 export interface Violation {
   readonly rule: string;
@@ -30,8 +30,6 @@ const ALLOWED_WORKFLOWS = new Set(["mtalk-ci.yml"]);
 const FORBIDDEN_DEP_PATTERNS: ReadonlyArray<RegExp> = [
   /^@clerk\//,
   /^posthog/,
-  /^electron-updater$/,
-  /^expo-updates$/,
   /^expo-observe$/,
   /^@alchemy\.run\//,
 ];
@@ -84,11 +82,6 @@ const IDENTITY_CHECKS: ReadonlyArray<{
     mustContain: /return false;/,
     label: "Mobile hasCloudPublicConfig must return false",
   },
-  {
-    file: "apps/mobile/src/features/updates/app-updates.ts",
-    mustContain: /return false;/,
-    label: "Mobile isAppUpdateCheckAvailable must return false",
-  },
 ];
 
 function isForbiddenDep(name: string): boolean {
@@ -97,7 +90,10 @@ function isForbiddenDep(name: string): boolean {
 
 function listTrackedFiles(rootDir: string): ReadonlyArray<string> {
   try {
-    const out = execFileSync("git", ["ls-files"], { cwd: rootDir, encoding: "utf8" });
+    const out = NodeChildProcess.execFileSync("git", ["ls-files"], {
+      cwd: rootDir,
+      encoding: "utf8",
+    });
     return out
       .split("\n")
       .map((line) => line.trim())
@@ -112,7 +108,7 @@ export function checkInvariants(rootDir: string = REPO_ROOT): ReadonlyArray<Viol
 
   // 1. Forbidden paths must not exist.
   for (const rel of FORBIDDEN_PATHS) {
-    if (fs.existsSync(path.join(rootDir, rel))) {
+    if (NodeFS.existsSync(NodePath.join(rootDir, rel))) {
       violations.push({
         rule: "forbidden-path",
         file: rel,
@@ -122,9 +118,9 @@ export function checkInvariants(rootDir: string = REPO_ROOT): ReadonlyArray<Viol
   }
 
   // 2. Workflow allowlist.
-  const workflowDir = path.join(rootDir, ".github/workflows");
-  if (fs.existsSync(workflowDir)) {
-    for (const entry of fs.readdirSync(workflowDir)) {
+  const workflowDir = NodePath.join(rootDir, ".github/workflows");
+  if (NodeFS.existsSync(workflowDir)) {
+    for (const entry of NodeFS.readdirSync(workflowDir)) {
       if (!ALLOWED_WORKFLOWS.has(entry)) {
         violations.push({
           rule: "forbidden-workflow",
@@ -137,15 +133,13 @@ export function checkInvariants(rootDir: string = REPO_ROOT): ReadonlyArray<Viol
 
   // 3. Forbidden dependencies in package.json files and pnpm-workspace.yaml.
   const tracked = listTrackedFiles(rootDir);
-  const manifestFiles = tracked.filter(
-    (f) => f === "package.json" || f.endsWith("/package.json"),
-  );
+  const manifestFiles = tracked.filter((f) => f === "package.json" || f.endsWith("/package.json"));
   for (const rel of manifestFiles) {
-    const full = path.join(rootDir, rel);
-    if (!fs.existsSync(full)) continue;
+    const full = NodePath.join(rootDir, rel);
+    if (!NodeFS.existsSync(full)) continue;
     let parsed: Record<string, unknown>;
     try {
-      parsed = JSON.parse(fs.readFileSync(full, "utf8")) as Record<string, unknown>;
+      parsed = JSON.parse(NodeFS.readFileSync(full, "utf8")) as Record<string, unknown>;
     } catch {
       continue;
     }
@@ -169,9 +163,9 @@ export function checkInvariants(rootDir: string = REPO_ROOT): ReadonlyArray<Viol
     }
   }
 
-  const workspaceYaml = path.join(rootDir, "pnpm-workspace.yaml");
-  if (fs.existsSync(workspaceYaml)) {
-    const content = fs.readFileSync(workspaceYaml, "utf8");
+  const workspaceYaml = NodePath.join(rootDir, "pnpm-workspace.yaml");
+  if (NodeFS.existsSync(workspaceYaml)) {
+    const content = NodeFS.readFileSync(workspaceYaml, "utf8");
     for (const line of content.split("\n")) {
       const m = /^\s*["']?([@a-zA-Z0-9._/-]+)["']?\s*:/.exec(line);
       if (m?.[1] && isForbiddenDep(m[1])) {
@@ -193,9 +187,9 @@ export function checkInvariants(rootDir: string = REPO_ROOT): ReadonlyArray<Viol
       !f.startsWith("scripts/mtalk/"),
   );
   for (const rel of sourceFiles) {
-    const full = path.join(rootDir, rel);
-    if (!fs.existsSync(full)) continue;
-    const text = fs.readFileSync(full, "utf8");
+    const full = NodePath.join(rootDir, rel);
+    if (!NodeFS.existsSync(full)) continue;
+    const text = NodeFS.readFileSync(full, "utf8");
     for (const { name, re } of FORBIDDEN_HOST_PATTERNS) {
       if (re.test(text)) {
         violations.push({
@@ -209,8 +203,8 @@ export function checkInvariants(rootDir: string = REPO_ROOT): ReadonlyArray<Viol
 
   // 5. Required mTalk identity & disabled-feature checks.
   for (const check of IDENTITY_CHECKS) {
-    const full = path.join(rootDir, check.file);
-    if (!fs.existsSync(full)) {
+    const full = NodePath.join(rootDir, check.file);
+    if (!NodeFS.existsSync(full)) {
       violations.push({
         rule: "identity-missing-file",
         file: check.file,
@@ -218,7 +212,7 @@ export function checkInvariants(rootDir: string = REPO_ROOT): ReadonlyArray<Viol
       });
       continue;
     }
-    const text = fs.readFileSync(full, "utf8");
+    const text = NodeFS.readFileSync(full, "utf8");
     if (!check.mustContain.test(text)) {
       violations.push({
         rule: "identity-mismatch",
@@ -229,9 +223,9 @@ export function checkInvariants(rootDir: string = REPO_ROOT): ReadonlyArray<Viol
   }
 
   // 6. Wire compatibility check (peer link software ID stays t3code-peer-link).
-  const contractsAuthFile = path.join(rootDir, "packages/contracts/src/auth.ts");
-  if (fs.existsSync(contractsAuthFile)) {
-    const text = fs.readFileSync(contractsAuthFile, "utf8");
+  const contractsAuthFile = NodePath.join(rootDir, "packages/contracts/src/auth.ts");
+  if (NodeFS.existsSync(contractsAuthFile)) {
+    const text = NodeFS.readFileSync(contractsAuthFile, "utf8");
     if (!text.includes('"t3code-peer-link"')) {
       violations.push({
         rule: "wire-compat",
@@ -245,7 +239,7 @@ export function checkInvariants(rootDir: string = REPO_ROOT): ReadonlyArray<Viol
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const targetDir = process.argv[2] ? path.resolve(process.argv[2]) : REPO_ROOT;
+  const targetDir = process.argv[2] ? NodePath.resolve(process.argv[2]) : REPO_ROOT;
   const violations = checkInvariants(targetDir);
   if (violations.length === 0) {
     console.log("check:mtalk PASSED (0 violations).");

@@ -8,18 +8,35 @@ For overall fork goals, invariants, and commands, see the root [README.md](../..
 
 Each initiative gets its own folder (`docs/mtalk/<workstream>/`) capturing the problem, paths considered, the decision we landed on, and what was built.
 
-| Workstream                                           | Status  | Summary                                                                                                                                                                                                      |
-| ---------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [remote-environments](remote-environments/README.md) | Shipped | Zero-server mixed-network remote access via per-Mac Cloudflare Tunnels (`cloudflared`), local-first + Private GitHub Config Repo (`<user>/mtalk-config`) sync, and multi-route LAN/Tailscale/HTTPS failover. |
+| Workstream                                           | Status   | Summary                                                                                                                                                                                                      |
+| ---------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [remote-environments](remote-environments/README.md) | Shipped  | Zero-server mixed-network remote access via per-Mac Cloudflare Tunnels (`cloudflared`), local-first + Private GitHub Config Repo (`<user>/mtalk-config`) sync, and multi-route LAN/Tailscale/HTTPS failover. |
+| [ios-multi-window](ios-multi-window/README.md)       | Proposed | Multiple windows on iPad and the unfolded iPhone Duo: adopt upstream t3code#35363 as the base, plus "Open in New Window" for a thread and per-window restore in v1.                                          |
 
 ### Recommended Workstream Layout
 
 For a workstream folder `docs/mtalk/<workstream>/README.md` (or split files if a workstream grows):
 
 1. **Problem & Goal** — What friction we're solving and what "good" looks like.
-2. **Options Considered** — Every concrete path evaluated (e.g. Tailscale, SSH, LAN, etc.), with trade-offs and constraints.
-3. **Decision** — The path we landed on and why.
-4. **Implementation** — What was built, key files/entry points, and any follow-ups.
+2. **Upstream Prior Art** — What `pingdotgg/t3code` already has or is working on (see [Research upstream first](#research-upstream-first)), with links and status.
+3. **Options Considered** — Every concrete path evaluated (e.g. Tailscale, SSH, LAN, etc.), with trade-offs and constraints.
+4. **Decision** — The path we landed on and why.
+5. **Implementation** — What was built, key files/entry points, and any follow-ups.
+
+### Research upstream first
+
+Before designing anything, search upstream for prior work. Upstream ships fast, and an open PR or discussion often has a working implementation, known bugs from reviewers, and device testing we'd otherwise redo.
+
+```sh
+gh pr list -R pingdotgg/t3code --state all --search "<keywords>" --limit 30
+gh issue list -R pingdotgg/t3code --state all --search "<keywords>" --limit 30
+gh search prs --repo pingdotgg/t3code "<keywords>"           # also matches PR bodies
+gh pr view <n> -R pingdotgg/t3code --comments                 # reviewer findings, test reports
+gh pr diff <n> -R pingdotgg/t3code
+git log upstream/main --oneline -i --grep "<keyword>"         # already merged? (git fetch upstream first)
+```
+
+Also check GitHub Discussions (Ideas) on `pingdotgg/t3code`. In the workstream doc, record what you found, its status (merged / open / closed and why), and whether we adopt it, adapt it, or build our own. Prefer adopting an upstream PR over a parallel fork-only build: it keeps `sync:upstream` clean.
 
 Once a workstream ships, update the table above and—if it changes top-level goals, invariants, or commands—the root [README.md](../../README.md).
 
