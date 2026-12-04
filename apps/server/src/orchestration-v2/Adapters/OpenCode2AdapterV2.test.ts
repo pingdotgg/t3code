@@ -7019,6 +7019,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           cost: 0,
           tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 0, write: 0 } },
         });
+        const emptySkills = [
+          out("skill.list", { "location[directory]": WORK }),
+          reply("skill.list", { location: { directory: WORK }, data: [] }),
+        ];
         const measuredTurn = [
           ...prompt,
           step,
@@ -7041,7 +7045,9 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             step,
             ...(change === "config update" ? [event("config.updated", {})] : []),
             event("session.execution.succeeded", { sessionID: SESSION }),
-            ...(change === "config update" ? measuredTurn : []),
+            ...(change === "config update"
+              ? [...emptySkills, ...directoryModels(WORK), ...emptySkills, ...measuredTurn]
+              : []),
             ...measuredTurn,
           ],
           {
@@ -7061,13 +7067,14 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         yield* runtime.startTurn(turnInput(thread));
         yield* Fiber.join(terminal);
         buffer = 0;
-        const completeTurn = Effect.gen(function* () {
+        const input = turnInput(thread);
+        const completeTurn = Effect.fnUntraced(function* (text = input.message.text) {
           const events = yield* runtime.events.pipe(
             Stream.takeUntil((event) => event.type === "turn.terminal"),
             Stream.runCollect,
             Effect.forkScoped,
           );
-          yield* runtime.startTurn(turnInput(thread));
+          yield* runtime.startTurn({ ...input, message: { ...input.message, text } });
           const completed = (yield* Fiber.join(events)).find(
             (event) =>
               event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
@@ -7075,12 +7082,12 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           assert(completed?.type === "provider_turn.updated");
           return completed.providerTurn.tokenUsage?.autoCompactThreshold;
         });
-        assert.equal(yield* completeTurn, change === "config update" ? 152000 : 160000);
+        assert.equal(yield* completeTurn(), change === "config update" ? 152000 : 160000);
         if (change === "config update") {
-          assert.equal(yield* completeTurn, 152000);
+          assert.equal(yield* completeTurn("$unlisted"), 152000);
         }
         yield* Deferred.succeed(releaseConfig, undefined);
-        assert.equal(yield* completeTurn, 160000);
+        assert.equal(yield* completeTurn(), 160000);
       }),
   );
 

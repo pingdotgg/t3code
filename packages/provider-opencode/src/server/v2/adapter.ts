@@ -4216,7 +4216,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         modelVariants.set(directory, variants);
         const location = { directory };
         const capsInputWindow = compareSemverVersions(connection.version, "2.2.5") >= 0;
-        const catalog = client.model.list({ location }).pipe(
+        return client.model.list({ location }).pipe(
           Effect.timeout(INVENTORY_TIMEOUT),
           Effect.tap((models) =>
             Effect.sync(() => {
@@ -4232,11 +4232,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ),
           Effect.ignore({ log: true }),
         );
-        return Effect.all([catalog, readCompaction(directory)], { concurrency: 2, discard: true });
       });
-    const readModelsOnce = (cwd: string | null | undefined) =>
-      contextWindows.has(directoryOf(cwd)) ? Effect.void : readModels(directoryOf(cwd));
-    yield* readModels(session.cwd);
+    const readDirectoryLimitsOnce = (cwd: string | null | undefined) => {
+      const directory = directoryOf(cwd);
+      if (contextWindows.has(directory)) {
+        return Effect.void;
+      }
+      return Effect.all([readModels(directory), readCompaction(directory)], {
+        concurrency: 2,
+        discard: true,
+      });
+    };
+    yield* readDirectoryLimitsOnce(session.cwd);
 
     const agentRules = new Map<string, ReadonlyMap<string, ReadonlyArray<Rule>>>();
     const pathsFor = Effect.fnUntraced(function* (
@@ -5213,7 +5220,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               runtimePolicy: threadInput.runtimePolicy,
             });
           }
-          yield* readModelsOnce(threadInput.runtimePolicy.cwd);
+          yield* readDirectoryLimitsOnce(threadInput.runtimePolicy.cwd);
           const model = listedModelRef(threadInput.modelSelection, threadInput.runtimePolicy.cwd);
           if (model === undefined) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
@@ -5285,7 +5292,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         function* (threadInput) {
           const sessionId = yield* sessionIdOf(threadInput.providerThread);
           if (threadInput.runtimePolicy !== undefined) {
-            yield* readModelsOnce(threadInput.runtimePolicy.cwd);
+            yield* readDirectoryLimitsOnce(threadInput.runtimePolicy.cwd);
           }
           const native = yield* client.session.get({ sessionID: Session.ID.make(sessionId) });
           const providerThread: OrchestrationV2ProviderThread = {
