@@ -1797,6 +1797,136 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect(
+  "pausing a controlling viewer releases held keys and mouse buttons in order while keeping control",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+        yield* viewer.input({ type: "takeControl" });
+        yield* viewer.input({ type: "resize", width: 1000, height: 700 });
+        yield* Queue.clear(viewer.output);
+
+        const session = contexts[0]!.sessions.at(-1)!;
+        const send = session.send.getMockImplementation()!;
+        const started = Promise.withResolvers<void>();
+        const finish = Promise.withResolvers<void>();
+        yield* Effect.addFinalizer(() => Effect.sync(() => finish.resolve()));
+        session.send.mockClear();
+        let holdFirstMove = true;
+        session.send.mockImplementation(async (method, input) => {
+          if (
+            holdFirstMove &&
+            method === "Input.dispatchMouseEvent" &&
+            (input as { type?: string } | undefined)?.type === "mouseMoved"
+          ) {
+            holdFirstMove = false;
+            started.resolve();
+            await finish.promise;
+          }
+          return send(method, input);
+        });
+
+        const running = yield* viewer
+          .input({ type: "mouse", action: "move", x: 10, y: 20, button: "none", buttons: 0 })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Effect.promise(() => started.promise);
+
+        const mouseDown = yield* viewer
+          .input({ type: "mouse", action: "down", x: 40, y: 50, button: "left", buttons: 1 })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        const keyDown = yield* viewer
+          .input({ type: "key", action: "down", key: "Shift", code: "ShiftLeft" })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        const pausing = yield* viewer
+          .setPaused(true)
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+
+        finish.resolve();
+        yield* Effect.forEach([running, mouseDown, keyDown, pausing], Fiber.join);
+
+        const dispatched = session.send.mock.calls.flatMap(([method, input]) =>
+          method.startsWith("Input.") ? [input] : [],
+        );
+        expect(dispatched).toEqual([
+          expect.objectContaining({ type: "mouseMoved", x: 10, y: 20 }),
+          expect.objectContaining({
+            type: "mousePressed",
+            button: "left",
+            x: 40,
+            y: 50,
+            buttons: 1,
+          }),
+          expect.objectContaining({ type: "rawKeyDown", key: "Shift", code: "ShiftLeft" }),
+          { type: "keyUp", key: "Shift", code: "ShiftLeft" },
+          {
+            type: "mouseReleased",
+            button: "left",
+            x: 40,
+            y: 50,
+            buttons: 0,
+            clickCount: 1,
+          },
+        ]);
+        expect(session.send).toHaveBeenCalledWith("Page.stopScreencast");
+
+        // Pausing keeps the viewer attached and preserves its control ownership.
+        const controlEvents = (yield* Queue.clear(viewer.output)).filter(
+          (item) => item._tag === "control",
+        );
+        expect(controlEvents).toEqual([]);
+        const blocked = yield* broker
+          .invoke<void>({ scope, tabId, operation: "press", input: { key: "Enter" } })
+          .pipe(Effect.flip);
+        expect(blocked).toMatchObject({
+          _tag: "PreviewAutomationControlInterruptedError",
+          reason: "humanControl",
+        });
+
+        // Resuming keeps control and requested viewport size; pausing after explicit release is idempotent.
+        yield* viewer.setPaused(false);
+        yield* viewer.input({
+          type: "viewport",
+          setting: { _tag: "freeform", width: 390, height: 844 },
+        });
+        yield* viewer.input({ type: "viewport", setting: { _tag: "fill" } });
+        expect(contexts[0]!.page.viewportSize()).toEqual({ width: 1000, height: 700 });
+
+        yield* viewer.input({ type: "key", action: "down", key: "Control", code: "ControlLeft" });
+        yield* viewer.input({ type: "key", action: "up", key: "Control", code: "ControlLeft" });
+        yield* viewer.input({
+          type: "mouse",
+          action: "down",
+          x: 60,
+          y: 70,
+          button: "right",
+          buttons: 2,
+        });
+        yield* viewer.input({
+          type: "mouse",
+          action: "up",
+          x: 60,
+          y: 70,
+          button: "right",
+          buttons: 0,
+        });
+
+        session.send.mockClear();
+        yield* viewer.setPaused(true);
+        expect(session.send.mock.calls.filter(([method]) => method.startsWith("Input."))).toEqual(
+          [],
+        );
+
+        // Releasing control later must not re-emit already released keys or buttons.
+        yield* viewer.input({ type: "releaseControl" });
+        expect(session.send.mock.calls.filter(([method]) => method.startsWith("Input."))).toEqual(
+          [],
+        );
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.effect.each(["before-settle", "after-settle"] as const)(
   "discards a stale settle still after a newer live frame and requests a fresh crisp still (%s)",
   (completionTiming) =>

@@ -3400,7 +3400,6 @@ const make = Effect.gen(function* () {
     viewer.selectPress = null;
     if (press) releaseSelectHandle(viewer, session, press);
     withdrawSelectMenu(viewer);
-    viewer.requestedSize = null;
   };
 
   const releaseSelectHandle = (viewer: ViewerState, session: CDPSession, objectId: string) => {
@@ -3874,7 +3873,10 @@ const make = Effect.gen(function* () {
       }),
       () =>
         Effect.promise(async () => {
-          await tab.control.disconnect(viewer.id, () => releaseViewerInput(viewer, session));
+          await tab.control.disconnect(viewer.id, async () => {
+            await releaseViewerInput(viewer, session);
+            viewer.requestedSize = null;
+          });
           tab.viewers.delete(viewer);
           if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
           broadcastControl(tab);
@@ -3964,7 +3966,14 @@ const make = Effect.gen(function* () {
           recentFrames.length = 0;
           screencastScale = 1;
           lastFrameData = null;
-          await viewer.pause();
+          const stopping = viewer.pause();
+          const releasing =
+            tab.control.controller === viewer.id
+              ? tab.control
+                  .human(viewer.id, () => releaseViewerInput(viewer, session))
+                  .catch(constVoid)
+              : Promise.resolve();
+          await Promise.all([stopping, releasing]);
           return;
         }
         lastFrameData = null;
@@ -3996,6 +4005,7 @@ const make = Effect.gen(function* () {
             } else if (message.type === "releaseControl") {
               const releasing = tab.control.release(viewer.id, async () => {
                 await releaseViewerInput(viewer, session);
+                viewer.requestedSize = null;
                 // The released viewer's size no longer applies to a hidden desktop tab.
                 if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
               });
