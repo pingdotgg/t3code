@@ -36,7 +36,9 @@ export const layer = SandboxWakeWorker.make(
     const handlers = layerEnvironmentWakeRpcHandlers.pipe(
       Layer.provide(DaytonaV2EnvironmentRegistry.layer(PROVIDER_INSTANCE_ID)),
       Layer.provide(DaytonaV2SandboxProvider.layer),
-      Layer.provide(DaytonaV2SandboxProvider.layerDefaultConfig),
+      // Lookup (2 s) plus this wake plus the relay's credential mint (10 s) stay inside the
+      // client's 25 s connect deadline, so a slow resume reports a wake timeout to the client.
+      Layer.provide(DaytonaV2SandboxProvider.layerConfig({ defaultWakeTimeoutMs: 12_000 })),
       Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(sandboxes, runtimeContext)),
     );
     return makeSandboxWakeHttpEffect.pipe(Effect.provide(handlers));
