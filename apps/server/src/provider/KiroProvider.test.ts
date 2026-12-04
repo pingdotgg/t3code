@@ -35,6 +35,10 @@ function processHandle(output: CliOutput) {
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(900_000_002),
     exitCode: Effect.as(answered, ChildProcessSpawner.ExitCode(output.code)),
+    exitStatus: Effect.as(answered, {
+      _tag: "Exited",
+      code: ChildProcessSpawner.ExitCode(output.code),
+    }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -87,6 +91,7 @@ const acpProcess = (template: unknown) =>
     return ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(900_000_003),
       exitCode: Deferred.await(exited),
+      exitStatus: Effect.map(Deferred.await(exited), (code) => ({ _tag: "Exited", code })),
       isRunning: Deferred.isDone(exited).pipe(Effect.map((done) => !done)),
       kill: () => terminate,
       unref: Effect.succeed(Effect.void),

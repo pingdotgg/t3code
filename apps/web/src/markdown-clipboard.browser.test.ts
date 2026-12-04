@@ -1,7 +1,9 @@
+import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
-import { markdownTree } from "./markdown/wordsHast";
+import { markdownTree, wordsHast } from "./markdown/wordsHast";
 import {
+  chatMarkdownClipboardPayload,
   restorePastedMarkdownLinks,
   serializeRenderedMarkdownFragment,
   serializeTableElementToCsv,
@@ -133,6 +135,92 @@ describe("copying rendered Markdown links", () => {
         tagName: "p",
         children: [{ tagName: "a", properties: { href: url } }],
       });
+    }
+  });
+
+  it.each([
+    {
+      source: 'abc<a href="https://example.com/"> there </a>friend',
+      text: "abc there friend",
+      links: [["https://example.com/", " there "]],
+    },
+    {
+      source: "[ label ](https://example.com/)!",
+      text: "label !",
+      links: [["https://example.com/", " label "]],
+    },
+    {
+      source:
+        "Visit[ https://example.com/](https://example.com/)now or[ hi@example.com ](mailto:hi@example.com)today.",
+      text: "Visit https://example.com/now or hi@example.com today.",
+      links: [
+        ["https://example.com/", " https://example.com/"],
+        ["mailto:hi@example.com", " hi@example.com "],
+      ],
+    },
+  ])("keeps link edge spaces when copying $source", ({ source, text, links }) => {
+    const container = document.createElement("div");
+    const renderMarkdown = (markdown: string) => {
+      container.innerHTML = toHtml(
+        wordsHast(markdown, {
+          math: false,
+          breaks: false,
+          escapeHtml: false,
+          insights: false,
+          extensions: {},
+        }),
+      );
+      return container.querySelector("p")!;
+    };
+    const selection = window.getSelection()!;
+    document.body.append(container);
+    try {
+      const paragraph = renderMarkdown(source);
+      expect(paragraph.innerText).toBe(text);
+      selection.selectAllChildren(paragraph);
+      const copied = chatMarkdownClipboardPayload(selection);
+      const pasted = renderMarkdown(copied!.text);
+      expect(pasted.innerText).toBe(text);
+      expect(
+        [...pasted.querySelectorAll("a")].map((anchor) => [
+          anchor.getAttribute("href"),
+          anchor.textContent,
+        ]),
+      ).toEqual(links);
+    } finally {
+      selection.removeAllRanges();
+      container.remove();
+    }
+  });
+});
+
+describe("copying rendered inline code boundaries", () => {
+  it.each([
+    { edge: "before", nativeText: "before " },
+    { edge: "after", nativeText: " after" },
+  ])("copies prose $edge inline code without stray backticks", ({ edge, nativeText }) => {
+    const container = document.createElement("div");
+    container.innerHTML = "<p>before <code>middle</code> after</p>";
+    const paragraph = container.querySelector("p")!;
+    const code = paragraph.querySelector("code")!.firstChild!;
+    const range = document.createRange();
+    if (edge === "before") {
+      range.setStart(paragraph.firstChild!, 0);
+      range.setEnd(code, 0);
+    } else {
+      range.setStart(code, 6);
+      range.setEnd(paragraph.lastChild!, 6);
+    }
+    const selection = window.getSelection()!;
+    document.body.append(container);
+    try {
+      selection.removeAllRanges();
+      selection.addRange(range);
+      expect(selection.toString()).toBe(nativeText);
+      expect(chatMarkdownClipboardPayload(selection)?.text).toBe(edge);
+    } finally {
+      selection.removeAllRanges();
+      container.remove();
     }
   });
 });
