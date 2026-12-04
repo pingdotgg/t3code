@@ -358,6 +358,23 @@ export const make = Effect.gen(function* () {
             detected !== null &&
             pullRequestPredatesThread(detected, thread.createdAt) &&
             !samePullRequest(thread.branchPullRequest, detectedReference);
+          // Threads on a shared checkout all see its branch; a PR one of them created or linked
+          // belongs to that thread, not to every other thread that happens to share the branch.
+          const detectedKey =
+            detected === null
+              ? undefined
+              : sourceControlDefinitions.parseChangeRequestUrl(detected.url)?.link;
+          const owns = (thread: (typeof group)[number]) =>
+            detectedKey !== undefined &&
+            (thread.pullRequests ?? []).some(
+              (link) =>
+                link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, detectedKey),
+            );
+          const ownedElsewhere = group.some(owns);
+          const isBystander = (thread: (typeof group)[number]) =>
+            ownedElsewhere &&
+            !owns(thread) &&
+            !samePullRequest(thread.branchPullRequest, detectedReference);
           const dropsHistorical =
             detected !== null &&
             first.branch !== null &&
@@ -367,7 +384,9 @@ export const make = Effect.gen(function* () {
           const plans = yield* Effect.forEach(group, (thread) =>
             Effect.gen(function* () {
               let branchPullRequest =
-                dropsHistorical && isHistoricalFor(thread) ? null : detectedReference;
+                (dropsHistorical && isHistoricalFor(thread)) || isBystander(thread)
+                  ? null
+                  : detectedReference;
               if (
                 branchPullRequest === null &&
                 thread.branch !== null &&

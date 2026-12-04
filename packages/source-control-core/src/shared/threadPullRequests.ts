@@ -297,7 +297,15 @@ export function makeThreadPullRequests(
     const parentOf = (link: ThreadPullRequestLink) => {
       if (link.snapshot === null) return undefined;
       const parent = byHead.get(branchKey(link, link.snapshot.baseBranch));
-      return parent == null || parent === link ? undefined : parent;
+      if (parent == null || parent === link) return undefined;
+      // A PR that finished on the branch before the branch's own PR was linked is history, not a layer.
+      const finishedAt =
+        link.snapshot.state === "merged"
+          ? link.snapshot.mergedAt
+          : link.snapshot.state === "closed"
+            ? link.snapshot.closedAt
+            : null;
+      return finishedAt != null && Date.parse(finishedAt) < linkedAtMs(parent) ? undefined : parent;
     };
     const children = new Map<string, Array<ThreadPullRequestLink>>();
     for (const link of remaining) {
