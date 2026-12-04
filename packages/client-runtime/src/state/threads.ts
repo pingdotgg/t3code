@@ -65,6 +65,7 @@ import {
   holdsHistoryCursor,
   mergeOlderHistoryIntoProjection,
   mergeOlderSubagentsIntoProjection,
+  mergeRestoredHistoryMessagesIntoProjection,
   nextEarlierHistoryContinuationBudget,
   oldestHistorySeam,
   type ThreadHistoryMeta,
@@ -1086,16 +1087,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                             loading: keepPaging,
                           }
                         : { ...applyHistoryPageMeta(history, entry), loading: keepPaging };
-                  projection = mergeOlderSubagentsIntoProjection(
-                    mergeOlderHistoryIntoProjection(
-                      projection,
-                      entry.items,
-                      workAnchorId === undefined
-                        ? undefined
-                        : { anchorId: workAnchorId, nextCursor: entry.nextCursor },
-                      placed,
+                  projection = mergeRestoredHistoryMessagesIntoProjection(
+                    mergeOlderSubagentsIntoProjection(
+                      mergeOlderHistoryIntoProjection(
+                        projection,
+                        entry.items,
+                        workAnchorId === undefined
+                          ? undefined
+                          : { anchorId: workAnchorId, nextCursor: entry.nextCursor },
+                        placed,
+                      ),
+                      entry.subagents,
                     ),
-                    entry.subagents,
+                    entry.items,
                   );
                   pageCursor = entry.nextCursor ?? pageCursor;
                 }
