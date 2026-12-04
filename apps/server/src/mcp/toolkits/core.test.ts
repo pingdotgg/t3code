@@ -13,6 +13,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunAttemptId,
   RunId,
   ScheduledTaskError,
   ScheduledTask,
@@ -1814,6 +1815,65 @@ it.effect(
               Layer.mock(RemoteDelegation.RemoteDelegation)({}),
               HandoffTestkit.layerUnused,
             ),
+          ),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "t3_submit_output forwards caller run and attempt identity and surfaces rejections",
+  () => {
+    const shell = McpToolAccessTestkit.liveThreadShell(threadId);
+    const calls: Array<
+      Parameters<ThreadManagement.ThreadManagementService["Service"]["submitRunOutput"]>[0]
+    > = [];
+    const runId = RunId.make("run:submit-caller");
+    const attemptId = RunAttemptId.make("attempt:submit-caller");
+    const staleRunId = RunId.make("run:submit-stale");
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const call = (callerRunId: RunId, callerAttemptId: RunAttemptId) =>
+        server.callTool({ name: "t3_submit_output", arguments: { json: '{"ok":true}' } }).pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            ...scope,
+            thread: { ...scope.thread!, runId: callerRunId, attemptId: callerAttemptId },
+          }),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+      const accepted = yield* call(runId, attemptId);
+      expect(accepted.isError).toBe(false);
+      expect(accepted.structuredContent).toEqual({ runId });
+      expect(calls[0]).toMatchObject({ threadId, callerRunId: runId, callerAttemptId: attemptId });
+
+      const rejected = yield* call(staleRunId, attemptId);
+      expect(declaredFailure(rejected)).toMatchObject({
+        code: "invalid_request",
+        message: "This output was submitted for a turn that is no longer active.",
+      });
+    }).pipe(
+      Effect.provide(
+        layerThreadToolkit.pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(NodeCrypto.layer),
+          Layer.provide(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: () => Effect.succeed(shell),
+              submitRunOutput: (input) => {
+                calls.push(input);
+                return input.callerRunId === staleRunId
+                  ? Effect.fail(
+                      new ThreadManagement.ThreadManagementRunOutputRejectedError({
+                        threadId: input.threadId,
+                        problem: "This output was submitted for a turn that is no longer active.",
+                        cause: new Error("internal error must not leak"),
+                      }),
+                    )
+                  : Effect.succeed({ runId });
+              },
+            }),
           ),
         ),
       ),

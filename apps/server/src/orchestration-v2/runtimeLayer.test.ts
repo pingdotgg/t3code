@@ -13459,6 +13459,192 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
     }),
   );
 
+  it.effect(
+    "rejects a stopped run's late typed submission after the next run starts and rejects stale attempts or stopped wakes",
+    () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const projectId = ProjectId.make("runtime-layer-run-scoped-output-project");
+        const threadId = ThreadId.make("runtime-layer-run-scoped-output-thread");
+        yield* projects.create({
+          commandId: CommandId.make("runtime-layer-run-scoped-output-project-create"),
+          projectId,
+          title: "Run-scoped output project",
+          workspaceRoot: "/tmp/runtime-layer-run-scoped-output",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("runtime-layer-run-scoped-output-thread-create"),
+          threadId,
+          projectId,
+          title: "Run-scoped output thread",
+          modelSelection,
+          branch: null,
+          worktreePath: null,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+        const send = (key: string, outputSchema?: { readonly type: "object" }) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`runtime-layer-run-scoped-${key}`),
+            threadId,
+            messageId: MessageId.make(`runtime-layer-run-scoped-${key}`),
+            text: key,
+            attachments: [],
+            modelSelection,
+            ...(outputSchema === undefined ? {} : { outputSchema }),
+            dispatchMode: { type: "start_immediately" },
+          });
+        const runOf = Effect.fn(function* (key: string) {
+          const runs = (yield* orchestrator.getThreadProjection(threadId)).runs;
+          return runs.find(
+            (run) => run.userMessageId === MessageId.make(`runtime-layer-run-scoped-${key}`),
+          )!;
+        });
+        const settleRun = Effect.fn(function* (key: string, status: "completed" | "cancelled") {
+          const run = yield* runOf(key);
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}-${key}-${status}`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: run.requestedAt,
+                payload: { ...run, status, completedAt: run.requestedAt },
+              },
+            ],
+          });
+        });
+
+        // Late submission race: Run A stops, Run B starts with a compatible schema, then Run A's late call lands.
+        yield* send("run-a", { type: "object" });
+        const runA = yield* runOf("run-a");
+        yield* settleRun("run-a", "cancelled");
+        yield* send("run-b", { type: "object" });
+        const runB = yield* runOf("run-b");
+
+        const lateA = yield* threadManagement
+          .submitRunOutput({
+            threadId,
+            commandId: CommandId.make("runtime-layer-run-scoped-submit-late-a"),
+            json: '{"from":"run-a"}',
+            callerRunId: runA.id,
+            ...(runA.activeAttemptId === null ? {} : { callerAttemptId: runA.activeAttemptId }),
+          })
+          .pipe(Effect.flip);
+        assert.include(lateA.message, "no longer active");
+        assert.isUndefined((yield* runOf("run-b")).output);
+
+        // Stale attempt on the active run is also rejected.
+        const staleAttempt = yield* threadManagement
+          .submitRunOutput({
+            threadId,
+            commandId: CommandId.make("runtime-layer-run-scoped-submit-stale-attempt"),
+            json: '{"from":"stale-attempt"}',
+            callerRunId: runB.id,
+            callerAttemptId: RunAttemptId.make("attempt:stale"),
+          })
+          .pipe(Effect.flip);
+        assert.include(staleAttempt.message, "no longer active");
+
+        // Run B's own call succeeds and stores on Run B.
+        const acceptedB = yield* threadManagement.submitRunOutput({
+          threadId,
+          commandId: CommandId.make("runtime-layer-run-scoped-submit-b"),
+          json: '{"from":"run-b"}',
+          callerRunId: runB.id,
+          ...(runB.activeAttemptId === null ? {} : { callerAttemptId: runB.activeAttemptId }),
+        });
+        assert.equal(acceptedB.runId, runB.id);
+        assert.deepEqual((yield* runOf("run-b")).output?.value, { from: "run-b" });
+
+        // Stopped wake answering an owed run is turned down by the orchestrator's stop check.
+        yield* settleRun("run-b", "completed");
+        yield* send("owed", { type: "object" });
+        const owed = yield* runOf("owed");
+        yield* settleRun("owed", "completed");
+        yield* send("wake");
+        const wake = yield* runOf("wake");
+        // Stop requested on the active wake while the provider has not settled it yet.
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}-wake-interrupt-request`),
+              type: "turn-item.updated",
+              threadId,
+              runId: wake.id,
+              occurredAt: wake.requestedAt,
+              payload: {
+                id: TurnItemId.make(`${threadId}-wake-interrupt-request`),
+                type: "run_interrupt_request",
+                threadId,
+                runId: wake.id,
+                nodeId: wake.rootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 90,
+                status: "completed",
+                title: "Interrupt requested",
+                startedAt: wake.requestedAt,
+                completedAt: wake.requestedAt,
+                updatedAt: wake.requestedAt,
+                message: "Stopped by user",
+              },
+            },
+          ],
+        });
+        const stoppedWake = yield* threadManagement
+          .submitRunOutput({
+            threadId,
+            commandId: CommandId.make("runtime-layer-run-scoped-submit-stopped-wake"),
+            json: '{"from":"stopped-wake"}',
+            callerRunId: wake.id,
+            ...(wake.activeAttemptId === null ? {} : { callerAttemptId: wake.activeAttemptId }),
+          })
+          .pipe(Effect.flip);
+        assert.include(stoppedWake.message, "stopped");
+
+        // Unbound callers are also rejected when the active wake answering an owed run was stopped.
+        const stoppedUnboundWake = yield* threadManagement
+          .submitRunOutput({
+            threadId,
+            commandId: CommandId.make("runtime-layer-run-scoped-submit-stopped-unbound-wake"),
+            json: '{"from":"stopped-unbound-wake"}',
+          })
+          .pipe(Effect.flip);
+        assert.include(stoppedUnboundWake.message, "stopped");
+        assert.isUndefined((yield* runOf("owed")).output);
+        assert.equal(owed.id, (yield* runOf("owed")).id);
+
+        // Once follow-up B ends and follow-up C starts, a late submission carrying B's bound token
+        // matches neither active C nor owed A and is rejected as stale.
+        yield* settleRun("wake", "completed");
+        yield* send("follow-up-c");
+        const staleFollowUpB = yield* threadManagement
+          .submitRunOutput({
+            threadId,
+            commandId: CommandId.make("runtime-layer-run-scoped-submit-stale-follow-up-b"),
+            json: '{"from":"stale-follow-up-b"}',
+            callerRunId: wake.id,
+            ...(wake.activeAttemptId === null ? {} : { callerAttemptId: wake.activeAttemptId }),
+          })
+          .pipe(Effect.flip);
+        assert.include(staleFollowUpB.message, "no longer active");
+        assert.isUndefined((yield* runOf("owed")).output);
+      }),
+  );
+
   it.effect("turns down a provider command asked for a result", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;

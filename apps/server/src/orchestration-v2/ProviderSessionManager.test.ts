@@ -21,6 +21,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderSessionId,
+  RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -526,6 +527,8 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly interruptTurn?: Effect.Effect<void>;
     readonly beforeUnload?: Effect.Effect<void>;
+    readonly unloadError?: ProviderAdapter.ProviderAdapterV2Error;
+    readonly mcpCredentialRotation?: ProviderAdapter.ProviderAdapterV2SessionRuntime["mcpCredentialRotation"];
     readonly unloads?: Queue.Queue<string>;
     readonly archive?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly spawnBeforeOpen?: boolean;
@@ -640,6 +643,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
                     : Queue.offer(options.eventStreamsEnded, input.providerSessionId),
                 ),
               ),
+          ...(options.mcpCredentialRotation === undefined
+            ? {}
+            : { mcpCredentialRotation: options.mcpCredentialRotation }),
           ...(options.backgroundTasksEndWithProcess === false
             ? {}
             : { backgroundTasksEndWithProcess: true as const }),
@@ -668,6 +674,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
             })).pipe(Effect.andThen(options.interruptTurn ?? Effect.void)),
           unloadThread: ({ providerThread, archive }) =>
             (options.beforeUnload ?? Effect.void).pipe(
+              Effect.andThen(
+                options.unloadError === undefined ? Effect.void : Effect.fail(options.unloadError),
+              ),
               Effect.andThen(
                 Ref.update(state, (current) => ({
                   ...current,
@@ -728,6 +737,8 @@ function layerTest(input: {
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly interruptTurn?: Effect.Effect<void>;
   readonly beforeUnload?: Effect.Effect<void>;
+  readonly unloadError?: ProviderAdapter.ProviderAdapterV2Error;
+  readonly mcpCredentialRotation?: ProviderAdapter.ProviderAdapterV2SessionRuntime["mcpCredentialRotation"];
   readonly unloads?: Queue.Queue<string>;
   readonly archive?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly spawnBeforeOpen?: boolean;
@@ -789,6 +800,10 @@ function layerTest(input: {
       ...(input.startTurn === undefined ? {} : { startTurn: input.startTurn }),
       ...(input.interruptTurn === undefined ? {} : { interruptTurn: input.interruptTurn }),
       ...(input.beforeUnload === undefined ? {} : { beforeUnload: input.beforeUnload }),
+      ...(input.unloadError === undefined ? {} : { unloadError: input.unloadError }),
+      ...(input.mcpCredentialRotation === undefined
+        ? {}
+        : { mcpCredentialRotation: input.mcpCredentialRotation }),
       ...(input.unloads === undefined ? {} : { unloads: input.unloads }),
       ...(input.archive === undefined ? {} : { archive: input.archive }),
       ...(input.spawnBeforeOpen === undefined ? {} : { spawnBeforeOpen: input.spawnBeforeOpen }),
@@ -6899,4 +6914,1225 @@ it.effect("ProviderSessionManagerV2 gives a delegated child its project's device
     });
     assert.isTrue(child?.capabilities?.has("device"));
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 rotates run-scoped MCP credentials without rotating plain turns and revokes every credential on release",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const mcpRegistry = yield* McpSessionRegistry.McpSessionRegistry;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-mcp-run-rotation");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+
+        const runA = RunId.make("run-mcp-a");
+        const attemptA = RunAttemptId.make("attempt-mcp-a");
+        const runB = RunId.make("run-mcp-b");
+        const attemptB = RunAttemptId.make("attempt-mcp-b");
+
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: runA,
+          attemptId: attemptA,
+          requireRunScopedMcp: true,
+        });
+        const configA = yield* mcpSessions.read(threadId);
+        assert.isDefined(configA);
+        const tokenA = configA!.authorizationHeader.replace(/^Bearer /, "");
+        assert.equal(configA?.runId, runA);
+        assert.equal(configA?.attemptId, attemptA);
+
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: runB,
+          attemptId: attemptB,
+          requireRunScopedMcp: true,
+        });
+        const configB = yield* mcpSessions.read(threadId);
+        assert.isDefined(configB);
+        const tokenB = configB!.authorizationHeader.replace(/^Bearer /, "");
+        assert.notEqual(tokenB, tokenA);
+        assert.equal(configB?.runId, runB);
+        assert.equal(configB?.attemptId, attemptB);
+        // Prior credential stays resolvable with Run A's binding so late requests fail with run mismatch.
+        assert.equal((yield* mcpRegistry.resolve(tokenA))?.thread.runId, runA);
+        assert.equal((yield* mcpRegistry.resolve(tokenB))?.thread.runId, runB);
+
+        // Plain turns without typed output reuse the live session without rotating credentials.
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("run-mcp-plain"),
+          attemptId: RunAttemptId.make("attempt-mcp-plain"),
+          requireRunScopedMcp: false,
+        });
+        const configPlain = yield* mcpSessions.read(threadId);
+        assert.equal(configPlain?.authorizationHeader, configB?.authorizationHeader);
+
+        // Releasing the session revokes both Run A and Run B credentials.
+        yield* manager.close(providerSessionId);
+        assert.isUndefined(yield* mcpRegistry.resolve(tokenA));
+        assert.isUndefined(yield* mcpRegistry.resolve(tokenB));
+      }).pipe(
+        Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, mcpCredentialRotation: "live" })),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 reloads reload-mode runtimes on bound MCP rotation, blocks on background work, and rolls back failed unloads",
+  () =>
+    Effect.gen(function* () {
+      const pendingBackground = yield* Ref.make(false);
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-mcp-reload-runtime");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          nativeThreadId: "native-mcp-reload",
+          now,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: providerThread,
+            },
+          ],
+        });
+
+        const runA = RunId.make("run-reload-a");
+        const attemptA = RunAttemptId.make("attempt-reload-a");
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: runA,
+          attemptId: attemptA,
+          requireRunScopedMcp: true,
+        });
+        yield* runtime.resumeThread({ providerThread, threadId, modelSelection, runtimePolicy });
+        const tokenA = (yield* mcpSessions.read(threadId))?.authorizationHeader;
+
+        // With background work active while holding a run-bound credential, Run B must fail closed.
+        yield* Ref.set(pendingBackground, true);
+        const blocked = yield* manager
+          .open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+            runId: RunId.make("run-reload-blocked"),
+            attemptId: RunAttemptId.make("attempt-reload-blocked"),
+            requireRunScopedMcp: true,
+          })
+          .pipe(Effect.flip);
+        assert.equal(blocked._tag, "ProviderSessionOpenError");
+        if (blocked._tag === "ProviderSessionOpenError") {
+          const cause = blocked.cause as ProviderAdapter.ProviderAdapterMcpRotationBlockedError;
+          assert.equal(cause._tag, "ProviderAdapterMcpRotationBlockedError");
+          assert.equal(cause.reason, "background_work");
+        }
+        assert.equal((yield* mcpSessions.read(threadId))?.authorizationHeader, tokenA);
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, []);
+
+        // Once background work settles, Run B rotates credentials and triggers a thread unload on resume.
+        yield* Ref.set(pendingBackground, false);
+        const runtimeB = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("run-reload-b"),
+          attemptId: RunAttemptId.make("attempt-reload-b"),
+          requireRunScopedMcp: true,
+        });
+        yield* runtimeB.resumeThread({ providerThread, threadId, modelSelection, runtimePolicy });
+        assert.notEqual((yield* mcpSessions.read(threadId))?.authorizationHeader, tokenA);
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-mcp-reload"]);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            mcpCredentialRotation: "reload",
+            hasPendingBackgroundWorkForThread: Ref.get(pendingBackground),
+          }),
+        ),
+        Effect.scoped,
+      );
+
+      // Failed unloadThread fails closed with reload_failed and rolls back active MCP config.
+      const rollbackState = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-mcp-reload-fail");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          nativeThreadId: "native-mcp-reload-fail",
+          now,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: providerThread,
+            },
+          ],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("run-fail-a"),
+          attemptId: RunAttemptId.make("attempt-fail-a"),
+          requireRunScopedMcp: true,
+        });
+        yield* runtime.resumeThread({ providerThread, threadId, modelSelection, runtimePolicy });
+        const tokenA = (yield* mcpSessions.read(threadId))?.authorizationHeader;
+
+        const runtimeB = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("run-fail-b"),
+          attemptId: RunAttemptId.make("attempt-fail-b"),
+          requireRunScopedMcp: true,
+        });
+        const failed = yield* runtimeB
+          .resumeThread({ providerThread, threadId, modelSelection, runtimePolicy })
+          .pipe(Effect.flip);
+        assert.equal(failed._tag, "ProviderAdapterMcpRotationBlockedError");
+        if (failed._tag === "ProviderAdapterMcpRotationBlockedError") {
+          assert.equal(failed.reason, "reload_failed");
+        }
+        assert.equal((yield* mcpSessions.read(threadId))?.authorizationHeader, tokenA);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state: rollbackState,
+            idleTimeoutMs: 60_000,
+            mcpCredentialRotation: "reload",
+            unloadError: new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: CODEX_DRIVER,
+              detail: "unload rejected",
+            }),
+          }),
+        ),
+        Effect.scoped,
+      );
+
+      // Plain turns stay unbound, typed rotation revokes unbound tokens, and provider-started wakes stay bound.
+      const plainAndBoundState = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const mcpRegistry = yield* McpSessionRegistry.McpSessionRegistry;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-mcp-plain-and-bound");
+        const secondThreadId = ThreadId.make("thread-mcp-shared-attach");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: secondThreadId, now }),
+          ],
+        });
+
+        // Plain Turn 1 issues an unbound token.
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("run-plain-1"),
+          attemptId: RunAttemptId.make("attempt-plain-1"),
+          requireRunScopedMcp: false,
+        });
+        const plain1 = (yield* mcpSessions.read(threadId))!;
+        const plainToken = plain1.authorizationHeader.replace(/^Bearer /, "");
+        assert.isUndefined(plain1.runId);
+        assert.isUndefined(plain1.attemptId);
+        assert.isUndefined((yield* mcpRegistry.resolve(plainToken))?.thread.runId);
+
+        // Plain Turn 2 keeps the same unbound token untouched.
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("run-plain-2"),
+          attemptId: RunAttemptId.make("attempt-plain-2"),
+          requireRunScopedMcp: false,
+        });
+        assert.equal(
+          (yield* mcpSessions.read(threadId))?.authorizationHeader,
+          plain1.authorizationHeader,
+        );
+
+        // Typed Turn 3 rotates to a bound token, keeps owner providerSessionId, and revokes the unbound token.
+        const runTyped = RunId.make("run-typed-3");
+        const attemptTyped = RunAttemptId.make("attempt-typed-3");
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: runTyped,
+          attemptId: attemptTyped,
+          requireRunScopedMcp: true,
+        });
+        const typed3 = (yield* mcpSessions.read(threadId))!;
+        const typedToken = typed3.authorizationHeader.replace(/^Bearer /, "");
+        assert.equal(typed3.providerSessionId, plain1.providerSessionId);
+        assert.equal(typed3.runId, runTyped);
+        assert.equal(typed3.attemptId, attemptTyped);
+        assert.isUndefined(yield* mcpRegistry.resolve(plainToken));
+        assert.equal((yield* mcpRegistry.resolve(typedToken))?.thread.runId, runTyped);
+
+        // A provider-started wake retains the current bound credential as-is without stripping its run binding.
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("run-provider-wake"),
+          attemptId: RunAttemptId.make("attempt-provider-wake"),
+          requireRunScopedMcp: true,
+          providerStartedTurn: true,
+        });
+        const afterWake = (yield* mcpSessions.read(threadId))!;
+        assert.equal(afterWake.authorizationHeader, typed3.authorizationHeader);
+        assert.equal((yield* mcpRegistry.resolve(typedToken))?.thread.runId, runTyped);
+        assert.equal((yield* mcpRegistry.resolve(typedToken))?.thread.attemptId, attemptTyped);
+
+        // Attaching a new thread to the shared session for a typed run skips throwaway unbound token creation.
+        yield* manager.open({
+          threadId: secondThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("run-shared-attach-typed"),
+          attemptId: RunAttemptId.make("attempt-shared-attach-typed"),
+          requireRunScopedMcp: true,
+        });
+        const attachedConfig = (yield* mcpSessions.read(secondThreadId))!;
+        assert.equal(attachedConfig.runId, RunId.make("run-shared-attach-typed"));
+        assert.equal(
+          (yield* mcpRegistry.resolve(attachedConfig.authorizationHeader.replace(/^Bearer /, "")))
+            ?.thread.runId,
+          RunId.make("run-shared-attach-typed"),
+        );
+
+        // Revoking the active token behind mcpSessions causes retainCurrentMcpCredential to replace it cleanly.
+        yield* mcpRegistry.revokeCredential(McpProviderSession.mcpCredentialIdOf(typed3));
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: runTyped,
+          attemptId: attemptTyped,
+          requireRunScopedMcp: true,
+        });
+        const replaced = (yield* mcpSessions.read(threadId))!;
+        assert.notEqual(replaced.authorizationHeader, typed3.authorizationHeader);
+        assert.equal(
+          (yield* mcpRegistry.resolve(replaced.authorizationHeader.replace(/^Bearer /, "")))?.thread
+            .runId,
+          runTyped,
+        );
+
+        // Replacing the active credential behind mcpSessions invalidates mcpTurnCheckedKeyByThread on startTurn.
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          nativeThreadId: "native-f9-check",
+          now,
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: runTyped,
+              nodeId: idAllocator.derive.rootNode({ runId: runTyped }),
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: runTyped,
+                threadId,
+                ordinal: 3,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: providerThread.id,
+                userMessageId: MessageId.make(`${threadId}:msg:typed`),
+                rootNodeId: idAllocator.derive.rootNode({ runId: runTyped }),
+                activeAttemptId: attemptTyped,
+                status: "starting",
+                outputSchema: { type: "object" },
+                requestedAt: now,
+                startedAt: null,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+        const staleUnbound = yield* mcpRegistry.issue({
+          threadId,
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* mcpSessions.set(staleUnbound.config);
+        const liveRuntime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        yield* liveRuntime.startTurn({
+          appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+          threadId,
+          runId: runTyped,
+          runOrdinal: 3,
+          providerTurnOrdinal: 1,
+          attemptId: attemptTyped,
+          rootNodeId: idAllocator.derive.rootNode({ runId: runTyped }),
+          providerThread,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(`${threadId}:msg:typed`),
+            text: "typed",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        const rechecked = (yield* mcpSessions.read(threadId))!;
+        assert.equal(rechecked.runId, runTyped);
+        assert.equal(rechecked.attemptId, attemptTyped);
+        assert.isUndefined(
+          yield* mcpRegistry.resolve(
+            staleUnbound.config.authorizationHeader.replace(/^Bearer /, ""),
+          ),
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state: plainAndBoundState,
+            idleTimeoutMs: 60_000,
+            mcpCredentialRotation: "live",
+          }),
+        ),
+        Effect.scoped,
+      );
+
+      // Owed-run follow-ups succeed during reload-blocked background work; conflicting rotations,
+      // busy turns, and concurrent open races fail closed.
+      const owedPendingBackground = yield* Ref.make(false);
+      const owedState = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const mcpRegistry = yield* McpSessionRegistry.McpSessionRegistry;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-mcp-reload-owed");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          nativeThreadId: "native-mcp-reload-owed",
+          now,
+        });
+        const owedRunId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const owedAttemptId = idAllocator.derive.runAttempt({
+          runId: owedRunId,
+          attemptOrdinal: 1,
+        });
+        const followUpRunId = idAllocator.derive.run({ threadId, ordinal: 2 });
+        const followUpAttemptId = idAllocator.derive.runAttempt({
+          runId: followUpRunId,
+          attemptOrdinal: 1,
+        });
+        const secondFollowUpRunId = idAllocator.derive.run({ threadId, ordinal: 3 });
+        const secondFollowUpAttemptId = idAllocator.derive.runAttempt({
+          runId: secondFollowUpRunId,
+          attemptOrdinal: 1,
+        });
+        const nextTypedRunId = idAllocator.derive.run({ threadId, ordinal: 4 });
+        const nextTypedAttemptId = idAllocator.derive.runAttempt({
+          runId: nextTypedRunId,
+          attemptOrdinal: 1,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: providerThread,
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: owedRunId,
+              nodeId: idAllocator.derive.rootNode({ runId: owedRunId }),
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: owedRunId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: providerThread.id,
+                userMessageId: MessageId.make(`${threadId}:msg:1`),
+                rootNodeId: idAllocator.derive.rootNode({ runId: owedRunId }),
+                activeAttemptId: owedAttemptId,
+                status: "completed",
+                outputSchema: { type: "object" },
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: followUpRunId,
+              nodeId: idAllocator.derive.rootNode({ runId: followUpRunId }),
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: followUpRunId,
+                threadId,
+                ordinal: 2,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: providerThread.id,
+                userMessageId: MessageId.make(`${threadId}:msg:2`),
+                rootNodeId: idAllocator.derive.rootNode({ runId: followUpRunId }),
+                activeAttemptId: followUpAttemptId,
+                status: "starting",
+                requestedAt: now,
+                startedAt: null,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+
+        // Open on the owed typed run and load natively.
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: owedRunId,
+          attemptId: owedAttemptId,
+          requireRunScopedMcp: true,
+        });
+        yield* runtime.resumeThread({ providerThread, threadId, modelSelection, runtimePolicy });
+        const owedConfig = (yield* mcpSessions.read(threadId))!;
+        const owedToken = owedConfig.authorizationHeader.replace(/^Bearer /, "");
+
+        // With live background work, a plain follow-up answering owedRunId reuses owedConfig without reload or unbinding.
+        yield* Ref.set(owedPendingBackground, true);
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: followUpRunId,
+          attemptId: followUpAttemptId,
+          requireRunScopedMcp: true,
+        });
+        assert.equal(
+          (yield* mcpSessions.read(threadId))?.authorizationHeader,
+          owedConfig.authorizationHeader,
+        );
+        assert.equal((yield* mcpRegistry.resolve(owedToken))?.thread.runId, owedRunId);
+        assert.deepEqual((yield* Ref.get(owedState)).unloadedNativeThreadIds, []);
+
+        // Without live background work, the plain follow-up rotates to its own run-bound token and unloads.
+        yield* Ref.set(owedPendingBackground, false);
+        const followUpRuntime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: followUpRunId,
+          attemptId: followUpAttemptId,
+          requireRunScopedMcp: true,
+        });
+        const followUpConfig = (yield* mcpSessions.read(threadId))!;
+        const followUpToken = followUpConfig.authorizationHeader.replace(/^Bearer /, "");
+        assert.notEqual(followUpConfig.authorizationHeader, owedConfig.authorizationHeader);
+        assert.equal(followUpConfig.runId, followUpRunId);
+        assert.equal(followUpConfig.attemptId, followUpAttemptId);
+        assert.equal((yield* mcpRegistry.resolve(followUpToken))?.thread.runId, followUpRunId);
+        assert.equal(
+          (yield* mcpRegistry.resolve(followUpToken))?.thread.attemptId,
+          followUpAttemptId,
+        );
+        assert.equal((yield* mcpRegistry.resolve(owedToken))?.thread.runId, owedRunId);
+        yield* followUpRuntime.resumeThread({
+          providerThread,
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.deepEqual((yield* Ref.get(owedState)).unloadedNativeThreadIds, [
+          "native-mcp-reload-owed",
+        ]);
+
+        // If plain follow-up B starts background work, a subsequent plain message C retains B's
+        // bound token without unbinding or failing with background_work.
+        yield* Ref.set(owedPendingBackground, true);
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: secondFollowUpRunId,
+              nodeId: idAllocator.derive.rootNode({ runId: secondFollowUpRunId }),
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: secondFollowUpRunId,
+                threadId,
+                ordinal: 3,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: providerThread.id,
+                userMessageId: MessageId.make(`${threadId}:msg:3`),
+                rootNodeId: idAllocator.derive.rootNode({ runId: secondFollowUpRunId }),
+                activeAttemptId: secondFollowUpAttemptId,
+                status: "starting",
+                requestedAt: now,
+                startedAt: null,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: secondFollowUpRunId,
+          attemptId: secondFollowUpAttemptId,
+          requireRunScopedMcp: true,
+        });
+        const retainedForC = (yield* mcpSessions.read(threadId))!;
+        assert.equal(retainedForC.authorizationHeader, followUpConfig.authorizationHeader);
+        assert.equal(retainedForC.runId, followUpRunId);
+        assert.equal(retainedForC.attemptId, followUpAttemptId);
+        assert.equal((yield* mcpRegistry.resolve(followUpToken))?.thread.runId, followUpRunId);
+        assert.equal(
+          (yield* mcpRegistry.resolve(followUpToken))?.thread.attemptId,
+          followUpAttemptId,
+        );
+        assert.deepEqual((yield* Ref.get(owedState)).unloadedNativeThreadIds, [
+          "native-mcp-reload-owed",
+        ]);
+
+        // A new typed run with its own outputSchema fails closed while background work is active.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: nextTypedRunId,
+              nodeId: idAllocator.derive.rootNode({ runId: nextTypedRunId }),
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: nextTypedRunId,
+                threadId,
+                ordinal: 4,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: providerThread.id,
+                userMessageId: MessageId.make(`${threadId}:msg:4`),
+                rootNodeId: idAllocator.derive.rootNode({ runId: nextTypedRunId }),
+                activeAttemptId: nextTypedAttemptId,
+                status: "starting",
+                outputSchema: { type: "object" },
+                requestedAt: now,
+                startedAt: null,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+        const blockedTyped = yield* manager
+          .open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+            runId: nextTypedRunId,
+            attemptId: nextTypedAttemptId,
+            requireRunScopedMcp: true,
+          })
+          .pipe(Effect.flip);
+        assert.equal(blockedTyped._tag, "ProviderSessionOpenError");
+        if (blockedTyped._tag === "ProviderSessionOpenError") {
+          const cause =
+            blockedTyped.cause as ProviderAdapter.ProviderAdapterMcpRotationBlockedError;
+          assert.equal(cause._tag, "ProviderAdapterMcpRotationBlockedError");
+          assert.equal(cause.reason, "background_work");
+        }
+
+        // With background work cleared, busyTurn (active turn) must still fail unloadForMcpCredential closed.
+        yield* Ref.set(owedPendingBackground, false);
+        const runtimeBusy = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: followUpRunId,
+          attemptId: followUpAttemptId,
+          requireRunScopedMcp: true,
+        });
+        yield* runtimeBusy.startTurn({
+          appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+          threadId,
+          runId: followUpRunId,
+          runOrdinal: 2,
+          providerTurnOrdinal: 2,
+          attemptId: followUpAttemptId,
+          rootNodeId: idAllocator.derive.rootNode({ runId: followUpRunId }),
+          providerThread,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(`${threadId}:msg:2`),
+            text: "busy",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        // Stage nextTypedRunId credential while turn 2 is still busy, then attempt resumeThread.
+        const runtimeNext = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: nextTypedRunId,
+          attemptId: nextTypedAttemptId,
+          requireRunScopedMcp: true,
+        });
+        const busyBlocked = yield* runtimeNext
+          .resumeThread({ providerThread, threadId, modelSelection, runtimePolicy })
+          .pipe(Effect.flip);
+        assert.equal(busyBlocked._tag, "ProviderAdapterMcpRotationBlockedError");
+        if (busyBlocked._tag === "ProviderAdapterMcpRotationBlockedError") {
+          assert.equal(busyBlocked.reason, "background_work");
+        }
+        assert.equal(
+          (yield* mcpSessions.read(threadId))?.authorizationHeader,
+          followUpConfig.authorizationHeader,
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state: owedState,
+            idleTimeoutMs: 60_000,
+            mcpCredentialRotation: "reload",
+            hasPendingBackgroundWorkForThread: Ref.get(owedPendingBackground),
+          }),
+        ),
+        Effect.scoped,
+      );
+
+      // Concurrent open() superseding the staged credential while unloadThread fails still fails closed
+      // without revoking the superseding credential.
+      const raceState = yield* Ref.make(emptyState);
+      const unloadStarted = yield* Deferred.make<void>();
+      const releaseUnload = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const mcpRegistry = yield* McpSessionRegistry.McpSessionRegistry;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-mcp-unload-race");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          nativeThreadId: "native-mcp-unload-race",
+          now,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: providerThread,
+            },
+          ],
+        });
+
+        const runtimeA = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("run-race-a"),
+          attemptId: RunAttemptId.make("attempt-race-a"),
+          requireRunScopedMcp: true,
+        });
+        yield* runtimeA.resumeThread({ providerThread, threadId, modelSelection, runtimePolicy });
+
+        const runtimeB = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("run-race-b"),
+          attemptId: RunAttemptId.make("attempt-race-b"),
+          requireRunScopedMcp: true,
+        });
+        const resumeFiber = yield* runtimeB
+          .resumeThread({ providerThread, threadId, modelSelection, runtimePolicy })
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(unloadStarted);
+
+        // A replacement session's open() supersedes the staged credential while unloadThread is in flight.
+        const replacementSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId: replacementSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("run-race-c"),
+          attemptId: RunAttemptId.make("attempt-race-c"),
+          requireRunScopedMcp: true,
+        });
+        const configC = (yield* mcpSessions.read(threadId))!;
+        const tokenC = configC.authorizationHeader.replace(/^Bearer /, "");
+
+        yield* Deferred.succeed(releaseUnload, undefined);
+        const raceFailure = yield* Fiber.join(resumeFiber);
+        assert.equal(raceFailure._tag, "ProviderAdapterMcpRotationBlockedError");
+        if (raceFailure._tag === "ProviderAdapterMcpRotationBlockedError") {
+          assert.equal(raceFailure.reason, "reload_failed");
+        }
+        // The superseding credential from Run C stays active and resolvable.
+        assert.equal(
+          (yield* mcpSessions.read(threadId))?.authorizationHeader,
+          configC.authorizationHeader,
+        );
+        assert.equal((yield* mcpRegistry.resolve(tokenC))?.thread.runId, RunId.make("run-race-c"));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state: raceState,
+            idleTimeoutMs: 60_000,
+            mcpCredentialRotation: "reload",
+            beforeUnload: Deferred.succeed(unloadStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseUnload)),
+            ),
+            unloadError: new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: CODEX_DRIVER,
+              detail: "unload rejected during race",
+            }),
+          }),
+        ),
+        Effect.scoped,
+      );
+
+      // Plain Turn 1 (unbound) with background work blocks Typed Turn 2 while keeping the unbound token alive;
+      // once background work clears, reload succeeds and revokes the prior unbound token.
+      const unboundReloadPending = yield* Ref.make(false);
+      const unboundReloadState = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const mcpRegistry = yield* McpSessionRegistry.McpSessionRegistry;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-mcp-unbound-reload");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          nativeThreadId: "native-mcp-unbound-reload",
+          now,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: providerThread,
+            },
+          ],
+        });
+        const runtime1 = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("run-unbound-1"),
+          attemptId: RunAttemptId.make("attempt-unbound-1"),
+          requireRunScopedMcp: false,
+        });
+        yield* runtime1.resumeThread({ providerThread, threadId, modelSelection, runtimePolicy });
+        const unboundConfig = (yield* mcpSessions.read(threadId))!;
+        const unboundToken = unboundConfig.authorizationHeader.replace(/^Bearer /, "");
+        assert.isUndefined(unboundConfig.runId);
+
+        // Background work blocks Typed Turn 2 and preserves the loaded unbound token.
+        yield* Ref.set(unboundReloadPending, true);
+        const blocked = yield* manager
+          .open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+            runId: RunId.make("run-bound-2"),
+            attemptId: RunAttemptId.make("attempt-bound-2"),
+            requireRunScopedMcp: true,
+          })
+          .pipe(Effect.flip);
+        assert.equal(blocked._tag, "ProviderSessionOpenError");
+        assert.isDefined(yield* mcpRegistry.resolve(unboundToken));
+
+        // An unbound token is never reused for a plain follow-up requiring run-scoped MCP either.
+        const plainRequiringRunScope = idAllocator.derive.run({ threadId, ordinal: 2 });
+        const plainRequiringAttempt = idAllocator.derive.runAttempt({
+          runId: plainRequiringRunScope,
+          attemptOrdinal: 1,
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: plainRequiringRunScope,
+              nodeId: idAllocator.derive.rootNode({ runId: plainRequiringRunScope }),
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: plainRequiringRunScope,
+                threadId,
+                ordinal: 2,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: providerThread.id,
+                userMessageId: MessageId.make(`${threadId}:msg:2`),
+                rootNodeId: idAllocator.derive.rootNode({ runId: plainRequiringRunScope }),
+                activeAttemptId: plainRequiringAttempt,
+                status: "starting",
+                requestedAt: now,
+                startedAt: null,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+        const blockedPlainOnUnbound = yield* manager
+          .open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+            runId: plainRequiringRunScope,
+            attemptId: plainRequiringAttempt,
+            requireRunScopedMcp: true,
+          })
+          .pipe(Effect.flip);
+        assert.equal(blockedPlainOnUnbound._tag, "ProviderSessionOpenError");
+        assert.isDefined(yield* mcpRegistry.resolve(unboundToken));
+
+        // Once background work clears, Typed Turn 2 unloads and revokes the prior unbound token.
+        yield* Ref.set(unboundReloadPending, false);
+        const runtime2 = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("run-bound-2"),
+          attemptId: RunAttemptId.make("attempt-bound-2"),
+          requireRunScopedMcp: true,
+        });
+        yield* runtime2.resumeThread({ providerThread, threadId, modelSelection, runtimePolicy });
+        const boundConfig = (yield* mcpSessions.read(threadId))!;
+        assert.equal(boundConfig.runId, RunId.make("run-bound-2"));
+        assert.isUndefined(yield* mcpRegistry.resolve(unboundToken));
+        assert.equal(
+          (yield* mcpRegistry.resolve(boundConfig.authorizationHeader.replace(/^Bearer /, "")))
+            ?.thread.runId,
+          RunId.make("run-bound-2"),
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state: unboundReloadState,
+            idleTimeoutMs: 60_000,
+            mcpCredentialRotation: "reload",
+            hasPendingBackgroundWorkForThread: Ref.get(unboundReloadPending),
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 fails closed on subsequent typed runs for runtimes that cannot rotate MCP without unbinding the prior run",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const mcpRegistry = yield* McpSessionRegistry.McpSessionRegistry;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-mcp-no-rotation");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const runA = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const attemptA = idAllocator.derive.runAttempt({ runId: runA, attemptOrdinal: 1 });
+        const followUpRun = idAllocator.derive.run({ threadId, ordinal: 2 });
+        const followUpAttempt = idAllocator.derive.runAttempt({
+          runId: followUpRun,
+          attemptOrdinal: 1,
+        });
+        const runB = idAllocator.derive.run({ threadId, ordinal: 3 });
+        const attemptB = idAllocator.derive.runAttempt({ runId: runB, attemptOrdinal: 1 });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: runA,
+              nodeId: idAllocator.derive.rootNode({ runId: runA }),
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: runA,
+                threadId,
+                ordinal: 1,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: null,
+                userMessageId: MessageId.make(`${threadId}:msg:1`),
+                rootNodeId: idAllocator.derive.rootNode({ runId: runA }),
+                activeAttemptId: attemptA,
+                status: "completed",
+                outputSchema: { type: "object" },
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: followUpRun,
+              nodeId: idAllocator.derive.rootNode({ runId: followUpRun }),
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: followUpRun,
+                threadId,
+                ordinal: 2,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: null,
+                userMessageId: MessageId.make(`${threadId}:msg:2`),
+                rootNodeId: idAllocator.derive.rootNode({ runId: followUpRun }),
+                activeAttemptId: followUpAttempt,
+                status: "starting",
+                requestedAt: now,
+                startedAt: null,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: runA,
+          attemptId: attemptA,
+          requireRunScopedMcp: true,
+        });
+        const token = (yield* mcpSessions.read(threadId))!.authorizationHeader.replace(
+          /^Bearer /,
+          "",
+        );
+        assert.equal((yield* mcpRegistry.resolve(token))?.thread.runId, runA);
+
+        // Plain follow-up answering owed Run A keeps Run A's bound token intact without unbinding.
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: followUpRun,
+          attemptId: followUpAttempt,
+          requireRunScopedMcp: true,
+        });
+        assert.equal((yield* mcpSessions.read(threadId))?.authorizationHeader, `Bearer ${token}`);
+        assert.equal((yield* mcpRegistry.resolve(token))?.thread.runId, runA);
+
+        // A later typed run on a "none" runtime fails closed and leaves Run A's binding intact.
+        const blocked = yield* manager
+          .open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+            runId: runB,
+            attemptId: attemptB,
+            requireRunScopedMcp: true,
+          })
+          .pipe(Effect.flip);
+        assert.equal(blocked._tag, "ProviderSessionOpenError");
+        if (blocked._tag === "ProviderSessionOpenError") {
+          const cause = blocked.cause as ProviderAdapter.ProviderAdapterMcpRotationBlockedError;
+          assert.equal(cause._tag, "ProviderAdapterMcpRotationBlockedError");
+          assert.equal(cause.reason, "rotation_unsupported");
+        }
+        assert.equal((yield* mcpSessions.read(threadId))?.authorizationHeader, `Bearer ${token}`);
+        assert.equal((yield* mcpRegistry.resolve(token))?.thread.runId, runA);
+        assert.equal((yield* mcpRegistry.resolve(token))?.thread.attemptId, attemptA);
+      }).pipe(
+        Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, mcpCredentialRotation: "none" })),
+        Effect.scoped,
+      );
+    }),
 );

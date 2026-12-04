@@ -39,6 +39,7 @@ import {
   ProviderInstanceId,
   type ProviderSessionId,
   resolveProjectProviderInstanceEnabled,
+  type RunAttemptId,
   RunId,
   type ScheduledTaskId,
   ThreadId,
@@ -73,12 +74,13 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { projectTurnItemForDetail } from "./WireProjection.ts";
 import { cancelledBeforeStart, latestRestartContinuation } from "./RestartBackgroundNote.ts";
-import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
-import { checkOutput, outputRequestProblem } from "./runOutput.ts";
+import { checkOutput, outputRequestProblem, resolveOwedOutputRun } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+
+const isRunOutputDispatchRejectionError = Schema.is(Orchestrator.RunOutputDispatchRejectionError);
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 
@@ -502,6 +504,8 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly json: string;
+    readonly callerRunId?: RunId;
+    readonly callerAttemptId?: RunAttemptId;
   }) => Effect.Effect<{ readonly runId: RunId }, ThreadManagementFailure>;
   readonly assertProviderInstanceEnabled: (input: {
     readonly projectId: ProjectId;
@@ -1057,28 +1061,32 @@ const make = Effect.gen(function* () {
     // A turn that ended without its result still owes it: the agent may have ended it to wait
     // for something, and answer from the turn that woke it. Only the newest started run asked for
     // one can owe it, and only while the agent's conversation still reaches it.
-    const asked = records.runs
-      .filter(
-        (candidate) =>
-          candidate.outputSchema !== undefined &&
-          candidate.status !== "queued" &&
-          !cancelledBeforeStart(candidate),
-      )
-      .toSorted((left, right) => right.ordinal - left.ordinal)[0];
-    const owing = asked?.status === "completed" && asked.output === undefined ? asked : undefined;
-    const forgotten =
-      owing !== undefined &&
-      records.runs.some((later) => later.freshContext === true && later.ordinal > owing.ordinal) &&
-      contextBoundaryOrdinal(
-        yield* orchestrator.getThreadRecords(input.threadId, ["runs", "turnItems"]),
-      ) > owing.ordinal;
-    const owed = forgotten ? undefined : owing;
-    const run = active?.outputSchema !== undefined ? active : owed;
+    const run =
+      active === undefined || active.outputSchema !== undefined
+        ? active
+        : yield* resolveOwedOutputRun(records.runs, () =>
+            orchestrator.getThreadRecords(input.threadId, ["runs", "turnItems"], {
+              turnItemTypes: ["user_message"],
+            }),
+          );
+    // Check whether a result is expected before caller identity so plain turns keep their message.
     if (active === undefined || run?.outputSchema === undefined) {
       return yield* new ThreadManagementRunOutputRejectedError({
         threadId: input.threadId,
         problem: "This turn was not asked for a result. Reply in your message instead.",
       });
+    }
+    if (input.callerRunId !== undefined || input.callerAttemptId !== undefined) {
+      const matchesRun = (candidate: OrchestrationV2Run) =>
+        (input.callerRunId === undefined || candidate.id === input.callerRunId) &&
+        (input.callerAttemptId === undefined ||
+          candidate.activeAttemptId === input.callerAttemptId);
+      if (!matchesRun(active) && !(run.id !== active.id && matchesRun(run))) {
+        return yield* new ThreadManagementRunOutputRejectedError({
+          threadId: input.threadId,
+          problem: "This output was submitted for a turn that is no longer active.",
+        });
+      }
     }
     const checked = yield* checkOutput(run.outputSchema, input.json);
     if (Result.isFailure(checked)) {
@@ -1093,8 +1101,26 @@ const make = Effect.gen(function* () {
       commandId: input.commandId,
       threadId: input.threadId,
       runId: run.id,
+      ...(input.callerRunId === undefined ? {} : { callerRunId: input.callerRunId }),
+      ...(input.callerAttemptId === undefined ? {} : { callerAttemptId: input.callerAttemptId }),
       value: checked.success,
-    });
+    }).pipe(
+      Effect.catchTags({
+        OrchestratorDispatchError: (error) =>
+          isRunOutputDispatchRejectionError(error.cause)
+            ? Effect.fail(
+                new ThreadManagementRunOutputRejectedError({
+                  threadId: input.threadId,
+                  problem:
+                    error.cause.reason === "stopped"
+                      ? "This turn was stopped and takes no result."
+                      : "This output was submitted for a turn that is no longer active.",
+                  cause: error.cause,
+                }),
+              )
+            : Effect.fail(error),
+      }),
+    );
     return { runId: run.id };
   });
 

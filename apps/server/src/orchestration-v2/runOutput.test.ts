@@ -1,8 +1,16 @@
 import { assert, it } from "@effect/vitest";
+import { RunId, type OrchestrationV2Run } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
-import { checkOutput, outputRequestProblem, rejectionText } from "./runOutput.ts";
+import {
+  checkOutput,
+  latestOwedOutputRun,
+  outputRequestProblem,
+  rejectionText,
+  resolveOwedOutputRun,
+  runRequiresRunScopedMcp,
+} from "./runOutput.ts";
 
 const open = { type: "object", properties: { verdict: { type: "string" } }, required: ["verdict"] };
 const closed = { ...open, additionalProperties: false };
@@ -35,3 +43,41 @@ it("a command its provider runs itself cannot be asked for a result", () => {
   }
   assert.isNull(outputRequestProblem(open, { text: "Review the changes" }));
 });
+
+it.effect("identifies owed runs, forgets past fresh context, and hides non-schema causes", () =>
+  Effect.gen(function* () {
+    const runA = {
+      id: RunId.make("run-a"),
+      ordinal: 1,
+      status: "completed",
+      startedAt: null,
+      outputSchema: open,
+    } as unknown as OrchestrationV2Run;
+    const runB = {
+      id: RunId.make("run-b"),
+      ordinal: 2,
+      status: "running",
+      startedAt: null,
+      freshContext: true,
+    } as unknown as OrchestrationV2Run;
+
+    assert.equal(latestOwedOutputRun([runA, runB])?.id, runA.id);
+    assert.isTrue(
+      yield* runRequiresRunScopedMcp([runA], RunId.make("run-plain"), () =>
+        Effect.succeed({ runs: [runA], turnItems: [] }),
+      ),
+    );
+    // Fresh context run with a user message clears the earlier owed run.
+    const forgotten = yield* resolveOwedOutputRun([runA, runB], () =>
+      Effect.succeed({
+        runs: [runA, runB],
+        turnItems: [{ type: "user_message", runId: runB.id } as never],
+      }),
+    );
+    assert.isUndefined(forgotten);
+    assert.equal(
+      rejectionText({ problem: "Stale turn.", cause: new Error("internal dispatch detail") }),
+      "Stale turn.",
+    );
+  }),
+);

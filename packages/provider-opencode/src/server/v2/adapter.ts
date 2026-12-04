@@ -5120,6 +5120,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,
+      mcpCredentialRotation: "live",
       get providerSession() {
         return session;
       },

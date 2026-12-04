@@ -339,6 +339,63 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
 });
 
 describe("OpenCodeAdapterV2", () => {
+  it.effect("refreshes the t3-code MCP server on startTurn when credentials rotate", () =>
+    Effect.gen(function* () {
+      const mcpAdds: Array<unknown> = [];
+      const nativeEvents = asyncEventStream();
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const threadId = ThreadId.make("thread-opencode-mcp-rotate");
+      const instanceId = ProviderInstanceId.make("opencode-mcp-rotate");
+      const setMcp = (ordinal: number) =>
+        mcpSessions.set({
+          environmentId: EnvironmentId.make("env-opencode-mcp-rotate"),
+          threadId,
+          providerSessionId: `mcp-session-opencode-${ordinal}`,
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: `Bearer opencode-run-${ordinal}-token`,
+          browserToolsAvailable: false,
+        });
+      yield* setMcp(1);
+      const harness = yield* makeOpenCodeRuntimeHarness(
+        "mcp-rotate",
+        "ses_mcp_rotate",
+        {
+          event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+          mcp: {
+            add: async (input: unknown) => {
+              mcpAdds.push(input);
+              return { data: {} };
+            },
+          },
+          session: {
+            create: async () => ({
+              data: { id: "ses_mcp_rotate", time: { created: 1, updated: 1 } },
+            }),
+            promptAsync: async () => ({ data: undefined }),
+          },
+        },
+        {},
+        { exitCode: Effect.never },
+      );
+      assert.equal(mcpAdds.length, 1);
+
+      yield* setMcp(2);
+      yield* harness.startTurn("Second turn", harness.providerThread, harness.policy, false, "2");
+      assert.deepEqual(
+        mcpAdds.map(
+          (entry) =>
+            (entry as { config?: { headers?: { Authorization?: string } } }).config?.headers
+              ?.Authorization,
+        ),
+        ["Bearer opencode-run-1-token", "Bearer opencode-run-2-token"],
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer)),
+    ),
+  );
+
   it.effect("cleans abandoned native descendants before registering their root thread", () =>
     Effect.gen(function* () {
       const aborted: string[] = [];

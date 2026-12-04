@@ -100,7 +100,7 @@ import {
 } from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
-import { outputRequestProblem } from "./runOutput.ts";
+import { outputRequestProblem, resolveOwedOutputRun } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
@@ -240,6 +240,27 @@ import * as ServerSettings from "../serverSettings.ts";
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
 );
+
+export class RunOutputDispatchRejectionError extends Schema.TaggedError<RunOutputDispatchRejectionError>()(
+  "RunOutputDispatchRejectionError",
+  {
+    reason: Schema.Literals(["stale_caller", "stopped", "inactive"]),
+    threadId: ThreadId,
+    runId: RunId,
+    callerRunId: Schema.optional(RunId),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "stopped":
+        return `Run ${this.runId} was stopped and takes no result.`;
+      case "stale_caller":
+        return `Caller run ${this.callerRunId ?? "unknown"} is no longer active on thread ${this.threadId}.`;
+      case "inactive":
+        return `Run ${this.runId} is not active and takes no result.`;
+    }
+  }
+}
 
 export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDispatchError>()(
   "OrchestratorDispatchError",
@@ -13245,23 +13266,60 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Run ${command.runId} was not asked for a result.`,
       });
     }
+    const rejectOutput = (
+      reason: RunOutputDispatchRejectionError["reason"],
+      runId: RunId = command.runId,
+    ) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: new RunOutputDispatchRejectionError({
+          reason,
+          threadId: command.threadId,
+          runId,
+          ...(command.callerRunId === undefined ? {} : { callerRunId: command.callerRunId }),
+        }),
+      });
     // The service picks the active run, but the run can end before this command is its turn. A
     // turn that completed without its result still owes it, and a later turn may give it.
-    const owes = run.status === "completed" && run.output === undefined;
+    const owes =
+      run.status === "completed" &&
+      run.output === undefined &&
+      (yield* resolveOwedOutputRun(projection.runs, () =>
+        projectionStore.getThreadRecords(command.threadId, ["runs", "turnItems"], {
+          turnItemTypes: ["user_message"],
+        }),
+      ).pipe(mapDispatchError(command)))?.id === run.id;
     if (!isActiveRun(run) && !owes) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Run ${command.runId} is ${run.status} and takes no result.`,
-      });
+      return yield* rejectOutput("inactive");
     }
-    // A stopped run stays active until its provider settles; what it submits then is not kept.
+    let active: OrchestrationV2Run | undefined;
+    for (const candidate of projection.runs) {
+      if (isActiveRun(candidate) && (active === undefined || candidate.ordinal > active.ordinal)) {
+        active = candidate;
+      }
+    }
+    if (command.callerRunId !== undefined || command.callerAttemptId !== undefined) {
+      const matchesRun = (candidate: OrchestrationV2Run) =>
+        (command.callerRunId === undefined || candidate.id === command.callerRunId) &&
+        (command.callerAttemptId === undefined ||
+          candidate.activeAttemptId === command.callerAttemptId);
+      const callerAllowed =
+        (active !== undefined && matchesRun(active)) || (owes && matchesRun(run));
+      if (!callerAllowed) {
+        return yield* rejectOutput("stale_caller");
+      }
+    }
+    // A stopped run (or stopped wake answering an owed run) takes no result while settling.
+    if (
+      active !== undefined &&
+      active.id !== run.id &&
+      (yield* stopReachedRun(command, command.threadId, active.id))
+    ) {
+      return yield* rejectOutput("stopped", active.id);
+    }
     if (yield* stopReachedRun(command, command.threadId, run.id)) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Run ${command.runId} was stopped and takes no result.`,
-      });
+      return yield* rejectOutput("stopped");
     }
     const now = yield* DateTime.now;
     yield* emit(

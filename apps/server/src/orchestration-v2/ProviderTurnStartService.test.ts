@@ -714,6 +714,8 @@ function makeLocalCommandHarness(input: {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly logoutFailure?: string;
   readonly openFailure?: unknown;
+  readonly openDirectFailure?: ProviderSessionManager.ProviderSessionManagerV2Error;
+  readonly outputSchema?: OrchestrationV2ThreadProjection["runs"][number]["outputSchema"];
   readonly ensureThreadFailure?: unknown;
   readonly historyReadFailureAfterFallback?: unknown;
   readonly resumeFailure?: ProviderAdapter.ProviderAdapterV2Error;
@@ -766,6 +768,7 @@ function makeLocalCommandHarness(input: {
   const messageId = MessageId.make("message-native-account-command");
   const run: OrchestrationV2ThreadProjection["runs"][number] = {
     ...(input.manualContinuation ? { manualContinuationOfRunId: RunId.make("stopped-run") } : {}),
+    ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
     id: runId,
     threadId,
     ordinal: 2,
@@ -1413,37 +1416,44 @@ function makeLocalCommandHarness(input: {
       : (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
           startTurn(ProviderAdapter.resumeTurnInput(input)),
   };
-  const open = vi.fn(() =>
-    input.sideChat !== undefined
-      ? Effect.succeed(sideChatSession as never)
-      : input.interruptOpen === true
-        ? Effect.interrupt
-        : "historyReadFailureAfterFallback" in input || "resumeFailure" in input
-          ? Effect.succeed(resumeFallbackSession as never)
-          : "ensureThreadFailure" in input
-            ? Effect.succeed({ driver: providerThread.driver, ensureThread } as never)
-            : "openFailure" in input
-              ? Effect.sync(() => {
-                  if (input.interruptRunBeforeOpenFailure === true) interruptRun();
-                }).pipe(
-                  Effect.andThen(
-                    Effect.fail(
-                      new ProviderSessionManager.ProviderSessionOpenError({
-                        instanceId: newInstanceId,
-                        providerSessionId,
-                        cause: input.openFailure,
-                      }),
-                    ),
-                  ),
-                )
-              : input.failReadsAfterRunning === true || input.previousTurn !== undefined
-                ? Effect.succeed({
-                    driver: providerThread.driver,
-                    providerSession,
-                    ensureThread: () => Effect.succeed(providerThread),
-                    resumeThread: () => Effect.succeed(projection.providerThreads[0]),
-                  } as never)
-                : Effect.die("A local command must not open a native session."),
+  const open = vi.fn(
+    (
+      _openInput?: Parameters<
+        ProviderSessionManager.ProviderSessionManagerV2["Service"]["open"]
+      >[0],
+    ) =>
+      input.sideChat !== undefined
+        ? Effect.succeed(sideChatSession as never)
+        : input.interruptOpen === true
+          ? Effect.interrupt
+          : input.openDirectFailure !== undefined
+            ? Effect.fail(input.openDirectFailure)
+            : "historyReadFailureAfterFallback" in input || "resumeFailure" in input
+              ? Effect.succeed(resumeFallbackSession as never)
+              : "ensureThreadFailure" in input
+                ? Effect.succeed({ driver: providerThread.driver, ensureThread } as never)
+                : "openFailure" in input
+                  ? Effect.sync(() => {
+                      if (input.interruptRunBeforeOpenFailure === true) interruptRun();
+                    }).pipe(
+                      Effect.andThen(
+                        Effect.fail(
+                          new ProviderSessionManager.ProviderSessionOpenError({
+                            instanceId: newInstanceId,
+                            providerSessionId,
+                            cause: input.openFailure,
+                          }),
+                        ),
+                      ),
+                    )
+                  : input.failReadsAfterRunning === true || input.previousTurn !== undefined
+                    ? Effect.succeed({
+                        driver: providerThread.driver,
+                        providerSession,
+                        ensureThread: () => Effect.succeed(providerThread),
+                        resumeThread: () => Effect.succeed(projection.providerThreads[0]),
+                      } as never)
+                    : Effect.die("A local command must not open a native session."),
   );
   const startRootRun = vi.fn<
     (
@@ -4047,4 +4057,48 @@ effectIt.effect("rejects citation expansion before opening a provider session", 
     ]);
     expect(harness.projection().messages[0]?.text).toBe(text);
   }),
+);
+
+effectIt.effect(
+  "fails cleanly without retrying or splitting the native thread when MCP rotation is blocked",
+  () =>
+    Effect.gen(function* () {
+      const blockedOnOpen = makeLocalCommandHarness({
+        text: "Return JSON",
+        outputSchema: { type: "object" },
+        openDirectFailure: new ProviderSessionManager.ProviderSessionOpenError({
+          instanceId: ProviderInstanceId.make("codex-personal"),
+          providerSessionId: ProviderSessionId.make("new-provider-session"),
+          cause: new ProviderAdapter.ProviderAdapterMcpRotationBlockedError({
+            driver: ProviderDriverKind.make("codex"),
+            providerSessionId: ProviderSessionId.make("new-provider-session"),
+            reason: "background_work",
+          }),
+        }),
+      });
+      const openExit = yield* Effect.exit(blockedOnOpen.startWithRetry);
+      expect(openExit._tag).toBe("Success");
+      expect(blockedOnOpen.open).toHaveBeenCalledOnce();
+      expect(blockedOnOpen.startRootRun).not.toHaveBeenCalled();
+      expect(blockedOnOpen.projection().runs.at(-1)?.status).toBe("failed");
+
+      const blockedOnResume = makeLocalCommandHarness({
+        text: "Return JSON",
+        outputSchema: { type: "object" },
+        resumeFailure: new ProviderAdapter.ProviderAdapterMcpRotationBlockedError({
+          driver: ProviderDriverKind.make("codex"),
+          providerSessionId: ProviderSessionId.make("new-provider-session"),
+          providerThreadId: ProviderThreadId.make("new-provider-thread"),
+          reason: "reload_failed",
+        }),
+      });
+      const resumeExit = yield* Effect.exit(blockedOnResume.startWithRetry);
+      expect(resumeExit._tag).toBe("Success");
+      expect(blockedOnResume.fallbackEnsureThread).not.toHaveBeenCalled();
+      expect(blockedOnResume.startRootRun).not.toHaveBeenCalled();
+      expect(blockedOnResume.projection().runs.at(-1)?.status).toBe("failed");
+      expect(blockedOnResume.projection().providerThreads.at(-1)?.nativeThreadRef?.nativeId).toBe(
+        "native-resume-thread",
+      );
+    }),
 );

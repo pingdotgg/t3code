@@ -816,4 +816,108 @@ describe("Pi skill references", () => {
       await NodeFSP.rm(directory, { recursive: true });
     }
   });
+
+  it("reloads rotated bearer tokens from T3_MCP_BEARER_TOKEN_FILE and reconnects before calling a tool", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-mcp-token-"));
+    const tokenFile = NodePath.join(directory, "token");
+    try {
+      await NodeFSP.writeFile(tokenFile, "fixture-token", "utf8");
+      const bridge = await loadMcpBridge({ tokenFile });
+      const tool = bridge.tools.find((entry) => entry.name === "mcp__t3-code__preview_snapshot")!;
+      await tool.execute("call-1", {});
+
+      await NodeFSP.writeFile(tokenFile, "rotated-run-2-token", "utf8");
+      await bridge.handlers.get("before_agent_start")?.(
+        { systemPrompt: "" },
+        { ui: { notify: () => {} } },
+      );
+      await tool.execute("call-2", {});
+
+      const toolTransports = bridge.transports.filter(
+        (_entry, index) => bridge.requests[index]?.method === "tools/call",
+      );
+      assert.deepEqual(
+        toolTransports.map(({ authorization, sessionId }) => ({ authorization, sessionId })),
+        [
+          { authorization: "Bearer fixture-token", sessionId: "pi-session-1" },
+          { authorization: "Bearer rotated-run-2-token", sessionId: "pi-session-2" },
+        ],
+      );
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true });
+    }
+  });
+
+  it("serializes overlapping syncToken reads across rotation so stale reads never revert the active token", async () => {
+    let onDiskToken = "fixture-token";
+    let pauseNextRead = false;
+    let readsFromOverlap = 0;
+    let releaseStaleRead: ((value: string) => void) | undefined;
+    let notifyStaleReadStarted: (() => void) | undefined;
+    const staleReadStarted = new Promise<void>((resolve) => {
+      notifyStaleReadStarted = resolve;
+    });
+
+    const bridge = await loadMcpBridge({
+      tokenFile: "/fixture/token",
+      onFetch: (request) => {
+        if (request.method === "tools/call" && request.id === 3) {
+          pauseNextRead = true;
+        }
+      },
+      readFile: async () => {
+        if (pauseNextRead) {
+          pauseNextRead = false;
+          readsFromOverlap += 1;
+          notifyStaleReadStarted?.();
+          return new Promise<string>((resolve) => {
+            releaseStaleRead = resolve;
+          });
+        }
+        if (releaseStaleRead !== undefined) readsFromOverlap += 1;
+        return onDiskToken;
+      },
+    });
+
+    const tool = bridge.tools.find((entry) => entry.name === "mcp__t3-code__preview_snapshot")!;
+    const call1 = tool.execute("call-1", {});
+    await staleReadStarted;
+
+    // Rotate the token file while call-1's post-fetch syncToken read of the old inode is still in flight.
+    onDiskToken = "rotated-run-2-token";
+    let startRun2Settled = false;
+    const startRun2 = bridge.handlers.get("before_agent_start")!(
+      { systemPrompt: "" },
+      { ui: { notify: () => {} } },
+    ).then(() => {
+      startRun2Settled = true;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // before_agent_start must queue behind the in-flight read instead of overtaking it.
+    assert.isFalse(startRun2Settled);
+    assert.equal(readsFromOverlap, 1);
+
+    // Completing the stale pre-rename read runs first, then before_agent_start reads the rotated token.
+    releaseStaleRead!("fixture-token");
+    await Promise.all([call1, startRun2]);
+
+    assert.isTrue(startRun2Settled);
+    assert.equal(readsFromOverlap, 2);
+    assert.equal(bridge.env.T3_MCP_BEARER_TOKEN, "rotated-run-2-token");
+
+    // The next tool call reconnects on the rotated token without a false mid-call rotation abort.
+    await tool.execute("call-2", {});
+    const toolTransports = bridge.transports.filter(
+      (_entry, index) => bridge.requests[index]?.method === "tools/call",
+    );
+    assert.deepEqual(
+      toolTransports.map(({ authorization, sessionId }) => ({ authorization, sessionId })),
+      [
+        { authorization: "Bearer fixture-token", sessionId: "pi-session-1" },
+        { authorization: "Bearer rotated-run-2-token", sessionId: "pi-session-2" },
+      ],
+    );
+  });
 });

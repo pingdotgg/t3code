@@ -2,6 +2,8 @@ import type {
   EnvironmentId,
   ProviderInstanceId,
   ResolvedMcpServer,
+  RunAttemptId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
@@ -50,7 +52,11 @@ export interface McpProviderSessionConfig {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly providerSessionId: string;
+  /** Distinct per-token identifier so run rotations can keep a stable owner `providerSessionId`. */
+  readonly credentialId?: string | undefined;
   readonly providerInstanceId: ProviderInstanceId;
+  readonly runId?: RunId | undefined;
+  readonly attemptId?: RunAttemptId | undefined;
   readonly endpoint: string;
   readonly authorizationHeader: string;
   /** Omit preview_* instructions when the user withholds agent browser access. */
@@ -62,6 +68,10 @@ export interface McpProviderSessionConfig {
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
 }
+
+export const mcpCredentialIdOf = (
+  config: Pick<McpProviderSessionConfig, "credentialId" | "providerSessionId">,
+): string => config.credentialId ?? config.providerSessionId;
 
 export function withAgentDeviceEnvironment(
   base: NodeJS.ProcessEnv,

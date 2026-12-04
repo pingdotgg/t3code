@@ -74,7 +74,7 @@ import {
   isSlashCommandMessage,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
-import { isProviderCommand, outputInstructions } from "./runOutput.ts";
+import { isProviderCommand, outputInstructions, runRequiresRunScopedMcp } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -247,6 +247,9 @@ const isProviderAdapterTurnStartError = Schema.is(ProviderAdapter.ProviderAdapte
 const isProviderAdapterOpenSessionError = Schema.is(
   ProviderAdapter.ProviderAdapterOpenSessionError,
 );
+const isProviderAdapterMcpRotationBlockedError = Schema.is(
+  ProviderAdapter.ProviderAdapterMcpRotationBlockedError,
+);
 
 /**
  * Claude refuses these before it reads the prompt: replacing a process running background work,
@@ -260,6 +263,7 @@ const PROMPT_REFUSAL_TAGS = [
   "ClaudeAppendSystemPromptMissingValueError",
   "ClaudeSettingsLaunchArgError",
   "ClaudeMcpRegistrationTimeoutError",
+  "ProviderAdapterMcpRotationBlockedError",
 ] as const;
 
 const refusedBeforePrompt = (error: unknown): boolean =>
@@ -1180,6 +1184,11 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
+      const requireRunScopedMcp = yield* runRequiresRunScopedMcp(projection.runs, run.id, () =>
+        projectionStore.getThreadRecords(input.threadId, ["runs", "turnItems"], {
+          turnItemTypes: ["user_message"],
+        }),
+      );
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
@@ -1187,6 +1196,12 @@ export const layer: Layer.Layer<
           modelSelection: run.modelSelection,
           runtimePolicy: resolvedRuntimePolicy,
           expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
+          runId: run.id,
+          attemptId: attempt.id,
+          requireRunScopedMcp,
+          ...(message?.createdBy === "agent" && message.creationSource === "provider"
+            ? { providerStartedTurn: true }
+            : {}),
           ...(existingSessionProjection === undefined
             ? {}
             : { resumeFromSession: existingSessionProjection }),
@@ -1207,8 +1222,11 @@ export const layer: Layer.Layer<
           "cause" in failure &&
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
+        const mcpRotationBlocked =
+          "cause" in failure && isProviderAdapterMcpRotationBlockedError(failure.cause);
         const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
-        if (input.willRetry === true && !requiresSignIn && !workspaceMissing) return yield* failure;
+        if (input.willRetry === true && !requiresSignIn && !workspaceMissing && !mcpRotationBlocked)
+          return yield* failure;
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",
@@ -1360,7 +1378,11 @@ export const layer: Layer.Layer<
       ) {
         const loaded = yield* Effect.result(load);
         if (loaded._tag === "Success") return loaded.success;
-        if (input.willRetry === true && !outcomeUnknown(loaded.failure)) {
+        if (
+          input.willRetry === true &&
+          !outcomeUnknown(loaded.failure) &&
+          loaded.failure._tag !== "ProviderAdapterMcpRotationBlockedError"
+        ) {
           return yield* loaded.failure;
         }
         yield* settleStartFailure({
@@ -2173,11 +2195,12 @@ export const layer: Layer.Layer<
         resumedHandoffContext = undefined;
         resumedRetryHandoff = undefined;
         if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
-        // Another client is still writing to the native thread, or the provider may have
-        // resumed it without answering. A fresh session would split the conversation.
+        // Another client or active background work owns the native thread, or the provider may
+        // have resumed it without answering. A fresh session would split the conversation.
         if (
           resumed._tag === "Failure" &&
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
+            resumed.failure._tag === "ProviderAdapterMcpRotationBlockedError" ||
             outcomeUnknown(resumed.failure))
         ) {
           return yield* loadFromProvider(Effect.fail(resumed.failure));

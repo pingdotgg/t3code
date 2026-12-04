@@ -840,6 +840,9 @@ export interface ClaudeAgentSdkQuerySession {
   readonly setPermissionMode: (
     mode: PermissionMode,
   ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
+  readonly setMcpServers?: (
+    mcpServers: NonNullable<ClaudeAgentSdkQueryOptions["mcpServers"]>,
+  ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly renameSession: (title: string) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly stopTask: (taskId: string) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly backgroundTasks: (
@@ -2148,6 +2151,43 @@ export const layerQueryRunner: Layer.Layer<
               }),
             ),
           ),
+        setMcpServers: Effect.fn("ClaudeAdapterV2.setMcpServers")(function* (servers) {
+          // Errors and mcp_status can echo headers; log only server names.
+          const failed = yield* Effect.tryPromise({
+            try: () => queryRuntime.setMcpServers(servers),
+            catch: (cause) => queryRunnerError(cause, "setMcpServers"),
+          }).pipe(
+            Effect.map((result) => Object.keys(result.errors)),
+            Effect.timeoutOrElse({
+              duration: CLAUDE_MCP_REGISTRATION_TIMEOUT,
+              orElse: () =>
+                Effect.logWarning("orchestration-v2.claude-mcp-registration-timeout", {
+                  threadId: input.threadId,
+                  providerSessionId: input.providerSessionId,
+                  phase: "setMcpServers",
+                }).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      queryRunnerError(
+                        new ClaudeMcpRegistrationTimeoutError({ phase: "setMcpServers" }),
+                        "setMcpServers",
+                      ),
+                    ),
+                  ),
+                ),
+            }),
+          );
+          if (failed.length > 0) {
+            yield* Effect.logWarning("orchestration-v2.claude-mcp-servers-unavailable", {
+              threadId: input.threadId,
+              servers: failed,
+            });
+            return yield* queryRunnerError(
+              new Error(`Claude rejected MCP server update for: ${failed.join(", ")}`),
+              "setMcpServers",
+            );
+          }
+        }),
         renameSession: (title) =>
           Effect.tryPromise({
             try: () =>
@@ -4278,6 +4318,33 @@ export function claudeEffectiveQueryPolicyKey(
   });
 }
 
+export function claudeEffectiveQueryPolicyKeyWithoutMcpAuth(
+  queryPolicy: ClaudeRuntimeQueryPolicy,
+  mcpOverrides: {
+    readonly allowedTools?: ReadonlyArray<string>;
+    readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
+    readonly sdkSettings?: ClaudeSdkSettings;
+  },
+  workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"],
+): string {
+  const t3Server = mcpOverrides.mcpServers?.["t3-code"];
+  if (t3Server?.type !== "http" || t3Server.headers === undefined) {
+    return claudeEffectiveQueryPolicyKey(queryPolicy, mcpOverrides, workspace);
+  }
+  const { Authorization: _authorization, ...restHeaders } = t3Server.headers;
+  return claudeEffectiveQueryPolicyKey(
+    queryPolicy,
+    {
+      ...mcpOverrides,
+      mcpServers: {
+        ...mcpOverrides.mcpServers,
+        "t3-code": { ...t3Server, headers: restHeaders },
+      },
+    },
+    workspace,
+  );
+}
+
 type ClaudeToolItemType = Extract<
   OrchestrationV2TurnItem["type"],
   "command_execution" | "file_change" | "dynamic_tool" | "web_search"
@@ -5920,7 +5987,9 @@ interface ClaudeLiveQueryContext {
   readonly settingsCwd: string | null;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
-  readonly queryPolicyKey: string;
+  queryPolicyKey: string;
+  readonly queryPolicyKeyWithoutMcpAuth: string;
+  mcpAuthorization: string | undefined;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -14368,8 +14437,37 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             mcpOverrides,
             turnInput.runtimePolicy.workspace,
           );
+          let cachedQueryPolicyKeyWithoutMcpAuth: string | undefined;
+          const getQueryPolicyKeyWithoutMcpAuth = () =>
+            (cachedQueryPolicyKeyWithoutMcpAuth ??= claudeEffectiveQueryPolicyKeyWithoutMcpAuth(
+              queryPolicy,
+              mcpOverrides,
+              turnInput.runtimePolicy.workspace,
+            ));
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
+          const canUpdateMcpLive = (candidate: ClaudeLiveQueryContext) =>
+            candidate.queryPolicyKey !== queryPolicyKey &&
+            candidate.queryPolicyKeyWithoutMcpAuth === getQueryPolicyKeyWithoutMcpAuth() &&
+            mcpOverrides.mcpServers !== undefined &&
+            candidate.query.setMcpServers !== undefined;
+          const syncMcpServersLive = Effect.fnUntraced(function* (
+            candidate: ClaudeLiveQueryContext,
+          ) {
+            if (
+              mcpOverrides.mcpServers === undefined ||
+              candidate.query.setMcpServers === undefined
+            )
+              return;
+            yield* reportStartupPhase("mcp").pipe(
+              Effect.andThen(candidate.query.setMcpServers(mcpOverrides.mcpServers)),
+              Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
+            );
+            candidate.mcpAuthorization = mcpSession?.authorizationHeader;
+            if (candidate.queryPolicyKeyWithoutMcpAuth === getQueryPolicyKeyWithoutMcpAuth()) {
+              candidate.queryPolicyKey = queryPolicyKey;
+            }
+          });
           // Continuations keep the live process regardless of selection; one the process can
           // run live still applies, so a thread that only wakes follows its model change.
           if (
@@ -14378,6 +14476,32 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             !existing.stopping &&
             isClaudeProviderContinuationTurn(turnInput)
           ) {
+            // Refuse to run on a stale credential, keeping the process and its buffered wake for retry.
+            if (existing.mcpAuthorization !== mcpSession?.authorizationHeader) {
+              const rotationBlocked = () =>
+                new ProviderAdapter.ProviderAdapterMcpRotationBlockedError({
+                  driver: CLAUDE_PROVIDER,
+                  providerSessionId: input.providerSessionId,
+                  providerThreadId: turnInput.providerThread.id,
+                  reason: "continuation_query",
+                });
+              if (
+                mcpOverrides.mcpServers === undefined ||
+                existing.query.setMcpServers === undefined
+              ) {
+                return yield* rotationBlocked();
+              }
+              yield* syncMcpServersLive(existing).pipe(
+                Effect.catchCauseIf(
+                  (cause) => !Cause.hasInterruptsOnly(cause),
+                  () =>
+                    Effect.logWarning("orchestration-v2.claude-live-mcp-refresh-failed", {
+                      threadId: turnInput.threadId,
+                      reason: "continuation",
+                    }).pipe(Effect.andThen(Effect.fail(rotationBlocked()))),
+                ),
+              );
+            }
             const continuationSelection = compileClaudeModelSelection(
               turnInput.modelSelection,
               yield* routedCatalogFor(existing),
@@ -14394,12 +14518,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return existing;
           }
+          const policyCompatible =
+            existing !== null &&
+            (existing.queryPolicyKey === queryPolicyKey || canUpdateMcpLive(existing));
           let replaceStaleProcess = false;
           if (
             !turnInput.resume &&
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
-            existing.queryPolicyKey === queryPolicyKey &&
+            policyCompatible &&
             !existing.stopping &&
             // A pinned head already decides where a fresh process resumes.
             resumeSessionAt === undefined
@@ -14426,7 +14553,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const reuseLaunchSettings =
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
-            existing.queryPolicyKey === queryPolicyKey &&
+            policyCompatible &&
             !existing.stopping;
           const readLaunchSettings = readClaudeLaunchArgSettings({
             settings: adapterOptions.settings,
@@ -14450,7 +14577,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             !turnInput.resume &&
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
-            existing.queryPolicyKey === queryPolicyKey &&
+            policyCompatible &&
             !existing.stopping &&
             existing.startedWithApiModelId !== compiledSelection.apiModelId &&
             claudeProgramWasReplaced(existing.program, yield* readProgram) &&
@@ -14460,7 +14587,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             !turnInput.resume &&
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
-            existing.queryPolicyKey === queryPolicyKey &&
+            policyCompatible &&
             !existing.stopping &&
             !replaceStaleProcess &&
             existing.selection.queryIdentity !== compiledSelection.queryIdentity &&
@@ -14475,29 +14602,45 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             !turnInput.resume &&
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
-            existing.queryPolicyKey === queryPolicyKey &&
+            policyCompatible &&
             !existing.stopping &&
             !replaceStaleProcess &&
             existing.selection.queryIdentity === compiledSelection.queryIdentity
           ) {
-            // A denied ExitPlanMode leaves Claude in plan mode. Restore only from plan:
-            // Auto/default may reflect a policy restriction that forbids restoring bypass.
-            if (existing.permissionMode === "plan" && existing.openedPermissionMode !== "plan") {
-              existing.permissionMode = yield* existing.query
-                .setPermissionMode(existing.openedPermissionMode)
-                .pipe(
-                  Effect.as(existing.openedPermissionMode),
-                  Effect.catchTags({
-                    ClaudeAgentSdkQueryRunnerError: (error) =>
-                      existing.openedPermissionMode === "bypassPermissions"
-                        ? existing.query
-                            .setPermissionMode("default")
-                            .pipe(Effect.as("default" as const))
-                        : Effect.fail(error),
-                  }),
-                );
+            const mcpRefreshed = canUpdateMcpLive(existing)
+              ? yield* syncMcpServersLive(existing).pipe(
+                  Effect.as(true),
+                  Effect.catchCauseIf(
+                    (cause) => !Cause.hasInterruptsOnly(cause),
+                    () =>
+                      // SDK errors can echo MCP headers; log only the failure category.
+                      Effect.logWarning("orchestration-v2.claude-live-mcp-refresh-failed", {
+                        threadId: turnInput.threadId,
+                        reason: "failed",
+                      }).pipe(Effect.as(false)),
+                  ),
+                )
+              : true;
+            if (mcpRefreshed) {
+              // A denied ExitPlanMode leaves Claude in plan mode. Restore only from plan:
+              // Auto/default may reflect a policy restriction that forbids restoring bypass.
+              if (existing.permissionMode === "plan" && existing.openedPermissionMode !== "plan") {
+                existing.permissionMode = yield* existing.query
+                  .setPermissionMode(existing.openedPermissionMode)
+                  .pipe(
+                    Effect.as(existing.openedPermissionMode),
+                    Effect.catchTags({
+                      ClaudeAgentSdkQueryRunnerError: (error) =>
+                        existing.openedPermissionMode === "bypassPermissions"
+                          ? existing.query
+                              .setPermissionMode("default")
+                              .pipe(Effect.as("default" as const))
+                          : Effect.fail(error),
+                    }),
+                  );
+              }
+              return existing;
             }
-            return existing;
           }
 
           // Replacing this thread's process kills its background work, even with a new native identity.
@@ -14670,6 +14813,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             launchArgSettings,
             query: querySession,
             queryPolicyKey,
+            queryPolicyKeyWithoutMcpAuth: getQueryPolicyKeyWithoutMcpAuth(),
+            mcpAuthorization: mcpSession?.authorizationHeader,
             selection: compiledSelection,
             pendingSelection: undefined,
             program,
@@ -15750,6 +15895,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           instanceId: adapterOptions.instanceId,
           driver: CLAUDE_PROVIDER,
           providerSessionId: input.providerSessionId,
+          mcpCredentialRotation: "live",
           get providerSession() {
             const phase = reportedStartupPhase ?? (nextTurnLaunches() ? "launch" : undefined);
             return phase === undefined ? session : { ...session, startupPhase: phase };

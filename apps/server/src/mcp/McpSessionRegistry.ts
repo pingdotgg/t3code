@@ -1,4 +1,4 @@
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId, RunAttemptId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -17,6 +17,10 @@ import { routineSpan } from "@t3tools/shared/observability";
 export interface McpCredentialRequest {
   readonly threadId: ThreadId;
   readonly providerInstanceId: ProviderInstanceId;
+  /** Stable session owner id preserved across run rotations on the same provider session. */
+  readonly providerSessionId?: string | undefined;
+  readonly runId?: RunId | undefined;
+  readonly attemptId?: RunAttemptId | undefined;
   /** False omits the preview capability wherever the token is honored. Defaults to full access. */
   readonly browserToolsAvailable?: boolean;
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
@@ -33,6 +37,21 @@ export interface McpSessionRegistryShape {
     rawToken: string,
   ) => Effect.Effect<McpInvocationContext.McpThreadInvocationScope | undefined>;
   readonly touch: (threadId: ThreadId) => Effect.Effect<void>;
+  readonly revokeCredential: (credentialId: string) => Effect.Effect<void>;
+  /** Revokes every unbound token on the thread (optionally preserving a loaded credential until unload). */
+  readonly revokeUnboundThread: (
+    threadId: ThreadId,
+    options?: { readonly preserveCredentialId?: string | undefined },
+  ) => Effect.Effect<void>;
+  /** Syncs dynamic access capabilities on a retained credential (revokes apply across the thread). */
+  readonly syncCapabilities: (
+    credentialId: string,
+    changes: {
+      readonly threadId: ThreadId;
+      readonly grant?: ReadonlyArray<McpInvocationContext.McpCapability>;
+      readonly revoke?: ReadonlyArray<McpInvocationContext.McpCapability>;
+    },
+  ) => Effect.Effect<ReadonlySet<McpInvocationContext.McpCapability> | undefined>;
   readonly revokeProviderSession: (providerSessionId: string) => Effect.Effect<void>;
   readonly revokeThread: (threadId: ThreadId) => Effect.Effect<void>;
   readonly revokeAll: Effect.Effect<void>;
@@ -49,6 +68,7 @@ interface AliveMark {
 }
 
 interface CredentialRecord {
+  readonly credentialId: string;
   readonly tokenHash: string;
   readonly scope: McpInvocationContext.McpThreadInvocationScope;
   readonly lastAlive: AliveMark;
@@ -72,6 +92,8 @@ export interface McpSessionRegistryOptions {
  * refresh the token its subprocess still holds; MCP requests cannot.
  */
 const DEFAULT_LIVENESS_WINDOW_MS = 24 * 60 * 60 * 1_000;
+// Bound retained prior-turn tokens per thread when rotating run identity without immediate revocation.
+export const MAX_CREDENTIALS_PER_THREAD = 16;
 
 const bytesToHex = (bytes: Uint8Array): string =>
   Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -122,10 +144,14 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   const issue: McpSessionRegistryShape["issue"] = Effect.fn("McpSessionRegistry.issue")(
     function* (request) {
       const issuedAlive = yield* currentAliveMark;
-      const providerSessionId = yield* random.uuidV4();
+      const providerSessionId = request.providerSessionId ?? (yield* random.uuidV4());
+      const credentialId = yield* random.uuidV4();
       const rawToken = yield* random.randomBytes(32).pipe(Effect.map(tokenFromBytes), Effect.orDie);
       const tokenHash = yield* hashToken(rawToken);
       const browserToolsAvailable = request.browserToolsAvailable ?? true;
+      const runId = request.runId === undefined ? undefined : RunId.make(request.runId);
+      const attemptId =
+        request.attemptId === undefined ? undefined : RunAttemptId.make(request.attemptId);
       const scope: McpInvocationContext.McpThreadInvocationScope = {
         environmentId,
         requestNamespace: providerSessionId,
@@ -133,6 +159,8 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           threadId: ThreadId.make(request.threadId),
           providerSessionId,
           providerInstanceId: ProviderInstanceId.make(request.providerInstanceId),
+          ...(runId === undefined ? {} : { runId }),
+          ...(attemptId === undefined ? {} : { attemptId }),
           subagent: request.subagent === true,
         },
         client: undefined,
@@ -147,7 +175,22 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       };
       yield* SynchronizedRef.update(state, ({ records }) => {
         const next = new Map(records);
-        next.set(tokenHash, { tokenHash, scope, lastAlive: issuedAlive, expired: false });
+        next.set(tokenHash, {
+          credentialId,
+          tokenHash,
+          scope,
+          lastAlive: issuedAlive,
+          expired: false,
+        });
+        const threadTokens: Array<string> = [];
+        for (const [hash, record] of next) {
+          if (record.scope.thread.threadId === scope.thread.threadId) {
+            threadTokens.push(hash);
+          }
+        }
+        for (let index = 0; index < threadTokens.length - MAX_CREDENTIALS_PER_THREAD; index += 1) {
+          next.delete(threadTokens[index]!);
+        }
         return { records: next };
       });
       return {
@@ -155,7 +198,10 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           environmentId,
           threadId: scope.thread.threadId,
           providerSessionId,
+          credentialId,
           providerInstanceId: scope.thread.providerInstanceId,
+          ...(runId === undefined ? {} : { runId }),
+          ...(attemptId === undefined ? {} : { attemptId }),
           endpoint,
           authorizationHeader: `Bearer ${rawToken}`,
           browserToolsAvailable: scope.capabilities.has("preview"),
@@ -209,6 +255,60 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     issue,
     resolve,
     touch,
+    revokeCredential: Effect.fn("McpSessionRegistry.revokeCredential")(function* (credentialId) {
+      yield* revokeWhere((record) => record.credentialId === credentialId);
+    }),
+    revokeUnboundThread: Effect.fn("McpSessionRegistry.revokeUnboundThread")(
+      function* (threadId, options) {
+        const preserveCredentialId = options?.preserveCredentialId;
+        yield* revokeWhere(
+          (record) =>
+            record.scope.thread.threadId === threadId &&
+            record.scope.thread.runId === undefined &&
+            record.scope.thread.attemptId === undefined &&
+            (preserveCredentialId === undefined || record.credentialId !== preserveCredentialId),
+        );
+      },
+    ),
+    syncCapabilities: Effect.fn("McpSessionRegistry.syncCapabilities")(
+      function* (credentialId, changes) {
+        const grant = changes.grant ?? [];
+        const revoke = changes.revoke ?? [];
+        return yield* SynchronizedRef.modify(state, ({ records }) => {
+          let updatedCapabilities: ReadonlySet<McpInvocationContext.McpCapability> | undefined;
+          let next: Map<string, CredentialRecord> | undefined;
+          for (const [tokenHash, record] of records) {
+            const isTarget = record.credentialId === credentialId;
+            const isThreadRevoke =
+              revoke.length > 0 && record.scope.thread.threadId === changes.threadId;
+            if (!isTarget && !isThreadRevoke) continue;
+            const remaining = new Set(record.scope.capabilities);
+            let changed = false;
+            if (isThreadRevoke) {
+              for (const capability of revoke) {
+                if (remaining.delete(capability)) changed = true;
+              }
+            }
+            if (isTarget) {
+              for (const capability of grant) {
+                if (!remaining.has(capability)) {
+                  remaining.add(capability);
+                  changed = true;
+                }
+              }
+              updatedCapabilities = changed ? remaining : record.scope.capabilities;
+            }
+            if (!changed) continue;
+            next ??= new Map(records);
+            next.set(tokenHash, { ...record, scope: { ...record.scope, capabilities: remaining } });
+          }
+          return [
+            updatedCapabilities,
+            next === undefined ? { records } : { records: next },
+          ] as const;
+        });
+      },
+    ),
     revokeProviderSession: Effect.fn("McpSessionRegistry.revokeProviderSession")(
       function* (providerSessionId) {
         yield* revokeWhere((record) => record.scope.thread.providerSessionId === providerSessionId);

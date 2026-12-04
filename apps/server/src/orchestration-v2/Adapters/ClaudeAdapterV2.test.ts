@@ -817,6 +817,18 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       }),
     );
     assert.notEqual(rotatedKey, initialKey);
+    const initialAuthFreeKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKeyWithoutMcpAuth(
+      queryPolicy,
+      ClaudeAdapterV2.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: false }),
+    );
+    const rotatedAuthFreeKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKeyWithoutMcpAuth(
+      queryPolicy,
+      ClaudeAdapterV2.claudeMcpQueryOverrides({
+        mcpSession: mcpSessionFor(threadId, "Bearer rotated-claude-token"),
+        readOnlySandbox: false,
+      }),
+    );
+    assert.equal(rotatedAuthFreeKey, initialAuthFreeKey);
     // A query fixes its directories at start, so a changed folder list needs a new one too.
     const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
       mcpSession,
@@ -4102,6 +4114,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ) => Effect.Effect<void>;
     readonly renameSession?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["renameSession"];
     readonly applyFlagSettings?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["applyFlagSettings"];
+    readonly setMcpServers?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["setMcpServers"];
     readonly stopTask?: (
       taskId: string,
     ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
@@ -4151,6 +4164,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const permissionModeChanges: Array<string> = [];
       const renameCalls: Array<string> = [];
       const liveSelectionChanges: Array<unknown> = [];
+      const mcpServerUpdates: Array<Record<string, unknown>> = [];
+      let openCount = 0;
       const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
         [];
       const continuationReceipts =
@@ -4207,6 +4222,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             Effect.succeed(options?.nativeSessionId ?? WAKE_NATIVE_SESSION),
           open: (input) =>
             Effect.gen(function* () {
+              openCount += 1;
               openedOptions = input.options;
               const processMessages =
                 options?.freshQueueOnReopen === true && processQueues.length > 0
@@ -4238,6 +4254,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                     }).pipe(Effect.andThen(changes.notify)),
                   setModel: () => Effect.void,
                   applyFlagSettings: () => Effect.void,
+                  setMcpServers: (servers) =>
+                    Effect.sync(() => {
+                      mcpServerUpdates.push(servers);
+                    }).pipe(Effect.andThen(() => options?.setMcpServers?.(servers) ?? Effect.void)),
                   setPermissionMode: (mode) =>
                     Effect.sync(() => {
                       permissionModeChanges.push(mode);
@@ -4283,6 +4303,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   }).pipe(
                     Effect.andThen(() => options?.applyFlagSettings?.(settings) ?? Effect.void),
                   ),
+                setMcpServers: (servers) =>
+                  Effect.sync(() => {
+                    mcpServerUpdates.push(servers);
+                  }).pipe(Effect.andThen(() => options?.setMcpServers?.(servers) ?? Effect.void)),
                 setPermissionMode: (mode) =>
                   Effect.sync(() => {
                     permissionModeChanges.push(mode);
@@ -4383,6 +4407,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         permissionModeChanges,
         renameCalls,
         liveSelectionChanges,
+        mcpServerUpdates,
+        getOpenCount: () => openCount,
         continuationRequests,
         continuationReceipts,
         events,
@@ -28752,6 +28778,136 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
         ),
       ),
+    );
+
+    it.effect(
+      "rotates T3 MCP authorization live on a warm query and fails closed if a continuation query cannot rotate",
+      () =>
+        Effect.gen(function* () {
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          const failNextSetMcp = yield* Ref.make(false);
+          const harness = yield* makeWakeHarnessWithOptions({
+            setMcpServers: () =>
+              Ref.get(failNextSetMcp).pipe(
+                Effect.flatMap((shouldFail) =>
+                  shouldFail
+                    ? Effect.fail(
+                        new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                          method: "setMcpServers",
+                          cause: new Error("setMcpServers failed"),
+                        }),
+                      )
+                    : Effect.void,
+                ),
+              ),
+          });
+          assert.equal(harness.runtime.mcpCredentialRotation, "live");
+          const setMcpToken = (token: string, runId: string) =>
+            mcpSessions.set({
+              environmentId: EnvironmentId.make("environment-claude-mcp-rotate"),
+              threadId: harness.threadId,
+              providerSessionId: "provider-session-claude-wake",
+              providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+              endpoint: "http://127.0.0.1:43123/mcp",
+              authorizationHeader: `Bearer ${token}`,
+              credentialId: `cred-${runId}`,
+              runId: RunId.make(runId),
+              browserToolsAvailable: false,
+            });
+
+          yield* setMcpToken("token-run-1", "run-1");
+          yield* harness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make("mcp-rotate-1"),
+              text: "Turn 1",
+              attachments: [],
+            }),
+          );
+          yield* harness.offerAndWait(
+            makeResultFrame({ uuid: "mcp-rotate-1-result", result: "ok 1" }),
+          );
+          yield* Queue.take(harness.terminalReceipts);
+          assert.equal(harness.getOpenCount(), 1);
+          assert.equal(harness.mcpServerUpdates.length, 0);
+
+          // Rotate credentials for turn 2 on the warm query without reopening.
+          yield* setMcpToken("token-run-2", "run-2");
+          yield* harness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make("mcp-rotate-2"),
+              text: "Turn 2",
+              attachments: [],
+              providerTurnOrdinal: 2,
+            }),
+          );
+          assert.equal(harness.getOpenCount(), 1);
+          assert.equal(harness.mcpServerUpdates.length, 1);
+          assert.deepInclude(harness.mcpServerUpdates[0], {
+            "t3-code": {
+              type: "http",
+              url: "http://127.0.0.1:43123/mcp",
+              headers: { Authorization: "Bearer token-run-2" },
+              timeout: ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
+            },
+          });
+
+          // Leave a background task running so turn 3 must stay on the continuation query.
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              subtype: "task_started",
+              task_id: "task-bg-mcp",
+              description: "Background task",
+              uuid: "mcp-rotate-2-bg-start",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+          yield* harness.offerAndWait(
+            makeResultFrame({ uuid: "mcp-rotate-2-result", result: "ok 2" }),
+          );
+          yield* Queue.take(harness.terminalReceipts);
+
+          yield* setMcpToken("token-run-3", "run-3");
+          yield* Ref.set(failNextSetMcp, true);
+          const error = yield* harness.runtime
+            .startTurn(
+              makeClaudeTestTurnInput({
+                threadId: harness.threadId,
+                providerThread: harness.providerThread,
+                now: yield* DateTime.now,
+                attemptId: RunAttemptId.make("mcp-rotate-3"),
+                text: "Turn 3",
+                attachments: [],
+                providerTurnOrdinal: 3,
+                messageCreatedBy: "agent",
+                messageCreationSource: "provider",
+              }),
+            )
+            .pipe(Effect.flip);
+          assert.equal(error._tag, "ProviderAdapterTurnStartError");
+          if (error._tag === "ProviderAdapterTurnStartError") {
+            const cause = error.cause as ProviderAdapter.ProviderAdapterMcpRotationBlockedError;
+            assert.equal(cause._tag, "ProviderAdapterMcpRotationBlockedError");
+            assert.equal(cause.reason, "continuation_query");
+          }
+          assert.equal(harness.getOpenCount(), 1);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+        ),
     );
   });
 });

@@ -2,7 +2,13 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
@@ -259,5 +265,104 @@ it.effect.each(["provider-session", "thread", "all"] as const)(
       }[revocation];
       yield* registry.touch(threadId);
       expect(yield* registry.resolve(token)).toBeUndefined();
+    }),
+);
+
+it.effect(
+  "rotates run-scoped credentials under one owner session, caps retention, and syncs capabilities",
+  () =>
+    Effect.gen(function* () {
+      const registry = yield* makeRegistry(() => 1_000);
+      const threadId = ThreadId.make("thread-run-scoped");
+      const instanceId = ProviderInstanceId.make("claude");
+      const run1 = RunId.make("run-1");
+      const attempt1 = RunAttemptId.make("attempt-1");
+      const run2 = RunId.make("run-2");
+      const attempt2 = RunAttemptId.make("attempt-2");
+
+      const first = yield* registry.issue({
+        threadId,
+        providerInstanceId: instanceId,
+        runId: run1,
+        attemptId: attempt1,
+        capabilities: new Set(["preview"]),
+      });
+      const second = yield* registry.issue({
+        threadId,
+        providerInstanceId: instanceId,
+        providerSessionId: first.config.providerSessionId,
+        runId: run2,
+        attemptId: attempt2,
+        capabilities: new Set(["preview"]),
+      });
+      expect(second.config.providerSessionId).toBe(first.config.providerSessionId);
+      expect(second.config.credentialId).not.toBe(first.config.credentialId);
+
+      const token1 = first.config.authorizationHeader.replace(/^Bearer\s+/, "");
+      const token2 = second.config.authorizationHeader.replace(/^Bearer\s+/, "");
+      expect((yield* registry.resolve(token1))?.thread).toMatchObject({
+        runId: run1,
+        attemptId: attempt1,
+      });
+      expect((yield* registry.resolve(token2))?.thread).toMatchObject({
+        runId: run2,
+        attemptId: attempt2,
+      });
+
+      // syncCapabilities grants only on target and revokes across every retained token of the thread.
+      yield* registry.syncCapabilities(second.config.credentialId!, {
+        threadId,
+        grant: ["device"],
+        revoke: ["preview"],
+      });
+      const scope1 = yield* registry.resolve(token1);
+      const scope2 = yield* registry.resolve(token2);
+      expect(scope1?.capabilities.has("preview")).toBe(false);
+      expect(scope1?.capabilities.has("device")).toBe(false);
+      expect(scope2?.capabilities.has("preview")).toBe(false);
+      expect(scope2?.capabilities.has("device")).toBe(true);
+
+      // revokeUnboundThread drops unbound tokens (except an optional preserved one) and keeps bound tokens.
+      const unboundA = yield* registry.issue({
+        threadId,
+        providerInstanceId: instanceId,
+        providerSessionId: first.config.providerSessionId,
+      });
+      const unboundB = yield* registry.issue({
+        threadId,
+        providerInstanceId: instanceId,
+        providerSessionId: first.config.providerSessionId,
+      });
+      const unboundTokenA = unboundA.config.authorizationHeader.replace(/^Bearer\s+/, "");
+      const unboundTokenB = unboundB.config.authorizationHeader.replace(/^Bearer\s+/, "");
+      yield* registry.revokeUnboundThread(threadId, {
+        preserveCredentialId: unboundB.config.credentialId,
+      });
+      expect(yield* registry.resolve(unboundTokenA)).toBeUndefined();
+      expect(yield* registry.resolve(unboundTokenB)).toBeDefined();
+      expect((yield* registry.resolve(token1))?.thread.runId).toBe(run1);
+      expect((yield* registry.resolve(token2))?.thread.runId).toBe(run2);
+      yield* registry.revokeUnboundThread(threadId);
+      expect(yield* registry.resolve(unboundTokenB)).toBeUndefined();
+      expect((yield* registry.resolve(token2))?.thread.runId).toBe(run2);
+
+      // revokeCredential revokes only the named credential.
+      yield* registry.revokeCredential(first.config.credentialId!);
+      expect(yield* registry.resolve(token1)).toBeUndefined();
+      expect(yield* registry.resolve(token2)).toBeDefined();
+
+      // Issuing past MAX_CREDENTIALS_PER_THREAD evicts the oldest tokens for this thread.
+      const tokens = [token2];
+      for (let index = 0; index < McpSessionRegistry.MAX_CREDENTIALS_PER_THREAD; index += 1) {
+        const next = yield* registry.issue({
+          threadId,
+          providerInstanceId: instanceId,
+          providerSessionId: first.config.providerSessionId,
+          runId: RunId.make(`run-cap-${index}`),
+        });
+        tokens.push(next.config.authorizationHeader.replace(/^Bearer\s+/, ""));
+      }
+      expect(yield* registry.resolve(tokens[0]!)).toBeUndefined();
+      expect(yield* registry.resolve(tokens.at(-1)!)).toBeDefined();
     }),
 );

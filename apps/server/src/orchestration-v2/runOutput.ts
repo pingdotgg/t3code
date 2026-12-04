@@ -1,10 +1,84 @@
-import { parseGoalCommand } from "@t3tools/contracts";
+import {
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  parseGoalCommand,
+  type RunId,
+} from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Effect from "effect/Effect";
 import * as JsonSchema from "effect/JsonSchema";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaRepresentation from "effect/SchemaRepresentation";
+
+import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
+import { contextBoundaryOrdinal } from "./contextBoundary.ts";
+
+/**
+ * Latest completed run on the thread that still owes a typed result, ignoring context boundaries.
+ * Only the newest started run asked for a result can owe it.
+ */
+export function latestOwedOutputRun(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): OrchestrationV2Run | undefined {
+  let asked: OrchestrationV2Run | undefined;
+  for (const candidate of runs) {
+    if (
+      candidate.outputSchema !== undefined &&
+      candidate.status !== "queued" &&
+      !cancelledBeforeStart(candidate) &&
+      (asked === undefined || candidate.ordinal > asked.ordinal)
+    ) {
+      asked = candidate;
+    }
+  }
+  return asked?.status === "completed" && asked.output === undefined ? asked : undefined;
+}
+
+/**
+ * Latest completed run that still owes a typed result and remains reachable in the agent's
+ * current conversation. Loads `turnItems` only when a later fresh-context run exists.
+ */
+export const resolveOwedOutputRun = <E, R>(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  loadContextRecords: () => Effect.Effect<
+    Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+    E,
+    R
+  >,
+): Effect.Effect<OrchestrationV2Run | undefined, E, R> => {
+  const owing = latestOwedOutputRun(runs);
+  if (
+    owing === undefined ||
+    !runs.some((later) => later.freshContext === true && later.ordinal > owing.ordinal)
+  ) {
+    return Effect.succeed(owing);
+  }
+  return loadContextRecords().pipe(
+    Effect.map((records) => (contextBoundaryOrdinal(records) > owing.ordinal ? undefined : owing)),
+  );
+};
+
+/** Whether a turn's MCP credential must name its run: it asked for a result or may answer an owed one. */
+export const runRequiresRunScopedMcp = <E, R>(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  runId: RunId | undefined,
+  loadContextRecords: () => Effect.Effect<
+    Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+    E,
+    R
+  >,
+): Effect.Effect<boolean, E, R> => {
+  if (
+    runId !== undefined &&
+    runs.some((candidate) => candidate.id === runId && candidate.outputSchema !== undefined)
+  ) {
+    return Effect.succeed(true);
+  }
+  return resolveOwedOutputRun(runs, loadContextRecords).pipe(
+    Effect.map((owed) => owed !== undefined),
+  );
+};
 
 type OutputSchema = Readonly<Record<string, Schema.Json>>;
 
@@ -63,7 +137,7 @@ export interface OutputRejection {
 
 /** The rejection as told to whoever wrote the value: the problem, then what in it did not fit. */
 export const rejectionText = (rejection: OutputRejection): string => {
-  if (!(rejection.cause instanceof Error)) return rejection.problem;
+  if (!Schema.isSchemaError(rejection.cause)) return rejection.problem;
   const { message } = rejection.cause;
   return `${rejection.problem}\n${message.slice(0, splitsSurrogatePair(message, 2000) ? 1999 : 2000)}`;
 };

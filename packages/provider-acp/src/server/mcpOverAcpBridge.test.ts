@@ -310,4 +310,96 @@ describe("AcpMcpOverAcpBridge", () => {
       expect(failure.message).toContain("exceeds 8 MiB");
     }),
   );
+
+  it.effect(
+    "rotates authorization for future calls via reconnect while keeping in-flight calls on their original header",
+    () =>
+      Effect.gen(function* () {
+        const callStarted = Promise.withResolvers<void>();
+        const callRelease = Promise.withResolvers<void>();
+        const seen: Array<{
+          readonly method: string;
+          readonly authorization: string | null;
+          readonly sessionId: string | null;
+        }> = [];
+        let sessionCounter = 0;
+        const bridge = yield* makeAcpMcpOverAcpBridge({
+          endpoint: "http://127.0.0.1:1/mcp",
+          authorization: "Bearer token-run-a",
+          allocateConnectionId: Effect.succeed("connection-1"),
+          fetchImplementation: async (_url, init) => {
+            const headers = new Headers(init?.headers);
+            const body = JSON.parse(String(init?.body)) as {
+              readonly id?: unknown;
+              readonly method: string;
+            };
+            seen.push({
+              method: body.method,
+              authorization: headers.get("authorization"),
+              sessionId: headers.get("mcp-session-id"),
+            });
+            if (body.method === "initialize") {
+              const sid = `session-${++sessionCounter}`;
+              return new Response(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: body.id,
+                  result: { protocolVersion: "2025-06-18" },
+                }),
+                { headers: { "content-type": "application/json", "mcp-session-id": sid } },
+              );
+            }
+            if (body.method === "notifications/initialized") {
+              return new Response(null, { status: 202 });
+            }
+            if (
+              body.method === "tools/call" &&
+              headers.get("authorization") === "Bearer token-run-a"
+            ) {
+              callStarted.resolve();
+              await callRelease.promise;
+            }
+            return new Response(
+              JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { ok: true } }),
+              { headers: { "content-type": "application/json" } },
+            );
+          },
+        });
+
+        const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+        yield* bridge.message({
+          connectionId,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "a", version: "1" },
+          },
+        });
+
+        const inFlightA = yield* bridge
+          .message({ connectionId, method: "tools/call", params: { name: "t3_submit_output" } })
+          .pipe(Effect.forkChild);
+        yield* Effect.promise(() => callStarted.promise);
+
+        // Rotate while Run A's call is in flight.
+        bridge.setAuthorization("Bearer token-run-b");
+        expect(
+          yield* bridge.message({
+            connectionId,
+            method: "tools/call",
+            params: { name: "t3_submit_output" },
+          }),
+        ).toEqual({ ok: true });
+
+        callRelease.resolve();
+        expect(yield* Fiber.join(inFlightA)).toEqual({ ok: true });
+
+        const toolCalls = seen.filter((entry) => entry.method === "tools/call");
+        expect(toolCalls).toEqual([
+          { method: "tools/call", authorization: "Bearer token-run-a", sessionId: "session-1" },
+          { method: "tools/call", authorization: "Bearer token-run-b", sessionId: "session-2" },
+        ]);
+      }),
+  );
 });
