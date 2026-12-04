@@ -360,6 +360,102 @@ it.live("releases a session that was still opening when its thread was deleted",
   }),
 );
 
+it.live("releases a replacement session that was still opening when its thread was deleted", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("delete-while-restarting");
+    const state = yield* Ref.make<RestartAdapterState>({
+      activeTurn: null,
+      opened: [],
+      started: [],
+      closedSessionCount: 0,
+      failedReplacementOpen: true,
+    });
+    const opening = yield* Deferred.make<ProviderSessionId>();
+    const finishOpening = yield* Deferred.make<void>();
+    const adapter = makeRestartAdapter(state);
+    const registry = ProviderAdapterRegistry.layerSingle({
+      ...adapter,
+      openSession: (input) =>
+        input.modelSelection.model === replacementSelection.model
+          ? adapter.openSession(input).pipe(
+              Effect.tap(() => Deferred.succeed(opening, input.providerSessionId)),
+              Effect.tap(() => Deferred.await(finishOpening)),
+            )
+          : adapter.openSession(input),
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const threadId = ThreadId.make("thread:delete-while-restarting");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:delete-while-restarting:create"),
+        threadId,
+        projectId: ProjectId.make("project:delete-while-restarting"),
+        title: "Delete while restarting",
+        modelSelection: initialSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+      });
+      const running = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:delete-while-restarting:first"),
+        threadId,
+        messageId: MessageId.make("message:delete-while-restarting:first"),
+        text: "first",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* worker.drain();
+      yield* Fiber.join(running);
+      const runId = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:delete-while-restarting:second"),
+        threadId,
+        messageId: MessageId.make("message:delete-while-restarting:second"),
+        text: "second",
+        attachments: [],
+        modelSelection: replacementSelection,
+        dispatchMode: { type: "restart_active", targetRunId: runId },
+      });
+      const draining = yield* worker.drain().pipe(Effect.forkScoped);
+      const replacementId = yield* Deferred.await(opening);
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("command:delete-while-restarting:delete"),
+        threadId,
+      });
+      yield* Deferred.succeed(finishOpening, undefined);
+      yield* Fiber.join(draining);
+      assert.isFalse(yield* sessions.isLive(replacementId));
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry({ name: "delete-while-restarting" }, registry, {
+          runEffectWorker: false,
+        }),
+      ),
+    );
+  }),
+);
+
 it.live("retries a failed selection restart session open before completing", () =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("selection-restart-lifecycle");
