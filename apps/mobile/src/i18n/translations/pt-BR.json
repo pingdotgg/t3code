@@ -6480,6 +6480,7 @@
       }
     ]
   ],
+  "758c8f730c4e347f": "Threads arquivadas não podem receber mensagens. Desarquive a thread para enviar isto.",
   "464f5bbba5191b93": "Algumas mensagens da fila não puderam ser carregadas",
   "b46a3ef705cfc770": "Os registros ilegíveis e os arquivos de anexo continuam salvos. As outras mensagens ainda podem ser enviadas.",
   "a9c009ddc444e832": "Dispensar",
