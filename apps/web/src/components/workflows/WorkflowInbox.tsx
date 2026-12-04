@@ -371,11 +371,7 @@ export function WorkflowInbox({
     named !== null
       ? namedRow === null
         ? null
-        : (queueByKey.get(namedRow.key) ??
-          (namedRow.ask === null
-            ? undefined
-            : queue.find((row) => row.ask?.key === namedRow.ask?.key)) ??
-          namedRow)
+        : (queueByKey.get(namedRow.key) ?? namedRow)
       : (pickedRow ?? queue.find((row) => stops(row.key)) ?? null);
   /** The row the list highlights and J and K move from. */
   const current = selected === null ? null : listedRow(selected);
@@ -564,7 +560,7 @@ export function WorkflowInbox({
 
   // While a linked item is open, moving on shows the next row's own.
   const follow = (row: WorkflowInboxRow | null) => {
-    if (shownTab === null || row === null || row.key === selected?.key) return;
+    if (shownTab === null || row === null || row.key === current?.key) return;
     const primary = workflowInboxPrimaryLink(row);
     if (primary === null) return closeLinked();
     // The opener belonged to the row being left.
@@ -596,7 +592,7 @@ export function WorkflowInbox({
 
   const pick = (key: string | null) => {
     const row = queue.find((candidate) => candidate.key === key) ?? null;
-    if (row?.key !== selected?.key) keepFocusInQueue(row);
+    if (row?.key !== current?.key) keepFocusInQueue(row);
     follow(row);
     setPicked(row);
     setNamed(null);
@@ -1267,7 +1263,7 @@ export function WorkflowInbox({
             </div>
           ) : (
             <InboxPreview
-              key={selected.key}
+              key={ask.key}
               row={selected}
               ask={ask}
               kindLabel={kindLabel(ask.kind)}
@@ -1284,6 +1280,7 @@ export function WorkflowInbox({
               isShown={(reference) => showsReference(shownTab, reference)}
               onOpenLink={openLink}
               keysHere={focusArea === "list"}
+              reasonFocused={focusArea === "field"}
               viewer={viewer}
               narrow={!wide}
               onBack={() => setReading(false)}
@@ -1449,6 +1446,7 @@ function InboxPreview({
   isShown,
   onOpenLink,
   keysHere,
+  reasonFocused,
   viewer,
   narrow,
   onBack,
@@ -1476,6 +1474,8 @@ function InboxPreview({
   readonly onOpenLink: (reference: WorkflowRunSubject, opener: HTMLButtonElement) => void;
   /** Focus is where the queue's keys work, so the decision hint can offer them. */
   readonly keysHere: boolean;
+  /** Typing in the reason: Enter there is a new line, so the modified Enter sends. */
+  readonly reasonFocused: boolean;
   /** The linked item's own view, shown over the question; the decision below stays. */
   readonly viewer: ReactNode;
   readonly narrow: boolean;
@@ -1677,7 +1677,7 @@ function InboxPreview({
                     )}
                   </span>
                   <Kbd>
-                    {needsReason
+                    {needsReason || (armedChoice.requireReason === true && reasonFocused)
                       ? isMacPlatform(navigator.platform)
                         ? "⌘ Enter"
                         : "Ctrl Enter"

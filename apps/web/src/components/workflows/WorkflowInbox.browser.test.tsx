@@ -617,6 +617,24 @@ describe("WorkflowInbox selection", () => {
     expect(selectedRow()).toContain("#1 Older");
   });
 
+  it("shows an invoked run's own question when a link names it", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [
+        run("parent", "Release train"),
+        { ...run("child", "Build step"), parentRunId: "parent" },
+      ],
+      questions: [question("child", 1)],
+    };
+    await using screen = await render(<QueueWithPane scope="all" deepLink="child" />);
+    const detail = screen.getByRole("region", { name: "The picked run" });
+    await expect.element(detail.getByRole("heading", { name: "Build step" })).toBeVisible();
+    // The list still highlights the piece of work the run is part of.
+    expect(selectedRow()).toContain("Release train");
+  });
+
   it("keeps a run a link opened when the scope then changes", async () => {
     setup();
     await using _ = await desktop();
