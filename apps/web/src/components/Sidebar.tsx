@@ -1690,6 +1690,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     navigateToThread(threadRef);
   };
   const handleThreadClickStable = useStableCallback(handleThreadClick);
+  const handleThreadKeyActivateStable = useStableCallback(handleThreadKeyActivate);
 
   // Snapshot navigation before partition mutation; background parks use a null plan.
   const planForwardNavigation = (
@@ -3761,7 +3762,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           timestampFormat={timestampFormat}
                           onThreadClick={handleThreadClickStable}
                           onThreadActivate={navigateToThread}
-                          onThreadKeyActivate={handleThreadKeyActivate}
+                          onThreadKeyActivate={handleThreadKeyActivateStable}
                           onStartRename={startThreadRename}
                           onRenameTitleChange={setRenamingTitle}
                           onCommitRename={commitThreadRename}
