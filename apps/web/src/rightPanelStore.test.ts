@@ -1579,4 +1579,121 @@ describe("rightPanelStore", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("restores a stashed PR reveal even when another tab overwrote shared panel storage", async () => {
+    const store = useRightPanelStore.getState();
+    const sessionStore = new Map<string, string>();
+    const sessionStorageStub = {
+      getItem: (key: string) => sessionStore.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        sessionStore.set(key, value);
+      },
+      removeItem: (key: string) => {
+        sessionStore.delete(key);
+      },
+    };
+    vi.stubGlobal("window", { sessionStorage: sessionStorageStub });
+    try {
+      const revealUrl = "https://github.com/pingdotgg/t3code/pull/1#issuecomment-42";
+      store.openPullRequest(refA, {
+        projectId: "proj-1",
+        repository: "pingdotgg/t3code",
+        number: 1,
+        revealUrl,
+      });
+      reloadForChunkLoadError(vi.fn());
+
+      // Simulate Tab B overwriting shared localStorage with an unrelated panel snapshot.
+      const { storage, name } = useRightPanelStore.persist.getOptions();
+      const persisted = await storage!.getItem(name!);
+      const persistedState =
+        persisted && typeof persisted.state === "object" && persisted.state !== null
+          ? (persisted.state as Record<string, unknown>)
+          : {};
+      await storage!.setItem(name!, {
+        ...persisted!,
+        state: {
+          ...persistedState,
+          byThreadKey: {
+            [scopedThreadKey(refB)]: {
+              isOpen: true,
+              activeSurfaceId: "diff",
+              surfaces: [{ id: "diff", kind: "diff" }],
+            },
+          },
+        } as never,
+      });
+      useRightPanelStore.setState(useRightPanelStore.getInitialState());
+      await useRightPanelStore.persist.rehydrate();
+
+      expect(
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA),
+      ).toEqual(
+        expect.objectContaining({
+          kind: "pull-request",
+          projectId: "proj-1",
+          repository: "pingdotgg/t3code",
+          number: 1,
+          revealUrl,
+        }),
+      );
+      expect(sessionStore.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("clears the one-shot reveal stash when persisted storage is malformed, preventing stale replay", async () => {
+    const store = useRightPanelStore.getState();
+    const sessionStore = new Map<string, string>();
+    const sessionStorageStub = {
+      getItem: (key: string) => sessionStore.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        sessionStore.set(key, value);
+      },
+      removeItem: (key: string) => {
+        sessionStore.delete(key);
+      },
+    };
+    vi.stubGlobal("window", { sessionStorage: sessionStorageStub });
+    const { storage } = useRightPanelStore.persist.getOptions();
+    const originalGetItem = storage!.getItem;
+    try {
+      const revealUrl = "https://github.com/pingdotgg/t3code/pull/1#issuecomment-42";
+      store.openPullRequest(refA, {
+        projectId: "proj-1",
+        repository: "pingdotgg/t3code",
+        number: 1,
+        revealUrl,
+      });
+      reloadForChunkLoadError(vi.fn());
+      expect(sessionStore.size).toBe(1);
+
+      // Simulate corrupt JSON causing storage.getItem to throw during recovery hydration.
+      storage!.getItem = () => {
+        throw new SyntaxError("Unexpected token");
+      };
+      useRightPanelStore.setState(useRightPanelStore.getInitialState());
+      await useRightPanelStore.persist.rehydrate();
+      expect(sessionStore.size).toBe(0);
+
+      // Reopening the PR without revealUrl and doing a normal reload must not replay the old comment.
+      storage!.getItem = originalGetItem;
+      useRightPanelStore.getState().openPullRequest(refA, {
+        projectId: "proj-1",
+        repository: "pingdotgg/t3code",
+        number: 1,
+      });
+      await reloadRightPanelStore();
+      const surface = selectActiveRightPanelSurface(
+        useRightPanelStore.getState().byThreadKey,
+        refA,
+      );
+      expect(surface?.kind).toBe("pull-request");
+      expect(surface).not.toHaveProperty("revealUrl");
+    } finally {
+      storage!.getItem = originalGetItem;
+      vi.unstubAllGlobals();
+    }
+  });
 });
