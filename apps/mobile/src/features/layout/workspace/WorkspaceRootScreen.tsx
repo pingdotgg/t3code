@@ -49,7 +49,6 @@ import {
   useSidebarWorkspaceTabs,
   useSystemWorkspaceTabBar,
 } from "./useSystemWorkspaceTabBar";
-import { openSettings } from "../../settings/settings-navigation";
 
 const TAB_TITLES = WORKSPACE_TAB_LABELS;
 
@@ -119,7 +118,7 @@ function WorkspaceRootContent() {
   const renderHeaderTitle = () => (
     <WorkspaceRootTitle
       columnWidth={width}
-      onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
+      onOpenEnvironments={() => navigation.navigate("SettingsEnvironments")}
     />
   );
   const tab = state.tabs[settingsOpen ? "settings" : state.selectedTab];
