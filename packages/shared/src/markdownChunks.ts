@@ -351,12 +351,13 @@ function isSpanningBlockOpen(line: string): boolean {
   return SPANNING_BLOCKS.some(([open]) => open.test(line));
 }
 
-/** Bullet markers whose content starts at `column`, nesting items past five columns. */
-function listItemPrefix(column: number): string {
+/** An empty list item whose content column is `column`, nesting bullets past eleven columns. */
+function emptyListItemOpener(column: number): string {
   let prefix = "";
   let remaining = column;
-  for (; remaining > 5; remaining -= 2) prefix += "- ";
-  return `${prefix}-${" ".repeat(remaining - 1)}`;
+  for (; remaining > 11; remaining -= 2) prefix += "- ";
+  // An empty item's content starts one column after its marker: `-` or `1.` through `100000000.`.
+  return remaining <= 2 ? `${prefix}-` : `${prefix}1${"0".repeat(remaining - 3)}.`;
 }
 
 function interruptsFootnoteDefinition(line: string): boolean {
@@ -999,6 +1000,8 @@ function splitMarkdownBlocks(
   let containedLinksParsedThrough = -1;
   // No quote or list started before this line is still open.
   let containerBoundary = 0;
+  // Content column of a list item whose fence closed, so its later lines stay in one container.
+  let closedListFenceIndent = 0;
   let pendingFootnoteBlanks: string[] = [];
 
   const finishFootnoteDef = () => {
@@ -1068,7 +1071,10 @@ function splitMarkdownBlocks(
   let afterClosedBlock = false;
   let afterPlainProse = false;
   const resetFlow = (start: number, closesContainers = true) => {
-    if (closesContainers) containerBoundary = start;
+    if (closesContainers) {
+      containerBoundary = start;
+      closedListFenceIndent = 0;
+    }
     flowStart = start;
     parsedThrough = start;
     htmlStarts = undefined;
@@ -1176,15 +1182,23 @@ function splitMarkdownBlocks(
       !CONTAINER_MARKERS.test(line)
     ) {
       containerBoundary = lineIndex;
+      closedListFenceIndent = 0;
+    } else if (closedListFenceIndent > 0 && !blank && indent < closedListFenceIndent) {
+      // An outdented block has left the item; a closed fence leaves no paragraph to continue lazily.
+      containerBoundary = lineIndex;
+      closedListFenceIndent = 0;
     }
     shareContainedLinkAt(lineIndex, closes === null && lineIndex > definitionEnd);
 
     if (closes !== null) {
       if (closes(continued)) {
+        // A fence closed inside a list item leaves the item open.
+        const itemIndent = blockIndent;
         closes = null;
         blockIndent = 0;
         closedBlock = true;
-        resetFlow(lineIndex + 1);
+        resetFlow(lineIndex + 1, itemIndent === 0);
+        if (itemIndent > 0) closedListFenceIndent = itemIndent;
       } else if (
         knownLines &&
         !ambiguousHtml &&
@@ -1275,11 +1289,11 @@ function splitMarkdownBlocks(
           !fnMatch &&
           !containerMarkers &&
           !dedented &&
-          !whitespace.includes("\t") &&
           FOOTNOTE_DEFINITION_START.test(line.slice(whitespace.length));
         const containedStart =
           containerMarkers?.length ?? (listedFootnote ? whitespace.length : -1);
         let footnoteLine = line;
+        let footnoteOffset = lineStarts[lineIndex]!;
         if (containedStart >= 0 && FOOTNOTE_DEFINITION_START.test(line.slice(containedStart))) {
           if (lineIndex > containedFootnotesParsedThrough) {
             // Parse this container's lines once; past the cap its definitions stay local.
@@ -1313,7 +1327,14 @@ function splitMarkdownBlocks(
             fnMatch = FOOTNOTE_DEFINITION_START.exec(line.slice(containedStart));
             containedFootnoteEnd = containedEnd;
             // Rebuild the item around the definition so its later lines keep their meaning.
-            if (listedFootnote) footnoteLine = listItemPrefix(indent) + line.slice(indent);
+            // The definition goes on the line after an empty item so its extra indent survives.
+            if (listedFootnote) {
+              const itemColumn = nestedListIndents.findLast((column) => column <= indent);
+              const opener = `${emptyListItemOpener(Math.max(itemColumn ?? listContentIndent, indent - 3))}\n`;
+              footnoteLine = opener + " ".repeat(indent) + line.slice(whitespace.length);
+              // Shift the span so offsets past the rebuilt indent still map to the file.
+              footnoteOffset -= opener.length + indent - whitespace.length;
+            }
           }
           skippedContainedFootnote = containedFootnotesSkipped;
         }
@@ -1325,7 +1346,7 @@ function splitMarkdownBlocks(
             seenFootnoteKeys.add(key);
             activeFootnoteLabel = label;
             activeFootnoteLines = [footnoteLine];
-            activeFootnoteOffset = lineStarts[lineIndex]!;
+            activeFootnoteOffset = footnoteOffset;
           } else {
             activeFootnoteLabel = null;
             activeFootnoteLines = null;
