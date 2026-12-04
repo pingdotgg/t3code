@@ -101,11 +101,14 @@ export function resolveDesktopQuietRelaunchPlan(input: QuietRelaunchPlanInput): 
     return { kind: "install", mode: "full", blockers: [] };
   }
 
-  // Phase 2: protocol-compatible UI-only shell swap keeps running backend, remote clients, and tunnels alive.
+  // Phase 2: a protocol-compatible UI-only shell swap keeps the running backend and its remote
+  // clients alive. A local SSH tunnel's ssh process belongs to the outgoing shell and dies with
+  // it, so an open tunnel defers the relaunch instead of silently losing the tunnel.
   if (
+    tunnelBlockers.length === 0 &&
     input.allowUiOnlyDetach &&
     server.serverProtocolVersion === input.targetProtocolVersion &&
-    (server.mode === "ui-only" || (server.admitted && tunnelBlockers.length > 0))
+    server.mode === "ui-only"
   ) {
     return {
       kind: "install",

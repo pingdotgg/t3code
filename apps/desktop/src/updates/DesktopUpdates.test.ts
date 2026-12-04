@@ -1620,7 +1620,7 @@ describe("DesktopUpdates under a managed policy", () => {
   });
 
   it.effect(
-    "installQuiet in ui-only mode writes quiet-relaunch marker and preserves backends and SSH tunnels",
+    "installQuiet in ui-only mode writes quiet-relaunch marker and skips backend and tunnel shutdown",
     () => {
       const harness = makeHarness();
 
@@ -1641,7 +1641,8 @@ describe("DesktopUpdates under a managed policy", () => {
           });
           assert.isTrue(result.accepted);
           assert.isFalse(result.failed);
-          // UI-only swap must skip closing SSH tunnels and stopping local backends.
+          // The ui-only swap closes no tunnels or backends itself; a tunnel's ssh process still
+          // dies with the outgoing shell, so the planner defers while any tunnel is open.
           assert.deepEqual(harness.installSteps, ["quitAndInstall"]);
           const quietMarker = harness.quietRelaunchMarker();
           assert.isDefined(quietMarker);

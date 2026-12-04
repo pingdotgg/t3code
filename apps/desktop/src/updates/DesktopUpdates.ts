@@ -1026,7 +1026,9 @@ export const make = Effect.gen(function* () {
           }
 
           if (isUiOnlySwap) {
-            // Phase 2: preserve the live local backend and SSH tunnels while swapping only the UI shell.
+            // Phase 2: keep the live local backend running while swapping only the UI shell. Tunnel
+            // ssh processes die with the outgoing shell either way, so this closes none of them
+            // itself; the planner only selects this mode while no local tunnel is open.
             const liveOwner = yield* DesktopHomeOwner.readLiveHomeOwner().pipe(
               Effect.provideContext(markerServices),
             );

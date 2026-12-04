@@ -78,7 +78,7 @@ describe("resolveDesktopQuietRelaunchPlan", () => {
     assert.deepEqual(plan, { kind: "install", mode: "ui-only", blockers: ["remote_client"] });
   });
 
-  it("downgrades full admission to Phase 2 ui-only swap when an SSH tunnel is open and protocol is compatible", () => {
+  it("defers a full admission while an SSH tunnel is open instead of downgrading to a ui-only swap", () => {
     const plan = resolveDesktopQuietRelaunchPlan({
       occluded: true,
       activeTunnelCount: 1,
@@ -87,7 +87,27 @@ describe("resolveDesktopQuietRelaunchPlan", () => {
       allowUiOnlyDetach: true,
       targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
     });
-    assert.deepEqual(plan, { kind: "install", mode: "ui-only", blockers: ["ssh_tunnel"] });
+    // A tunnel's ssh process dies with the outgoing shell, so a ui-only swap would lose it.
+    assert.deepEqual(plan, { kind: "defer", blockers: ["ssh_tunnel"] });
+  });
+
+  it("defers a server ui-only admission while an SSH tunnel is open", () => {
+    const plan = resolveDesktopQuietRelaunchPlan({
+      occluded: true,
+      activeTunnelCount: 1,
+      serverDecision: Option.some(
+        makeServerDecision({
+          admitted: true,
+          mode: "ui-only",
+          blockers: ["remote_client"],
+          pendingBackendRollover: true,
+        }),
+      ),
+      hasLocalBackend: true,
+      allowUiOnlyDetach: true,
+      targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+    });
+    assert.deepEqual(plan, { kind: "defer", blockers: ["remote_client", "ssh_tunnel"] });
   });
 
   it("defers cleanly when protocol is incompatible and a remote client is connected", () => {
@@ -153,6 +173,56 @@ describe("makeQuietRelaunchController", () => {
         yield* TestClock.adjust("60 seconds");
 
         assert.deepEqual(yield* Ref.get(installs), ["full"]);
+      }),
+    ),
+  );
+
+  it.effect("defers the relaunch while an SSH tunnel is open instead of swapping the UI shell", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const installs = yield* Ref.make<Array<DesktopQuietRestartMode>>([]);
+        const statuses = yield* Ref.make<Array<DesktopQuietRelaunchStatus>>([]);
+
+        const controller = yield* makeQuietRelaunchController({
+          settleDelay: () => Duration.seconds(60),
+          isOccluded: Effect.succeed(true),
+          isScreenLocked: Effect.succeed(false),
+          getActiveTunnelCount: Effect.succeed(1),
+          hasLocalBackend: Effect.succeed(true),
+          getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
+          getDownloadedVersion: Effect.succeed("1.42.0"),
+          isManualArmed: Effect.succeed(false),
+          probeServer: () =>
+            Effect.succeedSome(
+              makeServerDecision({
+                admitted: true,
+                mode: "ui-only",
+                blockers: ["remote_client"],
+                pendingBackendRollover: true,
+              }),
+            ),
+          releaseServerLease: () => Effect.void,
+          executeQuietInstall: (mode) =>
+            Ref.update(installs, (list) => [...list, mode]).pipe(Effect.as(true)),
+          publishStatus: (status) => Ref.update(statuses, (list) => [...list, status]),
+          getDetachedBackendVersion: Effect.succeed(null),
+          rolloverDetachedBackend: Effect.succeed(false),
+        });
+
+        yield* controller.evaluate;
+
+        // The open tunnel must block the ui-only swap entirely.
+        assert.deepEqual(yield* Ref.get(installs), []);
+        assert.deepEqual(yield* Ref.get(statuses), [
+          {
+            automation: "install-when-idle",
+            armed: true,
+            mode: null,
+            blockers: ["remote_client", "ssh_tunnel"],
+            detachedBackendVersion: null,
+            pendingBackendRollover: false,
+          },
+        ]);
       }),
     ),
   );
