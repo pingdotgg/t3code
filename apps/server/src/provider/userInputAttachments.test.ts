@@ -1278,6 +1278,7 @@ describe("question answer paths", () => {
               '<g style="--map-options: {; display: none !important; }"><text>Harbour light</text></g>' +
               '<g style="display: none !important; --a: url(/*a); display: inline !important; --b: url(b*/)"><text>Ferry timetable</text></g>' +
               '<g style="filter: url(/maps/legend[old.svg); display: none !important"><text>Old legend</text></g>' +
+              `<g style="display:none!important; --a:url(${" ".repeat(200_000)}"><text>Readable chapter text</text></g>` +
               '<text style="display:none!important;display:inline!important">Standalone chart</text></svg>',
           },
           expected: [
@@ -1288,6 +1289,7 @@ describe("question answer paths", () => {
             "Prefixed label",
             "Harbour light",
             "Ferry timetable",
+            "Readable chapter text",
             "Standalone chart",
           ],
           absent: [

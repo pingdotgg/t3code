@@ -301,7 +301,7 @@ function hasImportantDisplayNone(style: string): boolean {
       if (token.startsWith("/")) return " ";
       // Unquoted URLs keep comment and bracket characters as content.
       if (/^url/i.test(token)) {
-        if (!/^url\([\t\n\f\r ]*[^\s"'()]*[\t\n\f\r ]*\)$/i.test(token)) badString = true;
+        if (!/^url\([\t\n\f\r ]*(?:[^\s"'()]+[\t\n\f\r ]*)?\)$/i.test(token)) badString = true;
         return "url()";
       }
       // CSS ends a string at a newline, so later declarations can still apply.
