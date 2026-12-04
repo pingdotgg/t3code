@@ -322,18 +322,31 @@ function UserVideoAttachment({
   );
 }
 
-export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+export function UserMessageRow({
+  row,
+  compactContent,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  compactContent?: ReactNode;
+}) {
   const item = row.projectedItem?.item;
   return (
     <>
       {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
-      <UserMessageContent row={row} />
+      <UserMessageContent row={row} compactContent={compactContent} />
     </>
   );
 }
 
-function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+function UserMessageContent({
+  row,
+  compactContent,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  compactContent?: ReactNode;
+}) {
   const ctx = use(TimelineRowCtx);
+  if (compactContent) return <UserTimelineRow row={row} compactContent={compactContent} />;
   return ctx.workflowOpening?.messageId === row.message.id ? (
     <>
       <WorkflowOpeningBlock
@@ -579,7 +592,13 @@ function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind:
 /** The "Sent by" line above a user message that someone other than the user sent. */
 const USER_MESSAGE_ATTRIBUTION_CLASS_NAME = "text-2xs text-dim-foreground";
 
-function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+function UserTimelineRow({
+  row,
+  compactContent,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  compactContent?: ReactNode;
+}) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
@@ -1050,6 +1069,27 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       </div>
     </div>
   );
+  if (compactContent) {
+    return (
+      <div className="group/user-row flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <div className="min-w-0 flex-1 basis-48">{compactContent}</div>
+          <div className={cn("ms-auto flex shrink-0", ACTIONS_REVEAL_CLASS_NAME)}>
+            {messageActions}
+          </div>
+        </div>
+        {userMessageMeta ? (
+          <UserMessageMeta
+            unread={row.projectedItem?.item.status === "pending"}
+            intent={userMessageMeta.intent}
+            label={userMessageMeta.label}
+          />
+        ) : null}
+        <UserMessageProjectedStatus row={row} />
+        <UserMessageSwitchNote row={row} />
+      </div>
+    );
+  }
   return (
     <div
       className="group/user-row @container relative flex flex-col items-end gap-1"

@@ -2309,7 +2309,12 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
           {row.kind === "work-live" ? <LiveWorkEntryTimelineRow row={row} /> : null}
           {row.kind === "work-toggle" ? <WorkGroupToggleTimelineRow row={row} /> : null}
           {row.kind === "thinking" ? <ThinkingTimelineRow row={row} /> : null}
-          {command ? <SlashCommandTimelineRow command={command} /> : null}
+          {command && row.kind === "message" ? (
+            <UserMessageRow
+              row={row}
+              compactContent={<SlashCommandTimelineRow command={command} />}
+            />
+          ) : null}
         </WorkLogBlock>
       ) : null}
       {row.kind === "turn-fold" ? <TurnFoldTimelineRow key={row.id} row={row} /> : null}
