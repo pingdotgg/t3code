@@ -246,6 +246,26 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.encodeKey({ ...option, code: "KeyA", key: "Å", shiftKey: true })).toBe("Å");
   });
 
+  // regression: #48735 Vim's modifyOtherKeys level 2 turned British Option+3 into Meta-# (£)
+  it("encodes macOS Option text as itself under modifyOtherKeys level 2", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const core = await createCore();
+    core.write("\x1b[>4;2m");
+    const option = {
+      code: "Digit3",
+      key: "#",
+      repeat: false,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: true,
+      metaKey: false,
+      isComposing: false,
+      getModifierState: () => false,
+    } as unknown as KeyboardEvent;
+
+    expect(core.encodeKey(option)).toBe("#");
+  });
+
   it("numbers only the rows of a selection that hold text, counting soft-wrapped rows", async () => {
     const core = await createCore();
     core.write("top\r\n\r\nalpha\r\nabcdefghijklmnopq\r\n\r\nend");
