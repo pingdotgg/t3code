@@ -1008,6 +1008,7 @@ it.layer(
         ).pipe(Effect.forkScoped({ startImmediately: true }));
         yield* answerProbe(true);
         process.emitData("Starting shell\n");
+        yield* TestClock.adjust("250 millis");
         yield* answerProbe(true);
         yield* TestClock.adjust("10 seconds");
         yield* answerProbe(true);
@@ -1034,6 +1035,7 @@ it.layer(
           return;
         }
         process.emitData("$ ");
+        yield* TestClock.adjust("250 millis");
         yield* answerProbe(false);
         yield* Fiber.join(pending);
         expect(process.writes).toEqual(["y\r", first, second]);
@@ -1081,6 +1083,7 @@ it.layer(
         expect(process.writes).toEqual(["y\r"]);
         yield* answerProbe(true);
         process.emitData("Starting line editor\n");
+        yield* TestClock.adjust("250 millis");
         yield* answerProbe(true);
         expect(process.writes).toEqual(["y\r"]);
 
@@ -1089,13 +1092,24 @@ it.layer(
           const error = yield* Fiber.join(pending).pipe(Effect.flip);
           expect(error._tag).toBe("TerminalWriteError");
           expect(process.writes).toEqual(["y\r"]);
-          // A shell that never read raw after its first input is no longer waited for.
           yield* Queue.take(probes);
-          yield* manager.write({ ...target, data: line });
-          expect(process.writes).toEqual(["y\r", line]);
+          // Short input no longer waits, but a retried overlong line looks again.
+          yield* manager.write({ ...target, data: "n\r" });
+          expect(yield* Queue.size(probes)).toBe(0);
+          const retry = yield* manager
+            .write({ ...target, data: line })
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* answerProbe(true);
+          expect(process.writes).toEqual(["y\r", "n\r"]);
+          process.emitData("$ ");
+          yield* TestClock.adjust("250 millis");
+          yield* answerProbe(false);
+          yield* Fiber.join(retry);
+          expect(process.writes).toEqual(["y\r", "n\r", line]);
           return;
         }
         process.emitData("$ ");
+        yield* TestClock.adjust("250 millis");
         yield* answerProbe(false);
         yield* Fiber.join(pending);
         expect(process.writes).toEqual(["y\r", line]);
