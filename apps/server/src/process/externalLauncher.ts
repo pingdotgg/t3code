@@ -629,12 +629,16 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
   };
 });
 
+function windowsFolderClass(parent: string): "Directory" | "Drive" {
+  return /^[a-z]:\\$/i.test(parent) ? "Drive" : "Directory";
+}
+
 // Replacement managers can register under Directory, Drive, or Folder. Explorer
 // needs its /select argument passed verbatim through PowerShell because Node's
 // argument quoting changes how Explorer parses it.
 function buildFileManagerRevealPowerShellSource(target: string, parent: string): string {
   const literal = escapePowerShellStringLiteral(target);
-  const folderClass = /^[a-z]:\\$/i.test(parent) ? "Drive" : "Directory";
+  const folderClass = windowsFolderClass(parent);
   // Explorer's ordinary open/explore handlers may also be explicit defaults.
   return String.raw`$ProgressPreference = 'SilentlyContinue'; $folderVerb = '${folderClass}', 'Folder' | ForEach-Object { $key = "Registry::HKEY_CLASSES_ROOT\$_\shell"; $verb = (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).'(default)'; if ($verb -and $verb -ne 'none') { $handler = Get-ItemProperty -LiteralPath "$key\$verb\command" -ErrorAction SilentlyContinue; if ($handler.DelegateExecute -ne '{11dbb47c-a525-400b-9e80-a54615a090c0}' -and $handler.'(default)' -notmatch '^\s*"?(?:[^"]*[\\/])?explorer\.exe(?:["\s]|$)') { $verb } } }; if ($folderVerb) { Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(parent)} } else { Start-Process 'explorer.exe' -ArgumentList ('/select,"' + ${literal} + '"') }`;
 }
@@ -791,21 +795,21 @@ const hasStockWindowsShellVerb = Effect.fn("externalLauncher.hasStockWindowsShel
   return exitCode === 0 && /REG_SZ\s+none\s*$/im.test(stdout);
 }, Effect.scoped);
 
-// Stock Windows answers "none" for every folder class the PowerShell reveal checks; any other
-// verb may be a replacement file manager, which only that reveal honors. Reading stdout is
-// about 600 ms faster than spawner.string here.
-const hasStockWindowsFolderVerb = Effect.fn("externalLauncher.hasStockWindowsFolderVerb")(
+// Stock Windows answers "none"; any other verb may be a replacement file manager, which only
+// the PowerShell reveal honors. Reading stdout is about 600 ms faster than spawner.string here.
+const stockWindowsFolderClasses = Effect.fn("externalLauncher.stockWindowsFolderClasses")(
   function* () {
     const systemRoot = resolveWindowsRoot(yield* readBrowserLaunchEnv);
-    const results = yield* Effect.forEach(
-      ["Directory", "Drive", "Folder"],
+    const classes = ["Directory", "Drive", "Folder"];
+    const stock = yield* Effect.forEach(
+      classes,
       (folderClass) => hasStockWindowsShellVerb(systemRoot, folderClass),
       { concurrency: "unbounded" },
     );
-    return results.every(Boolean);
+    return new Set(classes.filter((_, index) => stock[index]));
   },
   Effect.timeout("2 seconds"),
-  Effect.orElseSucceed(() => false),
+  Effect.orElseSucceed((): ReadonlySet<string> => new Set()),
 );
 
 // Explorer parses /select itself, so it needs the argument verbatim rather than Node's quoting.
@@ -830,7 +834,7 @@ const revealWindowsItem = Effect.fn("externalLauncher.revealWindowsItem")(functi
 
 const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   input: LaunchEditorInput,
-  hasStockFolderVerb: Effect.Effect<boolean>,
+  stockFolderClasses: Effect.Effect<ReadonlySet<string>>,
 ) {
   // Clients send `~/` host paths as written, and launches run without a shell to expand them.
   const home = yield* HostProcess.HomeDirectory;
@@ -847,8 +851,14 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
     ) {
       return;
     }
-    if (platform === "win32" && (yield* hasStockFolderVerb)) {
-      return yield* revealWindowsItem(launch.target);
+    if (platform === "win32") {
+      // Mirror the PowerShell reveal: Folder plus the class of the folder being opened.
+      const stock = yield* stockFolderClasses;
+      const path = yield* Path.Path.pipe(Effect.provide(NodePath.layerWin32));
+      const parent = path.dirname(normalizeWindowsFileManagerPath(launch.target));
+      if (stock.has("Folder") && stock.has(windowsFolderClass(parent))) {
+        return yield* revealWindowsItem(launch.target);
+      }
     }
   }
   yield* launchEditorProcess(launch);
@@ -1040,8 +1050,8 @@ export const make = Effect.gen(function* () {
     ),
     EDITOR_DISCOVERY_CACHE_TTL,
   );
-  const cachedStockWindowsFolderVerb = yield* makeStaleWhileRevalidate(
-    hasStockWindowsFolderVerb().pipe(
+  const cachedStockWindowsFolderClasses = yield* makeStaleWhileRevalidate(
+    stockWindowsFolderClasses().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     ),
     EDITOR_DISCOVERY_CACHE_TTL,
@@ -1064,7 +1074,7 @@ export const make = Effect.gen(function* () {
     launchEditor: Effect.fnUntraced(
       function* (input) {
         return yield* provideCommandResolutionServices(
-          launchEditor(input, cachedStockWindowsFolderVerb),
+          launchEditor(input, cachedStockWindowsFolderClasses),
         );
       },
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
