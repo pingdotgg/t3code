@@ -729,6 +729,17 @@ const make = Effect.gen(function* () {
             Effect.provideService(FetchHttpClient.RequestInit, { credentials: "omit" }),
           ),
         );
+    const resolveUrl = (relativeUrl: string) =>
+      pageOrigin
+        ? Effect.sync(() => new URL(relativeUrl, window.location.origin).href)
+        : Effect.gen(function* () {
+            const resolved = yield* id;
+            const current = yield* registry.run(resolved, currentPrepared);
+            if (Option.isNone(current)) {
+              return yield* new EnvironmentNotConnectedError({ environmentId: resolved });
+            }
+            return new URL(relativeUrl, current.value.httpBaseUrl).href;
+          });
     const mediaAccess = (basePath: string): Effect.Effect<DeviceHubAccess, MediaAccessError> =>
       pageOrigin
         ? Effect.sync(() => {
@@ -778,6 +789,7 @@ const make = Effect.gen(function* () {
       mediaAccess,
       http,
       signedHttp,
+      resolveUrl,
       reset: id.pipe(Effect.flatMap((resolved) => registry.retryNow(resolved))),
     };
   };

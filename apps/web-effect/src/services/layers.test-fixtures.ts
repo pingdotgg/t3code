@@ -5,6 +5,7 @@ import { TestHtmlHost } from "effect/ui/html/testing";
 import { TestHost } from "effect/ui/testing";
 import { AppRoute } from "../routes.ts";
 import * as T3ServerFixtures from "./T3Server.test-fixtures.ts";
+import * as AttachmentUploadsFixtures from "./AttachmentUploads.test-fixtures.ts";
 import * as SettingsDataAcrossEnvironments from "./SettingsDataAcrossEnvironments.ts";
 import * as SourceControlAcrossEnvironments from "./SourceControlAcrossEnvironments.ts";
 import * as RelayClientInstall from "./RelayClientInstall.ts";
@@ -131,6 +132,7 @@ const testHost = Layer.merge(TestHost.layer(), TestHtmlHost.layer());
 const appServices = (options: AppTestOptions) =>
   makeMemory(options.environments, options.seeds, options.sidebarApi).pipe(
     Layer.provideMerge(T3ServerFixtures.makeMemory(options.server)),
+    Layer.merge(AttachmentUploadsFixtures.layerMemory),
     Layer.merge(
       Router.memory({
         routes: AppRoute,

@@ -54,6 +54,8 @@ export class T3Rpc extends Context.Service<
      * base URL with no credentials, so it works over every connection, relay included.
      */
     readonly signedHttp: HttpClient.HttpClient;
+    /** A path on the environment as an absolute URL, as apps/web's resolveAssetUrl. */
+    readonly resolveUrl: (relativeUrl: string) => Effect.Effect<string, Environments.ClientError>;
     /**
      * Where `<img>`, `EventSource` and WebSocket media reach `basePath` on the environment: by cookie
      * on this page's own server, else with a short-lived ticket minted over its prepared connection.

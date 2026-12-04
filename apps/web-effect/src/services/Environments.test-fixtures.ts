@@ -37,6 +37,9 @@ export const makeMemory = (list: ReadonlyArray<EnvironmentEntry>) =>
         reset: Effect.void,
         http: HttpClient.make(() => Effect.die("HTTP is unavailable in memory mode")),
         signedHttp: HttpClient.make(() => Effect.die("HTTP is unavailable in memory mode")),
+        resolveUrl: Effect.fn("T3Rpc.resolveUrl")((relativeUrl: string) =>
+          Effect.succeed(new URL(relativeUrl, "http://memory.test").href),
+        ),
       };
       return Environments.of({
         entries: SubscriptionRef.changes(state),

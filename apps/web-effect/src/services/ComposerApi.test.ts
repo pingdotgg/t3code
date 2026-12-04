@@ -34,6 +34,7 @@ import * as T3Rpc from "./T3Rpc.ts";
 import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
 import * as T3RpcFixtures from "./T3Rpc.test-fixtures.ts";
 import * as EnvironmentsFixtures from "./Environments.test-fixtures.ts";
+import * as AttachmentUploadsFixtures from "./AttachmentUploads.test-fixtures.ts";
 
 const sourceThreadId = ThreadId.make("thread-1");
 
@@ -138,6 +139,7 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
           }),
           Layer.mock(EnvironmentServers.EnvironmentServers, { subscription: {} }),
           ThreadOpens.layer,
+          AttachmentUploadsFixtures.layerMemory,
         ]),
       ),
     ),

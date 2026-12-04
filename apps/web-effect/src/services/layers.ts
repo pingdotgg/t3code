@@ -24,6 +24,7 @@ import * as T3Connect from "./T3Connect.ts";
 import * as T3Server from "./T3Server.ts";
 import * as CloudAuth from "./CloudAuth.ts";
 import * as Environments from "./Environments.ts";
+import * as AttachmentUploads from "./AttachmentUploads.ts";
 import * as EnvironmentServices from "./EnvironmentServices.ts";
 import * as DesktopHost from "./DesktopHost.ts";
 import * as DesktopShell from "./desktop/DesktopShell.ts";
@@ -74,6 +75,7 @@ export const layer = Layer.mergeAll(
   Layer.provideMerge(ServerConfig.layer),
   Layer.provideMerge(T3Rpc.layerForEnvironment(null)),
   Layer.provideMerge(EnvironmentServices.layer),
+  Layer.provideMerge(AttachmentUploads.layer),
   Layer.provideMerge(Environments.layer),
   Layer.provideMerge(CloudAuth.layer),
 );

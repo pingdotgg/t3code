@@ -27,15 +27,18 @@ import {
   type OrchestrationV2LimitRecoveryUpdate,
   type ResponseContextRecord,
   type ChatAttachment,
+  ChatAttachmentId,
 } from "@t3tools/contracts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
+  replaceComposerContextReferences,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import type { M } from "gt-i18n";
-import { asText, withDetail } from "../i18n/messages.ts";
+import { asText, storedMessages, withDetail } from "../i18n/messages.ts";
+import { errorI18nMessage, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import {
   presentConnectionDiagnosis,
   presentConnectionState,
@@ -99,6 +102,7 @@ import {
 import {
   attachmentContextId,
   attachmentContextRecords,
+  attachmentReference,
   isPastedTextAttachment,
   snapShotSourceOf,
 } from "../domain/composer/composerLogic.ts";
@@ -107,6 +111,8 @@ import { storedJson, storedString } from "../lib/storage.ts";
 import type { UploadedAttachment } from "../model.ts";
 import * as Environments from "./Environments.ts";
 import * as T3Rpc from "./T3Rpc.ts";
+import * as AttachmentUploads from "./AttachmentUploads.ts";
+import type { AttachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
 import { discardUnusedSideChat } from "../components/sideChat/sideChatApi.ts";
 
 const COMPOSER_FAILURES = {
@@ -186,12 +192,15 @@ export interface VoiceActivity {
 
 export const IDLE_ACTIVITY: VoiceActivity = { level: 0, preview: null };
 
-type ComposerError = ComposerRequestError | Environments.ClientError;
+type ComposerError = ComposerRequestError | Environments.ClientError | AttachmentUploadError;
 
 /** A failure's title, resolved now in the language on screen, then the error it wrapped. */
 /** What the composer shows for a failure: the operation, then the error it wrapped. */
 export const composerErrorText = (error: { readonly _tag: string; readonly message: string }) => {
-  if (!isComposerRequestError(error)) return error.message;
+  if (!isComposerRequestError(error)) {
+    const marked = errorI18nMessage(error);
+    return marked === undefined ? error.message : resolveMarkedText(marked, storedMessages);
+  }
   const cause = Environments.isClientError(error.cause) ? error.cause.message : String(error.cause);
   switch (error.operation) {
     case "compact":
@@ -870,6 +879,7 @@ export const makeStashEntry = Effect.fn("ComposerApi.makeStashEntry")(function* 
 
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
+  const uploads = yield* AttachmentUploads.AttachmentUploads;
   const environments = yield* Environments.Environments;
   const shells = yield* EnvironmentShells.EnvironmentShells;
   const servers = yield* EnvironmentServers.EnvironmentServers;
@@ -942,7 +952,37 @@ const make = Effect.gen(function* () {
   const writeStash = (entries: ReadonlyArray<StashEntry>) =>
     stashStore.set(entries).pipe(Effect.as(entries));
 
-  const sendPrompt = Effect.fn("ComposerApi.sendPrompt")(function* (input: SendPromptInput) {
+  /**
+   * apps/web's send-time check: every attachment must still be on the server. One that expired
+   * and that this page can upload again takes its new id, in the attachments and in the text.
+   */
+  const checkAttachments = Effect.fn("ComposerApi.checkAttachments")(function* <
+    I extends { readonly text: string; readonly attachments: ReadonlyArray<UploadedAttachment> },
+  >(input: I) {
+    if (input.attachments.length === 0) return input;
+    const environmentId = yield* rpc.environmentId;
+    const renamed = yield* uploads.prepareSend(
+      environmentId,
+      input.attachments.map((attachment) => attachment.id),
+    );
+    if (renamed.size === 0) return input;
+    const references = new Map<string, string>();
+    const attachments = input.attachments.map((attachment) => {
+      const next = renamed.get(attachment.id);
+      if (next === undefined) return attachment;
+      const moved = { ...attachment, id: ChatAttachmentId.make(next) };
+      references.set(attachmentContextId(attachment), attachmentReference(moved));
+      return moved;
+    });
+    const text = replaceComposerContextReferences(
+      input.text,
+      (occurrence) => references.get(occurrence.contextId) ?? occurrence.source,
+    );
+    return { ...input, text, attachments };
+  });
+
+  const sendPrompt = Effect.fn("ComposerApi.sendPrompt")(function* (sent: SendPromptInput) {
+    const input = yield* checkAttachments(sent);
     const client = yield* rpc.client;
     const modelSelection = toModelSelection(input.provider, input.model, input.modelOptions);
     if (input.compactFirst) {
@@ -993,12 +1033,14 @@ const make = Effect.gen(function* () {
     }).pipe(
       Effect.mapError((cause) => new ComposerRequestError({ operation: "sendPrompt", cause })),
     );
+    yield* uploads.claim(input.attachments.map((attachment) => attachment.id));
   });
 
   const launchThread = Effect.fn("ComposerApi.launchThread")(function* (
-    input: LaunchThreadInput,
+    launched: LaunchThreadInput,
     mintedThreadId?: ThreadId,
   ) {
+    const input = yield* checkAttachments(launched);
     const client = yield* rpc.client;
     const commandId = yield* nextCommandId;
     const threadId = mintedThreadId ?? (yield* nextThreadId);
@@ -1031,6 +1073,7 @@ const make = Effect.gen(function* () {
     }).pipe(
       Effect.mapError((cause) => new ComposerRequestError({ operation: "launchThread", cause })),
     );
+    yield* uploads.claim(input.attachments.map((attachment) => attachment.id));
     return result.threadId;
   });
 
