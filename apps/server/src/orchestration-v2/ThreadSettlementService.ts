@@ -831,9 +831,9 @@ export const make = Effect.gen(function* () {
       if (thread.deletedAt !== null || thread.settledOverride !== "settled") return yield* dequeue;
       if (thread.worktreePath !== worktreePath) return yield* dequeue;
       const settledAtMs = toMillis(thread.settledAt);
-      if (settledAtMs === null || settleActionRunAt.get(threadId) === settledAtMs) {
-        return yield* dequeue;
-      }
+      if (settledAtMs === null) return yield* dequeue;
+      // The run that started this settlement's script dequeues it once its command is written.
+      if (settleActionRunAt.get(threadId) === settledAtMs) return;
       // The parent's worktree belongs to the parent; shared-worktree children
       // (subagents, forks, side chats) skip duplicate cleanup there.
       if (thread.lineage.parentThreadId !== null) {
@@ -906,6 +906,7 @@ export const make = Effect.gen(function* () {
       if (settled.deletedAt !== null || settled.settledOverride !== "settled") return;
       yield* terminals.closeOnSettle({ threadId });
       if (settled.worktreePath === null || settled.settledAt === null) return;
+      if (settleActionRunAt.get(threadId) === toMillis(settled.settledAt)) return;
       yield* pendingSettleScripts.enqueue(threadId, settled.settledAt);
       yield* runSettleScript(threadId, settled.settledAt).pipe(FiberSet.run(settleScriptRuns));
     },
