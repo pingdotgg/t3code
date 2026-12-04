@@ -654,6 +654,7 @@ const withoutTerminal = (
     };
   }
   const terminalIds = layoutTerminalIds(nextLayout);
+  const closedIndex = Math.max(0, surface.terminalIds.indexOf(terminalId));
   return {
     ...current,
     surfaces: current.surfaces.map((entry) =>
@@ -664,7 +665,7 @@ const withoutTerminal = (
             terminalIds,
             activeTerminalId:
               entry.activeTerminalId === terminalId
-                ? (terminalIds.at(-1) ?? terminalIds[0]!)
+                ? terminalIds[Math.min(closedIndex, terminalIds.length - 1)]!
                 : entry.activeTerminalId,
           }
         : entry,
