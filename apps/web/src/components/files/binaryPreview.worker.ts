@@ -20,6 +20,7 @@ let tables: string[] = [];
 // Entries over the preview limit keep only their size, so their payload is never copied.
 let files = new Map<string, Uint8Array<ArrayBuffer> | number>();
 let diskImage: DiskImageListing | null = null;
+let diskImageEntries: Promise<unknown> = Promise.resolve();
 const reply = (result: BinaryWorkerResult) => self.postMessage(result, { transfer: [] });
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
@@ -239,7 +240,11 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
 
 async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, password?: string) {
   if (input.type === "entry" && diskImage) {
-    const bytes = await diskImage.readFile(input.path, ARCHIVE_ENTRY_MAX_BYTES);
+    // Reads finish out of order, but the viewer matches replies to requests by arrival order.
+    const image = diskImage;
+    const read = diskImageEntries.then(() => image.readFile(input.path, ARCHIVE_ENTRY_MAX_BYTES));
+    diskImageEntries = read.catch(() => undefined);
+    const bytes = await read;
     reply({ type: "entry", path: input.path, bytes });
     return;
   }

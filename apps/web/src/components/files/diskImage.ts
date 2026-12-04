@@ -23,6 +23,26 @@ const DISK_IMAGE_MAX_ENTRIES = 100_000;
 
 const damaged = () => new PreviewError({ code: "disk-image-damaged" });
 
+/** Reads a response body, cancelling it once it passes `limit` bytes. */
+async function readBody(response: Response, limit: number, tooLarge: () => PreviewError) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new PreviewError({ code: "file-unavailable" });
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > limit) throw tooLarge();
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return new Uint8Array(await new Blob(chunks).arrayBuffer());
+}
+
 /** Reads ranges over HTTP. A server that ignores Range gets one bounded full download instead. */
 export async function httpByteSource(
   src: string,
@@ -43,7 +63,7 @@ export async function httpByteSource(
   if (probe.status === 206) {
     const size = Number(probe.headers.get("content-range")?.split("/")[1]);
     if (!Number.isSafeInteger(size) || size < SECTOR) throw damaged();
-    const tail = new Uint8Array(await probe.arrayBuffer());
+    const tail = await readBody(probe, SECTOR, damaged);
     return {
       size,
       async read(offset, length) {
@@ -54,11 +74,14 @@ export async function httpByteSource(
         if (fetched > DISK_IMAGE_MAX_FETCH_BYTES)
           throw new PreviewError({ code: "disk-image-too-large" });
         const response = await get(`bytes=${offset}-${offset + length - 1}`);
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        if (response.status === 206 && bytes.length === length) return bytes;
-        if (response.status === 200 && bytes.length === size)
-          return bytes.slice(offset, offset + length);
-        throw new PreviewError({ code: "file-load-failed" });
+        const failed = () => new PreviewError({ code: "file-load-failed" });
+        if (response.status !== 206) {
+          await response.body?.cancel();
+          throw failed();
+        }
+        const bytes = await readBody(response, length, failed);
+        if (bytes.length !== length) throw failed();
+        return bytes;
       },
     };
   }
@@ -67,9 +90,9 @@ export async function httpByteSource(
     await probe.body?.cancel();
     throw new PreviewError({ code: "file-too-large" });
   }
-  const whole = new Uint8Array(await probe.arrayBuffer());
-  if (whole.length > fullDownloadLimit) throw new PreviewError({ code: "file-too-large" });
-  return bytesSource(whole);
+  return bytesSource(
+    await readBody(probe, fullDownloadLimit, () => new PreviewError({ code: "file-too-large" })),
+  );
 }
 
 export function bytesSource(bytes: Uint8Array<ArrayBuffer>): ByteSource {
@@ -203,6 +226,10 @@ function parseBlockTable(name: string, table: Uint8Array): Partition {
     });
   }
   chunks.sort((a, b) => a.start - b.start);
+  // Overlapping chunks would let one small read decompress the same range many times over.
+  for (let index = 1; index < chunks.length; index++)
+    if (chunks[index]!.start < chunks[index - 1]!.start + chunks[index - 1]!.length)
+      throw damaged();
   return { name, chunks };
 }
 
@@ -269,18 +296,27 @@ class PartitionReader {
     const chunks = this.partition.chunks.filter(
       (chunk) => chunk.start < end && chunk.start + chunk.length > offset,
     );
-    await this.load(chunks.filter((chunk) => !this.cache.has(chunk)));
+    // Hold this read's chunks: loading the rest may evict cached ones before the copy.
+    const held = new Map<Chunk, Uint8Array<ArrayBuffer>>();
+    for (const chunk of chunks) {
+      const bytes = this.cache.get(chunk);
+      if (bytes) held.set(chunk, bytes);
+    }
+    await this.load(
+      chunks.filter((chunk) => !held.has(chunk)),
+      held,
+    );
     for (const chunk of chunks) {
       const from = Math.max(offset, chunk.start);
       const to = Math.min(end, chunk.start + chunk.length);
-      const bytes = this.cache.get(chunk);
+      const bytes = held.get(chunk);
       // Zero and free chunks stay as the zeroed output.
       if (bytes) output.set(bytes.subarray(from - chunk.start, to - chunk.start), from - offset);
     }
     return output;
   }
 
-  private async load(chunks: readonly Chunk[]) {
+  private async load(chunks: readonly Chunk[], into: Map<Chunk, Uint8Array<ArrayBuffer>>) {
     const stored = chunks.filter(
       (chunk) => chunk.type !== CHUNK_ZERO && chunk.type !== CHUNK_IGNORE,
     );
@@ -311,25 +347,22 @@ class PartitionReader {
         base,
         last.compressedOffset + last.compressedLength - base,
       );
-      await Promise.all(
-        group.map(async (chunk) => {
-          const input = bytes.subarray(
-            chunk.compressedOffset - base,
-            chunk.compressedOffset - base + chunk.compressedLength,
-          );
-          const output =
-            chunk.type === CHUNK_RAW
-              ? input.length === chunk.length
-                ? input.slice()
-                : (() => {
-                    throw damaged();
-                  })()
-              : chunk.type === CHUNK_ADC
-                ? decompressAdc(input, chunk.length)
-                : await inflate(input.slice(), chunk.length);
-          this.remember(chunk, output);
-        }),
-      );
+      // One chunk at a time, so only one decompressed buffer is allocated at once.
+      for (const chunk of group) {
+        const input = bytes.subarray(
+          chunk.compressedOffset - base,
+          chunk.compressedOffset - base + chunk.compressedLength,
+        );
+        if (chunk.type === CHUNK_RAW && input.length !== chunk.length) throw damaged();
+        const output =
+          chunk.type === CHUNK_RAW
+            ? input.slice()
+            : chunk.type === CHUNK_ADC
+              ? decompressAdc(input, chunk.length)
+              : await inflate(input.slice(), chunk.length);
+        into.set(chunk, output);
+        this.remember(chunk, output);
+      }
     }
   }
 

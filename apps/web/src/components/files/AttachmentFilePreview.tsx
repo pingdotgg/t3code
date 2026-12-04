@@ -144,10 +144,12 @@ export function AttachmentFilePreview(props: {
   const revealLabel = hostPath ? fileContextMenu.capabilities.revealLabel : undefined;
   const reveal = () => {
     if (!hostPath || !props.asset) return;
+    // The resolver needs a root to accept an absolute path, so split off the parent folder.
+    const separator = Math.max(hostPath.lastIndexOf("/"), hostPath.lastIndexOf("\\"));
     void fileContextMenu.activate("reveal-in-folder", {
       environmentId: props.asset.environmentId,
-      filePath: hostPath,
-      workspaceRoot: undefined,
+      filePath: hostPath.slice(separator + 1),
+      workspaceRoot: hostPath.slice(0, separator) || hostPath.slice(0, separator + 1),
     });
   };
   const { copyToClipboard, isCopied } = useCopyToClipboard({
