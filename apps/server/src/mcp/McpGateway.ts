@@ -3,7 +3,6 @@
 // the upstream's token on the last hop (McpGatewayHttp).
 import {
   type McpHttpTransport,
-  ProviderDriverKind,
   type ProviderInstanceId,
   type ResolvedMcpServer,
   type ThreadId,
@@ -21,12 +20,6 @@ import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 import { agentTools } from "./resolveAgentTools.ts";
 
 export const MCP_GATEWAY_PATH_PREFIX = "/mcp/up/";
-
-/** Slice 1 covers the providers whose MCP clients were checked against the relay. */
-const GATEWAY_DRIVERS: ReadonlySet<ProviderDriverKind> = new Set([
-  ProviderDriverKind.make("claudeAgent"),
-  ProviderDriverKind.make("codex"),
-]);
 
 export interface McpGatewayUpstream {
   readonly name: ResolvedMcpServer["name"];
@@ -51,7 +44,6 @@ interface ThreadBinding {
 
 export interface McpGatewayRouteInput {
   readonly enabled: boolean;
-  readonly driver: ProviderDriverKind;
   readonly providerInstanceId: ProviderInstanceId;
   readonly threadId: ThreadId;
   readonly credentialId: string;
@@ -146,7 +138,7 @@ const make = Effect.gen(function* () {
     );
 
   const route = Effect.fn("McpGateway.route")(function* (input: McpGatewayRouteInput) {
-    if (!input.enabled || !GATEWAY_DRIVERS.has(input.driver)) {
+    if (!input.enabled) {
       yield* removeWhere((threadId) => threadId === input.threadId);
       return input.tools;
     }
