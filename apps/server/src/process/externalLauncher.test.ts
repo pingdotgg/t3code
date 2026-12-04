@@ -1973,11 +1973,15 @@ it.effect("offers a file manager on a headless machine only for a setting it wou
     const offered = (command: string) =>
       Effect.gen(function* () {
         const launcher = yield* ExternalLauncher.ExternalLauncher;
-        return {
-          offered: (yield* launcher.resolveAvailableEditors()).includes("file-manager"),
-          kind: yield* launcher.resolveFileManagerRevealKind(),
-          fileManager: yield* launcher.resolveFileManager(),
-        };
+        const offered = (yield* launcher.resolveAvailableEditors()).includes("file-manager");
+        const kind = yield* launcher.resolveFileManagerRevealKind();
+        // Late discovery reads the settled variants, so they apply the setting the same way.
+        assert.equal(
+          (yield* launcher.resolveSettledAvailableEditors()).includes("file-manager"),
+          offered,
+        );
+        assert.equal(yield* launcher.resolveSettledFileManagerRevealKind(), kind);
+        return { offered, kind, fileManager: yield* launcher.resolveFileManager() };
       }).pipe(
         Effect.provide(layerTest({ platform: "linux", env: {}, fileManagerSetting: { command } })),
         Effect.provideService(HostProcess.Environment, {}),

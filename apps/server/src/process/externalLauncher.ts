@@ -578,6 +578,11 @@ export class ExternalLauncher extends Context.Service<
     readonly resolveFileManagerRevealKind: () => Effect.Effect<FileManagerRevealKind | undefined>;
     /** The app "file-manager" opens; undefined for stock Finder and File Explorer. */
     readonly resolveFileManager: () => Effect.Effect<ResolvedFileManager | undefined>;
+    /** Settled variants wait for an expired value's refresh instead of answering stale. */
+    readonly resolveSettledAvailableEditors: () => Effect.Effect<ReadonlyArray<EditorId>>;
+    readonly resolveSettledFileManagerRevealKind: () => Effect.Effect<
+      FileManagerRevealKind | undefined
+    >;
     readonly launchBrowser: (target: string) => Effect.Effect<void, ExternalLauncherError>;
     readonly launchEditor: (input: LaunchEditorInput) => Effect.Effect<void, ExternalLauncherError>;
   }
@@ -1155,7 +1160,7 @@ export const make = Effect.gen(function* () {
     ),
     EDITOR_DISCOVERY_CACHE_TTL,
   );
-  const cachedStockWindowsFolderVerb = yield* makeStaleWhileRevalidate(
+  const { read: cachedStockWindowsFolderVerb } = yield* makeStaleWhileRevalidate(
     hasStockWindowsFolderVerb().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     ),
@@ -1171,27 +1176,44 @@ export const make = Effect.gen(function* () {
       : fileManagerFromSetting(setting, yield* HostProcess.Platform);
   });
 
+  // Discovery is cached; the setting is read on every call so a change applies at once.
+  const withChosenEditors = Effect.fnUntraced(function* (
+    discovery: Effect.Effect<EditorDiscovery>,
+  ) {
+    const { editors } = yield* discovery;
+    if (editors.includes("file-manager") || (yield* readChosenFileManager) === undefined) {
+      return editors;
+    }
+    return EDITORS.flatMap((editor) =>
+      editor.id === "file-manager" || editors.includes(editor.id) ? [editor.id] : [],
+    );
+  });
+  const withChosenRevealKind = Effect.fnUntraced(function* (
+    revealKind: Effect.Effect<FileManagerRevealKind | undefined>,
+  ) {
+    const kind = yield* revealKind;
+    if (kind !== undefined || (yield* readChosenFileManager) === undefined) return kind;
+    const platform = yield* HostProcess.Platform;
+    return platform === "darwin" ? "finder" : platform === "win32" ? "file-explorer" : "files";
+  });
+
   return ExternalLauncher.of({
-    // Discovery is cached; the setting is read on every call so a change applies at once.
     resolveAvailableEditors: Effect.fnUntraced(function* () {
-      const { editors } = yield* cachedEditorDiscovery;
-      if (editors.includes("file-manager") || (yield* readChosenFileManager) === undefined) {
-        return editors;
-      }
-      return EDITORS.flatMap((editor) =>
-        editor.id === "file-manager" || editors.includes(editor.id) ? [editor.id] : [],
-      );
+      return yield* withChosenEditors(cachedEditorDiscovery.read);
+    }),
+    resolveSettledAvailableEditors: Effect.fnUntraced(function* () {
+      return yield* withChosenEditors(cachedEditorDiscovery.settled);
     }),
     resolveFileManagerRevealKind: Effect.fnUntraced(function* () {
-      const kind = yield* cachedFileManagerRevealKind;
-      if (kind !== undefined || (yield* readChosenFileManager) === undefined) return kind;
-      const platform = yield* HostProcess.Platform;
-      return platform === "darwin" ? "finder" : platform === "win32" ? "file-explorer" : "files";
+      return yield* withChosenRevealKind(cachedFileManagerRevealKind.read);
+    }),
+    resolveSettledFileManagerRevealKind: Effect.fnUntraced(function* () {
+      return yield* withChosenRevealKind(cachedFileManagerRevealKind.settled);
     }),
     resolveFileManager: Effect.fnUntraced(function* () {
       const chosen = yield* readChosenFileManager;
       if (chosen !== undefined) return { name: chosen.name, source: chosen.source };
-      return (yield* cachedEditorDiscovery).fileManager;
+      return (yield* cachedEditorDiscovery.read).fileManager;
     }),
     launchBrowser: Effect.fnUntraced(
       function* (target) {

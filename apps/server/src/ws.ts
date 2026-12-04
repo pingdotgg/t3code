@@ -378,7 +378,7 @@ export const withLateConfigDiscovery = <E, R>(
   launcher: EditorDiscovery,
   remoteOpenTargets: RemoteOpenTargets.RemoteOpenTargets["Service"],
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
-  /** A discovery already running for this subscription; settings refreshes still ask `launcher`. */
+  /** How late discovery resolves when not `launcher`'s current answer; settings refreshes ask `launcher`. */
   initialEditorConfig?: Effect.Effect<Effect.Success<ReturnType<typeof resolveEditorConfig>>>,
 ) => {
   const resolveEditorConfigNow = Effect.flatMap(launcher.resolveAvailableEditors(), (editors) =>
@@ -3927,7 +3927,18 @@ export const layerWsRpc = (
                   resolveTargets: () => Fiber.join(remoteTargets),
                 },
                 { resolve: () => Fiber.join(directResult) },
-                Fiber.join(editorResult),
+                // The snapshot may hold stale editors from an expired cache; deliver its refresh.
+                externalLauncher
+                  .resolveSettledAvailableEditors()
+                  .pipe(
+                    Effect.flatMap((editors) =>
+                      resolveEditorConfig(
+                        editors,
+                        externalLauncher.resolveSettledFileManagerRevealKind(),
+                        externalLauncher.resolveFileManager(),
+                      ),
+                    ),
+                  ),
               );
               return Stream.concat(
                 rpcInitialItems([
