@@ -10103,7 +10103,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const { initialBranch } = yield* initRepoWithCommit(cwd);
         const driver = yield* GitVcsDriver.GitVcsDriver;
         const head = yield* git(cwd, ["rev-parse", "HEAD"]);
-        yield* git(cwd, ["branch", "feature"]);
+        yield* git(cwd, ["switch", "--quiet", "-c", "feature"]);
+        yield* writeTextFile(cwd, "other.txt", "other\n");
+        yield* git(cwd, ["add", "other.txt"]);
+        yield* git(cwd, ["commit", "--quiet", "-m", "Add other"]);
+        const featureHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["switch", "--quiet", initialBranch]);
         yield* git(cwd, ["config", "core.hooksPath", ".git/hooks"]);
         yield* writeTextFile(cwd, "notes.txt", "notes\n");
         // Switch once staging writes the real index, as a concurrent terminal checkout would.
@@ -10122,9 +10127,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.include(error.detail, `${initialBranch} is no longer checked out`);
         assert.equal(yield* git(cwd, ["branch", "--show-current"]), "feature");
-        for (const branch of [initialBranch, "feature"]) {
-          assert.equal(yield* git(cwd, ["rev-parse", branch]), head);
-        }
+        assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), head);
+        assert.equal(yield* git(cwd, ["rev-parse", "feature"]), featureHead);
+        // The rejected commit must keep the switched checkout's index, not restore the old one.
+        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "A  notes.txt");
       }),
     );
 
@@ -10572,6 +10578,47 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           "Cannot commit with unresolved merge conflicts in README.md. Resolve them, then commit.",
         );
       }),
+    );
+
+    it.effect.each([
+      { name: "a plain index", config: {} },
+      {
+        name: "a split index whose base expires",
+        config: {
+          "core.splitIndex": "true",
+          "splitIndex.maxPercentChange": "0",
+          "splitIndex.sharedIndexExpire": "now",
+        },
+      },
+    ])(
+      "keeps the staged version of a selected file when a hook rejects the commit with $name",
+      ({ config }) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* writeTextFile(cwd, "a.txt", "committed\n");
+          yield* writeTextFile(cwd, "b.txt", "committed\n");
+          yield* initRepoWithCommit(cwd);
+          for (const [key, value] of Object.entries(config)) {
+            yield* git(cwd, ["config", key, value]);
+          }
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* writeTextFile(cwd, "a.txt", "staged only\n");
+          yield* git(cwd, ["add", "a.txt"]);
+          yield* writeTextFile(cwd, "a.txt", "unstaged only\n");
+          yield* writeTextFile(cwd, "b.txt", "excluded\n");
+          yield* writeTextFile(cwd, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
+          yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+          const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+
+          yield* driver
+            .commit(cwd, "Rejected", "", { stage: { filePaths: ["a.txt"] } })
+            .pipe(Effect.flip);
+
+          assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+          assert.equal(yield* git(cwd, ["show", ":a.txt"]), "staged only");
+        }),
     );
 
     const commitWithHooks = (
