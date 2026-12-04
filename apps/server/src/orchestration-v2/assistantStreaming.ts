@@ -232,13 +232,6 @@ export function makeAssistantStreamingFilter(
     if (value.held !== null && (nextDueAt === null || value.dueAt < nextDueAt))
       nextDueAt = value.dueAt;
   };
-  // `holds` and then `filter` ask about the same snapshot; its text is scanned once.
-  let scanned: { readonly from: AssistantTextScan; readonly scan: AssistantTextScan } | undefined;
-  const scanFrom = (from: AssistantTextScan, text: string) => {
-    if (scanned?.from !== from || scanned.scan.text !== text)
-      scanned = { from, scan: advanceScan(from, text) };
-    return scanned.scan;
-  };
   // What `filter` does with `event` at `now`: the event it delivers and the track it records.
   const plan = (
     event: ProviderAdapter.ProviderAdapterV2Event,
@@ -274,7 +267,7 @@ export function makeAssistantStreamingFilter(
       },
     });
     if (previous && now - previous.at < 400) return hold();
-    const scan = scanFrom(previous?.scan ?? EMPTY_SCAN, message.text);
+    const scan = advanceScan(previous?.scan ?? EMPTY_SCAN, message.text);
     const boundary = readyBoundary(scan);
     const ready = boundary === -1 ? "" : message.text.slice(0, boundary);
     // An idle delivery may already show more than the next boundary; never shrink it. A
@@ -298,8 +291,6 @@ export function makeAssistantStreamingFilter(
       now: number,
     ): ProviderAdapter.ProviderAdapterV2Event | null {
       const { delivered, key, track: next } = plan(event, now);
-      // The memo served this snapshot; holding it longer would keep a finished reply's text alive.
-      scanned = undefined;
       if (key !== undefined && next !== undefined) {
         if (next === null) tracks.delete(key);
         else track(key, next);

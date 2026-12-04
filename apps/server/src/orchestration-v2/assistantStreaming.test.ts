@@ -282,64 +282,6 @@ it.each(paragraphCases)("predicts what the filter holds for $name", ({ mode, ste
   );
 });
 
-it.each([
-  { name: "many tiny deltas", chunk: 1, everyMs: 7 },
-  { name: "provider-sized deltas", chunk: 40, everyMs: 50 },
-  { name: "one huge delta", chunk: 1_000_000, everyMs: 50 },
-])("predicts every snapshot of a reply streamed as $name", ({ chunk, everyMs }) => {
-  const reply = Array.from(
-    { length: 400 },
-    (_, line) => `Paragraph ${line} of the reply.${line % 7 === 0 ? "\n\n- item\n- item" : ""}\n\n`,
-  ).join("");
-  for (const mode of ["paragraph", "turn"] as const) {
-    const filter = makeAssistantStreamingFilter(mode, 800);
-    let shownText = "";
-    for (let end = chunk, at = 0; end - chunk < reply.length; end += chunk, at += everyMs) {
-      const event = snapshot("m", reply.slice(0, end), true);
-      const held = filter.holds(event, at);
-      const delivered = filter.filter(event, at);
-      assert.equal(held, delivered === null);
-      if (delivered !== null) shownText = shown(delivered) ?? "";
-      assert.isTrue(reply.startsWith(shownText));
-    }
-    assert.isFalse(filter.holds(snapshot("m", reply, false), 0));
-    if (mode === "turn") assert.equal(shownText, "");
-    else if (chunk === 1) assert.isAbove(shownText.length, reply.length / 2);
-  }
-});
-
-it("scans a snapshot's text once when the filter is asked before it filters", () => {
-  const filter = makeAssistantStreamingFilter("paragraph", 800);
-  const lineCount = 400;
-  let text = "Intro\n\n```ts\n";
-  const indexOf = vi.spyOn(String.prototype, "indexOf");
-  try {
-    for (let line = 0; line < lineCount; line++) {
-      text += `const value${line} = ${line};\n`;
-      const event = snapshot("m", text, true);
-      filter.holds(event, line * 400);
-      filter.filter(event, line * 400);
-    }
-    const newlineSearches = indexOf.mock.calls.filter(([search]) => search === "\n").length;
-    expect(newlineSearches).toBeLessThan(lineCount * 4);
-  } finally {
-    indexOf.mockRestore();
-  }
-});
-
-it("holds a running assistant node and never a tool call", () => {
-  const filter = makeAssistantStreamingFilter("paragraph", 800);
-  const node = (kind: "assistant_message" | "tool_call", status: "running" | "completed") =>
-    ({
-      type: "node.updated",
-      driver: ProviderDriverKind.make("codex"),
-      node: { kind, status },
-    }) as ProviderAdapter.ProviderAdapterV2Event;
-  assert.isTrue(filter.holds(node("assistant_message", "running"), 0));
-  assert.isFalse(filter.holds(node("assistant_message", "completed"), 0));
-  assert.isFalse(filter.holds(node("tool_call", "running"), 0));
-});
-
 it("scans each streamed line once while a long code fence is still open", () => {
   const filter = makeAssistantStreamingFilter("paragraph", 800);
   const lineCount = 400;

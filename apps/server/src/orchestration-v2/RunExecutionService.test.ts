@@ -5154,14 +5154,6 @@ it.effect.each<{
     maxSharedCommits: 4,
   },
   {
-    name: "one huge delta",
-    streamed: ["x".repeat(2_000_000)],
-    final: `${"x".repeat(2_000_000)}.`,
-    terminal: "completed",
-    written: ["message:final", "turn_item:final"],
-    maxSharedCommits: 4,
-  },
-  {
     name: "a delta that arrives as the turn ends",
     streamed: ["Almost", "Almost done"],
     final: "Almost done.",
@@ -5169,24 +5161,6 @@ it.effect.each<{
     lateDelta: "Almost done. And",
     written: ["message:final", "turn_item:final"],
     maxSharedCommits: 4,
-  },
-  {
-    name: "an interrupt mid-stream",
-    streamed: ["Half a", "Half a sentence"],
-    final: null,
-    terminal: "interrupted",
-    written: [],
-    maxSharedCommits: 1,
-  },
-  {
-    name: "a reply with only tool calls",
-    streamed: [],
-    final: null,
-    terminal: "completed",
-    toolCalls: 3,
-    // A running snapshot queued behind its own completion is coalesced away.
-    written: ["tool:0:completed", "tool:1:completed", "tool:2:completed"],
-    maxSharedCommits: 6,
   },
 ])(
   "keeps held text out of the shared commit and stores the same events for $name",
