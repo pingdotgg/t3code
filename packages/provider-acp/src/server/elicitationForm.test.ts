@@ -80,6 +80,63 @@ describe("parseElicitationForm", () => {
     assert.deepStrictEqual(form.content({ mode: "", tags: [""] }), { mode: "", tags: [""] });
   });
 
+  it("quotes titled choice values when their labels collide", () => {
+    const choices = [
+      { const: "", title: "" },
+      { const: '""', title: '""' },
+      { const: "fast", title: "Fast", description: "Quick run" },
+    ];
+    const form = parseElicitationForm(
+      decodeElicitationSchema({
+        type: "object",
+        required: ["mode", "tags"],
+        properties: {
+          mode: { type: "string", oneOf: choices },
+          tags: { type: "array", items: { anyOf: choices } },
+        },
+      }),
+      "Configure this run",
+    );
+    assert(form !== undefined);
+    const expected = [
+      ['""', '""', ""],
+      ['"\\"\\""', '"\\"\\""', '""'],
+      ["Fast", "Quick run", "fast"],
+    ];
+    assert.deepStrictEqual(
+      form.questions.map((question) =>
+        question.options.map(({ label, description, value }) => [label, description, value]),
+      ),
+      [expected, expected],
+    );
+    assert.deepStrictEqual(form.content({ mode: '""', tags: ["", '""'] }), {
+      mode: '""',
+      tags: ["", '""'],
+    });
+
+    // A quoted value can collide with another title; every value is quoted then.
+    const quoted = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          mode: {
+            type: "string",
+            oneOf: [
+              { const: "a", title: "Same" },
+              { const: "b", title: "Same" },
+              { const: "c", title: '"a"' },
+            ],
+          },
+        },
+      },
+      "Choose",
+    );
+    assert.deepStrictEqual(
+      quoted?.questions[0]?.options.map((option) => option.label),
+      ['"a"', '"b"', '"c"'],
+    );
+  });
+
   it("asks each question once when a choice has a free-text companion field", () => {
     // OMP's ask dialog follows each choice `q<n>` with a free-text `q<n>__other` field.
     const ask = (question: string, header: string) => ({
