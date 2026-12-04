@@ -19,6 +19,8 @@ function isAgentAuthor(text: string): boolean {
   const emailStart = text.lastIndexOf("<");
   if (emailStart < prefix[0].length) return false;
   const email = text.slice(emailStart + 1, -1).toLowerCase();
+  // GitHub writes Copilot's trailer with its bot account's numbered noreply address.
+  if (/^\d+\+copilot@users\.noreply\.github\.com$/.test(email)) return true;
   if (!AGENT_EMAILS.has(email)) return false;
   // GitHub's generic noreply address is also used by people; require Copilot's name.
   return (
