@@ -4,6 +4,7 @@ import {
   MessageId,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
+  type OrchestrationV2Run,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -11,11 +12,12 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
+import * as FiberSet from "effect/FiberSet";
 import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { idleCompactionWindow } from "./IdleCompaction.ts";
+import { compactsAfterContextFull, idleCompactionWindow } from "./IdleCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -128,14 +130,69 @@ export const make = Effect.gen(function* () {
       ),
   );
 
+  // Regardless of the setting: a Claude session with a full context window refuses every later
+  // prompt, so queue `/compact` once its run fails that way.
+  const compactAfterContextFull = Effect.fn("IdleCompactionService.compactAfterContextFull")(
+    function* (failedRun: OrchestrationV2Run) {
+      const { threadId } = failedRun;
+      const records = yield* projections.getThreadRecords(
+        threadId,
+        ["runs", "providerThreads", "turnItems"],
+        {
+          runStatuses: ["preparing", "queued", "starting", "running", "waiting"],
+          includeLatestRun: true,
+          providerThreadIds:
+            failedRun.providerThreadId === null ? [] : [failedRun.providerThreadId],
+          turnItemRunIds: [failedRun.id],
+          turnItemTypes: ["error"],
+        },
+      );
+      const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+        messageIds: [
+          failedRun.userMessageId,
+          ...records.runs
+            .filter((run) => run.ordinal > failedRun.ordinal)
+            .map((run) => run.userMessageId),
+        ],
+      });
+      if (!compactsAfterContextFull({ ...records, messages }, failedRun)) return;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:context-full-compact:${threadId}:${failedRun.id}`),
+        messageId: MessageId.make(`context-full-compact:${threadId}:${failedRun.id}`),
+        threadId,
+        text: IDLE_COMPACTION_TEXT,
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "server",
+        idleCompaction: "onReturn",
+        dispatchMode: { type: "queue_after_active" },
+      });
+    },
+    (effect, failedRun) =>
+      effect.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("context-full compaction skipped", {
+            threadId: failedRun.threadId,
+            cause,
+          }),
+        ),
+      ),
+  );
+
   const start = Effect.fn("IdleCompactionService.start")(function* () {
     // Keyed by thread: a newer completed run replaces the waiting timer.
     const timers = yield* FiberMap.make<ThreadId>();
+    const recoveries = yield* FiberSet.make();
     yield* forkParked(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-        event.type === "run.updated" && event.payload.status === "completed"
-          ? FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId, event.payload.id))
-          : Effect.void,
+        event.type !== "run.updated"
+          ? Effect.void
+          : event.payload.status === "completed"
+            ? FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId, event.payload.id))
+            : event.payload.status === "failed"
+              ? FiberSet.run(recoveries, compactAfterContextFull(event.payload))
+              : Effect.void,
       ),
     );
   });

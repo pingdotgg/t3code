@@ -5,6 +5,9 @@ import {
   MessageId,
   type OrchestrationV2ThreadProjection,
   NodeId,
+  type OrchestrationV2Run,
+  type OrchestrationV2ServerCommand,
+  type OrchestrationV2ProviderFailureClass,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -27,7 +30,11 @@ import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
-import { idleCompactionWindow, type IdleCompactionRecords } from "./IdleCompaction.ts";
+import {
+  compactsAfterContextFull,
+  idleCompactionWindow,
+  type IdleCompactionRecords,
+} from "./IdleCompaction.ts";
 
 const NOW_MS = Date.parse("2026-10-19T12:00:00.000Z");
 const MINUTE_MS = 60_000;
@@ -443,6 +450,146 @@ describe("IdleCompactionService", () => {
         yield* TestClock.adjust(9 * MINUTE_MS);
       }).pipe(Effect.provide(dependencies));
       expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-2"]);
+    }),
+  );
+});
+
+function contextFull(
+  code = "blocking_limit",
+  failureClass: OrchestrationV2ProviderFailureClass = "provider_error",
+) {
+  const base = records();
+  const failedRun: OrchestrationV2Run = { ...base.runs[0]!, status: "failed" };
+  const data = {
+    ...base,
+    runs: [failedRun],
+    turnItems: [
+      {
+        id: TurnItemId.make("failure-item"),
+        threadId,
+        runId,
+        nodeId: NodeId.make("root-node"),
+        providerThreadId,
+        providerTurnId: ProviderTurnId.make("provider-turn-1"),
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "failed" as const,
+        title: "Provider error",
+        startedAt: at(),
+        completedAt: at(),
+        updatedAt: at(),
+        type: "error" as const,
+        failure: {
+          class: failureClass,
+          message: "Claude stopped: the prompt exceeds the model's context window.",
+          code,
+          retryable: null,
+        },
+      },
+    ],
+  };
+  return { data, failedRun };
+}
+
+describe("compactsAfterContextFull", () => {
+  it("compacts a Claude session after a context-full failure, once", () => {
+    const { data, failedRun } = contextFull();
+    expect(compactsAfterContextFull(data, failedRun)).toBe(true);
+    expect(compactsAfterContextFull(contextFull("prompt_too_long").data, failedRun)).toBe(true);
+    expect(compactsAfterContextFull(contextFull("api_error").data, failedRun)).toBe(false);
+    expect(
+      compactsAfterContextFull(contextFull("blocking_limit", "usage_limit").data, failedRun),
+    ).toBe(false);
+    // A compaction that overflows does not start another.
+    const compaction = contextFull();
+    compaction.data.messages = [{ ...compaction.data.messages[0]!, text: "/compact" }];
+    expect(compactsAfterContextFull(compaction.data, failedRun)).toBe(false);
+    const codex = contextFull();
+    codex.data.providerThreads = [
+      { ...codex.data.providerThreads[0]!, driver: ProviderDriverKind.make("codex") },
+    ];
+    expect(compactsAfterContextFull(codex.data, failedRun)).toBe(false);
+    // A compaction already queued behind the failure recovers the session.
+    const queued = contextFull();
+    const queuedMessageId = MessageId.make("message-2");
+    queued.data.runs = [
+      failedRun,
+      {
+        ...failedRun,
+        id: RunId.make("run-2"),
+        ordinal: 2,
+        userMessageId: queuedMessageId,
+        status: "queued",
+        startedAt: null,
+      },
+    ];
+    queued.data.messages = [
+      ...queued.data.messages,
+      { ...queued.data.messages[0]!, id: queuedMessageId, text: "/compact" },
+    ];
+    expect(compactsAfterContextFull(queued.data, failedRun)).toBe(false);
+    queued.data.messages = [
+      queued.data.messages[0]!,
+      { ...queued.data.messages[0]!, id: queuedMessageId, text: "Next wake" },
+    ];
+    expect(compactsAfterContextFull(queued.data, failedRun)).toBe(true);
+    // A later turn that reached the session reports its own outcome.
+    queued.data.runs = queued.data.runs.map((run) => ({ ...run, startedAt: at() }));
+    expect(compactsAfterContextFull(queued.data, failedRun)).toBe(false);
+  });
+
+  it.effect("queues /compact when a run fails on a full context window", () =>
+    Effect.gen(function* () {
+      const { data: base, failedRun } = contextFull();
+      const data: OrchestrationV2ThreadProjection = {
+        ...base,
+        attempts: [],
+        nodes: [],
+        subagents: [],
+        providerSessions: [],
+        plans: [],
+        checkpointScopes: [],
+        checkpoints: [],
+        contextHandoffs: [],
+        visibleTurnItems: [],
+        updatedAt: at(),
+      };
+      const dispatched = yield* Deferred.make<OrchestrationV2ServerCommand>();
+      const dependencies = Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.make({
+            id: EventId.make("context-full"),
+            type: "run.updated",
+            threadId,
+            runId,
+            occurredAt: at(),
+            payload: failedRun,
+          }),
+          dispatch: (command) =>
+            Deferred.succeed(dispatched, command).pipe(
+              Effect.as({ sequence: 1, storedEvents: [] }),
+            ),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadRecords: () => Effect.succeed(data),
+        }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, idleCompaction: "off" }),
+        }),
+      );
+      const command = yield* Effect.gen(function* () {
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        return yield* Deferred.await(dispatched);
+      }).pipe(Effect.provide(dependencies));
+      expect(command).toMatchObject({
+        type: "message.dispatch",
+        commandId: "server:context-full-compact:idle-thread:run-1",
+        text: "/compact",
+        idleCompaction: "onReturn",
+        dispatchMode: { type: "queue_after_active" },
+      });
     }),
   );
 });

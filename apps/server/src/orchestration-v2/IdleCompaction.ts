@@ -1,4 +1,10 @@
-import { isListedThreadLineage, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import {
+  isCompactionCommandMessage,
+  isListedThreadLineage,
+  isProviderNativeSubagentThread,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts";
 import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
@@ -106,4 +112,55 @@ export function idleCompactionWindow(
   const endMs = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
   if (!Number.isFinite(endMs) || nowMs >= endMs) return null;
   return { runId: latestRun.id, startMs: endMs - LEAD_MS, endMs };
+}
+
+// Claude's terminal reasons for a session too full to take another prompt.
+const CONTEXT_FULL_CODES: ReadonlySet<string> = new Set(["prompt_too_long", "blocking_limit"]);
+
+export type ContextFullCompactionRecords = Pick<
+  OrchestrationV2ThreadProjection,
+  "thread" | "runs" | "messages" | "providerThreads" | "turnItems"
+>;
+
+/**
+ * Whether a Claude run that failed because its session's context window is full should be
+ * followed by `/compact`. Without it every later prompt into that session fails the same way.
+ */
+export function compactsAfterContextFull(
+  { thread, runs, messages, providerThreads, turnItems }: ContextFullCompactionRecords,
+  failedRun: OrchestrationV2Run,
+): boolean {
+  if (thread.deletedAt !== null || thread.archivedAt !== null) return false;
+  if (isProviderNativeSubagentThread(thread) || failedRun.status !== "failed") return false;
+  const contextFull = turnItems.some(
+    (item) =>
+      item.type === "error" &&
+      item.runId === failedRun.id &&
+      item.failure.class === "provider_error" &&
+      item.failure.code !== null &&
+      CONTEXT_FULL_CODES.has(item.failure.code),
+  );
+  const message = messages.find((candidate) => candidate.id === failedRun.userMessageId);
+  // A compaction that itself overflows must not start another.
+  if (!contextFull || message === undefined || isCompactionCommandMessage(message)) return false;
+  const providerThread = providerThreads.find(
+    (candidate) => candidate.id === thread.activeProviderThreadId,
+  );
+  if (
+    providerThread?.driver !== "claudeAgent" ||
+    providerThread.id !== failedRun.providerThreadId ||
+    providerThread.providerInstanceId !== thread.providerInstanceId
+  )
+    return false;
+  // A later turn that reached the session reports its own outcome, and a queued compaction
+  // already recovers it.
+  return !runs.some(
+    (run) =>
+      run.ordinal > failedRun.ordinal &&
+      (run.startedAt !== null ||
+        messages.some(
+          (candidate) =>
+            candidate.id === run.userMessageId && isCompactionCommandMessage(candidate),
+        )),
+  );
 }
