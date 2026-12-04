@@ -273,6 +273,14 @@ interface NodeWebSocketWithTransport extends NodeWS.WebSocket {
     readonly bytesRead: number;
     readonly bytesWritten: number;
   };
+  setSocket?: (
+    socket: {
+      readonly bytesRead: number;
+      readonly bytesWritten: number;
+    },
+    head: Buffer,
+    options: unknown,
+  ) => void;
 }
 
 function rawDataBytes(data: NodeWS.RawData): number {
@@ -405,21 +413,28 @@ function makeWebSocketTransferRecorder(options?: {
         },
       });
       let isOpen = false;
+      let capturedUpgradeBoundary = false;
+      const rawSetSocket = nextSocket.setSocket;
+      if (typeof rawSetSocket === "function") {
+        nextSocket.setSocket = (rawSocket, head, setSocketOptions) => {
+          transport = rawSocket;
+          // Exclude any WebSocket frame bytes that arrived in the same TCP read as the HTTP 101 upgrade.
+          bytesReadAtOpen = Math.max(0, rawSocket.bytesRead - head.length);
+          bytesWrittenAtOpen = rawSocket.bytesWritten;
+          capturedUpgradeBoundary = true;
+          rawSetSocket.call(nextSocket, rawSocket, head, setSocketOptions);
+        };
+      }
       nextSocket.once("open", () => {
         isOpen = true;
-        transport = nextSocket._socket ?? null;
-        bytesReadAtOpen = transport?.bytesRead ?? 0;
-        bytesWrittenAtOpen = transport?.bytesWritten ?? 0;
+        if (!capturedUpgradeBoundary) {
+          transport = nextSocket._socket ?? null;
+          bytesReadAtOpen = transport?.bytesRead ?? 0;
+          bytesWrittenAtOpen = transport?.bytesWritten ?? 0;
+        }
         resolveOpen();
       });
-      nextSocket.once("unexpected-response", (_request, response) => {
-        response.resume();
-        if (!isOpen) {
-          rejectOpen(
-            new Error(`WebSocket upgrade failed with HTTP ${response.statusCode ?? 0} for ${url}`),
-          );
-        }
-      });
+      // Leave unexpected-response unhandled so ws runs abortHandshake, destroys the socket, and emits error/close.
       nextSocket.once("error", (error) => {
         if (!isOpen) {
           rejectOpen(error instanceof Error ? error : new Error(String(error)));
