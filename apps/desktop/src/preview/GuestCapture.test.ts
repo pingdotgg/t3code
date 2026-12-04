@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { captureGuestPage, captureNativePage } from "./GuestCapture.ts";
+import { captureGuestPage, captureNativePage, hasPendingGuestCapture } from "./GuestCapture.ts";
 
 const nativePage = () =>
   ({
@@ -57,6 +57,31 @@ describe("captureGuestPage", () => {
       await expect(captureGuestPage(page, unavailableDebugger, {})).resolves.toBeDefined();
     },
   );
+
+  it("retains admission between warmup settlement and paint confirmation", async () => {
+    const page = nativePage();
+    const paint = Promise.withResolvers<unknown>();
+    const evaluating = Promise.withResolvers<void>();
+    const debuggee = {
+      sendCommand: (method: string) => {
+        if (method === "Runtime.evaluate") {
+          evaluating.resolve();
+          return paint.promise;
+        }
+        return unavailableDebugger.sendCommand(method);
+      },
+    } as unknown as Electron.Debugger;
+    const screenshot = captureGuestPage(page, debuggee, {});
+    try {
+      await evaluating.promise;
+      expect(hasPendingGuestCapture(page)).toBe(true);
+      expect(() => captureNativePage(page, false)).toThrow("native capture is still in progress");
+    } finally {
+      paint.resolve({ result: { value: true } });
+      await expect(screenshot).resolves.toBeDefined();
+    }
+    expect(hasPendingGuestCapture(page)).toBe(false);
+  });
 
   it("retains JPEG quality for remote viewer still frames", async () => {
     const result = await captureGuestPage(nativePage(), unavailableDebugger, {
