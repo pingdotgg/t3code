@@ -152,6 +152,8 @@ interface BackendOutputSession {
   readonly startDetails: string;
   readonly chunks: ReadonlyArray<BufferedBackendOutputChunk>;
   readonly byteLength: number;
+  // Continuation bytes still to drop at a trimmed stream's start, up to a whole character's tail.
+  readonly orphanBytes: Readonly<Record<"stdout" | "stderr", number>>;
 }
 
 function appendBoundedOutputChunk(
@@ -206,28 +208,29 @@ function appendBoundedOutputChunk(
   }
   firstRetainedIndex += excessChunks;
 
-  // A trimmed stream must not start with the continuation bytes of a character cut off before it.
+  const orphanBytes = { ...session.orphanBytes };
+  for (const trimmedStream of trimmedStreams) orphanBytes[trimmedStream] = 3;
   const retained = chunks.slice(firstRetainedIndex);
-  for (const trimmedStream of trimmedStreams) {
-    const index = retained.findIndex((output) => output.streamName === trimmedStream);
-    const first = retained[index];
-    if (!first) continue;
-    let offset = first.offset;
-    while (
-      offset < first.chunk.byteLength &&
-      offset - first.offset < 3 &&
-      ((first.chunk[offset] ?? 0) & 0xc0) === 0x80
-    ) {
+  for (const [index, output] of retained.entries()) {
+    if (orphanBytes.stdout === 0 && orphanBytes.stderr === 0) break;
+    let offset = output.offset;
+    while (orphanBytes[output.streamName] > 0 && offset < output.chunk.byteLength) {
+      if (((output.chunk[offset] ?? 0) & 0xc0) !== 0x80) {
+        orphanBytes[output.streamName] = 0;
+        break;
+      }
       offset += 1;
+      orphanBytes[output.streamName] -= 1;
     }
-    byteLength -= offset - first.offset;
-    retained[index] = { ...first, offset };
+    byteLength -= offset - output.offset;
+    retained[index] = { ...output, offset };
   }
 
   return {
     ...session,
     chunks: retained,
     byteLength,
+    orphanBytes,
   };
 }
 
@@ -556,6 +559,7 @@ const makeBackendOutputLogShape = (
               startDetails: sanitizeLogValue(details),
               chunks: [],
               byteLength: 0,
+              orphanBytes: { stdout: 0, stderr: 0 },
             }),
           );
         }),
