@@ -80,6 +80,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
+import * as ServerConfig from "../config.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
@@ -795,6 +796,8 @@ export const make = Effect.gen(function* () {
   const requirementOf: UnavailableRequirementOf = (kind) =>
     registry.get(kind)?.unavailableRequirement;
   const toPullRequestError = toPullRequestErrorWith(requirementOf);
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const isScratchProject = yield* ServerConfig.makeIsScratchWorkspaceRoot(serverConfig.baseDir);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -974,6 +977,9 @@ export const make = Effect.gen(function* () {
             detail: "The project list could not be read.",
             cause: error,
           }),
+      ),
+      Effect.map((projects) =>
+        projects.filter((project) => !isScratchProject(project.workspaceRoot)),
       ),
       Effect.flatMap((projects) =>
         Effect.forEach(

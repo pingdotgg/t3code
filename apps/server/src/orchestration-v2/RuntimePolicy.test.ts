@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -162,7 +163,11 @@ const layerTaskFolderPolicy = layerWithPolicy(
         }),
       ),
     ),
-    Layer.provide(NodeServices.layer),
+    Layer.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-runtime-policy-" }).pipe(
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
     Layer.orDie,
   ),
 ).pipe(Layer.provideMerge(layerTaskFolderStore));
