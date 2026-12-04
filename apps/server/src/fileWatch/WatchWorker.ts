@@ -19,7 +19,6 @@ import * as Stream from "effect/Stream";
 // fseventsd rebuilds it, seconds when fseventsd is busy. A worker thread has its own stream, so only
 // the worker waits. inotify and ReadDirectoryChangesW close without waiting and keep Effect's watch.
 
-/** Main thread to worker. `id` names one watch; the worker keeps its FSWatcher under it. */
 type ToWorker =
   | {
       readonly type: "watch";
@@ -34,7 +33,6 @@ interface SerializedError {
   readonly [key: string]: unknown;
 }
 
-/** Worker to main thread. `event` and `filename` are Node's own `fs.watch` arguments. */
 type FromWorker =
   | { readonly type: "ready"; readonly id: number }
   | {
@@ -116,7 +114,6 @@ class WatchHost {
     this.#worker.unref();
   }
 
-  /** Starts a watch and returns what ends it. Closing never waits for the worker. */
   watch(path: string, recursive: boolean, listener: WatchListener): () => void {
     if (this.#lost) {
       listener.error(new Error("The file watch thread exited."));
@@ -124,11 +121,11 @@ class WatchHost {
     }
     const id = ++this.#nextId;
     this.#listeners.set(id, listener);
-    this.#syncRef();
+    this.#refWhileWatching();
     this.#post({ type: "watch", id, path, recursive });
     return () => {
       if (!this.#listeners.delete(id) || this.#lost) return;
-      this.#syncRef();
+      this.#refWhileWatching();
       this.#post({ type: "close", id });
     };
   }
@@ -139,8 +136,7 @@ class WatchHost {
     void this.#worker.terminate();
   }
 
-  // A watch keeps the process alive, as Node's own persistent watch does, and nothing else does.
-  #syncRef(): void {
+  #refWhileWatching(): void {
     if (this.#listeners.size > 0) this.#worker.ref();
     else this.#worker.unref();
   }
@@ -165,15 +161,13 @@ class WatchHost {
         break;
       case "close":
         this.#listeners.delete(message.id);
-        this.#syncRef();
+        this.#refWhileWatching();
         listener.closed();
         break;
     }
   }
 }
 
-// Effect's `watchNode`, with the FSWatcher in the worker. Events keep its meaning: a "rename" is a
-// Create or Remove depending on whether the entry still exists, a "change" is an Update.
 const watchInWorker = (
   host: () => WatchHost | undefined,
   path: string,
@@ -191,7 +185,6 @@ const watchInWorker = (
     });
   return Stream.callback<FileSystem.WatchEvent, PlatformError.PlatformError>((queue) =>
     Effect.gen(function* () {
-      // Whether the watch is armed. A watch that fails first never is.
       const armed = yield* Deferred.make<boolean>();
       const settle = (ok: boolean) => Deferred.doneUnsafe(armed, Exit.succeed(ok));
       const hostNow = host();
@@ -221,15 +214,13 @@ const watchInWorker = (
             },
           }),
         ),
-        // The close is a message, so this returns while the worker is still blocked in it.
-        (close) => Effect.sync(close),
+        (requestClose) => Effect.sync(requestClose),
       );
       if (yield* Deferred.await(armed)) options?.onReady?.();
     }),
   );
 };
 
-/** Hosts every macOS directory watch in one worker thread, started on the first watch. */
 const layer = Layer.effect(
   FileSystem.WatchBackend,
   Effect.gen(function* () {
@@ -237,7 +228,6 @@ const layer = Layer.effect(
     if (platform !== "darwin") return FileSystem.WatchBackend.of({ register: () => Option.none() });
     let current: WatchHost | undefined;
     yield* Effect.addFinalizer(() => Effect.sync(() => current?.terminate()));
-    // A host that cannot start leaves the watch to Effect's own, on this thread.
     const host = () => {
       try {
         return (current ??= new WatchHost(() => {

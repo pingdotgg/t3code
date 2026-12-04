@@ -43,8 +43,11 @@ import { traceCommand } from "./cli/trace.ts";
 import { triageCommand } from "./cli/triage.ts";
 import { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
 
-// The server runs inside this runtime, so its services take their FileSystem from here.
-const layerCliRuntime = Layer.mergeAll(layerNodeServices, NodeCrypto.layer, NetService.layer);
+export const layerCliRuntime = Layer.mergeAll(
+  layerNodeServices,
+  NodeCrypto.layer,
+  NetService.layer,
+);
 
 const connectPublicConfigMissingMessage =
   "T3 Connect commands are unavailable: this build is missing T3 Connect public configuration.";

@@ -14,6 +14,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
+import { layerCliRuntime } from "../binCli.ts";
 import { layerNodeServices } from "./WatchWorker.ts";
 
 const started = vi.hoisted(() => [] as Array<NodeWorkerThreads.Worker>);
@@ -33,7 +34,6 @@ vi.mock("node:worker_threads", async (importOriginal) => {
 const preload = new URL("./testFixtures/blockedWatchClose.cjs", import.meta.url).pathname;
 const releaseWatches = new URL("./testFixtures/releaseWatches.ts", import.meta.url).pathname;
 
-// Opens a watch on a directory and returns what it reports, once it is armed.
 const watchDirectory = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const directory = yield* fs.makeTempDirectoryScoped();
@@ -63,7 +63,6 @@ it.live("a directory watch that blocks its thread on close does not block the se
     const gate = path.join(root, "gate");
     const log = path.join(root, "closes.ndjson");
 
-    // The child's close() waits for the gate, which only a running server thread can open.
     const child = yield* spawner.spawn(
       ChildProcess.make(process.execPath, ["-r", preload, releaseWatches, root], {
         env: { WATCH_CLOSE_GATE: gate, WATCH_CLOSE_LOG: log },
@@ -81,7 +80,6 @@ it.live("a directory watch that blocks its thread on close does not block the se
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-// The worker serves macOS only, so these name the platform to run on every host.
 const reportsEvents = (platform: NodeJS.Platform) =>
   Effect.gen(function* () {
     started.length = 0;
@@ -123,6 +121,18 @@ it.live("a lost watch thread ends its watches and the next watch starts a new on
   }).pipe(
     Effect.scoped,
     Effect.provide(layerNodeServices),
+    Effect.provideService(HostProcess.Platform, "darwin"),
+  ),
+);
+
+it.live("the server's CLI runtime serves FileSystem.watch from the watch worker on macOS", () =>
+  Effect.gen(function* () {
+    started.length = 0;
+    yield* watchDirectory;
+    expect(started).toHaveLength(1);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(layerCliRuntime),
     Effect.provideService(HostProcess.Platform, "darwin"),
   ),
 );

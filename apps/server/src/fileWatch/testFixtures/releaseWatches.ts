@@ -1,7 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off processEnvInEffect:off - a child process reads its fixture paths from its environment.
-// Run by WatchWorker.test.ts under blockedWatchClose.cjs: opens two directory watches through the
-// server's platform services, releases them, and opens the gate once the main thread is running
-// again. It exits when both closes have reported.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -50,5 +47,3 @@ await Effect.runPromise(
     Effect.provideService(HostProcess.Platform, "darwin"),
   ),
 );
-// A worker still blocked in a close would keep the process alive.
-process.exit(0);
