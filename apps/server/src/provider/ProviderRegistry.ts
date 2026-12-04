@@ -589,6 +589,11 @@ export const layer = Layer.effect(
     const liveSubsRef = yield* Ref.make<ReadonlyMap<ProviderInstanceId, ProviderInstance>>(
       new Map(),
     );
+    // A retired instance's row is gone, so its replacement's first row must still tell clients
+    // that the snapshots they fetched from the old instance no longer apply.
+    const retiredRescanStampsRef = yield* Ref.make<ReadonlyMap<ProviderInstanceId, string>>(
+      new Map(),
+    );
     const syncSemaphore = yield* Semaphore.make(1);
 
     const persistProvider = Effect.fn("ProviderRegistry.persistProvider")(function* (
@@ -636,9 +641,28 @@ export const layer = Layer.effect(
       },
     ) {
       const manifest = yield* manifestService.current;
+      const retiredRescanStamps = yield* Ref.modify(retiredRescanStampsRef, (stamps) => {
+        const taken = new Map<ProviderInstanceId, string>();
+        const rest = new Map(stamps);
+        for (const provider of nextProviders) {
+          const key = snapshotInstanceKey(provider);
+          const stamp = rest.get(key);
+          if (stamp === undefined) continue;
+          taken.set(key, stamp);
+          rest.delete(key);
+        }
+        return [taken, taken.size === 0 ? stamps : rest];
+      });
       const nextProvidersWithUpdateState = yield* Effect.forEach(
         nextProviders,
-        applyProviderUpdateState,
+        (provider) => {
+          const stamp = retiredRescanStamps.get(snapshotInstanceKey(provider));
+          return applyProviderUpdateState(
+            stamp === undefined || provider.workspaceRescannedAt !== undefined
+              ? provider
+              : { ...provider, workspaceRescannedAt: stamp },
+          );
+        },
         {
           concurrency: "unbounded",
         },
@@ -1101,8 +1125,18 @@ export const layer = Layer.effect(
             .map(([instanceId]) => instanceId)
             .filter((instanceId) => previousSubs.has(instanceId)),
         );
+        const rebuiltAt = DateTime.formatIso(yield* DateTime.now);
+        const retiredInstanceIds = [...previousSubs.keys()].filter(
+          (instanceId) => !nextByInstance.has(instanceId),
+        );
+        if (retiredInstanceIds.length > 0) {
+          yield* Ref.update(retiredRescanStampsRef, (stamps) => {
+            const next = new Map(stamps);
+            for (const instanceId of retiredInstanceIds) next.set(instanceId, rebuiltAt);
+            return next;
+          });
+        }
         if (rebuiltInstanceIds.size > 0) {
-          const rebuiltAt = DateTime.formatIso(yield* DateTime.now);
           const [previousProviders, providers] = yield* Ref.modify(
             providersRef,
             (previousProviders) => {
