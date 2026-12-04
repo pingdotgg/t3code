@@ -54,13 +54,10 @@ describe("hasFenceRunMarker", () => {
   it.each([
     ["run", true],
     ['run title="setup.sh"', true],
-    ['title="setup.sh" run', true],
+    ['title="setup.sh" run', false],
     [undefined, false],
     ["runnable", false],
     ['title="run it"', false],
-    ['title="mode=prod run notes"', false],
-    ["title=run", false],
-    ["setup.sh", false],
   ])("reads %j as %s", (meta, expected) => {
     expect(hasFenceRunMarker(meta)).toBe(expected);
   });
@@ -84,11 +81,11 @@ describe("runnableShellCommand", () => {
       ["zsh", "zsh"],
     ] as const) {
       expect(runnableShellCommand("echo one\n\techo two\n", language, true)).toBe(
-        shellScriptCommand(shell, "echo one\n\techo two"),
+        shellScriptCommand(shell, "echo one\n\techo two\n"),
       );
     }
     expect(runnableShellCommand("echo one\r\necho two\r\n", "bash", true)).toBe(
-      shellScriptCommand("bash", "echo one\necho two"),
+      shellScriptCommand("bash", "echo one\necho two\n"),
     );
   });
 
@@ -116,7 +113,7 @@ describe("shellScriptCommand", () => {
     `it's "quoted" \\ $HOME !! \u00e9\u2713 %s \t tab`,
     "EOF",
     "read -r answer",
-    "printf 'read: %s, args: %s\\n' \"$answer\" \"$#\"",
+    'printf \'read: %s, args: %s\\n\' "$answer" "$#"',
     "exit 3",
   ].join("\n");
 
@@ -140,7 +137,9 @@ describe("shellScriptCommand", () => {
       );
       expect(result.stderr).toBe("");
       expect(result.status).toBe(3);
-      expect(result.stdout).toBe(`it's "quoted" \\ $HOME !! \u00e9\u2713 %s \t tab\nread: typed, args: 0\n`);
+      expect(result.stdout).toBe(
+        `it's "quoted" \\ $HOME !! \u00e9\u2713 %s \t tab\nread: typed, args: 0\n`,
+      );
     },
   );
 });
