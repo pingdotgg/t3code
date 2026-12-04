@@ -82,6 +82,7 @@ import {
   Workflows,
 } from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability";
 
 const SWEEP_EVERY = Duration.seconds(15);
@@ -95,6 +96,25 @@ const DEFAULT_SIGNAL_TTL = Duration.days(7);
 const RESUME_LOOK_EVERY = Duration.millis(25);
 const RESUME_LOOKS = 80;
 const WATCH_SETTLE = Duration.millis(100);
+// A list shows a run's result as one line, so a larger one is sent as that line alone.
+const LISTED_RESULT_KEPT = 2_000;
+const LISTED_LINE_KEPT = 300;
+const listedLine = (text: string) => {
+  const line = text.trim().split("\n", 1)[0]!.trim();
+  if (line.length <= LISTED_LINE_KEPT) return line;
+  const end = splitsSurrogatePair(line, LISTED_LINE_KEPT) ? LISTED_LINE_KEPT - 1 : LISTED_LINE_KEPT;
+  return `${line.slice(0, end)}…`;
+};
+const listedResult = (result: Schema.Json, json: string | null): Schema.Json => {
+  if (json === null || json.length <= LISTED_RESULT_KEPT) return result;
+  if (typeof result === "string") return listedLine(result);
+  if (Array.isArray(result)) return listedLine(JSON.stringify(result));
+  if (result === null || typeof result !== "object") return result;
+  const first = Object.entries(result)[0];
+  if (first === undefined) return result;
+  const [label, value] = first;
+  return { [label]: listedLine(typeof value === "string" ? value : JSON.stringify(value)) };
+};
 // What a watcher was last sent, as text to compare against, by run and by question.
 interface Sent {
   readonly runs: Map<string, string>;
@@ -925,8 +945,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     yield* prune(at);
   }).pipe(Effect.withSpan("Workflows.sweep"));
 
-  const questions = Effect.gen(function* () {
-    const waits = (yield* store.requests).filter((wait) => wait.request_json !== null);
+  const questionsOf = Effect.fnUntraced(function* (open: ReadonlyArray<WorkflowStore.WaitRow>) {
+    const waits = open.filter((wait) => wait.request_json !== null);
     const threads = yield* store.latestThreads(waits.map((wait) => wait.run_id));
     return waits.map((wait) => {
       const request = WorkflowStore.jsonValue(wait.request_json ?? "null");
@@ -944,6 +964,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       };
     });
   });
+  const questions = Effect.flatMap(store.requests, questionsOf);
   const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const triggerText = (trigger: WorkflowDefinition["triggers"][number]) => {
     if (trigger.kind === "webhook") return `webhook ${trigger.name}`;
@@ -986,26 +1007,40 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const changes = yield* PubSub.subscribe(store.changes);
       const dirtyRuns = new Set<string>();
       let progressByRun = new Map<string, WorkflowRunProgress | undefined>();
-      const snapshot = Effect.all({
-        workflows: Effect.succeed(summaries),
-        runs: Effect.gen(function* () {
-          for (const runId of dirtyRuns) progressByRun.delete(runId);
-          dirtyRuns.clear();
-          const rows = yield* store.runs(undefined);
-          const missing = rows
-            .filter((row) => !progressByRun.has(row.run_id))
-            .map((row) => row.run_id);
-          const fetched = missing.length > 0 ? yield* store.progress(missing) : undefined;
-          const next = new Map<string, WorkflowRunProgress | undefined>();
-          const runs = rows.map((row) => {
-            const progress = progressByRun.get(row.run_id) ?? fetched?.get(row.run_id);
-            next.set(row.run_id, progress);
-            return progress === undefined ? toRun(row) : { ...toRun(row), progress };
-          });
-          progressByRun = next;
-          return runs;
-        }),
-        questions,
+      const snapshot = Effect.gen(function* () {
+        for (const runId of dirtyRuns) progressByRun.delete(runId);
+        dirtyRuns.clear();
+        const rows = yield* store.runs(undefined);
+        const missing = rows
+          .filter((row) => !progressByRun.has(row.run_id))
+          .map((row) => row.run_id);
+        const fetched = missing.length > 0 ? yield* store.progress(missing) : undefined;
+        const next = new Map<string, WorkflowRunProgress | undefined>();
+        const runs = rows.map((row) => {
+          const full = toRun(row);
+          const run = { ...full, result: listedResult(full.result, row.result_json) };
+          const progress = progressByRun.get(row.run_id) ?? fetched?.get(row.run_id);
+          next.set(row.run_id, progress);
+          return progress === undefined ? run : { ...run, progress };
+        });
+        progressByRun = next;
+        const open = yield* questionsOf(yield* store.requestsOf(rows.map((row) => row.run_id)));
+        const waiting = yield* store.waitingOnPerson;
+        const asked = new Set(open.map((question) => question.runId));
+        const listedWaiting = rows.filter(
+          (row) => row.status === "paused" || asked.has(row.run_id),
+        ).length;
+        // Counted apart from the list, so a run that changed in between can make this slightly off.
+        const unlisted = {
+          runs: Math.max(0, waiting.runs - listedWaiting),
+          questions: Math.max(0, waiting.questions - open.length),
+        };
+        return {
+          workflows: summaries,
+          runs,
+          questions: open,
+          ...(unlisted.runs === 0 && unlisted.questions === 0 ? {} : { unlisted }),
+        };
       });
       return Stream.concat(
         Stream.fromEffect(snapshot),
@@ -1047,6 +1082,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     closed: [...sent.questions]
                       .filter(([key]) => !now.questions.has(key))
                       .map(([, { runId, name }]) => ({ runId, name })),
+                    ...(next.unlisted === undefined ? {} : { unlisted: next.unlisted }),
                   };
             return [now, [update]] as const;
           },

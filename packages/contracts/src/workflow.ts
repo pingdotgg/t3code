@@ -191,11 +191,24 @@ export const WorkflowDefinitionChangeResult = Schema.Struct({
 });
 export type WorkflowDefinitionChangeResult = typeof WorkflowDefinitionChangeResult.Type;
 
+/**
+ * What waits on a person that the list leaves out: it holds only the newest runs paused or with a
+ * question open. `WorkflowCounts` counts them all.
+ */
+export const WorkflowRunsUnlisted = Schema.Struct({
+  runs: Schema.Number,
+  questions: Schema.Number,
+});
+export type WorkflowRunsUnlisted = typeof WorkflowRunsUnlisted.Type;
+
 export const WorkflowRunsSnapshot = Schema.Struct({
   workflows: Schema.Array(WorkflowSummary),
+  /** In a list, a large `result` is cut to its first line; the run alone has all of it. */
   runs: Schema.Array(WorkflowRun),
   questions: Schema.Array(WorkflowQuestion),
   definition: Schema.optional(WorkflowDefinitionState),
+  /** Absent when the list leaves nothing out. */
+  unlisted: Schema.optional(WorkflowRunsUnlisted),
 });
 
 /** How much is going on, for a badge that must not cost a list of runs to keep current. */
@@ -220,6 +233,8 @@ export const WorkflowRunsChange = Schema.TaggedStruct("changed", {
   questions: Schema.Array(WorkflowQuestion),
   /** Questions no longer open, by run and question name. */
   closed: Schema.Array(Schema.Struct({ runId: Schema.String, name: Schema.String })),
+  /** What the list leaves out now. Absent when it leaves nothing out. */
+  unlisted: Schema.optional(WorkflowRunsUnlisted),
 });
 
 /**
@@ -235,7 +250,7 @@ export function applyWorkflowRunsUpdate(
   update: WorkflowRunsUpdate,
 ): WorkflowRunsSnapshot {
   if (!("_tag" in update)) return update;
-  const base = snapshot ?? { workflows: [], runs: [], questions: [] };
+  const { unlisted: _, ...base } = snapshot ?? { workflows: [], runs: [], questions: [] };
   // Stable sorts, so entries of the same moment keep the order they were sent in.
   const runs = merged(base.runs, update.runs, update.removed, (run) => run.runId).sort(
     (left, right) =>
@@ -249,7 +264,12 @@ export function applyWorkflowRunsUpdate(
   ).sort((left, right) =>
     left.askedAt === right.askedAt ? 0 : left.askedAt < right.askedAt ? -1 : 1,
   );
-  return { ...base, runs, questions };
+  return {
+    ...base,
+    runs,
+    questions,
+    ...(update.unlisted === undefined ? {} : { unlisted: update.unlisted }),
+  };
 }
 
 /** What names an open question: one run asks one question of a name at a time. */

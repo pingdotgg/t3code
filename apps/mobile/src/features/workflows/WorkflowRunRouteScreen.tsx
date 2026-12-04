@@ -299,7 +299,8 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     </Card>
   );
   const ended = run.endedAt !== null;
-  const resultLines = workflowResultLines(run.result);
+  // A list sends a large result cut short; the run itself has all of it.
+  const resultLines = workflowResultLines(detail.data?.run.result ?? run.result);
   // A result worth showing says more than the last answer it may only repeat.
   const lastAnswer = beats.findLast((beat) => beat.kind === "ask" && beat.status === "completed");
   const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);

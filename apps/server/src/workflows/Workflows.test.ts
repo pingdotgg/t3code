@@ -2462,6 +2462,34 @@ it.effect("a watcher is sent the runs again when one changes", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a list sends a large run result as its first line; the run has all of it", () =>
+  Effect.gen(function* () {
+    const exposed = exposedStore();
+    const { boot } = yield* harness(exposed.layer);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const store = yield* exposed.store;
+        const report = { summary: "Shipped\nwith notes", log: "x".repeat(5_000) };
+        yield* store.runStarted({
+          runId: "big",
+          workflow: "inbound",
+          version: 1,
+          engineTag: "inbound@1",
+          idempotencyKey: "big",
+          input: {},
+        });
+        yield* store.runEnded("big", "completed", null, report);
+        const listed = Option.getOrThrow(yield* Stream.runHead(workflows.watch));
+        assert.deepStrictEqual(listed.runs.find((run) => run.runId === "big")?.result, {
+          summary: "Shipped",
+        });
+        assert.deepStrictEqual((yield* workflows.get("big")).run.result, report);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "a schedule starts one run when it is due, and one for all the times a restart missed",
   () =>
