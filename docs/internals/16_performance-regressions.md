@@ -99,9 +99,10 @@ install --only-shell chromium`.
 of not counted, with the top components and a cause per render (`mount`, `state#<hook slot>`,
 `props:<changed keys>`, `parent-same-props<-Parent`, `context`). It also counts them in the two
 streaming windows, where nothing is clicked or typed; their CPU then includes the probe, so
-`compare` leaves it out. Counts
-barely move between runs, so `compare` gates on them and they catch what timing noise hides. The
-probe slows commits, so compare renders runs with renders runs. Names need `--unminified`;
+`compare` leaves it out. Step and switch counts barely move between runs, so `compare` gates on
+them and they catch what timing noise hides. A window's count follows how many of the replay's
+bursts it catches, which varies run to run: trust it across repeated runs or with `noise` floors.
+The probe slows commits, so compare renders runs with renders runs. Names need `--unminified`;
 `--slot-diff A,B` diffs those components' changed hook slots into `renders.ndjson`.
 
 `--trace` traces one extra round with a CPU profile and maps it through the build's sourcemaps.
