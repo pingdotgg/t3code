@@ -559,7 +559,8 @@ const make = Effect.gen(function* () {
         tokenEndpoint: attempt.discovery.tokenEndpoint,
       })
     ) {
-      pending.delete(key);
+      // A newer attempt stored meanwhile stays: only this one is stale.
+      if (pending.get(key) === attempt) pending.delete(key);
       return yield* fail(server, `Start the sign-in to ${server.name} again.`);
     }
     const callback = parsePasted(callbackUrl);
