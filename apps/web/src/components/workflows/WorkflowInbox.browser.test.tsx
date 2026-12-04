@@ -584,6 +584,33 @@ describe("WorkflowInbox run detail", () => {
 });
 
 describe("WorkflowInbox selection", () => {
+  it("points keyboard focus at the selected question when names differ by punctuation", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("run-1", "Checks")],
+      questions: [
+        { ...question("run-1", 1), name: "check.a" },
+        { ...question("run-1", 2), name: "check/a" },
+      ],
+    };
+    await using screen = await render(<QueueWithPane />);
+    const listbox = screen.getByRole("listbox", { name: "Questions" }).element();
+    const options = Array.from(listbox.querySelectorAll('[role="option"]'));
+    expect(options).toHaveLength(2);
+
+    listbox.focus();
+    await userEvent.keyboard("{ArrowDown}");
+
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    const activeOption = document.getElementById(
+      listbox.getAttribute("aria-activedescendant") ?? "",
+    );
+    expect(options.findIndex((option) => option === activeOption)).toBe(1);
+    expect(options[0]?.id).not.toBe(options[1]?.id);
+  });
+
   it("stays on the run it shows when an answer reorders the list or the scope changes", async () => {
     setup();
     await using _ = await desktop();
