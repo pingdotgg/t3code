@@ -605,6 +605,16 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(watch(), plain, noRemarks).changes, []);
   });
 
+  // regression: #48731 a draft PR whose every job was skipped woke the agent with "checks passed"
+  it("does not report passed when every check was skipped", () => {
+    const skipped = detail({
+      checks: [check("lint", "skipped"), check("test", "skipped"), check("deploy", "skipped")],
+    });
+    const report = evaluatePullRequestWatch(watch(), skipped, noRemarks);
+    assert.deepEqual(report.changes, []);
+    assert.isFalse(report.next.passed);
+  });
+
   it("reports passed again when a required check shows up already passed", () => {
     const required = (name: string, status: PullRequestCheck["status"]) => ({
       ...check(name, status),
