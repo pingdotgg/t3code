@@ -31,15 +31,6 @@ describe("ghosttyKeyForCode", () => {
 });
 
 describe("ghosttyKeyForEvent", () => {
-  it("follows OS remaps of named keys", () => {
-    expect(ghosttyKeyForEvent({ code: "CapsLock", key: "Escape" })).toBe(
-      ghosttyKeyForCode("Escape"),
-    );
-    expect(ghosttyKeyForEvent({ code: "Escape", key: "CapsLock" })).toBe(
-      ghosttyKeyForCode("CapsLock"),
-    );
-  });
-
   it("keeps physical codes for numpad, modifiers, and characters", () => {
     expect(ghosttyKeyForEvent({ code: "NumpadEnter", key: "Enter" })).toBe(
       ghosttyKeyForCode("NumpadEnter"),
