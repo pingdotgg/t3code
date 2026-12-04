@@ -78,7 +78,8 @@ export function useWorkflowRunPhase(node: WorkflowRunNode): {
   const state = workflowRunState(node, m);
   const ended = run.endedAt !== null;
   const step = run.progress?.step ?? null;
-  const onStep = !ended && step !== null && state.tone !== "input" && state.tone !== "failed";
+  // Only while it works: a queued or sleeping run says so, not the step it last ran.
+  const onStep = !ended && step !== null && state.tone === "working";
   // Quiet since the run last changed or its current step began, whichever is later.
   const changedMs = Math.max(
     Date.parse(run.updatedAt),

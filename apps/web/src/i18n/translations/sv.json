@@ -22129,7 +22129,6 @@
   "9df234c85ea4dd13": "Körningar",
   "cf89c8609f7d9be1": "Frågor",
   "ddb4eff81475fcdd": "Stängd någon annanstans",
-  "aa4ba33498d8f683": [["count"], " körningar"],
   "6e273cbecdaed47a": [["count"], " väntar på dig"],
   "eea200a1bede92b3": [["count"], " väntar"],
   "417e75621733422e": [["count"], " besvarade"],
@@ -22143,7 +22142,6 @@
   "3b1102df77761fb7": "Inget här väntar på dig.",
   "6abe01667275d0ab": "Kön är tom.",
   "98c3e3f0f7430d74": [["count"], " besvarade i den här sessionen. "],
-  "fc243df5c543634e": [["count"], " till väntar utanför det här filtret."],
   "ca238566fb4e2e4a": "Kortkommandon",
   "4af0894e3bf41cce": "Läser in körningen…",
   "33f61ceb98a7f91d": "Äldsta först",
@@ -22238,5 +22236,25 @@
       "i": 1,
       "c": "Tillbaka till körningarna"
     }
+  ],
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " körning"],
+        "other": [["count"], " körningar"]
+      }
+    ]
+  ],
+  "032890dd9de2a6a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " till väntar utanför det här filtret."],
+        "other": [["count"], " till väntar utanför det här filtret."]
+      }
+    ]
   ]
 }

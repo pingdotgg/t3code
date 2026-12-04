@@ -107,14 +107,17 @@ export function WorkflowsPage() {
   };
   // A run opened in place of its question is a step Browser Back undoes; closing it does the same.
   const router = useRouter();
-  const runDetailPushed = useRef(false);
+  // The history entry the run was opened from: Back returns there only from the entry it pushed,
+  // not from an older one reached by Back or a saved link.
+  const runDetailFrom = useRef<number | null>(null);
   const openRunDetail = (runId: string) => {
-    runDetailPushed.current = true;
+    runDetailFrom.current = router.state.location.state.__TSR_index;
     go({ ...env, ...scopeView, run: runId, detail: "run" });
   };
   const closeRunDetail = () => {
-    if (runDetailPushed.current) {
-      runDetailPushed.current = false;
+    const from = runDetailFrom.current;
+    runDetailFrom.current = null;
+    if (from !== null && router.state.location.state.__TSR_index === from + 1) {
       router.history.back();
     } else select({ ...env, ...scopeView, ...run });
   };

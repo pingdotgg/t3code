@@ -23873,7 +23873,6 @@
   "9df234c85ea4dd13": "Uruchomienia",
   "cf89c8609f7d9be1": "Pytania",
   "ddb4eff81475fcdd": "Zamknięte gdzie indziej",
-  "aa4ba33498d8f683": [["count"], " uruchomień"],
   "6e273cbecdaed47a": [["count"], " czeka na ciebie"],
   "eea200a1bede92b3": [["count"], " oczekuje"],
   "417e75621733422e": [["count"], " z odpowiedzią"],
@@ -23887,7 +23886,6 @@
   "3b1102df77761fb7": "Nic tu na ciebie nie czeka.",
   "6abe01667275d0ab": "Kolejka pusta.",
   "98c3e3f0f7430d74": [["count"], " z odpowiedzią w tej sesji. "],
-  "fc243df5c543634e": [["count"], " kolejnych czeka poza tym filtrem."],
   "ca238566fb4e2e4a": "Skróty klawiszowe",
   "4af0894e3bf41cce": "Wczytywanie uruchomienia…",
   "33f61ceb98a7f91d": "Od najstarszych",
@@ -23982,5 +23980,29 @@
       "i": 1,
       "c": "Powrót do uruchomień"
     }
+  ],
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " uruchomienie"],
+        "few": [["count"], " uruchomienia"],
+        "many": [["count"], " uruchomień"],
+        "other": [["count"], " uruchomienia"]
+      }
+    ]
+  ],
+  "032890dd9de2a6a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " kolejne czeka poza tym filtrem."],
+        "few": [["count"], " kolejne czekają poza tym filtrem."],
+        "many": [["count"], " kolejnych czeka poza tym filtrem."],
+        "other": [["count"], " kolejnych czeka poza tym filtrem."]
+      }
+    ]
   ]
 }

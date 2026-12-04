@@ -182,8 +182,17 @@ async function desktop() {
 
 const selectedRow = () => document.querySelector("[role=option][aria-selected=true]")?.textContent;
 
+/** Fresh mock state for each test, before it sets its own. */
+function setup() {
+  state.commands = [];
+  state.fail = null;
+  state.references = {};
+  state.onAnswer = null;
+}
+
 describe("WorkflowInbox", () => {
   it("answers only on confirm, stays put on failure, advances on success, and ends clear", async () => {
+    setup();
     await using _ = await desktop();
     state.snapshot = {
       workflows: [],
@@ -317,6 +326,7 @@ function QueueWithPane({
 
 describe("WorkflowInbox linked items", () => {
   it("opens an issue and a pull request in the app's views and comes back to the same place", async () => {
+    setup();
     await using _ = await desktop();
     state.snapshot = {
       workflows: [],
@@ -433,6 +443,7 @@ describe("WorkflowInbox linked items", () => {
 
 describe("WorkflowInbox keys after ordinary clicks", () => {
   it("moves with J and K from anywhere they mean nothing else, and never decides there", async () => {
+    setup();
     await using _ = await desktop();
     state.snapshot = {
       workflows: [],
@@ -485,6 +496,7 @@ describe("WorkflowInbox keys after ordinary clicks", () => {
 
 describe("WorkflowInbox run detail", () => {
   it("opens the run in place of the question and comes back to the same decision", async () => {
+    setup();
     await using _ = await desktop();
     state.snapshot = {
       workflows: [],
@@ -513,7 +525,7 @@ describe("WorkflowInbox run detail", () => {
     expect(screen.getByRole("button", { name: /Open run/ }).query()).toBeNull();
     const after = detail.element().getBoundingClientRect();
     expect([after.x, after.width]).toEqual([before.x, before.width]);
-    await expect.element(screen.getByRole("button", { name: /Follow|Bug/ }).first()).toBeVisible();
+    await expect.element(detail.getByRole("button", { name: /Bug/ })).toBeVisible();
 
     // A linked item opens over the run, and Esc returns to the run, then to the decision.
     await userEvent.keyboard("l");
@@ -542,6 +554,7 @@ describe("WorkflowInbox run detail", () => {
 
 describe("WorkflowInbox selection", () => {
   it("stays on the run it shows when an answer reorders the list or the scope changes", async () => {
+    setup();
     await using _ = await desktop();
     const waiting = (runId: string, title: string, minute: number) => ({
       ...run(runId, title),
@@ -580,7 +593,32 @@ describe("WorkflowInbox selection", () => {
     state.onAnswer = null;
   });
 
+  it("moves on after answering a linked question, whichever arrives first", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Older"), run("b", "#2 Newer")],
+      questions: [question("a", 1), question("b", 5)],
+    };
+    // The subscription drops the answered question before the answer's reply lands.
+    state.onAnswer = () => {
+      state.snapshot = {
+        workflows: [],
+        runs: [run("a", "#1 Older"), { ...run("b", "#2 Newer"), status: "running" }],
+        questions: [question("a", 1)],
+      };
+    };
+    await using screen = await render(<QueueWithPane deepLink="b" />);
+    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
+    await userEvent.keyboard("1");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    expect(selectedRow()).toContain("#1 Older");
+  });
+
   it("keeps a run a link opened when the scope then changes", async () => {
+    setup();
     await using _ = await desktop();
     state.snapshot = {
       workflows: [],
@@ -598,6 +636,7 @@ describe("WorkflowInbox selection", () => {
   });
 
   it("shows the run a link names as itself, says so when there is none, and opens it when narrow", async () => {
+    setup();
     state.snapshot = {
       workflows: [],
       runs: [
@@ -638,6 +677,7 @@ describe("WorkflowInbox selection", () => {
   });
 
   it("shows any item the run lists from a saved link, and says why it cannot otherwise", async () => {
+    setup();
     await using _ = await desktop();
     const spec: WorkflowRunSubject = {
       kind: "url",
@@ -686,6 +726,7 @@ describe("WorkflowInbox stale links", () => {
   const itemPane = { pane: [{ kind: "url", key: url }] } satisfies WorkflowPaneState;
 
   it("says a linked run is not here, even where nothing has run", async () => {
+    setup();
     await using _ = await desktop();
     state.snapshot = { workflows: [], runs: [], questions: [] };
     state.references = {};
@@ -695,12 +736,22 @@ describe("WorkflowInbox stale links", () => {
   });
 
   it("keeps the linked item's viewer, saying why, for a missing run and on a narrow screen", async () => {
+    setup();
     state.snapshot = { workflows: [], runs: [run("a", "#1 Crash")], questions: [question("a", 1)] };
     state.references = {};
     {
       await using _ = await desktop();
       await using screen = await render(
         <QueueWithPane scope="all" deepLink="gone" pane={itemPane} />,
+      );
+      const viewer = screen.getByRole("region", { name: "Linked item" });
+      await expect.element(viewer.getByText("This run is not here")).toBeVisible();
+    }
+    {
+      // An agent's thread from a run that is not here does not open as if it belonged.
+      await using _ = await desktop();
+      await using screen = await render(
+        <QueueWithPane scope="all" deepLink="gone" pane={{ pane: [{ thread: "t1" }] }} />,
       );
       const viewer = screen.getByRole("region", { name: "Linked item" });
       await expect.element(viewer.getByText("This run is not here")).toBeVisible();
@@ -721,6 +772,7 @@ describe("WorkflowInbox stale links", () => {
 
 describe("WorkflowInbox all runs", () => {
   it("lists every run in the same rows, decides a waiting one in place and shows the run of one that asks nothing", async () => {
+    setup();
     await using _ = await desktop();
     state.snapshot = {
       workflows: [],
@@ -745,7 +797,11 @@ describe("WorkflowInbox all runs", () => {
     await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
     // Each row says its age once.
     for (const row of document.querySelectorAll("[role=option]")) {
-      expect(row.textContent?.match(/ago/g)?.length ?? 0).toBeLessThanOrEqual(1);
+      const ages = row.querySelectorAll("[data-row-age]");
+      expect(ages).toHaveLength(1);
+      const age = ages[0]?.textContent ?? "";
+      expect(age).not.toBe("");
+      expect(row.textContent?.split(age).length).toBe(2);
     }
     await userEvent.keyboard("1");
     await userEvent.keyboard("{Enter}");

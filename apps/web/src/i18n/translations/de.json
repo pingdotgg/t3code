@@ -22333,7 +22333,6 @@
   "9df234c85ea4dd13": "Ausführungen",
   "cf89c8609f7d9be1": "Fragen",
   "ddb4eff81475fcdd": "Anderswo geschlossen",
-  "aa4ba33498d8f683": [["count"], " Läufe"],
   "6e273cbecdaed47a": [["count"], " warten auf dich"],
   "eea200a1bede92b3": [["count"], " wartend"],
   "417e75621733422e": [["count"], " beantwortet"],
@@ -22347,7 +22346,6 @@
   "3b1102df77761fb7": "Hier wartet nichts auf dich.",
   "6abe01667275d0ab": "Warteschlange leer.",
   "98c3e3f0f7430d74": [["count"], " in dieser Sitzung beantwortet. "],
-  "fc243df5c543634e": [["count"], " weitere warten außerhalb dieses Filters."],
   "ca238566fb4e2e4a": "Tastenkürzel",
   "4af0894e3bf41cce": "Lauf wird geladen…",
   "33f61ceb98a7f91d": "Älteste zuerst",
@@ -22442,5 +22440,25 @@
       "i": 1,
       "c": "Zurück zu den Läufen"
     }
+  ],
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Lauf"],
+        "other": [["count"], " Läufe"]
+      }
+    ]
+  ],
+  "032890dd9de2a6a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " weiterer wartet außerhalb dieses Filters."],
+        "other": [["count"], " weitere warten außerhalb dieses Filters."]
+      }
+    ]
   ]
 }

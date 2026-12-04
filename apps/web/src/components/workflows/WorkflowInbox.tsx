@@ -21,7 +21,7 @@ import {
   type WorkflowRunSubject,
   type WorkflowStep,
 } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { part, plural, T, useGT, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -36,7 +36,7 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { cn } from "../../lib/utils";
+import { cn, isMacPlatform } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -269,6 +269,8 @@ export function WorkflowInbox({
   const openedFrom = useRef<HTMLElement | null>(null);
   const [focusArea, setFocusArea] = useState<FocusArea>("list");
   const listbox = useRef<HTMLUListElement | null>(null);
+  // Picks made by the person, so an answer that lands later knows whether they moved on.
+  const picks = useRef(0);
   const detailSection = useRef<HTMLElement | null>(null);
 
   const snapshot = live.data ?? undefined;
@@ -599,12 +601,14 @@ export function WorkflowInbox({
     setPicked(row);
     setNamed(null);
     setArmed(null);
+    picks.current += 1;
     if (key !== null) setReading(true);
   };
 
-  // Called after an answer lands: moves on only if the person is still on the answered row.
-  const advance = useStableCallback((from: string) => {
-    if (selected !== null && selected.key !== from) return;
+  // Called after an answer lands: moves on only if the person picked nothing else meanwhile. Not by
+  // the row's key: the subscription can drop the question before the answer's reply arrives.
+  const advance = useStableCallback((from: string, picksAtAnswer: number) => {
+    if (picks.current !== picksAtAnswer) return;
     const next = workflowInboxNext(queue, from, (key) => key !== from && stops(key));
     const row = queue.find((candidate) => candidate.key === next) ?? null;
     keepFocusInQueue(row);
@@ -648,6 +652,7 @@ export function WorkflowInbox({
       return;
     }
     setArmed(null);
+    const picksAtAnswer = picks.current;
     setErrors((current) => setIn(current, question.key, undefined));
     setPending((current) => setIn(current, question.key, choice.value));
     const result = await answer({
@@ -669,7 +674,7 @@ export function WorkflowInbox({
     const listed = open.find((candidate) => candidate.key === question.key) ?? row;
     setAnswered((current) => setIn(current, question.key, { row: listed, choice: choice.value }));
     // Needs you is worked through, so it moves on; All runs stays on the run, which goes on.
-    if (!allRuns) advance(row.key);
+    if (!allRuns) advance(question.key, picksAtAnswer);
   };
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
@@ -771,6 +776,13 @@ export function WorkflowInbox({
       case "k":
       case "ArrowUp":
         return move(-1);
+      // The detail is no Tab stop of its own: the list's Page keys scroll it.
+      case "PageDown":
+      case "PageUp":
+        if (detailSection.current !== null && scrollReading(detailSection.current, event)) {
+          event.preventDefault();
+        }
+        return;
       case "/":
         event.preventDefault();
         filterInput.current?.focus();
@@ -896,19 +908,22 @@ export function WorkflowInbox({
         </Button>
       </div>
     );
+  const runProblem = namedMissing
+    ? gt`This run is not here`
+    : selectedRunId === null
+      ? gt`This link does not say which run this is from.`
+      : null;
   // Why the linked item cannot show, once that is known; null while it loads or when it shows.
   const viewerProblem =
     shownReference !== null
       ? null
-      : namedMissing
-        ? gt`This run is not here`
-        : selectedRunId === null
-          ? gt`This link does not say which run this is from.`
-          : referencesError !== null
-            ? String(referencesError)
-            : referencesLoaded
-              ? gt`This run no longer lists it.`
-              : null;
+      : runProblem !== null
+        ? runProblem
+        : referencesError !== null
+          ? String(referencesError)
+          : referencesLoaded
+            ? gt`This run no longer lists it.`
+            : null;
   const viewer =
     shownTab === null ? null : (
       <LinkedViewer
@@ -916,6 +931,7 @@ export function WorkflowInbox({
         tab={shownTab}
         reference={shownReference}
         problem={viewerProblem}
+        runProblem={runProblem}
         boxRef={viewerBox}
         scrollRef={attachViewerScroll}
         backTo={runShown ? "run" : "question"}
@@ -1193,7 +1209,7 @@ export function WorkflowInbox({
           <footer className="flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-xs text-muted-foreground">
             <span className="min-w-0 flex-1 truncate tabular-nums">
               {allRuns
-                ? `${gt`${{ count: queue.length }} runs`} · ${gt`${{ count: waiting }} waiting on you`}`
+                ? `${gt`${plural({ count: queue.length }, { one: part`${{ count: queue.length }} run`, other: part`${{ count: queue.length }} runs` })}`} · ${gt`${{ count: waiting }} waiting on you`}`
                 : gt`${{ count: shownWaiting }} waiting`}
               {answered.size === 0 ? null : ` · ${gt`${{ count: answered.size }} answered`}`}
             </span>
@@ -1407,7 +1423,10 @@ function RunPhase({ node }: { readonly node: WorkflowRunNode }) {
 
 function RowAge({ value }: { readonly value: string | null }) {
   return (
-    <span className="w-16 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+    <span
+      data-row-age
+      className="w-16 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+    >
       {value === null ? null : <RelativeLabel value={value} />}
     </span>
   );
@@ -1657,7 +1676,13 @@ function InboxPreview({
                       </T>
                     )}
                   </span>
-                  <Kbd>{needsReason ? "⌘ Enter" : "Enter"}</Kbd>
+                  <Kbd>
+                    {needsReason
+                      ? isMacPlatform(navigator.platform)
+                        ? "⌘ Enter"
+                        : "Ctrl Enter"
+                      : "Enter"}
+                  </Kbd>
                   <Button size="xs" variant="ghost" onClick={() => onArm(null)}>
                     <T>Cancel</T>
                     <Kbd>Esc</Kbd>
@@ -1796,6 +1821,7 @@ function LinkedViewer({
   tab,
   reference,
   problem,
+  runProblem,
   boxRef,
   scrollRef,
   backTo,
@@ -1809,6 +1835,8 @@ function LinkedViewer({
   readonly reference: WorkflowRunSubject | null;
   /** Why the item cannot show, once known: no run named, the run not loading, or no such item. */
   readonly problem: string | null;
+  /** The link names no run, or one that is not here: nothing it opens belongs to anything. */
+  readonly runProblem: string | null;
   readonly boxRef: React.RefObject<HTMLDivElement | null>;
   /** The scrolling body, which takes focus so the item can be read and tabbed through. */
   readonly scrollRef: (element: HTMLDivElement | null) => void;
@@ -1857,7 +1885,7 @@ function LinkedViewer({
         aria-label={gt`Linked item`}
         className="flex min-h-0 flex-1 flex-col overflow-y-auto outline-none"
       >
-        {"thread" in tab ? (
+        {"thread" in tab && runProblem === null ? (
           <WorkflowThreadPane
             key={tab.thread}
             viaEnvironmentId={environmentId}
@@ -1936,7 +1964,15 @@ function QueueClear({
       </p>
       <p className="text-xs text-muted-foreground">
         {answered === 0 ? null : gt`${{ count: answered }} answered in this session. `}
-        {hiddenWaiting > 0 ? gt`${{ count: hiddenWaiting }} more wait outside this filter.` : null}
+        {hiddenWaiting > 0
+          ? gt`${plural(
+              { count: hiddenWaiting },
+              {
+                one: part`${{ count: hiddenWaiting }} more waits outside this filter.`,
+                other: part`${{ count: hiddenWaiting }} more wait outside this filter.`,
+              },
+            )}`
+          : null}
       </p>
       {hiddenWaiting > 0 ? (
         <Button size="sm" variant="outline" onClick={onShowAll}>

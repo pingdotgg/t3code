@@ -22374,7 +22374,6 @@
   "9df234c85ea4dd13": "Exécutions",
   "cf89c8609f7d9be1": "Questions",
   "ddb4eff81475fcdd": "Fermée ailleurs",
-  "aa4ba33498d8f683": [["count"], " exécutions"],
   "6e273cbecdaed47a": [["count"], " en attente de votre réponse"],
   "eea200a1bede92b3": [["count"], " en attente"],
   "417e75621733422e": [["count"], " répondues"],
@@ -22388,7 +22387,6 @@
   "3b1102df77761fb7": "Rien ici n'attend votre réponse.",
   "6abe01667275d0ab": "File d'attente vide.",
   "98c3e3f0f7430d74": [["count"], " répondues dans cette session. "],
-  "fc243df5c543634e": [["count"], " autres attendent hors de ce filtre."],
   "ca238566fb4e2e4a": "Raccourcis clavier",
   "4af0894e3bf41cce": "Chargement de l'exécution…",
   "33f61ceb98a7f91d": "Plus anciennes d’abord",
@@ -22483,5 +22481,27 @@
       "i": 1,
       "c": "Retour aux exécutions"
     }
+  ],
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " exécution"],
+        "many": [["count"], " exécutions"],
+        "other": [["count"], " exécutions"]
+      }
+    ]
+  ],
+  "032890dd9de2a6a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " autre attend hors de ce filtre."],
+        "many": [["count"], " autres attendent hors de ce filtre."],
+        "other": [["count"], " autres attendent hors de ce filtre."]
+      }
+    ]
   ]
 }

@@ -22265,7 +22265,6 @@
   "9df234c85ea4dd13": "Ejecuciones",
   "cf89c8609f7d9be1": "Preguntas",
   "ddb4eff81475fcdd": "Cerrada en otro lugar",
-  "aa4ba33498d8f683": [["count"], " ejecuciones"],
   "6e273cbecdaed47a": [["count"], " esperan tu respuesta"],
   "eea200a1bede92b3": [["count"], " en espera"],
   "417e75621733422e": [["count"], " respondidas"],
@@ -22279,7 +22278,6 @@
   "3b1102df77761fb7": "Aquí nada espera tu respuesta.",
   "6abe01667275d0ab": "Cola vacía.",
   "98c3e3f0f7430d74": [["count"], " respondidas en esta sesión. "],
-  "fc243df5c543634e": [["count"], " más esperan fuera de este filtro."],
   "ca238566fb4e2e4a": "Atajos de teclado",
   "4af0894e3bf41cce": "Cargando la ejecución…",
   "33f61ceb98a7f91d": "Más antiguas primero",
@@ -22374,5 +22372,25 @@
       "i": 1,
       "c": "Volver a las ejecuciones"
     }
+  ],
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ejecución"],
+        "other": [["count"], " ejecuciones"]
+      }
+    ]
+  ],
+  "032890dd9de2a6a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " más espera fuera de este filtro."],
+        "other": [["count"], " más esperan fuera de este filtro."]
+      }
+    ]
   ]
 }
