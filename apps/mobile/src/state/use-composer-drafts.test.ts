@@ -179,6 +179,7 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
+import { startComposerDraftOperation } from "./composerDraftOperations";
 import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
 import {
@@ -187,13 +188,13 @@ import {
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
   archiveCloudComposerDrafts,
-  clearComposerDraftContent,
   clearComposerDraftContentState,
   subscribeComposerDraftModelReconciliation,
   clearComposerDraftsEnvironment,
   composerDraftsAtom,
   composerCloudDraftsAtom,
   createNewTaskDraft,
+  discardNewTaskDraft,
   createComposerDraftContextHistory,
   findLocalComposerClipboardAttachment,
   setComposerDraftContext,
@@ -1422,7 +1423,9 @@ describe("mobile composer drafts", () => {
       expect.arrayContaining([first, second]),
     );
 
-    clearComposerDraftContent(first, { clearModelSelection: true, clearWorkspaceSelection: true });
+    const paste = startComposerDraftOperation(first);
+    discardNewTaskDraft(first);
+    expect(paste.signal.aborted).toBe(true);
     expect(appAtomRegistry.get(composerDraftsAtom)[first]).toBeUndefined();
     expect(getComposerDraftSnapshot(second).text).toBe("second idea");
   });
