@@ -21,18 +21,6 @@ export const PACKAGE_EDGE_BASELINE: ReadonlyArray<{
   readonly tracking?: Tracking;
 }> = [
   {
-    edge: "effect-codex-app-server -> @t3tools/shared",
-    imports: {
-      "packages/effect-codex-app-server/package.json -> @t3tools/shared": ["dependencies"],
-      "packages/effect-codex-app-server/src/_internal/stdio.test.ts -> @t3tools/shared/HostProcess":
-        ["Platform"],
-      "packages/effect-codex-app-server/src/_internal/stdio.ts -> @t3tools/shared/HostProcess": [
-        "Platform",
-      ],
-    },
-    reason: "Standalone protocol libraries must have zero product package dependencies.",
-  },
-  {
     edge: "@t3tools/provider-pi -> @t3tools/client-runtime",
     imports: {
       "packages/provider-pi/src/server/adapter.test.ts -> ../../../client-runtime/src/work-log/itemDetail.ts":
