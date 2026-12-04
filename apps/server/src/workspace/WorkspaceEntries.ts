@@ -606,7 +606,27 @@ export const make = Effect.gen(function* () {
           globBatches.at(-1)?.push(gitPath);
           batchLength += gitPath.length + 1;
         }
+        // status prints paths from the repository root, while pathspecs are read from cwd.
+        const statusPrefix =
+          globBatches.length === 0
+            ? undefined
+            : yield* vcsProcess
+                .run({
+                  operation: "WorkspaceEntries.list",
+                  command: "git",
+                  args: ["rev-parse", "--show-prefix"],
+                  cwd: path.join(normalizedCwd, gitRoot),
+                  allowNonZeroExit: true,
+                  timeoutMs: 10_000,
+                })
+                .pipe(
+                  Effect.map((result) =>
+                    result.exitCode === 0 ? result.stdout.replace(/\n$/, "") : undefined,
+                  ),
+                  Effect.orElseSucceed(() => undefined),
+                );
         for (const batch of globBatches) {
+          if (statusPrefix === undefined) break;
           // `matching` reports a folder as `name/` only when a rule matches the folder itself.
           const result = yield* vcsProcess
             .run({
@@ -622,6 +642,8 @@ export const make = Effect.gen(function* () {
                 "-z",
                 "--no-renames",
                 "--ignored=matching",
+                // status.showUntrackedFiles=no would otherwise reject --ignored.
+                "--untracked-files=normal",
                 "--",
                 ...batch,
               ],
@@ -636,8 +658,8 @@ export const make = Effect.gen(function* () {
           const ignoredPaths = new Set(
             result.stdout
               .split("\0")
-              .filter((record) => record.startsWith("!! "))
-              .map((record) => record.slice(3)),
+              .filter((record) => record.startsWith(`!! ${statusPrefix}`))
+              .map((record) => record.slice(3 + statusPrefix.length)),
           );
           const ignoredFolders = [...ignoredPaths].filter((p) => p.endsWith("/"));
           for (const gitPath of batch) {
