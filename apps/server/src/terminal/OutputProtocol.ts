@@ -4,6 +4,7 @@ import {
   type TerminalEvent,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { SOCKET_BYTE_WINDOWED_STREAMS } from "@t3tools/shared/socketFrameParts";
 import type * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -20,12 +21,8 @@ const EVENT_OVERHEAD = 128;
 const isFull = (sizes: number[]) =>
   sizes.length >= MAX_PENDING_CHUNKS ||
   sizes.reduce((total, size) => total + size, 0) >= MAX_PENDING_BYTES;
-// Terminal output is small chunks, so its window also caps bytes. The other streams
-// window by count only: sizing a multi-MB thread snapshot would serialize it twice.
-const BYTE_WINDOWED_STREAMS: ReadonlySet<string> = new Set([
-  WS_METHODS.terminalAttach,
-  WS_METHODS.terminalObserve,
-]);
+// Terminal output is small chunks, so its window also caps bytes (and stays 1-for-1 on Ack).
+// The other streams window by count only: sizing a multi-MB thread snapshot would serialize it twice.
 // One ACK round trip per chunk stalls sync on high-latency links.
 const COUNT_WINDOWED_STREAMS: ReadonlySet<string> = new Set([
   WS_METHODS.subscribeServerConfig,
@@ -111,7 +108,7 @@ export function withOutputWindow(
       return protocol.run((clientId, message) =>
         Effect.suspend(() => {
           if (message._tag === "Request") {
-            const bytes = BYTE_WINDOWED_STREAMS.has(message.tag);
+            const bytes = SOCKET_BYTE_WINDOWED_STREAMS.has(message.tag);
             if (bytes || COUNT_WINDOWED_STREAMS.has(message.tag)) {
               return openWindow(clientId, String(message.id), bytes).pipe(
                 Effect.andThen(write(clientId, message)),
@@ -123,7 +120,8 @@ export function withOutputWindow(
             const window = windowFor(clientId, String(message.requestId));
             if (window) {
               const wasFull = isFull(window.sizes);
-              window.sizes.splice(0, ackWindow);
+              // Byte-windowed streams stay 1-for-1 on Ack so large chunks cannot over-credit the 64 KiB cap.
+              window.sizes.splice(0, window.bytes ? 1 : ackWindow);
               if (!wasFull || isFull(window.sizes)) return Effect.void;
             }
           }

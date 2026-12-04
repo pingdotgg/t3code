@@ -1,3 +1,4 @@
+import { WS_METHODS } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Socket from "effect/socket/Socket";
@@ -7,13 +8,15 @@ export const SOCKET_FRAME_PARTS_QUERY_PARAM = "frameParts";
 export const SOCKET_ACK_WINDOW_QUERY_PARAM = "ackWindow";
 export const DEFAULT_SOCKET_ACK_WINDOW = 4;
 export const MAX_SOCKET_ACK_WINDOW = 4;
-// Half of the server's 64 KiB byte-windowed stream cap so large terminal chunks flush immediately.
-export const SOCKET_ACK_BYTE_FLUSH_THRESHOLD = 32 * 1024;
+// Byte-windowed streams enforce a 64 KiB cap and stay 1-for-1 on Ack across client and server.
+export const SOCKET_BYTE_WINDOWED_STREAMS: ReadonlySet<string> = new Set([
+  WS_METHODS.terminalAttach,
+  WS_METHODS.terminalObserve,
+]);
 
-// JSON snapshots compress ~4-6x under permessage-deflate, so 192 KiB raw UTF-8 stays around
-// 32-48 KiB on the wire (under the 15s liveness timeout even on slow links) and well below
-// Cloudflare/mobile frame limits while cutting split framing and DEFLATE sync flushes by 4x.
-export const SOCKET_FRAME_PART_BYTES = 192 * 1024;
+// WebSocket messages arrive whole. At 4,000 bytes/s each part takes about
+// 12 seconds, leaving margin before the client's 15-second liveness timeout.
+export const SOCKET_FRAME_PART_BYTES = 48 * 1024;
 
 export function parseSocketAckWindow(value: string | null | undefined): number {
   if (value === null || value === undefined || !/^\d+$/.test(value)) return 1;
@@ -25,17 +28,6 @@ function isSurrogatePairAt(text: string, index: number, code: number): boolean {
   if (code < 0xd800 || code > 0xdbff || index + 1 >= text.length) return false;
   const next = text.charCodeAt(index + 1);
   return next >= 0xdc00 && next <= 0xdfff;
-}
-
-export function utf8ByteLength(text: string): number {
-  let bytes = 0;
-  for (let index = 0; index < text.length;) {
-    const code = text.charCodeAt(index);
-    const pair = isSurrogatePairAt(text, index, code);
-    bytes += pair ? 4 : code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
-    index += pair ? 2 : 1;
-  }
-  return bytes;
 }
 
 // No JSON message starts with a record separator. It marks every part but the last.
@@ -71,19 +63,14 @@ export function splitSocketFrame(
 }
 
 /** Server side: sends string frames longer than one part as consecutive parts. */
-export function splitLargeSocketFrames(
-  socket: Socket.Socket,
-  partBytes = SOCKET_FRAME_PART_BYTES,
-): Socket.Socket {
+export function splitLargeSocketFrames(socket: Socket.Socket): Socket.Socket {
   const split = (chunk: string | Uint8Array): Arr.NonEmptyReadonlyArray<string | Uint8Array> =>
-    typeof chunk === "string" ? splitSocketFrame(chunk, partBytes) : [chunk];
+    typeof chunk === "string" ? splitSocketFrame(chunk) : [chunk];
   return Socket.make({
     reader: socket.reader,
     writer: Effect.map(socket.writer, (writer) => ({
       write: (chunk) =>
-        typeof chunk === "string"
-          ? writer.writeAll(splitSocketFrame(chunk, partBytes))
-          : writer.write(chunk),
+        typeof chunk === "string" ? writer.writeAll(splitSocketFrame(chunk)) : writer.write(chunk),
       writeAll: (chunks) => writer.writeAll(Arr.flatMap(chunks, split)),
     })),
   });
