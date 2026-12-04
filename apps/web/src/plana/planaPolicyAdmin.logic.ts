@@ -401,13 +401,16 @@ export async function fetchControlPlaneState(
     const encodedUser = encodeURIComponent(conn.userId.trim() || "default");
     const headers = makeAuthHeaders(conn.adminToken);
     const [policyRes, userRes, secretsRes, auditRes] = await Promise.all([
-      fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/policy`, { headers }),
-      fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/users/${encodedUser}/settings`, { headers }),
+      fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/policy`, { headers, redirect: "error" }),
+      fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/users/${encodedUser}/settings`, {
+        headers,
+        redirect: "error",
+      }),
       fetch(
         `${conn.apiUrl}/v1/orgs/${encodedOrg}/secrets${scope === "user" ? `?userId=${encodedUser}` : ""}`,
-        { headers },
+        { headers, redirect: "error" },
       ),
-      fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/audit`, { headers }),
+      fetch(`${conn.apiUrl}/v1/orgs/${encodedOrg}/audit`, { headers, redirect: "error" }),
     ]);
 
     for (const [label, res] of [
@@ -474,10 +477,13 @@ export async function publishControlPlaneState(input: {
       const encodedUser = encodeURIComponent(input.conn.userId.trim() || "default");
       const res = await fetch(
         `${input.conn.apiUrl}/v1/orgs/${encodedOrg}/users/${encodedUser}/settings`,
-        { method: "PUT", headers, body: JSON.stringify(input.userOverrides) },
+        { method: "PUT", headers, body: JSON.stringify(input.userOverrides), redirect: "error" },
       );
       if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
-      return { ok: true, message: `Saved synced settings for ${input.conn.userId}.` };
+      return {
+        ok: true,
+        message: `Saved user overrides for ${input.conn.userId}. Clients do not apply them yet.`,
+      };
     }
     const preconditionHeaders: Record<string, string> =
       input.expectedEtag === null
@@ -489,6 +495,7 @@ export async function publishControlPlaneState(input: {
       method: "PUT",
       headers: { ...headers, ...preconditionHeaders },
       body: JSON.stringify(input.policyDocument),
+      redirect: "error",
     });
     if (!res.ok) {
       const errBody = (await res.json().catch(() => ({}))) as { error?: string };
@@ -542,6 +549,7 @@ export async function saveControlPlaneSecret(input: {
       method: "PUT",
       headers,
       body: JSON.stringify(body),
+      redirect: "error",
     });
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
     return { ok: true };
@@ -567,7 +575,7 @@ export async function deleteControlPlaneSecret(input: {
       input.scope === "user" ? `&userId=${encodeURIComponent(input.conn.userId.trim())}` : "";
     const res = await fetch(
       `${input.conn.apiUrl}/v1/orgs/${encodedOrg}/secrets?name=${encodeURIComponent(input.name)}${userQuery}`,
-      { method: "DELETE", headers: makeAuthHeaders(input.conn.adminToken) },
+      { method: "DELETE", headers: makeAuthHeaders(input.conn.adminToken), redirect: "error" },
     );
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
     return { ok: true };

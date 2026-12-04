@@ -12,6 +12,7 @@ import ja from "../../i18n/translations/ja.json";
 
 import {
   filterAvailableSettingsSearchItems,
+  firstOpenableSettingsSection,
   getSettingsSearchTargetScope,
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
@@ -478,6 +479,15 @@ describe("source control host search items", () => {
     expect(searchSettings("codeberg").map((item) => item.id)).toContain("source-control");
     expect(searchSettings("ghes").map((item) => item.id)).toContain(
       sourceControlHostSettingsSearchId("github"),
+    );
+  });
+});
+
+describe("firstOpenableSettingsSection", () => {
+  it("finds no page when the allowlist names only pages that cannot open", () => {
+    expect(firstOpenableSettingsSection(["/settings/secrets", "/settings/nope"], false)).toBeNull();
+    expect(firstOpenableSettingsSection(["/settings/secrets", "/settings/appearance"], false)).toBe(
+      "/settings/appearance",
     );
   });
 });

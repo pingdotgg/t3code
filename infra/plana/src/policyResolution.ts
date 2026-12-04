@@ -89,7 +89,10 @@ export const validateUserClientSettingsPatch = Effect.fn(
       message: "One or more user client settings have an invalid value.",
     });
   }
-  return raw as ClientSettingsPatch;
+  const values: Record<string, unknown> = decoded.value;
+  return Object.fromEntries(
+    Object.keys(raw).map((key) => [key, values[key]]),
+  ) as ClientSettingsPatch;
 });
 
 export type SettingOrigin = "builtin" | "plana_default" | "org_default" | "user" | "org_locked";

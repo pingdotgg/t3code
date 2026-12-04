@@ -329,6 +329,24 @@ describe("index.html boot script", () => {
     expect(boot.bootVariables["--boot-background"]).toBe(policyTheme.colors.canvas);
   });
 
+  it("paints a locked policy theme over a saved theme with the same id", () => {
+    const [policyTheme, localTheme] = publishedThemeDefinitions([
+      { id: "plana", name: "Plana", appearance: "light", canvas: "#faf8f5", accent: "#2f5d4a" },
+      { id: "plana", name: "Local", appearance: "dark", canvas: "#1a1b26", accent: "#7aa2f7" },
+    ]);
+    if (!policyTheme || !localTheme) throw new Error("expected both themes");
+    const boot = runBootScript({
+      storage: {
+        [CUSTOM_THEMES_STORAGE_KEY]: JSON.stringify([localTheme]),
+        [POLICY_THEME_STORAGE_KEY]: JSON.stringify({ theme: policyTheme, locked: true }),
+      },
+      prefersDark: true,
+    });
+
+    expect(boot.themeId).toBe("plana");
+    expect(boot.bootVariables["--boot-background"]).toBe(policyTheme.colors.canvas);
+  });
+
   it("keeps every built-in boot splash in sync with the real palettes", () => {
     for (const theme of [T3_CHAT_THEME, GROVE_THEME, OCEAN_THEME, EMBER_THEME, IRIS_THEME]) {
       expect(theme.appearance).toBe("light");

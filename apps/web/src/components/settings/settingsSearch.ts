@@ -194,6 +194,23 @@ export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
     : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
 }
 
+/**
+ * The first policy-allowed page that can open, or null when none can. An unknown page, or Secrets
+ * without providers, would redirect away again and loop.
+ */
+export function firstOpenableSettingsSection(
+  allowedSections: ReadonlyArray<string>,
+  hasSecretProvidersEnvironment: boolean,
+): string | null {
+  return (
+    allowedSections.find(
+      (section) =>
+        Object.hasOwn(SETTINGS_SECTION_LABELS, section) &&
+        (section !== "/settings/secrets" || hasSecretProvidersEnvironment),
+    ) ?? null
+  );
+}
+
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
 }
