@@ -6,6 +6,8 @@ import * as Option from "effect/Option";
 import { ProjectItem, sameThreadRef, ShellState, ThreadItem, threadRefOf } from "../../model.ts";
 import { AppRoute, threadRoute } from "../../routes.ts";
 import type { EnvironmentEntry } from "../../services/Environments.ts";
+import { projectRefKey } from "../../services/SourceControlApi.ts";
+import type { ExpectedHost } from "../pullRequest/pullRequestList.ts";
 import type { AppModel } from "./appSchema.ts";
 import type { AppState } from "./appShells.ts";
 
@@ -211,14 +213,16 @@ export const rightPanelOpen = (model: AppModel, stores: PanelStores): boolean =>
 /** apps/web's expectedHosts: each project's change-request host, once per host. */
 export function expectedPullRequestHosts(
   projects: ReadonlyArray<ProjectItem>,
-): ReadonlyArray<{ readonly host: string; readonly kind: string }> {
-  const byHost = new Map<string, { readonly host: string; readonly kind: string }>();
+): ReadonlyArray<ExpectedHost> {
+  const byHost = new Map<string, { host: string; kind: string; projectKeys: Array<string> }>();
   for (const project of projects) {
     const identity = project.repositoryIdentity;
     const kind = identity?.provider;
     if (identity == null || kind === undefined) continue;
     const host = sourceControlClients.changeRequestHost(identity, kind);
-    if (!byHost.has(host)) byHost.set(host, { host, kind });
+    const entry = byHost.get(host) ?? { host, kind, projectKeys: [] };
+    entry.projectKeys.push(projectRefKey(project.environmentId, project.id));
+    byHost.set(host, entry);
   }
   return [...byHost.values()];
 }

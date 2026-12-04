@@ -1,3 +1,4 @@
+import { EnvironmentId, SourceControlProviderKind } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
@@ -7,6 +8,7 @@ import {
   EMPTY_LIST,
   listArgsOf,
   pickFilter,
+  pullRequestHostEntries,
   shownMenuFilters,
   visibleGroups,
 } from "./pullRequestList.ts";
@@ -93,4 +95,34 @@ it("the Filters menu shows a typed qualifier, and picking another value takes it
   });
   // A typed qualifier wins over the menu's value in what the host is asked.
   assert.strictEqual(listFilters(listArgsOf(typed, [])).draft, "only");
+});
+
+it("a list narrowed to one host still offers the projects' other hosts", () => {
+  const key = (environment: string, project: string) =>
+    SourceControlApi.projectRefKey(EnvironmentId.make(environment), project);
+  const expected = [
+    { host: "github.com", kind: "github", projectKeys: [key("env-1", "alpha")] },
+    { host: "gitlab.com", kind: "gitlab", projectKeys: [key("env-1", "beta")] },
+    // SSH aliases the hosts resolve to github.com.
+    { host: "github-work", kind: "github", projectKeys: [key("env-1", "work")] },
+    { host: "dev.azure.com", kind: "azure-devops", projectKeys: [key("env-2", "gamma")] },
+    { host: "github-other", kind: "github", projectKeys: [key("env-2", "other")] },
+  ];
+  const github = {
+    host: "github.com",
+    kind: SourceControlProviderKind.make("github"),
+    searchesOnHost: true,
+    projectCount: 2,
+    configured: true,
+    detail: null,
+  };
+  const data = {
+    providers: [github],
+    refinedProjects: [key("env-1", "work"), key("env-2", "other")],
+  };
+  assert.deepStrictEqual(
+    pullRequestHostEntries(data, expected, "github.com").map((entry) => entry.host),
+    ["github.com", "gitlab.com", "dev.azure.com"],
+  );
+  assert.deepStrictEqual(pullRequestHostEntries(data, expected, undefined), [github]);
 });

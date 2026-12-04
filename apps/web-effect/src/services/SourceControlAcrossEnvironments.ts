@@ -137,6 +137,7 @@ const make = Effect.gen(function* () {
         errors: answers.flatMap(({ value }) => value.errors),
         truncated: answers.some(({ value }) => value.truncated),
         nextCursors: Object.assign({}, ...answers.map(({ value }) => value.nextCursors)),
+        refinedProjects: answers.flatMap(({ value }) => value.refinedProjects ?? []),
       };
     });
 

@@ -205,9 +205,14 @@ type ListInput<I extends { readonly cursors?: unknown }> = Omit<I, "cursors"> & 
   readonly cursors?: EnvironmentCursors | undefined;
 };
 
+export const projectRefKey = (environmentId: EnvironmentId, projectId: string) =>
+  JSON.stringify([environmentId, projectId]);
+
 export type PullRequestListAnswer = Omit<PullRequestListResult, "entries" | "nextCursors"> & {
   readonly entries: ReadonlyArray<ListedPullRequest>;
   readonly nextCursors: EnvironmentCursors;
+  /** `projectRefKey`s of the projects a host answered for, under the host it resolved them to. */
+  readonly refinedProjects?: ReadonlyArray<string>;
 };
 
 /** A project's failed issue read, with its repository when the environment's shell knows it. */
@@ -423,10 +428,14 @@ const make = Effect.gen(function* () {
       const result = yield* run("listPullRequests", (c, i: PullRequestListInput) =>
         c[WS_METHODS.pullRequestsList](i),
       )({ ...input, ...(ownCursors === undefined ? {} : { cursors: ownCursors }) });
+      const environmentId = yield* rpc.environmentId;
       return {
         ...result,
         entries: list.tag(result.entries),
         nextCursors: list.nextCursors(result.nextCursors),
+        refinedProjects: result.providers.flatMap((provider) =>
+          (provider.projectIds ?? []).map((id) => projectRefKey(environmentId, id)),
+        ),
       };
     }),
     pullRequestListStats: Effect.fnUntraced(function* (input: {

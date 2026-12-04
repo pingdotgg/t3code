@@ -380,6 +380,7 @@ export interface ListData {
   readonly partitions: Partitions | null;
   readonly viewers: Record<string, string>;
   readonly providers: ReadonlyArray<PullRequestProviderSummary>;
+  readonly refinedProjects: ReadonlyArray<string>;
   readonly errors: ReadonlyArray<string>;
   readonly truncated: boolean;
 }
@@ -389,9 +390,44 @@ export const EMPTY_LIST: ListData = {
   partitions: null,
   viewers: {},
   providers: [],
+  refinedProjects: [],
   errors: [],
   truncated: false,
 };
+
+export interface ExpectedHost {
+  readonly host: string;
+  readonly kind: string;
+  /** `projectRefKey`s of the projects whose remotes point at this host. */
+  readonly projectKeys: ReadonlyArray<string>;
+}
+
+/**
+ * apps/web's host menu entries. A list narrowed to one host answers for that host alone, so the
+ * projects' other hosts stay offered, except those the hosts resolved to another (an SSH alias).
+ */
+export function pullRequestHostEntries(
+  data: Pick<ListData, "providers" | "refinedProjects">,
+  expected: ReadonlyArray<ExpectedHost>,
+  host: string | undefined,
+): ReadonlyArray<{ readonly host: string; readonly kind: string }> {
+  if (host === undefined) return data.providers.length > 0 ? data.providers : expected;
+  const answered = new Map(data.providers.map((entry) => [entry.host.toLowerCase(), entry]));
+  const refined = new Set(data.refinedProjects);
+  const offered = new Set(expected.map((entry) => entry.host.toLowerCase()));
+  return [
+    ...expected.flatMap(
+      (entry): ReadonlyArray<{ readonly host: string; readonly kind: string }> => {
+        const answer = answered.get(entry.host.toLowerCase());
+        if (answer !== undefined) return [answer];
+        const resolved =
+          entry.projectKeys.length > 0 && entry.projectKeys.every((key) => refined.has(key));
+        return resolved ? [] : [entry];
+      },
+    ),
+    ...data.providers.filter((entry) => !offered.has(entry.host.toLowerCase())),
+  ];
+}
 
 /** Joins the held pages, with each row's line counts and the detail panel's newer state applied. */
 export function listDataOf(
@@ -413,6 +449,7 @@ export function listDataOf(
           },
     viewers: Object.assign({}, ...pages.map((page) => page.viewers)),
     providers: first?.providers ?? [],
+    refinedProjects: pages.flatMap((page) => page.refinedProjects ?? []),
     errors: pages.flatMap((page) => page.errors),
     truncated: last?.truncated ?? false,
   };

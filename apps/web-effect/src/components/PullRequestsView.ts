@@ -116,6 +116,7 @@ import {
   labelColor,
   listArgsOf,
   listDataOf,
+  pullRequestHostEntries,
   pickFilter,
   shownMenuFilters,
   selectedOf,
@@ -202,7 +203,13 @@ export const PullRequestsProps = Schema.Struct({
   keybindings: Schema.optional(ResolvedKeybindingsConfig),
   /** The projects' repository hosts, which the host menu offers until the hosts answer. */
   expectedHosts: Schema.optional(
-    Schema.Array(Schema.Struct({ host: Schema.String, kind: Schema.String })),
+    Schema.Array(
+      Schema.Struct({
+        host: Schema.String,
+        kind: Schema.String,
+        projectKeys: Schema.Array(Schema.String),
+      }),
+    ),
   ),
 });
 export type PullRequestsProps = typeof PullRequestsProps.Type;
@@ -1409,9 +1416,7 @@ export const PullRequestsView = Html.component({
         ...new Map(data.entries.map((entry) => [entry.projectId, entry.projectTitle])).entries(),
       ];
       const hosts = data.providers.map((provider) => provider.host);
-      // apps/web offers the projects' hosts until the hosts answer.
-      const hostEntries: ReadonlyArray<{ readonly host: string; readonly kind: string }> =
-        data.providers.length > 0 ? data.providers : (h.props.expectedHosts ?? []);
+      const hostEntries = pullRequestHostEntries(data, h.props.expectedHosts ?? [], search.host);
       const kindCounts = new Map<string, number>();
       for (const entry of hostEntries)
         kindCounts.set(entry.kind, (kindCounts.get(entry.kind) ?? 0) + 1);
