@@ -746,6 +746,13 @@ describe("hosted thread links", () => {
     }
   });
 
+  it("rewrites a hosted link after many unclosed website links", () => {
+    const openers = "[x](".repeat(50_000);
+    expect(replaceThreadLinks(`${openers} <t3-thread://v2/local/prose>`, () => "linked")).toBe(
+      `${openers} linked`,
+    );
+  });
+
   it("keeps Markdown reference link definitions intact when relabeling", () => {
     const hosted = "https://app.t3.codes/threads/local/demo";
     for (const markdown of [

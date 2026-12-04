@@ -488,7 +488,8 @@ function readDestination(markdown: string, match: RegExpExecArray) {
   for (let i = start, depth = 0; i < markdown.length; i++) {
     const ch = markdown[i]!;
     if (ch === "\\" && /[!-/:-@[-`{-~]/.test(markdown[i + 1] ?? "")) i++;
-    else if (ch === "(") depth++;
+    // micromark rejects deeper nesting; the cap also bounds rescans of repeated `[x](` openers.
+    else if (ch === "(" && ++depth > 32) break;
     else if (ch === ")" && depth-- === 0)
       return { href: markdown.slice(start, i).replace(/\\([!-/:-@[-`{-~])/g, "$1"), end: i + 1 };
     else if (/[\s\p{Cc}]/u.test(ch)) {
