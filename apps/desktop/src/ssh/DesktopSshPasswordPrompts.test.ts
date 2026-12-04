@@ -27,6 +27,7 @@ function makeTestWindow(
   } = {},
 ) {
   const listeners = new Map<string, Set<() => void>>();
+  const rendererListeners = new Map<string, Set<() => void>>();
   const sentMessages: SentMessage[] = [];
   let destroyed = false;
   let minimized = true;
@@ -62,6 +63,19 @@ function makeTestWindow(
       listeners.get(eventName)?.delete(listener);
     },
     webContents: {
+      on: (eventName: string, listener: () => void) => {
+        const eventListeners = rendererListeners.get(eventName) ?? new Set<() => void>();
+        eventListeners.add(listener);
+        rendererListeners.set(eventName, eventListeners);
+      },
+      once: (eventName: string, listener: () => void) => {
+        const eventListeners = rendererListeners.get(eventName) ?? new Set<() => void>();
+        eventListeners.add(listener);
+        rendererListeners.set(eventName, eventListeners);
+      },
+      removeListener: (eventName: string, listener: () => void) => {
+        rendererListeners.get(eventName)?.delete(listener);
+      },
       send: (channel: string, ...args: readonly unknown[]) => {
         const message = { channel, args };
         sentMessages.push(message);
@@ -78,6 +92,11 @@ function makeTestWindow(
     isRestored: () => restored,
     isFocused: () => focused,
     closedListenerCount: () => listeners.get("closed")?.size ?? 0,
+    emitRenderer: (eventName: string) => {
+      for (const listener of rendererListeners.get(eventName) ?? []) {
+        listener();
+      }
+    },
     close: () => {
       destroyed = true;
       const closedListeners = [...(listeners.get("closed") ?? [])];
@@ -146,6 +165,40 @@ describe("DesktopSshPasswordPrompts", () => {
       assert.equal(yield* Fiber.join(fiber), "secret");
     }).pipe(Effect.provide(layer(testWindow.window)));
   });
+
+  it.effect.each(["did-navigate", "render-process-gone"] as const)(
+    "cancels a shown prompt when the renderer that showed it is replaced (%s)",
+    (rendererEvent) => {
+      const testWindow = makeTestWindow();
+
+      return Effect.gen(function* () {
+        const prompts = yield* DesktopSshPasswordPrompts.DesktopSshPasswordPrompts;
+        const fiber = yield* prompts
+          .request({
+            destination: "devbox",
+            username: "julius",
+            prompt: "Enter the SSH password.",
+            attempt: 1,
+          })
+          .pipe(Effect.forkScoped);
+
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        assert.equal(testWindow.sentMessages.length, 1);
+
+        // A reload or renderer crash drops the page's prompt queue; nothing re-sends the prompt.
+        testWindow.emitRenderer(rendererEvent);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+
+        assert.isDefined(
+          fiber.pollUnsafe(),
+          "the prompt is still pending after its page was replaced, so it waits for the full timeout",
+        );
+        assert.equal(testWindow.sentMessages.at(-1)?.channel, SSH_PASSWORD_PROMPT_SETTLED_CHANNEL);
+      }).pipe(Effect.provide(layer(testWindow.window)));
+    },
+  );
 
   it.effect.each(["answered", "cancelled", "timed out", "interrupted"] as const)(
     "tells the window a prompt ended when it is %s",
