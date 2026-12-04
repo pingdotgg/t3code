@@ -67,6 +67,7 @@ export const ChatReplyPublishCommand = Schema.Struct({
   turnItemId: TurnItemId,
   text: Schema.String,
   attachments: Schema.Array(ChatAttachment),
+  expectedProviderSessionId: Schema.optional(Schema.String),
 });
 
 export const ChatReplyEditCommand = Schema.Struct({
@@ -76,4 +77,5 @@ export const ChatReplyEditCommand = Schema.Struct({
   runId: RunId,
   messageId: MessageId,
   text: Schema.String,
+  expectedProviderSessionId: Schema.optional(Schema.String),
 });

@@ -23,6 +23,7 @@ import {
   type EnvironmentScopeRequiredError,
   type OrchestrationMessageContext,
 } from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ByteSize from "effect/ByteSize";
 import * as Digest from "effect/crypto/Digest";
@@ -33,6 +34,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import {
   HttpRouter,
   HttpServerRequest,
@@ -102,6 +104,7 @@ const CreateChatThreadBody = Schema.Struct({
 });
 
 const SendChatMessageBody = Schema.Struct({
+  projectId: Schema.optional(ProjectId),
   text: Schema.String.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
   attachments: Schema.optional(
     Schema.Array(ChatAttachment).check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)),
@@ -112,6 +115,7 @@ const SendChatMessageBody = Schema.Struct({
 
 const decodeCreateChatThreadBody = Schema.decodeUnknownEffect(CreateChatThreadBody);
 const decodeSendChatMessageBody = Schema.decodeUnknownEffect(SendChatMessageBody);
+const decodeModelSelectionJson = Schema.decodeUnknownOption(Schema.fromJsonString(ModelSelection));
 
 class ChatHttpBadRequestError extends Schema.TaggedError<ChatHttpBadRequestError>()(
   "ChatHttpBadRequestError",
@@ -277,6 +281,73 @@ const readJsonBody = Effect.fn("ChatModeHttp.readJsonBody")(function* () {
   );
 });
 
+interface ThreadLaunchStateRow {
+  readonly project_id: string;
+  readonly deleted_at: string | null;
+  readonly model_selection_json: string | null;
+}
+
+interface ThreadLaunchState {
+  readonly projectId: ProjectId;
+  readonly deleted: boolean;
+  readonly modelSelection: ModelSelection | undefined;
+}
+
+const queryThreadLaunchState = Effect.fn("ChatModeHttp.queryThreadLaunchState")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+): Effect.fn.Return<ThreadLaunchState | null, SqlError.SqlError> {
+  const [row] = yield* sql<ThreadLaunchStateRow>`
+    SELECT
+      t.project_id,
+      t.deleted_at,
+      CASE WHEN json_valid(t.payload_json)
+        THEN json_extract(t.payload_json, '$.modelSelection')
+        ELSE NULL
+      END AS model_selection_json
+    FROM orchestration_v2_projection_threads AS t
+    WHERE t.thread_id = ${threadId}
+    LIMIT 1
+  `.pipe(NodeSqliteClient.readOnly);
+  if (row === undefined) return null;
+  if (row.deleted_at !== null) {
+    return {
+      projectId: ProjectId.make(row.project_id),
+      deleted: true,
+      modelSelection: undefined,
+    };
+  }
+  const modelSelection =
+    row.model_selection_json === null
+      ? undefined
+      : Option.getOrUndefined(decodeModelSelectionJson(row.model_selection_json));
+  return {
+    projectId: ProjectId.make(row.project_id),
+    deleted: false,
+    modelSelection,
+  };
+});
+
+function isDeletedThreadLaunchCause(cause: unknown): boolean {
+  if (typeof cause !== "object" || cause === null) return false;
+  const tag = "_tag" in cause && typeof cause._tag === "string" ? cause._tag : undefined;
+  if (
+    tag === "ThreadManagementThreadNotFoundError" ||
+    tag === "ProjectionStoreThreadNotFoundError"
+  ) {
+    return true;
+  }
+  if (tag === "OrchestratorCommandRejectedError") {
+    const reason = "cause" in cause && typeof cause.cause === "string" ? cause.cause : "";
+    return reason.toLowerCase().includes("deleted");
+  }
+  if (tag === "OrchestratorCommandPreviouslyRejectedError") {
+    const detail = "detail" in cause && typeof cause.detail === "string" ? cause.detail : "";
+    return detail.toLowerCase().includes("deleted");
+  }
+  return false;
+}
+
 const queryChatThreadSummary = Effect.fn("ChatModeHttp.queryChatThreadSummary")(function* (
   sql: SqlClient.SqlClient,
   threadId: ThreadId,
@@ -343,6 +414,10 @@ const queryChatThreadList = Effect.fn("ChatModeHttp.queryChatThreadList")(functi
         SELECT 1 FROM json_each(t.payload_json, '$.tags') AS chat_tag
         WHERE chat_tag.value = ${CHAT_THREAD_TAG}
       )
+      AND COALESCE(json_extract(t.payload_json, '$.lineage.relationshipToParent'), '') <> 'subagent'
+      AND COALESCE(json_type(t.payload_json, '$.lineage.sideChat'), '') <> 'true'
+      AND COALESCE(json_type(t.payload_json, '$.lineage.workflowStep'), '') <> 'true'
+      AND json_extract(t.payload_json, '$.delegatedFrom') IS NULL
       ${options.projectId === undefined ? sql`` : sql`AND t.project_id = ${options.projectId}`}
       ${
         options.status === "open"
@@ -533,173 +608,215 @@ const resolveDefaultProjectId = Effect.fn("ChatModeHttp.resolveDefaultProjectId"
   );
 });
 
-const createThreadRoute = HttpRouter.add(
-  "POST",
-  CHAT_THREADS_PATH,
-  catchChatHttpErrors(
-    Effect.gen(function* () {
-      const session = yield* authenticateChatRequest(AuthOrchestrationOperateScope);
-      const rawBody = yield* readJsonBody();
-      const body = yield* decodeCreateChatThreadBody(rawBody).pipe(
-        Effect.mapError(
-          () =>
-            new ChatHttpBadRequestError({
-              code: "invalid_request",
-              message: "Invalid create chat thread payload.",
-            }),
-        ),
-      );
-      const attachments = body.attachments ?? [];
-      if (
-        attachments.some((attachment) => !AttachmentClaims.attachmentIsPendingUpload(attachment))
-      ) {
-        return yield* badRequest("A new thread accepts only pending attachment uploads.");
-      }
-      const hasInitialMessage = (body.text?.trim().length ?? 0) > 0 || attachments.length > 0;
-      if (
-        hasInitialMessage &&
-        isProviderSignOutPrompt({ text: body.text ?? "", attachments }) &&
-        !session.scopes.includes(AuthProvidersManageScope)
-      ) {
-        return yield* failEnvironmentScopeRequired(AuthProvidersManageScope);
-      }
-
-      const commandId =
-        body.requestId === undefined
-          ? yield* randomCommandId("chat-http:launch")
-          : yield* deterministicCommandId("chat-http:launch", [session.sessionId, body.requestId]);
-      const threadId = ThreadId.make(commandId);
-      const messageId = MessageId.make(commandId);
-
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const hasLaunchReceipt =
-        body.requestId === undefined ? false : yield* threads.hasReceipt(commandId);
-      const launched =
-        body.requestId === undefined
-          ? null
-          : yield* threads
-              .getThreadShell(threadId)
-              .pipe(Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)));
-      const launchedModel =
-        launched === null || launched.deletedAt !== null ? undefined : launched.modelSelection;
-      const replaying = launchedModel !== undefined;
-
-      const projectId =
-        launched !== null && launched.deletedAt === null && body.projectId === undefined
-          ? launched.projectId
-          : body.projectId !== undefined
-            ? body.projectId
-            : yield* resolveDefaultProjectId();
-
-      if (launched !== null && replaying && launched.projectId !== projectId) {
-        return yield* badRequest("A launch retry must use the original project.");
-      }
-
-      if (hasLaunchReceipt && launched !== null && launched.deletedAt === null) {
-        const existingMessages = yield* threads
-          .getMessagesById(threadId, [messageId])
-          .pipe(Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)));
-        if (hasInitialMessage && !existingMessages.has(messageId)) {
-          return yield* badRequest(
-            "A launch retry cannot add an initial message to a title-only thread.",
-          );
-        }
-      }
-
-      const project = replaying
-        ? undefined
-        : yield* ProjectService.ProjectService.pipe(
-            Effect.flatMap((projects) => projects.getById(projectId)),
-            Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)),
-            Effect.flatMap(
-              Option.match({
-                onNone: () => badRequest("The project was not found."),
-                onSome: Effect.succeed,
-              }),
+const createThreadRoute = Layer.unwrap(
+  Effect.map(KeyedLock.make<CommandId>(), (launchLock) =>
+    HttpRouter.add(
+      "POST",
+      CHAT_THREADS_PATH,
+      catchChatHttpErrors(
+        Effect.gen(function* () {
+          const session = yield* authenticateChatRequest(AuthOrchestrationOperateScope);
+          const rawBody = yield* readJsonBody();
+          const body = yield* decodeCreateChatThreadBody(rawBody).pipe(
+            Effect.mapError(
+              () =>
+                new ChatHttpBadRequestError({
+                  code: "invalid_request",
+                  message: "Invalid create chat thread payload.",
+                }),
             ),
           );
+          const attachments = body.attachments ?? [];
+          if (
+            attachments.some(
+              (attachment) => !AttachmentClaims.attachmentIsPendingUpload(attachment),
+            )
+          ) {
+            return yield* badRequest("A new thread accepts only pending attachment uploads.");
+          }
+          const hasInitialMessage = (body.text?.trim().length ?? 0) > 0 || attachments.length > 0;
+          if (
+            hasInitialMessage &&
+            isProviderSignOutPrompt({ text: body.text ?? "", attachments }) &&
+            !session.scopes.includes(AuthProvidersManageScope)
+          ) {
+            return yield* failEnvironmentScopeRequired(AuthProvidersManageScope);
+          }
 
-      const defaults = yield* resolveChatHttpLaunchDefaults({
-        projectId,
-        project,
-        replaying,
-        launchedModel,
-        requestedRuntimeMode: body.runtimeMode,
-        requestedInteractionMode: body.interactionMode,
-        requestedModelSelection: body.modelSelection,
-      }).pipe(
-        Effect.catch(
-          (error): Effect.Effect<never, ChatHttpBadRequestError | EnvironmentInternalError> =>
-            error.code === "invalid_request" ||
-            error.code === "model_unavailable" ||
-            error.code === "runtime_mode_escalation_denied" ||
-            error.code === "interaction_mode_escalation_denied"
-              ? badRequest(error.message)
-              : failEnvironmentInternal("internal_error", error),
-        ),
-      );
+          const commandId =
+            body.requestId === undefined
+              ? yield* randomCommandId("chat-http:launch")
+              : yield* deterministicCommandId("chat-http:launch", [
+                  session.sessionId,
+                  body.requestId,
+                ]);
+          const threadId = ThreadId.make(commandId);
+          const messageId = MessageId.make(commandId);
 
-      const authorContext = buildExternalAuthorContext(body.author);
-      const launchInput: ThreadLaunch.ThreadLaunchInput = {
-        commandId,
-        threadId,
-        projectId,
-        title: firstLineTitle(body.title) ?? body.title,
-        titleRenamed: true,
-        modelSelection: defaults.modelSelection,
-        runtimeMode: defaults.runtimeMode,
-        interactionMode: defaults.interactionMode,
-        chat: true,
-        workspaceStrategy: defaults.workspaceStrategy,
-        ...(!hasInitialMessage
-          ? {}
-          : {
-              initialMessage: {
-                messageId,
-                text: body.text ?? "",
-                attachments,
-                ...(authorContext === undefined ? {} : { context: authorContext }),
+          const executeLaunch = Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const threads = yield* ThreadManagement.ThreadManagementService;
+            const hasLaunchReceipt =
+              body.requestId === undefined ? false : yield* threads.hasReceipt(commandId);
+            const launched =
+              body.requestId === undefined
+                ? null
+                : yield* queryThreadLaunchState(sql, threadId).pipe(
+                    Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)),
+                  );
+            if (launched?.deleted === true) {
+              return yield* badRequest("The thread for this requestId was deleted.");
+            }
+            const launchedModel = launched?.modelSelection;
+            const replaying = launchedModel !== undefined;
+
+            const projectId =
+              launched !== null && body.projectId === undefined
+                ? launched.projectId
+                : body.projectId !== undefined
+                  ? body.projectId
+                  : yield* resolveDefaultProjectId();
+
+            if (launched !== null && replaying && launched.projectId !== projectId) {
+              return yield* badRequest("A launch retry must use the original project.");
+            }
+
+            if (hasLaunchReceipt && launched !== null) {
+              const existingMessages = yield* threads
+                .getMessagesById(threadId, [messageId])
+                .pipe(Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)));
+              if (hasInitialMessage && !existingMessages.has(messageId)) {
+                return yield* badRequest(
+                  "A launch retry cannot add an initial message to a title-only thread.",
+                );
+              }
+            }
+
+            const project = replaying
+              ? undefined
+              : yield* ProjectService.ProjectService.pipe(
+                  Effect.flatMap((projects) => projects.getById(projectId)),
+                  Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)),
+                  Effect.flatMap(
+                    Option.match({
+                      onNone: () => badRequest("The project was not found."),
+                      onSome: Effect.succeed,
+                    }),
+                  ),
+                );
+
+            const defaults = yield* resolveChatHttpLaunchDefaults({
+              projectId,
+              project,
+              replaying,
+              launchedModel,
+              requestedRuntimeMode: body.runtimeMode,
+              requestedInteractionMode: body.interactionMode,
+              requestedModelSelection: body.modelSelection,
+            }).pipe(
+              Effect.catch(
+                (error): Effect.Effect<never, ChatHttpBadRequestError | EnvironmentInternalError> =>
+                  error.code === "invalid_request" ||
+                  error.code === "model_unavailable" ||
+                  error.code === "runtime_mode_escalation_denied" ||
+                  error.code === "interaction_mode_escalation_denied"
+                    ? badRequest(error.message)
+                    : failEnvironmentInternal("internal_error", error),
+              ),
+            );
+
+            const authorContext = buildExternalAuthorContext(body.author);
+            const launchInput: ThreadLaunch.ThreadLaunchInput = {
+              commandId,
+              threadId,
+              projectId,
+              title: firstLineTitle(body.title) ?? body.title,
+              titleRenamed: true,
+              modelSelection: defaults.modelSelection,
+              runtimeMode: defaults.runtimeMode,
+              interactionMode: defaults.interactionMode,
+              chat: true,
+              workspaceStrategy: defaults.workspaceStrategy,
+              ...(!hasInitialMessage
+                ? {}
+                : {
+                    initialMessage: {
+                      messageId,
+                      text: body.text ?? "",
+                      attachments,
+                      ...(authorContext === undefined ? {} : { context: authorContext }),
+                    },
+                  }),
+              createdBy: "user",
+              creationSource: "mcp",
+            };
+            const launches = yield* ThreadLaunch.ThreadLaunchService;
+            const result = yield* (
+              hasLaunchReceipt
+                ? launches.launch(launchInput)
+                : ThreadMessageIntake.launchThread(launchInput)
+            ).pipe(
+              Effect.catch(
+                (
+                  error,
+                ): Effect.Effect<never, ChatHttpBadRequestError | EnvironmentInternalError> => {
+                  if (error._tag === "AttachmentClaimError") {
+                    return badRequest(error.message);
+                  }
+                  if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
+                    return badRequest(error.message);
+                  }
+                  if (error._tag === "ThreadLaunchError") {
+                    if (isAboveCeilingError(error.cause)) {
+                      return badRequest(error.cause.message);
+                    }
+                    if (isDeletedThreadLaunchCause(error.cause)) {
+                      return badRequest("The thread for this requestId was deleted.");
+                    }
+                    return queryThreadLaunchState(sql, threadId).pipe(
+                      Effect.orElseSucceed(() => null),
+                      Effect.flatMap(
+                        (
+                          state,
+                        ): Effect.Effect<
+                          never,
+                          ChatHttpBadRequestError | EnvironmentInternalError
+                        > =>
+                          state?.deleted === true
+                            ? badRequest("The thread for this requestId was deleted.")
+                            : failEnvironmentInternal("internal_error", error),
+                      ),
+                    );
+                  }
+                  return failEnvironmentInternal("internal_error", error);
+                },
+              ),
+            );
+
+            const thread = result.projection.thread;
+            const initialMessage = result.projection.messages.find(
+              (candidate) => candidate.id === messageId,
+            );
+            const run = result.projection.runs.find(
+              (candidate) => candidate.userMessageId === messageId,
+            );
+            return HttpServerResponse.jsonUnsafe(
+              {
+                threadId: thread.id,
+                title: thread.title,
+                ...(initialMessage === undefined ? {} : { messageId: initialMessage.id }),
+                ...(run === undefined ? {} : { runId: run.id }),
               },
-            }),
-        createdBy: "user",
-        creationSource: "mcp",
-      };
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const result = yield* (
-        hasLaunchReceipt
-          ? launches.launch(launchInput)
-          : ThreadMessageIntake.launchThread(launchInput)
-      ).pipe(
-        Effect.catch(
-          (error): Effect.Effect<never, ChatHttpBadRequestError | EnvironmentInternalError> => {
-            if (error._tag === "AttachmentClaimError") {
-              return badRequest(error.message);
-            }
-            if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
-              return badRequest(error.message);
-            }
-            if (error._tag === "ThreadLaunchError" && isAboveCeilingError(error.cause)) {
-              return badRequest(error.cause.message);
-            }
-            return failEnvironmentInternal("internal_error", error);
-          },
-        ),
-      );
+              { status: 200, headers: NO_STORE },
+            );
+          });
 
-      const thread = result.projection.thread;
-      const initialMessage = result.projection.messages.find(
-        (candidate) => candidate.id === messageId,
-      );
-      const run = result.projection.runs.find((candidate) => candidate.userMessageId === messageId);
-      return HttpServerResponse.jsonUnsafe(
-        {
-          threadId: thread.id,
-          ...(initialMessage === undefined ? {} : { messageId: initialMessage.id }),
-          ...(run === undefined ? {} : { runId: run.id }),
-        },
-        { status: 200, headers: NO_STORE },
-      );
-    }),
+          return yield* body.requestId === undefined
+            ? executeLaunch
+            : launchLock.withLock(commandId, executeLaunch);
+        }),
+      ),
+    ),
   ),
 );
 
@@ -735,7 +852,12 @@ const sendMessageRoute = HttpRouter.add(
       const shell = yield* threads
         .getThreadShell(threadId)
         .pipe(Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)));
-      if (shell === null || shell.deletedAt !== null || !isChatThread(shell)) {
+      if (
+        shell === null ||
+        shell.deletedAt !== null ||
+        !isChatThread(shell) ||
+        (body.projectId !== undefined && shell.projectId !== body.projectId)
+      ) {
         return yield* failEnvironmentNotFound("thread_not_found");
       }
       if (shell.archivedAt !== null) {

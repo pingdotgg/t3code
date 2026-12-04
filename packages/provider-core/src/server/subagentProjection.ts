@@ -23,12 +23,8 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { derive } from "./IdAllocator.ts";
-import { chatReplyResultOfRun } from "./fork/chatSubagentResult.ts";
-import {
-  isOrchestrationV2WorkActive,
-  latestProviderTurnForAttempt,
-  withoutChatThreadTag,
-} from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
+import { isChatReplyMessageId, withoutChatThreadTag } from "@t3tools/contracts";
 
 function trimmed(value: string | null | undefined): string | undefined {
   const result = value?.trim();
@@ -194,7 +190,9 @@ export function withExecutedModelNote(
 ): string {
   return executedModel == null || executedModel === requestedModel
     ? result
-    : `Requested model ${requestedModel}; the provider reported running ${executedModel}.\n\n${result}`;
+    : result.length === 0
+      ? `Requested model ${requestedModel}; the provider reported running ${executedModel}.`
+      : `Requested model ${requestedModel}; the provider reported running ${executedModel}.\n\n${result}`;
 }
 
 /** Run signal of the notice that carries a provider's stop reason on a completed run. */
@@ -237,7 +235,11 @@ function withStopNotice(
   text: string,
 ): string {
   const notice = subagentStopNotice(projection, run);
-  return notice === undefined ? text : `${text}\n\n${notice.message}`;
+  return notice === undefined
+    ? text
+    : text.length === 0
+      ? notice.message
+      : `${text}\n\n${notice.message}`;
 }
 
 type MonitorNotice = Pick<OrchestrationV2ConversationMessage, "runId" | "notification">;
@@ -335,25 +337,31 @@ function resultOfRun(
   readonly messageId: OrchestrationV2ConversationMessage["id"] | null;
   readonly turnItemId: OrchestrationV2TurnItem["id"] | null;
 } {
-  const chatResult = chatReplyResultOfRun(projection, run);
-  if (chatResult !== null) return chatResult;
-  const turnItem =
-    projection.turnItems
-      .filter(
-        (
-          candidate,
-        ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }> =>
-          candidate.runId === run.id &&
-          candidate.type === "assistant_message" &&
-          candidate.text.trim().length > 0,
-      )
-      .toSorted((left, right) => right.ordinal - left.ordinal)[0] ?? null;
-  const messages = projection.messages.filter(
-    (candidate) =>
-      candidate.runId === run.id &&
-      candidate.role === "assistant" &&
-      candidate.text.trim().length > 0,
+  const allTurnItems = projection.turnItems.filter(
+    (
+      candidate,
+    ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }> =>
+      candidate.runId === run.id && candidate.type === "assistant_message",
   );
+  const allMessages = projection.messages.filter(
+    (candidate) => candidate.runId === run.id && candidate.role === "assistant",
+  );
+  const chatTurnItems = allTurnItems.filter((candidate) =>
+    isChatReplyMessageId(candidate.messageId),
+  );
+  const chatMessages = allMessages.filter((candidate) => isChatReplyMessageId(candidate.id));
+  const hasChatReply = chatTurnItems.length > 0 || chatMessages.length > 0;
+  const scopedTurnItems = hasChatReply ? chatTurnItems : allTurnItems;
+  const scopedMessages = hasChatReply ? chatMessages : allMessages;
+  const nonEmptyTurnItems = scopedTurnItems.filter((candidate) => candidate.text.trim().length > 0);
+  const nonEmptyMessages = scopedMessages.filter((candidate) => candidate.text.trim().length > 0);
+  const emptyChatReplyOnly =
+    hasChatReply && nonEmptyTurnItems.length === 0 && nonEmptyMessages.length === 0;
+  const turnItem =
+    (emptyChatReplyOnly ? scopedTurnItems : nonEmptyTurnItems).toSorted(
+      (left, right) => right.ordinal - left.ordinal,
+    )[0] ?? null;
+  const messages = emptyChatReplyOnly ? scopedMessages : nonEmptyMessages;
   // Prefer turn item order; providers can finalize messages with identical timestamps.
   const message =
     messages.find((candidate) => candidate.id === turnItem?.messageId) ??
@@ -369,11 +377,14 @@ function resultOfRun(
           .filter((item) => item.runId === run.id && item.type === "error")
           .toSorted((left, right) => right.ordinal - left.ordinal)[0]
       : undefined;
+  const report = emptyChatReplyOnly ? "" : (message?.text ?? turnItem?.text);
   const reportBeforeFailure =
-    failure !== undefined && turnItem !== null && turnItem.ordinal < failure.ordinal
-      ? (message?.text ?? turnItem.text)
+    failure !== undefined &&
+    turnItem !== null &&
+    turnItem.ordinal < failure.ordinal &&
+    !emptyChatReplyOnly
+      ? report
       : undefined;
-  const report = message?.text ?? turnItem?.text;
   const text =
     (failure?.type === "error"
       ? reportBeforeFailure === undefined

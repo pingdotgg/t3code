@@ -36,14 +36,17 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
-import { HttpBody, HttpClient, HttpRouter } from "effect/http";
+import { HttpBody, HttpClient, HttpRouter, HttpServer } from "effect/http";
+import * as NetAddress from "effect/net/NetAddress";
 
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as SessionStore from "../../auth/SessionStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
+import * as McpToolExposure from "../../mcp/McpToolExposure.ts";
 import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
 import {
   CLAUDE_PROVIDER,
@@ -146,6 +149,7 @@ it.effect(
               client: undefined,
               capabilities: new Set(["orchestration"]),
               issuedAt: 1,
+              chatThread: false,
             },
           ],
           [
@@ -161,6 +165,7 @@ it.effect(
               client: undefined,
               capabilities: new Set(["orchestration"]),
               issuedAt: 1,
+              chatThread: true,
             },
           ],
         ]);
@@ -227,11 +232,12 @@ it.effect(
         }).pipe(Layer.build);
         const httpClient = yield* HttpClient.HttpClient;
 
-        const listTools = (token: string) =>
+        const listTools = (token: string, extraHeaders: Record<string, string> = {}) =>
           Effect.gen(function* () {
             const headers = {
               accept: "application/json, text/event-stream",
               authorization: `Bearer ${token}`,
+              ...extraHeaders,
             };
             const init = yield* httpClient.post("/mcp", {
               headers,
@@ -267,6 +273,16 @@ it.effect(
         expect(yield* listTools("outsideToken")).toEqual([]);
         expect(yield* listTools("classicToken")).toEqual(["send_to_user"]);
         expect(yield* listTools("chatToken")).toEqual(["chat_reply", "chat_reply_edit"]);
+        // C1: deferred and deferred-proxy modes expose chat_reply and chat_reply_edit directly.
+        const exposure = McpToolExposure.make(
+          () => [],
+          () => Effect.void,
+        );
+        assert.isTrue(exposure.isListed("session-chat", "chat_reply", "deferred"));
+        assert.isTrue(exposure.isListed("session-chat", "chat_reply_edit", "deferred"));
+        assert.isFalse(exposure.isListed("session-chat", "preview_snapshot", "deferred"));
+        assert.isTrue(exposure.isListed("session-chat", "chat_reply", "deferred-proxy"));
+        assert.isTrue(exposure.isListed("session-chat", "chat_reply_edit", "deferred-proxy"));
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -302,7 +318,7 @@ it.effect(
         );
         const layerHarness = Layer.mergeAll(
           ThreadManagement.layer.pipe(
-            Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+            Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
             Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
           ),
           McpProviderSessions.layer,
@@ -529,12 +545,11 @@ it.effect(
             chatScope,
           ).pipe(Effect.flip);
           expect(hiddenSendError).toMatchObject({ _tag: "InvalidParams" });
-          const refusedSend = yield* callTool(
-            "send_to_user",
-            { message: "Should fail" },
-            { ...chatScope, chatThread: undefined },
+          const refusedSend = yield* refuseSendToUserInChatThread().pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, chatScope),
+            Effect.flip,
           );
-          expect(declaredFailure(refusedSend)).toMatchObject({ code: "invalid_request" });
+          expect(refusedSend).toMatchObject({ code: "invalid_request" });
 
           const hiddenChatError = yield* callTool(
             "chat_reply",
@@ -542,6 +557,15 @@ it.effect(
             classicScope,
           ).pipe(Effect.flip);
           expect(hiddenChatError).toMatchObject({ _tag: "InvalidParams" });
+          yield* mcpSessions.set({
+            environmentId,
+            threadId: classicThreadId,
+            providerSessionId: "mcp-session-classic",
+            providerInstanceId: instanceId,
+            endpoint: "http://127.0.0.1/mcp",
+            authorizationHeader: "Bearer classic",
+            browserToolsAvailable: false,
+          });
           const refusedClassicChat = yield* callTool(
             "chat_reply",
             { text: "Not a chat thread" },
@@ -839,31 +863,122 @@ it.effect(
           );
           expect(afterAmbiguous).toHaveLength(1);
 
-          // Fiber interruption while dispatch is in-flight before commit must release claimed attachments.
-          const dispatchEntered = yield* Deferred.make<void>();
-          const afterInterrupted = yield* Effect.gen(function* () {
+          // Fiber interruption while dispatch is in-flight before commit must release claimed attachments
+          // only when CommandReceiptStore confirms no accepted receipt; errors fail closed and keep them.
+          const runInterruptScenario = (
+            prefix: string,
+            getByCommandId: CommandReceiptStore.CommandReceiptStoreV2Shape["getByCommandId"],
+          ) =>
+            Effect.gen(function* () {
+              const dispatchEntered = yield* Deferred.make<void>();
+              return yield* Effect.gen(function* () {
+                const config = yield* ServerConfig.ServerConfig;
+                const server = yield* McpServer.McpServer;
+                const fiber = yield* Effect.forkChild(
+                  server
+                    .callTool({ name: "chat_reply", arguments: { paths: ["img.png"] } })
+                    .pipe(
+                      Effect.provideService(McpInvocationContext.McpInvocationContext, chatScope),
+                      Effect.provideService(McpSchema.McpServerClient, mcpClient),
+                    ),
+                );
+                yield* Deferred.await(dispatchEntered);
+                expect(NodeFS.readdirSync(config.attachmentsDir)).toHaveLength(1);
+                yield* Fiber.interrupt(fiber);
+                return NodeFS.existsSync(config.attachmentsDir)
+                  ? NodeFS.readdirSync(config.attachmentsDir)
+                  : [];
+              }).pipe(
+                Effect.provide(
+                  McpHttpServer.layerChatReplyToolkit.pipe(
+                    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+                    Layer.provideMerge(ServerConfig.ServerConfig.layerTest(base, { prefix })),
+                    Layer.provide(
+                      Layer.mergeAll(
+                        Layer.mock(DocumentText.DocumentText)({ ensure: () => Effect.undefined }),
+                        Layer.mock(ProjectService.ProjectService)({
+                          getById: (id) =>
+                            Effect.succeedSome({
+                              id,
+                              name: "Repo",
+                              workspaceRoot: workspace,
+                            } as never),
+                        }),
+                        Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({
+                          getByCommandId,
+                        }),
+                        Layer.mock(ThreadManagement.ThreadManagementService)({
+                          getThreadShell: () => Effect.succeed(shell),
+                          getThreadRecords: () => Effect.succeed(projection as never),
+                          dispatch: () =>
+                            Deferred.succeed(dispatchEntered, undefined).pipe(
+                              Effect.andThen(Effect.never),
+                            ),
+                        }),
+                      ),
+                    ),
+                    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+                  ),
+                ),
+              );
+            });
+
+          const afterInterruptedNoReceipt = yield* runInterruptScenario(
+            "t3-chat-interrupted-none-",
+            () => Effect.succeedNone,
+          );
+          expect(afterInterruptedNoReceipt).toEqual([]);
+
+          const afterInterruptedAccepted = yield* runInterruptScenario(
+            "t3-chat-interrupted-accepted-",
+            (commandId) =>
+              Effect.succeedSome({
+                commandId,
+                threadId,
+                commandType: "chat.reply.publish",
+                acceptedAt: now,
+                resultSequence: 1,
+                status: "accepted",
+                error: null,
+              }),
+          );
+          expect(afterInterruptedAccepted).toHaveLength(1);
+
+          const afterInterruptedReadError = yield* runInterruptScenario(
+            "t3-chat-interrupted-err-",
+            (commandId) =>
+              Effect.fail(
+                new CommandReceiptStore.CommandReceiptStoreReadError({
+                  commandId,
+                  cause: "sqlite busy",
+                }),
+              ),
+          );
+          expect(afterInterruptedReadError).toHaveLength(1);
+
+          // Retry with paths + clientRequestId fails closed when CommandReceiptStore errors.
+          const retryReadError = yield* Effect.gen(function* () {
             const config = yield* ServerConfig.ServerConfig;
             const server = yield* McpServer.McpServer;
-            const fiber = yield* Effect.forkChild(
-              server
-                .callTool({ name: "chat_reply", arguments: { paths: ["img.png"] } })
-                .pipe(
-                  Effect.provideService(McpInvocationContext.McpInvocationContext, chatScope),
-                  Effect.provideService(McpSchema.McpServerClient, mcpClient),
-                ),
-            );
-            yield* Deferred.await(dispatchEntered);
-            expect(NodeFS.readdirSync(config.attachmentsDir)).toHaveLength(1);
-            yield* Fiber.interrupt(fiber);
-            return NodeFS.existsSync(config.attachmentsDir)
+            const res = yield* server
+              .callTool({
+                name: "chat_reply",
+                arguments: { paths: ["img.png"], clientRequestId: "retry-err-1" },
+              })
+              .pipe(
+                Effect.provideService(McpInvocationContext.McpInvocationContext, chatScope),
+                Effect.provideService(McpSchema.McpServerClient, mcpClient),
+              );
+            const files = NodeFS.existsSync(config.attachmentsDir)
               ? NodeFS.readdirSync(config.attachmentsDir)
               : [];
+            return { res, files };
           }).pipe(
             Effect.provide(
               McpHttpServer.layerChatReplyToolkit.pipe(
                 Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
                 Layer.provideMerge(
-                  ServerConfig.ServerConfig.layerTest(base, { prefix: "t3-chat-interrupted-" }),
+                  ServerConfig.ServerConfig.layerTest(base, { prefix: "t3-chat-retry-err-" }),
                 ),
                 Layer.provide(
                   Layer.mergeAll(
@@ -876,14 +991,18 @@ it.effect(
                           workspaceRoot: workspace,
                         } as never),
                     }),
+                    Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({
+                      getByCommandId: (commandId) =>
+                        Effect.fail(
+                          new CommandReceiptStore.CommandReceiptStoreReadError({
+                            commandId,
+                            cause: "sqlite busy",
+                          }),
+                        ),
+                    }),
                     Layer.mock(ThreadManagement.ThreadManagementService)({
                       getThreadShell: () => Effect.succeed(shell),
                       getThreadRecords: () => Effect.succeed(projection as never),
-                      hasReceipt: () => Effect.succeed(false),
-                      dispatch: () =>
-                        Deferred.succeed(dispatchEntered, undefined).pipe(
-                          Effect.andThen(Effect.never),
-                        ),
                     }),
                   ),
                 ),
@@ -891,7 +1010,10 @@ it.effect(
               ),
             ),
           );
-          expect(afterInterrupted).toEqual([]);
+          expect(declaredFailure(retryReadError.res)).toMatchObject({
+            code: "orchestration_error",
+          });
+          expect(retryReadError.files).toEqual([]);
         }),
       ({ base }) =>
         Effect.promise(() => NodeFSP.rm(base, { recursive: true, force: true })).pipe(
@@ -901,20 +1023,10 @@ it.effect(
 );
 
 it.effect(
-  "refuseSendToUserInChatThread fast-paths boolean scope.chatThread with zero getThreadShell queries",
+  "refuseSendToUserInChatThread checks session-stamped scope.chatThread with zero DB lookups",
   () =>
     Effect.gen(function* () {
-      let shellLookups = 0;
       const threadId = ThreadId.make("thread:fast-path");
-      const mockThreads = Layer.mock(ThreadManagement.ThreadManagementService)({
-        getThreadShell: () => {
-          shellLookups += 1;
-          return Effect.succeed({
-            ...McpToolAccessTestkit.liveThreadShell(threadId),
-            tags: [CHAT_THREAD_TAG],
-          });
-        },
-      });
       const baseScope: McpInvocationContext.McpInvocationScope = {
         environmentId,
         requestNamespace: "fast-path-ns",
@@ -933,28 +1045,20 @@ it.effect(
           ...baseScope,
           chatThread: false,
         }),
-        Effect.provide(mockThreads),
       );
-      expect(shellLookups).toBe(0);
 
-      const fastReject = yield* refuseSendToUserInChatThread().pipe(
+      yield* refuseSendToUserInChatThread().pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, baseScope),
+      );
+
+      const reject = yield* refuseSendToUserInChatThread().pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, {
           ...baseScope,
           chatThread: true,
         }),
-        Effect.provide(mockThreads),
         Effect.flip,
       );
-      expect(fastReject.code).toBe("invalid_request");
-      expect(shellLookups).toBe(0);
-
-      const fallbackReject = yield* refuseSendToUserInChatThread().pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, baseScope),
-        Effect.provide(mockThreads),
-        Effect.flip,
-      );
-      expect(fallbackReject.code).toBe("invalid_request");
-      expect(shellLookups).toBe(1);
+      expect(reject.code).toBe("invalid_request");
     }),
 );
 
@@ -1092,4 +1196,41 @@ it.effect("t3_thread_launch forwards chat: true and returns a launched Chat thre
       ),
     ),
   ),
+);
+
+it.effect("McpSessionRegistry stamps top-level chatThread onto issued thread scopes (C4)", () =>
+  Effect.gen(function* () {
+    const registry = yield* McpSessionRegistry.__testing.make({ now: () => 1_000 }).pipe(
+      Effect.provideService(
+        HttpServer.HttpServer,
+        HttpServer.HttpServer.of({
+          address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 43123),
+          serve: (() => Effect.void) as HttpServer.HttpServer["Service"]["serve"],
+        }),
+      ),
+      Effect.provideService(
+        ServerEnvironment.ServerEnvironment,
+        ServerEnvironment.ServerEnvironment.of({
+          getEnvironmentId: Effect.succeed(environmentId),
+          getDescriptor: Effect.die("unused"),
+        }),
+      ),
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+
+    const chatIssued = yield* registry.issue({
+      threadId: ThreadId.make("thread:stamped-chat"),
+      providerInstanceId: instanceId,
+      chatThread: true,
+    });
+    const chatToken = chatIssued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+    expect((yield* registry.resolve(chatToken))?.chatThread).toBe(true);
+
+    const classicIssued = yield* registry.issue({
+      threadId: ThreadId.make("thread:stamped-classic"),
+      providerInstanceId: instanceId,
+    });
+    const classicToken = classicIssued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+    expect((yield* registry.resolve(classicToken))?.chatThread).toBe(false);
+  }),
 );

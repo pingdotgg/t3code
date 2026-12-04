@@ -275,11 +275,46 @@ it.effect(
             return error;
           });
 
-        const linuxSwapError = yield* runAncestorSwapAttack(false);
-        expect(linuxSwapError.message.toLowerCase()).toContain("protected server file");
+        const platform = yield* HostProcess.Platform;
+        if (platform === "linux") {
+          const linuxSwapError = yield* runAncestorSwapAttack(false);
+          expect(linuxSwapError.message.toLowerCase()).toContain("protected server file");
+        }
 
         const fallbackSwapError = yield* runAncestorSwapAttack(true);
         expect(fallbackSwapError.message.toLowerCase()).toMatch(/symlink|changed while opening/);
+
+        // 1b. Execute-only (--x) ancestor directory and POSIX literal backslash dir name work under fallback mode.
+        if (platform !== "win32") {
+          const execOnlyDir = NodePath.join(workspaceDir, "exec-only");
+          const execOnlyFile = NodePath.join(execOnlyDir, "note.txt");
+          const backslashDir = NodePath.join(workspaceDir, "dir\\with\\slash");
+          const backslashFile = NodePath.join(backslashDir, "note.txt");
+          yield* Effect.acquireUseRelease(
+            Effect.promise(async () => {
+              await NodeFSP.mkdir(execOnlyDir, { recursive: true });
+              await NodeFSP.writeFile(execOnlyFile, "ok-exec-only");
+              await NodeFSP.chmod(execOnlyDir, 0o111);
+              await NodeFSP.mkdir(backslashDir, { recursive: true });
+              await NodeFSP.writeFile(backslashFile, "ok-backslash");
+            }),
+            () =>
+              Effect.gen(function* () {
+                const res = yield* ingestChatReplyAttachments({
+                  threadId,
+                  workspaceRoot: workspaceDir,
+                  paths: ["exec-only/note.txt", "dir\\with\\slash/note.txt"],
+                  fsOps: { readFdKernelPath: async () => null },
+                });
+                expect(res.attachments).toHaveLength(2);
+                yield* releaseUnusedChatReplyAttachments(res.writtenPaths, []);
+              }),
+            () =>
+              Effect.promise(() => NodeFSP.chmod(execOnlyDir, 0o755).catch(() => undefined)).pipe(
+                Effect.ignore,
+              ),
+          );
+        }
 
         // 2. Simulated Windows (O_NOFOLLOW absent): rejects pre-existing leaf symlink and post-lstat leaf symlink swap.
         const winLeafError = yield* ingestChatReplyAttachments({

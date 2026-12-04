@@ -10,6 +10,7 @@ import {
   CHAT_THREAD_TAG,
   ChatAttachmentId,
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
@@ -155,6 +156,7 @@ interface MessageJson {
 
 interface CreateOrSendJson {
   readonly threadId: string;
+  readonly title?: string;
   readonly messageId?: string;
   readonly runId?: string;
 }
@@ -191,6 +193,8 @@ function makeThreadRecord(input: {
   readonly settledOverride?: "settled" | "active" | null;
   readonly deletedAt?: DateTime.Utc | null;
   readonly forkedFrom?: OrchestrationV2AppThread["forkedFrom"];
+  readonly lineage?: OrchestrationV2AppThread["lineage"];
+  readonly delegatedFrom?: OrchestrationV2AppThread["delegatedFrom"];
 }): OrchestrationV2AppThread {
   const createdAt = input.createdAt ?? BASE_TIME;
   const updatedAt = input.updatedAt ?? createdAt;
@@ -205,7 +209,12 @@ function makeThreadRecord(input: {
     branch: null,
     worktreePath: null,
     activeProviderThreadId: null,
-    lineage: { rootThreadId: input.id, parentThreadId: null, relationshipToParent: null },
+    lineage: input.lineage ?? {
+      rootThreadId: input.id,
+      parentThreadId: null,
+      relationshipToParent: null,
+    },
+    ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
     forkedFrom: input.forkedFrom ?? null,
     createdBy: "user",
     creationSource: "web",
@@ -265,6 +274,11 @@ const makeChatHttpHarness = Effect.fn("test.makeChatHttpHarness")(function* (opt
   readonly scratchProjectId?: ProjectId | null;
   readonly scratchError?: ManagedProjectFolders.ScratchError;
   readonly gitExecute?: GitVcsDriver.GitVcsDriver["Service"]["execute"];
+  readonly managedMaxRuntimeMode?:
+    | "approval-required"
+    | "auto-accept-edits"
+    | "auto"
+    | "full-access";
 }) {
   const layerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
     prefix: "t3-chat-http-test-",
@@ -274,14 +288,25 @@ const makeChatHttpHarness = Effect.fn("test.makeChatHttpHarness")(function* (opt
     ProviderAdapterRegistry.layerFromAdapters([fakeAdapter]),
     { runEffectWorker: false },
   );
-  const settingsLayer = ServerSettings.layerTest({
-    defaultModelSelection:
-      options?.defaultModelSelection === undefined ? DEFAULT_MODEL : options.defaultModelSelection,
-    defaultRuntimeMode: options?.defaultRuntimeMode ?? "auto-accept-edits",
-    ...(options?.defaultThreadEnvMode === undefined
-      ? {}
-      : { defaultThreadEnvMode: options.defaultThreadEnvMode }),
-  });
+  const settingsLayer = ServerSettings.layerTest(
+    {
+      defaultModelSelection:
+        options?.defaultModelSelection === undefined
+          ? DEFAULT_MODEL
+          : options.defaultModelSelection,
+      defaultRuntimeMode: options?.defaultRuntimeMode ?? "auto-accept-edits",
+      ...(options?.defaultThreadEnvMode === undefined
+        ? {}
+        : { defaultThreadEnvMode: options.defaultThreadEnvMode }),
+    },
+    options?.managedMaxRuntimeMode === undefined
+      ? undefined
+      : {
+          organization: "Test Org",
+          lockedSettings: [],
+          limits: { maxRuntimeMode: options.managedMaxRuntimeMode },
+        },
+  );
 
   const platformLayer = Layer.mergeAll(
     NodeServices.layer,
@@ -2171,6 +2196,181 @@ it.effect(
           body: { projectId: nonRepoProj, title: "Plain Folder Chat" },
         });
         expect(nonRepoRes.status).toBe(200);
+      }),
+    ),
+);
+
+it.effect(
+  "enforces C6 (managed maxRuntimeMode clamping, unknown instanceId 400), C7 (lineage/delegatedFrom filter), C8 (deleted replay 400 & concurrent lock), and C11 (canonical title & message projectId check)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // C6: managedPolicy.limits.maxRuntimeMode clamps omitted runtimeMode & unknown instanceId -> 400.
+        const managedHarness = yield* makeChatHttpHarness({
+          defaultModelSelection: DEFAULT_MODEL,
+          defaultRuntimeMode: "full-access",
+          managedMaxRuntimeMode: "auto-accept-edits",
+        });
+        const managedProj = yield* managedHarness.seedProject({
+          id: "proj-managed",
+          title: "Managed Project",
+        });
+        const otherProj = yield* managedHarness.seedProject({
+          id: "proj-other",
+          title: "Other Project",
+        });
+
+        const clampedRes = yield* managedHarness.request("POST", "/api/chat/threads", {
+          body: { projectId: managedProj, title: "First line\nSecond line" },
+        });
+        expect(clampedRes.status).toBe(200);
+        const clampedJson = yield* jsonBody<CreateOrSendJson>(clampedRes);
+        // C11: canonical title echoed.
+        expect(clampedJson.title).toBe("First line");
+        const clampedShell = yield* managedHarness.threadManagement.getThreadShell(
+          ThreadId.make(clampedJson.threadId),
+        );
+        expect(clampedShell?.runtimeMode).toBe("auto-accept-edits");
+
+        const unknownInstanceRes = yield* managedHarness.request("POST", "/api/chat/threads", {
+          body: {
+            projectId: managedProj,
+            title: "Unknown Instance",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("unknown-provider"),
+              model: "any-model",
+            },
+          },
+        });
+        expect(unknownInstanceRes.status).toBe(400);
+
+        // C11: optional projectId check on POST /api/chat/threads/:threadId/messages (404 on mismatch).
+        const wrongProjSend = yield* managedHarness.request(
+          "POST",
+          `/api/chat/threads/${encodeURIComponent(clampedJson.threadId)}/messages`,
+          { body: { projectId: otherProj, text: "Wrong project" } },
+        );
+        expect(wrongProjSend.status).toBe(404);
+
+        const rightProjSend = yield* managedHarness.request(
+          "POST",
+          `/api/chat/threads/${encodeURIComponent(clampedJson.threadId)}/messages`,
+          { body: { projectId: managedProj, text: "Right project" } },
+        );
+        expect(rightProjSend.status).toBe(200);
+
+        // C7: GET /api/chat/threads excludes sideChat, subagent, workflowStep, and delegatedFrom.
+        const listedChat = makeThreadRecord({
+          id: "chat-listed",
+          projectId: managedProj,
+          title: "Listed Chat",
+        });
+        const sideChat = makeThreadRecord({
+          id: "chat-side",
+          projectId: managedProj,
+          title: "Side Chat",
+          lineage: {
+            rootThreadId: ThreadId.make("chat-listed"),
+            parentThreadId: ThreadId.make("chat-listed"),
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+        });
+        const subagentChat = makeThreadRecord({
+          id: "chat-subagent",
+          projectId: managedProj,
+          title: "Subagent Chat",
+          lineage: {
+            rootThreadId: ThreadId.make("chat-listed"),
+            parentThreadId: ThreadId.make("chat-listed"),
+            relationshipToParent: "subagent",
+          },
+        });
+        const workflowChat = makeThreadRecord({
+          id: "chat-workflow",
+          projectId: managedProj,
+          title: "Workflow Chat",
+          lineage: {
+            rootThreadId: ThreadId.make("chat-workflow"),
+            parentThreadId: null,
+            relationshipToParent: null,
+            workflowStep: true,
+          },
+        });
+        const delegatedChat = makeThreadRecord({
+          id: "chat-delegated",
+          projectId: managedProj,
+          title: "Delegated Chat",
+          delegatedFrom: {
+            environmentId: EnvironmentId.make("remote-env"),
+            threadId: ThreadId.make("remote-parent"),
+            title: "Remote Parent",
+          },
+        });
+        yield* managedHarness.eventSink.write({
+          events: [listedChat, sideChat, subagentChat, workflowChat, delegatedChat].map(
+            (thread) => ({
+              id: EventId.make(`evt:c7:${thread.id}`),
+              type: "thread.created" as const,
+              threadId: thread.id,
+              occurredAt: BASE_TIME,
+              payload: thread,
+            }),
+          ),
+        });
+        const listRes = yield* managedHarness.request(
+          "GET",
+          `/api/chat/threads?projectId=${encodeURIComponent(managedProj)}&status=all`,
+        );
+        expect(listRes.status).toBe(200);
+        const listJson = yield* jsonBody<{
+          readonly threads: ReadonlyArray<{ readonly id: string }>;
+        }>(listRes);
+        const listedIds = listJson.threads.map((t) => t.id);
+        expect(listedIds).toContain("chat-listed");
+        expect(listedIds).not.toContain("chat-side");
+        expect(listedIds).not.toContain("chat-subagent");
+        expect(listedIds).not.toContain("chat-workflow");
+        expect(listedIds).not.toContain("chat-delegated");
+
+        // C8: replaying a deleted thread's requestId returns HTTP 400 (not 500).
+        const toDeleteRes = yield* managedHarness.request("POST", "/api/chat/threads", {
+          body: { projectId: managedProj, title: "Will Delete", requestId: "delete-replay-1" },
+        });
+        expect(toDeleteRes.status).toBe(200);
+        const toDeleteJson = yield* jsonBody<CreateOrSendJson>(toDeleteRes);
+        yield* managedHarness.sql`
+          UPDATE orchestration_v2_projection_threads
+          SET deleted_at = ${DateTime.formatIso(BASE_TIME)}
+          WHERE thread_id = ${toDeleteJson.threadId}
+        `;
+        const deletedReplayRes = yield* managedHarness.request("POST", "/api/chat/threads", {
+          body: { projectId: managedProj, title: "Will Delete", requestId: "delete-replay-1" },
+        });
+        expect(deletedReplayRes.status).toBe(400);
+
+        // C8: concurrent POST /api/chat/threads sharing a requestId serialize cleanly.
+        const [concTitleOnly, concWithText] = yield* Effect.all(
+          [
+            managedHarness.request("POST", "/api/chat/threads", {
+              body: { projectId: managedProj, title: "Concurrent", requestId: "conc-req-1" },
+            }),
+            managedHarness.request("POST", "/api/chat/threads", {
+              body: {
+                projectId: managedProj,
+                title: "Concurrent",
+                text: "Initial message",
+                requestId: "conc-req-1",
+              },
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        // Whichever ran first succeeded (200); if title-only ran first, with-text gets 400;
+        // if with-text ran first, title-only replays the accepted launch (200) cleanly.
+        expect([200, 400]).toContain(concTitleOnly.status);
+        expect([200, 400]).toContain(concWithText.status);
+        expect(concTitleOnly.status === 200 || concWithText.status === 200).toBe(true);
       }),
     ),
 );

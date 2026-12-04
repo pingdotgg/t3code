@@ -21,6 +21,7 @@ export interface McpCredentialRequest {
   readonly browserToolsAvailable?: boolean;
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
   readonly subagent?: boolean;
+  readonly chatThread?: boolean;
 }
 
 export interface McpIssuedCredential {
@@ -144,6 +145,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           ...(request.capabilities ?? (browserToolsAvailable ? (["preview"] as const) : [])),
         ]),
         issuedAt: issuedAlive.wallMs,
+        chatThread: request.chatThread === true,
       };
       yield* SynchronizedRef.update(state, ({ records }) => {
         const next = new Map(records);

@@ -122,7 +122,6 @@ import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import * as ChatReplyTools from "../fork/chatMode/ChatReplyTools.ts";
-import { resolveChatThreadForMcpAuth } from "../fork/chatMode/ChatMcpAccess.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -411,7 +410,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.map(Option.getOrUndefined),
           );
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
-    const chatThread = yield* resolveChatThreadForMcpAuth(projections, limited);
     return {
       ...limited,
       linkedEnvironments,
@@ -420,7 +418,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
-      ...(chatThread === undefined ? {} : { chatThread }),
     };
   });
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.

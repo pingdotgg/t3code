@@ -1,92 +1,29 @@
 import {
   type ModelSelection,
   OrchestratorMcpFailure,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type Project as ProjectRecord,
   type ProjectId,
   type ProviderInteractionMode,
   type RuntimeMode,
   type ServerProvider,
-  T3_PROJECT_FILE_NAME,
   type TaskFolderError,
 } from "@t3tools/contracts";
-import {
-  resolveProjectFileBackedSetting,
-  resolveProjectSettings,
-} from "@t3tools/shared/projectSettings";
-import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 
 import { resolveRuntimeMode } from "../../mcp/delegatedTaskModes.ts";
 import * as OrchestrationMcp from "../../mcp/OrchestratorMcpService.ts";
 import { unavailable } from "../../mcp/threadAccess.ts";
+import {
+  defaultWorktreeStrategy,
+  projectFileThreadEnvMode,
+} from "../../mcp/toolkits/project/handlers.ts";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
-
-// Anchored to the fatal line: other diagnostics, such as a dubious-ownership refusal, quote the path.
-const NON_REPOSITORY_FATAL =
-  /^fatal: (?:not a git repository|gitfile does not point to a valid repository)/im;
-
-const projectFileThreadEnvMode = Effect.fn("ChatModeHttp.projectFileThreadEnvMode")(function* (
-  workspaceRoot: string,
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const contents = yield* fileSystem
-    .readFileString(`${workspaceRoot}/${T3_PROJECT_FILE_NAME}`)
-    .pipe(Effect.orElseSucceed(() => null));
-  return resolveProjectFileBackedSetting(
-    "defaultThreadEnvMode",
-    null,
-    contents === null ? null : parseT3ProjectFile(contents),
-  ).value;
-});
-
-const defaultWorktreeStrategy = Effect.fn("ChatModeHttp.defaultWorktreeStrategy")(function* (
-  workspaceRoot: string,
-): Effect.fn.Return<
-  OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined,
-  OrchestratorMcpFailure,
-  GitVcsDriver.GitVcsDriver
-> {
-  const git = yield* GitVcsDriver.GitVcsDriver;
-  const unreadable = new OrchestratorMcpFailure({
-    code: "orchestration_error",
-    message:
-      "Could not read the project's current branch for the new worktree. No thread was created. Retry later.",
-  });
-  const commit = yield* git
-    .execute({
-      operation: "chatModeHttp.defaultWorktreeStrategy",
-      cwd: workspaceRoot,
-      args: ["rev-parse", "--verify", "--quiet", "HEAD"],
-      allowNonZeroExit: true,
-      timeoutMs: 5_000,
-    })
-    .pipe(Effect.orElseSucceed(() => null));
-  if (commit?.exitCode === 1 || (commit !== null && NON_REPOSITORY_FATAL.test(commit.stderr))) {
-    return undefined;
-  }
-  if (commit?.exitCode !== 0) return yield* unreadable;
-  const head = yield* git
-    .execute({
-      operation: "chatModeHttp.defaultWorktreeStrategy",
-      cwd: workspaceRoot,
-      args: ["symbolic-ref", "--quiet", "--short", "HEAD"],
-      allowNonZeroExit: true,
-      timeoutMs: 5_000,
-    })
-    .pipe(Effect.orElseSucceed(() => null));
-  if (head?.exitCode === 1) return undefined;
-  const branch = head?.exitCode === 0 ? head.stdout.trim() : "";
-  if (branch.length === 0) return yield* unreadable;
-  return { type: "worktree" as const, baseRef: branch };
-});
 
 function worktreeCheckHint(
   error:
@@ -125,7 +62,10 @@ export const resolveChatHttpLaunchDefaults = Effect.fn("ChatModeHttp.resolveLaun
     readonly requestedModelSelection: ModelSelection | undefined;
   }) {
     const { projectId, project, replaying, launchedModel } = input;
-    const baseRuntimeMode: RuntimeMode = input.requestedRuntimeMode ?? "full-access";
+    const serverSettingsService = yield* ServerSettings.ServerSettingsService;
+    const maxRuntimeMode = serverSettingsService.managedPolicy?.limits?.maxRuntimeMode;
+    const baseRuntimeMode: RuntimeMode =
+      input.requestedRuntimeMode ?? maxRuntimeMode ?? "full-access";
     const interactionMode: ProviderInteractionMode = input.requestedInteractionMode ?? "default";
 
     let validatedModelSelection = input.requestedModelSelection;
@@ -140,7 +80,12 @@ export const resolveChatHttpLaunchDefaults = Effect.fn("ChatModeHttp.resolveLaun
         const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
           (candidate) => candidate.instanceId === instanceId,
         );
-        if (provider === undefined) return requestedSelection;
+        if (provider === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Provider instance '${instanceId}' is not configured.`,
+          });
+        }
         yield* OrchestrationMcp.requireAdvertisedModel(provider, model);
         const options = yield* OrchestrationMcp.validateModelOptions(
           provider,
@@ -172,8 +117,7 @@ export const resolveChatHttpLaunchDefaults = Effect.fn("ChatModeHttp.resolveLaun
     const projectSettings =
       replaying || project === undefined
         ? undefined
-        : yield* ServerSettings.ServerSettingsService.pipe(
-            Effect.flatMap((settings) => settings.getSettings),
+        : yield* serverSettingsService.getSettings.pipe(
             Effect.mapError(unavailable),
             Effect.map((settings) => resolveProjectSettings(settings, projectId, project).settings),
           );

@@ -21,6 +21,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -54,6 +55,7 @@ const makeLayer = (name: string) => {
   const layerDatabase = SqlitePersistence.layerMemory;
   return Layer.mergeAll(
     layerDatabase,
+    McpProviderSessions.layer,
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     ThreadForkService.layer,
@@ -76,7 +78,7 @@ const seedActiveRun = Effect.fn("chatReplyCommandsTest.seedActiveRun")(function*
   readonly providerThreadId: ProviderThreadId;
   readonly providerTurnId: ProviderTurnId;
   readonly sessionId: ProviderSessionId;
-  readonly status?: "running" | "completed";
+  readonly status?: "running" | "completed" | "rolled_back";
 }) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const userMessageId = MessageId.make(`user:${input.runId}`);
@@ -140,7 +142,7 @@ const seedActiveRun = Effect.fn("chatReplyCommandsTest.seedActiveRun")(function*
       status: input.status ?? "running",
       requestedAt: now,
       startedAt: now,
-      completedAt: input.status === "completed" ? now : null,
+      completedAt: input.status === "completed" || input.status === "rolled_back" ? now : null,
       checkpointId: null,
       contextHandoffId: null,
     },
@@ -434,6 +436,118 @@ it.effect(
         })
         .pipe(Effect.flip);
       assert.equal(invalidEdit._tag, "OrchestratorCommandRejectedError");
+
+      // C3: editing a reply whose owning run was rolled back is rejected.
+      const rolledBackRunId = RunId.make("run:chat:rolled-back");
+      const rolledBackNodeId = NodeId.make("node:chat:rolled-back");
+      const rolledBackReplyId = MessageId.make(`${CHAT_REPLY_MESSAGE_ID_PREFIX}rolled-back`);
+      const rolledBackTurnItemId = TurnItemId.make(`${CHAT_REPLY_TURN_ITEM_ID_PREFIX}rolled-back`);
+      yield* seedActiveRun({
+        threadId,
+        runId: rolledBackRunId,
+        ordinal: 3,
+        nodeId: rolledBackNodeId,
+        attemptId: RunAttemptId.make("attempt:chat:3"),
+        providerThreadId,
+        providerTurnId: ProviderTurnId.make("pturn:chat:3"),
+        sessionId: ProviderSessionId.make("session:chat:3"),
+      });
+      yield* orchestrator.dispatch({
+        type: "chat.reply.publish",
+        commandId: CommandId.make("cmd:publish-before-rollback"),
+        threadId,
+        runId: rolledBackRunId,
+        nodeId: rolledBackNodeId,
+        messageId: rolledBackReplyId,
+        turnItemId: rolledBackTurnItemId,
+        text: "Will be rolled back",
+        attachments: [],
+      });
+      yield* seedActiveRun({
+        threadId,
+        runId: rolledBackRunId,
+        ordinal: 3,
+        nodeId: rolledBackNodeId,
+        attemptId: RunAttemptId.make("attempt:chat:3"),
+        providerThreadId,
+        providerTurnId: ProviderTurnId.make("pturn:chat:3"),
+        sessionId: ProviderSessionId.make("session:chat:3"),
+        status: "rolled_back",
+      });
+      const rolledBackEdit = yield* orchestrator
+        .dispatch({
+          type: "chat.reply.edit",
+          commandId: CommandId.make("cmd:edit-rolled-back"),
+          threadId,
+          runId: run2,
+          messageId: rolledBackReplyId,
+          text: "Should not resurrect rolled-back reply",
+        })
+        .pipe(Effect.flip);
+      assert.equal(rolledBackEdit._tag, "OrchestratorCommandRejectedError");
+
+      // C5: lock-checked expectedProviderSessionId rejects cleared or rotated sessions.
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const lockedReplyId = MessageId.make(`${CHAT_REPLY_MESSAGE_ID_PREFIX}locked`);
+      const lockedTurnItemId = TurnItemId.make(`${CHAT_REPLY_TURN_ITEM_ID_PREFIX}locked`);
+      const rejectedNoSession = yield* orchestrator
+        .dispatch({
+          type: "chat.reply.publish",
+          commandId: CommandId.make("cmd:publish-no-session"),
+          threadId,
+          runId: run2,
+          nodeId: node2,
+          messageId: lockedReplyId,
+          turnItemId: lockedTurnItemId,
+          text: "No active session",
+          attachments: [],
+          expectedProviderSessionId: "mcp-session-active",
+        })
+        .pipe(Effect.flip);
+      assert.equal(rejectedNoSession._tag, "OrchestratorCommandRejectedError");
+
+      yield* mcpSessions.set({
+        environmentId: "env-chat-cmd" as never,
+        threadId,
+        providerSessionId: "mcp-session-active",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer active",
+        browserToolsAvailable: false,
+      });
+      yield* orchestrator.dispatch({
+        type: "chat.reply.publish",
+        commandId: CommandId.make("cmd:publish-active-session"),
+        threadId,
+        runId: run2,
+        nodeId: node2,
+        messageId: lockedReplyId,
+        turnItemId: lockedTurnItemId,
+        text: "Active session reply",
+        attachments: [],
+        expectedProviderSessionId: "mcp-session-active",
+      });
+      yield* mcpSessions.set({
+        environmentId: "env-chat-cmd" as never,
+        threadId,
+        providerSessionId: "mcp-session-rotated",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer rotated",
+        browserToolsAvailable: false,
+      });
+      const rejectedStaleEdit = yield* orchestrator
+        .dispatch({
+          type: "chat.reply.edit",
+          commandId: CommandId.make("cmd:edit-stale-session"),
+          threadId,
+          runId: run2,
+          messageId: lockedReplyId,
+          text: "Stale session edit",
+          expectedProviderSessionId: "mcp-session-active",
+        })
+        .pipe(Effect.flip);
+      assert.equal(rejectedStaleEdit._tag, "OrchestratorCommandRejectedError");
     }).pipe(Effect.provide(makeLayer("chat-replies"))),
 );
 

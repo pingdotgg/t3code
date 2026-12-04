@@ -51,8 +51,6 @@ const MAX_MIME_TYPE_CHARS = 100;
 const READ_CHUNK_BYTES = 64 * 1024;
 const HAS_NATIVE_O_NOFOLLOW =
   typeof NodeFS.constants.O_NOFOLLOW === "number" && NodeFS.constants.O_NOFOLLOW !== 0;
-const HAS_NATIVE_O_DIRECTORY =
-  typeof NodeFS.constants.O_DIRECTORY === "number" && NodeFS.constants.O_DIRECTORY !== 0;
 
 interface AttachmentFsOps {
   readonly hasNoFollow: boolean;
@@ -110,7 +108,7 @@ function ancestorDirsWithinRoot(
   const rel = path.relative(root, targetDir);
   if (rel === "") return [root];
   if (path.isAbsolute(rel)) return null;
-  const segments = rel.split(/[\\/]+/).filter((segment) => segment.length > 0);
+  const segments = rel.split(path.sep).filter((segment) => segment.length > 0);
   if (segments.some((segment) => segment === "." || segment === "..")) return null;
   const dirs: Array<string> = [root];
   let current = root;
@@ -121,43 +119,23 @@ function ancestorDirsWithinRoot(
   return dirs;
 }
 
-async function snapshotAncestorsNoFollow(
+async function verifyAncestorsNoSymlink(
   dirs: ReadonlyArray<string>,
   fsOps: AttachmentFsOps,
-): Promise<ReadonlyArray<{ readonly dir: string; readonly dev: number; readonly ino: number }>> {
-  const snapshots: Array<{ readonly dir: string; readonly dev: number; readonly ino: number }> = [];
+): Promise<void> {
   for (const dir of dirs) {
-    if (fsOps.hasNoFollow && HAS_NATIVE_O_DIRECTORY) {
-      const dirFlags =
-        NodeFS.constants.O_RDONLY | NodeFS.constants.O_DIRECTORY | NodeFS.constants.O_NOFOLLOW;
-      const dirHandle = await fsOps.open(dir, dirFlags);
-      try {
-        const stat = await dirHandle.stat();
-        if (!stat.isDirectory()) {
-          const error = new Error("Not a directory") as NodeJS.ErrnoException;
-          error.code = "ENOTDIR";
-          throw error;
-        }
-        snapshots.push({ dir, dev: stat.dev, ino: stat.ino });
-      } finally {
-        await dirHandle.close().catch(() => undefined);
-      }
-    } else {
-      const stat = await fsOps.lstat(dir);
-      if (stat.isSymbolicLink()) {
-        const error = new Error("Symlink ancestor") as NodeJS.ErrnoException;
-        error.code = "ELOOP";
-        throw error;
-      }
-      if (!stat.isDirectory()) {
-        const error = new Error("Not a directory") as NodeJS.ErrnoException;
-        error.code = "ENOTDIR";
-        throw error;
-      }
-      snapshots.push({ dir, dev: stat.dev, ino: stat.ino });
+    const stat = await fsOps.lstat(dir);
+    if (stat.isSymbolicLink()) {
+      const error = new Error("Symlink ancestor") as NodeJS.ErrnoException;
+      error.code = "ELOOP";
+      throw error;
+    }
+    if (!stat.isDirectory()) {
+      const error = new Error("Not a directory") as NodeJS.ErrnoException;
+      error.code = "ENOTDIR";
+      throw error;
     }
   }
-  return snapshots;
 }
 
 function fsErrorCode(cause: unknown): string | undefined {
@@ -407,18 +385,6 @@ export const ingestChatReplyAttachments = Effect.fn("ChatReplyAttachments.ingest
                     });
                   }
 
-                  const beforeAncestors = yield* Effect.tryPromise({
-                    try: () => snapshotAncestorsNoFollow(ancestors, fsOps),
-                    catch: (cause) =>
-                      new ChatReplyAttachmentError({
-                        message:
-                          fsErrorCode(cause) === "ELOOP"
-                            ? `Attachment path '${rawPath}' cannot traverse a symlink.`
-                            : `Attachment path '${rawPath}' changed while opening.`,
-                        cause,
-                      }),
-                  });
-
                   const pathStat = yield* Effect.tryPromise({
                     try: () => fsOps.lstat(canonicalPath),
                     catch: (cause) =>
@@ -442,8 +408,8 @@ export const ingestChatReplyAttachments = Effect.fn("ChatReplyAttachments.ingest
                     });
                   }
 
-                  const afterAncestors = yield* Effect.tryPromise({
-                    try: () => snapshotAncestorsNoFollow(ancestors, fsOps),
+                  yield* Effect.tryPromise({
+                    try: () => verifyAncestorsNoSymlink(ancestors, fsOps),
                     catch: (cause) =>
                       new ChatReplyAttachmentError({
                         message:
@@ -461,15 +427,7 @@ export const ingestChatReplyAttachments = Effect.fn("ChatReplyAttachments.ingest
                         cause,
                       }),
                   });
-                  if (
-                    dirRealPath !== canonicalDir ||
-                    afterAncestors.length !== beforeAncestors.length ||
-                    afterAncestors.some(
-                      (entry, index) =>
-                        entry.dev !== beforeAncestors[index]!.dev ||
-                        entry.ino !== beforeAncestors[index]!.ino,
-                    )
-                  ) {
+                  if (dirRealPath !== canonicalDir) {
                     return yield* new ChatReplyAttachmentError({
                       message: `Attachment path '${rawPath}' changed while opening.`,
                     });

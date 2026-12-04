@@ -30,9 +30,11 @@ import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import { dispatchFailure, unavailable } from "../../mcp/threadAccess.ts";
 import * as AttachmentClaims from "../../orchestration-v2/AttachmentClaims.ts";
+import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import type { OrchestratorV2Error } from "../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { dispatchWasNotAccepted } from "../../orchestration-v2/ThreadMessageIntake.ts";
+import * as OrchestrationCommandReceipts from "../../persistence/OrchestrationCommandReceipts.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ChatMcpAccess from "./ChatMcpAccess.ts";
@@ -143,17 +145,40 @@ function stableCommandId(input: {
 const deterministicReplyKey = Effect.fn("ChatReplyTools.deterministicReplyKey")(function* (
   threadId: ThreadId,
   requestNamespace: string,
-  providerSessionId: string,
   clientRequestId: string,
 ) {
   const digest = yield* Digest.Digest;
-  const payload = [threadId, requestNamespace, providerSessionId, clientRequestId]
-    .map(stablePart)
-    .join(":");
+  const payload = [threadId, requestNamespace, clientRequestId].map(stablePart).join(":");
   const bytes = yield* digest
     .digest(Digest.sha256, new TextEncoder().encode(payload))
     .pipe(Effect.orDie);
   return Hex.encode(bytes).slice(0, 24);
+});
+
+const readThreadReceipt = Effect.fn("ChatReplyTools.readThreadReceipt")(function* (
+  commandId: CommandId,
+) {
+  const receipts = yield* Effect.serviceOption(CommandReceiptStore.CommandReceiptStoreV2);
+  if (Option.isSome(receipts)) {
+    return yield* receipts.value
+      .getByCommandId(commandId)
+      .pipe(Effect.map(Option.map((receipt) => ({ status: receipt.status }))));
+  }
+  const repository = yield* Effect.serviceOption(
+    OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository,
+  );
+  if (Option.isSome(repository)) {
+    return yield* repository.value
+      .getByCommandId({ commandId })
+      .pipe(
+        Effect.map((found) =>
+          Option.filter(found, (receipt) => receipt.aggregateKind === "thread").pipe(
+            Option.map((receipt) => ({ status: receipt.status })),
+          ),
+        ),
+      );
+  }
+  return yield* Effect.fail("CommandReceiptStore is unavailable.");
 });
 
 function chatReplyDispatchFailure(
@@ -184,18 +209,7 @@ export const refuseSendToUserInChatThread = Effect.fn(
   "ChatReplyTools.refuseSendToUserInChatThread",
 )(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
-  if (scope.thread === undefined || scope.chatThread === false) return;
-  if (scope.chatThread === true) {
-    return yield* new OrchestratorMcpFailure({
-      code: "invalid_request",
-      message: "Use `chat_reply` in Chat threads instead of `send_to_user`.",
-    });
-  }
-  const threads = yield* ThreadManagementService.ThreadManagementService;
-  const shell = yield* threads
-    .getThreadShell(scope.thread.threadId)
-    .pipe(Effect.mapError(unavailable));
-  if (shell !== null && isChatThread(shell)) {
+  if (scope.thread !== undefined && scope.chatThread === true) {
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message: "Use `chat_reply` in Chat threads instead of `send_to_user`.",
@@ -214,7 +228,7 @@ const resolveActiveChatRun = Effect.fn("ChatReplyTools.resolveActiveChatRun")(fu
   if (Option.isSome(mcpSessions)) {
     const activeSession = yield* mcpSessions.value.read(threadId);
     if (
-      activeSession !== undefined &&
+      activeSession === undefined ||
       activeSession.providerSessionId !== threadScope.thread.providerSessionId
     ) {
       return yield* new OrchestratorMcpFailure({
@@ -278,27 +292,24 @@ const handlers = {
         yield* resolveActiveChatRun(CHAT_REPLY_TOOL_NAME);
       const random = yield* SecureRandom.SecureRandom;
       const requestKey = input.clientRequestId ?? (yield* random.uuidV4());
-      const sessionScope = scope.thread.providerSessionId;
       const commandId = stableCommandId({
         scope,
         operation: "chat-reply-publish",
-        requestKey: `${sessionScope}:${requestKey}`,
+        requestKey,
       });
       const replyKey =
         input.clientRequestId === undefined
           ? requestKey
-          : yield* deterministicReplyKey(
-              thread.id,
-              scope.requestNamespace,
-              sessionScope,
-              input.clientRequestId,
-            );
+          : yield* deterministicReplyKey(thread.id, scope.requestNamespace, input.clientRequestId);
       const messageId = MessageId.make(`${CHAT_REPLY_MESSAGE_ID_PREFIX}${replyKey}`);
       const turnItemId = chatReplyTurnItemIdForMessageId(messageId);
 
       const replayingWithPaths =
         paths.length > 0 && input.clientRequestId !== undefined
-          ? yield* threads.hasReceipt(commandId).pipe(Effect.orElseSucceed(() => false))
+          ? yield* readThreadReceipt(commandId).pipe(
+              Effect.map(Option.isSome),
+              Effect.mapError(unavailable),
+            )
           : false;
 
       let workspaceRoot: string | undefined;
@@ -344,6 +355,7 @@ const handlers = {
           turnItemId,
           text,
           attachments: ingested.attachments,
+          expectedProviderSessionId: scope.thread.providerSessionId,
         })
         .pipe(
           Effect.tap((result) =>
@@ -362,8 +374,11 @@ const handlers = {
           Effect.onInterrupt(() =>
             ingested.writtenPaths.length === 0
               ? Effect.void
-              : threads.hasReceipt(commandId).pipe(
-                  Effect.orElseSucceed(() => false),
+              : readThreadReceipt(commandId).pipe(
+                  Effect.map(
+                    (receipt) => Option.isSome(receipt) && receipt.value.status === "accepted",
+                  ),
+                  Effect.orElseSucceed(() => true),
                   Effect.flatMap((committed) =>
                     committed
                       ? Effect.void
@@ -409,7 +424,7 @@ const handlers = {
       const commandId = stableCommandId({
         scope,
         operation: "chat-reply-edit",
-        requestKey: `${scope.thread.providerSessionId}:${input.id}:${requestKey}`,
+        requestKey: `${input.id}:${requestKey}`,
       });
 
       yield* threads
@@ -420,6 +435,7 @@ const handlers = {
           runId: run.id,
           messageId: input.id,
           text: input.text,
+          expectedProviderSessionId: scope.thread.providerSessionId,
         })
         .pipe(Effect.mapError(chatReplyDispatchFailure));
 

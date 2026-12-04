@@ -13,13 +13,10 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "delegate_task",
   "task_status",
   TOOL_SEARCH,
-]);
-
-const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([
-  ...DIRECT_TOOLS,
-  TOOL_CALL,
   ...CHAT_REPLY_DIRECT_TOOLS,
 ]);
+
+const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([...DIRECT_TOOLS, TOOL_CALL]);
 
 const MAX_RESULTS = 10;
 // Antigravity caps inline MCP tool results around 10 KB; stay comfortably under it so JSON schemas never truncate.

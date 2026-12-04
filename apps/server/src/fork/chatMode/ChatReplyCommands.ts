@@ -16,8 +16,10 @@ import {
   type NodeId,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 
@@ -182,11 +184,12 @@ function planChatReplyEdit(input: {
   readonly command: Extract<OrchestrationV2InternalCommand, { readonly type: "chat.reply.edit" }>;
   readonly thread: OrchestrationV2AppThread;
   readonly run: OrchestrationV2Run | undefined;
+  readonly owningRun: OrchestrationV2Run | undefined;
   readonly existingMessage: OrchestrationV2ConversationMessage | undefined;
   readonly existingTurnItem: OrchestrationV2TurnItem | undefined;
   readonly now: DateTime.Utc;
 }): ChatReplyPlanResult {
-  const { command, thread, run, existingMessage, existingTurnItem, now } = input;
+  const { command, thread, run, owningRun, existingMessage, existingTurnItem, now } = input;
   if (thread.deletedAt !== null) {
     return { ok: false, reason: `Thread ${command.threadId} is deleted.` };
   }
@@ -212,6 +215,12 @@ function planChatReplyEdit(input: {
     !isChatReplyMessageId(existingMessage.id)
   ) {
     return { ok: false, reason: `Chat reply ${command.messageId} was not found.` };
+  }
+  if (owningRun === undefined || owningRun.status === "rolled_back") {
+    return {
+      ok: false,
+      reason: `Chat reply ${command.messageId} belongs to a rolled-back or missing run and cannot be edited.`,
+    };
   }
   if (
     existingTurnItem === undefined ||
@@ -319,11 +328,27 @@ const planChatReplyCommand = Effect.fn("chatMode.planChatReplyCommand")(function
       itemId: turnItemId,
     }),
   ]);
+  const run = projection.runs.find((candidate) => candidate.id === command.runId);
+  const existingMessage = projection.messages.find(
+    (candidate) => candidate.id === command.messageId,
+  );
+  let owningRun: OrchestrationV2Run | undefined;
+  if (existingMessage !== undefined && existingMessage.runId !== null) {
+    if (existingMessage.runId === command.runId) {
+      owningRun = run;
+    } else {
+      const ownerProjection = yield* projectionStore.getThreadRecords(command.threadId, ["runs"], {
+        runIds: [existingMessage.runId],
+      });
+      owningRun = ownerProjection.runs.find((candidate) => candidate.id === existingMessage.runId);
+    }
+  }
   return planChatReplyEdit({
     command,
     thread: projection.thread,
-    run: projection.runs.find((candidate) => candidate.id === command.runId),
-    existingMessage: projection.messages.find((candidate) => candidate.id === command.messageId),
+    run,
+    owningRun,
+    existingMessage,
     existingTurnItem: existingTurnItem ?? undefined,
     now,
   });
@@ -344,6 +369,20 @@ export const dispatchChatReplyCommand = Effect.fn("orchestrationV2.dispatch.chat
   readonly onProjectionError: (cause: unknown) => EProjection;
   readonly onRejected: (cause: string) => ERejected;
 }) {
+  if (input.command.expectedProviderSessionId !== undefined) {
+    const mcpSessions = yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions);
+    const activeSession = Option.isSome(mcpSessions)
+      ? yield* mcpSessions.value.read(input.command.threadId)
+      : undefined;
+    if (
+      activeSession === undefined ||
+      activeSession.providerSessionId !== input.command.expectedProviderSessionId
+    ) {
+      return yield* Effect.fail(
+        input.onRejected("This MCP provider session is no longer active for this thread."),
+      );
+    }
+  }
   const planned = yield* planChatReplyCommand({
     command: input.command,
     projectionStore: input.projectionStore,
