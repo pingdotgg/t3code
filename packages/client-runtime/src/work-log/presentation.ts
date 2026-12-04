@@ -1,6 +1,7 @@
 import {
   isOrchestrationV2WorkActive,
   isToolLifecycleItemType,
+  isViewedImageAttachmentId,
   type AssetResource,
   type RuntimeItemStatus,
   type ToolActivitySource,
@@ -100,6 +101,7 @@ export interface WorkLogPresentationEntry {
   readonly rawCommand?: string;
   readonly detail?: string;
   readonly viewedImagePath?: string;
+  readonly viewedImageAttachmentId?: string;
   readonly changedFiles?: ReadonlyArray<string>;
   readonly toolTitle?: string;
   readonly toolData?: unknown;
@@ -517,38 +519,46 @@ function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
     : null;
 }
 
-/** Distinct images the agent opened across a tool group, in viewing order. */
-export function workEntriesViewedImagePaths(
-  entries: ReadonlyArray<WorkLogPresentationEntry>,
-): string[] {
-  return workEntriesViewedImages(entries).flatMap(({ path, pending }) => (pending ? [] : path));
-}
-
 export interface ViewedImage {
   readonly path: string;
   /** Only running Reads opened it, so its file may not exist yet; show a placeholder, not a request. */
   readonly pending: boolean;
+  /** Server-side snapshot captured at Read completion, when available. */
+  readonly attachmentId?: string;
 }
 
-/** {@link workEntriesViewedImagePaths}, plus the images a running Read is opening. */
+/** Distinct images the agent opened across a tool group, plus images a running Read is opening. */
 export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {
-  const pendingByPath = new Map<string, boolean>();
+  const byPath = new Map<string, ViewedImage>();
   for (const entry of entries) {
     if (entry.toolLifecycleStatus === "failed") continue;
     const path = viewedImagePathOf(entry);
     if (path === null) continue;
     const pending = entry.toolLifecycleStatus === "inProgress";
-    pendingByPath.set(path, (pendingByPath.get(path) ?? true) && pending);
+    const existing = byPath.get(path);
+    if (pending) {
+      if (existing === undefined) {
+        byPath.set(path, { path, pending: true });
+      }
+      continue;
+    }
+    const attachmentId = entry.viewedImageAttachmentId ?? existing?.attachmentId;
+    byPath.set(path, {
+      path,
+      pending: false,
+      ...(attachmentId === undefined ? {} : { attachmentId }),
+    });
   }
-  return [...pendingByPath].map(([path, pending]) => ({ path, pending }));
+  return [...byPath.values()];
 }
 
 export interface ViewedImageAsset {
-  readonly resource: Extract<AssetResource, { readonly _tag: "media-file" }>;
+  readonly resource: Extract<AssetResource, { readonly _tag: "media-file" | "attachment" }>;
   readonly alt: string;
   readonly srcFragment: string;
+  readonly sourcePath: string;
 }
 
 /**
@@ -564,6 +574,7 @@ export function resolveViewedImageAsset(
   input: {
     readonly threadId: ThreadId;
     readonly workspaceRoot?: string | null | undefined;
+    readonly attachmentId?: string | undefined;
   },
 ): ViewedImageAsset | null {
   const source = viewedImageMarkdownSource(path);
@@ -580,7 +591,27 @@ export function resolveViewedImageAsset(
     resolvedFilePath,
   });
   if (media === null || media.access !== "environment") return null;
-  return { resource: media.resource, alt: media.name, srcFragment: media.srcFragment };
+  const attachmentId = input.attachmentId?.trim();
+  if (attachmentId !== undefined && isViewedImageAttachmentId(attachmentId)) {
+    // The attachment resource caps fileName at 255; it only names downloads and flags SVGs.
+    const fileName = media.name.trim();
+    return {
+      resource: {
+        _tag: "attachment",
+        attachmentId,
+        ...(fileName.length > 0 && fileName.length <= 255 ? { fileName } : {}),
+      },
+      alt: media.name,
+      srcFragment: media.srcFragment,
+      sourcePath: media.resource.path,
+    };
+  }
+  return {
+    resource: media.resource,
+    alt: media.name,
+    srcFragment: media.srcFragment,
+    sourcePath: media.resource.path,
+  };
 }
 
 function toolGroupEntryFiles(

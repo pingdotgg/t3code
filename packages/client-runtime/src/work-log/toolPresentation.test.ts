@@ -48,7 +48,19 @@ describe("extractToolActivityPresentation", () => {
 
   it("retains valid image paths independently of redacted output", () => {
     expect(
-      extractToolActivityPresentation({ viewedImagePath: " /workspace/reference.webp " }),
+      extractToolActivityPresentation({
+        viewedImagePath: " /workspace/reference.webp ",
+        viewedImageAttachmentId: " _viewed-thread-11111111-2222-3333-4444-555555555555 ",
+      }),
+    ).toEqual({
+      viewedImagePath: "/workspace/reference.webp",
+      viewedImageAttachmentId: "_viewed-thread-11111111-2222-3333-4444-555555555555",
+    });
+    expect(
+      extractToolActivityPresentation({
+        viewedImagePath: "/workspace/reference.webp",
+        viewedImageAttachmentId: "thread-1-11111111-2222-3333-4444-555555555555",
+      }),
     ).toEqual({ viewedImagePath: "/workspace/reference.webp" });
     for (const viewedImagePath of [
       "/workspace/README.md",

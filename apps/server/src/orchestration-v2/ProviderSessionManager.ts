@@ -53,6 +53,7 @@ import {
   providerTurnsTotal,
   withMetrics,
 } from "../observability/Metrics.ts";
+import * as ViewedImageSnapshot from "../assets/ViewedImageSnapshot.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -535,6 +536,7 @@ export const layerWithOptions = (
       >(new Map());
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const viewedImageSnapshot = yield* ViewedImageSnapshot.ViewedImageSnapshot;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const agentScope = yield* AgentScope;
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
@@ -3346,6 +3348,51 @@ export const layerWithOptions = (
               ),
               Effect.andThen(
                 Effect.gen(function* () {
+                  // Capture viewed-image snapshots once before subscriber fanout and batch coalescing
+                  // so path-only providers keep images deleted mid-turn and sibling runs cannot race.
+                  let deliveredEvent = event;
+                  if (
+                    event.type === "turn_item.updated" &&
+                    event.turnItem.type === "dynamic_tool" &&
+                    event.turnItem.viewedImagePath !== undefined &&
+                    event.turnItem.viewedImageAttachmentId === undefined
+                  ) {
+                    if (
+                      event.turnItem.status !== "pending" &&
+                      event.turnItem.status !== "running" &&
+                      event.turnItem.status !== "completed"
+                    ) {
+                      yield* viewedImageSnapshot.dropPrefetch({
+                        threadId: event.turnItem.threadId,
+                        itemId: event.turnItem.id,
+                      });
+                    } else if ((yield* Ref.get(entry.eventSubscribers)).size > 0) {
+                      if (event.turnItem.status === "running") {
+                        yield* viewedImageSnapshot.prefetch({
+                          threadId: event.turnItem.threadId,
+                          itemId: event.turnItem.id,
+                          viewedImagePath: event.turnItem.viewedImagePath,
+                          output: event.turnItem.output,
+                        });
+                      } else if (event.turnItem.status === "completed") {
+                        const attachmentId = yield* viewedImageSnapshot.snapshot({
+                          threadId: event.turnItem.threadId,
+                          itemId: event.turnItem.id,
+                          viewedImagePath: event.turnItem.viewedImagePath,
+                          output: event.turnItem.output,
+                        });
+                        if (attachmentId !== null) {
+                          deliveredEvent = {
+                            ...event,
+                            turnItem: {
+                              ...event.turnItem,
+                              viewedImageAttachmentId: attachmentId,
+                            },
+                          };
+                        }
+                      }
+                    }
+                  }
                   if (
                     event.type === "provider_thread.updated" &&
                     event.providerThread.status === "error"
@@ -3385,7 +3432,7 @@ export const layerWithOptions = (
                           providerSessionId: entry.runtime.providerSessionId,
                           providerInstanceId: entry.runtime.instanceId,
                           threadId,
-                          event,
+                          event: deliveredEvent,
                         })
                         .pipe(
                           Effect.mapError(
@@ -3402,7 +3449,10 @@ export const layerWithOptions = (
                     yield* releaseLiveOutput;
                     return;
                   }
-                  yield* publishToSubscribers(entry.eventSubscribers, { type: "event", event });
+                  yield* publishToSubscribers(entry.eventSubscribers, {
+                    type: "event",
+                    event: deliveredEvent,
+                  });
                   yield* releaseLiveOutput;
                 }),
               ),

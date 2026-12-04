@@ -477,7 +477,25 @@ it.effect.each(["sqlite"] as const)(
           ],
         },
       });
+      const viewedImageId = "_viewed-thread-completion-reads-1c9f6c1e-3c1d-4f7a-9d2e-5a6b7c8d9e0f";
+      yield* store.apply({
+        id: EventId.make("attachment:viewed-image-event"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: {
+          ...item,
+          id: TurnItemId.make("attachment:viewed-image"),
+          type: "dynamic_tool",
+          toolName: "Read",
+          viewedImagePath: "/tmp/shot.png",
+          viewedImageAttachmentId: viewedImageId,
+          input: { path: "/tmp/shot.png" },
+        },
+      });
       assert.deepEqual((yield* store.getThreadAttachmentIds(threadId)).toSorted(), [
+        viewedImageId,
         "answer-document",
         "answer-image",
         "attachment:old",

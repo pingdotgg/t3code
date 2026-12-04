@@ -5,7 +5,7 @@ import { type ToolActivityIcon } from "@t3tools/contracts";
 import {
   liveThoughtLine,
   resolveViewedImageAsset,
-  workEntriesViewedImagePaths,
+  workEntriesViewedImages,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import { useAssetUrls } from "~/assets/assetUrls";
@@ -139,10 +139,12 @@ function useWorkGroupViewedImages(
   const gt = useGT();
   const fallbackName = gt({ context: "fallback name of an image without alt text" })`image`;
   const viewed = threadRef
-    ? workEntriesViewedImagePaths(groupedEntries).flatMap((path) => {
+    ? workEntriesViewedImages(groupedEntries).flatMap(({ path, pending, attachmentId }) => {
+        if (pending) return [];
         const asset = resolveViewedImageAsset(path, {
           threadId: threadRef.threadId,
           workspaceRoot,
+          attachmentId,
         });
         return asset ? [{ path, asset }] : [];
       })
@@ -168,6 +170,8 @@ function useWorkGroupViewedImages(
           kind: "image",
           name: asset.alt || fallbackName,
           src,
+          sourcePath: asset.sourcePath,
+          threadId: threadRef?.threadId,
           workspaceRoot,
         }),
       },

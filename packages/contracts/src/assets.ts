@@ -79,6 +79,26 @@ export const AssetResource = Schema.Union([
 ]);
 export type AssetResource = typeof AssetResource.Type;
 
+export const VIEWED_IMAGE_ATTACHMENT_PREFIX = "_viewed-";
+
+/**
+ * Viewed-image snapshots are copies of host files an agent read, so they keep the same
+ * `filesystem:read` authorization requirement as live `media-file` previews.
+ */
+export function isViewedImageAttachmentId(attachmentId: string): boolean {
+  return attachmentId.trim().toLowerCase().startsWith(VIEWED_IMAGE_ATTACHMENT_PREFIX);
+}
+
+export function isFilesystemReadAssetResource(resource: AssetResource): boolean {
+  return (
+    resource._tag === "workspace-file" ||
+    resource._tag === "media-file" ||
+    resource._tag === "draft-workspace-file" ||
+    (resource._tag === "attachment" && isViewedImageAttachmentId(resource.attachmentId)) ||
+    (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
+  );
+}
+
 export const AssetCreateUrlInput = Schema.Struct({
   resource: AssetResource,
 });

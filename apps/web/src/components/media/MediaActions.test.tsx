@@ -88,12 +88,24 @@ const denied: Pick<AuthSessionState, "authenticated" | "scopes"> = {
   scopes: [],
 };
 
-function hostSource(_tag: "workspace-file" | "media-file" = "media-file"): MediaActionSource {
+function hostSource(
+  kind: "workspace-file" | "media-file" | "viewed-image-attachment" = "media-file",
+): MediaActionSource {
   return {
     kind: "image",
     name: "image.png",
     src: null,
-    asset: { environmentId, resource: { _tag, threadId, path: "/repo/image.png" } },
+    asset: {
+      environmentId,
+      resource:
+        kind === "viewed-image-attachment"
+          ? {
+              _tag: "attachment",
+              attachmentId: "_viewed-thread-1-11111111-2222-3333-4444-555555555555",
+              fileName: "image.png",
+            }
+          : { _tag: kind, threadId, path: "/repo/image.png" },
+    },
     reference: { kind: "file", path: "/repo/image.png", relativePath: "image.png" },
     onOpenFile: state.openFile,
   };
@@ -144,7 +156,7 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it.each(["workspace-file", "media-file"] as const)(
+it.each(["workspace-file", "media-file", "viewed-image-attachment"] as const)(
   "disables denied %s byte actions and prevents imperative requests",
   async (_tag) => {
     const source = hostSource(_tag);

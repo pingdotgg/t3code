@@ -15,6 +15,7 @@ import {
   type AssetResource,
   type ContextMenuItem,
   type EnvironmentId,
+  isViewedImageAttachmentId,
   sessionGrantsScope,
   type SessionGrantInput,
   type ContextMenuSource,
@@ -63,7 +64,10 @@ function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
 export function useMediaActions(source: MediaActionSource) {
   const hostEnvironmentId =
     source.asset &&
-    (source.asset.resource._tag === "workspace-file" || source.asset.resource._tag === "media-file")
+    (source.asset.resource._tag === "workspace-file" ||
+      source.asset.resource._tag === "media-file" ||
+      (source.asset.resource._tag === "attachment" &&
+        isViewedImageAttachmentId(source.asset.resource.attachmentId)))
       ? source.asset.environmentId
       : null;
   const fileSession = useEnvironmentQuery(

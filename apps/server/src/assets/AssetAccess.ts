@@ -428,13 +428,16 @@ const readImageDimensionsFromHeader = (filePath: string) =>
     Effect.orElseSucceed((): ImageDimensions | null => null),
   );
 
-const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMediaFileAsset")(
+const expandMediaFilePath = Effect.fn("AssetAccess.expandMediaFilePath")(function* (
+  rawPath: string,
+) {
+  return expandHomePath(yield* toHostDrivePath(rawPath), yield* HostProcess.HomeDirectory);
+});
+
+const resolveGuardedCanonicalFile = Effect.fn("AssetAccess.resolveGuardedCanonicalFile")(
   function* (input: {
     readonly requestedPath: string;
-    readonly expectedCanonicalPath?: string;
     readonly workspaceRoot: string | undefined;
-    readonly resource: AssetResource;
-    readonly expiresAt: number;
   }) {
     const path = yield* Path.Path;
     // Resolving a network path makes Windows sign in to its host with the
@@ -447,12 +450,54 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
       (input.workspaceRoot === undefined ||
         !isWithinRoot(path, requestedPath, path.resolve(input.workspaceRoot)))
     ) {
-      return yield* new AssetWorkspaceAssetNotFoundError({
-        resource: input.resource,
-        checkedPath: input.requestedPath,
-      });
+      return null;
     }
-    const canonicalFile = yield* resolveCanonicalFile(requestedPath).pipe(
+    return yield* resolveCanonicalFile(requestedPath);
+  },
+);
+
+export const resolveCanonicalMediaFilePath = Effect.fn("AssetAccess.resolveCanonicalMediaFilePath")(
+  function* <E = never, R = never>(input: {
+    readonly rawPath: string;
+    readonly resolveWorkspaceRoot: Effect.Effect<string | undefined, E, R>;
+  }) {
+    const path = yield* Path.Path;
+    let requestedPath = yield* expandMediaFilePath(input.rawPath);
+    const relative = !path.isAbsolute(requestedPath);
+    const network = isNetworkPath(requestedPath);
+    let normalizedRoot: string | undefined;
+    if (relative || network) {
+      const trimmedRoot = (yield* input.resolveWorkspaceRoot)?.trim();
+      if (trimmedRoot !== undefined && trimmedRoot.length > 0) {
+        normalizedRoot = path.resolve(yield* expandMediaFilePath(trimmedRoot));
+      }
+    }
+    if (relative) {
+      if (normalizedRoot === undefined) {
+        return null;
+      }
+      requestedPath = path.resolve(normalizedRoot, requestedPath);
+    }
+    return yield* resolveGuardedCanonicalFile({
+      requestedPath,
+      workspaceRoot: normalizedRoot,
+    });
+  },
+);
+
+const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMediaFileAsset")(
+  function* (input: {
+    readonly requestedPath: string;
+    readonly expectedCanonicalPath?: string;
+    readonly workspaceRoot: string | undefined;
+    readonly resource: AssetResource;
+    readonly expiresAt: number;
+  }) {
+    const path = yield* Path.Path;
+    const canonicalFile = yield* resolveGuardedCanonicalFile({
+      requestedPath: input.requestedPath,
+      workspaceRoot: input.workspaceRoot,
+    }).pipe(
       Effect.mapError(
         (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
       ),
@@ -660,10 +705,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
 
   switch (input.resource._tag) {
     case "media-file": {
-      let requestedPath = expandHomePath(
-        yield* toHostDrivePath(input.resource.path),
-        yield* HostProcess.HomeDirectory,
-      );
+      let requestedPath = yield* expandMediaFilePath(input.resource.path);
       if (!path.isAbsolute(requestedPath)) {
         if (!input.workspaceRoot) {
           return yield* new AssetWorkspaceContextNotFoundError({ resource: input.resource });

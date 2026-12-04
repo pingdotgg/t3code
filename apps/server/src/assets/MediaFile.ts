@@ -117,6 +117,33 @@ export const readMediaFileHeader = (filePath: string, file: OpenMediaFile, byteC
     catch: (cause) => new MediaFileReadError({ path: filePath, cause }),
   });
 
+export const readMediaFileBytes = Effect.fn("readMediaFileBytes")(function* (
+  filePath: string,
+  file: OpenMediaFile,
+  maxBytes: number,
+) {
+  if (file.info.size === 0n || file.info.size > BigInt(maxBytes)) return null;
+  const chunkSize = Math.min(Number(file.info.size) + 1, 64 * 1024);
+  const chunks: Array<Uint8Array> = [];
+  let total = 0;
+  while (total <= maxBytes) {
+    const toRead = Math.min(chunkSize, maxBytes - total + 1);
+    const chunk = new Uint8Array(toRead);
+    // Keep each chunk read atomic so timeout interruption never closes the handle mid-read.
+    const bytesRead = yield* Effect.uninterruptible(
+      Effect.tryPromise({
+        try: () => file.handle.read(chunk, 0, toRead, total).then((result) => result.bytesRead),
+        catch: (cause) => new MediaFileReadError({ path: filePath, cause }),
+      }),
+    );
+    if (bytesRead === 0) break;
+    total += bytesRead;
+    if (total > maxBytes) return null;
+    chunks.push(chunk.subarray(0, bytesRead));
+  }
+  return total === 0 ? null : Buffer.concat(chunks, total);
+});
+
 export const statMediaFile = Effect.fn("statMediaFile")(function* (
   filePath: string,
   file: OpenMediaFile,

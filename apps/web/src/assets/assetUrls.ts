@@ -9,7 +9,7 @@ import {
   resolveAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import { AssetResource, EnvironmentId, isFilesystemReadAssetResource } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 
 import { assetEnvironment } from "~/state/assets";
@@ -80,7 +80,7 @@ export function useAssetUrls(
   const { canReadFiles } = useFilesystemReadAccess(environmentId);
   const allowedResources = canReadFiles
     ? resources
-    : resources.filter((resource) => !isFileResource(resource));
+    : resources.filter((resource) => !isFilesystemReadAssetResource(resource));
   const results = useAtomValue(
     assetEnvironment.createUrls({
       environmentId,
@@ -91,7 +91,7 @@ export function useAssetUrls(
   const urls: Array<string | null> = [];
   let resultIndex = 0;
   for (const resource of resources) {
-    if (!canReadFiles && isFileResource(resource)) {
+    if (!canReadFiles && isFilesystemReadAssetResource(resource)) {
       urls.push(null);
       continue;
     }
@@ -104,13 +104,4 @@ export function useAssetUrls(
     );
   }
   return urls;
-}
-
-function isFileResource(resource: AssetResource): boolean {
-  return (
-    resource._tag === "workspace-file" ||
-    resource._tag === "media-file" ||
-    resource._tag === "draft-workspace-file" ||
-    (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
-  );
 }

@@ -4,6 +4,7 @@ import {
   type AssetImageDimensions,
   AssetResource,
   EnvironmentId,
+  isFilesystemReadAssetResource,
   type ProjectCloneSnapshot,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -95,14 +96,7 @@ export function blockedAssetUrlState(
     readonly error: string | null;
   },
 ): AssetUrlState | null {
-  if (
-    resource === null ||
-    fileAccess.canReadFiles ||
-    (resource._tag !== "workspace-file" &&
-      resource._tag !== "media-file" &&
-      resource._tag !== "draft-workspace-file" &&
-      !(resource._tag === "native-app-icon" && resource.app._tag === "app-path"))
-  ) {
+  if (resource === null || fileAccess.canReadFiles || !isFilesystemReadAssetResource(resource)) {
     return null;
   }
   if (fileAccess.isPending) return { _tag: "Loading" };

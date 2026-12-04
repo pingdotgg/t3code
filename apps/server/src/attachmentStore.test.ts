@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { ChatAttachmentId, isViewedImageAttachmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -10,11 +11,15 @@ import {
   createAttachmentId,
   createDeterministicAttachmentId,
   createPendingAttachmentId,
+  createViewedImageAttachmentId,
   parseAttachmentUuid,
   planAttachmentClaim,
   parseThreadSegmentFromAttachmentId,
+  resolveAttachmentPath,
+  resolveAttachmentPathById,
   sweepStalePendingAttachments,
   threadHtmlRenderAttachmentIds,
+  threadViewedImageAttachmentIds,
 } from "./attachmentStore.ts";
 
 describe("attachmentStore", () => {
@@ -209,5 +214,60 @@ describe("threadHtmlRenderAttachmentIds", () => {
         },
       ]),
     ).toEqual([app]);
+  });
+});
+
+describe("threadViewedImageAttachmentIds", () => {
+  it("tags viewed-image ids, separates extensions, and scopes ownership to one thread", () => {
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const ownPng = createViewedImageAttachmentId("thread-a", ".png", bytes)!;
+    const ownJpg = createViewedImageAttachmentId("thread-a", ".jpg", bytes)!;
+    const other = createViewedImageAttachmentId("thread-b", ".png", bytes)!;
+    const regular = createAttachmentId("thread-a")!;
+
+    expect(ownPng).not.toBe(ownJpg);
+    expect(isViewedImageAttachmentId(ownPng)).toBe(true);
+    expect(isViewedImageAttachmentId(regular)).toBe(false);
+    expect(
+      threadViewedImageAttachmentIds("thread-a", [
+        { viewedImageAttachmentId: ownPng },
+        { viewedImageAttachmentId: other },
+        { viewedImageAttachmentId: regular },
+        { viewedImageAttachmentId: undefined },
+      ]),
+    ).toEqual([ownPng]);
+
+    // Reject noncanonical path spellings and 8.3 aliases so they cannot bypass `_viewed-` scope checks.
+    const attachmentsDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-attach-83-"));
+    try {
+      NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${ownPng}.png`), bytes);
+      expect(resolveAttachmentPathById({ attachmentsDir, attachmentId: ownPng })).not.toBeNull();
+      expect(
+        resolveAttachmentPath({
+          attachmentsDir,
+          attachment: {
+            type: "image",
+            id: ChatAttachmentId.make(ownPng),
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: bytes.byteLength,
+          },
+        }),
+      ).toBeNull();
+      for (const nonCanonical of [
+        `/${ownPng}`,
+        `\\${ownPng}`,
+        `./${ownPng}`,
+        `a/../${ownPng}`,
+        ` ${ownPng}`,
+        "_VIEWE~1",
+      ]) {
+        expect(
+          resolveAttachmentPathById({ attachmentsDir, attachmentId: nonCanonical }),
+        ).toBeNull();
+      }
+    } finally {
+      NodeFS.rmSync(attachmentsDir, { recursive: true, force: true });
+    }
   });
 });

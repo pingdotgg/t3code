@@ -39,12 +39,16 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
 
+import * as ViewedImageSnapshot from "../assets/ViewedImageSnapshot.ts";
+import { resolveAttachmentPathById } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -62,6 +66,7 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -743,6 +748,7 @@ function layerTest(input: {
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
+  readonly viewedImageSnapshotLayer?: Layer.Layer<never, never, ProjectionStore.ProjectionStoreV2>;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -832,6 +838,7 @@ function layerTest(input: {
   return Layer.mergeAll(
     layerTestStores,
     layerConfiguredEventSink,
+    layerProviderEventIngestorTest,
     EffectOutbox.layer.pipe(Layer.provide(layerTestDatabase)),
     IdAllocator.layer,
     layerConfiguredMcpRegistry,
@@ -852,6 +859,9 @@ function layerTest(input: {
           layerConfiguredMcpRegistry,
           layerTestStores,
           input.installationGateLayer ?? ProviderInstallationGate.layer,
+          ...(input.viewedImageSnapshotLayer === undefined
+            ? []
+            : [input.viewedImageSnapshotLayer.pipe(Layer.provide(layerTestStores))]),
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
         ),
@@ -6899,4 +6909,270 @@ it.effect("ProviderSessionManagerV2 gives a delegated child its project's device
     });
     assert.isTrue(child?.capabilities?.has("device"));
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 snapshots viewed images once before fanout and batch coalescing, surviving pre-completion deletion",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "t3-psm-viewed-snapshot-" });
+      const tempImage = path.join(workspace, "scratch.png");
+      const pngBytes = new Uint8Array(24);
+      pngBytes.set([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+      ]);
+      new DataView(pngBytes.buffer).setUint32(16, 120);
+      new DataView(pngBytes.buffer).setUint32(20, 80);
+      yield* fs.writeFile(tempImage, pngBytes);
+
+      const layerBase = Layer.merge(NodeServices.layer, NodeCrypto.layer);
+      const layerConfig = ServerConfig.ServerConfig.layerTest(workspace, {
+        prefix: "t3-psm-viewed-snapshot-cfg-",
+      }).pipe(Layer.provide(layerBase), Layer.orDie);
+      const layerProjects = Layer.mock(ProjectStore.ProjectStoreV2)({
+        get: () => Effect.succeedSome({ workspaceRoot: workspace } as never),
+      });
+      const detachedItemId = TurnItemId.make("turn-item:psm-viewed-snapshot-detached");
+      const detachedDropProcessed = yield* Deferred.make<void>();
+      const layerViewedSnapshot = Layer.effect(
+        ViewedImageSnapshot.ViewedImageSnapshot,
+        Effect.gen(function* () {
+          const base = yield* ViewedImageSnapshot.ViewedImageSnapshot;
+          return {
+            ...base,
+            dropPrefetch: (input) =>
+              base
+                .dropPrefetch(input)
+                .pipe(
+                  Effect.tap(() =>
+                    input.itemId === detachedItemId
+                      ? Deferred.succeed(detachedDropProcessed, undefined).pipe(Effect.asVoid)
+                      : Effect.void,
+                  ),
+                ),
+          };
+        }),
+      ).pipe(
+        Layer.provide(
+          ViewedImageSnapshot.layer.pipe(
+            Layer.provide(Layer.mergeAll(layerBase, layerConfig, layerProjects)),
+          ),
+        ),
+      );
+
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const config = yield* ServerConfig.ServerConfig;
+        const now = yield* DateTime.now;
+
+        const threadId = ThreadId.make("thread-psm-viewed-snapshot");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, cwd: workspace },
+        });
+        const ownerSub = yield* runtime.subscribeEvents!;
+        const siblingSub = yield* runtime.subscribeEvents!;
+        const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+
+        const itemId = TurnItemId.make("turn-item:psm-viewed-snapshot");
+        const baseItem = {
+          id: itemId,
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          title: "Read scratch.png",
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          type: "dynamic_tool" as const,
+          toolName: "Read",
+          viewedImagePath: tempImage,
+          input: { path: tempImage },
+        };
+
+        // Collect all 3 events (1 running + 2 completed) on both subscribers without closing early.
+        const runningSeen = yield* Deferred.make<void>();
+        const ownerFiber = yield* ownerSub.events.pipe(
+          Stream.tap((event) =>
+            event.type === "turn_item.updated" && event.turnItem.status === "running"
+              ? Deferred.succeed(runningSeen, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+          ),
+          Stream.take(3),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        const siblingFiber = yield* siblingSub.events.pipe(
+          Stream.take(3),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+
+        // 1. Running update prefetches bytes while the scratch file still exists.
+        yield* Queue.offer(adapterQueue, {
+          type: "turn_item.updated",
+          driver: CODEX_DRIVER,
+          turnItem: { ...baseItem, status: "running" },
+        });
+        yield* Deferred.await(runningSeen);
+
+        // 2. Agent deletes the scratch file before tool completion arrives.
+        yield* fs.remove(tempImage);
+
+        // 3. Emit two back-to-back completed updates without viewedImageAttachmentId.
+        const completedEvent: ProviderAdapter.ProviderAdapterV2Event = {
+          type: "turn_item.updated",
+          driver: CODEX_DRIVER,
+          turnItem: { ...baseItem, status: "completed", completedAt: now },
+        };
+        yield* Queue.offer(adapterQueue, completedEvent);
+        yield* Queue.offer(adapterQueue, completedEvent);
+
+        const ownerCompleted = (yield* Fiber.join(ownerFiber)).slice(1);
+        const siblingCompleted = (yield* Fiber.join(siblingFiber)).slice(1);
+        assert.equal(ownerCompleted.length, 2);
+        assert.equal(siblingCompleted.length, 2);
+        const ownerIds = ownerCompleted.map((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool"
+            ? event.turnItem.viewedImageAttachmentId
+            : undefined,
+        );
+        const siblingIds = siblingCompleted.map((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool"
+            ? event.turnItem.viewedImageAttachmentId
+            : undefined,
+        );
+        assert.isString(ownerIds[0]);
+        assert.deepEqual(ownerIds, [ownerIds[0], ownerIds[0]]);
+        assert.deepEqual(siblingIds, [ownerIds[0], ownerIds[0]]);
+
+        // 4. Commit both completed events through ProviderCommitBatch coalescing into SQLite.
+        yield* eventSink.consumeProviderEvents(
+          Stream.fromIterable(ownerCompleted),
+          (event: ProviderAdapter.ProviderAdapterV2Event) =>
+            ingestor
+              .ingestNormalized({
+                providerSessionId,
+                providerInstanceId: modelSelection.instanceId,
+                threadId,
+                event,
+              })
+              .pipe(Effect.asVoid),
+          Effect.succeed(false),
+          Effect.succeed(true),
+        );
+
+        const stored = yield* projectionStore.getTurnItem({ threadId, itemId });
+        const storedAttachmentId =
+          stored?.type === "dynamic_tool" ? stored.viewedImageAttachmentId : undefined;
+        assert.equal(storedAttachmentId, ownerIds[0]);
+        assert.isNotNull(
+          resolveAttachmentPathById({
+            attachmentsDir: config.attachmentsDir,
+            attachmentId: storedAttachmentId!,
+          }),
+        );
+
+        // 5. Failing a prefetched item still drops its cached bytes after all subscribers detach.
+        yield* ownerSub.close;
+        yield* siblingSub.close;
+        const detachedImage = path.join(workspace, "detached.png");
+        yield* fs.writeFile(detachedImage, pngBytes);
+        const detachedBase = {
+          ...baseItem,
+          id: detachedItemId,
+          viewedImagePath: detachedImage,
+          input: { path: detachedImage },
+        };
+        const dropSub = yield* runtime.subscribeEvents!;
+        const detachedRunningSeen = yield* Deferred.make<void>();
+        const dropSubFiber = yield* dropSub.events.pipe(
+          Stream.tap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.id === detachedItemId &&
+            event.turnItem.status === "running"
+              ? Deferred.succeed(detachedRunningSeen, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* Queue.offer(adapterQueue, {
+          type: "turn_item.updated",
+          driver: CODEX_DRIVER,
+          turnItem: { ...detachedBase, status: "running" },
+        });
+        yield* Deferred.await(detachedRunningSeen);
+        yield* Fiber.join(dropSubFiber);
+        yield* dropSub.close;
+        yield* fs.remove(detachedImage);
+        // Emit failed with 0 subscribers and wait until the pump finishes dropPrefetch before
+        // adding a verification subscriber.
+        yield* Queue.offer(adapterQueue, {
+          type: "turn_item.updated",
+          driver: CODEX_DRIVER,
+          turnItem: { ...detachedBase, status: "failed", completedAt: now },
+        });
+        yield* Deferred.await(detachedDropProcessed);
+        const verifySub = yield* runtime.subscribeEvents!;
+        const verifyFiber = yield* verifySub.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.id === detachedItemId &&
+              event.turnItem.status === "completed",
+          ),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        yield* Queue.offer(adapterQueue, {
+          type: "turn_item.updated",
+          driver: CODEX_DRIVER,
+          turnItem: { ...detachedBase, status: "completed", completedAt: now },
+        });
+        const [detachedCompleted] = yield* Fiber.join(verifyFiber);
+        assert.equal(
+          detachedCompleted?.type === "turn_item.updated" &&
+            detachedCompleted.turnItem.type === "dynamic_tool"
+            ? detachedCompleted.turnItem.viewedImageAttachmentId
+            : "unexpected",
+          undefined,
+        );
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          Layer.merge(
+            layerConfig,
+            layerTest({
+              state,
+              viewedImageSnapshotLayer: layerViewedSnapshot,
+            }),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

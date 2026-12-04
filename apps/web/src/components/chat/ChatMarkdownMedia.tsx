@@ -1,5 +1,10 @@
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
-import type { AssetResource, EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts";
+import type {
+  AssetResource,
+  EnvironmentId,
+  SOURCE_CONTROL_MEDIA_ASSET,
+  ThreadId,
+} from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import {
@@ -366,6 +371,8 @@ export function assetMediaActionsSource(input: {
   readonly kind: "image" | "video";
   readonly name: string;
   readonly src: string | null;
+  readonly sourcePath?: string | undefined;
+  readonly threadId?: ThreadId | undefined;
   readonly workspaceRoot?: string | undefined;
   readonly originalUrl?: string | undefined;
   readonly downloadable?: boolean | undefined;
@@ -374,17 +381,22 @@ export function assetMediaActionsSource(input: {
 }): MediaActionSource {
   const { environmentId, resource } = input;
   const path =
-    resource._tag === "media-file" || resource._tag === "draft-workspace-file"
+    input.sourcePath ??
+    (resource._tag === "media-file" || resource._tag === "draft-workspace-file"
       ? resource.path
       : resource._tag === "workspace-file" && input.workspaceRoot
         ? `${input.workspaceRoot.replace(/[\\/]+$/, "")}/${resource.path}`
-        : undefined;
+        : undefined);
   const reference = path
     ? mediaFileReference(path, input.workspaceRoot)
     : input.originalUrl
       ? mediaUrlReference(input.originalUrl)
       : undefined;
   const relativePath = reference?.kind === "file" ? reference.relativePath : undefined;
+  const openFileThreadId =
+    resource._tag === "media-file" || resource._tag === "workspace-file"
+      ? resource.threadId
+      : input.threadId;
   return {
     kind: input.kind,
     name: input.name,
@@ -393,14 +405,12 @@ export function assetMediaActionsSource(input: {
       ? {}
       : { asset: { environmentId, resource } }),
     ...(reference ? { reference } : {}),
-    ...(relativePath &&
-    !input.pending &&
-    (resource._tag === "media-file" || resource._tag === "workspace-file")
+    ...(relativePath && !input.pending && openFileThreadId !== undefined
       ? {
           onOpenFile: () =>
             useRightPanelStore
               .getState()
-              .openFile({ environmentId, threadId: resource.threadId }, relativePath),
+              .openFile({ environmentId, threadId: openFileThreadId }, relativePath),
         }
       : {}),
   };
@@ -415,6 +425,8 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   readonly alt: string;
   readonly copyMarkdown?: string;
   readonly srcFragment?: string;
+  readonly sourcePath?: string | undefined;
+  readonly threadId?: ThreadId | undefined;
   readonly standalone?: boolean | undefined;
   readonly maxHeightRem?: number | undefined;
   readonly style?: CSSProperties | undefined;
@@ -477,6 +489,8 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     kind: props.kind ?? "image",
     name: props.alt || (props.kind ?? "image"),
     src,
+    sourcePath: props.sourcePath,
+    threadId: props.threadId,
     workspaceRoot: props.workspaceRoot,
     originalUrl: props.originalUrl,
     downloadable: fallbackSrc === undefined,
