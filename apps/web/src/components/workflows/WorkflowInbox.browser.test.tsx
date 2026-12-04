@@ -470,11 +470,9 @@ describe("WorkflowInbox keys after ordinary clicks", () => {
     await userEvent.keyboard("k");
     expect(selectedRow()).toContain("#101 Crash on start");
 
-    // On a button, J moves too, but a number and Enter stay the button's: nothing is answered.
+    // On a button, J moves too.
     const openRun = screen.getByRole("button", { name: /Open run/ });
     openRun.element().focus();
-    await userEvent.keyboard("1");
-    expect(screen.getByText("Answer Bug? Press", { exact: false }).query()).toBeNull();
     await userEvent.keyboard("j");
     expect(selectedRow()).toContain("PR #7 Fix the crash");
 
@@ -919,5 +917,66 @@ describe("WorkflowInbox all runs", () => {
     await userEvent.keyboard("k");
     await userEvent.keyboard("l");
     await expect.element(screen.getByText("Issue view acme/widgets#101")).toBeVisible();
+  });
+});
+
+describe("WorkflowInbox long lists", () => {
+  it("mounts only the rows in view and keeps the one J moves to in view", async () => {
+    setup();
+    await using _ = await desktop();
+    const ids = Array.from({ length: 300 }, (_, index) => `r${index}`);
+    state.snapshot = {
+      workflows: [],
+      runs: ids.map((id, index) => run(id, `Run ${index}`)),
+      questions: ids.map((id, index) => question(id, index)),
+    };
+    await using screen = await render(<QueueWithPane />);
+    const questions = screen.getByRole("listbox", { name: "Questions" });
+    await expect.element(questions).toHaveFocus();
+    await expect.element(screen.getByText("r0: bug or intended?")).toBeVisible();
+    const options = () => questions.element().querySelectorAll("[role=option]");
+    expect(options().length).toBeLessThan(100);
+    expect(options()[0]).toHaveAttribute("aria-setsize", "300");
+
+    await userEvent.keyboard("j".repeat(120));
+    await expect.element(screen.getByText("r120: bug or intended?")).toBeVisible();
+    const picked = document.getElementById(
+      questions.element().getAttribute("aria-activedescendant")!,
+    );
+    expect(picked?.textContent).toContain("Run 120");
+    expect(picked).toHaveAttribute("aria-posinset", "121");
+    await expect.element(picked!).toBeInViewport();
+    expect(options().length).toBeLessThan(100);
+  });
+});
+
+describe("WorkflowInbox numbers off the list", () => {
+  it("arms a choice from a focused button and hands Enter to the list", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash"), run("b", "#2 Slow")],
+      questions: [question("a", 1), question("b", 2)],
+    };
+    await using screen = await render(<QueueWithPane />);
+    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+
+    // As after closing a run opened with a click: focus is back on Open run.
+    screen
+      .getByRole("button", { name: /Open run/ })
+      .element()
+      .focus();
+    await expect
+      .element(screen.getByText("Pick with a number, then confirm with Enter", { exact: false }))
+      .toBeVisible();
+    await userEvent.keyboard("1");
+    await expect.element(screen.getByText("Answer Bug? Press", { exact: false })).toBeVisible();
+    await expect.element(screen.getByRole("listbox", { name: "Questions" })).toHaveFocus();
+    expect(state.commands).toEqual([]);
+
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
+    expect(state.commands).toEqual([{ runId: "a", name: "triage", choice: "Bug" }]);
   });
 });
