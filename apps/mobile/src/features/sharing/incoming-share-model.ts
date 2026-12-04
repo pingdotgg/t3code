@@ -249,11 +249,16 @@ async function releaseOwnedFiles(
   }
 }
 
+function nonBlankName(name: string | null | undefined): string | undefined {
+  return name?.trim() ? name : undefined;
+}
+
 function fallbackName(uri: string, index: number, mimeType: string): string {
   try {
     const pathName = new URL(uri).pathname.split("/").findLast((segment) => segment.length > 0);
-    if (pathName) {
-      return decodeURIComponent(pathName);
+    const name = pathName && nonBlankName(decodeURIComponent(pathName));
+    if (name) {
+      return name;
     }
   } catch {}
   const family = mimeType.split("/")[0]?.toLowerCase();
@@ -323,11 +328,10 @@ export async function buildIncomingShareDraft(input: {
       payload.mimeType ??
       (payload.shareType === "image" ? "image/png" : "application/octet-stream")
     ).toLowerCase();
-    const sharedName =
-      typeof payload.originalName === "string" && payload.originalName.trim().length > 0
-        ? payload.originalName
-        : undefined;
-    const name = resolved?.originalName ?? sharedName ?? fallbackName(uri, index, mimeType);
+    const name =
+      nonBlankName(resolved?.originalName) ??
+      nonBlankName(payload.originalName) ??
+      fallbackName(uri, index, mimeType);
     if (payload.shareType !== "image") {
       if (!uri) {
         warnings.push(m(msg("One shared file could not be read.")));
