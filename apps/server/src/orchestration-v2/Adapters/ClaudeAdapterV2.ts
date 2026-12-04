@@ -2054,11 +2054,7 @@ export const layerQueryRunner: Layer.Layer<
           Stream.tap((message) =>
             Effect.sync(() => {
               answered = true;
-              if (
-                message.type === "result" &&
-                message.subtype !== "success" &&
-                message.errors.some((error) => error.startsWith(CLAUDE_CONVERSATION_NOT_FOUND))
-              ) {
+              if (isClaudeConversationNotFoundResult(message)) {
                 conversationMissing = true;
               }
             }),
@@ -5425,6 +5421,15 @@ function isClaudeTaskNotificationOriginResult(message: SDKMessage): message is S
   >;
 } {
   return message.type === "result" && message.origin?.kind === "task-notification";
+}
+
+// Claude Code's --resume failure: the query exits right after it, so it is never a wake.
+function isClaudeConversationNotFoundResult(message: SDKMessage): boolean {
+  return (
+    message.type === "result" &&
+    message.subtype !== "success" &&
+    message.errors.some((error) => error.startsWith(CLAUDE_CONVERSATION_NOT_FOUND))
+  );
 }
 
 // A session-task lifecycle result: it can precede a wake's real turn and ends no turn.
@@ -11872,7 +11877,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (yield* Ref.get(activeTurn)) ??
             (yield* settledTurnForSubagentFrame(liveQuery.nativeThreadId, message));
           if (context === null) {
-            if (isClaudeLocalCommandEcho(message)) {
+            if (isClaudeLocalCommandEcho(message) || isClaudeConversationNotFoundResult(message)) {
               return;
             }
             yield* applyWorkflowProgressWithoutTurn(message);
