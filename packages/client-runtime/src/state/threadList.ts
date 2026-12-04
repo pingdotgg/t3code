@@ -50,7 +50,7 @@ export interface FilterVisibleThreadListOptions {
 const EMPTY_KEYS: ReadonlySet<string> = new Set();
 const EMPTY_THREADS: ReadonlyArray<never> = [];
 
-export function firstValidTimestampMs(
+function firstValidTimestampMs(
   ...candidates: ReadonlyArray<string | null | undefined>
 ): number {
   for (const candidate of candidates) {
@@ -61,7 +61,7 @@ export function firstValidTimestampMs(
   return 0;
 }
 
-export function sortSnoozedThreads<T extends { readonly snoozedUntil?: string | null | undefined }>(
+function sortSnoozedThreads<T extends { readonly snoozedUntil?: string | null | undefined }>(
   threads: readonly T[],
 ): T[] {
   // Hermes lacks Array.prototype.toSorted.
