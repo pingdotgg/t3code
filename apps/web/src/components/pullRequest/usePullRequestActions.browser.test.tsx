@@ -11,11 +11,14 @@ import { Cause } from "effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ToastProvider } from "../ui/toast";
 import type { EnvironmentPullRequestEntry } from "./pullRequestList.logic";
+import { PullRequestSpeedActions, PullRequestSpeedModeContext } from "./PullRequestSpeedActions";
 import {
   usePullRequestActionRunner,
   usePullRequestCloseBatch,
@@ -27,6 +30,18 @@ const state = vi.hoisted(() => ({
   newThread: vi.fn(),
   prepareThread: vi.fn(),
 }));
+vi.mock(import("~/state/pullRequests"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  return {
+    ...actual,
+    pullRequestEnvironment: {
+      ...actual.pullRequestEnvironment,
+      runAction: { ...actual.pullRequestEnvironment.runAction, permissionAtom: () => allowed },
+    },
+  };
+});
 vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => state.runAction) as never,
 }));
@@ -494,4 +509,35 @@ it("uses singular wording when a single-entry batch close fails and plural for m
   await expect
     .element(page.getByRole("dialog", { name: "Closed 1 of 2 pull requests", exact: true }))
     .toBeVisible();
+});
+
+it("shows the stacked Merge quick action's tooltip without letting it merge", async () => {
+  setup();
+  const hostActions = new Set(["merge"] as const);
+  const renderActions = (closing: boolean) => (
+    <SharedTooltipProvider>
+      <PullRequestSpeedModeContext value={true}>
+        <PullRequestSpeedActions
+          entry={{ ...batchPullRequestEntry(1), stack: { number: 1, position: 1, size: 2 } }}
+          hostActions={hostActions}
+          terminology={sourceControlClients.get("github").changeRequest}
+          closing={closing}
+        />
+      </PullRequestSpeedModeContext>
+    </SharedTooltipProvider>
+  );
+
+  await using screen = await render(renderActions(false));
+  const merge = screen.getByRole("button", { name: "Merge #1" });
+  await expect.element(merge).toHaveAttribute("aria-disabled", "true");
+
+  await userEvent.hover(merge);
+  await expect
+    .element(page.getByText("Open this pull request to merge its stack", { exact: true }))
+    .toBeVisible();
+  await userEvent.click(merge, { force: true });
+  expect(state.runAction).not.toHaveBeenCalled();
+
+  await screen.rerender(renderActions(true));
+  await expect.element(merge).toBeDisabled();
 });

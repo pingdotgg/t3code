@@ -150,6 +150,13 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     },
     Effect.orElseSucceed(() => null),
   );
+  const recordPendingSubmodules = Effect.fn("restoreMissingWorktree.recordPendingSubmodules")(
+    function* (worktreePath: string) {
+      const mark = yield* pendingSubmodulesMark(worktreePath);
+      if (mark !== null) yield* fileSystem.writeFileString(mark, "");
+      return mark;
+    },
+  );
   const findPendingSubmodules = Effect.fn("restoreMissingWorktree.findPendingSubmodules")(
     function* (worktreePath: string) {
       const mark = yield* pendingSubmodulesMark(worktreePath);
@@ -242,22 +249,22 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     yield* addCheckout(input, {
       progress: {
         onWorktreeClaimed: (worktreePath) =>
-          pendingSubmodulesMark(worktreePath).pipe(
-            Effect.flatMap((path) =>
-              path === null
-                ? Effect.void
-                : fileSystem.writeFileString(path, "").pipe(
-                    Effect.andThen(
-                      Effect.sync(() => {
-                        mark = path;
-                      }),
-                    ),
-                  ),
-            ),
+          recordPendingSubmodules(worktreePath).pipe(
+            Effect.map((pending) => {
+              mark = pending;
+            }),
             Effect.ignore({ log: true }),
           ),
       },
-    });
+    }).pipe(
+      // A failed post-checkout hook can leave the worktree before Git reaches the claim callback.
+      Effect.tapError(() =>
+        recordPendingSubmodules(input.worktreePath).pipe(
+          Effect.ignore({ log: true }),
+          Effect.uninterruptible,
+        ),
+      ),
+    );
     if (mark !== null) yield* fileSystem.remove(mark, { force: true });
   });
 
