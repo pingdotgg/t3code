@@ -4,6 +4,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { Route as WorkflowsRoute } from "../../routes/_chat.workflows";
@@ -26,15 +27,22 @@ function matchedSearch(url: string) {
 }
 
 describe("workflows route search", () => {
-  it("cuts a long env and run before an emoji the limit would split", () => {
+  it("preserves the environment id from a workflow run URL", () => {
+    const env = `${" ".repeat(200)}env-1`;
+    const matchedEnv = matchedSearch(`/workflows?env=${encodeURIComponent(env)}&run=run-1`)?.env;
+    expect(matchedEnv).toBe(env);
+    expect(typeof matchedEnv === "string" && EnvironmentId.make(matchedEnv)).toBe(env);
+  });
+
+  it("keeps a valid env intact and cuts a long run before an emoji the limit would split", () => {
     const env = "a".repeat(199);
     const run = "b".repeat(199);
     expect(
       matchedSearch(`/workflows?${new URLSearchParams({ env: `${env}😀`, run: `${run}🐛` })}`),
-    ).toMatchObject({ env, run });
+    ).toMatchObject({ env: `${env}😀`, run });
   });
 
-  it("drops a blank or numeric env, run and file instead of keeping the raw search value", () => {
+  it("drops blank or numeric values without truncating a valid nonblank env", () => {
     for (const url of [
       "/workflows?env=123&run=456&file=789",
       "/workflows?env=%20&run=%20&file=%20",
@@ -44,9 +52,11 @@ describe("workflows route search", () => {
       expect(search?.run).toBeUndefined();
       expect(search?.file).toBeUndefined();
     }
-    const blankUntilTheLimit = `${"%20".repeat(200)}x`;
-    const search = matchedSearch(`/workflows?env=${blankUntilTheLimit}&run=${blankUntilTheLimit}`);
-    expect(search?.env).toBeUndefined();
+    const paddedUntilTheLimit = `${"%20".repeat(200)}x`;
+    const search = matchedSearch(
+      `/workflows?env=${paddedUntilTheLimit}&run=${paddedUntilTheLimit}`,
+    );
+    expect(search?.env).toBe(`${" ".repeat(200)}x`);
     expect(search?.run).toBeUndefined();
   });
 
