@@ -29,11 +29,11 @@ describe("PR media previews", () => {
     });
   });
 
-  it("authorizes host images the renderer loads itself and leaves others as written", async () => {
+  it("authorizes host images the renderer loads itself like standalone images", async () => {
     const authorized: unknown[] = [];
     const authorize = async (_environmentId: unknown, resource: unknown) => {
       authorized.push(resource);
-      return "https://env.test/asset/1";
+      return { _tag: "Success", url: "https://env.test/asset/1", expiresAt: 0 } as const;
     };
     const raw = "https://github.com/enterprise/private/raw/main/shot.png";
     await expect(pullRequestImageRequest(url, location, authorize)).resolves.toEqual({
@@ -49,6 +49,14 @@ describe("PR media previews", () => {
     await expect(
       pullRequestImageRequest("https://img.shields.io/badge/a-b-green.svg", location, authorize),
     ).resolves.toBeNull();
-    await expect(pullRequestImageRequest(url, location, async () => null)).rejects.toThrow();
+    await expect(
+      pullRequestImageRequest(url, location, async () => ({ _tag: "Failure", reason: "failed" })),
+    ).resolves.toBeNull();
+    await expect(
+      pullRequestImageRequest(url, location, async () => ({
+        _tag: "Failure",
+        reason: "disconnected",
+      })),
+    ).rejects.toThrow();
   });
 });
