@@ -213,9 +213,12 @@ function ScopeMenu({
   );
   const choices = allOption ? [allOption, ...options] : options;
   if (options.length > 6) {
-    const needle = query.trim().toLowerCase();
+    const needle = query.trim().normalize("NFC").toLowerCase();
     const filteredItems = choices.filter((option) =>
-      `${option.label} ${option.secondary ?? ""} ${option.value}`.toLowerCase().includes(needle),
+      `${option.label} ${option.secondary ?? ""} ${option.value}`
+        .normalize("NFC")
+        .toLowerCase()
+        .includes(needle),
     );
     return (
       <Combobox
