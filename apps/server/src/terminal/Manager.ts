@@ -356,6 +356,8 @@ interface TerminalViewer {
   streams: number;
   grid: TerminalGrid | null;
   answersQueries: boolean;
+  /** Output streams that overflowed and have not resumed; such a viewer misses queries. */
+  behindStreams: number;
 }
 
 interface PersistHistoryRequest {
@@ -2272,7 +2274,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       // After a viewer's first size, resizes own it; attach retries resend the original size.
       viewer.grid ??= grid;
     } else {
-      viewers.set(viewerId, { streams: 1, grid, answersQueries: false });
+      viewers.set(viewerId, { streams: 1, grid, answersQueries: false, behindStreams: 0 });
     }
   };
 
@@ -2282,19 +2284,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const viewer = viewers?.get(viewerId);
     if (!viewers || !viewer) return false;
     viewer.streams -= 1;
-    // An overflowed attach stream ends before its resync, so the viewer may miss queries.
-    viewer.answersQueries = false;
     if (viewer.streams > 0) return false;
     viewers.delete(viewerId);
     if (viewers.size === 0) terminalViewers.delete(sessionKey);
     return true;
   };
 
-  // The first attached viewer to answer a query keeps answering until one of its streams ends.
+  // The first attached viewer to answer a query keeps answering until it detaches or falls behind.
   const acceptsQueryReply = (sessionKey: string, viewerId: string | undefined) => {
     const viewers = terminalViewers.get(sessionKey);
     const viewer = viewerId === undefined ? undefined : viewers?.get(viewerId);
-    if (viewerId !== undefined && !viewer) return false;
+    if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) return false;
     if (viewer?.answersQueries) return true;
     for (const other of viewers?.values() ?? []) {
       if (other.answersQueries) return false;
@@ -3979,16 +3979,43 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               },
             });
           };
+    const sessionKey = toSessionKey(input.threadId, input.terminalId);
+    let behind = false;
+    let ended = false;
+    const setBehind = (value: boolean) => {
+      if (ended || behind === value) return;
+      behind = value;
+      const viewer = terminalViewers.get(sessionKey)?.get(viewerId);
+      if (!viewer) return;
+      viewer.behindStreams += value ? 1 : -1;
+      if (value) viewer.answersQueries = false;
+    };
+    // The output queue stops a subscription only when it overflows or the stream ends; the
+    // viewer is live again once it pulls far enough to start the resync.
+    const stopsBehind = (registerCleanup: (stop: () => void) => void) => (stop: () => void) =>
+      registerCleanup(() => {
+        stop();
+        setBehind(true);
+      });
     return Stream.unwrap(
       Effect.acquireRelease(
         Effect.sync(() => retainViewerOnce(input, viewerId, null)),
-        (release) => Effect.sync(release),
+        (release) =>
+          Effect.sync(() => {
+            setBehind(false);
+            ended = true;
+            release();
+          }),
       ).pipe(
         Effect.as(
           terminalOutputStream(
             (listener, registerCleanup) =>
-              attachStream(input, retained(listener), registerCleanup, viewerId),
-            (listener, registerCleanup) => resyncStream(input, retained(listener), registerCleanup),
+              attachStream(input, retained(listener), stopsBehind(registerCleanup), viewerId),
+            (listener, registerCleanup) =>
+              Effect.suspend(() => {
+                setBehind(false);
+                return resyncStream(input, retained(listener), stopsBehind(registerCleanup));
+              }),
           ),
         ),
       ),
