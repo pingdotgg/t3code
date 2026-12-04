@@ -3418,11 +3418,20 @@ export const layerWithOptions = (
               if (current?.runtime !== entry.runtime) {
                 return;
               }
+              // The release can wait behind a stop while open installs a replacement under this id.
+              const keepIf = Ref.get(sessions).pipe(
+                Effect.map(
+                  (latest) =>
+                    latest.get(sessionKey(entry.runtime.providerSessionId))?.runtime !==
+                    entry.runtime,
+                ),
+              );
               if (stoppedByProvider && Exit.isSuccess(exit)) {
                 yield* releaseEntry({
                   providerSessionId: entry.runtime.providerSessionId,
                   reason: "manual_shutdown",
                   gracefulSubscribers: true,
+                  keepIf,
                 }).pipe(logReleaseFailure(entry.runtime.providerSessionId));
                 return;
               }
@@ -3449,6 +3458,7 @@ export const layerWithOptions = (
                 reason: "runtime_error",
                 detail: makeProviderFailure({ cause }).message,
                 eventStreamCause: cause,
+                keepIf,
               }).pipe(logReleaseFailure(entry.runtime.providerSessionId));
             }),
           ),
