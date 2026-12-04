@@ -1838,38 +1838,45 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect("drops a pinch zoom whose page navigated away while the debugger attached", () =>
+  effectIt.effect("drops pinch zooms whose page navigated away while the debugger attached", () =>
     withManager((manager) =>
       Effect.gen(function* () {
         const guest = makeAttachingGuest(51);
         const attached = Promise.withResolvers<undefined>();
-        guest.sendCommand.mockImplementation((method) =>
-          method === "Emulation.setDefaultBackgroundColorOverride"
-            ? attached.promise
-            : Promise.resolve(undefined),
-        );
+        const positioned = Promise.withResolvers<void>();
+        guest.sendCommand.mockImplementation(async (method) => {
+          if (method === "Emulation.setDefaultBackgroundColorOverride") return attached.promise;
+          if (method === "Runtime.evaluate") positioned.resolve();
+          return undefined;
+        });
         const preparing = yield* manager
           .prepareWebview(guest.wc)
           .pipe(Effect.forkChild({ startImmediately: true }));
-        const listener = <T>(calls: ReadonlyArray<ReadonlyArray<unknown>>, name: string) =>
-          calls.find(([channel]) => channel === name)?.[1] as T | undefined;
+        const listener = <T>(calls: ReadonlyArray<ReadonlyArray<unknown>>, name: string) => {
+          const found = calls.find(([channel]) => channel === name)?.[1];
+          expect(found).toBeTypeOf("function");
+          return found as T;
+        };
         const onPageZoom = listener<(event: unknown, zoom: unknown) => void>(
           vi.mocked(guest.wc.ipc.on).mock.calls,
           "preview:page-zoom",
         );
-        const onNavigation = listener<(event: unknown) => void>(
-          vi.mocked(guest.wc.on).mock.calls,
-          "did-start-navigation",
-        );
+        const onEvent = (name: string) =>
+          listener<(event: unknown) => void>(vi.mocked(guest.wc.on).mock.calls, name);
 
-        onPageZoom?.({}, { scale: 2, x: 10, y: 20 });
-        onNavigation?.({ isMainFrame: true, isSameDocument: false });
+        onPageZoom({}, { scale: 2, x: 10, y: 20 });
+        onEvent("did-start-navigation")({ isMainFrame: true, isSameDocument: false });
+        // The outgoing page is still on screen until the navigation commits.
+        onPageZoom({}, { scale: 3, x: 10, y: 20 });
+        onEvent("did-navigate")({});
         attached.resolve(undefined);
         yield* Fiber.join(preparing);
-        yield* Effect.yieldNow;
+        onPageZoom({}, { scale: 4, x: 10, y: 20 });
+        yield* Effect.promise(() => positioned.promise);
 
-        expect(guest.sendCommand.mock.calls.map(([method]) => method)).toEqual([
-          "Emulation.setDefaultBackgroundColorOverride",
+        expect(guest.sendCommand.mock.calls.slice(0, 2)).toEqual([
+          ["Emulation.setDefaultBackgroundColorOverride", expect.anything()],
+          ["Emulation.setPageScaleFactor", { pageScaleFactor: 4 }],
         ]);
       }),
     ),

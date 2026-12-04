@@ -2221,6 +2221,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       guestLoadFailures.delete(webContentsId);
       pageNavigations += 1;
     });
+    // The old page can still pinch between start and commit.
+    wc.on("did-navigate", () => {
+      pageNavigations += 1;
+    });
     wc.on("did-fail-load", (_event, code, description, validatedUrl, isMainFrame) => {
       if (code === -3 || !isMainFrame) return;
       guestLoadFailures.set(webContentsId, {
