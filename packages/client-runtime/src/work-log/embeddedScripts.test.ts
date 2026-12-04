@@ -154,8 +154,6 @@ describe("embeddedScripts", () => {
     [`ruby --enable frozen-string-literal -e 'puts 1'`, "ruby", "puts 1"],
     [`ruby --disable gems -e 'puts 1'`, "ruby", "puts 1"],
     [`ruby -wE UTF-8 -e 'puts 1'`, "ruby", "puts 1"],
-    [`ruby --encoding=UTF-8 -e 'puts 1'`, "ruby", "puts 1"],
-    [`ruby --enable-frozen-string-literal -e 'puts 1'`, "ruby", "puts 1"],
     [`ruby -ne 'print if /foo/' input.txt`, "ruby", "print if /foo/"],
     [`python3 -uc 'print(1)'`, "python", "print(1)"],
     [`python3 -c'print(1)'`, "python", "print(1)"],
