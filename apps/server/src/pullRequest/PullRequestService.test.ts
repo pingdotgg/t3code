@@ -6424,6 +6424,204 @@ it.effect(
 );
 
 it.effect(
+  "clears index completeness when a filtered read observes a changed remote while preserving scoped projectIds when associations match",
+  () =>
+    Effect.gen(function* () {
+      const workspaceProjects: Array<OrchestrationProjectShell> = [
+        project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        project({ id: "p2", title: "docs", workspaceRoot: "/b", repository: "acme/docs" }),
+        project({
+          id: "p3",
+          title: "gitlab",
+          workspaceRoot: "/c",
+          repository: "acme/other",
+          provider: SourceControlProviderKind.make("gitlab"),
+        }),
+      ];
+      const provider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+        getChangeRequest: () => Effect.succeed(hostedChangeRequest("Body")),
+        updateChangeRequest: () => Effect.void,
+      });
+      const gitlabProvider = fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {});
+      const service = yield* makeService({
+        projects: workspaceProjects,
+        providers: [
+          {
+            ...provider,
+            capabilities: {
+              ...provider.capabilities,
+              edit: { changeRequest: true, comment: true },
+            },
+          },
+          gitlabProvider,
+        ],
+      });
+
+      const refP1 = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      yield* service.invalidate({}, { notifyReaders: true });
+      const scopedFiber = yield* startRefreshCollector(service.subscribeRefreshEvents, 4);
+
+      // Warm the passive workspace index with p1 -> acme/web and p2 -> acme/docs.
+      yield* service.list({ state: "open" });
+
+      // Filtered reads whose repository associations still match keep scoped projectIds intact.
+      yield* service.list({ state: "open", host: "github.com" });
+      yield* service.list({ state: "open", projectId: "p2" as ProjectId });
+      yield* service.update({ ...refP1, title: "Matching filtered reads" });
+
+      // Changing p2's remote in place (same ID and paths) and reading via host-filtered list
+      // invalidates the completeness marker so mutations do not emit stale sibling projectIds.
+      workspaceProjects[1] = project({
+        id: "p2",
+        title: "docs",
+        workspaceRoot: "/b",
+        repository: "acme/web",
+      });
+      yield* service.list({ state: "open", host: "github.com" });
+      yield* service.update({ ...refP1, title: "After host-filtered remote change" });
+
+      // Re-warm with p2 on acme/docs, change p2 in place to acme/web, and read via project+host filter.
+      workspaceProjects[1] = project({
+        id: "p2",
+        title: "docs",
+        workspaceRoot: "/b",
+        repository: "acme/docs",
+      });
+      yield* service.list({ state: "open" });
+      workspaceProjects[1] = project({
+        id: "p2",
+        title: "docs",
+        workspaceRoot: "/b",
+        repository: "acme/web",
+      });
+      yield* service.list({ state: "open", projectId: "p2" as ProjectId, host: "github.com" });
+      yield* service.update({ ...refP1, title: "After project+host-filtered remote change" });
+
+      // Re-warm with p2 on acme/docs, change p2 in place to acme/web, and read via project-only filter.
+      workspaceProjects[1] = project({
+        id: "p2",
+        title: "docs",
+        workspaceRoot: "/b",
+        repository: "acme/docs",
+      });
+      yield* service.list({ state: "open" });
+      workspaceProjects[1] = project({
+        id: "p2",
+        title: "docs",
+        workspaceRoot: "/b",
+        repository: "acme/web",
+      });
+      yield* service.list({ state: "open", projectId: "p2" as ProjectId });
+      yield* service.update({ ...refP1, title: "After project-filtered remote change" });
+
+      const scoped = Array.from(yield* Fiber.join(scopedFiber));
+      const streamId = scoped[0]?.streamId;
+      assert.isString(streamId);
+      const unscopedScope = {
+        projectId: ProjectId.make("p1"),
+        repositories: [{ host: "github.com", repository: "acme/web" }],
+        reference: {
+          projectId: ProjectId.make("p1"),
+          host: "github.com",
+          repository: "acme/web",
+          number: 1,
+        },
+      };
+      assert.deepStrictEqual(scoped, [
+        {
+          revision: 2,
+          streamId,
+          scope: {
+            ...unscopedScope,
+            projectIds: [ProjectId.make("p1")],
+          },
+          reason: "mutation",
+        },
+        {
+          revision: 3,
+          streamId,
+          scope: unscopedScope,
+          reason: "mutation",
+        },
+        {
+          revision: 4,
+          streamId,
+          scope: unscopedScope,
+          reason: "mutation",
+        },
+        {
+          revision: 5,
+          streamId,
+          scope: unscopedScope,
+          reason: "mutation",
+        },
+      ]);
+    }),
+);
+
+it.effect(
+  "resolves only the originating project on refreshAfterTurn when the cached mapping has expired after a remote change",
+  () =>
+    Effect.gen(function* () {
+      let title = "Initial";
+      let listShellsCalls = 0;
+      let blockUnrelatedDiscovery = false;
+      let unrelatedDiscoveryStarted = false;
+      const blockedUnrelatedDiscovery = yield* Deferred.make<null>();
+      const workspaceProjects: Array<OrchestrationProjectShell> = [
+        project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        project({ id: "p2", title: "docs", workspaceRoot: "/b", repository: "acme/docs" }),
+        project({ id: "p3", title: "slow", workspaceRoot: "/slow" }),
+      ];
+      const provider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+        getChangeRequest: () => Effect.succeed({ ...hostedChangeRequest("Body"), title }),
+      });
+      const service = yield* makeService({
+        projects: workspaceProjects,
+        providers: [provider],
+        resolveRepositoryIdentity: (cwd) =>
+          cwd === "/slow" && blockUnrelatedDiscovery
+            ? Effect.sync(() => {
+                unrelatedDiscoveryStarted = true;
+              }).pipe(Effect.andThen(Deferred.await(blockedUnrelatedDiscovery)))
+            : Effect.succeed(null),
+        onListShells: () => {
+          listShellsCalls += 1;
+        },
+      });
+
+      const refP1 = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+
+      // Warm the full workspace index at t = 0 with p2 -> acme/docs.
+      yield* service.list({ state: "open" });
+      const scansAfterWarm = listShellsCalls;
+      assert.isAbove(scansAfterWarm, 0);
+      blockUnrelatedDiscovery = true;
+
+      // Read p1's summary at t = 30s so its cache stays fresh past the index's 60s TTL.
+      yield* TestClock.adjust("30 seconds");
+      assert.strictEqual((yield* service.summary(refP1))?.title, "Initial");
+
+      // Change p2's remote in place to acme/web and let the workspace index expire (t = 61s).
+      workspaceProjects[1] = project({
+        id: "p2",
+        title: "docs",
+        workspaceRoot: "/b",
+        repository: "acme/web",
+      });
+      yield* TestClock.adjust("31 seconds");
+
+      // A turn in p2 must resolve only p2 (never scanning unrelated projects) and invalidate acme/web.
+      title = "After P2 turn";
+      yield* service.refreshAfterTurn("p2" as ProjectId);
+
+      assert.strictEqual(listShellsCalls, scansAfterWarm);
+      assert.strictEqual(unrelatedDiscoveryStarted, false);
+      assert.strictEqual((yield* service.summary(refP1))?.title, "After P2 turn");
+    }),
+);
+
+it.effect(
   "completes stack actions without waiting on unrelated workspace discovery and invalidates sibling checkouts",
   () =>
     Effect.gen(function* () {

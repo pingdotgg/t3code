@@ -443,24 +443,28 @@ export const make = Effect.gen(function* () {
         now,
       });
       if (Result.isSuccess(planned)) {
-        const { receipt, committed } = yield* eventSink.commitProjectCommand({
-          commandId: command.commandId,
-          projectId,
-          commandType: command.type,
-          acceptedAt: now,
-          event: planned.success,
-        });
-        if (committed) {
-          if (
-            planned.success.type === "project.created" ||
-            planned.success.type === "project.deleted" ||
-            planned.success.payload.workspaceRoot !== undefined ||
-            planned.success.payload.trackedFolders !== undefined
-          ) {
-            topologyRevision += 1;
-          }
-          if (onCommitted !== undefined) yield* onCommitted;
-        }
+        const { receipt, committed } = yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            const committedCommand = yield* eventSink.commitProjectCommand({
+              commandId: command.commandId,
+              projectId,
+              commandType: command.type,
+              acceptedAt: now,
+              event: planned.success,
+            });
+            if (
+              committedCommand.committed &&
+              (planned.success.type === "project.created" ||
+                planned.success.type === "project.deleted" ||
+                planned.success.payload.workspaceRoot !== undefined ||
+                planned.success.payload.trackedFolders !== undefined)
+            ) {
+              topologyRevision += 1;
+            }
+            return committedCommand;
+          }),
+        );
+        if (committed && onCommitted !== undefined) yield* onCommitted;
         return { receipt };
       }
       const receipt = yield* eventSink.commitRejectedProjectCommand({

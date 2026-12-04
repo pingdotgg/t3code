@@ -1,4 +1,5 @@
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
@@ -16,6 +17,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -1354,5 +1356,59 @@ it.effect("rejects an update that waited on the lock while its project was delet
       Option.getOrThrow(yield* service.getById(projectId, { includeDeleted: true })).title,
       "Update race",
     );
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
+it.effect("bumps topologyRevision even when interrupted after a durable project commit", () =>
+  Effect.gen(function* () {
+    const eventSink = yield* EventSink.EventSinkV2;
+    const committed = yield* Deferred.make<void>();
+    const releaseCommit = yield* Deferred.make<void>();
+    const gatedSink = EventSink.EventSinkV2.of({
+      ...eventSink,
+      commitProjectCommand: (input) =>
+        input.commandType === "project.create"
+          ? eventSink.commitProjectCommand(input).pipe(
+              Effect.tap(() => Deferred.succeed(committed, undefined)),
+              Effect.tap(() => Deferred.await(releaseCommit)),
+              Effect.uninterruptible,
+            )
+          : eventSink.commitProjectCommand(input),
+    });
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(EventSink.EventSinkV2, gatedSink),
+    );
+    const projectId = ProjectId.make("project:interrupt-topology");
+    const commandId = CommandId.make("command:interrupt-topology:create");
+    assert.equal(yield* service.topologyRevision, 0);
+
+    const creation = yield* service
+      .create({
+        commandId,
+        projectId,
+        title: "Interrupted create",
+        workspaceRoot: "/work/interrupted-create",
+      })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(committed);
+    const interrupting = yield* Fiber.interrupt(creation).pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Deferred.succeed(releaseCommit, undefined);
+    yield* Fiber.join(interrupting);
+
+    const exit = yield* Fiber.await(creation);
+    assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+    assert.isTrue(Option.isSome(yield* service.getById(projectId)));
+    assert.equal(yield* service.topologyRevision, 1);
+
+    // Retrying the same command id replays the receipt without bumping topologyRevision twice.
+    yield* service.create({
+      commandId,
+      projectId,
+      title: "Interrupted create",
+      workspaceRoot: "/work/interrupted-create",
+    });
+    assert.equal(yield* service.topologyRevision, 1);
   }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );

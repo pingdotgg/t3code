@@ -1033,16 +1033,32 @@ export const make = Effect.gen(function* () {
       (project.trackedFolders ?? []).map((folder) => folder.path).toSorted(),
     ]);
 
+  const indexedRepoSignature = (repo: IndexedProjectRepo) =>
+    JSON.stringify([repo.key, repo.host, repo.repository, repo.canonicalKey]);
+
+  const sameIndexedRepos = (
+    left: ReadonlyArray<IndexedProjectRepo>,
+    right: ReadonlyArray<IndexedProjectRepo>,
+  ) => {
+    if (left.length !== right.length) return false;
+    if (left.length === 0) return true;
+    if (left.length === 1)
+      return indexedRepoSignature(left[0]!) === indexedRepoSignature(right[0]!);
+    const leftSorted = left.map(indexedRepoSignature).toSorted();
+    const rightSorted = right.map(indexedRepoSignature).toSorted();
+    return leftSorted.every((signature, index) => signature === rightSorted[index]);
+  };
+
   const clearFullWorkspaceRepoIndex = () => {
     fullWorkspaceRepoIndexObservedAt = null;
     fullWorkspaceRepoIndexTopologyRevision = null;
     fullWorkspaceProjectSignatures = new Map();
+    indexedReposByProjectId.clear();
   };
 
   const syncTopologyRevision = (currentRevision: number) => {
     if (lastObservedTopologyRevision !== null && currentRevision !== lastObservedTopologyRevision) {
       clearFullWorkspaceRepoIndex();
-      indexedReposByProjectId.clear();
     }
     lastObservedTopologyRevision = currentRevision;
   };
@@ -1202,6 +1218,15 @@ export const make = Effect.gen(function* () {
     const topologyAfter = yield* projects.topologyRevision;
     syncTopologyRevision(topologyAfter);
     const topologyStable = topologyBefore === topologyAfter;
+    const normalizedFilterHost = filter.host?.toLowerCase();
+    const projectReposMatchIndex = (projectId: ProjectId) => {
+      const indexed = indexedReposByProjectId.get(projectId) ?? [];
+      const expected =
+        normalizedFilterHost === undefined
+          ? indexed
+          : indexed.filter((repo) => repo.host.toLowerCase() === normalizedFilterHost);
+      return sameIndexedRepos(expected, reposByProjectId.get(projectId) ?? []);
+    };
     if (filter.projectId === undefined && filter.projectIds === undefined) {
       if (filter.host === undefined) {
         if (topologyStable) {
@@ -1222,37 +1247,28 @@ export const make = Effect.gen(function* () {
             (project) =>
               fullWorkspaceProjectSignatures.get(project.id) === projectTopologySignature(project),
           );
-        if (!sameTopology) {
+        const sameRepos = rawShells.every((project) => projectReposMatchIndex(project.id));
+        if (!topologyStable || !sameTopology || !sameRepos) {
           clearFullWorkspaceRepoIndex();
         }
       }
-    } else {
+    } else if (fullWorkspaceRepoIndexObservedAt !== null) {
       const requestedIds =
         filter.projectId !== undefined ? [filter.projectId] : (filter.projectIds ?? []);
-      if (fullWorkspaceRepoIndexObservedAt !== null) {
-        const returnedIds = new Set(rawShells.map((project) => project.id));
-        const topologyChanged =
-          rawShells.some(
-            (project) =>
-              fullWorkspaceProjectSignatures.get(project.id) !== projectTopologySignature(project),
-          ) ||
-          requestedIds.some(
-            (projectId) =>
-              fullWorkspaceProjectSignatures.has(projectId) && !returnedIds.has(projectId),
-          );
-        if (topologyChanged) {
-          clearFullWorkspaceRepoIndex();
-        }
-      }
-      if (filter.host === undefined && topologyStable) {
-        for (const projectId of requestedIds) {
-          const repos = reposByProjectId.get(projectId);
-          if (repos === undefined || repos.length === 0) {
-            indexedReposByProjectId.delete(projectId);
-          } else {
-            indexedReposByProjectId.set(projectId, repos);
-          }
-        }
+      const returnedIds = new Set(rawShells.map((project) => project.id));
+      const topologyChanged =
+        !topologyStable ||
+        rawShells.some(
+          (project) =>
+            fullWorkspaceProjectSignatures.get(project.id) !== projectTopologySignature(project),
+        ) ||
+        requestedIds.some(
+          (projectId) =>
+            fullWorkspaceProjectSignatures.has(projectId) && !returnedIds.has(projectId),
+        );
+      const reposChanged = rawShells.some((project) => !projectReposMatchIndex(project.id));
+      if (topologyChanged || reposChanged) {
+        clearFullWorkspaceRepoIndex();
       }
     }
     return {
@@ -4532,13 +4548,8 @@ export const make = Effect.gen(function* () {
     } else {
       // Without a confirmed full workspace index, avoid blocking on unrelated workspace discovery;
       // invalidate the known project and repository scopes and emit a conservative unscoped refresh.
-      const cachedProjectRepos = indexedReposByProjectId.get(projectId);
       if (options?.knownRepository !== undefined) {
         recordIndexedRepository(options.knownRepository);
-      } else if (cachedProjectRepos !== undefined) {
-        for (const repo of cachedProjectRepos) {
-          recordIndexedRepository(repo);
-        }
       } else {
         const single = yield* listWorkspaceProjects({ projectId }).pipe(
           Effect.orElseSucceed(() => null),
