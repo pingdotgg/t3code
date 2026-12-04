@@ -790,6 +790,11 @@ describe("withMarkdownDefinitions", () => {
       'href="/quote"',
     ],
     [
+      "a quote directly after a long list fence",
+      `- \`\`\`\n${`  ${"y".repeat(60)}\n`.repeat(1100)}  \`\`\`\n> [release]: /quote`,
+      'href="/quote"',
+    ],
+    [
       "a title with encoded line endings",
       '> [release]: /quoted "a&#10;&#10;[release]: /wrong"',
       'href="/quoted" title="a\n\n[release]: /wrong"',

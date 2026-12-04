@@ -1184,13 +1184,11 @@ function splitMarkdownBlocks(
       closedListFenceIndent = 0;
     } else if (
       closedListFenceIndent > 0 &&
-      lineIndex > 0 &&
-      BLANK_LINE.test(sourceLines[lineIndex - 1]!) &&
       !blank &&
       indent < closedListFenceIndent &&
       !LIST_ITEM.test(line)
     ) {
-      // An outdented block after a blank line has left the item.
+      // An outdented block has left the item; a closed fence leaves no paragraph to continue lazily.
       containerBoundary = lineIndex;
       closedListFenceIndent = 0;
     }
