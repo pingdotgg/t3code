@@ -556,6 +556,7 @@ export async function listDiskImage(source: ByteSource): Promise<DiskImageListin
   let apfs = false;
   let empty = false;
   let failure: unknown;
+  let catalogFailure: unknown;
   for (const partition of partitions) {
     // UDIF names end in "(<type> : <index>)". A name without one is only a volume label, so
     // the partition is probed instead of being skipped by a word in it.
@@ -568,23 +569,29 @@ export async function listDiskImage(source: ByteSource): Promise<DiskImageListin
     if (/\b(?:MBR|GPT|DDM)\b|Apple_Free|Apple_partition_map|Driver|Patches/i.test(type)) continue;
     const disk = new PartitionReader(source, partition);
     if (disk.size < 1536) continue;
+    let opened: Awaited<ReturnType<typeof HfsVolume.open>>;
+    try {
+      opened = await HfsVolume.open(disk);
+      if (!opened && ascii(await disk.read(0, 64), 32, 4) === "NXSB") apfs = true;
+    } catch (error) {
+      // One unreadable partition must not hide a later volume.
+      failure ??= error;
+      continue;
+    }
+    if (!opened) continue;
     let listing: DiskImageListing | null;
     try {
-      const opened = await HfsVolume.open(disk);
-      if (!opened) {
-        if (ascii(await disk.read(0, 64), 32, 4) === "NXSB") apfs = true;
-        continue;
-      }
       listing = await readCatalog(opened.volume, opened.catalog);
     } catch (error) {
-      // One unreadable partition or catalog must not hide a later volume.
-      failure ??= error;
+      // An unreadable catalog must not hide a later volume, nor pass for an empty one.
+      catalogFailure ??= error;
       continue;
     }
     // An empty volume, such as a blank scratch partition, must not hide a later one.
     if (listing) return listing;
     empty = true;
   }
+  if (catalogFailure) throw catalogFailure;
   if (empty) throw new PreviewError({ code: "archive-empty" });
   if (apfs) throw new PreviewError({ code: "disk-image-apfs" });
   throw failure ?? new PreviewError({ code: "disk-image-unsupported" });
