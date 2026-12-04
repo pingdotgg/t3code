@@ -569,14 +569,17 @@ export const make = Effect.gen(function* () {
     });
     const { completionShell, commandLine } = yield* Effect.gen(function* () {
       const shell = yield* terminalManager
-        .open({
-          threadId: input.threadId,
-          terminalId,
-          stopOnSettle: script.stopOnSettle ?? false,
-          cwd,
-          worktreePath: input.worktreePath,
-          env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
-        })
+        .open(
+          {
+            threadId: input.threadId,
+            terminalId,
+            stopOnSettle: script.stopOnSettle ?? false,
+            cwd,
+            worktreePath: input.worktreePath,
+            env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
+          },
+          { closeOnInterrupt: true },
+        )
         .pipe(
           Effect.andThen(() =>
             terminalManager
@@ -617,10 +620,6 @@ export const make = Effect.gen(function* () {
           observed?.unsubscribe();
           readiness.unsubscribe();
         }),
-      ),
-      // Opening finishes startup even when cancelled, so close the shell it may have started.
-      Effect.onInterrupt(() =>
-        terminalManager.close({ threadId: input.threadId, terminalId }).pipe(Effect.ignore),
       ),
     );
 
