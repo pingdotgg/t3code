@@ -17030,12 +17030,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     const deliveryRun = projection.runs.find((candidate) => candidate.id === runId);
     const carrier = projection.runs.find((candidate) => candidate.id === carrierRunId);
-    // A wake that joined another run's turn settles when that turn ends.
+    // A wake that joined another run's turn settles when that turn ends. A late event can name a
+    // carrier that has since been queued again (restart recovery releases joined wakes).
     if (
       deliveryRun === undefined ||
       carrier === undefined ||
       deliveryRun.userMessageId !== message.id ||
-      (deliveryRun.joinedRunId ?? deliveryRun.id) !== carrier.id
+      (deliveryRun.joinedRunId ?? deliveryRun.id) !== carrier.id ||
+      delegatedTaskTerminalStatus(carrier.status) === null
     ) {
       return;
     }
