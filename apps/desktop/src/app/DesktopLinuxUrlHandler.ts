@@ -79,7 +79,7 @@ const escapeUrlHandlerExecTarget = (value: string): string =>
 export function renderUrlHandlerDesktopEntry(input: {
   readonly displayName: string;
   readonly execTarget: string;
-  readonly scheme: string;
+  readonly scheme: string | null;
   readonly iconPath?: string;
 }): string {
   return [
@@ -91,7 +91,7 @@ export function renderUrlHandlerDesktopEntry(input: {
     "Terminal=false",
     "NoDisplay=true",
     "StartupNotify=false",
-    `MimeType=x-scheme-handler/${input.scheme};`,
+    ...(input.scheme === null ? [] : [`MimeType=x-scheme-handler/${input.scheme};`]),
     "",
   ].join("\n");
 }
@@ -106,6 +106,17 @@ function parseUrlHandlerExecTarget(entry: string): string | null {
   return (
     quoted === undefined ? unescaped : quoted.replace(/\\([\\`$"])/gu, (_, char: string) => char)
   ).replaceAll("%%", "%");
+}
+
+export function isInstalledUrlHandler(entry: string, execTarget: string, scheme: string): boolean {
+  const group = entry.split(/^\[/mu).find((section) => section.startsWith("Desktop Entry]\n"));
+  if (group === undefined) return false;
+  return (
+    /^Type=Application$/mu.test(group) &&
+    !/^Hidden=true$/mu.test(group) &&
+    parseUrlHandlerExecTarget(group) === execTarget &&
+    (/^MimeType=(.*)$/mu.exec(group)?.[1] ?? "").split(";").includes(`x-scheme-handler/${scheme}`)
+  );
 }
 
 const APPIMAGE_NAME_VERSION = /\d+\.\d+\.\d+/u;
@@ -142,7 +153,7 @@ const sameBytes = (left: Uint8Array, right: Uint8Array): boolean =>
 export class DesktopLinuxUrlHandler extends Context.Service<
   DesktopLinuxUrlHandler,
   {
-    readonly register: Effect.Effect<void>;
+    readonly register: (installedHandler: string | null) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/app/DesktopLinuxUrlHandler") {}
 
@@ -163,29 +174,30 @@ export const make = Effect.gen(function* () {
   const hicolorDir = environment.path.join(iconsDir, "hicolor");
   const themeIconDir = environment.path.join(hicolorDir, LINUX_THEME_ICON_SIZE, "apps");
 
-  const writeDesktopEntry = Effect.gen(function* () {
-    // Distribution packages that run on a shared Electron set
-    // T3CODE_DESKTOP_LAUNCHER_PATH, because process.execPath is that Electron.
-    // Inside the mounted AppImage, process.execPath points at a transient
-    // /tmp/.mount_* path — the handler must launch the AppImage itself.
-    const execTarget = environment.desktopLauncherPath.pipe(
-      Option.orElse(() => environment.appImagePath),
-      Option.getOrElse(() => process.execPath),
-    );
-    const content = renderUrlHandlerDesktopEntry({
-      displayName: environment.displayName,
-      execTarget,
-      scheme,
-      ...(environment.isPackaged ? { iconPath } : {}),
-    });
-    // Avoid truncating the pre-ready entry while the portal may be reading it.
-    const existing = yield* fileSystem
-      .readFileString(desktopEntryPath)
-      .pipe(Effect.orElseSucceed(() => null));
-    if (existing === content) return;
-    yield* fileSystem.makeDirectory(environment.linuxApplicationsDir, { recursive: true });
-    yield* fileSystem.writeFileString(desktopEntryPath, content);
-  }).pipe(
+  const writeDesktopEntry = Effect.fn("desktop.linuxUrlHandler.writeDesktopEntry")(
+    function* (installedHandler: string | null) {
+      // Distribution packages that run on a shared Electron set
+      // T3CODE_DESKTOP_LAUNCHER_PATH, because process.execPath is that Electron.
+      // Inside the mounted AppImage, process.execPath points at a transient
+      // /tmp/.mount_* path — the handler must launch the AppImage itself.
+      const execTarget = environment.desktopLauncherPath.pipe(
+        Option.orElse(() => environment.appImagePath),
+        Option.getOrElse(() => process.execPath),
+      );
+      const content = renderUrlHandlerDesktopEntry({
+        displayName: environment.displayName,
+        execTarget,
+        scheme: installedHandler === null ? scheme : null,
+        ...(environment.isPackaged ? { iconPath } : {}),
+      });
+      // Avoid truncating the pre-ready entry while the portal may be reading it.
+      const existing = yield* fileSystem
+        .readFileString(desktopEntryPath)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (existing === content) return;
+      yield* fileSystem.makeDirectory(environment.linuxApplicationsDir, { recursive: true });
+      yield* fileSystem.writeFileString(desktopEntryPath, content);
+    },
     Effect.mapError(
       (cause) =>
         new DesktopLinuxUrlHandlerRegistrationError({
@@ -284,76 +296,78 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const setDefaultHandler = Effect.scoped(
-    Effect.gen(function* () {
-      const command = ChildProcess.make(
-        "xdg-mime",
-        ["default", environment.linuxDesktopEntryName, `x-scheme-handler/${scheme}`],
-        {
-          stdin: "ignore",
-          stdout: "ignore",
-          stderr: "ignore",
-          forceKillAfter: "1 second",
-        },
-      );
-      const handle = yield* spawner.spawn(command);
-      const exitCode = yield* handle.exitCode.pipe(Effect.timeout("5 seconds"));
-      if (exitCode !== 0) {
-        return yield* new DesktopLinuxUrlHandlerRegistrationError({
-          step: "set-default-handler",
-          scheme,
-          exitCode,
-        });
-      }
-    }),
-  ).pipe(
-    Effect.mapError((error) =>
-      isRegistrationError(error)
-        ? error
-        : new DesktopLinuxUrlHandlerRegistrationError({
+  const setDefaultHandler = (desktopEntryName: string) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const command = ChildProcess.make(
+          "xdg-mime",
+          ["default", desktopEntryName, `x-scheme-handler/${scheme}`],
+          {
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "ignore",
+            forceKillAfter: "1 second",
+          },
+        );
+        const handle = yield* spawner.spawn(command);
+        const exitCode = yield* handle.exitCode.pipe(Effect.timeout("5 seconds"));
+        if (exitCode !== 0) {
+          return yield* new DesktopLinuxUrlHandlerRegistrationError({
             step: "set-default-handler",
             scheme,
-            cause: error,
+            exitCode,
+          });
+        }
+      }),
+    ).pipe(
+      Effect.mapError((error) =>
+        isRegistrationError(error)
+          ? error
+          : new DesktopLinuxUrlHandlerRegistrationError({
+              step: "set-default-handler",
+              scheme,
+              cause: error,
+            }),
+      ),
+    );
+
+  const register = Effect.fn("desktop.linuxUrlHandler.register")(
+    function* (installedHandler: string | null) {
+      if (environment.platform !== "linux") {
+        return;
+      }
+      yield* writeDesktopEntry(installedHandler);
+      if (!environment.isPackaged) return;
+
+      yield* Effect.gen(function* () {
+        const { png } = yield* assets.iconPaths;
+        if (Option.isNone(png)) return;
+        // The AppImage mount is temporary; the chooser needs the icon after exit.
+        yield* fileSystem.makeDirectory(iconsDir, { recursive: true });
+        // Electron's copyFile from app.asar extracts to a temp file it never deletes.
+        yield* fileSystem.writeFile(iconPath, yield* fileSystem.readFile(png.value));
+      }).pipe(
+        Effect.catch((error) =>
+          logWarning("URL handler icon install failed", { iconPath, category: error.reason._tag }),
+        ),
+      );
+
+      yield* installThemeIcons;
+
+      yield* updateDesktopDatabase.pipe(
+        // GIO verifies scheme associations through mimeinfo.cache. A missing cache updater must not block xdg-mime.
+        Effect.catch((error) =>
+          logWarning("desktop MIME cache refresh failed", {
+            applicationsDir: environment.linuxApplicationsDir,
+            message: error.message,
+            ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
           }),
-    ),
-  );
+        ),
+      );
 
-  const register = Effect.gen(function* () {
-    if (environment.platform !== "linux") {
-      return;
-    }
-    yield* writeDesktopEntry;
-    if (!environment.isPackaged) return;
-
-    yield* Effect.gen(function* () {
-      const { png } = yield* assets.iconPaths;
-      if (Option.isNone(png)) return;
-      // The AppImage mount is temporary; the chooser needs the icon after exit.
-      yield* fileSystem.makeDirectory(iconsDir, { recursive: true });
-      // Electron's copyFile from app.asar extracts to a temp file it never deletes.
-      yield* fileSystem.writeFile(iconPath, yield* fileSystem.readFile(png.value));
-    }).pipe(
-      Effect.catch((error) =>
-        logWarning("URL handler icon install failed", { iconPath, category: error.reason._tag }),
-      ),
-    );
-
-    yield* installThemeIcons;
-
-    yield* updateDesktopDatabase.pipe(
-      // GIO verifies scheme associations through mimeinfo.cache. A missing cache updater must not block xdg-mime.
-      Effect.catch((error) =>
-        logWarning("desktop MIME cache refresh failed", {
-          applicationsDir: environment.linuxApplicationsDir,
-          message: error.message,
-          ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
-        }),
-      ),
-    );
-
-    yield* setDefaultHandler;
-    yield* logInfo("registered URL scheme handler", { scheme });
-  }).pipe(
+      yield* setDefaultHandler(installedHandler ?? environment.linuxDesktopEntryName);
+      yield* logInfo("registered URL scheme handler", { scheme });
+    },
     Effect.catch((error) =>
       logWarning("URL scheme handler registration failed", {
         scheme,
@@ -365,7 +379,6 @@ export const make = Effect.gen(function* () {
         ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
       }),
     ),
-    Effect.withSpan("desktop.linuxUrlHandler.register"),
   );
 
   return DesktopLinuxUrlHandler.of({ register });
