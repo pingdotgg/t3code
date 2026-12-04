@@ -7,6 +7,7 @@ import { Image } from "expo-image";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import {
+  getQuestionAnswerNote,
   getQuestionAnswerText,
   type userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
@@ -61,6 +62,7 @@ export function QuestionAnswerHistory(props: {
           props.answer.answers[questionId],
           props.questions?.find((question) => question.id === questionId),
         );
+        const note = getQuestionAnswerNote(props.answer, questionId);
         return (
           <View key={questionId} className="gap-1">
             {props.answer.questionTextById?.[questionId] ? (
@@ -71,6 +73,7 @@ export function QuestionAnswerHistory(props: {
             {answerText ? (
               <Text className="ml-3 text-sm text-foreground-muted">{answerText}</Text>
             ) : null}
+            {note ? <Text className="ml-3 text-sm text-foreground-muted">{note}</Text> : null}
             {(props.answer.attachmentsByQuestionId[questionId] ?? []).map((attachment) => (
               <AnswerFile
                 key={attachment.id}
