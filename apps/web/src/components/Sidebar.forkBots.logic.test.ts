@@ -389,6 +389,51 @@ describe("bot groups", () => {
     ).toEqual(["CFO", "Dispatch"]);
   });
 
+  it("shows one open group's quiet members on its own toggle, until the section's Show all takes over", () => {
+    const open = { ...closed, grouping, expandedGroups: new Set(["UW27", "Finance"]) };
+    // Marketing is settled, so quiet: hidden, and the lead's row offers to show it.
+    const hidden = resolveBotsSection(threads, open);
+    expect(shape(hidden)).toEqual([
+      "Asks",
+      "[Finance]",
+      "  Expense Organizer",
+      "<UW27> UW27",
+      "  Bookings",
+    ]);
+    expect(hidden.rows.find((row) => row.group)?.group).toMatchObject({
+      canReveal: true,
+      revealed: false,
+    });
+    const revealed = resolveBotsSection(threads, { ...open, revealedGroups: new Set(["UW27"]) });
+    expect(shape(revealed)).toEqual([
+      "Asks",
+      "[Finance]",
+      "  Expense Organizer",
+      "<UW27> UW27",
+      "  Bookings",
+      "  Marketing",
+    ]);
+    expect(revealed.rows.find((row) => row.thread === marketing)).toMatchObject({ dimmed: true });
+    // Only that group: Finance's quiet Reconciliation stays hidden.
+    expect(shape(revealed)).not.toContain("  Expense Reconciliation");
+    // Show all reveals everything and the per-group toggles step aside.
+    const all = resolveBotsSection(threads, {
+      ...open,
+      showAll: true,
+      revealedGroups: new Set(["UW27"]),
+    });
+    expect(shape(all)).toContain("  Expense Reconciliation");
+    expect(all.rows.find((row) => row.group)?.group).toMatchObject({
+      canReveal: false,
+      revealed: false,
+    });
+    // A closed group, or one with nothing hidden, offers no toggle.
+    expect(
+      resolveBotsSection(threads, { ...closed, grouping }).rows.find((row) => row.group)?.group
+        ?.canReveal,
+    ).toBe(false);
+  });
+
   it("hides a quiet group until Show all, and draws no groups while the section is collapsed", () => {
     const quiet = resolveBotsSection([marketing, reconciler], { ...closed, grouping });
     expect(quiet.entries).toEqual([]);

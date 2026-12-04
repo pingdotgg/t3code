@@ -56,6 +56,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 const BOTS_EXPANDED_KEY = "t3code:sidebar:bots-expanded";
 const BOT_GROUPS_EXPANDED_KEY = "t3code:sidebar:bot-groups-expanded";
+const BOT_GROUPS_REVEALED_KEY = "t3code:sidebar:bot-groups-revealed";
 const GroupNames = Schema.Array(Schema.String);
 
 const botGroupMarker = (name: string): SidebarListMarker => `bot-group:${name}`;
@@ -73,6 +74,11 @@ export function useBotsSection(
     [],
     GroupNames,
   );
+  const [revealedGroups, setRevealedGroups] = useLocalStorage(
+    BOT_GROUPS_REVEALED_KEY,
+    [],
+    GroupNames,
+  );
   useForkBotsPrefetch();
   const grouping = useForkBotsLookup(bots);
   const nextRunAt = useForkBotNextRuns(bots);
@@ -86,6 +92,7 @@ export function useBotsSection(
     routeThreadKey,
     grouping,
     expandedGroups: new Set(expandedGroups),
+    revealedGroups: new Set(revealedGroups),
   });
   const groupHeaders = new Map<string, BotGroupView<EnvironmentThreadShell>>();
   const listItems = section.entries.map((entry): SidebarListItem => {
@@ -99,6 +106,10 @@ export function useBotsSection(
     setExpandedGroups((names) =>
       names.includes(name) ? names.filter((open) => open !== name) : [...names, name],
     );
+  const toggleReveal = (name: string) =>
+    setRevealedGroups((names) =>
+      names.includes(name) ? names.filter((shown) => shown !== name) : [...names, name],
+    );
   const rowsByKey = new Map(section.rows.map((row) => [threadKeyOf(row.thread), row]));
   return {
     ...section,
@@ -108,8 +119,9 @@ export function useBotsSection(
     listItems,
     layout,
     groupHeaders,
-    groupsKey: expandedGroups.join("\n"),
+    groupsKey: `${expandedGroups.join("\n")}\n\n${revealedGroups.join("\n")}`,
     toggleGroup,
+    toggleReveal,
     toggle: () => setExpanded((value) => !value),
     toggleShowAll: () => setShowAll((value) => !value),
     /** The bot-only parts of one bot thread's row. */
@@ -119,6 +131,7 @@ export function useBotsSection(
         grouping,
         nextRunAt,
         onToggleGroup: toggleGroup,
+        onToggleReveal: toggleReveal,
       }),
   };
 }
@@ -447,10 +460,50 @@ function BotGroupSignal(props: { readonly group: BotGroupView<BotThread> }) {
 }
 
 /** The row of a group with no lead bot; it only expands and collapses. */
+/** Shows or hides one open group's quiet members; the section's Show all covers every group. */
+function BotGroupRevealButton(props: {
+  readonly group: BotGroupView<BotThread>;
+  readonly onToggle: (name: string) => void;
+  readonly className?: string;
+}) {
+  const gt = useGT();
+  const { group } = props;
+  const label = group.revealed
+    ? gt`Hide quiet bots in ${{ group: group.label }}`
+    : gt`Show all in ${{ group: group.label }}`;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            aria-pressed={group.revealed}
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onToggle(group.name);
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+            className={cn(
+              "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              props.className,
+            )}
+          />
+        }
+      >
+        {group.revealed ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
+      </TooltipTrigger>
+      <TooltipPopup side="top">{label}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 export function BotGroupHeader(props: {
   readonly marker: SidebarListMarker;
   readonly group: BotGroupView<BotThread>;
   readonly onToggle: (name: string) => void;
+  readonly onToggleReveal: (name: string) => void;
 }) {
   const { group } = props;
   const bot = useForkBot(group.iconThread.environmentId, group.iconThread.botId);
@@ -458,7 +511,7 @@ export function BotGroupHeader(props: {
     <SortableSidebarMarker
       marker={props.marker}
       data-testid="sidebar-bot-group"
-      className="-mb-px bg-sidebar-control-surface px-0.5 pb-px"
+      className="group/bot-group relative -mb-px bg-sidebar-control-surface px-0.5 pb-px"
     >
       <button
         type="button"
@@ -483,6 +536,14 @@ export function BotGroupHeader(props: {
         <span className="flex-1" />
         {group.open ? null : <BotGroupSignal group={group} />}
       </button>
+      {/* A sibling of the header's button, which cannot hold another; shown on hover or focus. */}
+      {group.canReveal ? (
+        <BotGroupRevealButton
+          group={group}
+          onToggle={props.onToggleReveal}
+          className="absolute inset-y-0.5 end-2 px-1 opacity-0 group-hover/bot-group:opacity-100 focus-visible:opacity-100"
+        />
+      ) : null}
     </SortableSidebarMarker>
   );
 }
@@ -498,6 +559,7 @@ export function sidebarBotRow(
     readonly grouping: (thread: BotThread) => BotGrouping | null;
     readonly nextRunAt: (thread: BotThread) => string | null;
     readonly onToggleGroup: (name: string) => void;
+    readonly onToggleReveal: (name: string) => void;
   },
 ): ForkBotRowView {
   const { row } = input;
@@ -596,5 +658,16 @@ export function sidebarBotRow(
       ) : null,
     item,
     tooltipLine: <SidebarBotLastRun timestamp={lastRun} />,
+    ...(group?.canReveal
+      ? {
+          hoverAction: (
+            <BotGroupRevealButton
+              group={group}
+              onToggle={input.onToggleReveal}
+              className="px-1.5"
+            />
+          ),
+        }
+      : {}),
   };
 }

@@ -114,6 +114,10 @@ export interface BotGroupView<T> {
   readonly owed: number;
   readonly due: boolean;
   readonly working: boolean;
+  /** Open, with quiet members the filter hides, so the row offers to show them. */
+  readonly canReveal: boolean;
+  /** Its quiet members are shown, by its own toggle rather than the section's Show all. */
+  readonly revealed: boolean;
 }
 
 export interface BotSectionRow<T> {
@@ -141,6 +145,8 @@ export function resolveBotsSection<T extends BotThread>(
     readonly routeThreadKey: string | null;
     readonly grouping?: (thread: T) => BotGrouping | null;
     readonly expandedGroups?: ReadonlySet<string>;
+    /** Groups whose quiet members the user chose to see; the section's Show all overrides it. */
+    readonly revealedGroups?: ReadonlySet<string>;
   },
 ) {
   const byTitle = (left: { thread: T }, right: { thread: T }) =>
@@ -183,6 +189,10 @@ export function resolveBotsSection<T extends BotThread>(
     const quiet = members.every(({ state }) => state === "quiet");
     if (!input.showAll && !wantsYou && !members.some(({ thread }) => isRoute(thread))) continue;
     const open = input.expandedGroups?.has(name) ?? false;
+    const revealed = !input.showAll && (input.revealedGroups?.has(name) ?? false);
+    const hiddenMembers = members.filter(
+      (member) => member !== lead && !isRoute(member.thread) && !botWantsYou(member.state),
+    );
     const group: BotGroupView<T> = {
       name,
       label: (lead && input.grouping?.(lead.thread)?.name) || name,
@@ -193,6 +203,8 @@ export function resolveBotsSection<T extends BotThread>(
       owed: members.reduce((sum, { thread }) => sum + botOwed(thread), 0),
       due: members.some(({ thread }) => botAsksDue(thread)),
       working: members.some(({ state }) => state === "working"),
+      canReveal: open && !input.showAll && hiddenMembers.length > 0,
+      revealed,
     };
     const entries: BotSectionEntry<T>[] = [
       lead
@@ -212,7 +224,7 @@ export function resolveBotsSection<T extends BotThread>(
           Number(right.state === "asking") - Number(left.state === "asking") ||
           byTitle(left, right),
       )) {
-        if (member !== lead && shown(member))
+        if (member !== lead && (shown(member) || revealed))
           entries.push({ kind: "row", row: { ...plain(member), inGroup: true } });
       }
     }

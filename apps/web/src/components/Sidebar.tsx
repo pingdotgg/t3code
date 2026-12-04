@@ -3868,6 +3868,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             marker={item.marker}
                             group={botGroup}
                             onToggle={botsSection.toggleGroup}
+                            onToggleReveal={botsSection.toggleReveal}
                           />,
                         );
                         continue;

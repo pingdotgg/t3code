@@ -2073,7 +2073,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
                   ) : null}
                 </span>
-                {props.settlementSupported || showSnoozeButton || hasUnsentDraft ? (
+                {props.settlementSupported ||
+                showSnoozeButton ||
+                hasUnsentDraft ||
+                props.bot?.hoverAction /* fork: bots */ ? (
                   <span
                     className={cn(
                       // Mouse clicks leave Settle focused; focus-within would pin controls over
@@ -2110,6 +2113,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         environmentId={thread.environmentId}
                       />
                     ) : null}
+                    {props.bot?.hoverAction /* fork: bots */}
                     {props.settlementSupported ? (
                       <SharedTooltipTrigger
                         side="right"

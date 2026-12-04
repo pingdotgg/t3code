@@ -219,6 +219,7 @@ function BotRowsPreview(props: { readonly layout: SidebarRowLayout }) {
           grouping: () => group,
           nextRunAt: () => nextRunAt,
           onToggleGroup: noop,
+          onToggleReveal: noop,
         }),
       },
     ];

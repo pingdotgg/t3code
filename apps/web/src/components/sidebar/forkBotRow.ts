@@ -14,6 +14,8 @@ export interface ForkBotRowView {
   /** The bot-only layout items. */
   readonly item: (token: SidebarRowToken) => ReactNode;
   readonly tooltipLine: ReactNode;
+  /** A control shown on hover beside the row's own, such as a group's Show all. */
+  readonly hoverAction?: ReactNode;
 }
 
 /** Bot rows sit on the Bots tray; a group's members indent past a guide line. */
