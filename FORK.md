@@ -166,8 +166,12 @@ All builds and tests run on Ultra as `invbuild` (`fork/sync-ultra.sh`), never on
   listed in `fork/ultra/known-failing.txt`, with why; nothing else may.
 - **The gate**: `fork/sync-ultra.sh --gate` runs it all for a clean commit, in a folder made new for it, and records
   `gate-out/<sha>/` there. `fork/release-ultra.sh` asks `fork/ultra/gate.sh` first and builds nothing for a commit without a
-  whole gate (every suite ran; none failed but for upstream's own listed failures; the typecheck and the fork's tests
-  passed): a build that only compiled is never shipped. `node --test fork/ultra/gate.test.ts` holds the refusal.
+  whole gate (every suite on the list `tests.sh` wrote before it ran anything finished; none failed but for upstream's own
+  listed failures; the typecheck and the fork's tests passed): a build that only compiled is never shipped.
+  `node --test fork/ultra/gate.test.ts` holds the refusal. Putting an older commit back is this, by hand, from a checkout of
+  that commit: it gates the commit with its own `tests.sh` and asks its own `gate.sh`, so whichever `gate.sh` root has for
+  `invz-deploy` (which never moves a zone back) doesn't matter. Root's copy takes a new `gate.sh` only once a gate it writes
+  for has deployed.
 - A **zone** is one server of this fork on a machine, apart from every other: `INVAPP_ZONE` and `INVAPP_PORT` name it
   (`fork/ultra/zone.sh`), with its own Linux user `invz-<zone>`, folder `/opt/invz-<zone>`, unit, port and egress rule. The
   scripts refuse to touch the old fork's live server (user `invapp`, unit `invincible-app`, port 7480). A connection the
