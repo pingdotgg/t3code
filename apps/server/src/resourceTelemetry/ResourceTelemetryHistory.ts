@@ -203,6 +203,11 @@ export function buildResourceTelemetryHistory(
     snapshots.every(
       (snapshot, index) => index === 0 || snapshot.sequence === snapshots[index - 1]!.sequence + 1,
     );
+  // Snapshots omitting externalProcesses fall back to the current desktop snapshot, so historical
+  // classification can change across reads without advancing sinceTimestamp.
+  const hasExplicitExternalProcesses = snapshots.every(
+    (snapshot) => snapshot.externalProcesses !== undefined,
+  );
   const baselineHorizonMs = earliestSnapshotMs ?? windowStartMs;
   const uncoveredPrefixEndSlotMs =
     precedingSnapshot === undefined && earliestSnapshotMs !== undefined
@@ -369,7 +374,8 @@ export function buildResourceTelemetryHistory(
         startedAtMs >= tailStartMs
       );
     });
-  const canSliceIncremental = incrementalRequested && hasSnapshotContinuity;
+  const canSliceIncremental =
+    incrementalRequested && hasSnapshotContinuity && hasExplicitExternalProcesses;
   const slicedBuckets = canSliceIncremental ? sliceIncremental(fullBuckets) : fullBuckets;
   const isIncremental = canSliceIncremental && slicedBuckets.length < fullBuckets.length;
   const slicedLegacyBackendBuckets = isIncremental

@@ -40,6 +40,9 @@ function snapshot(
   sampledAtUnixMs: number,
   childCpuTimeMs: number,
   childWriteBytes: number,
+  options?: {
+    readonly externalProcesses?: ResourceMonitorSnapshotEvent["externalProcesses"];
+  },
 ): ResourceMonitorSnapshotEvent {
   const processes = [
     processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 10 }),
@@ -60,6 +63,8 @@ function snapshot(
       ioWriteBytes: childWriteBytes,
     }),
   ];
+  const externalProcesses =
+    options && "externalProcesses" in options ? options.externalProcesses : [];
   return {
     version: 3,
     type: "snapshot",
@@ -69,6 +74,7 @@ function snapshot(
     scannedProcessCount: processes.length,
     retainedProcessCount: processes.length,
     inaccessibleProcessCount: 0,
+    ...(externalProcesses === undefined ? {} : { externalProcesses }),
     processes,
   };
 }
@@ -139,8 +145,8 @@ describe("buildResourceTelemetryHistory", () => {
       sidecarPid: Option.some(400),
       desktopSnapshot: Option.some(desktopSnapshot()),
       snapshots: [
-        snapshot(1, STARTED_AT_MS, 100, 1_000),
-        snapshot(2, STARTED_AT_MS + 1_000, 350, 5_000),
+        snapshot(1, STARTED_AT_MS, 100, 1_000, { externalProcesses: undefined }),
+        snapshot(2, STARTED_AT_MS + 1_000, 350, 5_000, { externalProcesses: undefined }),
       ],
       health,
     });
@@ -871,5 +877,177 @@ describe("buildResourceTelemetryHistory", () => {
       expect(history.incremental).toBeUndefined();
       expect(history.buckets).toHaveLength(3);
     }
+  });
+
+  it("returns a full response when snapshots omit externalProcesses and desktop identity reclassifies an interior bucket", () => {
+    const bucketMs = 10_000;
+    const windowMs = 60_000;
+    const firstReadAtMs = STARTED_AT_MS + 63_000;
+    const secondReadAtMs = STARTED_AT_MS + 68_000;
+    const withElectronWriteBytes = (
+      sample: ResourceMonitorSnapshotEvent,
+      ioWriteBytes: number,
+    ): ResourceMonitorSnapshotEvent => ({
+      ...sample,
+      processes: sample.processes.map((process) =>
+        process.pid === ELECTRON_PID ? { ...process, ioWriteBytes } : process,
+      ),
+    });
+    const buildSnapshots = (
+      externalProcesses: ResourceMonitorSnapshotEvent["externalProcesses"],
+    ) => [
+      withElectronWriteBytes(
+        snapshot(1, STARTED_AT_MS + 4_000, 0, 0, { externalProcesses }),
+        1_000,
+      ),
+      withElectronWriteBytes(
+        snapshot(2, STARTED_AT_MS + 9_000, 0, 0, { externalProcesses }),
+        1_000,
+      ),
+      withElectronWriteBytes(
+        snapshot(3, STARTED_AT_MS + 15_000, 0, 0, { externalProcesses }),
+        1_000,
+      ),
+      withElectronWriteBytes(
+        snapshot(4, STARTED_AT_MS + 25_000, 0, 0, { externalProcesses }),
+        5_000,
+      ),
+      withElectronWriteBytes(
+        snapshot(5, STARTED_AT_MS + 61_000, 0, 0, { externalProcesses }),
+        5_000,
+      ),
+      withElectronWriteBytes(
+        snapshot(6, STARTED_AT_MS + 66_000, 0, 0, { externalProcesses }),
+        5_000,
+      ),
+    ];
+
+    const legacySnapshots = buildSnapshots(undefined);
+    const firstLegacy = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(firstReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: legacySnapshots.slice(0, 5),
+      health,
+    });
+    const lastStartedAtMs = DateTime.toEpochMillis(
+      firstLegacy.buckets[firstLegacy.buckets.length - 1]!.startedAt,
+    );
+    const twentySecondFirst = firstLegacy.legacyBackendBuckets.find(
+      (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 20_000,
+    );
+    expect(twentySecondFirst?.ioWriteBytes).toBe(4_000);
+
+    const reclassified = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sinceTimestamp: lastStartedAtMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.some(desktopSnapshot()),
+      snapshots: legacySnapshots,
+      health,
+    });
+    const fullReclassified = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.some(desktopSnapshot()),
+      snapshots: legacySnapshots,
+      health,
+    });
+    expect(reclassified.incremental).toBeUndefined();
+    expect(reclassified.buckets).toEqual(fullReclassified.buckets);
+    expect(reclassified.legacyBackendBuckets).toEqual(fullReclassified.legacyBackendBuckets);
+    expect(
+      reclassified.legacyBackendBuckets.find(
+        (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 20_000,
+      )?.ioWriteBytes,
+    ).toBe(0);
+
+    const clearedDesktop = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sinceTimestamp: lastStartedAtMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: legacySnapshots,
+      health,
+    });
+    expect(clearedDesktop.incremental).toBeUndefined();
+    expect(clearedDesktop.legacyBackendBuckets).toHaveLength(fullReclassified.buckets.length);
+
+    // Even when only the preceding baseline snapshot omits externalProcesses, in-window snapshots
+    // with pid-only externalProcesses inherit its classification.
+    const mixedSnapshots = [
+      legacySnapshots[0]!,
+      ...buildSnapshots([{ pid: ELECTRON_PID }]).slice(1),
+    ];
+    const mixedSecond = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sinceTimestamp: lastStartedAtMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.some(desktopSnapshot()),
+      snapshots: mixedSnapshots,
+      health,
+    });
+    expect(mixedSecond.incremental).toBeUndefined();
+    expect(
+      mixedSecond.legacyBackendBuckets.find(
+        (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 20_000,
+      )?.ioWriteBytes,
+    ).toBe(0);
+
+    // Explicit empty externalProcesses records no desktop roots, so desktopSnapshot changes cannot
+    // reclassify historical buckets and incremental slicing stays enabled.
+    const explicitEmptySnapshots = buildSnapshots([]);
+    const explicitDelta = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sinceTimestamp: lastStartedAtMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.some(desktopSnapshot()),
+      snapshots: explicitEmptySnapshots,
+      health,
+    });
+    const fullExplicit = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.some(desktopSnapshot()),
+      snapshots: explicitEmptySnapshots,
+      health,
+    });
+    expect(explicitDelta.incremental).toBe(true);
+    expect(explicitDelta.buckets).toEqual([
+      fullExplicit.buckets[0],
+      fullExplicit.buckets[fullExplicit.buckets.length - 1],
+    ]);
+    expect(explicitDelta.legacyBackendBuckets).toEqual([
+      fullExplicit.legacyBackendBuckets[0],
+      fullExplicit.legacyBackendBuckets[fullExplicit.legacyBackendBuckets.length - 1],
+    ]);
   });
 });
