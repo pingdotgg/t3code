@@ -7802,6 +7802,22 @@
   "1f5e04895bb5ed00": ["Thread, ", ["title"]],
   "06bdcfa05cbfd906": "Thread wählen",
   "113f80410a1d881b": "Threads oder Projekte durchsuchen...",
+  "06a8cac168bb5f7d": [
+    "Keine aktiven Threads auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Threads in anderen Umgebungen lassen sich hier nicht verknüpfen."
+  ],
+  "250b26e22ab65d29": [
+    "Keine passenden aktiven Threads auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Threads in anderen Umgebungen lassen sich hier nicht verknüpfen."
+  ],
   "2f664754d005d9a7": "Keine aktiven Threads gefunden.",
   "6095e59daf8ac2d6": "Verknüpft",
   "957f597e50409e51": "Thread abgeschlossen",
@@ -12335,6 +12351,7 @@
   "15c077af28a80771": "Nur Zellwerte. Diagramme, Bilder und Formatierung werden nicht angezeigt. Vorschau begrenzt auf 250.000 Zeilen, 1.024 Spalten und begrenzten Zelltext.",
   "05222a2449fdb67e": "Nur Zellwerte. Diagramme, Bilder und Formatierung werden nicht angezeigt.",
   "9fd5e1a67eef8abb": "Text und Bilder. Layout und eingebettete Objekte können vom Original abweichen.",
+  "a50be788ea7f39dd": "Dieses Tabellenblatt enthält Werte jenseits der angezeigten Spalten.",
   "4e847c438e6e8535": "Dieses Tabellenblatt ist leer.",
   "1b663256ff527feb": "Dieses Office-Dokument konnte nicht gerendert werden.",
   "5cf1904d8d2547e8": "Der Office-Betrachter konnte nicht geladen werden.",
@@ -17987,6 +18004,8 @@
   "5316e9d9a5da0eb9": [["value"], " s"],
   "0c53d0b57b217d4b": [["value"], " Min."],
   "23fe7d8dce85d3f8": [["value"], " Std."],
+  "2c50aed59a4f08c7": [["value"], " Min."],
+  "7fd6e543b3d475d1": [["value"], " Std."],
   "f0d5a188e60dd51a": "Messung bei Bedarf",
   "b0e5817c14c6f615": ["Messung alle ", ["ms"], " ms"],
   "bc3ae76f5d649085": [
@@ -22315,5 +22334,13 @@
         "v": "v"
       }
     }
-  ]
+  ],
+  "ce02217e83bceb77": "Dieses Disk-Image ist beschädigt.",
+  "e18015e452847023": "Die Vorschau unterstützt Disk-Images mit einem HFS+-Volume.",
+  "9e9790c111ff47b6": "Dieses Disk-Image verwendet APFS, das noch nicht in der Vorschau angezeigt werden kann.",
+  "77d412cf9a4857cc": "Dieses Disk-Image ist verschlüsselt.",
+  "08ec49219b8af68b": "Zum Auflisten dieses Disk-Images werden mehr als 128 MB Daten benötigt.",
+  "4759a926847895e6": "Dieses Disk-Image enthält mehr als 100.000 Einträge.",
+  "329513aa4f6f5551": "Dieses Disk-Image verwendet ein Komprimierungsformat, das nicht in der Vorschau angezeigt werden kann. Unterstützt werden zlib- und ADC-Images.",
+  "9f09c8b236bb151d": "Diese Datei ist komprimiert gespeichert und kann nicht in der Vorschau angezeigt werden."
 }

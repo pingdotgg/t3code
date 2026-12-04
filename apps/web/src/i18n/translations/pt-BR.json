@@ -7740,6 +7740,22 @@
   "1f5e04895bb5ed00": ["Thread, ", ["title"]],
   "06bdcfa05cbfd906": "Escolha uma thread",
   "113f80410a1d881b": "Pesquisar threads ou projetos...",
+  "06a8cac168bb5f7d": [
+    "Nenhuma thread ativa em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Threads de outros ambientes não podem ser vinculadas aqui."
+  ],
+  "250b26e22ab65d29": [
+    "Nenhuma thread ativa corresponde à busca em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Threads de outros ambientes não podem ser vinculadas aqui."
+  ],
   "2f664754d005d9a7": "Nenhuma thread ativa encontrada.",
   "6095e59daf8ac2d6": "Vinculada",
   "957f597e50409e51": "Thread concluída",
@@ -12243,6 +12259,7 @@
   "15c077af28a80771": "Só valores das células. Gráficos, imagens e formatação não são mostrados. Pré-visualização limitada a 250.000 linhas, 1.024 colunas e texto de célula limitado.",
   "05222a2449fdb67e": "Só valores das células. Gráficos, imagens e formatação não são mostrados.",
   "9fd5e1a67eef8abb": "Texto e imagens. O layout e os objetos incorporados podem ser diferentes do original.",
+  "a50be788ea7f39dd": "Esta planilha tem valores além das colunas mostradas na visualização.",
   "4e847c438e6e8535": "Esta planilha está vazia.",
   "1b663256ff527feb": "Não foi possível renderizar este documento do Office.",
   "5cf1904d8d2547e8": "Não foi possível carregar o visualizador do Office.",
@@ -17944,6 +17961,8 @@
   "5316e9d9a5da0eb9": [["value"], "s"],
   "0c53d0b57b217d4b": [["value"], "min"],
   "23fe7d8dce85d3f8": [["value"], "h"],
+  "2c50aed59a4f08c7": [["value"], " min"],
+  "7fd6e543b3d475d1": [["value"], " h"],
   "f0d5a188e60dd51a": "Amostragem sob demanda",
   "b0e5817c14c6f615": ["Amostragem a cada ", ["ms"], " ms"],
   "bc3ae76f5d649085": [
@@ -22261,5 +22280,13 @@
         "v": "v"
       }
     }
-  ]
+  ],
+  "ce02217e83bceb77": "Esta imagem de disco está danificada.",
+  "e18015e452847023": "A pré-visualização é compatível com imagens de disco com um volume HFS+.",
+  "9e9790c111ff47b6": "Esta imagem de disco usa APFS, que ainda não pode ser pré-visualizado.",
+  "77d412cf9a4857cc": "Esta imagem de disco está criptografada.",
+  "08ec49219b8af68b": "Listar esta imagem de disco exige mais de 128 MB de dados.",
+  "4759a926847895e6": "Esta imagem de disco contém mais de 100.000 itens.",
+  "329513aa4f6f5551": "Esta imagem de disco usa um formato de compressão que não pode ser pré-visualizado. Imagens zlib e ADC são compatíveis.",
+  "9f09c8b236bb151d": "Este arquivo está armazenado compactado e não pode ser pré-visualizado."
 }
