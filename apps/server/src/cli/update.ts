@@ -364,7 +364,7 @@ export const updateCommand = Command.make("update", {
         allowDowngrade: flags.allowDowngrade,
         assumeYes: flags.yes,
         githubToken: Option.getOrUndefined(flags.githubToken),
-        explicitBaseDir: Option.getOrUndefined(flags.baseDir),
+        explicitBaseDir: Option.isSome(flags.baseDir) ? config.baseDir : undefined,
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
