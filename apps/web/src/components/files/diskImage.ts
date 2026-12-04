@@ -19,6 +19,8 @@ const MAX_CATALOG_BYTES = 128 * 1024 * 1024;
 const MAX_PLIST_BYTES = 16 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 16 * 1024 * 1024;
 const CACHE_BYTES = 96 * 1024 * 1024;
+const MAX_OVERFLOW_EXTENTS = 100_000;
+const MAX_PATH_LENGTH = 4096;
 const DISK_IMAGE_MAX_ENTRIES = 100_000;
 
 const damaged = () => new PreviewError({ code: "disk-image-damaged" });
@@ -202,7 +204,7 @@ async function inflate(input: Uint8Array<ArrayBuffer>, outputLength: number) {
   return output;
 }
 
-function parseBlockTable(name: string, table: Uint8Array): Partition {
+function parseBlockTable(name: string, table: Uint8Array, dataForkOffset: number): Partition {
   const view = viewOf(table);
   if (table.length < 204 || ascii(table, 0, 4) !== "mish") throw damaged();
   const dataOffset = u64(view, 24);
@@ -216,12 +218,13 @@ function parseBlockTable(name: string, table: Uint8Array): Partition {
     if (type === CHUNK_END) break;
     const length = u64(view, at + 16) * SECTOR;
     if (length === 0) continue;
-    if (length > MAX_CHUNK_BYTES) throw damaged();
+    // Zero and free runs are never materialized, so only stored chunks need a size bound.
+    if (length > MAX_CHUNK_BYTES && type !== CHUNK_ZERO && type !== CHUNK_IGNORE) throw damaged();
     chunks.push({
       type,
       start: u64(view, at + 8) * SECTOR,
       length,
-      compressedOffset: dataOffset + u64(view, at + 24),
+      compressedOffset: dataForkOffset + dataOffset + u64(view, at + 24),
       compressedLength: u64(view, at + 32),
     });
   }
@@ -252,14 +255,19 @@ const unescapeXml = (text: string) =>
   );
 
 /** Reads the `blkx` partitions from the UDIF property list; workers have no DOMParser. */
-function parsePartitions(plist: string): Partition[] {
+function parsePartitions(plist: string, dataForkOffset: number): Partition[] {
   const key = plist.indexOf("<key>blkx</key>");
   if (key < 0) throw damaged();
   const start = plist.indexOf("<array>", key);
   const end = plist.indexOf("</array>", start);
   if (start < 0 || end < 0) throw damaged();
   const partitions: Partition[] = [];
-  for (const [, dict] of plist.slice(start, end).matchAll(/<dict>([\s\S]*?)<\/dict>/g)) {
+  // One forward scan; a regex over unclosed <dict> tags would rescan the rest each time.
+  for (let cursor = plist.indexOf("<dict>", start); cursor >= 0 && cursor < end;) {
+    const close = plist.indexOf("</dict>", cursor);
+    if (close < 0 || close > end) throw damaged();
+    const dict = plist.slice(cursor + 6, close);
+    cursor = plist.indexOf("<dict>", close);
     const data = /<key>Data<\/key>\s*<data>([^<]*)<\/data>/.exec(dict!)?.[1];
     if (data === undefined) continue;
     const name = /<key>(?:CFName|Name)<\/key>\s*<string>([^<]*)<\/string>/.exec(dict!)?.[1] ?? "";
@@ -269,7 +277,7 @@ function parsePartitions(plist: string): Partition[] {
     } catch {
       throw damaged();
     }
-    partitions.push(parseBlockTable(unescapeXml(name), table));
+    partitions.push(parseBlockTable(unescapeXml(name), table, dataForkOffset));
   }
   if (partitions.length === 0) throw damaged();
   return partitions;
@@ -458,6 +466,7 @@ class HfsVolume {
       throw damaged();
     const volume = new HfsVolume(disk, blockSize, new Map());
     const extentsFork = parseFork(view, 192);
+    let overflowExtents = 0;
     if (extentsFork.size > 0)
       await volume.walkLeaves(extentsFork, (node, offset) => {
         const record = viewOf(node);
@@ -468,6 +477,7 @@ class HfsVolume {
         for (let index = 0; index < 8; index++) {
           const count = record.getUint32(offset + 12 + index * 8 + 4);
           if (count === 0) break;
+          if (++overflowExtents > MAX_OVERFLOW_EXTENTS) throw damaged();
           extents.push({ start: record.getUint32(offset + 12 + index * 8), count });
         }
         volume.overflow.set(`${fileId}:${forkType}`, extents);
@@ -508,8 +518,11 @@ class HfsVolume {
     if (nodeSize < 512 || nodeSize > 32768 || tree.length < nodeSize) throw damaged();
     const totalNodes = Math.min(view.getUint32(36), Math.floor(tree.length / nodeSize));
     let next = view.getUint32(24);
-    for (let visited = 0; next !== 0; visited++) {
-      if (visited > totalNodes || next >= totalNodes) throw damaged();
+    const visited = new Set<number>();
+    while (next !== 0) {
+      // A leaf chain that loops back would visit its records again.
+      if (visited.has(next) || next >= totalNodes) throw damaged();
+      visited.add(next);
       const node = tree.subarray(next * nodeSize, (next + 1) * nodeSize);
       const nodeView = viewOf(node);
       if (nodeView.getInt8(8) !== -1) throw damaged();
@@ -539,7 +552,7 @@ export async function listDiskImage(source: ByteSource): Promise<DiskImageListin
   if (plistLength > MAX_PLIST_BYTES) throw new PreviewError({ code: "archive-metadata-too-large" });
   if (plistOffset + plistLength > source.size) throw damaged();
   const plist = new TextDecoder().decode(await source.read(plistOffset, plistLength));
-  const partitions = parsePartitions(plist);
+  const partitions = parsePartitions(plist, u64(trailerView, 24));
   let apfs = false;
   for (const partition of partitions) {
     if (/Apple_APFS/i.test(partition.name)) {
@@ -617,7 +630,9 @@ async function readCatalog(volume: HfsVolume, catalog: Fork): Promise<DiskImageL
       return null;
     }
     const parent = folderPath(folder.parentId, depth + 1);
-    const path = parent === null ? null : parent ? `${parent}/${folder.name}` : folder.name;
+    const joined = parent === null ? null : parent ? `${parent}/${folder.name}` : folder.name;
+    // Cached parents restart the depth count, so bound the path itself.
+    const path = joined !== null && joined.length <= MAX_PATH_LENGTH ? joined : null;
     paths.set(id, path);
     return path;
   };

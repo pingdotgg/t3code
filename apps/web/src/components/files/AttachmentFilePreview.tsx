@@ -145,7 +145,11 @@ export function AttachmentFilePreview(props: {
   const reveal = () => {
     if (!hostPath || !props.asset) return;
     // The resolver needs a root to accept an absolute path, so split off the parent folder.
-    const separator = Math.max(hostPath.lastIndexOf("/"), hostPath.lastIndexOf("\\"));
+    // A backslash separates folders only in Windows paths; on POSIX it is part of a name.
+    const windows = /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(hostPath);
+    const separator = windows
+      ? Math.max(hostPath.lastIndexOf("/"), hostPath.lastIndexOf("\\"))
+      : hostPath.lastIndexOf("/");
     void fileContextMenu.activate("reveal-in-folder", {
       environmentId: props.asset.environmentId,
       filePath: hostPath.slice(separator + 1),
