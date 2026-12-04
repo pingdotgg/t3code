@@ -9,7 +9,7 @@ import * as Socket from "effect/socket/Socket";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { SpeechStreamEvent, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
-import type { SpeechService, SpeechStream } from "./SpeechService.ts";
+import { SpeechBusyError, type SpeechService, type SpeechStream } from "./SpeechService.ts";
 import { runSpeechSocket } from "./stream.ts";
 import type * as NetAddress from "effect/net/NetAddress";
 
@@ -170,6 +170,23 @@ it.live("processes pipelined audio before the finish command", () => {
     },
   ).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
 });
+
+it.live("tells the client the speech engine is busy instead of a generic failure", () =>
+  withServer(
+    () => Effect.fail(new SpeechBusyError({ operation: "streaming transcription" })),
+    async (url) => {
+      const connection = client(url);
+      try {
+        expect(await connection.next()).toMatchObject({
+          type: "error",
+          message: expect.stringMatching(/busy/i),
+        });
+      } finally {
+        connection.socket.close();
+      }
+    },
+  ).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("releases the stream when a started client goes silent", () =>
   Effect.gen(function* () {
