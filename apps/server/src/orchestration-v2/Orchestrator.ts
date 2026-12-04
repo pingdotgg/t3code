@@ -8877,6 +8877,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (command.queueAhead === true && queuedRunStop === undefined) {
+        const releasedHeldRunIds = new Set(heldRunsToRelease.map((run) => run.id));
         for (const shift of userQueuePositionsBehindFirst(projection)) {
           if (shift.run.queuePosition === shift.queuePosition) continue;
           yield* emitEvent({
@@ -8886,7 +8887,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(shift.run.rootNodeId === null ? {} : { nodeId: shift.run.rootNodeId }),
             providerInstanceId: shift.run.providerInstanceId,
             occurredAt: now,
-            payload: { ...shift.run, queuePosition: shift.queuePosition },
+            payload: {
+              ...shift.run,
+              ...(releasedHeldRunIds.has(shift.run.id) ? { queueHeld: false } : {}),
+              queuePosition: shift.queuePosition,
+            },
           });
         }
       }
@@ -17057,6 +17062,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
+        if (dispatched.dismissUserInputRequestId !== undefined) {
+          const requestId = dispatched.dismissUserInputRequestId;
+          const alreadyResolved = (yield* Ref.get(events)).some(
+            (event) =>
+              event.type === "runtime-request.updated" &&
+              event.payload.id === requestId &&
+              event.payload.status !== "pending",
+          );
+          if (!alreadyResolved) {
+            const pendingRequest = yield* projectionStore
+              .getRuntimeRequest(dispatched.threadId, requestId)
+              .pipe(mapDispatchError(command));
+            if (
+              pendingRequest !== undefined &&
+              pendingRequest.status === "pending" &&
+              pendingRequest.kind === "user_input" &&
+              pendingRequest.responseCapability.type !== "not_resumable"
+            ) {
+              yield* dispatchRuntimeRequestRespond(
+                {
+                  type: "runtime-request.respond",
+                  commandId: command.commandId,
+                  threadId: dispatched.threadId,
+                  requestId,
+                  decision: "cancel",
+                },
+                events,
+                effects,
+              );
+            }
+          }
+        }
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         break;
       }

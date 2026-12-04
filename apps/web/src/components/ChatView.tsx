@@ -3347,7 +3347,6 @@ export default function ChatView(props: ChatViewProps) {
     pendingApprovals,
     respondingRequestIds,
     pendingQuestion: pendingUserInputs[0] ?? null,
-    onDismissPendingQuestion: onDismissUserInputStable,
     onRespondToApproval: onRespondToApprovalStable,
     beginLocalDispatch,
     resetLocalDispatch,
@@ -3517,12 +3516,14 @@ export default function ChatView(props: ChatViewProps) {
         environmentId={environmentId}
         activeThreadId={activeThreadId}
         supportsQuestionAttachments={supportsQuestionAttachments}
+        maxFileAttachmentBytes={maxFileAttachmentBytes}
         pendingUserInputs={pendingUserInputs}
         cwd={gitCwd ?? undefined}
         threadRef={routeThreadRef}
         disabled={!canOperateThread}
         isResponding={activePendingIsResponding}
         respondingRequestIds={respondingRequestIds}
+        setThreadError={setThreadError}
         onToggleOption={onSelectActivePendingUserInputOptionStable}
         onChangeCustomAnswer={onChangeActivePendingUserInputCustomAnswer}
         onAdvance={onAdvanceActivePendingUserInputStable}

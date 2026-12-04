@@ -3777,6 +3777,8 @@ export const OrchestrationV2Command = Schema.Union([
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
     /** When this send queues, place it ahead of user messages already waiting. */
     queueAhead: Schema.optional(Schema.Boolean),
+    /** Dismiss this pending user-input request atomically if the message dispatch succeeds. */
+    dismissUserInputRequestId: Schema.optional(RuntimeRequestId),
     explicitQueue: Schema.optional(Schema.Literal(true)),
     delegatedCompletion: Schema.optional(
       Schema.Struct({

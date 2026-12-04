@@ -280,9 +280,6 @@ interface ComposerSendInput {
   readonly pendingApprovals: PendingThreadRequests["pendingApprovals"];
   readonly respondingRequestIds: PendingThreadRequests["respondingRequestIds"];
   readonly pendingQuestion: PendingUserInput | null;
-  readonly onDismissPendingQuestion: (
-    requestId: PendingUserInput["requestId"],
-  ) => Promise<unknown> | unknown;
   readonly onRespondToApproval: PendingThreadRequests["onRespondToApproval"];
   readonly beginLocalDispatch: LocalDispatchState["beginLocalDispatch"];
   readonly resetLocalDispatch: LocalDispatchState["resetLocalDispatch"];
@@ -381,7 +378,6 @@ export function useComposerSend(input: ComposerSendInput) {
     pendingApprovals,
     respondingRequestIds,
     pendingQuestion,
-    onDismissPendingQuestion,
     onRespondToApproval: onRespondToApprovalStable,
     beginLocalDispatch,
     resetLocalDispatch,
@@ -1624,9 +1620,6 @@ export function useComposerSend(input: ComposerSendInput) {
           )
         : null;
       if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
-      if (takesOverQuestion && pendingQuestion) {
-        await onDismissPendingQuestion(pendingQuestion.requestId);
-      }
       const startPromise = startThreadTurn({
         environmentId,
         input: {
@@ -1647,6 +1640,9 @@ export function useComposerSend(input: ComposerSendInput) {
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
           dispatchMode: turnDispatchMode,
+          ...(takesOverQuestion && pendingQuestion
+            ? { dismissUserInputRequestId: pendingQuestion.requestId }
+            : {}),
           ...(freshArm === undefined ? {} : { freshContext: true }),
           ...(bootstrap ? { bootstrap } : {}),
           createdAt: messageCreatedAt,

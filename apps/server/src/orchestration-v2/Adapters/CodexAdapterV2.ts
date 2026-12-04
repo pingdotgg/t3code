@@ -9691,6 +9691,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               if (pending.type === "user_input") {
                 if (requestInput.answers === undefined) {
+                  if (requestInput.decision === "cancel") {
+                    yield* Deferred.succeed(pending.answers, {});
+                    return;
+                  }
                   return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
                     driver: CODEX_PROVIDER,
                     requestId: requestInput.requestId,

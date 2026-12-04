@@ -1,7 +1,16 @@
 import { type RuntimeRequestId, type ScopedThreadRef } from "@t3tools/contracts";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useGT } from "gt-react";
-import { memo, use, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import {
+  memo,
+  use,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type PendingUserInput } from "../../session-logic";
@@ -32,6 +41,9 @@ interface PendingUserInputPanelProps {
   onDismiss: (requestId: RuntimeRequestId) => void;
   /** True when this key should submit the Other field. Defaults to unmodified Enter. */
   submitOnKeyDown?: (event: KeyboardEvent) => boolean;
+  attachAction?: ReactNode;
+  attachmentsStrip?: ReactNode;
+  onPasteFiles?: ((files: File[]) => void) | undefined;
 }
 
 export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserInputPanel({
@@ -48,6 +60,9 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   onPrevious,
   onDismiss,
   submitOnKeyDown,
+  attachAction,
+  attachmentsStrip,
+  onPasteFiles,
 }: PendingUserInputPanelProps) {
   if (pendingUserInputs.length === 0) return null;
   const activePrompt = pendingUserInputs[0];
@@ -69,9 +84,19 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
       onPrevious={onPrevious}
       onDismiss={onDismiss}
       submitOnKeyDown={submitOnKeyDown}
+      attachAction={attachAction}
+      attachmentsStrip={attachmentsStrip}
+      onPasteFiles={onPasteFiles}
     />
   );
 });
+
+function clearAutoAdvanceTimer(ref: RefObject<number | null>) {
+  if (ref.current !== null) {
+    window.clearTimeout(ref.current);
+    ref.current = null;
+  }
+}
 
 const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard({
   prompt,
@@ -87,6 +112,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   onPrevious,
   onDismiss,
   submitOnKeyDown,
+  attachAction,
+  attachmentsStrip,
+  onPasteFiles,
 }: {
   prompt: PendingUserInput;
   cwd: string | undefined;
@@ -101,6 +129,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   onPrevious?: (() => void) | undefined;
   onDismiss: (requestId: RuntimeRequestId) => void;
   submitOnKeyDown?: ((event: KeyboardEvent) => boolean) | undefined;
+  attachAction?: ReactNode;
+  attachmentsStrip?: ReactNode;
+  onPasteFiles?: ((files: File[]) => void) | undefined;
 }) {
   const gt = useGT();
   // Message-mode requests remain answerable after their provider turn ends.
@@ -138,14 +169,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the auto-advance timer when the question changes, input is disabled, or the panel unmounts
   useEffect(() => {
-    const clearAutoAdvance = () => {
-      if (autoAdvanceTimerRef.current !== null) {
-        window.clearTimeout(autoAdvanceTimerRef.current);
-        autoAdvanceTimerRef.current = null;
-      }
-    };
-    if (disabled || activeQuestion?.id === undefined) clearAutoAdvance();
-    return clearAutoAdvance;
+    if (disabled || activeQuestion?.id === undefined) clearAutoAdvanceTimer(autoAdvanceTimerRef);
+    return () => clearAutoAdvanceTimer(autoAdvanceTimerRef);
   }, [activeQuestion?.id, disabled]);
 
   const handleOptionSelection = (questionId: string, optionValue: string) => {
@@ -156,9 +181,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     }
     setOptimisticSingleSelect({ questionId, optionValue });
     onToggleOption(questionId, optionValue);
-    if (autoAdvanceTimerRef.current !== null) {
-      window.clearTimeout(autoAdvanceTimerRef.current);
-    }
+    clearAutoAdvanceTimer(autoAdvanceTimerRef);
     autoAdvanceTimerRef.current = window.setTimeout(() => {
       autoAdvanceTimerRef.current = null;
       advance();
@@ -382,40 +405,57 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   }
                   inputRef={otherInputRef}
                   submitOnKeyDown={submitOnKeyDown}
-                  onChange={(value) => onChangeCustomAnswer?.(activeQuestion.id, value)}
+                  onFocus={() => {
+                    clearAutoAdvanceTimer(autoAdvanceTimerRef);
+                    setOptimisticSingleSelect(null);
+                  }}
+                  onChange={(value) => {
+                    clearAutoAdvanceTimer(autoAdvanceTimerRef);
+                    setOptimisticSingleSelect(null);
+                    onChangeCustomAnswer?.(activeQuestion.id, value);
+                  }}
+                  onPasteFiles={onPasteFiles}
                   onSubmit={advance}
                 />
               ) : null}
             </div>
-            <div className="mt-2 flex items-center justify-end gap-2 pe-1 pb-1">
-              {questionIndex > 0 ? (
+            {attachmentsStrip}
+            <div className="mt-2 flex items-center justify-between gap-2 pe-1 pb-1">
+              <div className="flex items-center gap-1">{attachAction}</div>
+              <div className="flex items-center gap-2">
+                {questionIndex > 0 ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    type="button"
+                    disabled={isResponding}
+                    onClick={() => {
+                      clearAutoAdvanceTimer(autoAdvanceTimerRef);
+                      setOptimisticSingleSelect(null);
+                      onPrevious?.();
+                    }}
+                  >
+                    {gt`Previous`}
+                  </Button>
+                ) : null}
                 <Button
                   size="sm"
-                  variant="outline"
                   type="button"
-                  disabled={isResponding}
-                  onClick={onPrevious}
+                  disabled={
+                    responseDisabled ||
+                    (progress.isLastQuestion ? !progress.isComplete : !progress.canAdvance)
+                  }
+                  onClick={advance}
                 >
-                  {gt`Previous`}
+                  {isResponding
+                    ? gt`Submitting...`
+                    : progress.isLastQuestion
+                      ? questionIndex > 0
+                        ? gt`Submit answers`
+                        : gt`Submit answer`
+                      : gt`Next question`}
                 </Button>
-              ) : null}
-              <Button
-                size="sm"
-                type="button"
-                disabled={
-                  responseDisabled ||
-                  (progress.isLastQuestion ? !progress.isComplete : !progress.canAdvance)
-                }
-                onClick={advance}
-              >
-                {isResponding
-                  ? gt`Submitting...`
-                  : progress.isLastQuestion
-                    ? questionIndex > 0
-                      ? gt`Submit answers`
-                      : gt`Submit answer`
-                    : gt`Next question`}
-              </Button>
+              </div>
             </div>
           </ComposerBanner.Body>
         </ComposerBanner.Scroll>
@@ -442,7 +482,9 @@ function OtherAnswerField({
   shortcut,
   inputRef,
   submitOnKeyDown,
+  onFocus,
   onChange,
+  onPasteFiles,
   onSubmit,
 }: {
   questionId: string;
@@ -452,7 +494,9 @@ function OtherAnswerField({
   shortcut: number | null;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   submitOnKeyDown?: ((event: KeyboardEvent) => boolean) | undefined;
+  onFocus?: (() => void) | undefined;
   onChange: (value: string) => void;
+  onPasteFiles?: ((files: File[]) => void) | undefined;
   onSubmit: () => void;
 }) {
   const gt = useGT();
@@ -481,12 +525,23 @@ function OtherAnswerField({
         aria-label={gt`Other`}
         className="max-h-40 min-h-8 min-w-0 flex-1 resize-none rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-placeholder focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/30 disabled:cursor-not-allowed"
         onFocus={() => {
+          onFocus?.();
           if (!selected && value.trim().length > 0) onChange(value);
         }}
         onChange={(event) => {
           const element = event.currentTarget;
           syncOtherAnswerHeight(element);
           onChange(element.value);
+        }}
+        onPaste={(event) => {
+          if (!onPasteFiles || disabled) return;
+          const files = Array.from(event.clipboardData?.files ?? []);
+          if (files.length === 0) return;
+          const plainText = event.clipboardData?.getData("text/plain") ?? "";
+          if (plainText.length === 0) {
+            event.preventDefault();
+          }
+          onPasteFiles(files);
         }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;

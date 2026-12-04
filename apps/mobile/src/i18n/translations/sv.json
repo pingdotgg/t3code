@@ -6489,7 +6489,7 @@
   "33acdacef7e0371e": "Pullar senaste ändringarna",
   "629d11d746318d75": "Redan uppdaterad",
   "2376abb5040f2fe6": ["Pullade senaste på ", ["branch"]],
-  "85a396c8a6e0dc16": "Could not queue the answer",
+  "85a396c8a6e0dc16": "Det gick inte att köa svaret",
   "9ca21d8f7622f31a": "Bilagorna är inte klara",
   "e8e508394f9ae7ab": "Vänta tills uppladdningarna är klara, eller försök igen med misslyckade uppladdningar.",
   "477da4673de3dc5d": "För många kontextobjekt",

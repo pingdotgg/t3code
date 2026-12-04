@@ -6528,7 +6528,7 @@
   "33acdacef7e0371e": "Fazendo pull das alterações mais recentes",
   "629d11d746318d75": "Já está atualizado",
   "2376abb5040f2fe6": ["Pull mais recente feito em ", ["branch"]],
-  "85a396c8a6e0dc16": "Could not queue the answer",
+  "85a396c8a6e0dc16": "Não foi possível colocar a resposta na fila",
   "9ca21d8f7622f31a": "Os anexos não estão prontos",
   "e8e508394f9ae7ab": "Aguarde os envios terminarem ou tente novamente os que falharam.",
   "477da4673de3dc5d": "Itens de contexto demais",

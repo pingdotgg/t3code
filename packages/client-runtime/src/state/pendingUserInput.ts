@@ -183,7 +183,13 @@ export function buildPendingUserInputAnswers(
     const draft = draftAnswers[question.id];
     const answer = resolvePendingUserInputAnswer(question, draft);
     if (answer === null) {
-      if (question.required === false && !draft?.attachmentsBlocked) continue;
+      if (
+        question.required === false &&
+        !draft?.attachmentsBlocked &&
+        activeCustomQuestionAnswer(question, draft) === null
+      ) {
+        continue;
+      }
       return null;
     }
     entries.push([question.id, answer]);
@@ -197,7 +203,12 @@ export function activeCustomQuestionAnswer(
   question: PendingUserInputQuestion,
   draft: PendingUserInputDraftAnswer | undefined,
 ): string | null {
-  const custom = normalizeDraftAnswer(draft?.customAnswer);
+  const custom =
+    question.initialAnswer !== undefined
+      ? draft?.customAnswer !== undefined && draft.customAnswer.length > 0
+        ? draft.customAnswer
+        : null
+      : normalizeDraftAnswer(draft?.customAnswer);
   if (custom === null) return null;
   if (
     question.allowCustomAnswer === false &&
@@ -229,7 +240,10 @@ export function questionSetUsesCustomAnswer(
 
 function optionAnswerLabel(question: PendingUserInputQuestion, value: string): string {
   const option = question.options.find((entry) => (entry.value ?? entry.label) === value);
-  return option?.label ?? value;
+  if (!option) return value;
+  const duplicateLabel =
+    question.options.filter((entry) => entry.label === option.label).length > 1;
+  return duplicateLabel && value !== option.label ? `${option.label} (${value})` : option.label;
 }
 
 /** Question and answer pairs for a follow-up message, or null while any question is unanswered. */
@@ -246,7 +260,10 @@ export function formatQueuedQuestionAnswers(
       if (question.required === false && !draft?.attachmentsBlocked) continue;
       return null;
     }
-    if (resolved === "") {
+    if (
+      resolved === "" &&
+      !normalizeSelectedOptionValues(question, draft?.selectedOptionValues).includes("")
+    ) {
       parts.push(question.question);
       continue;
     }

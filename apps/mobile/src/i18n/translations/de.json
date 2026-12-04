@@ -6591,7 +6591,7 @@
   "33acdacef7e0371e": "Neueste Änderungen werden gepullt",
   "629d11d746318d75": "Bereits auf dem neuesten Stand",
   "2376abb5040f2fe6": ["Neuester Stand auf ", ["branch"], " gepullt"],
-  "85a396c8a6e0dc16": "Could not queue the answer",
+  "85a396c8a6e0dc16": "Die Antwort konnte nicht in die Warteschlange gestellt werden",
   "9ca21d8f7622f31a": "Anhänge sind nicht bereit",
   "e8e508394f9ae7ab": "Warte, bis die Uploads abgeschlossen sind, oder wiederhole fehlgeschlagene Uploads.",
   "477da4673de3dc5d": "Zu viele Kontextelemente",

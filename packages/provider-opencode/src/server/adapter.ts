@@ -4362,6 +4362,15 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               }
               if (pending.question !== undefined) {
                 if (requestInput.answers === undefined) {
+                  if (requestInput.decision === "cancel") {
+                    yield* sdkCall(
+                      "question.reject",
+                      { requestID: pending.nativeRequestId },
+                      (signal) =>
+                        client.question.reject({ requestID: pending.nativeRequestId }, { signal }),
+                    ).pipe(Effect.timeout("10 seconds"));
+                    return;
+                  }
                   return yield* protocolError(
                     `OpenCode question request ${requestInput.requestId} requires answers`,
                   );

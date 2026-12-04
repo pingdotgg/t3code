@@ -2447,7 +2447,13 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
             const entry = pending.get(args.requestId);
             if (!entry) return yield* protocolError("This Muse request is no longer pending");
             if (entry.native.type === "approval") yield* decideApproval(entry, args.decision);
-            else {
+            else if (args.answers === undefined && args.decision === "cancel") {
+              const questionRequest = entry.native.value;
+              yield* request("userInput/cancel", {
+                sessionId: questionRequest.sessionId,
+                userInputId: questionRequest.userInputId,
+              });
+            } else {
               const questionRequest = entry.native.value;
               const answers = [];
               for (const question of questionRequest.questions) {

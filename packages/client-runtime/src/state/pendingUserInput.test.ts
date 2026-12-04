@@ -239,6 +239,65 @@ describe("formatQueuedQuestionAnswers", () => {
       compat: "Commit them to release_1.0 first",
     });
   });
+
+  it("keeps an offered empty-string option value instead of dropping it as blank", () => {
+    const modeQuestion = {
+      id: "mode",
+      header: "Mode",
+      question: "Which mode should run?",
+      options: [
+        { label: '""', value: "" },
+        { label: "fast", value: "fast" },
+      ],
+      allowCustomAnswer: false,
+      multiSelect: false,
+    } as const;
+    expect(
+      formatQueuedQuestionAnswers([nativeChoiceQuestion, modeQuestion], {
+        result: { customAnswer: "Use custom" },
+        mode: { selectedOptionValues: [""] },
+      }),
+    ).toBe('Which result should be used?\nUse custom\n\nWhich mode should run?\n""');
+  });
+
+  it("preserves exact indentation and trailing newlines for questions with an initialAnswer", () => {
+    const draftQuestion = {
+      id: "body",
+      header: "Body",
+      question: "Edit the message",
+      options: [],
+      initialAnswer: "  Line 1\n",
+    } as const;
+    const drafts = {
+      result: { customAnswer: "Use custom" },
+      body: { customAnswer: "  Line 1\n  Line 2\n" },
+    };
+    expect(activeCustomQuestionAnswer(draftQuestion, drafts.body)).toBe("  Line 1\n  Line 2\n");
+    expect(formatQueuedQuestionAnswers([nativeChoiceQuestion, draftQuestion], drafts)).toBe(
+      "Which result should be used?\nUse custom\n\nEdit the message\n  Line 1\n  Line 2\n",
+    );
+  });
+
+  it("disambiguates selected options whose labels collide by including their value", () => {
+    expect(
+      formatQueuedQuestionAnswers([nativeChoiceQuestion, singleSelectQuestion], {
+        result: { selectedOptionValues: ["second"] },
+        scope: { customAnswer: "Custom scope" },
+      }),
+    ).toBe(
+      "Which result should be used?\nResult (second)\n\nWhat should the plan target first?\nCustom scope",
+    );
+  });
+
+  it("does not silently drop custom Other text on an optional choice-only question", () => {
+    const optionalChoiceQuestion = { ...nativeChoiceQuestion, required: false } as const;
+    const drafts = { result: { customAnswer: "Use another archive" } };
+    expect(buildPendingUserInputAnswers([optionalChoiceQuestion], drafts)).toBeNull();
+    expect(questionSetUsesCustomAnswer([optionalChoiceQuestion], drafts)).toBe(true);
+    expect(formatQueuedQuestionAnswers([optionalChoiceQuestion], drafts)).toBe(
+      "Which result should be used?\nUse another archive",
+    );
+  });
 });
 
 describe("buildPendingUserInputAnswers", () => {
