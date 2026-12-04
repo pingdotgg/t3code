@@ -6405,10 +6405,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const isChildSessionTool =
             flavor.isChildSessionToolCall?.(toolCall.toolCallId, context.nativeThreadId) === true;
 
-          // Monitor TaskOutput resembles subagent hydration; do not invent a subagent.
-          const subagentUpdate = hydratedRegisteredMonitor
-            ? undefined
-            : extractSubagentUpdate(toolCall);
+          // Monitor TaskOutput resembles subagent hydration; forwarded child launches belong to that child.
+          const subagentUpdate =
+            hydratedRegisteredMonitor || isChildSessionTool
+              ? undefined
+              : extractSubagentUpdate(toolCall);
           if (subagentUpdate !== undefined) {
             const existingSubagent =
               context.subagents.get(subagentUpdate.nativeTaskId) ??
@@ -6416,7 +6417,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ? context.subagentsBySessionId.get(subagentUpdate.childSessionId)
                 : undefined);
             if (
-              !isChildSessionTool &&
               existingSubagent === undefined &&
               !(subagentUpdate.prompt === "" && subagentUpdate.title === null) &&
               subagentUpdate.suppressNormalTool !== false
@@ -6431,7 +6431,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             if (followsAgentWorkState) yield* syncNativeChildren(context);
             if (subagentUpdate.suppressNormalTool !== false) {
-              if (!isChildSessionTool) yield* rearmDeferredFinalize(context);
+              yield* rearmDeferredFinalize(context);
               return;
             }
           }

@@ -6706,6 +6706,8 @@ describe("AntigravityAdapterV2 child-session tool interleaving", () => {
     "does not hold the root turn open, reset its finalize debounce, or wake a continuation for forwarded child tools",
     () =>
       Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
         const childConversationId = "11111111-2222-4333-8444-555555555555";
         const {
           session,
@@ -6721,7 +6723,7 @@ describe("AntigravityAdapterV2 child-session tool interleaving", () => {
           { WaitMsBeforeAsync: 10000 },
           undefined,
           undefined,
-          {},
+          { profileDirectory },
         );
         yield* startTurn(1, false);
         yield* throughPromptSettled;
@@ -6740,7 +6742,8 @@ describe("AntigravityAdapterV2 child-session tool interleaving", () => {
         assert.equal((yield* Queue.takeAll(scheduledFinalizes)).at(-1), "3000 millis");
         yield* Effect.yieldNow;
 
-        // 2s into the 3s debounce, a running child command arrives and never finishes on the root stream.
+        // 2s into the 3s debounce, a running child command and nested child invoke_subagent arrive
+        // and never finish on the root stream.
         yield* TestClock.adjust("2 seconds");
         yield* send({
           sessionUpdate: "tool_call",
@@ -6750,11 +6753,22 @@ describe("AntigravityAdapterV2 child-session tool interleaving", () => {
           status: "in_progress",
           rawInput: { CommandLine: "pytest" },
         });
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: `${childConversationId}:call_child_subagent`,
+          kind: "other",
+          title: "Run invoke_subagent",
+          status: "in_progress",
+          rawInput: { TypeName: "research", Role: "Nested Helper", Prompt: "Inspect logs" },
+        });
         assert.isEmpty(yield* Queue.clear(scheduledFinalizes));
 
-        // Advancing only the remaining 1s must finalize the root turn on schedule.
+        // Advancing only the remaining 1s must finalize the root turn on schedule without creating
+        // a root-owned subagent from the forwarded child launch.
         yield* TestClock.adjust("1 second");
-        const events = yield* until((event) => event.type === "turn.terminal");
+        const events = yield* until(
+          (event) => event.type === "subagent.updated" || event.type === "turn.terminal",
+        );
         const terminal = events.at(-1);
         assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
 
