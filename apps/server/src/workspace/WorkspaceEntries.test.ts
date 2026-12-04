@@ -306,11 +306,22 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           "dist/vendored/index.js",
           "i/page.tsx",
           "[id]/page.tsx",
+          "[id]/kept.tsx",
+          "[id]/vendored/index.js",
           "src/bundle.map",
         ]) {
           yield* writeTextFile(cwd, relativePath);
         }
-        yield* git(cwd, ["add", "-f", "dist/kept.js", "dist/vendored/index.js", "i/page.tsx"]);
+        yield* git(cwd, [
+          "--literal-pathspecs",
+          "add",
+          "-f",
+          "dist/kept.js",
+          "dist/vendored/index.js",
+          "i/page.tsx",
+          "[id]/kept.tsx",
+          "[id]/vendored/index.js",
+        ]);
         if (platform !== "win32") {
           yield* fileSystem.symlink(path.join(cwd, "src"), path.join(cwd, "node_modules/link"));
         }
@@ -319,8 +330,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         for (const { directoryPath, ignored, except } of [
           { directoryPath: "node_modules", ignored: true, except: [] },
           { directoryPath: "dist", ignored: true, except: ["dist/kept.js", "dist/vendored"] },
-          // git reads `[id]/page.tsx` as a pathspec, which matches the tracked `i/page.tsx`.
-          { directoryPath: "[id]", ignored: true, except: ["[id]/page.tsx"] },
+          // `[id]/page.tsx` stays ignored though, as a glob, it would match the tracked `i/page.tsx`.
+          { directoryPath: "[id]", ignored: true, except: ["[id]/kept.tsx", "[id]/vendored"] },
           { directoryPath: "src", ignored: false, except: ["src/bundle.map"] },
           ...(platform !== "win32"
             ? [
