@@ -826,6 +826,14 @@ export const make = Effect.gen(function* () {
       for (const cache of [readFailures, lastReads, threadTails]) {
         for (const key of cache.keys()) if (!byPullRequest.has(key)) cache.delete(key);
       }
+    } else {
+      const next = new Map(
+        currentGroups
+          .filter((group) => pullRequestOf(group) !== changed)
+          .map((group) => [group.key, group]),
+      );
+      for (const group of groups) next.set(group.key, group);
+      currentGroups = [...next.values()];
     }
     yield* Effect.forEach(
       ending,
@@ -989,13 +997,17 @@ export const make = Effect.gen(function* () {
     // sweep would otherwise be taken as old news and never wake the thread.
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) => {
-        if (event.type !== "thread.pull-request-synced") return Effect.void;
+        if (event.type !== "thread.pull-request-synced" && event.type !== "thread.created")
+          return Effect.void;
         const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
           link.watch === undefined || lives.has(lifeKeyOf(event.threadId, link, link.watch))
             ? []
             : [threadPullRequestKeyOf(link)],
         );
-        return Effect.forEach(new Set(unread), readOnChange, { discard: true });
+        if (unread.length === 0) return Effect.void;
+        return Effect.forEach(new Set(unread), readOnChange, { discard: true }).pipe(
+          Effect.andThen(follow),
+        );
       }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),
     );
     yield* forkParked(

@@ -138,6 +138,14 @@ const make = Effect.gen(function* () {
         if (existing === null) {
           const workspace = input.workspace === undefined ? undefined : yield* input.workspace;
           const now = yield* DateTime.now;
+          const state = input.state;
+          const tags = state?.tags === undefined ? [] : [...new Set(state.tags)];
+          const pullRequests = state?.pullRequests ?? [];
+          const issues =
+            state?.issues?.map((issue) => ({
+              ...issue,
+              projectId: input.projectId,
+            })) ?? [];
           const thread: OrchestrationV2AppThread = {
             createdBy: "agent",
             creationSource: "mcp",
@@ -152,7 +160,9 @@ const make = Effect.gen(function* () {
             worktreePath:
               workspace === undefined ? (input.worktreePath ?? null) : workspace.worktreePath,
             linkedPullRequest: null,
+            ...(pullRequests.length > 0 ? { pullRequests } : {}),
             branchPullRequest: null,
+            ...(issues.length > 0 ? { issues } : {}),
             activeProviderThreadId: null,
             historyOrigin: "v1_import",
             ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
@@ -166,10 +176,14 @@ const make = Effect.gen(function* () {
             unsettledAt: null,
             snoozedUntil: null,
             snoozedAt: null,
-            pinnedAt: null,
-            pinOrderKey: null,
-            activeOrderKey: null,
+            pinnedAt: state?.pin === undefined ? null : now,
+            autoSettleDisabledAt: state?.autoSettleDisabled === true ? now : null,
+            pinOrderKey: state?.pin?.orderKey ?? null,
+            activeOrderKey: state?.activeOrderKey ?? null,
+            ...(tags.length > 0 ? { tags } : {}),
+            ...(state?.toolOverrides === undefined ? {} : { toolOverrides: state.toolOverrides }),
             lastVisitedAt: null,
+            ...(state?.titleRenamed === true ? { titleRenamed: true } : {}),
             deletedAt: null,
           };
           landed = yield* sink

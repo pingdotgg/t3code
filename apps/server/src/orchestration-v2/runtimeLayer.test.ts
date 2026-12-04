@@ -7205,6 +7205,182 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  it.effect(
+    "reads and follows a watched pull request carried onto a newly created thread without waiting for a sweep",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("runtime-pull-request-watch-created-thread");
+        const projectId = ProjectId.make("pr-watch-created-thread-project");
+        yield* seedProject({
+          projectId,
+          title: "Watch created thread",
+          workspaceRoot: "/workspace/watch-created-thread",
+          defaultModelSelection: null,
+          createdAt: "2026-10-01T00:00:00.000Z",
+        });
+
+        let checks: PullRequestDetail["checks"] = [
+          { name: "lint", status: "pending", description: null, url: null, required: true },
+        ];
+        let fingerprints = 0;
+        const events = yield* Queue.unbounded<void>();
+        const following = yield* Deferred.make<void>();
+        const detailReads = yield* Queue.unbounded<void>();
+        const wakesDispatched = yield* Queue.unbounded<string>();
+        const watchListings = yield* Queue.unbounded<void>();
+        const domainEvents = yield* PubSub.unbounded<OrchestrationV2DomainEvent>({ replay: 16 });
+        const host = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(PullRequestService.PullRequestService)({
+            detail: (input) =>
+              (input.projectId === projectId
+                ? Queue.offer(detailReads, undefined)
+                : Effect.void
+              ).pipe(
+                Effect.as({
+                  ...watchedPullRequestDetail({
+                    projectId,
+                    number: 917,
+                    at: "2026-10-02T12:00:00.000Z",
+                  }),
+                  headSha: "cccccccccc",
+                  checks,
+                }),
+              ),
+            activity: () =>
+              Effect.succeed({
+                comments: [],
+                commentCount: 0,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+              }),
+            watchFingerprint: () =>
+              Effect.sync(() => ({ status: String(++fingerprints), remarks: "" })),
+            invalidate: () => Effect.void,
+            changes: (reference) =>
+              reference.projectId === projectId
+                ? Stream.fromEffectDrain(Deferred.succeed(following, undefined)).pipe(
+                    Stream.concat(Stream.fromQueue(events)),
+                  )
+                : Stream.never,
+          }),
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            dispatch: (command) =>
+              orchestrator
+                .dispatch(command)
+                .pipe(
+                  Effect.tap(() =>
+                    command.type === "thread.pull-request-watch.sync" && command.wake !== undefined
+                      ? Queue.offer(wakesDispatched, command.wake.notification.summary)
+                      : Effect.void,
+                  ),
+                ),
+            streamDomainEvents: Stream.fromPubSub(domainEvents),
+          }),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThreadsWithPullRequests: (id) =>
+              projections
+                .getThreadsWithPullRequests(id)
+                .pipe(Effect.tap(() => Queue.offer(watchListings, undefined))),
+          }),
+        );
+        const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* reactor.start();
+        yield* Queue.take(watchListings);
+
+        const now = yield* DateTime.now;
+        const key = { host: "github.com", repository: "pingdotgg/t3code", number: 917 };
+        const createdEvent: OrchestrationV2DomainEvent = {
+          id: EventId.make("pr-watch-created-thread-event"),
+          type: "thread.created",
+          threadId,
+          providerInstanceId: modelSelection.instanceId,
+          occurredAt: now,
+          payload: {
+            createdBy: "agent",
+            creationSource: "mcp",
+            id: threadId,
+            projectId,
+            title: "Imported watched thread",
+            providerInstanceId: modelSelection.instanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            linkedPullRequest: null,
+            pullRequests: [
+              {
+                ...key,
+                url: "https://github.com/pingdotgg/t3code/pull/917",
+                source: "agent",
+                linkedAt: "2026-10-02T11:55:00.000Z",
+                snapshot: null,
+                stack: null,
+                watch: {
+                  startedAt: "2026-10-02T11:55:00.000Z",
+                  headSha: null,
+                  failedChecks: [],
+                  passed: false,
+                  passedChecks: [],
+                  remarksThrough: "2026-10-02T11:55:00.000Z",
+                  remarkIds: [],
+                  conflicting: false,
+                  wakes: 0,
+                  awaitingBaseline: "all",
+                },
+              },
+            ],
+            branchPullRequest: null,
+            activeProviderThreadId: null,
+            historyOrigin: "v1_import",
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            unsettledAt: null,
+            snoozedUntil: null,
+            snoozedAt: null,
+            pinnedAt: null,
+            pinOrderKey: null,
+            activeOrderKey: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        };
+        yield* eventSink.write({ events: [createdEvent] });
+        yield* PubSub.publish(domainEvents, createdEvent);
+        yield* Queue.take(detailReads);
+        yield* Deferred.await(following);
+
+        checks = [
+          { name: "lint", status: "success", description: null, url: null, required: true },
+        ];
+        yield* Queue.offer(events, undefined);
+        const summary = yield* Queue.take(wakesDispatched);
+        assert.equal(summary, "#917: checks passed");
+        yield* worker.drain();
+
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make("pr-watch-created-thread-end"),
+          threadId,
+          ...key,
+          watching: false,
+        });
+        yield* worker.drain();
+      }),
+  );
+
   it.effect("wakes for checks that complete after the no-checks notice on the same head", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

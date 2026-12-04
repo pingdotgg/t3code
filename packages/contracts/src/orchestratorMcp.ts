@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
+import { ThreadToolOverrides } from "./agentTools.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
   ContextTransferId,
@@ -26,13 +27,16 @@ import {
   ScheduledTaskSchedule,
   ScheduledTaskUpsertSchedule,
 } from "./scheduledTask.ts";
+import { ThreadIssueLink } from "./issue.ts";
 import { ProviderInteractionMode, ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
 import { PullRequestState } from "./pullRequest.ts";
 import {
   ThreadLinkedPullRequest,
   ThreadPullRequestKey,
+  ThreadPullRequestLink,
   ThreadPullRequestLinkSource,
 } from "./threadPullRequest.ts";
+import { ThreadTag } from "./threadTags.ts";
 import { secretRequestPageUrl } from "./secretRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
@@ -695,6 +699,21 @@ export const OrchestratorMcpImportedMessage = Schema.Struct({
 });
 export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessage.Type;
 
+const { projectId: _importedIssueProjectId, ...importedIssueFields } = ThreadIssueLink.fields;
+const OrchestratorMcpImportedIssue = Schema.Struct(importedIssueFields);
+
+export const OrchestratorMcpThreadImportState = Schema.Struct({
+  pin: Schema.optional(Schema.Struct({ orderKey: Schema.NullOr(TrimmedNonEmptyString) })),
+  activeOrderKey: Schema.optional(TrimmedNonEmptyString),
+  autoSettleDisabled: Schema.optional(Schema.Boolean),
+  titleRenamed: Schema.optional(Schema.Boolean),
+  tags: Schema.optional(Schema.Array(ThreadTag)),
+  toolOverrides: Schema.optional(ThreadToolOverrides),
+  pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
+  issues: Schema.optional(Schema.Array(OrchestratorMcpImportedIssue)),
+});
+export type OrchestratorMcpThreadImportState = typeof OrchestratorMcpThreadImportState.Type;
+
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
   /** Where the conversation comes from; with `handoffId`, this names the import. */
   source: Schema.Struct({
@@ -707,6 +726,7 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
+  state: Schema.optional(OrchestratorMcpThreadImportState),
   /** The checkout the thread works in here, already prepared. Omit for the project root. */
   worktreePath: Schema.optional(TrimmedNonEmptyString),
   branch: Schema.optional(GitRefName),
