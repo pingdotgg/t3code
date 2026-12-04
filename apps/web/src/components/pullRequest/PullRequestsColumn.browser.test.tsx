@@ -1,11 +1,20 @@
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
+import {
+  EnvironmentId,
+  ProjectId,
+  SourceControlProviderKind,
+  type PullRequestListResult,
+} from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { createRef, type RefObject, useState } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { mergePullRequestLists, type MergedPullRequestList } from "./pullRequestList.logic";
+import type { PullRequestsSearch } from "./usePullRequestListView";
 
 const prPageState = vi.hoisted(() => ({
   noop: () => {},
-  search: { involvement: "all", state: "open" } as const,
+  search: { involvement: "all", state: "open" } as PullRequestsSearch,
   environments: {
     environments: [
       {
@@ -18,9 +27,18 @@ const prPageState = vi.hoisted(() => ({
       },
     ],
   },
-  projects: [] as ReadonlyArray<never>,
+  projects: [] as ReadonlyArray<EnvironmentProject>,
   hostList: {
-    data: { entries: [], providers: [], viewers: {}, errors: [], cursors: {}, hosts: [] },
+    data: {
+      entries: [],
+      providers: [] as PullRequestListResult["providers"],
+      viewers: {},
+      errors: [],
+      truncated: false,
+      nextCursors: {},
+      truncatedEnvironments: [],
+      refinedProjectKeys: new Set<string>(),
+    } as MergedPullRequestList,
     error: null,
     isPending: false,
     observations: [],
@@ -348,6 +366,173 @@ describe("PullRequestsPage shortcuts", () => {
       expect(panel.isOpen).toBe(true);
       expect(panel.surfaces).toHaveLength(1);
     });
+  });
+});
+
+describe("PullRequestsPage host filter", () => {
+  it("keeps other workspace hosts in the provider menu when mounted with a saved host filter", async () => {
+    const previousSearch = prPageState.search;
+    const previousEnvironments = prPageState.environments.environments;
+    const previousProjects = prPageState.projects;
+    const previousData = prPageState.hostList.data;
+    const env1 = EnvironmentId.make("env-1");
+    const env2 = EnvironmentId.make("env-2");
+    const project = (
+      environmentId: EnvironmentId,
+      id: string,
+      title: string,
+      host: string,
+      provider: string,
+    ): EnvironmentProject => ({
+      id: ProjectId.make(id),
+      environmentId,
+      title,
+      workspaceRoot: `/tmp/${title}`,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      repositoryIdentity: {
+        canonicalKey: `${host}/example/${title}`,
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: `https://${host}/example/${title}.git`,
+        },
+        provider: SourceControlProviderKind.make(provider),
+        displayName: `example/${title}`,
+      },
+    });
+    const answer = (providers: PullRequestListResult["providers"]): PullRequestListResult => ({
+      entries: [],
+      providers,
+      viewers: {},
+      errors: [],
+      truncated: false,
+      nextCursors: {},
+    });
+    const githubSummary = (projectId: string): PullRequestListResult["providers"][number] => ({
+      host: "github.com",
+      kind: SourceControlProviderKind.make("github"),
+      searchesOnHost: true,
+      actions: ["close", "merge"],
+      projectCount: 1,
+      projectIds: [ProjectId.make(projectId)],
+      configured: true,
+      detail: null,
+    });
+    prPageState.environments.environments = [
+      ...previousEnvironments,
+      {
+        environmentId: "env-2",
+        label: "Remote",
+        connection: { phase: "connected" },
+        serverConfig: {
+          environment: { capabilities: { pullRequests: true }, platform: { machine: "linux" } },
+        },
+      },
+    ];
+    prPageState.search = { involvement: "all", state: "open", host: "github.com" };
+    prPageState.projects = [
+      project(env1, "project-1", "alpha", "github.com", "github"),
+      project(env1, "project-2", "beta", "gitlab.com", "gitlab"),
+      project(env1, "project-3", "work", "github-work", "github"),
+      project(env2, "project-1", "gamma", "dev.azure.com", "azure-devops"),
+      project(env2, "project-2", "other", "github-other", "github"),
+    ];
+    prPageState.hostList.data = mergePullRequestLists([
+      [env1, answer([githubSummary("project-3")])],
+      [env2, answer([githubSummary("project-2")])],
+    ])!;
+    using _restore = {
+      [Symbol.dispose]: () => {
+        prPageState.search = previousSearch;
+        prPageState.environments.environments = previousEnvironments;
+        prPageState.projects = previousProjects;
+        prPageState.hostList.data = previousData;
+      },
+    };
+
+    await using screen = await render(<PullRequestsPage />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Filter by provider: GitHub" }));
+    await expect.element(page.getByRole("menuitemradio", { name: "GitHub" })).toBeVisible();
+    await expect.element(page.getByRole("menuitemradio", { name: "GitLab" })).toBeVisible();
+    await expect.element(page.getByRole("menuitemradio", { name: "Azure DevOps" })).toBeVisible();
+    await expect
+      .element(page.getByRole("menuitemradio", { name: "github-work" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("menuitemradio", { name: "github-other" }))
+      .not.toBeInTheDocument();
+
+    await userEvent.keyboard("{Escape}");
+    prPageState.search = { involvement: "all", state: "open", host: "gitlab.com" };
+    prPageState.hostList.data = mergePullRequestLists([
+      [
+        env1,
+        answer([
+          {
+            host: "gitlab.com",
+            kind: SourceControlProviderKind.make("gitlab"),
+            searchesOnHost: true,
+            actions: ["close", "merge"],
+            projectCount: 1,
+            configured: true,
+            detail: null,
+          },
+        ]),
+      ],
+    ])!;
+    await screen.rerender(<PullRequestsPage />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Filter by provider: GitLab" }));
+    await expect.element(page.getByRole("menuitemradio", { name: "GitHub" })).toBeVisible();
+    await expect.element(page.getByRole("menuitemradio", { name: "GitLab" })).toBeVisible();
+    await expect
+      .element(page.getByRole("menuitemradio", { name: "github-work" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("menuitemradio", { name: "github-other" }))
+      .not.toBeInTheDocument();
+
+    await userEvent.keyboard("{Escape}");
+    prPageState.search = {
+      involvement: "all",
+      state: "open",
+      host: "github.com",
+      projectId: ProjectId.make("project-1"),
+    };
+    prPageState.hostList.data = mergePullRequestLists([
+      [env1, answer([githubSummary("project-1")])],
+    ])!;
+    await screen.rerender(<PullRequestsPage />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Filter by provider: GitHub" }));
+    await expect.element(page.getByRole("menuitemradio", { name: "GitHub" })).toBeVisible();
+    await expect
+      .element(page.getByRole("menuitemradio", { name: "GitLab" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("menuitemradio", { name: "Azure DevOps" }))
+      .not.toBeInTheDocument();
+
+    await userEvent.keyboard("{Escape}");
+    prPageState.search = {
+      involvement: "all",
+      state: "open",
+      host: "dev.azure.com",
+      environmentId: env2,
+      projectId: ProjectId.make("project-1"),
+    };
+    prPageState.hostList.data = mergePullRequestLists([[env2, answer([])]])!;
+    await screen.rerender(<PullRequestsPage />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Filter by provider: Azure DevOps" }));
+    await expect.element(page.getByRole("menuitemradio", { name: "Azure DevOps" })).toBeVisible();
+    await expect
+      .element(page.getByRole("menuitemradio", { name: "GitHub" }))
+      .not.toBeInTheDocument();
   });
 });
 

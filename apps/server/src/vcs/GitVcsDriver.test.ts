@@ -3454,6 +3454,39 @@ it.effect("GitVcsDriver fails repository probes when git cannot read the reposit
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("GitVcsDriver names a core.worktree that moves the work tree out of the repository", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-stray-core-worktree-" });
+    const cwd = path.join(root, "repo");
+    const linked = path.join(root, "linked");
+    yield* fileSystem.makeDirectory(cwd);
+    yield* runGit(cwd, ["init"]);
+    yield* runGit(cwd, [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@test.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "initial",
+    ]);
+    yield* runGit(cwd, ["worktree", "add", "-b", "feature", linked]);
+    yield* runGit(cwd, ["config", "--local", "core.worktree", linked]);
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+
+    for (const exit of [
+      yield* Effect.exit(Effect.asVoid(driver.isInsideWorkTree(cwd))),
+      yield* Effect.exit(Effect.asVoid(driver.detectRepository(cwd))),
+    ]) {
+      assert.isTrue(Exit.isFailure(exit), "a misconfigured repository is not an absent one");
+      assert.include(String(Exit.isFailure(exit) ? exit.cause : ""), "core.worktree");
+    }
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("GitVcsDriver reports no repository for a deleted cwd or a bare repository", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -3468,6 +3501,27 @@ it.effect("GitVcsDriver reports no repository for a deleted cwd or a bare reposi
       assert.equal(yield* driver.isInsideWorkTree(cwd), false, cwd);
       assert.equal(yield* driver.detectRepository(cwd), null, cwd);
     }
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("GitVcsDriver reports when Git redirects the work tree away from the project", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-redirected-work-tree-" });
+    const cwd = path.join(root, "project");
+    const other = path.join(root, "other");
+    yield* fileSystem.makeDirectory(cwd);
+    yield* fileSystem.makeDirectory(other);
+    yield* runGit(cwd, ["init"]);
+    yield* runGit(cwd, ["config", "--local", "core.worktree", other]);
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+
+    assert.isNull(yield* driver.detectRepository(path.join(cwd, ".git")));
+    const error = yield* driver.detectRepository(cwd).pipe(Effect.flip);
+    assert.strictEqual(error._tag, "VcsRepositoryDetectionError");
+    assert.include(error.message, "core.worktree");
+    assert.include(error.message, "work tree");
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
