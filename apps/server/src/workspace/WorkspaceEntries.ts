@@ -545,12 +545,19 @@ export const make = Effect.gen(function* () {
         let gitPrefix = "";
         // stdin avoids argument limits; ignore classification is optional without git/repositories.
         // ./ avoids leading : pathspec magic; check-ignore rejects --literal-pathspecs.
-        const checkIgnore = (paths: ReadonlyArray<string>) =>
+        const checkIgnore = (paths: ReadonlyArray<string>, noIndex = false) =>
           vcsProcess
             .run({
               operation: "WorkspaceEntries.list",
               command: "git",
-              args: ["-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin"],
+              args: [
+                "-c",
+                "core.fsmonitor=false",
+                "check-ignore",
+                ...(noIndex ? ["--no-index"] : []),
+                "-z",
+                "--stdin",
+              ],
               cwd: path.join(normalizedCwd, gitRoot),
               stdin: `${paths.map((entryPath) => `./${entryPath.slice(gitPrefix.length)}`).join("\0")}\0`,
               allowNonZeroExit: true,
@@ -580,13 +587,58 @@ export const make = Effect.gen(function* () {
           };
         }
         const ignored = new Set<string>();
-        for (let offset = 0; offset < entries.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
-          const result = yield* checkIgnore(
-            entries.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE).map((entry) => entry.path),
-          );
-          if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
-          for (const ignoredPath of result.stdout.split("\0")) {
-            ignored.add(gitPrefix + ignoredPath.replace(/^\.\//, ""));
+        const collectIgnored = Effect.fn("WorkspaceEntries.collectIgnored")(function* (
+          paths: ReadonlyArray<string>,
+          noIndex = false,
+        ) {
+          const found: Array<string> = [];
+          for (let offset = 0; offset < paths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
+            const result = yield* checkIgnore(
+              paths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),
+              noIndex,
+            );
+            if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
+            for (const ignoredPath of result.stdout.split("\0")) {
+              if (ignoredPath) found.push(gitPrefix + ignoredPath.replace(/^\.\//, ""));
+            }
+          }
+          return found;
+        });
+        // check-ignore reads each path as a glob pathspec for its tracked check, so `[id]/page.tsx`
+        // counts as tracked when `i/page.tsx` is. Such paths skip the index and are matched literally.
+        const isGlobPath = (entryPath: string) => /[*?[\\]/.test(entryPath);
+        const paths = entries.map((entry) => entry.path);
+        for (const ignoredPath of yield* collectIgnored(paths.filter((p) => !isGlobPath(p)))) {
+          ignored.add(ignoredPath);
+        }
+        const ignoredGlobPaths = yield* collectIgnored(paths.filter(isGlobPath), true);
+        if (ignoredGlobPaths.length > 0) {
+          const tracked = yield* vcsProcess
+            .run({
+              operation: "WorkspaceEntries.list",
+              command: "git",
+              args: [
+                "--literal-pathspecs",
+                "ls-files",
+                "-z",
+                "--",
+                ...ignoredGlobPaths.map((entryPath) => entryPath.slice(gitPrefix.length)),
+              ],
+              cwd: path.join(normalizedCwd, gitRoot),
+              allowNonZeroExit: true,
+              timeoutMs: 10_000,
+              maxOutputBytes: 16 * 1024 * 1024,
+            })
+            .pipe(Effect.orElseSucceed(() => undefined));
+          if (tracked?.exitCode === 0) {
+            const trackedPaths = tracked.stdout.split("\0").map((p) => gitPrefix + p);
+            for (const ignoredPath of ignoredGlobPaths) {
+              if (
+                !trackedPaths.some((p) => p === ignoredPath || p.startsWith(`${ignoredPath}/`))
+              ) {
+                ignored.add(ignoredPath);
+              }
+            }
           }
         }
         return {
