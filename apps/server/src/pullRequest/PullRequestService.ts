@@ -1,3 +1,4 @@
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { parseDiffFilePaths } from "@t3tools/source-control-core/server/diffFileRevisions";
 import * as Cache from "effect/Cache";
@@ -8,9 +9,11 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -80,6 +83,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
+import * as ServerConfig from "../config.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
@@ -795,6 +799,19 @@ export const make = Effect.gen(function* () {
   const requirementOf: UnavailableRequirementOf = (kind) =>
     registry.get(kind)?.unavailableRequirement;
   const toPullRequestError = toPullRequestErrorWith(requirementOf);
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const scratchRoot = ServerConfig.scratchFolderRoot(serverConfig.baseDir, path);
+  const realScratchRoot = yield* fileSystem
+    .realPath(scratchRoot)
+    .pipe(Effect.orElseSucceed(() => scratchRoot));
+  const scratchRoots = new Set([
+    normalizeProjectPathForComparison(scratchRoot),
+    normalizeProjectPathForComparison(realScratchRoot),
+  ]);
+  const isScratchProject = (workspaceRoot: string) =>
+    scratchRoots.has(normalizeProjectPathForComparison(path.resolve(workspaceRoot)));
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -974,6 +991,9 @@ export const make = Effect.gen(function* () {
             detail: "The project list could not be read.",
             cause: error,
           }),
+      ),
+      Effect.map((projects) =>
+        projects.filter((project) => !isScratchProject(project.workspaceRoot)),
       ),
       Effect.flatMap((projects) =>
         Effect.forEach(

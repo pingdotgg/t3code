@@ -18,6 +18,7 @@ import {
   type SignalExport,
 } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { type ReleaseChannel, releaseResourceAttributes } from "@t3tools/shared/releaseResource";
 import packageJson from "../package.json" with { type: "json" };
 
@@ -121,6 +122,34 @@ export class ServerConfig extends Context.Service<
 }
 
 export const make = (config: ServerConfig["Service"]) => ServerConfig.of(config);
+
+/** Where No project threads keep their folders, whether or not this T3 home allows them. */
+export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
+  path.resolve(baseDir, "scratch");
+
+/** Whether `workspaceRoot` is the server's No project scratch folder (including via symlink). */
+export const isScratchWorkspaceRoot = Effect.fnUntraced(function* (
+  workspaceRoot: string,
+  baseDir: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const scratchRoot = scratchFolderRoot(baseDir, path);
+  const resolved = path.resolve(workspaceRoot);
+  if (
+    normalizeProjectPathForComparison(resolved) === normalizeProjectPathForComparison(scratchRoot)
+  ) {
+    return true;
+  }
+  const [realWorkspace, realScratch] = yield* Effect.all([
+    fileSystem.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved)),
+    fileSystem.realPath(scratchRoot).pipe(Effect.orElseSucceed(() => scratchRoot)),
+  ]);
+  return (
+    normalizeProjectPathForComparison(realWorkspace) ===
+    normalizeProjectPathForComparison(realScratch)
+  );
+});
 
 export const otlpResource = (
   config: Pick<ServerConfig["Service"], "mode" | "otelEnvironment">,
