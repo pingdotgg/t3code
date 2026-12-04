@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import type { HttpClient } from "effect/http";
 import { AsyncResult } from "effect/reactivity";
@@ -31,10 +32,12 @@ import {
   type PreparedConnection,
   type PreparedHttpAuthorization,
 } from "../connection/model.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import { type RemoteEnvironmentRequestError } from "../rpc/http.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import { resolveDeviceHubAccess } from "./deviceHubAccess.ts";
+import { authorizeConnectedEnvironmentHttpUrl } from "./environmentHttpAuth.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
 import { fetchEnvironmentSessionState, sessionDeniesScope } from "./session.ts";
 import { fetchEnvironmentShellSnapshot } from "./shellSnapshotHttp.ts";
@@ -360,6 +363,55 @@ describe("authenticated environment HTTP requests", () => {
         expect(new URL(sent).pathname).toContain("/mcp%3A3534bc83-");
         expect(harness.proofs.map((proof) => proof.url)).toEqual([sent]);
       }),
+  );
+
+  it.effect("signs a caller-sent request for the current relay endpoint, without its query", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness(() => Response.json({}));
+      const authorize = (rejectedAccessToken?: string) =>
+        authorizeConnectedEnvironmentHttpUrl({
+          method: "GET",
+          path: "/api/workspace-mcp-apps/pages?refresh=1",
+          ...(rejectedAccessToken === undefined ? {} : { rejectedAccessToken }),
+        }).pipe(
+          Effect.provideService(
+            RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+            harness.remoteAuthorization,
+          ),
+          Effect.provideService(
+            ManagedRelay.ManagedRelayDpopSigner,
+            Option.getOrThrow(harness.input.signer),
+          ),
+        );
+      const supervisor = {
+        target: TARGET,
+        prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
+      } as unknown as EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+
+      const first = yield* authorize().pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
+      expect(first).toStrictEqual({
+        url: `${CURRENT_ORIGIN}/api/workspace-mcp-apps/pages?refresh=1`,
+        headers: { authorization: "DPoP current-token", dpop: "proof-1" },
+        sendsCookies: false,
+        accessToken: "current-token",
+      });
+      const renewed = yield* authorize(first.accessToken).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
+      expect(renewed.url).toBe(`${RENEWED_ORIGIN}/api/workspace-mcp-apps/pages?refresh=1`);
+      expect(renewed.headers).toStrictEqual({
+        authorization: "DPoP renewed-token",
+        dpop: "proof-2",
+      });
+      expect(harness.calls).toStrictEqual([]);
+      expect(harness.proofs[0]).toStrictEqual({
+        method: "GET",
+        url: `${CURRENT_ORIGIN}/api/workspace-mcp-apps/pages?refresh=1`,
+        accessToken: "current-token",
+      });
+    }),
   );
 
   it.effect("retries a rejected diff once with a new token, endpoint, and proof", () =>
