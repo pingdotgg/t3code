@@ -230,8 +230,14 @@ export function applyProviderInstanceMutation(
   }
   const driver = providerInstances[mutation.instanceId]?.driver;
   delete providerInstances[mutation.instanceId];
-  // Resetting a built-in default keeps its per-project switches; a custom id may be reused.
-  if (driver === undefined || mutation.instanceId === defaultInstanceIdForDriver(driver)) {
+  // Resetting a pinned built-in default keeps its per-project switches; removed instances drop them.
+  if (
+    driver === undefined ||
+    (mutation.instanceId === defaultInstanceIdForDriver(driver) &&
+      (driver === "codex" ||
+        driver === "claudeAgent" ||
+        resolveProviderInstanceEnabled({ driver })))
+  ) {
     return { ...settings, providerInstances };
   }
   // A new instance given the same id must not inherit the removed one's per-project switch.
