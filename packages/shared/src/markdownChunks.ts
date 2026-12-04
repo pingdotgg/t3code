@@ -1,4 +1,4 @@
-import type { RootContent } from "mdast";
+import type { Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -402,17 +402,16 @@ function footnoteLabelKey(label: string): string {
     .toUpperCase();
 }
 
+interface ParsedContainer {
+  readonly start: number;
+  readonly end: number;
+  readonly tree: Root | undefined;
+}
+
 /** Last lines of the footnote definitions inside quotes and lists, by first line. */
-function readContainedFootnotes(lines: readonly string[], start: number) {
+function readContainedFootnotes({ start, tree }: ParsedContainer) {
   const found = new Map<number, number>();
-  let tree;
-  try {
-    // Parse as the preview does, so quoted display math stays math.
-    tree = parseMarkdownWithMath(lines.join("\n"));
-  } catch {
-    // Deeply nested containers can exhaust the parser's stack; those definitions stay local.
-    return found;
-  }
+  if (!tree) return found;
   const pending: Array<readonly [node: RootContent, contained: boolean]> = tree.children.map(
     (node) => [node, false],
   );
@@ -439,18 +438,12 @@ const escapeDefinitionLiteral = (value: string) =>
   value.replace(DEFINITION_LITERAL_ESCAPES, "\\$&").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
 
 /** Link definitions nested in quotes, lists or footnotes, rebuilt without their container markers. */
-function readContainedLinks(lines: readonly string[], start: number) {
+function readContainedLinks({ start, tree }: ParsedContainer) {
+  if (!tree) return;
   const found = new Map<
     number,
     { text: string; identifier: string; end: number; title: boolean }
   >();
-  let tree;
-  try {
-    tree = parseMarkdownWithMath(lines.join("\n"));
-  } catch {
-    // Deeply nested containers can exhaust the parser's stack.
-    return;
-  }
   const pending: Array<readonly [node: RootContent, contained: boolean]> = tree.children.map(
     (node) => [node, false],
   );
@@ -1094,6 +1087,26 @@ function splitMarkdownBlocks(
     }
     return { end, capped: false };
   };
+  let parsedContainer: ParsedContainer | undefined;
+  const parseContainer = (start: number, end: number) => {
+    // Leading blanks do not affect the tree unless removing one exposes a BOM.
+    while (
+      start + 1 < end &&
+      BLANK_LINE.test(sourceLines[start]!) &&
+      !sourceLines[start + 1]!.startsWith("\uFEFF")
+    ) {
+      start++;
+    }
+    if (parsedContainer?.start === start && parsedContainer.end === end) return parsedContainer;
+    let tree: Root | undefined;
+    try {
+      tree = parseMarkdownWithMath(sourceLines.slice(start, end).join("\n"));
+    } catch {
+      // Deeply nested containers can exhaust the parser's stack; those definitions stay local.
+    }
+    parsedContainer = { start, end, tree };
+    return parsedContainer;
+  };
   // Definitions nested in containers are found by parsing the container, as the line scan cannot.
   const shareContainedLinkAt = (lineIndex: number, mayParse: boolean) => {
     const line = sourceLines[lineIndex]!;
@@ -1115,7 +1128,7 @@ function splitMarkdownBlocks(
         const found =
           lineStarts[lineIndex]! - lineStarts[start]! > SHARED_FOOTNOTES_MAX_CHARS
             ? undefined
-            : readContainedLinks(sourceLines.slice(start, end), start);
+            : readContainedLinks(parseContainer(start, end));
         for (const [first, definition] of found ?? []) {
           // A cut window may have left out the title on the line after the definition.
           const complete =
@@ -1304,7 +1317,7 @@ function splitMarkdownBlocks(
             containedFootnotesSkipped = capped || charsFrom(start) > SHARED_FOOTNOTES_MAX_CHARS;
             containedFootnotes = containedFootnotesSkipped
               ? new Map()
-              : readContainedFootnotes(sourceLines.slice(start, end), start);
+              : readContainedFootnotes(parseContainer(start, end));
             containedFootnotesParsedThrough = end - 1;
           }
           const containedEnd = containedFootnotes.get(lineIndex);
