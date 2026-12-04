@@ -5531,6 +5531,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.limitRecovery?.resetAt === command.limitRecovery?.resetAt
               ? thread.limitRecovery
               : null;
+          const autoResume =
+            command.limitRecovery?.autoResume ?? previousRecovery?.autoResume ?? false;
+          const resetAtMs = command.limitRecovery ? Date.parse(command.limitRecovery.resetAt) : NaN;
+          // The resume waits for any snooze, so arming it pulls an older, longer snooze in to the reset.
+          const armingPastSnooze =
+            command.limitRecovery != null &&
+            autoResume &&
+            previousRecovery?.autoResume !== true &&
+            thread.snoozedUntil != null &&
+            DateTime.toEpochMillis(thread.snoozedUntil) > resetAtMs;
           const limitRecovery =
             command.limitRecovery === undefined
               ? thread.limitRecovery
@@ -5538,9 +5548,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? null
                 : {
                     ...command.limitRecovery,
-                    autoResume:
-                      command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
-                    snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
+                    autoResume,
+                    snooze:
+                      (armingPastSnooze && resetAtMs > DateTime.toEpochMillis(now)) ||
+                      (command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false),
                     requestId: command.commandId,
                   };
           return {
@@ -5555,11 +5566,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   // Recovery updates acknowledge the same stopped run; their timestamps must not trigger fresh failure wakes.
                   snoozedAt: now,
                 }
-              : command.limitRecovery !== undefined &&
-                  thread.limitRecovery?.snooze &&
-                  thread.snoozedUntil != null &&
-                  DateTime.toEpochMillis(thread.snoozedUntil) ===
-                    Date.parse(thread.limitRecovery.resetAt)
+              : armingPastSnooze ||
+                  (command.limitRecovery !== undefined &&
+                    thread.limitRecovery?.snooze &&
+                    thread.snoozedUntil != null &&
+                    DateTime.toEpochMillis(thread.snoozedUntil) ===
+                      Date.parse(thread.limitRecovery.resetAt))
                 ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: now }
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
