@@ -8,6 +8,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
@@ -209,5 +210,139 @@ it.layer(layerTest)("FxDriver binary path", (it) => {
         const teamBLimits = yield* instance.snapshot.getSnapshot;
         assert.equal(teamBLimits.usageLimits?.windows[0]?.usedPercent, 70);
       }),
+  );
+
+  it.effect("defers partial-failure usage recovery to the next health check without looping", () =>
+    Effect.gen(function* () {
+      let creditsFail = true;
+      let usageCalls = 0;
+      const firstUsageDone = yield* Deferred.make<void>();
+      const secondUsageDone = yield* Deferred.make<void>();
+      const spawner = ChildProcessSpawner.make((command) => {
+        const standard = ChildProcess.isStandardCommand(command) ? command : undefined;
+        const args = standard?.args.join(" ") ?? "";
+        const backendValue = standard?.options.env?.FX_PROVIDER;
+        const backend =
+          typeof backendValue === "string" || backendValue === undefined
+            ? (backendValue ?? "")
+            : Redacted.value(backendValue);
+        const makeStdout = (): { readonly stdout: string; readonly code: number } => {
+          if (args === "--version") return { stdout: "fx 0.0.18\n", code: 0 };
+          if (args === "status --json" && (backend === "" || backend === "gateway")) {
+            return {
+              stdout: JSON.stringify({
+                kind: "status",
+                model: "anthropic/claude-opus-5.5",
+                auth: "fx login",
+                team: "team-a",
+              }),
+              code: 0,
+            };
+          }
+          if (args === "status --json") {
+            return { stdout: JSON.stringify({ kind: "status", auth: "missing" }), code: 0 };
+          }
+          if (args === "models --json" && backend === "gateway") {
+            return {
+              stdout: JSON.stringify({ kind: "models", ids: ["anthropic/claude-opus-5.5"] }),
+              code: 0,
+            };
+          }
+          if (args === "usage --period today --json" && backend === "gateway") {
+            usageCalls += 1;
+            return {
+              stdout: JSON.stringify({
+                kind: "usage",
+                status: "ready",
+                budget: { limit: 100, spent: 25, period: "monthly" },
+              }),
+              code: 0,
+            };
+          }
+          if (args === "credits --json" && backend === "gateway") {
+            if (creditsFail) return { stdout: "", code: 1 };
+            return {
+              stdout: JSON.stringify({
+                kind: "credits",
+                token_pass: { remaining: 75 },
+              }),
+              code: 0,
+            };
+          }
+          return { stdout: "", code: 1 };
+        };
+        const { stdout, code } = makeStdout();
+        const onFinish =
+          args === "credits --json" && backend === "gateway"
+            ? Deferred.succeed(usageCalls <= 1 ? firstUsageDone : secondUsageDone, undefined).pipe(
+                Effect.asVoid,
+              )
+            : Effect.void;
+        return Effect.succeed(
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(3),
+            exitCode: Effect.as(onFinish, ChildProcessSpawner.ExitCode(code)),
+            exitStatus: Effect.as(onFinish, {
+              _tag: "Exited",
+              code: ChildProcessSpawner.ExitCode(code),
+            }),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stdout: stdout.length === 0 ? Stream.empty : Stream.encodeText(Stream.make(stdout)),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          }),
+        );
+      });
+
+      const instance = yield* FxDriver.create({
+        instanceId: ProviderInstanceId.make("fx-usage-partial-recovery"),
+        displayName: undefined,
+        enabled: true,
+        environment: [],
+        config: enabledFxSettings,
+      }).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, "/test-home"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+
+      // Startup health check triggers one background usage refresh; credits fails while budget succeeds.
+      yield* Deferred.await(firstUsageDone);
+      // Yield several turns so any accidental tight retry loop from refreshUsage's publication would run.
+      for (let i = 0; i < 10; i += 1) {
+        yield* Effect.yieldNow;
+      }
+      assert.equal(usageCalls, 1);
+      const afterPartial = yield* instance.snapshot.getSnapshot;
+      assert.deepEqual(
+        afterPartial.usageLimits?.windows.map((window) => window.id),
+        ["gateway_budget"],
+      );
+
+      // Next health check promotes `retryOnNextHealthCheck` and recovers the Token Pass window.
+      creditsFail = false;
+      yield* instance.snapshot.refresh;
+      yield* Deferred.await(secondUsageDone);
+      for (let i = 0; i < 10; i += 1) {
+        yield* Effect.yieldNow;
+      }
+      assert.equal(usageCalls, 2);
+      const afterRecovery = yield* instance.snapshot.getSnapshot;
+      assert.deepEqual(
+        afterRecovery.usageLimits?.windows.map((window) => window.id),
+        ["gateway_budget", "gateway_token_pass"],
+      );
+
+      // A subsequent healthy health check preserves cached limits without re-running `fx usage`.
+      yield* instance.snapshot.refresh;
+      for (let i = 0; i < 10; i += 1) {
+        yield* Effect.yieldNow;
+      }
+      assert.equal(usageCalls, 2);
+    }),
   );
 });
