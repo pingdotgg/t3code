@@ -352,6 +352,14 @@ export function splitPullRequestBody(
   return segments.map((segment) => withDefinitions(segment, leading));
 }
 
+// A code span cannot cross a blank line, so only a backtick since the last one can open it.
+function paragraphHasBacktick(markdown: ReadonlyArray<string>) {
+  for (let index = markdown.length - 1; index >= 0 && markdown[index]!.trim(); index -= 1) {
+    if (markdown[index]!.includes("`")) return true;
+  }
+  return false;
+}
+
 /** `baseOffset` is where `body` starts in the whole body, so a table cell's edits write back. */
 function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullRequestBodySegment> {
   const segments: PullRequestBodySegment[] = [];
@@ -385,7 +393,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
   let flowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
   let inlineCodeLine: typeof flowLine;
-  let inlineBudget = body.includes("`") ? 16 * 1024 : 0;
+  let inlineBudget = 16 * 1024;
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
@@ -487,7 +495,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
 
     const bareAttachment = attachmentFromLine(line);
     if (markdown.at(-1)?.trim() && (bareAttachment || STANDALONE_VIDEO_TAG_PATTERN.test(line))) {
-      if (!inlineCodeLine && inlineBudget > 0) {
+      if (!inlineCodeLine && inlineBudget > 0 && paragraphHasBacktick(markdown)) {
         const blank = /(?:\r?\n|\r(?!\n))[ \t]*(?:\r?\n|\r)/gu;
         blank.lastIndex = lineStart - baseOffset;
         const source = body.slice(markdownStart - baseOffset, blank.exec(body)?.index);
