@@ -808,26 +808,39 @@ export const make = Effect.gen(function* () {
       const patch: ShellEnvironmentPatch = Object.fromEntries(
         Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, fresh[name] ?? null]),
       );
-      // When no login shell answered, keep what is already applied, such as a restored cache.
-      const kept = final
-        ? Option.none()
-        : prepared
-          ? yield* Ref.get(trusted)
-          : Option.map(yield* Ref.get(latest), (snapshot) => snapshot.environment);
+      const kept = final ? Option.none() : yield* Ref.get(trusted);
       if (final) yield* Ref.set(trusted, Option.some(patch));
-      if (Option.isSome(kept)) {
-        // A fallback only adds to the kept result: its PATH folders and values that one lacks.
+      const current = yield* Ref.get(latest);
+      if (!prepared && Option.isSome(current)) {
+        // Only the macOS session PATH is complete without a login shell; it adds folders to what is
+        // applied and stays in the trusted result until the user's own shell answers.
+        const addFolders = (base: string | null | undefined) =>
+          mergePaths(environment.platform, [nonEmptyPath(base), discovery.launchctlPath]);
+        const path = addFolders(current.value.environment.PATH);
+        if (Option.isSome(path) && path.value !== current.value.environment.PATH) {
+          yield* publish({ ...current.value.environment, PATH: path.value }, false);
+        }
+        if (Option.isSome(kept)) {
+          const trustedPath = addFolders(kept.value.PATH);
+          if (Option.isSome(trustedPath)) {
+            yield* Ref.set(trusted, Option.some({ ...kept.value, PATH: trustedPath.value }));
+          }
+        }
+      } else if (Option.isSome(kept) && prepared) {
+        // A fallback only adds to the trusted result: its PATH folders and values that one lacks.
         const path = mergePaths(environment.platform, [
           nonEmptyPath(kept.value.PATH),
-          prepared ? nonEmptyPath(patch.PATH) : discovery.launchctlPath,
+          nonEmptyPath(patch.PATH),
         ]);
-        const merged: ShellEnvironmentPatch = {
-          ...patch,
-          ...Object.fromEntries(Object.entries(kept.value).filter(([, value]) => value != null)),
-          ...(Option.isSome(path) ? { PATH: path.value } : {}),
-        };
-        if (prepared || merged.PATH !== kept.value.PATH) yield* publish(merged, prepared);
-      } else {
+        yield* publish(
+          {
+            ...patch,
+            ...Object.fromEntries(Object.entries(kept.value).filter(([, value]) => value != null)),
+            ...(Option.isSome(path) ? { PATH: path.value } : {}),
+          },
+          prepared,
+        );
+      } else if (prepared || Option.isNone(current)) {
         yield* publish(patch, prepared);
       }
       if (prepared && Option.isNone(kept)) {
