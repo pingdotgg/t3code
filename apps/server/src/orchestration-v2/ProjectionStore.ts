@@ -89,7 +89,12 @@ import {
   ProjectId,
   ProviderInstanceId,
 } from "@t3tools/contracts";
-import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+import {
+  NATIVE_HISTORY_ITEM_PREFIX,
+  TURN_ITEM_RUN_POSITION_RANGE,
+  createOrchestrationV2TurnItemVisibility,
+  nativeMirrorAfterRunOrdinal,
+} from "@t3tools/shared/orchestrationV2Timeline";
 import {
   deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
@@ -143,6 +148,8 @@ import {
   type ThreadHistoryPrefix,
 } from "./threadHistoryPaging.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+
+const NATIVE_HISTORY_ITEM_GLOB = NATIVE_HISTORY_ITEM_PREFIX + "*";
 
 export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
   "ProjectionStoreApplyEventError",
@@ -322,6 +329,13 @@ const RollbackTargetAttempts = Schema.Array(
 const decodeRollbackTargetAttempts = Schema.decodeUnknownEffect(RollbackTargetAttempts);
 
 export interface ProjectionCheckpointRollbackContext {
+  readonly confirmedCodexItems?: ReadonlyArray<{
+    readonly turnItemId: TurnItemId;
+    readonly messageId: MessageId;
+    readonly fingerprint: string;
+  }>;
+  readonly codexHistoryShownByFork?: boolean;
+  readonly codexHasUnsettledRun?: boolean;
   readonly thread: OrchestrationV2AppThread;
   readonly providerThread: OrchestrationV2ProviderThread | undefined;
   readonly providerSession: OrchestrationV2ThreadProjection["providerSessions"][number] | undefined;
@@ -857,6 +871,7 @@ export interface ProjectionStoreV2Shape {
       readonly providerThreadId: ProviderThreadId;
       readonly checkpointId: CheckpointId;
       readonly scopeId: CheckpointScopeId;
+      readonly confirmedCodexTurnRefs?: ReadonlyArray<string>;
     },
   ) => Effect.Effect<ProjectionCheckpointRollbackContext, ProjectionStoreV2Error>;
   readonly getRunMessage: (
@@ -1240,6 +1255,15 @@ export function applyToProjection(
         ...base,
         turnItems: upsertById(base.turnItems, event.payload),
       });
+    case "native-history.items-removed": {
+      const itemIds = new Set(event.payload.items.map((item) => item.turnItemId));
+      const messageIds = new Set(event.payload.items.map((item) => item.messageId));
+      return withLocalVisibleTurnItems({
+        ...base,
+        turnItems: base.turnItems.filter((item) => !itemIds.has(item.id)),
+        messages: base.messages.filter((message) => !messageIds.has(message.id)),
+      });
+    }
     case "plan.updated":
       return {
         ...base,
@@ -1357,8 +1381,13 @@ type SettlementThreadRow = Pick<
 
 type ShellRunItemCountRow = {
   readonly thread_id: string;
-  readonly run_id: string;
+  readonly run_id: string | null;
+  readonly mirror_after_run: number | null;
   readonly item_count: number;
+};
+type ShellForkItemCounts = {
+  readonly byRun: Map<RunId, number>;
+  readonly byMirrorAfterRun: Map<number, number>;
 };
 
 type ShellItemCountRow = {
@@ -1388,6 +1417,14 @@ const shellIndexLineage = (row: {
 });
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+const encodeMirrorSources = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Array(Schema.Tuple([ThreadId, Schema.String]))),
+);
+const encodeNativeHistoryRemovalItems = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Array(Schema.Struct({ turnItemId: TurnItemId, messageId: MessageId })),
+  ),
+);
 
 // Empty filters still scan SQLite rows; short-circuit them, including turnItemTypes: [].
 const matchesNothing = (...filters: ReadonlyArray<ReadonlyArray<unknown> | undefined>) =>
@@ -1698,16 +1735,28 @@ function makeForkMarkerTurnItem(input: {
   };
 }
 
+/** Whether a fork through `sourceRunOrdinal` inherits a source row that belongs to no run. */
+export function inheritsRunlessTurnItem(input: {
+  readonly historyOrigin: OrchestrationV2ThreadProjection["thread"]["historyOrigin"];
+  readonly item: Pick<OrchestrationV2TurnItem, "id" | "ordinal">;
+  readonly sourceRunOrdinal: number;
+}): boolean {
+  const { id, ordinal } = input.item;
+  const afterRun = nativeMirrorAfterRunOrdinal({ id, ordinal, runId: null });
+  return afterRun === undefined
+    ? input.historyOrigin === "v1_import"
+    : afterRun < input.sourceRunOrdinal;
+}
+
 function isTurnItemAtOrBeforeRun(input: {
   readonly historyOrigin: OrchestrationV2ThreadProjection["thread"]["historyOrigin"];
-  readonly itemRunId: OrchestrationV2TurnItem["runId"];
+  readonly item: Pick<OrchestrationV2TurnItem, "id" | "runId" | "ordinal">;
   readonly runOrdinalById: ReadonlyMap<NonNullable<OrchestrationV2TurnItem["runId"]>, number>;
   readonly sourceRunOrdinal: number;
 }): boolean {
-  if (input.itemRunId === null) {
-    return input.historyOrigin === "v1_import";
-  }
-  const ordinal = input.runOrdinalById.get(input.itemRunId);
+  const { item } = input;
+  if (item.runId === null) return inheritsRunlessTurnItem({ ...input, item });
+  const ordinal = input.runOrdinalById.get(item.runId);
   return ordinal !== undefined && ordinal <= input.sourceRunOrdinal;
 }
 
@@ -1796,7 +1845,7 @@ function visibleTurnItemsThroughRun(input: {
         isVisible(item) &&
         isTurnItemAtOrBeforeRun({
           historyOrigin: input.sourceProjection.thread.historyOrigin,
-          itemRunId: item.runId,
+          item,
           runOrdinalById,
           sourceRunOrdinal: sourceRun.ordinal,
         }),
@@ -2211,6 +2260,7 @@ type ShellThreadState = {
   readonly runsById: ReadonlyMap<RunId, ShellRun>;
   readonly inheritedRunIds: ReadonlySet<RunId> | null;
   readonly itemCountByRunId: ReadonlyMap<RunId, number>;
+  readonly mirrorItemCountByAfterRun: ReadonlyMap<number, number>;
 };
 
 function shellStatusFromStoredRunStatus(status: string | null): OrchestrationV2ShellThreadStatus {
@@ -2244,7 +2294,12 @@ function itemCountThroughRun(input: {
     return 0;
   }
 
-  let count = input.state.thread.historyOrigin === "v1_import" ? input.state.runlessItemCount : 0;
+  const includesLegacyHistory = input.state.thread.historyOrigin === "v1_import";
+  let count = includesLegacyHistory ? input.state.runlessItemCount : 0;
+  for (const [afterRunOrdinal, itemCount] of input.state.mirrorItemCountByAfterRun) {
+    if (includesLegacyHistory) count -= itemCount;
+    if (afterRunOrdinal < runOrdinal) count += itemCount;
+  }
   for (const [runId, itemCount] of input.state.itemCountByRunId) {
     const itemRun = input.state.runsById.get(runId);
     if (
@@ -3312,6 +3367,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             `;
               break;
             }
+            case "native-history.items-removed": {
+              const candidates = yield* encodeNativeHistoryRemovalItems(event.payload.items);
+              const items = yield* sql<{ message_id: string }>`
+                DELETE FROM orchestration_v2_projection_turn_items
+                WHERE thread_id = ${event.threadId}
+                  AND provider_thread_id = ${event.payload.providerThreadId}
+                  AND run_id IS NULL
+                  AND turn_item_id GLOB ${NATIVE_HISTORY_ITEM_GLOB}
+                  AND type IN ('user_message', 'assistant_message')
+                  AND EXISTS (
+                    SELECT 1
+                    FROM json_each(${candidates}) AS candidate
+                    WHERE json_extract(candidate.value, '$.turnItemId') = turn_item_id
+                      AND json_extract(candidate.value, '$.messageId') =
+                        json_extract(payload_json, '$.messageId')
+                  )
+                RETURNING json_extract(payload_json, '$.messageId') AS message_id
+              `;
+              if (items.length > 0) {
+                const messageIds = encodeIdList(items.map((item) => item.message_id));
+                yield* sql`
+                  DELETE FROM orchestration_v2_projection_messages
+                  WHERE thread_id = ${event.threadId}
+                    AND run_id IS NULL
+                    AND message_id GLOB ${NATIVE_HISTORY_ITEM_GLOB}
+                    AND message_id IN (SELECT value FROM json_each(${messageIds}))
+                `;
+              }
+              break;
+            }
             case "checkpoint-scope.created": {
               const payloadJson = yield* encodeCheckpointScopePayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
@@ -3524,6 +3609,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadId: ThreadId,
       window: ProjectionWindow,
     ) {
+      const requiredRunOrdinal = sql`(
+        SELECT ordinal FROM orchestration_v2_projection_runs
+        WHERE thread_id = ${threadId} AND run_id = ${window.requiredRunId ?? null}
+      )`;
       const eligible = sql`
                 WITH eligible AS NOT MATERIALIZED (
                   SELECT item.rowid AS item_rowid, item.payload_json, item.ordinal, item.turn_item_id,
@@ -3579,21 +3668,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ${window.requiredRunId ?? null} IS NULL
                       OR (
                         item.run_id IS NULL
-                        AND EXISTS (
-                          SELECT 1
-                          FROM orchestration_v2_projection_threads AS source_thread
-                          WHERE source_thread.thread_id = item.thread_id
-                            AND json_extract(source_thread.payload_json, '$.historyOrigin') = 'v1_import'
-                        )
+                        AND CASE WHEN item.turn_item_id GLOB ${NATIVE_HISTORY_ITEM_GLOB}
+                          THEN item.ordinal < ${requiredRunOrdinal} * ${TURN_ITEM_RUN_POSITION_RANGE}
+                          ELSE EXISTS (
+                            SELECT 1
+                            FROM orchestration_v2_projection_threads AS source_thread
+                            WHERE source_thread.thread_id = item.thread_id
+                              AND json_extract(source_thread.payload_json, '$.historyOrigin') = 'v1_import'
+                          )
+                        END
                       )
                       OR (
-                        run.ordinal <= (
-                          SELECT required_run.ordinal
-                          FROM orchestration_v2_projection_runs AS required_run
-                          WHERE required_run.thread_id = item.thread_id
-                            AND required_run.run_id = ${window.requiredRunId ?? null}
-                          LIMIT 1
-                        )
+                        run.ordinal <= ${requiredRunOrdinal}
                         AND run.run_id IN (SELECT value FROM json_each(${window.forkRunIdsJson ?? "[]"}))
                       )
                     )
@@ -5104,19 +5190,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ORDER BY run.ordinal DESC
                     LIMIT 1
                   ), effective_boundary AS (
-                    SELECT COALESCE(
-                      (SELECT ordinal FROM fork_boundary),
-                      (
+                    SELECT MAX(
+                      COALESCE((SELECT ordinal FROM fork_boundary), -1),
+                      COALESCE((
                         SELECT ordinal
                         FROM orchestration_v2_projection_turn_items
                         WHERE thread_id = ${forkedFrom.threadId}
                           AND run_id IS NULL
-                          AND json_extract(payload_json, '$.historyOrigin') = 'v1_import'
+                          AND turn_item_id GLOB ${NATIVE_HISTORY_ITEM_GLOB}
+                          AND ordinal < fork_run.ordinal * ${TURN_ITEM_RUN_POSITION_RANGE}
                         ORDER BY ordinal DESC, turn_item_id DESC
                         LIMIT 1
-                      ),
-                      -1
+                      ), -1),
+                      COALESCE((
+                        SELECT ordinal
+                        FROM orchestration_v2_projection_turn_items
+                        WHERE thread_id = ${forkedFrom.threadId}
+                          AND run_id IS NULL
+                          AND turn_item_id NOT GLOB ${NATIVE_HISTORY_ITEM_GLOB}
+                          AND EXISTS (
+                            SELECT 1 FROM orchestration_v2_projection_threads AS source_thread
+                            WHERE source_thread.thread_id = ${forkedFrom.threadId}
+                              AND json_extract(source_thread.payload_json, '$.historyOrigin') = 'v1_import'
+                          )
+                        ORDER BY ordinal DESC, turn_item_id DESC
+                        LIMIT 1
+                      ), -1)
                     ) AS ordinal
+                    FROM fork_run
                   )
                   SELECT turn_item_id
                   FROM orchestration_v2_projection_turn_items
@@ -6792,6 +6893,51 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               return context;
 
             const targetOrdinal = checkpoint.appRunOrdinal ?? 0;
+            const ref = providerThread.nativeThreadRef;
+            const nativePrefix =
+              providerThread.driver === "codex" && ref?.strength === "strong" && ref.nativeId
+                ? encodeURIComponent(ref.nativeId) + ":"
+                : null;
+            // A client can confirm only mirrored turns belonging to this checkpoint's suffix.
+            const confirmedCodexItems =
+              nativePrefix !== null && target.confirmedCodexTurnRefs?.length
+                ? yield* sql<{
+                    readonly turnItemId: TurnItemId;
+                    readonly messageId: MessageId;
+                    readonly fingerprint: string;
+                    readonly ordinal: number;
+                  }>`
+                    SELECT turn_item_id AS turnItemId, ordinal,
+                           json_extract(payload_json, '$.messageId') AS messageId,
+                           json_extract(payload_json, '$.nativeItemRef.fingerprint') AS fingerprint
+                    FROM orchestration_v2_projection_turn_items
+                    WHERE thread_id = ${threadId} AND provider_thread_id = ${providerThread.id}
+                      AND run_id IS NULL AND turn_item_id GLOB ${NATIVE_HISTORY_ITEM_GLOB}
+                      AND ordinal >= ${targetOrdinal * TURN_ITEM_RUN_POSITION_RANGE}
+                      AND type IN ('user_message', 'assistant_message')
+                      AND json_extract(payload_json, '$.messageId') IS NOT NULL
+                      AND json_extract(payload_json, '$.nativeItemRef.driver') = 'codex'
+                      AND json_extract(payload_json, '$.nativeItemRef.strength') = 'strong'
+                      AND instr(json_extract(payload_json, '$.nativeItemRef.fingerprint'), ${nativePrefix}) = 1
+                      AND length(json_extract(payload_json, '$.nativeItemRef.fingerprint')) > length(${nativePrefix})
+                      AND json_extract(payload_json, '$.nativeItemRef.fingerprint') IN
+                        (SELECT value FROM json_each(${encodeIdList(target.confirmedCodexTurnRefs)}))
+                  `
+                : [];
+            const forkThrough =
+              confirmedCodexItems.length === 0
+                ? null
+                : (yield* lastRunsShownByLiveForks(threadId, threadId)).with_fork;
+            const codexHistoryShownByFork =
+              forkThrough !== null &&
+              confirmedCodexItems.some(
+                (item) => item.ordinal < forkThrough * TURN_ITEM_RUN_POSITION_RANGE,
+              );
+            const codexHasUnsettledRun =
+              nativePrefix !== null &&
+              (yield* sql`SELECT 1 FROM orchestration_v2_projection_runs
+                WHERE thread_id = ${threadId} AND status IN ('queued','preparing','starting','running','waiting')
+                LIMIT 1`).length > 0;
             const [attemptRows, runRows, sessionRows, rolledBackAttempts, staleRows] =
               yield* Effect.all([
                 sql`SELECT attempt.attempt_id AS id, attempt.provider_turn_id AS "providerTurnId"
@@ -6842,6 +6988,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ]);
             return {
               ...context,
+              confirmedCodexItems,
+              codexHistoryShownByFork,
+              codexHasUnsettledRun,
               targetAttempt,
               runsToRollback,
               providerSession:
@@ -7542,7 +7691,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 isInheritedVisible(row.item) &&
                 isTurnItemAtOrBeforeRun({
                   historyOrigin: source.records.thread.historyOrigin,
-                  itemRunId: row.item.runId,
+                  item: row.item,
                   runOrdinalById: ordinals,
                   sourceRunOrdinal: sourceRun.ordinal,
                 }),
@@ -9214,7 +9363,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // rolled back later. Checking the run first limits sparse-index seeks to those few runs.
     const selectShellRunItemCounts = (threadIds: ReadonlyArray<ThreadId>) =>
       sql<ShellRunItemCountRow>`
-        SELECT per_run.thread_id, per_run.run_key AS run_id,
+        SELECT per_run.thread_id, per_run.run_key AS run_id, NULL AS mirror_after_run,
           per_run.item_count - CASE
             WHEN EXISTS (
               SELECT 1
@@ -9253,6 +9402,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           END AS item_count
         FROM orchestration_v2_projection_turn_item_counts AS per_run
         WHERE per_run.run_key <> '' AND per_run.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
+        UNION ALL
+        SELECT item.thread_id, NULL AS run_id,
+          CAST(item.ordinal / ${TURN_ITEM_RUN_POSITION_RANGE} AS INTEGER) AS mirror_after_run,
+          COUNT(*) AS item_count
+        -- Mirror IDs begin with the encoded owning thread followed by a colon. The
+        -- primary-key range can skip even a large imported runless transcript.
+        FROM json_each(${encodeMirrorSources(
+          threadIds.map((id) => [id, NATIVE_HISTORY_ITEM_PREFIX + encodeURIComponent(id)] as const),
+        )}) AS source
+        CROSS JOIN orchestration_v2_projection_turn_items AS item
+          INDEXED BY sqlite_autoindex_orchestration_v2_projection_turn_items_1
+          ON item.turn_item_id >= json_extract(source.value, '$[1]') || ':'
+          AND item.turn_item_id < json_extract(source.value, '$[1]') || ';'
+        WHERE item.thread_id = json_extract(source.value, '$[0]')
+          AND item.run_id IS NULL
+        GROUP BY item.thread_id, mirror_after_run
       `;
 
     const selectShellItemCounts = (threadIds: ReadonlyArray<ThreadId>) =>
@@ -9373,12 +9538,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         });
         runsByThreadId.set(threadId, existing);
       }
-      const itemCountsByThreadId = new Map<ThreadId, Map<RunId, number>>();
+      const itemCountsByThreadId = new Map<ThreadId, ShellForkItemCounts>();
       for (const row of input.itemCountRows) {
         const threadId = ThreadId.make(row.thread_id);
-        const runId = RunId.make(row.run_id);
-        const existing = itemCountsByThreadId.get(threadId) ?? new Map<RunId, number>();
-        existing.set(runId, row.item_count);
+        const existing = itemCountsByThreadId.get(threadId) ?? {
+          byRun: new Map<RunId, number>(),
+          byMirrorAfterRun: new Map<number, number>(),
+        };
+        if (row.run_id !== null) existing.byRun.set(RunId.make(row.run_id), row.item_count);
+        else if (row.mirror_after_run !== null)
+          existing.byMirrorAfterRun.set(row.mirror_after_run, row.item_count);
         itemCountsByThreadId.set(threadId, existing);
       }
       return { runsByThreadId, itemCountsByThreadId };
@@ -9738,7 +9907,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.fnUntraced(function* (input: {
         readonly row: ShellThreadRow;
         readonly runsByThreadId: ReadonlyMap<ThreadId, Map<RunId, ShellRun>>;
-        readonly itemCountsByThreadId: ReadonlyMap<ThreadId, Map<RunId, number>>;
+        readonly itemCountsByThreadId: ReadonlyMap<ThreadId, ShellForkItemCounts>;
         readonly shellItemCountsByThreadId: ReadonlyMap<
           ThreadId,
           { readonly itemCount: number; readonly runlessItemCount: number }
@@ -9925,7 +10094,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             row.fork_run_ids_json === null
               ? null
               : new Set(yield* decodeForkRunIds(row.fork_run_ids_json)),
-          itemCountByRunId: itemCountsByThreadId.get(ThreadId.make(row.thread_id)) ?? new Map(),
+          itemCountByRunId: itemCountsByThreadId.get(thread.id)?.byRun ?? new Map(),
+          mirrorItemCountByAfterRun:
+            itemCountsByThreadId.get(thread.id)?.byMirrorAfterRun ?? new Map(),
         } satisfies ShellThreadState;
       });
 

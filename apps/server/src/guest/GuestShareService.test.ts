@@ -14,10 +14,12 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { NATIVE_HISTORY_ITEM_PREFIX } from "@t3tools/shared/orchestrationV2Timeline";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -322,6 +324,123 @@ it.effect("refuses guest requests once T3 Connect no longer serves the link's ho
       guestShares.submit(session, { shareId, text: "Hello" }, []),
     );
     assert.isTrue(Exit.isFailure(submitted));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("reconnects a guest to a fresh snapshot after a native history removal", () =>
+  Effect.gen(function* () {
+    const { guestShares, credential } = yield* shareThread;
+    const { token } = yield* guestShares.redeem({ credential, name: "Sam" });
+    const sink = yield* EventSink.EventSinkV2;
+    const at = yield* DateTime.now;
+    const providerThreadId = ProviderThreadId.make("codex:guest-thread");
+    const turnItemId = TurnItemId.make(NATIVE_HISTORY_ITEM_PREFIX + "guest");
+    const messageId = MessageId.make(turnItemId);
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("native-guest-message"),
+          type: "message.updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            id: messageId,
+            threadId,
+            runId: null,
+            nodeId: null,
+            role: "assistant",
+            createdBy: "agent",
+            creationSource: "server",
+            text: "External Codex reply",
+            attachments: [],
+            streaming: false,
+            createdAt: at,
+            updatedAt: at,
+          },
+        },
+        {
+          id: EventId.make("native-guest-item"),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            id: turnItemId,
+            threadId,
+            providerThreadId,
+            messageId,
+            runId: null,
+            nodeId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            type: "assistant_message",
+            text: "External Codex reply",
+            streaming: false,
+            startedAt: at,
+            updatedAt: at,
+            completedAt: at,
+          },
+        },
+      ],
+    });
+    const stream = yield* guestShares.stream(token);
+    const opened = yield* Deferred.make<void>();
+    const receiving = yield* Stream.runCollect(
+      stream.pipe(
+        Stream.tap((event) =>
+          event.type === "thread" && event.item.kind === "snapshot"
+            ? Deferred.succeed(opened, undefined)
+            : Effect.void,
+        ),
+      ),
+    ).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(opened);
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("remove-native-guest-reply"),
+          type: "native-history.items-removed",
+          threadId,
+          occurredAt: at,
+          payload: {
+            providerThreadId,
+            items: [{ turnItemId, messageId }],
+          },
+        },
+      ],
+    });
+    const before = yield* Fiber.join(receiving);
+    const after = yield* Stream.runCollect(Stream.take(yield* guestShares.stream(token), 2));
+    for (const items of [before, after]) {
+      assert.deepEqual(
+        items.map((event) => (event.type === "thread" ? event.item.kind : event.type)),
+        ["view", "snapshot"],
+      );
+    }
+    const snapshot = (events: ReadonlyArray<GuestStreamEvent>) =>
+      events.flatMap((event) =>
+        event.type === "thread" && event.item.kind === "snapshot" ? [event.item] : [],
+      )[0]!;
+    assert.include(
+      snapshot(before).projection.visibleTurnItems.map((row) => row.item.id),
+      turnItemId,
+    );
+    assert.include(
+      snapshot(before).projection.messages.map((message) => message.id),
+      messageId,
+    );
+    assert.notInclude(
+      snapshot(after).projection.visibleTurnItems.map((row) => row.item.id),
+      turnItemId,
+    );
+    assert.notInclude(
+      snapshot(after).projection.messages.map((message) => message.id),
+      messageId,
+    );
+    assert.isAbove(snapshot(after).snapshotSequence, snapshot(before).snapshotSequence);
   }).pipe(Effect.provide(layerTest)),
 );
 

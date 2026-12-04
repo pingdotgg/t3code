@@ -9294,6 +9294,15 @@
   "2369e92930d2d529": "Modifier à partir d’ici ?",
   "987f9aa263ef7cfd": "Ramène la discussion avant ce message. Votre prompt et vos pièces jointes reviennent dans la zone de saisie. « Annuler aussi les dépôts » annule également vos propres modifications dans les worktrees de dépôt de ce fil. Les fichiers du dossier du projet lui-même restent tels quels.",
   "2028c02df18f2ccd": "Ramène la discussion avant ce message. Votre prompt et vos pièces jointes reviennent dans la zone de saisie. « Annuler aussi les fichiers » annule également vos propres modifications.",
+  "259bd9a3ef7050b8": [
+    "Les deux applications supprimeront aussi les échanges ultérieurs de Codex (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "). Pour conserver l’historique d’origine, créez une branche depuis un échange antérieur et poursuivez-y la conversation."
+  ],
   "cf29d70fe35f9529": "Annuler aussi les dépôts",
   "95021203628e2378": "Annuler aussi les fichiers",
   "c1c9ebabaa960f8c": "Revenir en arrière en gardant les modifications",

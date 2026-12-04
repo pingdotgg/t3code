@@ -7,6 +7,7 @@ import {
   NodeId,
   PlanId,
   ProviderInstanceId,
+  ProviderDriverKind,
   ProviderThreadId,
   RunAttemptId,
   RunId,
@@ -25,6 +26,7 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  codexTurnsForRewind,
   deriveCanInterruptRunningThread,
   deriveTimelineEntriesFromVisibleTurnItems,
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
@@ -67,6 +69,75 @@ function streamingPlanArtifact(
 }
 
 describe("V2 session presentation", () => {
+  it("confirms only the visible local Codex suffix at the time the rewind dialog opens", () => {
+    const projection = makeThreadProjectionFixture();
+    const providerId = ProviderThreadId.make("active-codex");
+    const thread = { ...projection.thread, activeProviderThreadId: providerId };
+    const driver = ProviderDriverKind.make("codex");
+    const provider = {
+      id: providerId,
+      driver,
+      appThreadId: thread.id,
+      ownerNodeId: null,
+      providerInstanceId: thread.providerInstanceId,
+      providerSessionId: null,
+      nativeThreadRef: { strength: "strong" as const, driver, nativeId: "thread:one" },
+      nativeConversationHeadRef: null,
+      status: "idle" as const,
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 2,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt: thread.createdAt,
+      updatedAt: thread.updatedAt,
+    };
+    const { visibleTurnItems } = makeStreamingTimelineFixture();
+    const row = (turn: string, ordinal: number, source = visibleTurnItems[0]!) => ({
+      ...source,
+      sourceThreadId: thread.id,
+      visibility: "local" as const,
+      item: {
+        ...source.item,
+        id: TurnItemId.make(`native-history:${turn}:${source.item.id}`),
+        threadId: thread.id,
+        providerThreadId: providerId,
+        runId: null,
+        ordinal,
+        nativeItemRef: {
+          driver,
+          strength: "strong" as const,
+          nativeId: source.item.id,
+          fingerprint: "thread%3Aone:" + turn,
+        },
+      },
+    });
+    const b = row("B", 1_900_000);
+    const rows = [
+      row("earlier", 900_000),
+      b,
+      row("B", 1_900_001, visibleTurnItems[2]!),
+      {
+        ...b,
+        visibility: "inherited" as const,
+        item: {
+          ...b.item,
+          nativeItemRef: { ...b.item.nativeItemRef, fingerprint: "thread%3Aone:ancestor" },
+        },
+      },
+      {
+        ...b,
+        item: { ...b.item, nativeItemRef: { ...b.item.nativeItemRef, fingerprint: "other:B" } },
+      },
+      { ...b, item: { ...b.item, providerThreadId: ProviderThreadId.make("other") } },
+    ];
+    const args = { thread, providerThreads: [provider], visibleTurnItems: rows };
+    const confirmed = codexTurnsForRewind(args, 1);
+    rows.push(row("D", 2_900_000));
+    expect(confirmed).toEqual(["thread%3Aone:B"]);
+    expect(codexTurnsForRewind(args, 1)).toEqual(["thread%3Aone:B", "thread%3Aone:D"]);
+    expect(codexTurnsForRewind(args, 2)).toEqual(["thread%3Aone:D"]);
+  });
+
   it("uses run status as the settlement boundary", () => {
     const runId = RunId.make("run-1");
     expect(

@@ -52,6 +52,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
@@ -10426,36 +10427,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         },
         {
           type: "expect_outbound",
-          label: "turn/interrupt/child",
-          frame: {
-            id: 4,
-            method: "turn/interrupt",
-            params: {
-              threadId: INTERRUPT_CHILD_NATIVE_THREAD,
-              turnId: INTERRUPT_CHILD_NATIVE_TURN,
-            },
-          },
-        },
-        { type: "emit_inbound", label: "turn/interrupt/child", frame: { id: 4, result: {} } },
-        {
-          type: "expect_outbound",
-          label: "thread/backgroundTerminals/terminate/child",
-          frame: {
-            id: 5,
-            method: "thread/backgroundTerminals/terminate",
-            params: { threadId: INTERRUPT_CHILD_NATIVE_THREAD, processId: "57682" },
-          },
-        },
-        {
-          type: "emit_inbound",
-          label: "thread/backgroundTerminals/terminate/child",
-          frame: { id: 5, result: { terminated: true } },
-        },
-        {
-          type: "expect_outbound",
           label: "thread/read",
           frame: {
-            id: 6,
+            id: 4,
             method: "thread/read",
             params: { threadId: INTERRUPT_NATIVE_THREAD, includeTurns: false },
           },
@@ -10464,7 +10438,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           type: "emit_inbound",
           label: "thread/read",
           frame: {
-            id: 6,
+            id: 4,
             result: {
               thread: {
                 id: INTERRUPT_NATIVE_THREAD,
@@ -10478,14 +10452,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           type: "expect_outbound",
           label: "thread/turns/list",
           frame: {
-            id: 7,
+            id: 5,
             method: "thread/turns/list",
             params: {
               threadId: INTERRUPT_NATIVE_THREAD,
               cursor: null,
               limit: 100,
               sortDirection: "desc",
-              itemsView: "summary",
+              itemsView: "notLoaded",
             },
           },
         },
@@ -10493,7 +10467,60 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           type: "emit_inbound",
           label: "thread/turns/list",
           frame: {
+            id: 5,
+            result: {
+              data: [{ id: INTERRUPT_NATIVE_TURN, items: [], status: "completed", error: null }],
+              nextCursor: null,
+            },
+          },
+        },
+        {
+          type: "expect_outbound",
+          label: "turn/interrupt/child",
+          frame: {
+            id: 6,
+            method: "turn/interrupt",
+            params: {
+              threadId: INTERRUPT_CHILD_NATIVE_THREAD,
+              turnId: INTERRUPT_CHILD_NATIVE_TURN,
+            },
+          },
+        },
+        { type: "emit_inbound", label: "turn/interrupt/child", frame: { id: 6, result: {} } },
+        {
+          type: "expect_outbound",
+          label: "thread/backgroundTerminals/terminate/child",
+          frame: {
             id: 7,
+            method: "thread/backgroundTerminals/terminate",
+            params: { threadId: INTERRUPT_CHILD_NATIVE_THREAD, processId: "57682" },
+          },
+        },
+        {
+          type: "emit_inbound",
+          label: "thread/backgroundTerminals/terminate/child",
+          frame: { id: 7, result: { terminated: true } },
+        },
+        {
+          type: "expect_outbound",
+          label: "thread/turns/list",
+          frame: {
+            id: 8,
+            method: "thread/turns/list",
+            params: {
+              threadId: INTERRUPT_NATIVE_THREAD,
+              cursor: null,
+              limit: 100,
+              sortDirection: "desc",
+              itemsView: "notLoaded",
+            },
+          },
+        },
+        {
+          type: "emit_inbound",
+          label: "thread/turns/list",
+          frame: {
+            id: 8,
             result: {
               data: [{ id: INTERRUPT_NATIVE_TURN, items: [], status: "completed", error: null }],
               nextCursor: null,
@@ -10504,7 +10531,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           type: "expect_outbound",
           label: "thread/revert",
           frame: {
-            id: 8,
+            id: 9,
             method: "thread/revert",
             params: { threadId: INTERRUPT_NATIVE_THREAD, beforeTurnId: INTERRUPT_NATIVE_TURN },
           },
@@ -10513,7 +10540,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           type: "emit_inbound",
           label: "thread/revert",
           frame: {
-            id: 8,
+            id: 9,
             result: codexReplayThreadResult({
               nativeThreadId: INTERRUPT_NATIVE_THREAD,
               forkedFromId: null,
@@ -13650,9 +13677,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             {
               threadId: nativeThreadId,
               cursor: null,
-              limit: 2,
+              limit: 100,
               sortDirection: "desc",
-              itemsView: "summary",
+              itemsView: "notLoaded",
             },
             {
               result: {
@@ -13722,6 +13749,94 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       target: "thread_start" as const,
       turns: [{ id: "first-t3", ordinal: 1, nativeId: "first-t3-turn" }],
       expected: ["imported-turn"],
+      retrySucceeds: false,
+    },
+    {
+      name: "to thread start includes a confirmed external turn before the first T3 turn",
+      nativeTurns: ["imported-turn", "external", "first-t3-turn"],
+      target: "thread_start" as const,
+      turns: [{ id: "first-t3", ordinal: 1, nativeId: "first-t3-turn" }],
+      confirmed: ["external"],
+      expected: ["imported-turn"],
+      retrySucceeds: false,
+    },
+    {
+      name: "to thread start retries without writing after reaching empty history",
+      nativeTurns: ["first-t3-turn"],
+      target: "thread_start" as const,
+      turns: [{ id: "first-t3", ordinal: 1, nativeId: "first-t3-turn" }],
+      expected: [],
+    },
+    {
+      name: "to the latest T3 turn drops a confirmed newer external turn",
+      nativeTurns: ["kept", "external"],
+      target: "kept",
+      turns: [{ id: "kept", ordinal: 1, nativeId: "kept" }],
+      confirmed: ["external"],
+      expected: ["kept"],
+    },
+    {
+      name: "drops a confirmed external turn between the kept and reverted T3 turns",
+      nativeTurns: ["kept", "external", "later"],
+      target: "kept",
+      turns: [
+        { id: "kept", ordinal: 1, nativeId: "kept" },
+        { id: "later", ordinal: 2, nativeId: "later" },
+      ],
+      confirmed: ["external"],
+      expected: ["kept"],
+    },
+    {
+      name: "rejects new Codex history that arrived before the writer was acquired",
+      nativeTurns: ["kept", "external"],
+      target: "kept",
+      turns: [{ id: "kept", ordinal: 1, nativeId: "kept" }],
+      confirmed: ["external"],
+      duringResume: "new-after-dialog",
+      expected: null,
+    },
+    {
+      name: "with no explicit confirmation permits T3-owned turns",
+      nativeTurns: ["kept", "later"],
+      target: "kept",
+      turns: [
+        { id: "kept", ordinal: 1, nativeId: "kept" },
+        { id: "later", ordinal: 2, nativeId: "later" },
+      ],
+      expected: ["kept"],
+    },
+    {
+      name: "with no explicit confirmation refuses external turns",
+      nativeTurns: ["kept", "external", "later"],
+      target: "kept",
+      turns: [
+        { id: "kept", ordinal: 1, nativeId: "kept" },
+        { id: "later", ordinal: 2, nativeId: "later" },
+      ],
+      expected: null,
+    },
+    {
+      name: "rejects a latest T3 checkpoint absent from the native history",
+      nativeTurns: ["external"],
+      target: "kept",
+      turns: [{ id: "kept", ordinal: 1, nativeId: "kept" }],
+      expected: null,
+    },
+    {
+      name: "to a legacy checkpoint preserves a verified current native head",
+      nativeTurns: ["kept"],
+      target: "kept",
+      turns: [{ id: "kept", ordinal: 1, nativeId: "kept" }],
+      historyMode: "legacy",
+      expected: ["kept"],
+    },
+    {
+      name: "rejects a legacy checkpoint behind an external turn",
+      nativeTurns: ["kept", "external"],
+      target: "kept",
+      turns: [{ id: "kept", ordinal: 1, nativeId: "kept" }],
+      historyMode: "legacy",
+      expected: null,
     },
     {
       name: "to a control turn reverts the later recorded turns",
@@ -13734,6 +13849,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         { id: "later", ordinal: 3, nativeId: "later" },
       ],
       expected: ["kept"],
+      retrySucceeds: false,
     },
     {
       name: "to a control turn fails when no later turn has a native ID",
@@ -13749,11 +13865,23 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     },
   ])(
     "rewinding Codex twice $name",
-    ({ nativeTurns: initialNativeTurns, target, turns, expected }) =>
+    ({
+      nativeTurns: initialNativeTurns,
+      target,
+      turns,
+      historyMode,
+      expected,
+      confirmed,
+      retrySucceeds,
+      duringResume,
+    }) =>
       Effect.gen(function* () {
         const scenario = "codex-rewind-retry";
         const nativeThreadId = "rewind-retry-thread";
         const nativeTurns = [...initialNativeTurns];
+        let writerHeld = duringResume === undefined;
+        let revertRequests = 0;
+        let legacyReads = 0;
         const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
         const encoder = new TextEncoder();
         const decoder = new TextDecoder();
@@ -13773,11 +13901,23 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 Effect.gen(function* () {
                   const { id, method, params } = JSON.parse(
                     typeof chunk === "string" ? chunk : decoder.decode(chunk),
-                  ) as { id?: number; method: string; params?: { beforeTurnId?: string } };
+                  ) as {
+                    id?: number;
+                    method: string;
+                    params?: { beforeTurnId?: string; includeTurns?: boolean };
+                  };
                   if (id === undefined) return;
                   const emit = (result: unknown) =>
                     Queue.offer(input, encoder.encode(JSON.stringify({ id, result }) + "\n"));
+                  if (method === "thread/resume") {
+                    if (!writerHeld && duringResume !== undefined) nativeTurns.push(duringResume);
+                    writerHeld = true;
+                    yield* emit(thread);
+                    return;
+                  }
                   if (method === "thread/turns/list") {
+                    assert.isTrue(writerHeld);
+                    assert.notEqual(historyMode, "legacy");
                     yield* emit({
                       data: nativeTurns
                         .toReversed()
@@ -13787,13 +13927,32 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                     return;
                   }
                   if (method === "thread/revert") {
+                    revertRequests++;
                     const boundary = nativeTurns.indexOf(params?.beforeTurnId ?? "");
                     assert.isAtLeast(boundary, 0);
                     nativeTurns.splice(boundary);
                   }
                   if (method === "thread/read" || method === "thread/revert") {
+                    const includeTurns = params?.includeTurns === true;
+                    if (includeTurns) {
+                      assert.isTrue(writerHeld);
+                      legacyReads++;
+                    }
                     yield* emit({
-                      thread: { ...thread.thread, projectId: null, historyMode: "paginated" },
+                      thread: {
+                        ...thread.thread,
+                        projectId: null,
+                        historyMode: historyMode ?? "paginated",
+                        status: { type: writerHeld ? "idle" : "notLoaded" },
+                        turns: includeTurns
+                          ? nativeTurns.map((id) => ({
+                              id,
+                              items: [],
+                              status: "completed",
+                              error: null,
+                            }))
+                          : [],
+                      },
                     });
                     return;
                   }
@@ -13843,31 +14002,54 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           codexReplaySourceTurn({ ...turn, providerThreadId: providerThread.id, now }),
         );
         const targetTurn = providerThreadTurns.find((turn) => turn.id === target);
-        const rollback = runtime
-          .rollbackThread({
-            providerThread,
-            target:
-              targetTurn === undefined
-                ? {
-                    type: "thread_start",
-                    checkpointId: CheckpointId.make(scenario),
-                    appRunOrdinal: 0,
-                  }
-                : {
-                    type: "provider_turn",
-                    checkpointId: CheckpointId.make(scenario),
-                    appRunOrdinal: targetTurn.ordinal,
-                    // The durable record owns the boundary when the target carries a stale ordinal.
-                    providerTurn: { ...targetTurn, ordinal: 4 },
-                  },
-            providerThreadTurns,
-          })
-          .pipe(Effect.exit);
-        assert.equal(Exit.isSuccess(yield* rollback), expected !== null);
-        assert.deepEqual(nativeTurns, expected ?? initialNativeTurns);
+        const rollback = runtime.rollbackThread({
+          providerThread,
+          target:
+            targetTurn === undefined
+              ? {
+                  type: "thread_start",
+                  checkpointId: CheckpointId.make(scenario),
+                  appRunOrdinal: 0,
+                }
+              : {
+                  type: "provider_turn",
+                  checkpointId: CheckpointId.make(scenario),
+                  appRunOrdinal: targetTurn.ordinal,
+                  // The durable record owns the boundary when the target carries a stale ordinal.
+                  providerTurn: { ...targetTurn, ordinal: 4 },
+                },
+          providerThreadTurns,
+          ...(confirmed === undefined
+            ? {}
+            : {
+                confirmedCodexTurnRefs: confirmed.map(
+                  (id) => encodeURIComponent(nativeThreadId) + ":" + encodeURIComponent(id),
+                ),
+              }),
+        });
+        const first = yield* rollback.pipe(Effect.result);
+        assert.equal(Result.isSuccess(first), expected !== null);
+        if (Result.isFailure(first)) {
+          const failure = first.failure;
+          assert.equal(
+            failure._tag === "ProviderAdapterRollbackThreadError" ? failure.reason : undefined,
+            "native-history-changed",
+          );
+        }
+        const expectedHistory = expected ?? [
+          ...initialNativeTurns,
+          ...(duringResume === undefined ? [] : [duringResume]),
+        ];
+        assert.deepEqual(nativeTurns, expectedHistory);
         // A failed file restore retries with the original T3 turn records.
-        assert.equal(Exit.isSuccess(yield* rollback), expected !== null);
-        assert.deepEqual(nativeTurns, expected ?? initialNativeTurns);
+        const second = yield* rollback.pipe(Effect.result);
+        assert.equal(Result.isSuccess(second), retrySucceeds ?? expected !== null);
+        assert.deepEqual(nativeTurns, expectedHistory);
+        assert.equal(
+          revertRequests,
+          expected !== null && expected.length < initialNativeTurns.length ? 1 : 0,
+        );
+        if (historyMode === "legacy") assert.equal(legacyReads, 2);
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -13905,7 +14087,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             3,
             "thread/read",
             { threadId: nativeThreadId, includeTurns: false },
-            { thread: { id: nativeThreadId, historyMode: "paginated" } },
+            { thread: { id: nativeThreadId, historyMode: "paginated", status: { type: "idle" } } },
           ),
           ...exchange(
             4,
@@ -13915,7 +14097,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               cursor: null,
               limit: 100,
               sortDirection: "desc",
-              itemsView: "summary",
+              itemsView: "notLoaded",
             },
             {
               data: [{ id: "native-turn-1", items: [], status: "completed", error: null }],

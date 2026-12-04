@@ -45,6 +45,7 @@ import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
+import { NATIVE_HISTORY_ITEM_PREFIX } from "@t3tools/shared/orchestrationV2Timeline";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -7830,7 +7831,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const sql = yield* SqlClient.SqlClient;
-      const { projectId } = yield* assertProjectScopedShells("sql-shell-stop-index");
+      const { projectId, activeThreadId } =
+        yield* assertProjectScopedShells("sql-shell-stop-index");
+      const unforked = traceSqlStatements();
+      yield* projectionStore
+        .getShellSnapshot({ projectId, location: "active", threadIds: [activeThreadId] })
+        .pipe(Effect.withTracer(unforked.tracer));
+      assert.isFalse(
+        unforked.statements.some((statement) => statement.includes("mirror_after_run")),
+      );
       const { statements, tracer } = traceSqlStatements();
       yield* projectionStore
         .getShellSnapshot({ projectId, location: "active" })
@@ -7868,6 +7877,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
       const countQueries = statements.filter((statement) => statement.includes("item_count"));
       assert.isNotEmpty(countQueries);
+      let mirrorSeeks = 0;
       for (const countQuery of countQueries) {
         for (const detail of yield* planOf(countQuery)) {
           // A thread's counts read only each run's status, never its row and payload.
@@ -7878,6 +7888,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           if (detail.startsWith("SEARCH counts ")) {
             assert.include(detail, "run_key=?", detail);
           }
+          if (countQuery.includes("mirror_after_run") && detail.startsWith("SEARCH item ")) {
+            assert.strictEqual(
+              detail,
+              "SEARCH item USING INDEX sqlite_autoindex_orchestration_v2_projection_turn_items_1 (turn_item_id>? AND turn_item_id<?)",
+            );
+            mirrorSeeks++;
+            continue;
+          }
           if (detail.includes("orchestration_v2_projection_turn_items")) {
             // Only held input is read from the sparse index; transcript history stays unread.
             assert.include(
@@ -7887,6 +7905,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           }
         }
       }
+
+      assert.strictEqual(mirrorSeeks, 1);
 
       // Without the hint the planner walks every settled command, tool, and subagent item.
       const pendingQuery = statements.find((statement) =>
@@ -12369,7 +12389,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
-  it.effect("hides source turns rewound before the fork from a fork's visible items", () =>
+  it.effect("hides source turns rewound before, or mirrored after, a fork's run", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
@@ -12465,7 +12485,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             providerTurnId: null,
             nativeItemRef: null,
             parentItemId: null,
-            ordinal: ordinal * 100 + offset,
+            ordinal: ordinal * 1_000_000 + offset,
             status: "completed" as const,
             title: null,
             startedAt: now,
@@ -12515,6 +12535,38 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         }
       }
 
+      // Native turns mirrored after runs 1 and 3; the fork at run 3 inherits only the first.
+      for (const after of [1, 3]) {
+        yield* projectionStore.apply({
+          id: EventId.make(`event:${prefix}:native-${after}`),
+          type: "turn-item.updated",
+          threadId: sourceThreadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(
+              `${NATIVE_HISTORY_ITEM_PREFIX}${encodeURIComponent(sourceThreadId)}:${prefix}:${after}`,
+            ),
+            threadId: sourceThreadId,
+            runId: null,
+            nodeId: null,
+            providerThreadId: sourceProviderThreadId,
+            providerTurnId: null,
+            nativeItemRef: { driver, strength: "strong", nativeId: `native-${after}` },
+            parentItemId: null,
+            ordinal: after * 1_000_000 + 900_000,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            messageId: MessageId.make(`message:${prefix}:native-${after}`),
+            type: "assistant_message",
+            text: `native after ${after}`,
+            streaming: false,
+          },
+        });
+      }
+
       const forkedFrom = { type: "run" as const, threadId: sourceThreadId, runId: runIds[2]! };
       const forkEvent = {
         id: EventId.make(`event:${prefix}:target-thread`),
@@ -12535,10 +12587,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.deepEqual(visibleTexts(source.visibleTurnItems), [
         "prompt one",
         "reply one",
+        "native after 1",
         "prompt three",
         "reply three",
+        "native after 3",
       ]);
-      const expected = ["prompt one", "reply one", "prompt three", "reply three", "fork"];
+      const expected = [
+        "prompt one",
+        "reply one",
+        "native after 1",
+        "prompt three",
+        "reply three",
+        "fork",
+      ];
       const assertHistory = Effect.fn("test.assertForkHistory")(function* () {
         const handoff = yield* ContextHandoffService.readInheritedHandoffItems(
           projectionStore,

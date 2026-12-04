@@ -20,6 +20,7 @@ import {
   AuthTerminalOperateScope,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+  OrchestrationV2GetThreadProjectionError,
   EnvironmentId,
   EventId,
   GitManagerError,
@@ -61,6 +62,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
@@ -90,6 +92,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
+import * as NativeHistorySync from "./orchestration-v2/NativeHistorySync.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
@@ -999,6 +1002,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
   Layer.mock(CommandOutputHub.CommandOutputHub)({}),
   ThreadViewers.layer,
+  Layer.mock(NativeHistorySync.NativeHistorySync)({}),
   Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
   Layer.mock(DeviceService.DeviceService)({}),
   Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
@@ -2564,7 +2568,10 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
     `;
     const detached = { providerSessionId: "session:deleted-resume", detachedAt: now };
     yield* insert(0, "provider-session.detached", detached);
-    yield* insert(1, "provider-session.detached", detached);
+    yield* insert(1, "native-history.items-removed", {
+      providerThreadId: "provider:deleted-resume",
+      items: [{ turnItemId: "native-history:removed", messageId: "message:removed" }],
+    });
     yield* insert(2, "thread.deleted", {
       createdBy: "user",
       creationSource: "web",
@@ -2932,6 +2939,182 @@ const seedAcpThread = Effect.fn(function* (
   yield* sink.write({ events });
   return threadId;
 });
+
+const isThreadProjectionError = Schema.is(OrchestrationV2GetThreadProjectionError);
+const isOrchestratorProjectionError = Schema.is(Orchestrator.OrchestratorProjectionError);
+
+it.effect.each([
+  { mode: "live", outcome: "replacement" },
+  { mode: "reconnect", outcome: "replacement" },
+  { mode: "live", outcome: "deleted" },
+  { mode: "reconnect", outcome: "deleted" },
+  { mode: "live", outcome: "read-error" },
+  { mode: "reconnect", outcome: "read-error" },
+] as const)(
+  "handles a $mode client's $outcome after a native turn disappears",
+  ({ mode, outcome }) =>
+    Effect.gen(function* () {
+      const threadId = yield* seedAcpThread("history-removal", { imported: false, ran: false });
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const at = yield* DateTime.now;
+      const thread = yield* projections.getThread(threadId);
+      const providerThreadId = ProviderThreadId.make("codex:external");
+      const messageId = MessageId.make("external-reply");
+      const turnItemId = TurnItemId.make("native-history:external");
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("mirror"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: at,
+            payload: {
+              type: "assistant_message",
+              id: turnItemId,
+              threadId,
+              providerThreadId,
+              messageId,
+              runId: null,
+              nodeId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              title: null,
+              status: "completed",
+              text: "External reply",
+              streaming: false,
+              startedAt: at,
+              updatedAt: at,
+              completedAt: at,
+            },
+          },
+        ],
+      });
+      const cursor = yield* store.latestAgentSequence(threadId);
+      const remove = sink.write({
+        events: [
+          {
+            id: EventId.make("remove"),
+            type: "native-history.items-removed",
+            threadId,
+            occurredAt: at,
+            payload: { providerThreadId, items: [{ turnItemId, messageId }] },
+          },
+        ],
+      });
+      const deletionCommitted = yield* Deferred.make<void>();
+      let snapshotReads = 0;
+      let removedAt = cursor;
+      const readSnapshot = (id: ThreadId) =>
+        Effect.gen(function* () {
+          snapshotReads++;
+          const replacing = mode === "reconnect" || snapshotReads > 1;
+          if (replacing && outcome === "deleted") {
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make("delete-after-removal"),
+                  type: "thread.deleted",
+                  threadId,
+                  occurredAt: at,
+                  payload: { ...thread, deletedAt: at },
+                },
+              ],
+            });
+          }
+          if (replacing && outcome === "read-error") {
+            return yield* new ProjectionStore.ProjectionStoreReadError({
+              threadId,
+              cause: "replacement read failed",
+            });
+          }
+          return yield* projections.getThreadSnapshot(id);
+        }).pipe(
+          Effect.tapError(() => Deferred.succeed(deletionCommitted, undefined)),
+          Effect.mapError(
+            (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
+          ),
+        );
+      const writeRemoval = Effect.gen(function* () {
+        yield* remove;
+        removedAt = yield* store.latestAgentSequence(threadId);
+      });
+      const collected = yield* Effect.gen(function* () {
+        if (mode === "reconnect") yield* writeRemoval;
+        const subscription = yield* subscribeOrchestrationV2Thread({
+          threadId,
+          ...(mode === "reconnect" ? { afterSequence: cursor } : {}),
+        }).pipe(
+          Effect.provideService(ThreadManagement.ThreadManagementService, {
+            ensureLegacyTranscript: () => Effect.void,
+            getThreadSnapshot: readSnapshot,
+            streamStoredEventsFrom: (input: { threadId: ThreadId; afterSequence: number }) =>
+              mode === "live" && outcome === "deleted"
+                ? Stream.suspend(() =>
+                    store
+                      .readAgentEvents({ ...input, throughSequence: removedAt })
+                      .pipe(
+                        Stream.concat(
+                          Stream.unwrap(
+                            Deferred.await(deletionCommitted).pipe(
+                              Effect.map(() =>
+                                store.readAgentEvents({ threadId, afterSequence: removedAt }),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  )
+                : store.readAgentEvents(input),
+          } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        );
+        if (mode === "live") yield* writeRemoval;
+        return yield* Stream.runCollect(subscription);
+      }).pipe(Effect.exit);
+      assert.equal(snapshotReads, mode === "live" ? 2 : 1);
+      if (outcome === "read-error") {
+        if (!Exit.isFailure(collected))
+          return assert.fail("expected an unexpected snapshot failure");
+        const error = Cause.squash(collected.cause);
+        assert.isTrue(isThreadProjectionError(error));
+        if (isThreadProjectionError(error) && isOrchestratorProjectionError(error.cause)) {
+          assert.instanceOf(error.cause.cause, ProjectionStore.ProjectionStoreReadError);
+        } else {
+          assert.fail("expected the orchestrator projection error to be preserved");
+        }
+        return;
+      }
+      if (Exit.isFailure(collected)) return yield* Effect.failCause(collected.cause);
+      const items = collected.value;
+      if (outcome === "deleted") {
+        assert.deepEqual(
+          items.map((item) => (item.kind === "event" ? item.event.type : item.kind)),
+          mode === "live" ? ["snapshot", "thread.deleted"] : ["thread.deleted"],
+        );
+        return;
+      }
+      assert.deepEqual(
+        items.map((item) =>
+          item.kind === "snapshot"
+            ? [item.snapshotSequence, item.projection.visibleTurnItems.map((row) => row.item.id)]
+            : item.kind,
+        ),
+        mode === "live"
+          ? [
+              [cursor, [turnItemId]],
+              [removedAt, []],
+            ]
+          : [[removedAt, []]],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(EventSink.layer.pipe(Layer.provideMerge(acpStores)), ReplayTestLayer),
+      ),
+    ),
+);
 
 it.effect("ACP session RPCs list a thread missing its history and repair it on import", () =>
   Effect.gen(function* () {

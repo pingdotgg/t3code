@@ -2,9 +2,9 @@ import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import {
+  CodexRevertHistoryChangedError,
   revertCodexThread,
-  revertCodexThreadAfterTurn,
-  revertCodexThreadFromKnownTurns,
+  revertCodexThreadAtCheckpoint,
 } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
@@ -474,6 +474,8 @@ const CODEX_THREAD_IN_USE_MESSAGE =
   "This conversation is open in another Codex client, such as the Codex app, the Codex CLI, or an IDE extension. Codex lets one client write to a conversation at a time. Quit that client, then send your message again.";
 
 const isCodexAppServerRequestError = Schema.is(CodexErrors.CodexAppServerRequestError);
+const isCodexRevertHistoryChangedError = Schema.is(CodexRevertHistoryChangedError);
+const isProviderRollbackThreadError = Schema.is(ProviderAdapter.ProviderAdapterRollbackThreadError);
 
 // Codex holds a per-thread writer lock for as long as a thread stays loaded in
 // any app-server sharing the same CODEX_HOME, and reports a conflict this way.
@@ -1305,7 +1307,7 @@ const readCodexThreadHistoryMetadata = Effect.fn("CodexAdapterV2.readThreadHisto
     );
     return {
       historyMode: metadata.thread.historyMode,
-      loaded: metadata.thread.status?.type !== "notLoaded",
+      status: metadata.thread.status?.type,
     };
   },
 );
@@ -9954,26 +9956,35 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 threadInput.target.type === "provider_turn"
                   ? threadInput.target.providerTurn.nativeTurnRef
                   : null;
-              if (numTurns === 0) {
-                return {
-                  providerThread: {
-                    ...threadInput.providerThread,
-                    nativeConversationHeadRef,
-                    status: "idle" as const,
-                  },
-                  messages: [],
-                  runtimeRequests: [],
-                };
+              const keptNativeTurnId =
+                nativeConversationHeadRef?.strength === "strong" &&
+                nativeConversationHeadRef.driver === CODEX_PROVIDER
+                  ? nativeConversationHeadRef.nativeId
+                  : null;
+              const permittedTurns = new Set<string>();
+              for (const turn of rollbackTurns) {
+                const ref = turn.nativeTurnRef;
+                if (
+                  turn.providerThreadId === threadInput.providerThread.id &&
+                  !turn.promptDropped &&
+                  (turn.nativeThreadRef === undefined ||
+                    turn.nativeThreadRef.nativeId === threadId) &&
+                  ref?.strength === "strong" &&
+                  ref.driver === CODEX_PROVIDER &&
+                  ref.nativeId !== null
+                ) {
+                  permittedTurns.add(encodeURIComponent(ref.nativeId));
+                }
               }
-              const keptNativeTurnId = nativeConversationHeadRef?.nativeId ?? null;
-              const nativeTurnIds = rollbackTurns.flatMap(
-                (turn) => turn.nativeTurnRef?.nativeId ?? [],
-              );
-              if (keptNativeTurnId === null && nativeTurnIds.length === 0) {
-                return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({
-                  driver: CODEX_PROVIDER,
-                  providerThreadId: threadInput.providerThread.id,
-                  cause: `Cannot roll back Codex thread ${threadId}: no recorded native turn IDs are available for the turns being removed.`,
+              const threadPrefix = encodeURIComponent(threadId) + ":";
+              for (const confirmed of threadInput.confirmedCodexTurnRefs ?? []) {
+                if (confirmed.startsWith(threadPrefix) && confirmed.length > threadPrefix.length) {
+                  permittedTurns.add(confirmed.slice(threadPrefix.length));
+                }
+              }
+              if (numTurns > 0 && keptNativeTurnId === null && permittedTurns.size === 0) {
+                return yield* new CodexRevertHistoryChangedError({
+                  detail: "The checkpoint has no verified Codex turn to rewind.",
                 });
               }
               // Subagents can outlive the parent turn that spawned them; reverting only the
@@ -9981,7 +9992,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               // Loop so subagents that register while interrupts are in flight are stopped too.
               const stoppedSubagentTurns = new Set<ActiveCodexTurnContext>();
               const markedInterruptingNativeTurns = new Set<string>();
-              yield* Effect.gen(function* () {
+              const stopSubagents = Effect.gen(function* () {
                 while (true) {
                   const runningSubagentTurns = Array.from(
                     (yield* Ref.get(activeTurns)).values(),
@@ -9990,7 +10001,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       !stoppedSubagentTurns.has(context) &&
                       isSubagentOfProviderThread(context, threadInput.providerThread.id),
                   );
-                  if (runningSubagentTurns.length === 0) return;
+                  if (runningSubagentTurns.length === 0) return stoppedSubagentTurns.size > 0;
                   // A child that completes before its interrupt lands must not wake the parent.
                   yield* Ref.update(interruptingNativeTurns, (current) => {
                     const updated = new Set(current);
@@ -10073,19 +10084,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ]),
                 ),
               );
-              const { historyMode, loaded } = yield* ensureInitialized.pipe(
+              const metadata = yield* ensureInitialized.pipe(
                 Effect.andThen(readCodexThreadHistoryMetadata(client.raw, threadId)),
               );
-              if (historyMode !== "paginated") {
+              if (metadata.status === "active") {
+                return yield* new CodexRevertHistoryChangedError({
+                  detail: "A Codex turn is still running. Wait for it to finish before retrying.",
+                });
+              }
+              if (metadata.historyMode !== "paginated" && numTurns > 0) {
                 return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({
                   driver: CODEX_PROVIDER,
                   providerThreadId: threadInput.providerThread.id,
-                  cause: `Cannot roll back Codex thread ${threadId}: the thread uses legacy history, which Codex 0.156 cannot revert.`,
+                  cause: "This Codex version cannot rewind a conversation with legacy history.",
                 });
               }
-              // thread/revert requires the thread loaded in this app-server; resume after restart or idle release.
-              // Like withLoadedThread, resume with the thread's saved model and cwd, not the session's.
-              if (!loaded) {
+
+              // A loaded Codex thread holds the on-disk writer lock. Resume with its stored
+              // model and cwd before inspecting history if no local writer was confirmed.
+              if (metadata.status !== "idle") {
                 const stdioMcpServers = yield* readStdioMcpServers(undefined);
                 yield* resumeNativeThread(threadId, stdioMcpServers, {
                   excludeTurns: true,
@@ -10096,13 +10113,29 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   }),
                 });
               }
-              const response = yield* ensureInitialized.pipe(
-                Effect.andThen(
-                  keptNativeTurnId === null
-                    ? revertCodexThreadFromKnownTurns(client, threadId, nativeTurnIds)
-                    : revertCodexThreadAfterTurn(client, threadId, keptNativeTurnId, numTurns),
-                ),
-              );
+
+              let response;
+              if (metadata.historyMode === "paginated") {
+                response = yield* revertCodexThreadAtCheckpoint(
+                  client,
+                  threadId,
+                  keptNativeTurnId,
+                  permittedTurns,
+                  stopSubagents,
+                );
+              } else {
+                // Legacy app-servers can read the full ordered history, including builds
+                // that have no thread/turns/list method. Only an unchanged head is safe.
+                response = yield* client.request("thread/read", { threadId, includeTurns: true });
+                const latest = response.thread.turns.at(-1);
+                if ((latest?.id ?? null) !== keptNativeTurnId || latest?.status === "inProgress") {
+                  return yield* new CodexRevertHistoryChangedError({
+                    detail:
+                      "The current Codex history differs from this checkpoint. This Codex version cannot rewind legacy history.",
+                  });
+                }
+                yield* stopSubagents;
+              }
               turnTokenUsageByThread.delete(threadId);
               return {
                 providerThread: {
@@ -10123,13 +10156,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             },
             (effect, threadInput) =>
               effect.pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterRollbackThreadError({
-                      driver: CODEX_PROVIDER,
-                      providerThreadId: threadInput.providerThread.id,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isProviderRollbackThreadError(cause)
+                    ? cause
+                    : new ProviderAdapter.ProviderAdapterRollbackThreadError({
+                        driver: CODEX_PROVIDER,
+                        providerThreadId: threadInput.providerThread.id,
+                        ...(isCodexRevertHistoryChangedError(cause)
+                          ? { reason: "native-history-changed" as const }
+                          : {}),
+                        cause,
+                      }),
                 ),
               ),
           ),

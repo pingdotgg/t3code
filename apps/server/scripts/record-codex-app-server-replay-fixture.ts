@@ -3,7 +3,7 @@ import * as NodeOS from "node:os";
 import { CODEX_THREAD_CONFIG } from "../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
 import {
   revertCodexThread,
-  revertCodexThreadAfterTurn,
+  revertCodexThreadAtCheckpoint,
 } from "../src/provider/CodexThreadRevert.ts";
 import { buildCodexInitializeParams } from "../src/provider/CodexProvider.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -1323,11 +1323,17 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
       numTurns: number,
     ) {
       const turnIds = turnIdsByThread.get(threadId) ?? [];
-      const keptTurnId = turnIds.at(-1 - numTurns);
+      const firstRemoved = Math.max(turnIds.length - numTurns, 0);
+      const keptTurnId = turnIds[firstRemoved - 1];
       yield* keptTurnId === undefined
         ? revertCodexThread(client, threadId, numTurns)
-        : revertCodexThreadAfterTurn(client, threadId, keptTurnId, numTurns);
-      turnIdsByThread.set(threadId, turnIds.slice(0, Math.max(turnIds.length - numTurns, 0)));
+        : revertCodexThreadAtCheckpoint(
+            client,
+            threadId,
+            keptTurnId,
+            new Set(turnIds.slice(firstRemoved).map(encodeURIComponent)),
+          );
+      turnIdsByThread.set(threadId, turnIds.slice(0, firstRemoved));
     });
 
     if (scenario.name === "provider_thread_resume") {

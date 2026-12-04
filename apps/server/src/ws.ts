@@ -132,6 +132,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
+import * as NativeHistorySync from "./orchestration-v2/NativeHistorySync.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
@@ -165,7 +166,10 @@ import {
   toShellApplicationEvent,
   type ShellApplicationEvent,
 } from "./orchestration-v2/ShellStream.ts";
-import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./orchestration-v2/ProjectionStore.ts";
+import {
+  ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+  ProjectionStoreThreadNotFoundError,
+} from "./orchestration-v2/ProjectionStore.ts";
 import {
   coalesceLiveUpdatedEvents,
   coalesceThreadLiveStream,
@@ -830,6 +834,8 @@ const isClientConnectionMethod = Schema.is(ClientConnectionMethod);
 const isClientDeviceType = Schema.is(ClientDeviceType);
 const isClientOs = Schema.is(ClientOs);
 const isClientWebDeployment = Schema.is(ClientWebDeployment);
+const isMissingThreadProjection = Schema.is(ProjectionStoreThreadNotFoundError);
+const isOrchestratorProjectionError = Schema.is(Orchestrator.OrchestratorProjectionError);
 const MAX_CLIENT_APP_VERSION_LENGTH = 64;
 const MAX_CLIENT_BROWSER_LENGTH = 64;
 const MAX_CLIENT_DEVICE_MODEL_LENGTH = 80;
@@ -982,25 +988,6 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       ),
     );
 
-    const eventStreamFrom = (afterSequence: number) =>
-      threadManagement
-        .streamStoredEventsFrom({
-          threadId: input.threadId,
-          afterSequence,
-        })
-        .pipe(
-          Stream.map(threadStreamEventItem),
-          coalesceThreadLiveStream,
-          Stream.mapError(
-            (cause) =>
-              new OrchestrationV2GetThreadProjectionError({
-                threadId: input.threadId,
-                message: `Failed while streaming orchestration V2 thread ${input.threadId}`,
-                cause,
-              }),
-          ),
-        );
-
     const loadReplayThrough = (afterSequence: number, throughSequence: number) =>
       applicationEvents
         .readAgentEvents({
@@ -1034,7 +1021,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         ? Stream.make({ kind: "synchronized" as const })
         : Stream.empty;
 
-    const snapshotThenLive = Effect.fn("ws.orchestrationV2.threadSnapshotThenLive")(function* () {
+    const readSnapshot = Effect.fn("ws.orchestrationV2.readThreadSnapshot")(function* () {
       const useBoundedSnapshot = shouldUseBoundedThreadSnapshot(input);
       const snapshot = yield* (
         useBoundedSnapshot
@@ -1054,28 +1041,118 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             }),
         ),
       );
-      const { snapshotSequence } = snapshot;
-      const snapshotItem = useBoundedSnapshot
-        ? buildBoundedThreadStreamSnapshot({
-            ...snapshot,
-            compactTurnItems: input.acceptCompactTurnItems === true,
-            dedupeBodies,
-            compactIds: input.acceptCompactIds === true,
-          })
-        : (() => {
-            const projection = projectThreadProjectionForWire(snapshot.projection);
-            return {
-              kind: "snapshot" as const,
-              snapshotSequence,
-              projection: dedupeBodies ? dedupeSnapshotBodies(projection) : projection,
-            };
-          })();
-      return rpcInitialItems([snapshotItem]).pipe(
+      if (useBoundedSnapshot) {
+        return buildBoundedThreadStreamSnapshot({
+          ...snapshot,
+          compactTurnItems: input.acceptCompactTurnItems === true,
+          dedupeBodies,
+          compactIds: input.acceptCompactIds === true,
+        });
+      }
+      const projection = projectThreadProjectionForWire(snapshot.projection);
+      return {
+        kind: "snapshot" as const,
+        snapshotSequence: snapshot.snapshotSequence,
+        projection: dedupeBodies ? dedupeSnapshotBodies(projection) : projection,
+      };
+    });
+
+    const readReplacementSnapshot = () =>
+      readSnapshot().pipe(
+        Effect.asSome,
+        Effect.catchIf(
+          (error) => {
+            const cause = isOrchestratorProjectionError(error.cause)
+              ? error.cause.cause
+              : error.cause;
+            return isMissingThreadProjection(cause) && cause.threadId === input.threadId;
+          },
+          () => Effect.succeedNone,
+        ),
+      );
+
+    const eventStreamFrom = (afterSequence: number) =>
+      threadManagement
+        .streamStoredEventsFrom({
+          threadId: input.threadId,
+          afterSequence,
+        })
+        .pipe(
+          Stream.map(threadStreamEventItem),
+          coalesceThreadLiveStream,
+          Stream.mapError(
+            (cause) =>
+              new OrchestrationV2GetThreadProjectionError({
+                threadId: input.threadId,
+                message: `Failed while streaming orchestration V2 thread ${input.threadId}`,
+                cause,
+              }),
+          ),
+          // A previously released client can replace its timeline from a snapshot.
+          // Skip queued events covered by that snapshot, including overlapping removal events.
+          Stream.mapAccumArrayEffect(
+            () => afterSequence,
+            (
+              through,
+              items,
+            ): Effect.Effect<
+              readonly [number, ReadonlyArray<OrchestrationV2ThreadStreamItem>],
+              OrchestrationV2GetThreadProjectionError
+            > => {
+              if (
+                items.some(
+                  (item) =>
+                    item.kind === "event" &&
+                    item.sequence > through &&
+                    item.event.type === "native-history.items-removed",
+                )
+              ) {
+                const deletion = items.findLastIndex(
+                  (item) => item.kind === "event" && item.event.type === "thread.deleted",
+                );
+                if (deletion >= 0) return Effect.succeed([through, items.slice(deletion)]);
+                return readReplacementSnapshot().pipe(
+                  Effect.map((replacement) => {
+                    // Deletion can commit after the queued removal. Leave the live tail
+                    // subscribed so it delivers the deletion instead of closing on a missing snapshot.
+                    if (Option.isNone(replacement)) return [through, []] as const;
+                    const snapshot = replacement.value;
+                    return [
+                      snapshot.snapshotSequence,
+                      [
+                        snapshot,
+                        ...items.filter(
+                          (item) =>
+                            item.kind === "event" && item.sequence > snapshot.snapshotSequence,
+                        ),
+                      ],
+                    ] as const;
+                  }),
+                );
+              }
+              const first = items[0];
+              return Effect.succeed([
+                through,
+                first.kind === "event" && first.sequence <= through
+                  ? items.filter((item) => item.kind !== "event" || item.sequence > through)
+                  : items,
+              ]);
+            },
+          ),
+        );
+
+    const initialThenLive = (
+      items: ReadonlyArray<OrchestrationV2ThreadStreamItem>,
+      afterSequence: number,
+    ) =>
+      rpcInitialItems(items).pipe(
         Stream.concat(completionMarker),
-        Stream.concat(eventStreamFrom(snapshotSequence)),
+        Stream.concat(eventStreamFrom(afterSequence)),
         withLiveDedupe,
       );
-    });
+    const snapshotThenLive = readSnapshot().pipe(
+      Effect.map((snapshot) => initialThenLive([snapshot], snapshot.snapshotSequence)),
+    );
 
     // Subscribe before reading persisted events to retain concurrent publishes; clients dedupe overlap by sequence.
     if (input.afterSequence !== undefined) {
@@ -1104,7 +1181,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         input.afterSequence > highWater ||
         (input.afterSequence < highWater && input.afterSequence < prunedThrough)
       ) {
-        return yield* snapshotThenLive();
+        return yield* snapshotThenLive;
       }
       const stats = yield* applicationEvents
         .getAgentReplayStats({
@@ -1128,7 +1205,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         stats.eventCount > THREAD_RESUME_MAX_REPLAY_EVENTS ||
         !isThreadReplayRawPayloadSafe(stats.rawPayloadBytes)
       ) {
-        return yield* snapshotThenLive();
+        return yield* snapshotThenLive;
       }
       if (stats.hasCreateEvent) {
         const shell = yield* threadManagement.getThreadShell(input.threadId).pipe(
@@ -1142,7 +1219,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           ),
         );
         // Retained creation events may describe deleted threads; replace replay only if a snapshot exists.
-        if (shell !== null) return yield* snapshotThenLive();
+        if (shell !== null) return yield* snapshotThenLive;
       }
       const replayed = yield* loadReplayThrough(input.afterSequence, highWater);
       // Pruning publishes its boundary before deleting, so a pass during the read shows up here.
@@ -1160,13 +1237,19 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             ),
           ))
       ) {
-        return yield* snapshotThenLive();
+        return yield* snapshotThenLive;
       }
       // A deleted thread reads as gone: its replay starts at the deletion.
       const deletion = replayed.findLastIndex((item) => item.event.type === "thread.deleted");
       const replay = coalesceLiveUpdatedEvents(
         deletion === -1 ? replayed : replayed.slice(deletion),
       );
+      if (replay.some((item) => item.event.type === "native-history.items-removed")) {
+        const replacement = yield* readReplacementSnapshot();
+        return Option.isNone(replacement)
+          ? initialThenLive([], highWater)
+          : initialThenLive([replacement.value], replacement.value.snapshotSequence);
+      }
       const plan = decideThreadResume({
         afterSequence: input.afterSequence,
         highWater,
@@ -1174,16 +1257,12 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         replayEncodedBytes: threadReplayEncodedBytes(replay),
       });
       if (plan.mode === "snapshot") {
-        return yield* snapshotThenLive();
+        return yield* snapshotThenLive;
       }
-      return rpcInitialItems(replay).pipe(
-        Stream.concat(completionMarker),
-        Stream.concat(eventStreamFrom(highWater)),
-        withLiveDedupe,
-      );
+      return initialThenLive(replay, highWater);
     }
 
-    return yield* snapshotThenLive();
+    return yield* snapshotThenLive;
   },
 );
 
@@ -1537,6 +1616,7 @@ export const layerWsRpc = (
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
+      const nativeHistory = yield* NativeHistorySync.NativeHistorySync;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workflows = yield* Workflows.Workflows;
@@ -2452,6 +2532,7 @@ export const layerWsRpc = (
           Stream.unwrap(
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(threadViewers.view(input.threadId)),
+              Effect.andThen(nativeHistory.watchThread(input.threadId)),
               Effect.andThen(subscribeOrchestrationV2Thread(input)),
             ),
           ),

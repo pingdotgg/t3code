@@ -379,6 +379,7 @@ export class ProviderAdapterRollbackThreadError extends Schema.TaggedError<Provi
     driver: ProviderDriverKind,
     providerThreadId: ProviderThreadId,
     checkpointId: Schema.optional(CheckpointId),
+    reason: Schema.optional(Schema.Literal("native-history-changed")),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -688,6 +689,8 @@ export interface ProviderAdapterV2RollbackThreadInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly target: ProviderAdapterV2RollbackTarget;
   readonly providerThreadTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+  /** Codex thread/turn fingerprints shown to and confirmed by the user. */
+  readonly confirmedCodexTurnRefs?: ReadonlyArray<string>;
 }
 
 export interface ProviderAdapterV2ForkThreadInput {
@@ -898,6 +901,22 @@ export interface ProviderAdapterV2SessionRuntime {
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
 }
 
+export interface NativeHistoryTurn {
+  readonly id: string;
+  readonly startedAt: number | null;
+  readonly completedAt: number | null;
+  readonly messages: ReadonlyArray<{
+    readonly id: string;
+    readonly role: "user" | "assistant";
+    readonly text: string;
+  }>;
+}
+
+export interface NativeHistoryPrefix {
+  readonly length: number;
+  readonly fingerprint: string;
+}
+
 export class ProviderAdapterV2 extends Context.Service<
   ProviderAdapterV2,
   {
@@ -920,6 +939,21 @@ export class ProviderAdapterV2 extends Context.Service<
     readonly planSelectionTransition: (
       input: ProviderSelectionTransitionInput,
     ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterV2Error>;
+    readonly readNativeHistory?: (input: {
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly previousHead: string | undefined;
+      readonly previousPrefix?: NativeHistoryPrefix;
+    }) => Effect.Effect<
+      {
+        readonly head: string;
+        readonly turnIds: ReadonlyArray<string>;
+        readonly completedTurns: ReadonlyArray<NativeHistoryTurn>;
+        readonly completeInventory?: true;
+        readonly prefix?: NativeHistoryPrefix;
+        readonly reusedPrefix?: true;
+      } | null,
+      ProviderAdapterReadThreadSnapshotError
+    >;
     readonly openSession: (
       input: ProviderAdapterV2OpenSessionInput,
     ) => Effect.Effect<ProviderAdapterV2SessionRuntime, ProviderAdapterV2Error, Scope.Scope>;

@@ -66,6 +66,7 @@ import {
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import { codexUsageReader } from "./codexUsage.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
+import { makeCodexNativeHistoryReader } from "../CodexNativeHistory.ts";
 import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -459,6 +460,18 @@ export const CodexDriver: ProviderDriver<
         Effect.forkScoped,
       );
     }
+    const readNativeHistory = yield* makeCodexNativeHistoryReader({
+      driver: DRIVER_KIND,
+      instanceId,
+      enabled: effectiveConfig.enabled,
+      helper: codexHelper,
+      launch: Effect.succeed({
+        binaryPath: effectiveConfig.binaryPath || "codex",
+        homePath: effectiveConfig.homePath,
+        launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+        environment: processEnv,
+      }),
+    });
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -469,7 +482,7 @@ export const CodexDriver: ProviderDriver<
       snapshot,
       snapshotForCwd,
       consumeResetCredit,
-      orchestrationAdapter,
+      orchestrationAdapter: { ...orchestrationAdapter, readNativeHistory },
       textGeneration,
     } satisfies ProviderInstance;
   }),

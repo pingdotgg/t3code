@@ -1,9 +1,13 @@
 import { OrchestrationV2TurnItem, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { TURN_ITEM_RUN_POSITION_RANGE as RUN_POSITION_RANGE } from "@t3tools/shared/orchestrationV2Timeline";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+
+// Leave the tail of a run's range for native history discovered after that run finished.
+const AFTER_RUN_POSITION_START = 900_000;
 
 export class TurnItemPositionStoreError extends Schema.TaggedError<TurnItemPositionStoreError>()(
   "TurnItemPositionStoreError",
@@ -22,6 +26,7 @@ export interface TurnItemPositionStoreV2Shape {
     readonly turnItemId: TurnItemId;
     readonly runId: RunId | null;
     readonly runOrdinal?: number;
+    readonly afterRunOrdinal?: number;
     // `run_start` takes the run's unused first slot, ahead of its items, and appends once it is taken.
     readonly placement?: "append" | "run_start";
     // Keep an existing position even when it lies outside the run's range.
@@ -32,6 +37,7 @@ export interface TurnItemPositionStoreV2Shape {
     item: OrchestrationV2TurnItem,
     runOrdinal?: number,
     moveToEnd?: boolean,
+    afterRunOrdinal?: number,
   ) => Effect.Effect<OrchestrationV2TurnItem, TurnItemPositionStoreError>;
 }
 
@@ -53,6 +59,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           turnItemId,
           runId,
           runOrdinal: suppliedRunOrdinal,
+          afterRunOrdinal,
           placement = "append",
           keepExisting = false,
           moveToEnd = false,
@@ -73,17 +80,22 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
                 LIMIT 1
               `;
           const runOrdinal = suppliedRunOrdinal ?? runRows[0]?.ordinal ?? null;
-          const lowerBound = runOrdinal === null ? 0 : runOrdinal * 1_000_000;
-          const upperBound = runOrdinal === null ? 999_999 : lowerBound + 999_999;
+          const runStart = (afterRunOrdinal ?? runOrdinal ?? 0) * RUN_POSITION_RANGE;
+          const lowerBound =
+            afterRunOrdinal === undefined ? runStart : runStart + AFTER_RUN_POSITION_START - 1;
+          const upperBound =
+            runStart +
+            (afterRunOrdinal === undefined ? AFTER_RUN_POSITION_START : RUN_POSITION_RANGE) -
+            1;
           const current = existing[0]?.ordinal;
           if (current !== undefined) {
             // A steer that missed its turn starts the next run; it moves into that run's range.
-            if (
-              !moveToEnd &&
-              (keepExisting ||
-                runOrdinal === null ||
-                (current >= lowerBound && current <= upperBound))
-            ) {
+            const inRange =
+              afterRunOrdinal === undefined
+                ? runOrdinal === null ||
+                  (current >= runStart && current < runStart + RUN_POSITION_RANGE)
+                : current > lowerBound && current <= upperBound;
+            if (!moveToEnd && (keepExisting || inRange)) {
               return current;
             }
             yield* sql`
@@ -125,11 +137,11 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           LIMIT 1
         `;
           const ordinal = rows[0]?.ordinal;
-          if (ordinal === undefined) {
+          if (ordinal === undefined || ordinal > upperBound) {
             return yield* new TurnItemPositionStoreError({
               threadId,
               turnItemId,
-              cause: "Position allocation returned no row.",
+              cause: "No position remains in the turn item range.",
             });
           }
           return ordinal;
@@ -147,7 +159,12 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
     return TurnItemPositionStoreV2.of({
       allocate,
       // Per-event normalization shares the enclosing orchestration span.
-      normalize: Effect.fnUntraced(function* (item, runOrdinal, moveToEnd = false) {
+      normalize: Effect.fnUntraced(function* (
+        item,
+        runOrdinal,
+        moveToEnd = false,
+        afterRunOrdinal,
+      ) {
         return yield* allocate({
           threadId: item.threadId,
           turnItemId: item.id,
@@ -156,6 +173,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           keepExisting: item.status === "pending",
           moveToEnd,
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
+          ...(afterRunOrdinal === undefined ? {} : { afterRunOrdinal }),
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
       }),
     });

@@ -1603,6 +1603,11 @@ export type OrchestrationV2Notification = typeof OrchestrationV2Notification.Typ
 export const OrchestrationV2IdleCompaction = Schema.Literals(["beforeCacheExpires", "onReturn"]);
 export type OrchestrationV2IdleCompaction = typeof OrchestrationV2IdleCompaction.Type;
 
+const OrchestrationV2NativeHistoryItemsRemoved = Schema.Struct({
+  providerThreadId: ProviderThreadId,
+  items: Schema.NonEmptyArray(Schema.Struct({ turnItemId: TurnItemId, messageId: MessageId })),
+});
+
 export const OrchestrationV2ConversationMessage = Schema.Struct({
   notification: Schema.optional(OrchestrationV2Notification),
   ...OrchestrationV2CreationFields,
@@ -2420,6 +2425,11 @@ export const OrchestrationV2DomainEvent = Schema.Union([
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("turn-item.updated"),
     payload: OrchestrationV2TurnItem,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("native-history.items-removed"),
+    payload: OrchestrationV2NativeHistoryItemsRemoved,
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
@@ -3398,6 +3408,11 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("native-history.items-removed"),
+    payload: OrchestrationV2NativeHistoryItemsRemoved,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("plan.updated"),
     payload: OrchestrationV2PlanArtifact,
   }),
@@ -3904,6 +3919,7 @@ export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("checkpoint.rollback"),
     restoreFiles: Schema.optional(Schema.Boolean),
+    confirmedCodexTurnRefs: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
     commandId: CommandId,
     threadId: ThreadId,
     scopeId: CheckpointScopeId,
