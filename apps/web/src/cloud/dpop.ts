@@ -37,6 +37,9 @@ function dpopError(message: string, cause?: unknown) {
 }
 
 function openDpopDatabase(): Effect.Effect<IDBDatabase, BrowserDpopError> {
+  if (typeof indexedDB === "undefined") {
+    return Effect.fail(dpopError(m(msg("Could not open DPoP key storage."))));
+  }
   return Effect.callback<IDBDatabase, BrowserDpopError>((resume) => {
     const request = indexedDB.open(DPOP_DATABASE_NAME, DPOP_DATABASE_VERSION);
     request.addEventListener("error", () =>
@@ -56,9 +59,6 @@ function openDpopDatabase(): Effect.Effect<IDBDatabase, BrowserDpopError> {
 }
 
 function readStoredBrowserDpopKey(): Effect.Effect<BrowserDpopKey | null, BrowserDpopError> {
-  if (typeof indexedDB === "undefined") {
-    return Effect.succeed(null);
-  }
   return Effect.acquireUseRelease(
     openDpopDatabase(),
     (database) =>
@@ -80,24 +80,35 @@ function readStoredBrowserDpopKey(): Effect.Effect<BrowserDpopKey | null, Browse
   );
 }
 
-function writeStoredBrowserDpopKey(key: BrowserDpopKey): Effect.Effect<void, BrowserDpopError> {
-  if (typeof indexedDB === "undefined") {
-    return Effect.void;
-  }
+function storeKeyIfAbsent(
+  candidate: BrowserDpopKey,
+): Effect.Effect<BrowserDpopKey, BrowserDpopError> {
   return Effect.acquireUseRelease(
     openDpopDatabase(),
     (database) =>
-      Effect.callback<void, BrowserDpopError>((resume) => {
-        const transaction = database.transaction(DPOP_KEY_STORE_NAME, "readwrite");
-        transaction.addEventListener("error", () =>
+      Effect.callback<BrowserDpopKey, BrowserDpopError>((resume) => {
+        const transaction = database.transaction(DPOP_KEY_STORE_NAME, "readwrite", {
+          durability: "strict",
+        });
+        const store = transaction.objectStore(DPOP_KEY_STORE_NAME);
+        let selected = candidate;
+        // Another renderer may have paired while Web Crypto was generating our candidate.
+        const read = store.get(DPOP_KEY_ID);
+        read.addEventListener("success", () => {
+          if (read.result === undefined) {
+            store.add(candidate, DPOP_KEY_ID);
+          } else {
+            selected = read.result as BrowserDpopKey;
+          }
+        });
+        transaction.addEventListener("abort", () =>
           resume(
             Effect.fail(
               dpopError(m(msg("Could not write DPoP key.")), transaction.error ?? undefined),
             ),
           ),
         );
-        transaction.addEventListener("complete", () => resume(Effect.void));
-        transaction.objectStore(DPOP_KEY_STORE_NAME).put(key, DPOP_KEY_ID);
+        transaction.addEventListener("complete", () => resume(Effect.succeed(selected)));
       }),
     (database) => Effect.sync(() => database.close()),
   );
@@ -145,8 +156,8 @@ const generateBrowserDpopKey = Effect.gen(function* () {
 export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
   const signature = yield* Signature.Signature;
   const stored = yield* readStoredBrowserDpopKey();
-  const browserKey = stored ?? (yield* generateBrowserDpopKey);
-  if (stored === null) yield* writeStoredBrowserDpopKey(browserKey);
+  const browserKey =
+    stored ?? (yield* generateBrowserDpopKey.pipe(Effect.flatMap(storeKeyIfAbsent)));
   const privateKey = yield* Signature.privateKeyFromCryptoKey(
     Signature.ecdsaP256,
     browserKey.privateKey,
