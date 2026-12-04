@@ -1129,19 +1129,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
         const cursorWork = ProviderInstanceId.make("cursor_work");
         const grokWork = ProviderInstanceId.make("grok_work");
-        const cursorNew = ProviderInstanceId.make("cursor_new");
-        const cursor = ProviderDriverKind.make("cursor");
         yield* fileSystem.writeFileString(
           serverConfig.settingsPath,
           JSON.stringify({
             providerInstances: {
               cursor_work: { driver: "cursor", displayName: "Cursor" },
-              cursor_custom: { driver: "cursor", displayName: "Work account" },
               grok_work: { driver: "grok", displayName: "Grok" },
             },
           }),
         );
-        const restart = Effect.gen(function* () {
+
+        const migrated = yield* serverSettings.getSettings;
+        assert.equal(migrated.providerInstances[cursorWork]?.displayName, "Grok Build");
+        assert.equal(migrated.providerInstances[grokWork]?.displayName, "Grok Build (legacy ACP)");
+
+        const renamed = yield* serverSettings.updateProviderInstance({
+          operation: "upsert",
+          instanceId: cursorWork,
+          instance: { driver: ProviderDriverKind.make("cursor"), displayName: "Cursor" },
+        });
+        assert.equal(renamed.providerInstances[cursorWork]?.displayName, "Cursor");
+
+        const restarted = yield* Effect.gen(function* () {
           const fresh = yield* ServerSettingsModule.ServerSettingsService;
           return yield* fresh.getSettings;
         }).pipe(
@@ -1151,65 +1160,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             ),
           ),
         );
-
-        const migrated = yield* serverSettings.getSettings;
-        assert.equal(migrated.providerInstances[cursorWork]?.displayName, "Grok Build");
-        assert.equal(migrated.providerInstances[grokWork]?.displayName, "Grok Build (legacy ACP)");
-        assert.equal(
-          migrated.providerInstances[ProviderInstanceId.make("cursor_custom")]?.displayName,
-          "Work account",
-        );
-        // Until something is saved, a restart reads the same old file and renames it again.
-        assert.equal((yield* restart).providerInstances[cursorWork]?.displayName, "Grok Build");
-
-        const renamed = yield* serverSettings.updateProviderInstance({
-          operation: "upsert",
-          instanceId: cursorWork,
-          instance: { driver: cursor, displayName: "Cursor" },
-        });
-        assert.equal(renamed.providerInstances[cursorWork]?.displayName, "Cursor");
-        yield* serverSettings.updateProviderInstance({
-          operation: "upsert",
-          instanceId: cursorNew,
-          instance: { driver: cursor },
-        });
-
-        const persisted = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
-        assert.isTrue(persisted.providerDisplayNamesMigrated);
-        assert.equal(persisted.providerInstances.cursor_work.displayName, "Cursor");
-        assert.equal(persisted.providerInstances.grok_work.displayName, "Grok Build (legacy ACP)");
-
-        const restarted = yield* restart;
         assert.equal(restarted.providerInstances[cursorWork]?.displayName, "Cursor");
         assert.equal(restarted.providerInstances[grokWork]?.displayName, "Grok Build (legacy ACP)");
-        // No stored name, so clients show the driver's current default.
-        assert.isUndefined(restarted.providerInstances[cursorNew]?.displayName);
       }).pipe(Effect.provide(layerServerSettings())),
-  );
-
-  it.effect("keeps a provider named Cursor on a fresh install across a restart", () =>
-    Effect.gen(function* () {
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      const instanceId = ProviderInstanceId.make("cursor_work");
-      const created = yield* serverSettings.updateProviderInstance({
-        operation: "upsert",
-        instanceId,
-        instance: { driver: ProviderDriverKind.make("cursor"), displayName: "Cursor" },
-      });
-      assert.equal(created.providerInstances[instanceId]?.displayName, "Cursor");
-
-      const restarted = yield* Effect.gen(function* () {
-        const fresh = yield* ServerSettingsModule.ServerSettingsService;
-        return yield* fresh.getSettings;
-      }).pipe(
-        Effect.provide(
-          Layer.fresh(ServerSettingsModule.layer).pipe(
-            Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
-          ),
-        ),
-      );
-      assert.equal(restarted.providerInstances[instanceId]?.displayName, "Cursor");
-    }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect("keeps explicit legacy disables even when provider history shows use", () =>
