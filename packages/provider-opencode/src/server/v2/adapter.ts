@@ -914,7 +914,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const sessionScope = yield* Effect.scope;
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
-    let compactionBuffers = new Map<string, number | undefined>();
+    const compactionBuffers = new Map<string, number | undefined>();
+    const compactionReads = new Map<string, Effect.Effect<void>>();
     const modelVariants = new Map<string, Map<string, ReadonlySet<string>>>();
     const directoryOf = (cwd: string | null | undefined) => cwd ?? host.paths.cwd;
     const windowOf = (cwd: string | null | undefined, model: string) =>
@@ -2514,9 +2515,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const directory = directoryOf(turn.input.runtimePolicy.cwd);
       const window = windowOf(directory, turn.input.modelSelection.model);
       const lastStep = turn.lastStep;
-      if (lastStep !== undefined && window !== undefined && !compactionBuffers.has(directory)) {
-        yield* readCompaction(directory);
-      }
       const buffer = compactionBuffers.get(directory);
       const threshold =
         window !== undefined && buffer !== undefined && buffer < window
@@ -3449,9 +3447,48 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
+    const readCompaction = Effect.fnUntraced(function* (directory: string) {
+      const cached = compactionReads.get(directory);
+      if (cached !== undefined) return yield* cached;
+
+      const read: Effect.Effect<void> = yield* Effect.cached(
+        Effect.gen(function* () {
+          const entries = yield* client.config
+            .get({ location: { directory } })
+            .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.option);
+          if (compactionReads.get(directory) !== read) return;
+          if (Option.isNone(entries)) {
+            compactionReads.delete(directory);
+            return;
+          }
+          let enabled = true;
+          let buffer: number | undefined;
+          for (const entry of entries.value) {
+            if (entry.type === "document" && entry.info.compaction) {
+              enabled = entry.info.compaction.auto ?? enabled;
+              buffer = entry.info.compaction.buffer ?? buffer;
+            }
+          }
+          compactionBuffers.set(
+            directory,
+            enabled && buffer !== undefined && buffer >= 0 ? buffer : undefined,
+          );
+        }),
+      );
+      compactionReads.set(directory, read);
+      yield* read;
+    });
+
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
       if (event.type === "config.updated") {
-        compactionBuffers = new Map();
+        const directories = event.location
+          ? [event.location.directory]
+          : [...contextWindows.keys()];
+        for (const directory of directories) {
+          if (!contextWindows.has(directory)) continue;
+          compactionReads.delete(directory);
+          yield* Effect.forkIn(readCompaction(directory), sessionScope);
+        }
         return;
       }
       if (event.type === "shell.created") {
@@ -4004,7 +4041,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const previous = currentScope;
       connection = next;
       client = next.client;
-      compactionBuffers = new Map();
+      compactionReads.clear();
+      compactionBuffers.clear();
       nativeGoalSupport = supportsNativeGoals();
       session = {
         ...session,
@@ -4167,28 +4205,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
       );
     }
-
-    const readCompaction = Effect.fnUntraced(function* (directory: string) {
-      // An in-flight read must not repopulate a cache invalidated by a config update or reconnect.
-      const buffers = compactionBuffers;
-      const entries = yield* client.config
-        .get({ location: { directory } })
-        .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.option);
-      if (Option.isNone(entries)) {
-        buffers.delete(directory);
-        return;
-      }
-      let enabled = true;
-      let buffer: number | undefined;
-      for (const entry of entries.value) {
-        if (entry.type === "document" && entry.info.compaction) {
-          enabled = entry.info.compaction.auto ?? enabled;
-          buffer = entry.info.compaction.buffer ?? buffer;
-        }
-      }
-      // A successful read can have no configured threshold.
-      buffers.set(directory, enabled && buffer !== undefined && buffer >= 0 ? buffer : undefined);
-    });
 
     const readModels = (directory: string) =>
       Effect.suspend(() => {
@@ -5050,6 +5066,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid);
       }
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
+      yield* readCompaction(location.directory);
       const command = bare ? commandOf(text) : undefined;
       if (command !== undefined) {
         const commands = yield* client.command.list({ location }).pipe(

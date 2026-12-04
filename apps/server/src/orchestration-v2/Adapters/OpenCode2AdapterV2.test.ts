@@ -7007,10 +7007,18 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     (change) =>
       Effect.gen(function* () {
         let buffer = 8000;
+        const releaseConfig = yield* Deferred.make<void>();
         const prompt = [
           out("session.prompt", { sessionID: SESSION, text: "<any>" }),
           promptAccepted,
         ];
+        const step = event("session.step.ended", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_after_change",
+          finish: "stop",
+          cost: 0,
+          tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 0, write: 0 } },
+        });
         const runtime = yield* openCode2ReplayRuntimeWithInstructions(
           [
             ...opening,
@@ -7025,17 +7033,18 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               ? reconnected({}, "succeeded")
               : [event("session.execution.succeeded", { sessionID: SESSION })]),
             ...prompt,
-            event("session.step.ended", {
-              sessionID: SESSION,
-              assistantMessageID: "msg_after_change",
-              finish: "stop",
-              cost: 0,
-              tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 0, write: 0 } },
-            }),
+            step,
             ...(change === "config update" ? [event("config.updated", {})] : []),
+            event("session.execution.succeeded", { sessionID: SESSION }),
+            ...prompt,
+            step,
             event("session.execution.succeeded", { sessionID: SESSION }),
           ],
           {
+            beforeResponse: (path) =>
+              change === "config update" && path === "/api/config" && buffer === 0
+                ? Deferred.await(releaseConfig)
+                : Effect.void,
             configDocuments: () => [{ type: "document", info: { compaction: { buffer } } }],
           },
         );
@@ -7048,18 +7057,23 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         yield* runtime.startTurn(turnInput(thread));
         yield* Fiber.join(terminal);
         buffer = 0;
-        const settled = yield* runtime.events.pipe(
-          Stream.filter(
+        const completeTurn = Effect.gen(function* () {
+          const events = yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+            Effect.forkScoped,
+          );
+          yield* runtime.startTurn(turnInput(thread));
+          const completed = (yield* Fiber.join(events)).find(
             (event) =>
               event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
-          ),
-          Stream.runHead,
-          Effect.forkScoped,
-        );
-        yield* runtime.startTurn(turnInput(thread));
-        const turn = Option.getOrUndefined(yield* Fiber.join(settled));
-        assert(turn?.type === "provider_turn.updated");
-        assert.equal(turn.providerTurn.tokenUsage?.autoCompactThreshold, 160000);
+          );
+          assert(completed?.type === "provider_turn.updated");
+          return completed.providerTurn.tokenUsage?.autoCompactThreshold;
+        });
+        assert.equal(yield* completeTurn, change === "config update" ? 152000 : 160000);
+        yield* Deferred.succeed(releaseConfig, undefined);
+        assert.equal(yield* completeTurn, 160000);
       }),
   );
 
