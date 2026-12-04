@@ -170,7 +170,9 @@ All builds and tests run on Ultra as `invbuild` (`fork/sync-ultra.sh`), never on
   listed failures; the typecheck and the fork's tests passed): a build that only compiled is never shipped.
   `node --test fork/ultra/gate.test.ts` holds the refusal. Putting an older commit back is this, by hand, from a checkout of
   that commit: it gates the commit with its own `tests.sh` and asks its own `gate.sh`, so whichever `gate.sh` root has for
-  `invz-deploy` (which never moves a zone back) doesn't matter. Root's copy takes a new `gate.sh` only once a gate it writes
+  `invz-deploy` (which never moves a zone back) doesn't matter. A gate of that commit already there
+  (`/home/invbuild/src/inv2-<sha12>`) is used as it is when `fork/release-ultra.sh` finds it whole; one that isn't is removed
+  first, as `invbuild`, since `--gate` runs only in a new folder. Root's copy takes a new `gate.sh` only once a gate it writes
   for has deployed.
 - A **zone** is one server of this fork on a machine, apart from every other: `INVAPP_ZONE` and `INVAPP_PORT` name it
   (`fork/ultra/zone.sh`), with its own Linux user `invz-<zone>`, folder `/opt/invz-<zone>`, unit, port and egress rule. The
