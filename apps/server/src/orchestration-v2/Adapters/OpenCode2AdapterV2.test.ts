@@ -102,6 +102,8 @@ const mcpRules = [
   { action: "t3u-*", resource: "*", effect: "deny" },
 ];
 const t3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
+// An external server is not given T3's MCP server, so OpenCode keeps its own scheduler.
+const externalT3Rules = t3Rules.filter((entry) => entry.action !== "automation_*");
 const TITLE = "Prime check";
 const sessionInfo = (overrides: Record<string, unknown> = {}) => ({
   id: SESSION,
@@ -382,7 +384,10 @@ const resumed = (
       [
         ...opening,
         out("session.get", { sessionID: SESSION }),
-        replyData("session.get", sessionInfo()),
+        replyData(
+          "session.get",
+          sessionInfo(options?.external === true ? { permissions: externalT3Rules } : {}),
+        ),
         ...noOpenRequests,
         ...(options?.version === "2.2.5" || options?.version === "2.2.6"
           ? [out("rpc.call", "<any>"), reply("rpc.call", { output: null })]
@@ -3245,7 +3250,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         [
           ...opening,
           out("session.get", { sessionID: SESSION }),
-          replyData("session.get", sessionInfo()),
+          replyData("session.get", sessionInfo({ permissions: externalT3Rules })),
           out("permission.list", { sessionID: SESSION }),
           replyData("permission.list", [shellAsk.data]),
           out("session.form.list", { sessionID: SESSION }),
@@ -6073,7 +6078,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     out("session.update", {
       sessionID: SESSION,
       permissions: [
-        ...t3Rules,
+        ...externalT3Rules,
         ...[
           ...servers.map((name) => ({
             action: `${userMcpName(name)}_*`,
@@ -6114,7 +6119,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         [
           ...opening,
           out("session.get", { sessionID: SESSION }),
-          replyData("session.get", sessionInfo()),
+          replyData("session.get", sessionInfo({ permissions: externalT3Rules })),
           ...noOpenRequests,
           userToolRules(["docs", "docs_wiki"], ["grill-me"]),
           reply("session.update", null),
