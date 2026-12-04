@@ -6047,15 +6047,30 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* initRepoWithCommit(cwd);
           const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
           const untrackedScanRoots: string[][] = [];
+          const indexCommands = new Set<string>();
           const spawner = ChildProcessSpawner.make((command) => {
-            if (
-              ChildProcess.isStandardCommand(command) &&
-              command.args.includes("ls-files") &&
-              command.args.includes("--others")
-            ) {
-              untrackedScanRoots.push(
-                command.args.slice(command.args.indexOf("--") + 1).map(String),
-              );
+            if (ChildProcess.isStandardCommand(command)) {
+              const indexCommand = [
+                "status",
+                "diff-index",
+                "ls-files",
+                "diff",
+                "update-index",
+                "add",
+              ].find((name) => command.args.includes(name));
+              if (indexCommand !== undefined) {
+                assert.deepStrictEqual(
+                  command.args.slice(0, 4),
+                  ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"],
+                  indexCommand,
+                );
+                indexCommands.add(indexCommand);
+              }
+              if (indexCommand === "ls-files" && command.args.includes("--others")) {
+                untrackedScanRoots.push(
+                  command.args.slice(command.args.indexOf("--") + 1).map(String),
+                );
+              }
             }
             return delegate.spawn(command);
           });
@@ -6108,6 +6123,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               assert.lengthOf(status.workingTree.files, 1_001);
             }
           }
+          assert.sameMembers(
+            [...indexCommands],
+            ["status", "diff-index", "ls-files", "diff", "update-index", "add"],
+          );
         }),
     );
 
