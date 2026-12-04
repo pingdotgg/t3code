@@ -146,6 +146,7 @@ import {
   type ThreadId,
   resolveIdleCompaction,
   isDelegatedAppThread,
+  PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
 } from "@t3tools/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
@@ -5584,9 +5585,11 @@ function providerFailureFromResult(
   return makeProviderFailure({
     message: listedError ?? structuredError ?? failureHint ?? message.result,
     code:
-      apiErrorStatus === null
-        ? (message.terminal_reason ?? "sdk_result_error")
-        : `api_error_${apiErrorStatus}`,
+      failureClass === "provider_error" && structuredError === CONTEXT_WINDOW_FULL_ERROR
+        ? PROVIDER_FAILURE_CONTEXT_WINDOW_FULL
+        : apiErrorStatus === null
+          ? (message.terminal_reason ?? "sdk_result_error")
+          : `api_error_${apiErrorStatus}`,
     class: failureClass,
     retryable: apiErrorStatus === 429 || apiErrorStatus === 529 ? true : null,
     resetAt: resetAt ?? null,

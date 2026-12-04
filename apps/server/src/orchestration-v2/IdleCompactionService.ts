@@ -130,8 +130,8 @@ export const make = Effect.gen(function* () {
       ),
   );
 
-  // Regardless of the setting: a Claude session with a full context window refuses every later
-  // prompt, so queue `/compact` once its run fails that way.
+  // Regardless of the setting: a session with a full context window refuses every later prompt,
+  // so queue `/compact` once its provider reports a run failed that way.
   const compactAfterContextFull = Effect.fn("IdleCompactionService.compactAfterContextFull")(
     function* (failedRun: OrchestrationV2Run) {
       const { threadId } = failedRun;

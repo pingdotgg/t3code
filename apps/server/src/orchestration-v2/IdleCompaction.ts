@@ -2,6 +2,7 @@ import {
   isCompactionCommandMessage,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
+  PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
@@ -114,17 +115,13 @@ export function idleCompactionWindow(
   return { runId: latestRun.id, startMs: endMs - LEAD_MS, endMs };
 }
 
-// Claude's terminal reasons for a session too full to take another prompt.
-const CONTEXT_FULL_CODES: ReadonlySet<string> = new Set(["prompt_too_long", "blocking_limit"]);
-
 export type ContextFullCompactionRecords = Pick<
   OrchestrationV2ThreadProjection,
   "thread" | "runs" | "messages" | "providerThreads" | "turnItems"
 >;
 
 /**
- * Whether a Claude run that failed because its session's context window is full should be
- * followed by `/compact`. Without it every later prompt into that session fails the same way.
+ * Whether a run whose provider reported a full context window should be followed by `/compact`. Without it every later prompt into that session fails the same way.
  */
 export function compactsAfterContextFull(
   { thread, runs, messages, providerThreads, turnItems }: ContextFullCompactionRecords,
@@ -136,9 +133,7 @@ export function compactsAfterContextFull(
     (item) =>
       item.type === "error" &&
       item.runId === failedRun.id &&
-      item.failure.class === "provider_error" &&
-      item.failure.code !== null &&
-      CONTEXT_FULL_CODES.has(item.failure.code),
+      item.failure.code === PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
   );
   const message = messages.find((candidate) => candidate.id === failedRun.userMessageId);
   // A compaction that itself overflows must not start another.
@@ -147,7 +142,7 @@ export function compactsAfterContextFull(
     (candidate) => candidate.id === thread.activeProviderThreadId,
   );
   if (
-    providerThread?.driver !== "claudeAgent" ||
+    providerThread === undefined ||
     providerThread.id !== failedRun.providerThreadId ||
     providerThread.providerInstanceId !== thread.providerInstanceId
   )

@@ -1831,6 +1831,12 @@ export const OrchestrationV2ProviderFailure = Schema.Struct({
 });
 export type OrchestrationV2ProviderFailure = typeof OrchestrationV2ProviderFailure.Type;
 
+/**
+ * Failure code for a session whose context window is full: it refuses every prompt until it
+ * compacts. Only adapters whose sessions support compaction report it.
+ */
+export const PROVIDER_FAILURE_CONTEXT_WINDOW_FULL = "context_window_full";
+
 export const OrchestrationV2ProviderRetry = Schema.Struct({
   attempt: PositiveInt,
   maxAttempts: Schema.NullOr(PositiveInt),

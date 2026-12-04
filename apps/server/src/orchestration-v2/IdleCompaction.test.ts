@@ -7,8 +7,8 @@ import {
   NodeId,
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
-  type OrchestrationV2ProviderFailureClass,
   ProjectId,
+  PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -454,10 +454,7 @@ describe("IdleCompactionService", () => {
   );
 });
 
-function contextFull(
-  code = "blocking_limit",
-  failureClass: OrchestrationV2ProviderFailureClass = "provider_error",
-) {
+function contextFull(code: string = PROVIDER_FAILURE_CONTEXT_WINDOW_FULL) {
   const base = records();
   const failedRun: OrchestrationV2Run = { ...base.runs[0]!, status: "failed" };
   const data = {
@@ -481,7 +478,7 @@ function contextFull(
         updatedAt: at(),
         type: "error" as const,
         failure: {
-          class: failureClass,
+          class: "provider_error" as const,
           message: "Claude stopped: the prompt exceeds the model's context window.",
           code,
           retryable: null,
@@ -493,23 +490,21 @@ function contextFull(
 }
 
 describe("compactsAfterContextFull", () => {
-  it("compacts a Claude session after a context-full failure, once", () => {
+  it("compacts a session after a context-full failure, once", () => {
     const { data, failedRun } = contextFull();
     expect(compactsAfterContextFull(data, failedRun)).toBe(true);
-    expect(compactsAfterContextFull(contextFull("prompt_too_long").data, failedRun)).toBe(true);
     expect(compactsAfterContextFull(contextFull("api_error").data, failedRun)).toBe(false);
-    expect(
-      compactsAfterContextFull(contextFull("blocking_limit", "usage_limit").data, failedRun),
-    ).toBe(false);
     // A compaction that overflows does not start another.
     const compaction = contextFull();
     compaction.data.messages = [{ ...compaction.data.messages[0]!, text: "/compact" }];
     expect(compactsAfterContextFull(compaction.data, failedRun)).toBe(false);
-    const codex = contextFull();
-    codex.data.providerThreads = [
-      { ...codex.data.providerThreads[0]!, driver: ProviderDriverKind.make("codex") },
-    ];
-    expect(compactsAfterContextFull(codex.data, failedRun)).toBe(false);
+    // A provider switch since the failure leaves the full session behind.
+    const switched = contextFull();
+    switched.data.thread = {
+      ...switched.data.thread,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    };
+    expect(compactsAfterContextFull(switched.data, failedRun)).toBe(false);
     // A compaction already queued behind the failure recovers the session.
     const queued = contextFull();
     const queuedMessageId = MessageId.make("message-2");

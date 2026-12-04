@@ -54,6 +54,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
 } from "@t3tools/contracts";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import { assert, describe, it } from "@effect/vitest";
@@ -10345,7 +10346,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.equal(terminal.status, "failed");
       if (terminal.status !== "failed") return;
       assert.equal(terminal.failure.message, input.expected);
-      assert.equal(terminal.failure.code, `api_error_${apiErrorStatus}`);
+      assert.equal(
+        terminal.failure.code,
+        input.terminalReason === "prompt_too_long"
+          ? PROVIDER_FAILURE_CONTEXT_WINDOW_FULL
+          : `api_error_${apiErrorStatus}`,
+      );
       assert.equal(
         terminal.failure.class,
         apiErrorStatus === 429 ? "usage_limit" : "provider_error",
@@ -15044,7 +15050,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         if (terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, expectedClass);
         assert.include(terminal.failure.message, expectedMessage);
-        assert.equal(terminal.failure.code, "blocking_limit");
+        assert.equal(
+          terminal.failure.code,
+          expectedClass === "provider_error"
+            ? PROVIDER_FAILURE_CONTEXT_WINDOW_FULL
+            : "blocking_limit",
+        );
         if (expectedClass === "provider_error") {
           assert.include(terminal.failure.message, "/compact");
         }
