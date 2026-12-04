@@ -14,11 +14,12 @@ type Entry<A> =
       readonly _tag: "Ready";
       readonly value: A;
       readonly expiresAtNanos: bigint;
-      readonly refreshing: boolean;
+      readonly refresh: Deferred.Deferred<void> | undefined;
     };
 
 // Shared scans survive caller cancellation; monotonic TTL bounds cache age.
-// Warm reads return stale data while a scope-owned, bounded refresh runs.
+// Warm reads return stale data while a scope-owned, bounded refresh runs;
+// `settled` waits for that refresh, so a caller served stale data can follow up.
 export const makeStaleWhileRevalidate = Effect.fn("StaleWhileRevalidate.make")(function* <A>(
   discover: Effect.Effect<A>,
   ttl: Duration.Input,
@@ -29,18 +30,21 @@ export const makeStaleWhileRevalidate = Effect.fn("StaleWhileRevalidate.make")(f
 
   const settle = Effect.fn("StaleWhileRevalidate.settle")(function* (exit: Exit.Exit<A>) {
     const now = yield* Clock.monotonicTimeNanos;
-    yield* Ref.update(state, (entry): Entry<A> =>
+    const previous = yield* Ref.getAndUpdate(state, (entry): Entry<A> =>
       Exit.isSuccess(exit)
         ? {
             _tag: "Ready",
             value: exit.value,
             expiresAtNanos: now + ttlNanos,
-            refreshing: false,
+            refresh: undefined,
           }
         : entry._tag === "Ready"
-          ? { ...entry, refreshing: false }
+          ? { ...entry, refresh: undefined }
           : { _tag: "Empty" },
     );
+    if (previous._tag === "Ready" && previous.refresh !== undefined) {
+      yield* Deferred.succeed(previous.refresh, undefined);
+    }
   });
   const fork = (scan: Effect.Effect<unknown>) =>
     scan.pipe(Effect.ignoreCause({ log: true }), Effect.interruptible, Effect.forkIn(scope));
@@ -52,7 +56,7 @@ export const makeStaleWhileRevalidate = Effect.fn("StaleWhileRevalidate.make")(f
     );
   const refresh = fork(discover.pipe(Effect.onExit(settle), Effect.timeoutOption(REFRESH_TIMEOUT)));
 
-  return Effect.gen(function* () {
+  const read = Effect.gen(function* () {
     const now = yield* Clock.monotonicTimeNanos;
     // Claiming a scan and starting it are one uninterruptible step: a caller
     // interrupted between them would leave a claimed scan that never runs.
@@ -67,9 +71,12 @@ export const makeStaleWhileRevalidate = Effect.fn("StaleWhileRevalidate.make")(f
           case "Scanning":
             return [[Effect.void, Deferred.await(entry.scan)], entry];
           case "Ready":
-            return entry.refreshing || entry.expiresAtNanos > now
+            return entry.refresh !== undefined || entry.expiresAtNanos > now
               ? [[Effect.void, Effect.succeed(entry.value)], entry]
-              : [[refresh, Effect.succeed(entry.value)], { ...entry, refreshing: true }];
+              : [
+                  [refresh, Effect.succeed(entry.value)],
+                  { ...entry, refresh: Deferred.makeUnsafe<void>() },
+                ];
         }
       },
     ).pipe(
@@ -78,4 +85,14 @@ export const makeStaleWhileRevalidate = Effect.fn("StaleWhileRevalidate.make")(f
     );
     return yield* result;
   });
+
+  const settled = Effect.gen(function* () {
+    const entry = yield* Ref.get(state);
+    if (entry._tag !== "Ready" || entry.refresh === undefined) return yield* read;
+    yield* Deferred.await(entry.refresh);
+    const next = yield* Ref.get(state);
+    return next._tag === "Ready" ? next.value : entry.value;
+  });
+
+  return { read, settled };
 });

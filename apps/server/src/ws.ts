@@ -3868,12 +3868,13 @@ export const layerWsRpc = (
                 initialConfig,
                 liveUpdates,
                 {
+                  // An expired cache answered with stale editors; deliver its refresh too.
                   resolveAvailableEditors: () =>
-                    Fiber.join(editorResult).pipe(Effect.map((value) => value.availableEditors)),
-                  resolveFileManagerRevealKind: () =>
                     Fiber.join(editorResult).pipe(
-                      Effect.map((value) => value.shellRevealInFileManagerKind),
+                      Effect.andThen(externalLauncher.resolveSettledAvailableEditors()),
                     ),
+                  resolveFileManagerRevealKind: () =>
+                    externalLauncher.resolveFileManagerRevealKind(),
                 },
                 {
                   resolveTargets: () => Fiber.join(remoteTargets),
