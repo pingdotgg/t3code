@@ -23,6 +23,7 @@ import type { ServerSettings } from "@t3tools/contracts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { PullRequestOperationError } from "@t3tools/contracts";
 
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
@@ -328,6 +329,7 @@ function makeService(input: {
   readonly resolveHandle?: SourceControlProviderRegistry.SourceControlProviderRegistry["Service"]["resolveHandle"];
   readonly resolveRepositoryIdentity?: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"]["resolve"];
   readonly onProjectRead?: () => void;
+  readonly scratchProjectId?: string;
 }) {
   // Build in the test scope; per-call Effect.provide would close the marks database on service acquisition.
   return Effect.flatMap(
@@ -365,6 +367,15 @@ function makeService(input: {
         }),
         Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
           resolve: input.resolveRepositoryIdentity ?? (() => Effect.succeed(null)),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          scratchRoot: Effect.succeed(
+            Option.fromNullishOr(
+              input.projects.find((project) => project.id === input.scratchProjectId)
+                ?.workspaceRoot,
+            ),
+          ),
+          isScratchProject: (projectId) => Effect.succeed(projectId === input.scratchProjectId),
         }),
         SourceControlRateLimit.layer,
         PullRequestFilesViewed.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
@@ -458,6 +469,59 @@ it.effect(
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
     }),
+);
+
+it.effect("leaves repositories in the No project's scratch folder off the pull request list", () =>
+  Effect.gen(function* () {
+    const identities: Record<string, OrchestrationProjectShell["repositoryIdentity"]> = {
+      "/scratch/2026-11-08-old-thread": project({
+        id: "x",
+        title: "x",
+        workspaceRoot: "/x",
+        repository: "acme/cloned-in-scratch",
+      }).repositoryIdentity,
+    };
+    const listed: Array<string> = [];
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+        {
+          ...project({ id: "scratch", title: "No project", workspaceRoot: "/scratch" }),
+          trackedFolders: [
+            {
+              name: "2026-11-08-old-thread",
+              path: "/scratch/2026-11-08-old-thread",
+              discovered: true,
+            },
+          ],
+        },
+      ],
+      scratchProjectId: "scratch",
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: ({ repository }) =>
+            Effect.sync(() => {
+              listed.push(repository);
+              return {
+                items: [changeRequest(repository === "acme/web" ? 1 : 2, "2026-07-02T00:00:00Z")],
+                truncated: false,
+                continues: false,
+              };
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) => Effect.succeed(identities[cwd] ?? null),
+    });
+    // The web client omits projectIds when it asks for every project on the server.
+    const result = yield* service.list({ state: "open" });
+    assert.deepStrictEqual(
+      result.entries.map(
+        ({ projectId, repository, number }) => `${projectId} ${repository}#${number}`,
+      ),
+      ["p1 acme/web#1"],
+    );
+    assert.deepStrictEqual(listed, ["acme/web"]);
+  }),
 );
 
 it.effect("keeps a repository's line counts apart from its mirror on another host", () =>
