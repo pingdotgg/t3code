@@ -1,18 +1,16 @@
-import { useAuth, useSSO } from "@clerk/expo";
+import { useAuth } from "@clerk/expo";
 import {
   AuthView,
   type UserProfileCustomPage,
   UserProfileView,
 } from "@clerk/expo/native-components";
 import { useNavigation } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
-import { Platform, View } from "react-native";
+import { View } from "react-native";
 
-import { AppText as Text } from "../../components/ui/AppText";
-import { ListActionRow } from "../../components/ui/ListActionRow";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { T3ConnectProfilePage } from "../cloud/T3ConnectProfilePage";
+import { GoogleBrowserSignIn } from "./GoogleBrowserSignIn";
 
 const USER_PROFILE_CUSTOM_PAGES = [
   {
@@ -60,57 +58,10 @@ function ConfiguredSettingsAuthRouteScreen() {
             <View className="flex-1">
               <AuthView isDismissible={false} onHostBack={handleHostBack} />
             </View>
-            {Platform.OS === "android" ? <GoogleBrowserSignIn /> : null}
+            <GoogleBrowserSignIn />
           </>
         )
       ) : null}
     </View>
   );
-}
-
-/**
- * AuthView's Google button uses Android Credential Manager. On phones with many
- * Google accounts its account picker can die with TransactionTooLargeException
- * before reporting anything back, so the button silently does nothing. The
- * browser OAuth flow never touches Credential Manager.
- */
-function GoogleBrowserSignIn() {
-  const gt = useGT();
-  const { startSSOFlow } = useSSO();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const signIn = () => {
-    setPending(true);
-    setError(null);
-    void signInWithGoogleInBrowser(startSSOFlow).then(
-      () => setPending(false),
-      (cause: unknown) => {
-        setPending(false);
-        setError(cause instanceof Error ? cause.message : gt`Try again.`);
-      },
-    );
-  };
-
-  return (
-    <View className="border-t border-border-subtle">
-      <ListActionRow
-        icon="safari"
-        label={gt`Continue with Google in browser`}
-        description={gt`Use this if the Google button does nothing.`}
-        loading={pending}
-        onPress={signIn}
-      />
-      {error ? (
-        <Text accessibilityRole="alert" className="px-4 pb-3 text-danger-foreground">
-          {error}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-async function signInWithGoogleInBrowser(startSSOFlow: ReturnType<typeof useSSO>["startSSOFlow"]) {
-  const { createdSessionId, setActive } = await startSSOFlow({ strategy: "oauth_google" });
-  if (createdSessionId && setActive) await setActive({ session: createdSessionId });
 }

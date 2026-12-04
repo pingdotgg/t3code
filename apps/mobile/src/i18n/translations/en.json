@@ -9294,6 +9294,7 @@
   "18040c4f55f3b533": "Version",
   "54fa7b46a2fd837c": "Continue with Google in browser",
   "59307df490046714": "Use this if the Google button does nothing.",
+  "071bbe1580afd0e7": "Google sign-in needs another step. Use the sign-in form above.",
   "89607fc089432360": ["Clear cache for ", ["environment"], "?"],
   "439396cf73bd66d6": "This removes offline threads, server metadata, and cached branches for this environment. The saved connection and credentials stay intact.",
   "8c213eeb0e2cd68e": "Clear Cache",

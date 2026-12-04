@@ -9453,6 +9453,7 @@
   "18040c4f55f3b533": "Versão",
   "54fa7b46a2fd837c": "Continuar com o Google no navegador",
   "59307df490046714": "Use isto se o botão do Google não fizer nada.",
+  "071bbe1580afd0e7": "O login com o Google precisa de mais uma etapa. Use o formulário de login acima.",
   "89607fc089432360": ["Limpar o cache de ", ["environment"], "?"],
   "439396cf73bd66d6": "Isso remove as threads offline, os metadados do servidor e os branches em cache deste ambiente. A conexão salva e as credenciais permanecem intactas.",
   "8c213eeb0e2cd68e": "Limpar cache",
