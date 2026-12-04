@@ -1141,6 +1141,7 @@ it.each([
       ),
     ).toEqual([]);
     expect(links("Use <a> for links.\n\nSee /Users/me/app.ts:42")).toEqual(["/Users/me/app.ts:42"]);
+    expect(links("<a x><a></a>/tmp/a.x")).toEqual(["/tmp/a.x"]);
     expect(
       links(
         'Use <a> for /Users/me/a.ts and <a href="https://example.com">/Users/me/b.ts</a> then /Users/me/c.ts',
