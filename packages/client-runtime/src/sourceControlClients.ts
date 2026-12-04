@@ -39,12 +39,11 @@ export function pullRequestAuthenticationSettingsProvider(
   if (
     !isPullRequestUnavailable(failure) ||
     failure.reason !== "cli-unauthenticated" ||
-    failure.provider === undefined
+    failure.provider !== "bitbucket"
   ) {
     return undefined;
   }
-  const definition = sourceControlClients.find(failure.provider);
-  return definition?.credentials || definition?.settings ? failure.provider : undefined;
+  return failure.provider;
 }
 
 /** The saved per-hostname accounts and tokens of a host whose definition has `credentials`. */

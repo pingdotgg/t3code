@@ -208,6 +208,24 @@ it("links to the current machine's settings when Bitbucket authentication is req
     .toHaveAttribute("href", "/settings/source-control?machine=environment");
 });
 
+it.each(["github", "tanstack-source", "gitcafe"])(
+  "shows the %s authentication error without a settings action",
+  async (provider) => {
+    setup();
+    shown.detail = null;
+    shown.failure = new PullRequestUnavailableError({
+      reason: "cli-unauthenticated",
+      provider: SourceControlProviderKind.make(provider),
+      requirement: "Sign in to view this pull request.",
+    });
+    await using screen = await render(panel());
+    await expect.element(screen.getByText(/Sign in to view this pull request/)).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Open settings" }))
+      .not.toBeInTheDocument();
+  },
+);
+
 it("shows the access error without a settings action when the Bitbucket token is forbidden", async () => {
   setup();
   shown.detail = null;
