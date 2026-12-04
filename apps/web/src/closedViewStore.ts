@@ -57,6 +57,7 @@ export type ClosedViewEntry = ClosedView & { id: string };
 interface ClosedViewStoreState {
   entries: ClosedViewEntry[];
   remember: (view: ClosedView) => string;
+  replaceTabAnchor: (from: string, to: string) => void;
   defer: (id: string) => void;
   remove: (id: string) => void;
   forget: (view: ClosedView) => void;
@@ -195,6 +196,24 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
         }));
         return id;
       },
+      replaceTabAnchor: (from, to) =>
+        set((state) => {
+          let changed = false;
+          const entries = state.entries.map((entry) => {
+            if (entry.kind !== "chat" && entry.kind !== "page") return entry;
+            const anchors = readClosedTabAnchors(entry.anchors);
+            if (!anchors || ![...anchors.before, ...anchors.after].includes(from)) return entry;
+            changed = true;
+            return {
+              ...entry,
+              anchors: {
+                before: anchors.before.map((key) => (key === from ? to : key)),
+                after: anchors.after.map((key) => (key === from ? to : key)),
+              },
+            };
+          });
+          return changed ? { entries } : state;
+        }),
       defer: (id) =>
         set((state) => {
           const entry = state.entries.find((entry) => entry.id === id);

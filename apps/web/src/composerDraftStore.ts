@@ -3,7 +3,8 @@ import {
   composerImageDedupKey,
   rememberComposerImageBytes,
 } from "./components/chat/composerAttachmentFiles";
-import { layoutDraftIds } from "./layout/layoutModel";
+import { layoutDraftIds, layoutTabContentKey } from "./layout/layoutModel";
+import { useClosedViewStore } from "./closedViewStore";
 import { useLayoutStore } from "./layout/layoutStore";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
@@ -3253,6 +3254,19 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
+          }
+          const promotedTo = get().draftThreadsByThreadKey[threadKey]?.promotedTo;
+          if (promotedTo) {
+            useClosedViewStore.getState().replaceTabAnchor(
+              layoutTabContentKey({
+                kind: "chat",
+                target: { kind: "draft", draftId: DraftId.make(threadKey) },
+              }),
+              layoutTabContentKey({
+                kind: "chat",
+                target: { kind: "server", threadRef: promotedTo },
+              }),
+            );
           }
           set((state) => {
             const existing = state.draftThreadsByThreadKey[threadKey];
