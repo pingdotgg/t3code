@@ -4,45 +4,19 @@ import {
   PUSH_HOOKS_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { msg, T, useMessages, type Msg } from "gt-react";
+import { T, useMessages } from "gt-react";
 import { ShieldIcon } from "lucide-react";
 import { memo, use } from "react";
 import { type PendingApproval } from "../../session-logic";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ApprovalText } from "./ApprovalText";
+import { APPROVAL_PRESENTATION } from "./approvalPresentation";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
-import { ToolActivityIconView, type WorkEntryIconName } from "./TimelineToolActivityIcon";
+import { ToolActivityIconView } from "./TimelineToolActivityIcon";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { WorkLogRow } from "./WorkLog";
-
-const APPROVAL_PRESENTATION = {
-  command: {
-    icon: "terminal",
-    label: msg("Command approval"),
-    detailLabel: msg({ context: "noun, shell command awaiting approval" })`Command`,
-  },
-  "file-change": {
-    icon: "square-pen",
-    label: msg("File change approval"),
-    detailLabel: msg("File change"),
-  },
-  "file-read": { icon: "eye", label: msg("File read approval"), detailLabel: msg("File to read") },
-  permission: {
-    icon: "wrench",
-    label: msg("App permission approval"),
-    detailLabel: msg("Permission request"),
-  },
-  "mcp-elicitation": {
-    icon: "hammer",
-    label: msg("App access approval"),
-    detailLabel: msg("App access request"),
-  },
-} satisfies Record<
-  PendingApproval["requestKind"],
-  { icon: WorkEntryIconName; label: string; detailLabel: string | Msg }
->;
 
 export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalRow({
   approval,

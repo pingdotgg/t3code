@@ -16,16 +16,30 @@ export function ApprovalText({
   text,
   label,
   className,
+  preview = false,
 }: {
   text: string;
   label?: string;
   className?: string;
+  /** Only the first lines, without notes: for a caller that shows it all before it can be approved. */
+  preview?: boolean;
 }) {
   const gt = useGT();
   const [clipped, setClipped] = useState(false);
   const [endClipped, setEndClipped] = useState(false);
   const { parts, tail, hiddenLength } = approvalTextParts(text);
   const cut = hiddenLength > 0;
+  if (preview) {
+    return (
+      <ApprovalTextBox
+        parts={parts}
+        label={label}
+        className={cn("max-h-15 overflow-hidden", className)}
+        detail={cut ? "cut" : "complete"}
+        onClipped={setClipped}
+      />
+    );
+  }
   return (
     <>
       <ApprovalTextBox

@@ -20826,6 +20826,17 @@
   "ed6d7d499e49f776": ", arbetar",
   "e2d530b6975f1016": "Stäng meddelandet om leverantörsuppdatering",
   "3cef7762c22f5fb1": "Stäng tills leverantörsstatusen ändras",
+  "1ce67bbfceba52b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " godkännande till"],
+        "other": [["count"], " godkännanden till"]
+      }
+    ]
+  ],
+  "6603ce607bb7cfcc": "Visa allt för att godkänna",
   "689aaab6a2ebc383": ["Ny tråd (", ["shortcut"], ")"],
   "fb3e47fd490abb12": "Rensa trådsökningen",
   "dc86c8aff6df73a3": ["Ny tråd i aktuellt projekt: Shift+klick (", ["shortcut"], ")"],

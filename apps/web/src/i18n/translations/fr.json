@@ -21046,6 +21046,17 @@
   "ed6d7d499e49f776": ", en cours",
   "e2d530b6975f1016": "Ignorer l’avis de mise à jour du fournisseur",
   "3cef7762c22f5fb1": "Ignorer jusqu’au prochain changement de statut du fournisseur",
+  "1ce67bbfceba52b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " autre approbation"],
+        "other": [["count"], " autres approbations"]
+      }
+    ]
+  ],
+  "6603ce607bb7cfcc": "Tout afficher pour approuver",
   "689aaab6a2ebc383": ["Nouveau fil (", ["shortcut"], ")"],
   "fb3e47fd490abb12": "Effacer la recherche de fils",
   "dc86c8aff6df73a3": ["Nouveau fil dans le projet actuel : Shift+clic (", ["shortcut"], ")"],

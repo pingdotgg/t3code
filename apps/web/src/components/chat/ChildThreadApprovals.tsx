@@ -5,26 +5,19 @@ import {
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@t3tools/client-runtime/state/thread-requests";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { useState } from "react";
 import { useEnvironmentScope } from "../../state/session";
-import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
-import { useAtomCommand } from "../../state/use-atom-command";
+import { childThreadApprovalsAtom } from "../../state/threads";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
+import { useApprovalDecision } from "./useApprovalDecision";
 
 function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
-  const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
+  const { responding, error, decide } = useApprovalDecision(entry.thread);
   const gt = useGT();
   const messages = useMessages();
-  const [responding, setResponding] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const { approval } = entry;
   return (
     <section
@@ -66,22 +59,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           options={approval.options}
           onRespondToApproval={async (requestId, decision) => {
             if (!canRespond || responding) return;
-            setResponding(true);
-            setError(null);
-            const result = await respond({
-              environmentId: entry.thread.environmentId,
-              input: { threadId: entry.thread.threadId, requestId, decision },
-            });
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-              const failure = squashAtomCommandFailure(result);
-              setError(
-                failure instanceof Error
-                  ? failure.message
-                  : gt`Failed to submit approval decision.`,
-              );
-            }
-            setResponding(false);
-            return result;
+            return decide(requestId, decision);
           }}
         />
       </div>

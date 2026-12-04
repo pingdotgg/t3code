@@ -20926,6 +20926,17 @@
   "ed6d7d499e49f776": ", en curso",
   "e2d530b6975f1016": "Descartar aviso de actualización del proveedor",
   "3cef7762c22f5fb1": "Descartar hasta que cambie el estado del proveedor",
+  "1ce67bbfceba52b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aprobación más"],
+        "other": [["count"], " aprobaciones más"]
+      }
+    ]
+  ],
+  "6603ce607bb7cfcc": "Mostrar todo para aprobar",
   "689aaab6a2ebc383": ["Nuevo hilo (", ["shortcut"], ")"],
   "fb3e47fd490abb12": "Borrar búsqueda de hilos",
   "dc86c8aff6df73a3": ["Nuevo hilo en el proyecto actual: Shift+clic (", ["shortcut"], ")"],

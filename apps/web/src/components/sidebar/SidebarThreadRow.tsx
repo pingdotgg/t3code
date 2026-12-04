@@ -160,6 +160,7 @@ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+import { SidebarSubagentApproval, SidebarThreadApproval } from "./SidebarThreadApproval";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -828,6 +829,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const progressLines =
     thread.taskProgress || (thread.hasRunningCommand && leaseLiveStatus) ? (
       <SidebarThreadProgress id={progressId} thread={thread} live={leaseLiveStatus} />
+    ) : null;
+  // The open thread asks in its own composer, which also lists its subagents' approvals.
+  const approvalProps = {
+    threadRef,
+    onOpenThread: () => onThreadActivate(threadRef),
+    className: variant === "card" ? "mt-2" : "mb-2",
+  };
+  const approvalBlock =
+    !leaseLiveStatus || props.sortable?.isDragging ? null : thread.hasPendingApprovals &&
+      !props.isRouteThread ? (
+      <SidebarThreadApproval {...approvalProps} />
+    ) : thread.pendingSubagentRequest === "approval" && !props.isActive ? (
+      <SidebarSubagentApproval {...approvalProps} />
     ) : null;
   const { revealRef } = props;
   const rowRef = (row: HTMLElement | null) => {
@@ -1967,6 +1981,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </div>
           {progressLines}
           {multiline ? metaLine : null}
+          {approvalBlock}
         </ThreadHoverCardTrigger>
       </li>
     );
@@ -2016,7 +2031,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         <div
           className={cn(
             "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
-            titleGrows || progressLines
+            titleGrows || progressLines || approvalBlock
               ? "min-h-(--sidebar-card-height)"
               : "h-(--sidebar-card-height)",
           )}
@@ -2159,6 +2174,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           )}
           {progressLines}
           {metaLine}
+          {approvalBlock}
         </div>
       </ThreadHoverCardTrigger>
     </li>

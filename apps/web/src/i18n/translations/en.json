@@ -20665,6 +20665,17 @@
   "ed6d7d499e49f776": ", working",
   "e2d530b6975f1016": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
+  "1ce67bbfceba52b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more approval"],
+        "other": [["count"], " more approvals"]
+      }
+    ]
+  ],
+  "6603ce607bb7cfcc": "Show all to approve",
   "689aaab6a2ebc383": ["New thread (", ["shortcut"], ")"],
   "fb3e47fd490abb12": "Clear thread search",
   "dc86c8aff6df73a3": ["New thread in current project: Shift+click (", ["shortcut"], ")"],

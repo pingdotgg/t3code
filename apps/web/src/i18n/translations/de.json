@@ -21007,6 +21007,17 @@
   "ed6d7d499e49f776": ", arbeitet",
   "e2d530b6975f1016": "Hinweis zum Anbieter-Update schließen",
   "3cef7762c22f5fb1": "Ausblenden, bis sich der Anbieterstatus ändert",
+  "1ce67bbfceba52b1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " weitere Genehmigung"],
+        "other": [["count"], " weitere Genehmigungen"]
+      }
+    ]
+  ],
+  "6603ce607bb7cfcc": "Alles anzeigen, um zu genehmigen",
   "689aaab6a2ebc383": ["Neuer Thread (", ["shortcut"], ")"],
   "fb3e47fd490abb12": "Thread-Suche leeren",
   "dc86c8aff6df73a3": ["Neuer Thread im aktuellen Projekt: Shift+Klick (", ["shortcut"], ")"],
