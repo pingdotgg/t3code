@@ -38,6 +38,8 @@ function gate(
     readonly without?: string;
     readonly known?: string;
     readonly complete?: boolean;
+    /** What tests.sh listed as to run before it ran anything: every suite, unless changed; null for no list. */
+    readonly expected?: ReadonlyArray<string> | null;
   } = {},
 ): void {
   const out = NodePath.join(dir, "gate-out", sha);
@@ -47,6 +49,11 @@ function gate(
   for (const suite of suites)
     NodeFS.writeFileSync(NodePath.join(out, `${suite}.exit`), `${change.exits?.[suite] ?? "0"}\n`);
   NodeFS.writeFileSync(NodePath.join(out, "known.txt"), change.known ?? "");
+  if (change.expected !== null)
+    NodeFS.writeFileSync(
+      NodePath.join(out, "expected"),
+      `${(change.expected ?? SUITES).join("\n")}\n`,
+    );
   if (change.complete !== false)
     NodeFS.writeFileSync(NodePath.join(out, "complete"), `${suites.join("\n")}\n`);
 }
@@ -79,6 +86,12 @@ for (const [why, change, sha] of [
   ["the fork's own tests never ran", { without: "fork" }, SHA],
   ["a test failed that upstream's commit passes", { exits: { verdict: "1" } }, SHA],
   ["the commit isn't a full one", {}, SHA.slice(0, 12)],
+  // A shard that died before writing its exit is missing from `complete`: only the list of what was to run shows it.
+  ["a server shard never finished", { without: "server3" }, SHA],
+  ["a workspace's tests never finished", { without: "pkg-packages-p7" }, SHA],
+  ["there is no list of what was to run", { expected: null }, SHA],
+  // A list cut short (a write that failed partway) names fewer suites than ran.
+  ["the list of what was to run is cut short", { expected: SUITES.slice(0, -3) }, SHA],
 ] as const)
   NodeTest.test(`no gate where ${why}`, () => {
     const dir = temp();

@@ -168,8 +168,14 @@ All builds and tests run on Ultra as `invbuild` (`fork/sync-ultra.sh`), never on
   listed in `fork/ultra/known-failing.txt`, with why; nothing else may.
 - **The gate**: `fork/sync-ultra.sh --gate` runs it all for a clean commit, in a folder made new for it, and records
   `gate-out/<sha>/` there. `fork/release-ultra.sh` asks `fork/ultra/gate.sh` first and builds nothing for a commit without a
-  whole gate (every suite ran; none failed but for upstream's own listed failures; the typecheck and the fork's tests
-  passed): a build that only compiled is never shipped. `node --test fork/ultra/gate.test.ts` holds the refusal.
+  whole gate (every suite on the list `tests.sh` wrote before it ran anything finished; none failed but for upstream's own
+  listed failures; the typecheck and the fork's tests passed): a build that only compiled is never shipped.
+  `node --test fork/ultra/gate.test.ts` holds the refusal. Putting an older commit back is this, by hand, from a checkout of
+  that commit: it gates the commit with its own `tests.sh` and asks its own `gate.sh`, so whichever `gate.sh` root has for
+  `invz-deploy` (which never moves a zone back) doesn't matter. A gate of that commit already there
+  (`/home/invbuild/src/inv2-<sha12>`) is used as it is when `fork/release-ultra.sh` finds it whole; one that isn't is removed
+  first, as `invbuild`, since `--gate` runs only in a new folder. Root's copy takes a new `gate.sh` only once a gate it writes
+  for has deployed.
 - A **zone** is one server of this fork on a machine, apart from every other: `INVAPP_ZONE` and `INVAPP_PORT` name it
   (`fork/ultra/zone.sh`), with its own Linux user `invz-<zone>`, folder `/opt/invz-<zone>`, unit, port and egress rule. The
   scripts refuse to touch the old fork's live server (user `invapp`, unit `invincible-app`, port 7480). A connection the
@@ -187,7 +193,8 @@ All builds and tests run on Ultra as `invbuild` (`fork/sync-ultra.sh`), never on
 waits for a gate run by hand, and a commit that passed goes into zone inv2a (`sudo -n /usr/local/sbin/invz-deploy`, the
 runner user's one root command: root's copy of `fork/ultra/runner/deploy.sh`, which asks main and the gate again, builds as
 `invrelease` from the commit fetched anew, and installs with root's own copies of the zone's scripts). Never from a pull
-request: every job says `if: github.event_name != 'pull_request'`, and the runner's job-started hook
+request: the group serves `.github/workflows/ultra.yml` from main alone, every job says
+`if: github.event_name != 'pull_request'`, and the runner's job-started hook
 (`fork/ultra/runner/job-started.sh`, root's, `node --test fork/ultra/runner.test.ts`) refuses all but main's own commits.
 Its user `invci` reaches the internet and DNS, and on loopback only listeners of its own unit (`fork/ultra/runner/egress.nft`:
 a connection it opens is marked, and the listener's cgroup must be the runner's); not the tailnet, private ranges, Docker's
