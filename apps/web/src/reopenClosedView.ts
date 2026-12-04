@@ -12,7 +12,7 @@ import {
   type LayoutTabContent,
 } from "./layout/layoutModel";
 import { useLayoutStore } from "./layout/layoutStore";
-import { useComposerDraftStore } from "./composerDraftStore";
+import { DraftId, useComposerDraftStore } from "./composerDraftStore";
 import type { ThreadRouteTarget } from "./threadRoutes";
 import {
   rightPanelHostRef,
@@ -79,6 +79,17 @@ function closedTabContent(view: Extract<ClosedView, { kind: "chat" | "page" }>):
   return { kind: view.page, ...(view.href === undefined ? {} : { href: view.href }) };
 }
 
+function resolveClosedTabAnchor(key: string) {
+  const prefix = "chat:draft:";
+  if (!key.startsWith(prefix)) return key;
+  const promoted = useComposerDraftStore
+    .getState()
+    .getPromotedDraftRedirect(DraftId.make(key.slice(prefix.length)));
+  return promoted
+    ? layoutTabContentKey({ kind: "chat", target: { kind: "server", threadRef: promoted } })
+    : key;
+}
+
 export function pullRequestsSearchForRestore<S extends object>(
   preferences: S,
   selected: RightPanelSurface | null,
@@ -128,10 +139,12 @@ export async function reopenClosedView(
     const store = useLayoutStore.getState();
     const content = closedTabContent(view);
     const anchors = readClosedTabAnchors(view.anchors);
+    const beforeKeys = anchors?.before.map(resolveClosedTabAnchor) ?? [];
+    const afterKeys = anchors?.after.map(resolveClosedTabAnchor) ?? [];
     const savedPane = findLayoutPane(store.layout, view.paneId)?.pane;
     const anchor = savedPane
       ? null
-      : [...(anchors?.after ?? []), ...(anchors?.before ?? [])]
+      : [...afterKeys, ...beforeKeys]
           .map((key) =>
             findLayoutTab(store.layout, (tab) => layoutTabContentKey(tab.content) === key),
           )
@@ -141,8 +154,8 @@ export async function reopenClosedView(
       const liveIndices = new Map(
         pane.tabs.map((tab, index) => [layoutTabContentKey(tab.content), index]),
       );
-      const after = anchors?.after.find((key) => liveIndices.has(key));
-      const before = anchors?.before.find((key) => liveIndices.has(key));
+      const after = afterKeys.find((key) => liveIndices.has(key));
+      const before = beforeKeys.find((key) => liveIndices.has(key));
       const index =
         after !== undefined
           ? liveIndices.get(after)!
