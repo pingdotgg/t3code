@@ -83,6 +83,7 @@ Run `t3 service status` on the host to see the log path and health checks:
 | `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                                |
 | `service-disabled` / `service-stopped` | Check the log and `systemctl --user status t3code.service`, then run `t3 service install`.                                                      |
 | `restart-pending`                      | Run `t3 service restart` to switch to the newly installed version.                                                                              |
+| `waiting`                              | Quit the other T3 Code server that owns this T3 home, such as the desktop app or a `t3 serve`.                                                  |
 
 For T3 Connect issues, see [T3 Connect troubleshooting](./t3-connect-troubleshooting.md).
 
