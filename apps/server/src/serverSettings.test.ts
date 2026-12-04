@@ -2156,7 +2156,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         kept(""),
       );
       yield* service.updateSettings(patch({ ...saved, secret: "saved-fixture" }));
-      const mangled = "\u00e2\u20ac\u00a2".repeat(6);
+      const mangled = "\u00c3\u00a2\u00c2\u0080\u00c2\u00a2".repeat(6);
       assert.deepEqual(
         secrets(yield* service.updateSettings(patch({ ...elsewhere, secret: mangled }))),
         kept(""),

@@ -35,7 +35,7 @@ export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 // twice, holds its mojibake instead ("â€¢", "Ã¢â‚¬Â¢"). Each still means "hidden", and none can be
 // sent in an HTTP header, so treating one as a credential stores a key no client can use.
 const REDACTION_MARKER =
-  /^(?:\u2022|\u00e2[\u20ac\u0080]\u00a2|\u00c3\u00a2\u00e2[\u201a\u0082]\u00ac\u00c2\u00a2)+$/u;
+  /^(?:\u2022|\u00e2[\u20ac\u0080]\u00a2|\u00c3\u00a2(?:\u00e2[\u201a\u0082]\u00ac|\u00c2[\u0080\u20ac])\u00c2\u00a2)+$/u;
 
 /** Whether a settings value is the redaction marker, in any encoding, rather than a credential. */
 export const isSecretRedaction = (value: unknown): boolean => {
