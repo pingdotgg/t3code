@@ -235,9 +235,12 @@ it.effect(
       expect(sent.text).toBe(ATTACHMENT_ONLY_BOOTSTRAP_PROMPT);
       expect(sent.attachments).toEqual([image, pasted]);
       // The image has no chip in the text, yet its record goes, as apps/web's buildMessageContext.
-      expect(sent.context?.records.map((record) => [record.kind, record.attachmentId])).toEqual([
-        ["image", "att-shot"],
-      ]);
+      expect(
+        sent.context?.records.map((record) => [
+          record.kind,
+          "attachmentId" in record ? record.attachmentId : null,
+        ]),
+      ).toEqual([["image", "att-shot"]]);
     }),
 );
 
