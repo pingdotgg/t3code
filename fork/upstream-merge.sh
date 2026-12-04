@@ -55,6 +55,10 @@ if [ "$edited" != "$listed" ]; then
   fail=1
 fi
 echo "upstream files edited: $(printf '%s\n' "$edited" | grep -c .)"
+# The count FORK.md gives above the table is the table's.
+said=$(edited_table | sed -n 's/^\([0-9][0-9]*\) files, one row each.*/\1/p')
+rows=$(printf '%s\n' "$listed" | grep -c .)
+[ "$said" = "$rows" ] || { echo "FORK.md says ${said:-no number of} files above a table of $rows"; fail=1; }
 
 # The fork's own tests: what needs nothing installed runs here.
 tests=(); while IFS= read -r one; do tests+=("$one"); done < <(find fork -name '*.test.ts' -not -path '*/node_modules/*' | sort)
