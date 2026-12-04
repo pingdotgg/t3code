@@ -91,13 +91,11 @@ const CODE_WORKSPACE_EXTENSION = ".code-workspace";
 const decodeCodeWorkspace = Schema.decodeUnknownEffect(
   fromLenientJson(
     Schema.Struct({
-      folders: Schema.optional(
-        Schema.Array(
-          Schema.Struct({
-            path: Schema.optional(Schema.String),
-            name: Schema.optional(Schema.String),
-          }),
-        ),
+      folders: Schema.Array(
+        Schema.Struct({
+          path: Schema.optional(Schema.String),
+          name: Schema.optional(Schema.String),
+        }),
       ),
     }),
   ),
@@ -206,11 +204,16 @@ const readCodeWorkspaceFolders = Effect.fn("WorkspaceFolders.readCodeWorkspaceFo
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const document = yield* fileSystem
-    .readFileString(path.join(root, fileName))
-    .pipe(Effect.flatMap(decodeCodeWorkspace), Effect.option);
+  const filePath = path.join(root, fileName);
+  // Only a regular file is read: a FIFO with no writer would block the scan.
+  const document = yield* fileSystem.stat(filePath).pipe(
+    Effect.filterOrFail((info) => info.type === "File"),
+    Effect.flatMap(() => fileSystem.readFileString(filePath)),
+    Effect.flatMap(decodeCodeWorkspace),
+    Effect.option,
+  );
   if (Option.isNone(document)) return null;
-  return (document.value.folders ?? []).flatMap((folder) => {
+  return document.value.folders.flatMap((folder) => {
     const folderPath = folder.path;
     if (folderPath === undefined || folderPath === "") return [];
     const resolved = path.resolve(root, folderPath);
