@@ -11,6 +11,7 @@ import {
   paceRemainingPercent,
   remainingPercent,
   type LimitAccount,
+  limitAtRisk,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import {
@@ -195,7 +196,7 @@ function PoolWindowCard({
   const inlineName = wide && segmentWidth >= 220;
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   const outlook = formatLimitOutlook(pool, m);
-  const warn = pool.runsOutIn !== null || pool.remainingPercent <= 0;
+  const warn = limitAtRisk(pool);
   const openAccount = (account: LimitAccount) =>
     navigation.navigate("SettingsUsageAccount", {
       accountKey: account.key,

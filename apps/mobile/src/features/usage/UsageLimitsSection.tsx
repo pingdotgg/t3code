@@ -13,11 +13,11 @@ import {
 } from "@t3tools/contracts";
 import {
   type ResetCreditChoice,
-  paceOf,
   paceRemainingPercent,
   remainingPercent,
   resetCountdown,
-  runsOutIn,
+  limitAtRisk,
+  limitOutlook,
 } from "@t3tools/shared/usageLimits";
 import {
   formatDuration,
@@ -50,6 +50,12 @@ import { usageProviderKind, useProviderColors } from "./usageProviders";
 
 type Driver = ServerProvider["driver"];
 
+function barTone(remaining: number, atRisk: boolean): string {
+  if (remaining <= 10) return "bg-red-500";
+  if (remaining <= 30 || atRisk) return "bg-amber-500";
+  return "bg-foreground";
+}
+
 function useBarColor(driver: Driver): string | null {
   const colors = useProviderColors();
   const kind = usageProviderKind(driver);
@@ -64,13 +70,10 @@ function WindowRow(props: {
   const { window, now } = props;
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
-  const runsOut = runsOutIn(window, now);
-  const warn = runsOut !== null && remaining > 10;
   const m = useMessages();
-  const outlook = formatLimitOutlook(
-    { remainingPercent: remaining, pace: paceOf(window, now), runsOutIn: runsOut },
-    m,
-  );
+  const outlookState = limitOutlook(window, now);
+  const atRisk = limitAtRisk(outlookState);
+  const outlook = formatLimitOutlook(outlookState, m);
   const resetsIn = resetLabels(window, now, m)?.full;
   const [barWidth, setBarWidth] = useState(0);
   const tickX =
@@ -83,16 +86,10 @@ function WindowRow(props: {
       style={barWidth > 0 ? { width: barWidth } : undefined}
     >
       <View
-        className={
-          remaining <= 10
-            ? "h-full rounded-full bg-red-500"
-            : remaining <= 30 || warn
-              ? "h-full rounded-full bg-amber-500"
-              : "h-full rounded-full bg-foreground"
-        }
+        className={`h-full rounded-full ${barTone(remaining, atRisk)}`}
         style={[
           { flex: remaining },
-          remaining > 30 && !warn && props.color ? { backgroundColor: props.color } : null,
+          remaining > 30 && !atRisk && props.color ? { backgroundColor: props.color } : null,
         ]}
       />
       <View style={{ flex: 100 - remaining }} />
@@ -144,7 +141,7 @@ function WindowRow(props: {
         <View className="flex-row justify-between gap-3">
           <Text
             className={
-              runsOut !== null || remaining <= 0
+              atRisk
                 ? "shrink text-xs text-warning-foreground"
                 : "shrink text-xs text-foreground-tertiary"
             }

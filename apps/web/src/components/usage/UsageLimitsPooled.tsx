@@ -11,6 +11,7 @@ import {
   paceRemainingPercent,
   remainingPercent,
   type ResetCreditChoice,
+  limitAtRisk,
 } from "@t3tools/shared/usageLimits";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
@@ -575,6 +576,17 @@ function LegendRow({
   );
 }
 
+// One account's bar uses the theme accent; shared pools tell accounts apart by their own colors.
+function segmentColor(
+  account: LimitAccount,
+  fallback: string,
+  { warn, shared }: { readonly warn: boolean; readonly shared: boolean },
+): string {
+  if (warn) return "var(--color-warning-foreground)";
+  if (!shared) return "var(--color-primary)";
+  return normalizeProviderAccentColor(account.accentColor) ?? fallback;
+}
+
 function PoolBar({
   pool,
   color,
@@ -587,6 +599,7 @@ function PoolBar({
   readonly now: number;
 }) {
   const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
+  const shared = pool.columns.length > 1;
   const gt = useGT();
   return (
     <div className="@container/pool min-w-0">
@@ -602,16 +615,10 @@ function PoolBar({
               window={member.window}
               reset={restores.get(member.account.key)}
               refillPercent={member.refillPercent}
-              color={
-                warn
-                  ? "var(--color-warning-foreground)"
-                  : pool.columns.length > 1
-                    ? (normalizeProviderAccentColor(member.account.accentColor) ?? color)
-                    : "var(--color-primary)"
-              }
+              color={segmentColor(member.account, color, { warn, shared })}
               now={now}
               index={position + 1}
-              showAccountName={pool.columns.length > 1}
+              showAccountName={shared}
             />
           ) : pool.kind === "monthly" && member.account.limits.zeroSpendCap ? (
             <div
@@ -651,7 +658,7 @@ function PoolWindowRow({
   const nextReset = pool.resets.find((reset) => reset.at > now);
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   const outlook = formatLimitOutlook(pool, m);
-  const warn = pool.runsOutIn !== null || pool.remainingPercent <= 0;
+  const warn = limitAtRisk(pool);
   return (
     <div className="flex flex-col gap-1.5 px-4 py-3.5">
       <div className="flex items-baseline justify-between gap-4">
@@ -678,7 +685,8 @@ function PoolWindowRow({
                 in <Var>{formatDuration(nextRefill.at - now, m)}</Var>
               </T>
             </span>
-          ) : nextReset && !shared ? (
+          ) : null}
+          {!shared && nextReset ? (
             <span className="text-muted-foreground">
               {gt`Resets in ${{ duration: formatDuration(nextReset.at - now, m) }}`}
             </span>

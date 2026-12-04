@@ -10,7 +10,7 @@ import type { M } from "gt-i18n";
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
-  type LimitPace,
+  type LimitOutlook,
   type LimitPool,
   type LimitPresentations,
   providersWithLimits,
@@ -133,14 +133,7 @@ export function collectLimitNotices(
 }
 
 /** One sentence answering "will this last until it resets?", or null when there is no clock to judge by. */
-export function formatLimitOutlook(
-  outlook: {
-    readonly remainingPercent: number;
-    readonly pace: LimitPace | null;
-    readonly runsOutIn: number | null;
-  },
-  resolve: M = mFallback,
-): string | null {
+export function formatLimitOutlook(outlook: LimitOutlook, resolve: M = mFallback): string | null {
   if (outlook.remainingPercent <= 0) return resolve(msg("Limit reached"));
   if (outlook.runsOutIn !== null) {
     const duration = formatRoughDuration(outlook.runsOutIn, resolve);

@@ -24,7 +24,7 @@ import {
   exhaustedUsageWindow,
   paceOf,
   paceRemainingPercent,
-  runsOutIn,
+  limitOutlook,
   usesChatGptSharing,
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
@@ -224,17 +224,15 @@ describe("pace", () => {
 
   it("projects a run-out only when spending outpaces the window", () => {
     // 80% spent in 3 of 5 hours leaves 20% at 80/3 per hour: 45 minutes, well before the reset.
-    expect(runsOutIn({ ...window, usedPercent: 80 }, now)).toBeCloseTo(45 * 60_000);
-    expect(runsOutIn({ ...window, usedPercent: 62 }, now)).toBeNull();
-    expect(runsOutIn({ ...window, usedPercent: 100 }, now)).toBeNull();
+    const runsOutIn = (usedPercent: number) =>
+      limitOutlook({ ...window, usedPercent }, now).runsOutIn;
+    expect(runsOutIn(80)).toBeCloseTo(45 * 60_000);
+    expect(runsOutIn(62)).toBeNull();
+    expect(runsOutIn(100)).toBeNull();
   });
 
   it("says in one sentence whether the window lasts until it resets", () => {
-    const at = (usedPercent: number) => ({
-      remainingPercent: 100 - usedPercent,
-      pace: paceOf({ ...window, usedPercent }, now),
-      runsOutIn: runsOutIn({ ...window, usedPercent }, now),
-    });
+    const at = (usedPercent: number) => limitOutlook({ ...window, usedPercent }, now);
     expect(formatLimitOutlook(at(80))).toBe("Runs out in about 45m");
     expect(formatLimitOutlook(at(40))).toBe("On track to last until reset");
     expect(formatLimitOutlook(at(100))).toBe("Limit reached");

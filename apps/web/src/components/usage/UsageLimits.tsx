@@ -12,11 +12,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import {
-  paceOf,
   paceRemainingPercent,
   remainingPercent,
   type ResetCreditChoice,
-  runsOutIn,
+  limitAtRisk,
+  limitOutlook,
 } from "@t3tools/shared/usageLimits";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
@@ -107,12 +107,9 @@ function WindowBar({
   const m = useMessages();
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
-  const runsOut = runsOutIn(window, now);
-  const outlook = formatLimitOutlook(
-    { remainingPercent: remaining, pace: paceOf(window, now), runsOutIn: runsOut },
-    m,
-  );
-  const fill = runsOut !== null || remaining <= 0 ? "var(--color-warning-foreground)" : color;
+  const outlookState = limitOutlook(window, now);
+  const outlook = formatLimitOutlook(outlookState, m);
+  const fill = limitAtRisk(outlookState) ? "var(--color-warning-foreground)" : color;
   const [barRef, paceMark] = usePaceMark(timeLeft);
   const resetsIn = formatResetsIn(window, now, m);
   const resetsAt = window.resetsAt
@@ -207,7 +204,7 @@ export function LimitWindows({
     >
       {windows.map((window) => {
         const remaining = remainingPercent(window);
-        const warn = remaining <= 0 || runsOutIn(window, now) !== null;
+        const warn = limitAtRisk(limitOutlook(window, now));
         const resetsIn = formatResetsIn(window, now, m);
         return (
           <Fragment key={window.id}>

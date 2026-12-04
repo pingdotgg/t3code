@@ -9,10 +9,9 @@ import {
 } from "@t3tools/contracts";
 import {
   type LimitPoolWindow,
-  paceOf,
   paceRemainingPercent,
   remainingPercent,
-  runsOutIn,
+  limitOutlook,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, formatLimitOutlook, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
@@ -246,14 +245,11 @@ function LimitRow({
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const left = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
-  const runsOut = runsOutIn(window, now);
+  const outlook = limitOutlook(window, now);
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
   const details = [
     accountLabel || null,
-    formatLimitOutlook(
-      { remainingPercent: left, pace: paceOf(window, now), runsOutIn: runsOut },
-      m,
-    ),
+    formatLimitOutlook(outlook, m),
     window.resetsAt && resetsAt > now
       ? gt`Resets in ${{ duration: formatDuration(resetsAt - now, m) }} · ${{ time: formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m) }}`
       : null,
@@ -262,7 +258,7 @@ function LimitRow({
     <UsageRow
       label={window.label}
       fill={left}
-      tone={limitTone(left, runsOut)}
+      tone={limitTone(left, outlook.runsOutIn)}
       tick={timeLeft}
       value={`${left}%`}
       ariaValue={gt`${{ left }}% left`}

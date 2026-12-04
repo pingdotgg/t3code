@@ -815,11 +815,27 @@ export function paceOf(window: ServerProviderUsageWindow, now: number): LimitPac
   return elapsed === null ? null : paceOfShares(window.usedPercent, elapsed);
 }
 
-/** Time from now until spend at the current rate empties the window, when that lands before its reset. */
-export function runsOutIn(window: ServerProviderUsageWindow, now: number): number | null {
+export interface LimitOutlook {
+  readonly remainingPercent: number;
+  readonly pace: LimitPace | null;
+  /** Time from now until spend at the current rate empties the window, when that lands before its reset. */
+  readonly runsOutIn: number | null;
+}
+
+export function limitOutlook(window: ServerProviderUsageWindow, now: number): LimitOutlook {
   const elapsed = elapsedShare(window, now);
-  if (elapsed === null || window.windowDurationMins === undefined) return null;
-  return projectRunOut(window.usedPercent, elapsed, window.windowDurationMins * MINUTE);
+  return {
+    remainingPercent: remainingPercent(window),
+    pace: elapsed === null ? null : paceOfShares(window.usedPercent, elapsed),
+    runsOutIn:
+      elapsed === null || window.windowDurationMins === undefined
+        ? null
+        : projectRunOut(window.usedPercent, elapsed, window.windowDurationMins * MINUTE),
+  };
+}
+
+export function limitAtRisk(outlook: LimitOutlook): boolean {
+  return outlook.runsOutIn !== null || outlook.remainingPercent <= 0;
 }
 
 // Only past the "ahead" margin, so a burst early in a window does not predict a run-out.
