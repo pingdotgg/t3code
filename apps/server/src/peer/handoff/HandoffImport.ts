@@ -1,10 +1,11 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, type ProjectId } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { deletePendingAttachment } from "../../assets/AttachmentUpload.ts";
 import {
@@ -26,8 +27,10 @@ export class HandoffImport extends Context.Service<
   HandoffImport,
   {
     readonly applyBundle: (input: {
+      readonly projectId: ProjectId;
       readonly repoRoot: string;
       readonly handoffId: string;
+      readonly fenced: boolean;
       readonly bundle: {
         readonly attachmentId: string;
         readonly branch: string | null;
@@ -64,10 +67,12 @@ const make = Effect.gen(function* () {
         message: "The bundle upload was not found. Upload it again.",
       });
     }
-    const worktreesSetting = yield* settings.getSettings.pipe(
-      Effect.map((current) => current.worktreesDirectory),
-      Effect.orElseSucceed(() => ""),
-    );
+    const currentSettings = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    const worktreesSetting = currentSettings?.worktreesDirectory ?? "";
+    const submodules =
+      currentSettings === null
+        ? null
+        : resolveProjectSettings(currentSettings, input.projectId).settings.worktreeSubmodules;
     const parent = resolveWorktreesDirectory(
       worktreesSetting,
       config.worktreesDir,
@@ -101,6 +106,8 @@ const make = Effect.gen(function* () {
         branch: input.bundle.branch,
         tip: input.bundle.tip,
         snapshot: input.bundle.snapshot,
+        submodules,
+        fenced: input.fenced,
       })
       .pipe(
         Effect.mapError(
