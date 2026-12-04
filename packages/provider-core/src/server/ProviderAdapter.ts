@@ -270,6 +270,7 @@ export class ProviderAdapterOpenSessionError extends Schema.TaggedError<Provider
     driver: ProviderDriverKind,
     providerSessionId: ProviderSessionId,
     requiresSignIn: Schema.optional(Schema.Literal(true)),
+    providerFailure: Schema.optionalKey(OrchestrationV2ProviderFailure),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {

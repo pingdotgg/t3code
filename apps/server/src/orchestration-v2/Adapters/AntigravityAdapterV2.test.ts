@@ -613,6 +613,21 @@ describe("AntigravityAdapterV2 session open", () => {
       requiresSignIn: true,
     },
     {
+      name: "expired Google reauthentication",
+      cause: EffectAcpErrors.AcpRequestError.fromProtocolError(
+        {
+          code: -32603,
+          message: "Internal error",
+          data: {
+            details: `RefreshError: reauth related error: {'error': 'invalid_grant', 'error_subtype': 'invalid_rapt', 'refresh_token': 'fixture-secret'}`,
+          },
+        },
+        { method: "authenticate" },
+      ),
+      requiresSignIn: true,
+      code: "invalid_rapt",
+    },
+    {
       name: "transport failure",
       cause: new EffectAcpErrors.AcpTransportError({
         detail: "Connection closed",
@@ -620,8 +635,9 @@ describe("AntigravityAdapterV2 session open", () => {
       }),
       requiresSignIn: undefined,
     },
-  ] as const)("classifies $name during session open", ({ cause, requiresSignIn }) =>
+  ] as const)("classifies $name during session open", (example) =>
     Effect.gen(function* () {
+      const { cause, requiresSignIn } = example;
       const instanceId = ProviderInstanceId.make("antigravity-sign-in-test");
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
@@ -649,6 +665,15 @@ describe("AntigravityAdapterV2 session open", () => {
         error._tag === "ProviderAdapterOpenSessionError" && error.requiresSignIn,
         requiresSignIn,
       );
+      if (error._tag === "ProviderAdapterOpenSessionError" && "code" in example) {
+        assert.deepEqual(error.providerFailure, {
+          class: "permission_error",
+          code: example.code,
+          message:
+            "Google requires Antigravity to reauthenticate (invalid_grant / invalid_rapt; ACP -32603). Sign in again in Antigravity provider settings, then retry the turn.",
+          retryable: false,
+        });
+      }
     }).pipe(Effect.provide(layerSession)),
   );
 });
@@ -2046,6 +2071,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       readonly release: Deferred.Deferred<void>;
       readonly reconcileChecked: Deferred.Deferred<void>;
     };
+    readonly promptResponse?: Effect.Effect<
+      EffectAcpSchema.PromptResponse,
+      EffectAcpErrors.AcpError
+    >;
   },
 ) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -2126,6 +2155,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
               if (promptOptions?.dispatched !== undefined) {
                 yield* Deferred.succeed(promptOptions.dispatched, undefined);
               }
+              if (options?.promptResponse !== undefined) return yield* options.promptResponse;
               if (prompts.length > 1) {
                 yield* Deferred.succeed(steered, undefined);
                 if (options?.onSteerPrompt !== undefined) {
@@ -2367,6 +2397,57 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         ) ?? Effect.die("the adapter must watch its runtime"),
     ),
   };
+});
+
+describe("AntigravityAdapterV2 prompt failures", () => {
+  const data = {
+    error: { code: 503, status: "UNAVAILABLE", message: "fixture-secret\n at provider.ts:123" },
+  };
+  const error = { code: -32603, message: "Internal error", data };
+  const upstreamFailure = {
+    class: "provider_error",
+    message: "The Antigravity backend is unavailable (UNAVAILABLE). Retry the turn.",
+    code: "UNAVAILABLE",
+    retryable: true,
+  } as const;
+
+  it.live.each([
+    {
+      name: "a rejected prompt",
+      response: Effect.fail(
+        EffectAcpErrors.AcpRequestError.fromProtocolError(error, { method: "session/prompt" }),
+      ),
+      failure: upstreamFailure,
+    },
+    {
+      name: "an error stop",
+      response: Effect.succeed({ stopReason: "error", error } as const),
+      failure: upstreamFailure,
+    },
+    {
+      name: "an error stop without detail",
+      response: Effect.succeed({ stopReason: "error" } as const),
+      failure: {
+        class: "provider_error",
+        message: "Provider turn failed.",
+        code: null,
+        retryable: null,
+      },
+    },
+  ] as const)("publishes a safe terminal failure for $name", ({ response, failure }) =>
+    Effect.gen(function* () {
+      const harness = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+        promptResponse: response,
+      });
+      yield* harness.startTurn(1, false);
+      const terminal = (yield* harness.throughTerminal).at(-1);
+      assert.equal(terminal?.type, "turn.terminal");
+      if (terminal?.type === "turn.terminal") {
+        assert.equal(terminal.status, "failed");
+        assert.deepEqual(terminal.failure, failure);
+      }
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapterV2 work after the prompt ends", () => {

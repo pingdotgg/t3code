@@ -11,6 +11,15 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
+import {
+  ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
+  isAntigravitySignInRequiredError,
+} from "../antigravityAuthSupport.ts";
+import {
+  antigravityAcpErrorText,
+  antigravityReauthenticationCode,
+  isAntigravityAcpRequestError,
+} from "./AntigravityAcpErrorDetails.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
@@ -25,22 +34,39 @@ const MAX_ERROR_PAYLOAD_BYTES = 16_384;
 // Status is a gRPC code, or an HTTP status line such as "502 Bad Gateway". A message
 // stops at the next error, so each start scans its own span and the match stays linear.
 const API_ERROR =
-  /Error (\d{3}), Message: ((?:(?!, Status: |Error \d{3}, Message: ).)+), Status: ([A-Z_]+|\d{3}[^,\n]*)/s;
+  /Error (\d{3}), Message: (?:(?!, Status: |Error \d{3}, Message: ).)+, Status: ([A-Z_]+|\d{3})/s;
 // Antigravity 1.5 with a Google account writes "STATUS (code NNN): message".
-const STATUS_ERROR = /(?<![A-Z_])([A-Z_]+) \(code (\d{3})\): (\P{Cc}+)/u;
+const STATUS_ERROR = /(?<![A-Z_])([A-Z_]+) \(code (\d{3})\):/u;
 // Newer Antigravity builds attach the HTTP JSON body (pretty-printed or compact) to the error step.
 const ERROR_JSON_START = /\{\s*"error"\s*:/g;
-const decodeVerificationError = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      error: Schema.Struct({
-        code: Schema.Literal(403),
-        status: Schema.Literal("PERMISSION_DENIED"),
-        details: Schema.Array(Schema.Unknown),
-      }),
-    }),
-  ),
-);
+const HTTP_ERROR = /\bHTTP(?:\/\d(?:\.\d)?)? ([45]\d{2})\b/u;
+const API_FAILURE_MESSAGES: ReadonlyMap<string, string> = new Map([
+  ["INVALID_ARGUMENT", "Request contains an invalid argument."],
+  [
+    "PERMISSION_DENIED",
+    "Antigravity's account lacks permission for this request. Check the account and model in Antigravity provider settings.",
+  ],
+  [
+    "UNAUTHENTICATED",
+    "Antigravity's credentials were rejected. Check authentication in Antigravity provider settings.",
+  ],
+  ["NOT_FOUND", "Requested entity was not found."],
+  ["RESOURCE_EXHAUSTED", "Resource has been exhausted (e.g. check quota)."],
+  ["DEADLINE_EXCEEDED", "The Antigravity backend timed out (DEADLINE_EXCEEDED). Retry the turn."],
+  ["UNAVAILABLE", "The Antigravity backend is unavailable (UNAVAILABLE). Retry the turn."],
+  ["INTERNAL", "The Antigravity backend reported an internal error (INTERNAL). Retry the turn."],
+  ["HTTP 413", "HTTP 413"],
+  ["HTTP 429", "Antigravity rate-limited the request (HTTP 429). Retry later."],
+]);
+const ApiErrorResponse = Schema.Struct({
+  error: Schema.Struct({
+    code: Schema.Number,
+    status: Schema.optionalKey(Schema.String),
+    details: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  }),
+});
+const decodeApiError = Schema.decodeUnknownOption(ApiErrorResponse);
+const parseApiError = Schema.decodeUnknownOption(Schema.fromJsonString(ApiErrorResponse));
 const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
   Schema.Struct({
     "@type": Schema.Literal("type.googleapis.com/google.rpc.ErrorInfo"),
@@ -160,12 +186,6 @@ function resetAtFrom(text: string, now: DateTime.Utc | undefined): string | unde
   return delayMs > 0 ? DateTime.formatIso(DateTime.add(now, { milliseconds: delayMs })) : undefined;
 }
 
-// Reorders STATUS_ERROR's groups to API_ERROR's: HTTP status, message, status name.
-function statusError(text: string) {
-  const match = STATUS_ERROR.exec(text);
-  return match === null ? null : ([match[0], match[2], match[3], match[1]] as const);
-}
-
 function balancedJsonObject(text: string, start: number): string | undefined {
   let depth = 0;
   let inString = false;
@@ -194,16 +214,32 @@ function balancedJsonObject(text: string, start: number): string | undefined {
   return undefined;
 }
 
-function verificationErrorInfo(text: string) {
+function apiResponse(text: string, data: unknown) {
+  const structured = Option.getOrUndefined(decodeApiError(data));
+  if (structured !== undefined) return structured.error;
   for (const match of text.matchAll(ERROR_JSON_START)) {
     const json = balancedJsonObject(text, match.index);
     if (json === undefined) continue;
-    const response = Option.getOrUndefined(decodeVerificationError(json));
-    if (response === undefined) continue;
-    for (const detail of response.error.details) {
-      const info = Option.getOrUndefined(decodeVerificationErrorInfo(detail));
-      if (info !== undefined) return info;
-    }
+    const decoded = Option.getOrUndefined(parseApiError(json));
+    if (decoded !== undefined) return decoded.error;
+  }
+  return undefined;
+}
+
+function apiStatus(text: string) {
+  const apiError = API_ERROR.exec(text);
+  if (apiError !== null) return { code: Number(apiError[1]), status: apiError[2] };
+  const statusError = STATUS_ERROR.exec(text);
+  if (statusError !== null) return { code: Number(statusError[2]), status: statusError[1] };
+  const http = HTTP_ERROR.exec(text);
+  return http === null ? undefined : { code: Number(http[1]), status: undefined };
+}
+
+function verificationErrorInfo(error: (typeof ApiErrorResponse.Type)["error"] | undefined) {
+  if (error?.code !== 403 || error.status !== "PERMISSION_DENIED") return undefined;
+  for (const detail of error.details ?? []) {
+    const info = Option.getOrUndefined(decodeVerificationErrorInfo(detail));
+    if (info !== undefined) return info;
   }
   return undefined;
 }
@@ -212,6 +248,37 @@ function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
   now: DateTime.Utc | undefined,
+) {
+  const errorText =
+    step?.type === ERROR_STEP_TYPE
+      ? new TextDecoder().decode(step.payload ?? new Uint8Array())
+      : undefined;
+  // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
+  if (errorText === undefined && stopReason !== "refusal") return undefined;
+  return (
+    upstreamOutcome(errorText ?? "", {
+      refusal: stopReason === "refusal",
+      reachedModel: step?.reachedModel === true,
+      now,
+    }) ?? {
+      failure: makeProviderFailure({
+        class: "provider_error",
+        message: "Antigravity stopped this turn because of an error.",
+      }),
+      threadDisposition: "reusable" as const,
+    }
+  );
+}
+
+function upstreamOutcome(
+  text: string,
+  input: {
+    readonly refusal?: boolean;
+    readonly reachedModel?: boolean;
+    readonly now?: DateTime.Utc | undefined;
+    readonly data?: unknown;
+    readonly acpCode?: number;
+  },
 ):
   | {
       readonly failure: OrchestrationV2ProviderFailure;
@@ -219,28 +286,23 @@ function turnFailure(
       readonly resumeWith?: string;
     }
   | undefined {
-  const errorText =
-    step?.type === ERROR_STEP_TYPE
-      ? new TextDecoder().decode(step.payload ?? new Uint8Array())
-      : undefined;
-  // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
-  if (errorText === undefined && stopReason !== "refusal") return undefined;
-  const text = errorText ?? "";
-  const apiError = API_ERROR.exec(text) ?? statusError(text);
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
     ({ failure, threadDisposition: "reusable" }) as const;
-  if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
+  const response = apiResponse(text, input.data);
+  const apiError = response ?? apiStatus(text);
+  if (input.refusal || QUOTA_EXHAUSTED.test(text)) {
+    const status = apiError?.status;
     return reusable(
       makeProviderFailure({
         class: "usage_limit",
         message: "You have reached your Antigravity quota for this period.",
-        code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
+        code: status === "RESOURCE_EXHAUSTED" ? status : "QUOTA_EXHAUSTED",
         retryable: true,
-        resetAt: resetAtFrom(text, now) ?? null,
+        resetAt: resetAtFrom(text, input.now) ?? null,
       }),
     );
   }
-  if (INVALID_THINKING_SIGNATURE.test(text)) {
+  if (input.acpCode === undefined && INVALID_THINKING_SIGNATURE.test(text)) {
     return {
       failure: makeProviderFailure({
         class: "provider_error",
@@ -252,7 +314,7 @@ function turnFailure(
       threadDisposition: "broken",
     };
   }
-  const verification = verificationErrorInfo(text);
+  const verification = verificationErrorInfo(response);
   if (verification !== undefined) {
     return reusable(
       makeProviderFailure({
@@ -264,28 +326,88 @@ function turnFailure(
       }),
     );
   }
-  if (apiError === null) {
+  const reauthentication = antigravityReauthenticationCode(text);
+  if (reauthentication !== undefined) {
+    const reason =
+      reauthentication === "invalid_rapt" ? "invalid_grant / invalid_rapt" : reauthentication;
+    const acp = input.acpCode === undefined ? "" : `; ACP ${input.acpCode}`;
     return reusable(
       makeProviderFailure({
-        class: "provider_error",
-        message: "Antigravity stopped this turn because of an error.",
+        class: "permission_error",
+        message: `Google requires Antigravity to reauthenticate (${reason}${acp}). Sign in again in Antigravity provider settings, then retry the turn.`,
+        code: reauthentication,
+        retryable: false,
       }),
     );
   }
-  const [, httpStatus, message, status] = apiError;
-  const rateLimited = httpStatus === "429" || status === "RESOURCE_EXHAUSTED";
+  if (
+    apiError === undefined ||
+    !Number.isInteger(apiError.code) ||
+    apiError.code < 400 ||
+    apiError.code > 599
+  ) {
+    return undefined;
+  }
+  const { code: httpStatus, status } = apiError;
+  const code =
+    status !== undefined && API_FAILURE_MESSAGES.has(status) ? status : `HTTP ${httpStatus}`;
+  const rateLimited = httpStatus === 429 || status === "RESOURCE_EXHAUSTED";
   // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
-  const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
+  const transientNotFound = httpStatus === 404 && input.reachedModel === true;
   const failure = makeProviderFailure({
-    class: rateLimited ? "usage_limit" : "provider_error",
-    message: message!.trim(),
-    code: status ?? null,
-    retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
-    resetAt: resetAtFrom(text, now) ?? null,
+    class: rateLimited
+      ? "usage_limit"
+      : httpStatus === 401 || httpStatus === 403
+        ? "permission_error"
+        : "provider_error",
+    message:
+      API_FAILURE_MESSAGES.get(code) ??
+      (httpStatus === 502 && text.includes("Bad Gateway: Failed to connect to backend API")
+        ? "Bad Gateway: Failed to connect to backend API"
+        : httpStatus >= 500
+          ? `The Antigravity backend returned ${code}. Retry the turn.`
+          : `The Antigravity backend rejected the request (${code}).`),
+    code,
+    retryable: rateLimited || transientNotFound || httpStatus >= 500,
+    resetAt: resetAtFrom(text, input.now) ?? null,
   });
   return transientNotFound
     ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
     : reusable(failure);
+}
+
+export function antigravityAcpFailure(
+  cause: unknown,
+  stage: "session" | "prompt",
+): OrchestrationV2ProviderFailure | undefined {
+  if (isAntigravityAcpRequestError(cause)) {
+    const outcome = upstreamOutcome(antigravityAcpErrorText(cause), {
+      data: cause.data,
+      acpCode: cause.code,
+    });
+    if (outcome !== undefined) return outcome.failure;
+  }
+  if (isAntigravitySignInRequiredError(cause)) {
+    return makeProviderFailure({
+      class: "permission_error",
+      message: ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
+      code: isAntigravityAcpRequestError(cause) ? String(cause.code) : null,
+      retryable: false,
+    });
+  }
+  if (!isAntigravityAcpRequestError(cause) || cause.method === undefined) return undefined;
+  const code = String(cause.code);
+  const action =
+    cause.method === "authenticate"
+      ? "could not authenticate"
+      : stage === "session"
+        ? "could not open the session"
+        : "could not complete the turn";
+  return makeProviderFailure({
+    class: "provider_error",
+    message: `Antigravity ${action} (ACP ${code}). ${cause.method === "authenticate" ? "Check authentication in Antigravity provider settings, then retry the turn." : "Retry the turn or check the server logs if it keeps failing."}`,
+    code,
+  });
 }
 
 const conversationSegments = ["antigravity-acp", "conversations"];

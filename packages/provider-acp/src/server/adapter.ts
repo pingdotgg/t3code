@@ -88,6 +88,7 @@ import {
   searchToolLabelParts,
 } from "@t3tools/shared/toolActivity";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { causeErrorTag } from "@t3tools/shared/observability";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
@@ -470,6 +471,7 @@ export interface AcpAdapterV2Flavor {
     readonly promptCapabilities: EffectAcpSchema.AgentCapabilities["promptCapabilities"];
   }) => Effect.Effect<ReadonlyArray<EffectAcpSchema.ContentBlock>, EffectAcpErrors.AcpError>;
   readonly promptFailure?: (cause: unknown) => OrchestrationV2ProviderFailure;
+  readonly openSessionFailure?: (cause: unknown) => OrchestrationV2ProviderFailure | undefined;
   /** The flavor's runtime refuses a version the policy rates broken when it starts. */
   readonly checksVersionAtHandshake?: boolean;
   /**
@@ -7487,6 +7489,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             new EffectAcpErrors.AcpRequestError({
               code: error?.code ?? -32603,
               errorMessage: error?.message ?? "Provider turn failed.",
+              ...(error == null ? {} : { method: "session/prompt" }),
               ...(error?.data === undefined ? {} : { data: error.data }),
             }),
           ) ??
@@ -11569,7 +11572,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         providerSessionId: input.providerSessionId,
                         providerThreadId: context.input.providerThread.id,
                         providerTurnId: context.providerTurnId,
-                        cause,
+                        errorTag: causeErrorTag(cause),
                       }),
                     ),
                   );
@@ -13412,15 +13415,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
       },
       (effect, input) =>
         effect.pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver,
-                providerSessionId: input.providerSessionId,
-                ...(flavor.requiresSignIn?.(cause) === true ? { requiresSignIn: true } : {}),
-                cause,
-              }),
-          ),
+          Effect.mapError((cause) => {
+            const providerFailure = flavor.openSessionFailure?.(cause);
+            return new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver,
+              providerSessionId: input.providerSessionId,
+              ...(flavor.requiresSignIn?.(cause) === true ? { requiresSignIn: true } : {}),
+              ...(providerFailure === undefined ? {} : { providerFailure }),
+              cause,
+            });
+          }),
         ),
     ),
   });
