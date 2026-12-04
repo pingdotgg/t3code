@@ -845,28 +845,59 @@ describe("DesktopShellEnvironment", () => {
     }),
   );
 
-  it.effect("falls back to launchctl PATH on macOS when shell probing does not return one", () =>
-    Effect.gen(function* () {
-      const env: NodeJS.ProcessEnv = {
-        SHELL: "/opt/homebrew/bin/nu",
-        PATH: "/usr/bin",
-      };
-      const commands: string[] = [];
+  it.effect.each([false, true])(
+    "falls back to launchctl PATH on macOS when shell probing fails (cache restored: %s)",
+    (restoreCache) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const env: NodeJS.ProcessEnv = {
+          SHELL: "/opt/homebrew/bin/nu",
+          PATH: "/usr/bin",
+        };
+        if (restoreCache) {
+          yield* runShellEnvironment({
+            env: { ...env },
+            stateDir,
+            platform: "darwin",
+            handler: () => envOutput({ PATH: "/cached/bin" }),
+          });
+        }
+        const commands: string[] = [];
 
-      const prepared = yield* runShellEnvironment({
-        env,
-        platform: "darwin",
-        handler: (command) => {
-          if (command._tag !== "StandardCommand") return "";
-          commands.push(command.command);
-          return command.command === "/bin/launchctl" ? "/opt/homebrew/bin:/usr/bin" : "";
-        },
-      });
+        const prepared = yield* runShellEnvironment({
+          env,
+          stateDir,
+          platform: "darwin",
+          handler: (command) => {
+            if (command._tag !== "StandardCommand") return "";
+            if (!commands.includes("/bin/launchctl")) commands.push(command.command);
+            if (command.command === "/bin/launchctl") return "/opt/homebrew/bin:/usr/bin";
+            const retry = command.command === "/bin/zsh" && commands.includes("/bin/launchctl");
+            return envOutput(retry ? { PATH: "/z/bin" } : { LANG: "fr_FR.UTF-8" });
+          },
+          use: (service) =>
+            Effect.gen(function* () {
+              yield* service.installIntoProcess;
+              const restored = yield* Stream.runHead(service.updates);
+              if (!restoreCache) return yield* service.awaitDiscovery;
+              assert.equal(Option.getOrThrow(restored).environment.PATH, "/cached/bin:/usr/bin");
+              assert.isFalse(yield* service.awaitDiscovery);
+              assert.include((env.PATH ?? "").split(":"), "/opt/homebrew/bin");
+              assert.isUndefined(env.LANG);
+              yield* TestClock.adjust("30 seconds");
+              assert.equal(env.PATH, "/cached/bin:/usr/bin:/opt/homebrew/bin:/z/bin");
+              return false;
+            }),
+        });
 
-      assert.deepEqual(commands, ["/opt/homebrew/bin/nu", "/bin/zsh", "/bin/launchctl"]);
-      assert.equal(env.PATH, "/opt/homebrew/bin:/usr/bin");
-      assert.isFalse(prepared);
-    }),
+        assert.deepEqual(commands, ["/opt/homebrew/bin/nu", "/bin/zsh", "/bin/launchctl"]);
+        assert.include((env.PATH ?? "").split(":"), "/opt/homebrew/bin");
+        if (!restoreCache) {
+          assert.equal(env.PATH, "/opt/homebrew/bin:/usr/bin");
+          assert.isFalse(prepared);
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("leaves macOS preparation incomplete when no login shell returns a PATH", () =>
