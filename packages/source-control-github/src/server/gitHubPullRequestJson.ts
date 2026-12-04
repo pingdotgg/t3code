@@ -1058,7 +1058,7 @@ export function toPullRequestWatchFingerprint(
       pr.headRefOid,
       stateCounts(contexts?.checkRunCountsByState ?? null),
       stateCounts(contexts?.statusContextCountsByState ?? null),
-      pr.mergeQueueRemovals?.filteredCount ?? 0,
+      pr.mergeQueueRemovals.filteredCount,
     ].join(" "),
     remarks: [
       pr.comments.totalCount,
