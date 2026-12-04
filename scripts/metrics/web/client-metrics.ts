@@ -638,6 +638,7 @@ const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
   const cdp = yield* browserPromise("CDP session", () => page.context().newCDPSession(page));
   // Counted from the network events, not Resource Timing, whose buffer stops at 250 entries.
   const requests = new Map<string, { script: boolean; bytes: number; done: boolean }>();
+  let scriptFailure: string | undefined;
   cdp.on("Network.requestWillBeSent", (event) => {
     requests.set(event.requestId, { script: event.type === "Script", bytes: 0, done: false });
   });
@@ -645,12 +646,18 @@ const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
     const request = requests.get(event.requestId);
     if (request) request.bytes += event.dataLength;
   });
-  const finish = (event: { readonly requestId: string }) => {
+  cdp.on("Network.loadingFinished", (event) => {
     const request = requests.get(event.requestId);
     if (request) request.done = true;
-  };
-  cdp.on("Network.loadingFinished", finish);
-  cdp.on("Network.loadingFailed", finish);
+  });
+  cdp.on("Network.loadingFailed", (event) => {
+    if (requests.get(event.requestId)?.script) scriptFailure ??= event.errorText;
+  });
+  cdp.on("Network.responseReceived", (event) => {
+    if (requests.get(event.requestId)?.script && event.response.status >= 400) {
+      scriptFailure = `HTTP ${event.response.status}`;
+    }
+  });
   const probe = yield* browserPromise("load probe", async () => {
     // Chromium runs a session's new-document scripts only while its Page domain is enabled.
     await cdp.send("Page.enable");
@@ -663,6 +670,7 @@ const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
       await page.goto("about:blank");
       if (cold) await cdp.send("Network.clearBrowserCache");
       requests.clear();
+      scriptFailure = undefined;
       await page.goto(`${seeded.origin}${LOAD_TARGETS[name].path(seeded)}`, {
         waitUntil: "commit",
       });
@@ -676,6 +684,8 @@ const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
       let started = requests.size;
       for (let quiet = 0, polls = 0; quiet < 4 && polls < 80; polls++) {
         await page.waitForTimeout(250);
+        if (scriptFailure !== undefined)
+          throw new Error(`Script download failed: ${scriptFailure}`);
         const loading = [...requests.values()].some((entry) => entry.script && !entry.done);
         quiet = requests.size === started && !loading ? quiet + 1 : 0;
         started = requests.size;
