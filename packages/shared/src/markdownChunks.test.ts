@@ -775,6 +775,31 @@ describe("withMarkdownDefinitions", () => {
     ["a label wrapped across quoted lines", "> [\n> release]: /wrapped", 'href="/wrapped"'],
     ["a quote indented in a list item", "10. Intro\n\n    > [release]: /item", 'href="/item"'],
     [
+      "a list item after its closed fence",
+      "100. Example\n     ```text\n     sample\n     ```\n\n     [release]: /item",
+      'href="/item"',
+    ],
+    [
+      "a list item directly after its closed fence",
+      "100. ```\n     x\n     ```\n     [release]: /item",
+      'href="/item"',
+    ],
+    [
+      "a quote after a long list fence",
+      `- \`\`\`\n${`  ${"y".repeat(60)}\n`.repeat(1100)}  \`\`\`\n\n> [release]: /quote`,
+      'href="/quote"',
+    ],
+    [
+      "a sibling list item after a long list fence",
+      `- \`\`\`\n${`  ${"y".repeat(60)}\n`.repeat(1100)}  \`\`\`\n- [release]: /sibling`,
+      'href="/sibling"',
+    ],
+    [
+      "a quote directly after a long list fence",
+      `- \`\`\`\n${`  ${"y".repeat(60)}\n`.repeat(1100)}  \`\`\`\n> [release]: /quote`,
+      'href="/quote"',
+    ],
+    [
       "a title with encoded line endings",
       '> [release]: /quoted "a&#10;&#10;[release]: /wrong"',
       'href="/quoted" title="a\n\n[release]: /wrong"',
@@ -849,7 +874,7 @@ describe("chunked Markdown footnotes", () => {
     expect(splitMarkdown(small).footnotes).toBeUndefined();
 
     const unreferenced = [
-      "Intro paragraph.",
+      "Intro paragraph with <https://example.com/[^unused]>.",
       "",
       ...Array.from({ length: 40 }, (_, i) => `Paragraph ${i}. ${"Lorem ipsum. ".repeat(12)}`),
       "",

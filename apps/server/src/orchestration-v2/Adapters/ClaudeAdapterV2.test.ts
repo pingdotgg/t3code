@@ -6701,6 +6701,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           },
         });
 
+      // Promotion asks this before steering, from the skills the running turn loaded.
+      const needsOwnTurn = (text: string) =>
+        harness.adapter.needsOwnTurn!({ text, providerThreadId: harness.providerThread.id });
+      assert.isTrue(yield* needsOwnTurn("then fix it with $full-send . Ask it"));
+      assert.isFalse(yield* needsOwnTurn("also check $HOME/cache and $unknown-skill"));
+
       const declined = yield* steer("skill-steer", "then fix it with $full-send . Ask it").pipe(
         Effect.flip,
       );
