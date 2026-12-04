@@ -1251,6 +1251,40 @@ it("a subagent tab shows its read-only bar under no header of its own", async ()
     .toBeVisible();
 });
 
+it("a side chat open in the main view names its parent in the header breadcrumb", async () => {
+  const parent = threadWithHistory("breadcrumb-parent", 1);
+  const side = {
+    ...threadWithHistory("breadcrumb-side", 1),
+    sideChatOf: parent.id,
+    olderSettled: true as const,
+  };
+  await page.viewport(1400, 900);
+  using _environment = installFakeEnvironment([parent, side]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${side.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const breadcrumb = screen.getByRole("navigation", { name: "Thread breadcrumb" });
+  const parentLink = breadcrumb.getByRole("button", {
+    name: `Open parent thread: ${parent.title}`,
+  });
+  await expect.element(parentLink).toBeVisible();
+
+  await userEvent.click(parentLink);
+  await expect
+    .element(screen.getByRole("textbox", { name: `Message ${parent.title}`, exact: true }))
+    .toBeVisible();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${parent.id}`);
+});
+
 it("/feedback with a pending reply runs as feedback and keeps the reply when the upload fails", async () => {
   const history = threadWithHistory("feedback-reply", 1);
   const at = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");

@@ -1125,12 +1125,17 @@ export default function ChatView(props: ChatViewProps) {
   })();
   // The header's breadcrumb opens a parent in this environment only.
   const headerParentThreadLink =
-    parentSubagentThreadRef === null
-      ? null
-      : {
-          threadId: parentSubagentThreadRef.threadId,
-          title: parentSubagentThread?.title ?? gt`Parent thread`,
-        };
+    sideChatParentRef !== null
+      ? {
+          threadId: sideChatParentRef.threadId,
+          title: sideChatParent?.title ?? gt`Parent thread`,
+        }
+      : parentSubagentThreadRef !== null
+        ? {
+            threadId: parentSubagentThreadRef.threadId,
+            title: parentSubagentThread?.title ?? gt`Parent thread`,
+          }
+        : null;
   const { threadError, sessionDismissal: threadErrorSessionDismissal } = resolveThreadErrorBanner({
     isServerThread,
     localServerError,
