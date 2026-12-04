@@ -346,6 +346,44 @@ describe("groupIssues", () => {
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
   });
 
+  it("shows a repository's error once when two environments hold it", () => {
+    const github = {
+      tracker: "github",
+      host: "github.com",
+      projectCount: 1,
+      capabilities: { labels: true, assignees: true },
+      configured: true,
+      detail: null,
+    } as IssueTrackerSummary;
+    const failing = (projectId: ProjectId) =>
+      answer({
+        trackers: [github],
+        errors: [{ projectId, projectTitle: "api", message: "Repository not found." }],
+      });
+    const other = "env-2" as EnvironmentId;
+    const repositoryIdentity = {
+      canonicalKey: "github.com/acme/api",
+      provider: "github",
+      displayName: "acme/api",
+      locator: { source: "git-remote", remoteName: "origin", remoteUrl: "git@github.com:acme/api" },
+    };
+    const held = holdIssuePages(
+      [
+        [environmentId, failing(api)],
+        [other, failing("other" as ProjectId)],
+      ],
+      new Map(),
+    );
+    const projects = [
+      { id: api, environmentId, repositoryIdentity },
+      { id: "other", environmentId: other, repositoryIdentity },
+    ] as never;
+    const [group] = groupIssues(held, "", projects);
+    expect(group!.errors.map((error) => `${error.projectTitle}: ${error.message}`)).toEqual([
+      "api: Repository not found.",
+    ]);
+  });
+
   it("keeps same-keyed issues from two Linear workspaces apart", () => {
     const linear = {
       tracker: "linear",
