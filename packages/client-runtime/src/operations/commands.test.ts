@@ -497,57 +497,57 @@ describe("V2 environment commands", () => {
   ])(
     "stops resending a message whose dispatch keeps losing the socket ($sends sends)",
     ({ lostReplyResends, sends }) =>
-    Effect.gen(function* () {
-      const commands: OrchestrationV2Command[] = [];
-      const supervisor = yield* makeSupervisor({ commands, projects: [] });
-      const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
-      const dyingClient: WsRpcProtocolClient = {
-        ...healthySession.client,
-        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
-          Effect.gen(function* () {
-            commands.push(command);
-            yield* SubscriptionRef.set(
-              supervisor.session,
-              Option.some({ ...healthySession, client: dyingClient }),
-            );
-            return yield* new RpcClientError.RpcClientError({
-              reason: new RpcClientError.RpcClientDefect({
-                message: "socket closed",
-                cause: new Error("socket closed"),
-              }),
-            });
-          }),
-      } as unknown as WsRpcProtocolClient;
-      yield* SubscriptionRef.set(
-        supervisor.session,
-        Option.some({ ...healthySession, client: dyingClient }),
-      );
+      Effect.gen(function* () {
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({ commands, projects: [] });
+        const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+        const dyingClient: WsRpcProtocolClient = {
+          ...healthySession.client,
+          [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+            Effect.gen(function* () {
+              commands.push(command);
+              yield* SubscriptionRef.set(
+                supervisor.session,
+                Option.some({ ...healthySession, client: dyingClient }),
+              );
+              return yield* new RpcClientError.RpcClientError({
+                reason: new RpcClientError.RpcClientDefect({
+                  message: "socket closed",
+                  cause: new Error("socket closed"),
+                }),
+              });
+            }),
+        } as unknown as WsRpcProtocolClient;
+        yield* SubscriptionRef.set(
+          supervisor.session,
+          Option.some({ ...healthySession, client: dyingClient }),
+        );
 
-      const exit = yield* startThreadTurn({
-        commandId: CommandId.make("command-socket-killer"),
-        threadId: v2ThreadId,
-        message: {
-          messageId: MessageId.make("message-socket-killer"),
-          role: "user",
-          text: "hello",
-          attachments: [],
-        },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        ...(lostReplyResends === undefined ? {} : { lostReplyResends }),
-      }).pipe(
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        Effect.exit,
-      );
+        const exit = yield* startThreadTurn({
+          commandId: CommandId.make("command-socket-killer"),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make("message-socket-killer"),
+            role: "user",
+            text: "hello",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          ...(lostReplyResends === undefined ? {} : { lostReplyResends }),
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.exit,
+        );
 
-      expect(commands.map((command) => command.commandId)).toEqual(
-        Array.from({ length: sends }, () => "command-socket-killer"),
-      );
-      assert(Exit.isFailure(exit));
-      expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "RpcClientError" });
-      // Callers keep the command id to resend it later rather than issuing a new command.
-      expect(isLostTransportCause(exit.cause)).toBe(true);
-    }).pipe(Effect.provide(layerTestRandom)),
+        expect(commands.map((command) => command.commandId)).toEqual(
+          Array.from({ length: sends }, () => "command-socket-killer"),
+        );
+        assert(Exit.isFailure(exit));
+        expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "RpcClientError" });
+        // Callers keep the command id to resend it later rather than issuing a new command.
+        expect(isLostTransportCause(exit.cause)).toBe(true);
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect("fails a message dispatch the host never answers on a live socket", () =>

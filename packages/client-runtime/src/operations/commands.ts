@@ -362,8 +362,7 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
     const attemptSession = yield* SubscriptionRef.get(supervisor.session);
     const exit = yield* Effect.exit(attempt);
     if (Exit.isSuccess(exit)) return exit.value;
-    if (!isLostTransportCause(exit.cause) || resends >= maxResends)
-      return yield* exit;
+    if (!isLostTransportCause(exit.cause) || resends >= maxResends) return yield* exit;
     const replacement = yield* Effect.raceFirst(
       SubscriptionRef.changes(supervisor.session).pipe(
         Stream.filter(
