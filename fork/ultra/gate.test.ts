@@ -87,6 +87,8 @@ for (const [why, change, sha] of [
   ["a server shard never finished", { without: "server3" }, SHA],
   ["a workspace's tests never finished", { without: "pkg-packages-p7" }, SHA],
   ["there is no list of what was to run", { expected: null }, SHA],
+  // A list cut short (a write that failed partway) names fewer suites than ran.
+  ["the list of what was to run is cut short", { expected: SUITES.slice(0, -3) }, SHA],
 ] as const)
   NodeTest.test(`no gate where ${why}`, () => {
     const dir = temp();

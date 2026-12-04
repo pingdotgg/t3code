@@ -77,13 +77,17 @@ mapfile -t workspaces < <(node -e '
   }')
 [ ${#workspaces[@]} -gt 20 ] || { echo "only ${#workspaces[@]} workspaces with tests listed" >&2; exit 1; }
 export -f run; export OUT NICE NET NET_SUITES TMPDIR
-# What is to run, before anything does: fork/ultra/gate.sh wants each in `complete`, so a suite that died before writing its exit
-# (a shard killed, say) fails the gate instead of going unlisted.
-{
+# What is to run, before anything does: fork/ultra/gate.sh wants `complete` to list the same suites, so a suite that died before
+# writing its exit (a shard killed, say) fails the gate instead of going unlisted. Whole or not at all: a write that fails
+# partway stops here, and only a list written to the end is put in place. (Not inside an `if`: there `set -e` is off.)
+(
+  set -e
   echo ready
   for dir in "${workspaces[@]}"; do echo "pkg-$(echo "$dir" | tr / -)"; done
   echo web; seq -f 'server%g' 1 "$SHARDS"; echo types; echo fork; echo verdict
-} > "$OUT/expected"
+) > "$OUT/expected.new"
+wrote=$?
+[ "$wrote" = 0 ] && mv "$OUT/expected.new" "$OUT/expected" || { echo "couldn't write $OUT/expected" >&2; exit 1; }
 # The web's browser tests first, alone, as before: beside the workspaces' tests one timed out (VoiceSettingsPanel's benchmark
 # tier, 23 s against a 15 s limit, where alone it takes 4), and beside the server's shards it took 11.5 s (4 Dec).
 run web apps/web pnpm run --silent test
