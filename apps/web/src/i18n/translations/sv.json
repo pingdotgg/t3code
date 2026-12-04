@@ -22138,5 +22138,7 @@
   "08ec49219b8af68b": "Att lista den här skivavbilden kräver mer än 128 MB data.",
   "4759a926847895e6": "Den här skivavbilden innehåller fler än 100 000 poster.",
   "329513aa4f6f5551": "Den här skivavbilden använder ett komprimeringsformat som inte kan förhandsvisas. Zlib- och ADC-avbilder stöds.",
-  "9f09c8b236bb151d": "Den här filen är lagrad komprimerad och kan inte förhandsvisas."
+  "9f09c8b236bb151d": "Den här filen är lagrad komprimerad och kan inte förhandsvisas.",
+  "9018dd2840338fc7": [["percent"], " procent"],
+  "a67f2e958f692006": [["milliseconds"], " millisekunder"]
 }

@@ -21984,5 +21984,7 @@
   "08ec49219b8af68b": "Listing this disk image needs more than 128 MB of data.",
   "4759a926847895e6": "This disk image contains more than 100,000 entries.",
   "329513aa4f6f5551": "This disk image uses a compression format that cannot be previewed. Zlib and ADC images are supported.",
-  "9f09c8b236bb151d": "This file is stored compressed and cannot be previewed."
+  "9f09c8b236bb151d": "This file is stored compressed and cannot be previewed.",
+  "9018dd2840338fc7": [["percent"], " percent"],
+  "a67f2e958f692006": [["milliseconds"], " milliseconds"]
 }
