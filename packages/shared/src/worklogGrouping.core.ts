@@ -161,7 +161,7 @@ function getLocalMidnightUtcMs(year: number, month: number, day: number, timeZon
   return targetLocalAsUtc - getInstantOffsetMs(firstGuess, timeZone);
 }
 
-export function getDayBoundsForTimestamp(utcMs: number, timeZone: string) {
+function getDayBoundsForTimestamp(utcMs: number, timeZone: string) {
   return getDayBoundsForLocalDate(getLocalDateTimeParts(utcMs, timeZone), timeZone);
 }
 
