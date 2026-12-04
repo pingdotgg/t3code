@@ -11,12 +11,13 @@ import {
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { threadKey } from "./entities.ts";
 import {
   buildSmartCleanupView,
+  createSmartCleanupViewAtoms,
   currentSmartCleanupReport,
   mergeSmartCleanupRows,
   heldThreadKeys,
@@ -502,5 +503,97 @@ describe("mergeSmartCleanupRows", () => {
     );
 
     expect([...rows.values()].map((merged) => merged.reason)).toEqual(["pull_request_merged"]);
+  });
+});
+
+describe("createSmartCleanupViewAtoms", () => {
+  /** One writable atom for each environment, as a client's sources are. */
+  const perEnvironment = <A>(initial: A) => {
+    const atoms = new Map<EnvironmentId, Atom.Writable<A>>();
+    return (environmentId: EnvironmentId) => {
+      const atom = atoms.get(environmentId) ?? Atom.make(initial);
+      atoms.set(environmentId, atom);
+      return atom;
+    };
+  };
+  /** The desk scans. The laptop is connected with Smart cleanup off. */
+  const mountReport = () => {
+    const reportAtom = perEnvironment<AsyncResult.AsyncResult<typeof emptyReport, Error>>(
+      AsyncResult.initial(true),
+    );
+    const liveThreadsAtom = perEnvironment<ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>>(
+      new Map(),
+    );
+    const threadListStatusAtom = perEnvironment<"live" | "pending" | "failed">("pending");
+    const threadListGenerationAtom = perEnvironment(1);
+    const atoms = createSmartCleanupViewAtoms({
+      environmentIdsAtom: Atom.make([desk, laptop]),
+      connectedEnvironmentIdsAtom: Atom.make([desk, laptop]),
+      serverConfigsAtom: Atom.make(
+        new Map([
+          [
+            desk,
+            {
+              settings: { smartCleanupEnabled: true },
+              environment: { capabilities: { smartCleanup: true } },
+            },
+          ],
+        ]),
+      ),
+      reportAtom,
+      liveThreadsAtom,
+      threadListStatusAtom,
+      threadListGenerationAtom,
+      hiddenThreadKeysAtom: Atom.make((): ReadonlySet<string> => new Set()),
+      tagFilterActiveAtom: Atom.make(false),
+    });
+    const registry = AtomRegistry.make();
+    // As a screen does: the view is read from the moment the report opens.
+    registry.mount(atoms.viewAtom);
+    return {
+      registry,
+      view: () => registry.get(atoms.viewAtom),
+      report: reportAtom(desk),
+      threads: liveThreadsAtom(desk),
+      listOf: threadListStatusAtom,
+      reload: () => registry.set(threadListGenerationAtom(desk), 2),
+    };
+  };
+  const emptyReport = { generatedAt: assessedAt, rows: [] as ReadonlyArray<SmartCleanupRow> };
+
+  it("withdraws a report when its list reloads while another machine's list still loads", () => {
+    const { registry, view, report, threads, listOf, reload } = mountReport();
+    const parent = ThreadId.make("parent");
+    registry.set(listOf(desk), "live");
+    registry.set(threads, new Map([[parent, thread({ id: parent })]]));
+    registry.set(
+      report,
+      AsyncResult.success({
+        ...emptyReport,
+        rows: [row("parent", "pull_request_merged"), row("child", "follows_parent", "parent")],
+      }),
+    );
+    // The laptop's list still loads, so nothing is listed yet.
+    expect(view().total).toBe(0);
+    // The subagent fails, and the reloaded list leaves it out as it left the idle one out.
+    reload();
+    registry.set(listOf(laptop), "live");
+
+    expect(view().counts).toMatchObject({ ready: 0, changed: 2 });
+    registry.dispose();
+  });
+
+  it("still counts a thread that arrived when the list reloads on an empty report", () => {
+    const { registry, view, report, threads, listOf, reload } = mountReport();
+    registry.set(listOf(desk), "live");
+    registry.set(listOf(laptop), "live");
+    registry.set(report, AsyncResult.success(emptyReport));
+    const arrived = ThreadId.make("arrived");
+    registry.set(threads, new Map([[arrived, thread({ id: arrived })]]));
+    expect(view().outdated).toBe(1);
+
+    reload();
+    expect(view().outdated).toBe(1);
+    registry.dispose();
   });
 });

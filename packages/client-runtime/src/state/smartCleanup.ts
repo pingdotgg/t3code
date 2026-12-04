@@ -258,6 +258,8 @@ export function smartCleanupLiveDelta(
   liveThreads: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> | null,
   nowMs: number,
   isHidden: (threadId: ThreadId) => boolean = () => false,
+  /** The list was loaded whole again since the scan, so no row can be told unchanged. */
+  reloaded = false,
 ): SmartCleanupLiveDelta {
   if (liveThreads === null) return NO_DELTA;
   const changed: Array<ThreadId> = [];
@@ -281,7 +283,7 @@ export function smartCleanupLiveDelta(
       changed.push(row.threadId);
     }
   }
-  return { changed, arrivals };
+  return { changed: reloaded ? Array.from(rows.keys()) : changed, arrivals };
 }
 
 /**
@@ -333,57 +335,59 @@ export function buildSmartCleanupView(
   };
 }
 
-export function createSmartCleanupAtoms<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
-  options: {
-    readonly environmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
-    readonly connectedEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
-    readonly serverConfigsAtom: Atom.Atom<
-      ReadonlyMap<
-        EnvironmentId,
-        {
-          readonly settings: Pick<ServerSettings, "smartCleanupEnabled">;
-          readonly environment: {
-            readonly capabilities: { readonly smartCleanup?: boolean | undefined };
-          };
-        }
-      >
-    >;
-    /**
-     * The environment's threads as its server last confirmed them. A settle, snooze or unpin
-     * that a client shows before the answer must not release a row.
-     */
-    readonly liveThreadsAtom: (
+/** Where the report's state comes from. The clients wire these to their own atoms. */
+export interface SmartCleanupSources {
+  readonly environmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
+  readonly connectedEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
+  readonly serverConfigsAtom: Atom.Atom<
+    ReadonlyMap<
+      EnvironmentId,
+      {
+        readonly settings: Pick<ServerSettings, "smartCleanupEnabled">;
+        readonly environment: {
+          readonly capabilities: { readonly smartCleanup?: boolean | undefined };
+        };
+      }
+    >
+  >;
+  /**
+   * The environment's threads as its server last confirmed them. A settle, snooze or unpin
+   * that a client shows before the answer must not release a row.
+   */
+  readonly liveThreadsAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>>;
+  /**
+   * `live` once the environment's thread list is in step with its server. A cached or empty
+   * list proves nothing, so it is `pending`, or `failed` when the list could not be read.
+   */
+  readonly threadListStatusAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<"live" | "pending" | "failed">;
+  /**
+   * A number that changes each time the environment's thread list is loaded whole again. A
+   * reload can drop a nested thread the list had (lists leave idle subagents out), so a
+   * report from before it is out of date.
+   */
+  readonly threadListGenerationAtom: (environmentId: EnvironmentId) => Atom.Atom<number>;
+  /** Keys of the loaded threads the tag filter hides. The report lists none of them. */
+  readonly hiddenThreadKeysAtom: Atom.Atom<ReadonlySet<string>>;
+  /** Some environment hides tags, so a thread that is not loaded can be a hidden one. */
+  readonly tagFilterActiveAtom: Atom.Atom<boolean>;
+}
+
+/**
+ * The report's state, from the report of each environment and the thread lists. It has no
+ * transport of its own, so it runs the same in a client and in a test.
+ */
+export function createSmartCleanupViewAtoms<E>(
+  options: SmartCleanupSources & {
+    readonly reportAtom: (
       environmentId: EnvironmentId,
-    ) => Atom.Atom<ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>>;
-    /**
-     * `live` once the environment's thread list is in step with its server. A cached or empty
-     * list proves nothing, so it is `pending`, or `failed` when the list could not be read.
-     */
-    readonly threadListStatusAtom: (
-      environmentId: EnvironmentId,
-    ) => Atom.Atom<"live" | "pending" | "failed">;
-    /**
-     * A number that changes each time the environment's thread list is loaded whole again. A
-     * reload can drop a nested thread the list had (lists leave idle subagents out), so a
-     * report from before it is out of date.
-     */
-    readonly threadListGenerationAtom: (environmentId: EnvironmentId) => Atom.Atom<number>;
-    /** Keys of the loaded threads the tag filter hides. The report lists none of them. */
-    readonly hiddenThreadKeysAtom: Atom.Atom<ReadonlySet<string>>;
-    /** Some environment hides tags, so a thread that is not loaded can be a hidden one. */
-    readonly tagFilterActiveAtom: Atom.Atom<boolean>;
+    ) => Atom.Atom<AsyncResult.AsyncResult<SmartCleanupReport, E>>;
   },
 ) {
-  // Never cached or persisted: closing the report drops it, and opening it reads again.
-  const report = createEnvironmentRpcQueryAtomFamily(runtime, {
-    label: "environment-data:smart-cleanup:report",
-    tag: WS_METHODS.smartCleanupGetReport,
-    staleTimeMs: 0,
-    idleTtlMs: 0,
-  });
-  const reportAtom = (environmentId: EnvironmentId) => report({ environmentId, input: {} });
-
+  const { reportAtom } = options;
   // The report on screen per environment. An inspect compares against this instead of reading
   // the query atom, which would start a scan again after the report closed.
   const shownStamps = new Map<EnvironmentId, number>();
@@ -391,43 +395,6 @@ export function createSmartCleanupAtoms<R, E>(
   const inspectedAtom = Atom.make<ReadonlyMap<string, InspectedThread>>(new Map()).pipe(
     Atom.withLabel("smart-cleanup:inspected"),
   );
-  // The newest inspect under way per thread, by a number no two inspects share.
-  const latestInspect = new Map<string, number>();
-  let inspectTurns = 0;
-  const inspect = createEnvironmentRpcCommand(runtime, {
-    label: "environment-data:smart-cleanup:inspect",
-    tag: WS_METHODS.smartCleanupInspect,
-    // Stamped when it starts: an answer that outlives its report says nothing about the next one,
-    // and a slow answer must not replace the one a later inspect of the same thread already gave.
-    onStart: ({ environmentId, input }) => {
-      inspectTurns += 1;
-      latestInspect.set(threadKey({ environmentId, threadId: input.threadId }), inspectTurns);
-      return { stamp: shownStamps.get(environmentId), turn: inspectTurns };
-    },
-    onSuccess: ({ environmentId, input }, registry, result, started) =>
-      Effect.sync(() => {
-        const ref = { environmentId, threadId: input.threadId };
-        const stamp = started?.stamp;
-        if (
-          stamp === undefined ||
-          stamp !== shownStamps.get(environmentId) ||
-          started?.turn !== latestInspect.get(threadKey(ref))
-        ) {
-          return;
-        }
-        // Entries of this environment's earlier reports go as the first one for a new report lands.
-        const kept = Array.from(registry.get(inspectedAtom)).filter(
-          ([, entry]) => entry.environmentId !== environmentId || entry.generatedAtMs === stamp,
-        );
-        registry.set(
-          inspectedAtom,
-          new Map(kept).set(threadKey(ref), { ...ref, generatedAtMs: stamp, result }),
-        );
-        // Turns are never reused, so an older inspect still under way finds no match and is dropped.
-        latestInspect.delete(threadKey(ref));
-      }),
-  });
-
   /** What the last inspect of a thread returned, while its report is the one shown. */
   const inspectedThreadAtom = Atom.family((key: string) =>
     Atom.make((get) => {
@@ -518,18 +485,19 @@ export function createSmartCleanupAtoms<R, E>(
     }),
   );
 
-  // True once the thread list reloaded whole after the shown report was first read against it.
+  // True once the thread list reloaded whole after the scan behind the report started. The
+  // mark is taken when a scan starts, not when its answer is first shown: a reload in between
+  // can already have dropped a thread the answer counts on.
   const reloadedAtom = Atom.family((environmentId: EnvironmentId) => {
-    let assessed: { stamp: number | undefined; generation: number; live: boolean } | null = null;
+    let scan: { readonly generation: number } | null = null;
+    let scanning = false;
     return Atom.make((get) => {
-      get(mergedRowsAtom(environmentId));
-      const stamp = shownStamps.get(environmentId);
+      const result = get(reportAtom(environmentId));
       const generation = get(options.threadListGenerationAtom(environmentId));
-      // The first load of the list is not a reload: the mark is set once the list is live.
-      if (assessed === null || assessed.stamp !== stamp || !assessed.live) {
-        assessed = { stamp, generation, live: get(liveListAtom(environmentId)) };
-      }
-      return assessed.generation !== generation;
+      const underWay = result._tag === "Initial" || result.waiting;
+      if (scan === null || (underWay && !scanning)) scan = { generation };
+      scanning = underWay;
+      return scan.generation !== generation;
     });
   });
 
@@ -544,16 +512,14 @@ export function createSmartCleanupAtoms<R, E>(
       const next =
         rows === null
           ? NO_DELTA
-          : get(reloadedAtom(environmentId))
-            ? { changed: Array.from(rows.keys()), arrivals: 0 }
-            : smartCleanupLiveDelta(
-                rows,
-                get(liveListAtom(environmentId))
-                  ? get(options.liveThreadsAtom(environmentId))
-                  : null,
-                nowMs,
-                get(hiddenAtom(environmentId)),
-              );
+          : smartCleanupLiveDelta(
+              rows,
+              get(liveListAtom(environmentId)) ? get(options.liveThreadsAtom(environmentId)) : null,
+              nowMs,
+              get(hiddenAtom(environmentId)),
+              // After a reload every row is out of date. Threads that arrived still count.
+              get(reloadedAtom(environmentId)),
+            );
       // Nothing else recomputes this when a snooze ends. A timer cannot wait longer than 24 days.
       const nextSnoozeEnd = Math.min(
         ...Array.from(rows?.values() ?? [], (row) => snoozeEndOf(row) ?? Infinity).filter(
@@ -636,15 +602,24 @@ export function createSmartCleanupAtoms<R, E>(
             ...NO_DELTA,
           };
         }
-        const result = get(reportAtom(environmentId));
+        // A scan starts once its own list is live, so that it is tied to a list it can be
+        // checked against.
         const ownList = get(options.threadListStatusAtom(environmentId));
-        if (result._tag !== "Success" || ownList !== "live" || awaitsThreadLists) {
+        if (ownList !== "live") {
           return {
             environmentId,
-            status:
-              (result._tag === "Failure" && !result.waiting) || ownList === "failed"
-                ? "failed"
-                : "scanning",
+            status: ownList === "failed" ? "failed" : "scanning",
+            rows: NO_ROWS,
+            ...NO_DELTA,
+          };
+        }
+        const result = get(reportAtom(environmentId));
+        // Read with the scan, also while other lists load: the mark is taken as the scan starts.
+        get(reloadedAtom(environmentId));
+        if (result._tag !== "Success" || awaitsThreadLists) {
+          return {
+            environmentId,
+            status: result._tag === "Failure" && !result.waiting ? "failed" : "scanning",
             rows: NO_ROWS,
             ...NO_DELTA,
           };
@@ -660,5 +635,62 @@ export function createSmartCleanupAtoms<R, E>(
     );
   }).pipe(Atom.withLabel("smart-cleanup:view"));
 
-  return { reportAtom, inspect, inspectedThreadAtom, scannedEnvironmentIdsAtom, viewAtom };
+  return { shownStamps, inspectedAtom, inspectedThreadAtom, scannedEnvironmentIdsAtom, viewAtom };
+}
+
+export function createSmartCleanupAtoms<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  options: SmartCleanupSources,
+) {
+  // Never cached or persisted: closing the report drops it, and opening it reads again.
+  const report = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:smart-cleanup:report",
+    tag: WS_METHODS.smartCleanupGetReport,
+    staleTimeMs: 0,
+    idleTtlMs: 0,
+  });
+  const reportAtom = (environmentId: EnvironmentId) => report({ environmentId, input: {} });
+
+  const { shownStamps, inspectedAtom, ...view } = createSmartCleanupViewAtoms({
+    ...options,
+    reportAtom,
+  });
+  // The newest inspect under way per thread, by a number no two inspects share.
+  const latestInspect = new Map<string, number>();
+  let inspectTurns = 0;
+  const inspect = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:smart-cleanup:inspect",
+    tag: WS_METHODS.smartCleanupInspect,
+    // Stamped when it starts: an answer that outlives its report says nothing about the next one,
+    // and a slow answer must not replace the one a later inspect of the same thread already gave.
+    onStart: ({ environmentId, input }) => {
+      inspectTurns += 1;
+      latestInspect.set(threadKey({ environmentId, threadId: input.threadId }), inspectTurns);
+      return { stamp: shownStamps.get(environmentId), turn: inspectTurns };
+    },
+    onSuccess: ({ environmentId, input }, registry, result, started) =>
+      Effect.sync(() => {
+        const ref = { environmentId, threadId: input.threadId };
+        const stamp = started?.stamp;
+        if (
+          stamp === undefined ||
+          stamp !== shownStamps.get(environmentId) ||
+          started?.turn !== latestInspect.get(threadKey(ref))
+        ) {
+          return;
+        }
+        // Entries of this environment's earlier reports go as the first one for a new report lands.
+        const kept = Array.from(registry.get(inspectedAtom)).filter(
+          ([, entry]) => entry.environmentId !== environmentId || entry.generatedAtMs === stamp,
+        );
+        registry.set(
+          inspectedAtom,
+          new Map(kept).set(threadKey(ref), { ...ref, generatedAtMs: stamp, result }),
+        );
+        // Turns are never reused, so an older inspect still under way finds no match and is dropped.
+        latestInspect.delete(threadKey(ref));
+      }),
+  });
+
+  return { reportAtom, inspect, ...view };
 }
