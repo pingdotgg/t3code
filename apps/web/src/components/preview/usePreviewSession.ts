@@ -32,7 +32,7 @@ class PreviewSessionThreadKeyParseError extends Schema.TaggedError<PreviewSessio
   }
 }
 
-const PREVIEW_SESSION_SYNC_IDLE_TTL_MS = 5 * 60_000;
+export const PREVIEW_SESSION_SYNC_IDLE_TTL_MS = 5 * 60_000;
 
 export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>(deps: {
   readonly list: (target: {
