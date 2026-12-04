@@ -23,6 +23,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -352,6 +353,74 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
             directoryPath,
           ).toEqual(except);
         }
+      }),
+    );
+
+    it.effect("labels bracketed paths by ignore rules kept only in the index", () =>
+      Effect.gen(function* () {
+        // A sparse checkout leaves `.gitignore` in the index but not on disk.
+        const cwd = yield* makeTempDir({ git: true });
+        yield* writeTextFile(cwd, "sub/.gitignore", "\\[q\\]/\npage.tsx\n");
+        yield* writeTextFile(cwd, "q/page.tsx");
+        yield* git(cwd, ["add", "-f", "sub/.gitignore", "q/page.tsx"]);
+        yield* git(cwd, ["update-index", "--skip-worktree", "sub/.gitignore"]);
+        yield* FileSystem.FileSystem.pipe(
+          Effect.flatMap((fileSystem) => fileSystem.remove(`${cwd}/sub/.gitignore`)),
+        );
+        yield* writeTextFile(cwd, "sub/[q]/a.ts");
+        yield* writeTextFile(cwd, "sub/[p]/page.tsx");
+
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const list = (directoryPath: string) =>
+          workspaceEntries
+            .list({ cwd, directoryPath })
+            .pipe(
+              Effect.map(({ entries }) => entries.toSorted((a, b) => a.path.localeCompare(b.path))),
+            );
+        expect(yield* list("sub")).toEqual([
+          { path: "sub/[p]", kind: "directory" },
+          { path: "sub/[q]", kind: "directory", ignored: true },
+        ]);
+        expect(yield* list("sub/[q]")).toEqual([
+          { path: "sub/[q]/a.ts", kind: "file", ignored: true },
+        ]);
+        expect(yield* list("sub/[p]")).toEqual([
+          { path: "sub/[p]/page.tsx", kind: "file", ignored: true },
+        ]);
+      }),
+    );
+
+    it.effect("leaves bracketed paths unlabelled when git's answer is cut off", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ git: true });
+        yield* writeTextFile(cwd, ".gitignore", "*.log\n");
+        yield* writeTextFile(cwd, "[a].log");
+        yield* writeTextFile(cwd, "[z].log");
+        yield* writeTextFile(cwd, "plain.log");
+        const vcsProcess = yield* VcsProcess.VcsProcess;
+        const workspaceEntries = yield* WorkspaceEntries.make.pipe(
+          Effect.provideService(VcsProcess.VcsProcess, {
+            ...vcsProcess,
+            run: (input) =>
+              vcsProcess
+                .run(input)
+                .pipe(
+                  Effect.map((result) =>
+                    input.args.includes("status")
+                      ? { ...result, stdout: "!! [a].log\0", stdoutTruncated: true }
+                      : result,
+                  ),
+                ),
+          }),
+          Effect.provide(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer),
+        );
+        const { entries } = yield* workspaceEntries.list({ cwd, directoryPath: "" });
+        expect(entries.toSorted((a, b) => a.path.localeCompare(b.path))).toEqual([
+          { path: ".gitignore", kind: "file" },
+          { path: "[a].log", kind: "file" },
+          { path: "[z].log", kind: "file" },
+          { path: "plain.log", kind: "file", ignored: true },
+        ]);
       }),
     );
 
