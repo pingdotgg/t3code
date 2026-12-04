@@ -8269,7 +8269,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? page.items.filter((row) => isConversationHistoryItem(row.item))
               : page.items;
             const projectedBytes = new WeakMap<OrchestrationV2ProjectedTurnItem, number>();
-            const materializeJump = Effect.gen(function* () {
+            const materializeBounded = Effect.gen(function* () {
               if (candidates.length === 0) return [];
               const sources = yield* encodeSources(candidates);
               const sizes = yield* sql<{ thread_id: string; turn_item_id: string; bytes: number }>`
@@ -8310,8 +8310,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }
               return loaded.reverse();
             });
-            const jumping = retainEntryId !== undefined && workMode !== "work";
-            const items = yield* jumping ? materializeJump : materialize(candidates);
+            const items = yield* materializeBounded;
             const beforeStart = items[0]?.position ?? page.items[0]?.canonicalPosition;
             const beforePage =
               beforeStart === undefined
@@ -8343,12 +8342,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               snapshotSequence,
               policy,
               prefix: pass2Prefix,
-              ...(jumping
-                ? {
-                    rowEncodedBytes: (row) =>
-                      projectedBytes.get(row) ?? projectedRowEncodedBytes(row),
-                  }
-                : {}),
+              rowEncodedBytes: (row) => projectedBytes.get(row) ?? projectedRowEncodedBytes(row),
             });
             const requests =
               workMode === "work"

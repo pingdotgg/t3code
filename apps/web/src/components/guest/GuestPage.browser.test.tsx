@@ -621,4 +621,71 @@ describe("GuestPage", () => {
     expect(requests).toBe(2);
     expect(screen.container.textContent).not.toContain("Stale reply");
   });
+
+  it("reports an error when a guest history page does not advance the cursor", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const prompt: OrchestrationV2TurnItem = {
+      ...itemBase("prompt-0", 0),
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "web",
+      messageId: MessageId.make("prompt-0"),
+      inputIntent: "turn_start",
+      text: "Recovered earlier prompt",
+      attachments: [],
+    };
+    const row = (item: OrchestrationV2TurnItem) => ({
+      position: 0,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+    });
+    let requests = 0;
+    using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith(`${GUEST_HISTORY_ROUTE}?`)) {
+        requests += 1;
+        const page: OrchestrationV2ThreadHistoryPage =
+          requests === 1
+            ? {
+                snapshotSequence: 1,
+                items: [],
+                nextCursor: "cursor-1",
+                hasMoreHistory: true,
+              }
+            : {
+                snapshotSequence: 1,
+                items: [row(prompt)],
+                nextCursor: null,
+                hasMoreHistory: false,
+              };
+        return new Response(encodeHistoryPage(page), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(null, { status: 204 });
+    });
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(
+        fakeEventSource(
+          opening([run("run-1", 1, "completed")], [reply("tail", 2, "Latest reply")], "cursor-1"),
+        ) as never,
+      );
+    await using screen = await render(<GuestPage />);
+    await expect.element(screen.getByText("Latest reply")).toBeInTheDocument();
+
+    const loadButton = screen.getByRole("button", { name: "Load earlier turns" });
+    await userEvent.click(loadButton);
+    await expect
+      .element(screen.getByText("Could not load earlier turns. Try again."))
+      .toBeInTheDocument();
+    await expect.element(loadButton).toBeEnabled();
+
+    await userEvent.click(loadButton);
+    await expect.element(screen.getByText("Recovered earlier prompt")).toBeInTheDocument();
+    expect(requests).toBe(2);
+  });
 });

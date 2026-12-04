@@ -285,16 +285,19 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
       const result = await fetchGuestHistoryPage(shareId, cursor);
       if (snapshotGenRef.current !== startGen) return;
       if (typeof result === "string") {
-        setHistoryLoad((current) => (current === request ? { ...request, error: result } : current));
+        setHistoryLoad((current) =>
+          current === request ? { ...request, error: result } : current,
+        );
+        return;
+      }
+      if (result.hasMoreHistory && result.nextCursor === cursor) {
+        const error = m(msg("Could not load earlier turns. Try again."));
+        setHistoryLoad((current) => (current === request ? { ...request, error } : current));
         return;
       }
       dispatch({ type: "history-page", cursor, page: result });
-      if (
-        !shouldContinueLoadingEarlierHistory(result) ||
-        result.nextCursor === null ||
-        result.nextCursor === cursor
-      ) {
-        setHistoryLoad(null);
+      if (!shouldContinueLoadingEarlierHistory(result) || result.nextCursor === null) {
+        setHistoryLoad((current) => (current === request ? null : current));
         return;
       }
       cursor = result.nextCursor;
