@@ -73,43 +73,42 @@ export const makeStaleWhileRevalidate = Effect.fn("StaleWhileRevalidate.make")(f
     Ref.get(state).pipe(Effect.map((entry) => (entry._tag === "Ready" ? entry.value : fallback)));
 
   // `settled` joins or claims an expired entry's refresh and waits for that one attempt.
-  const lookup = (settled: boolean) =>
-    Effect.gen(function* () {
-      const now = yield* Clock.monotonicTimeNanos;
-      // Claiming a scan and starting it are one uninterruptible step: a caller
-      // interrupted between them would leave a claimed scan that never runs.
-      const result = yield* Ref.modify(
-        state,
-        (entry): readonly [readonly [Effect.Effect<unknown>, Effect.Effect<A>], Entry<A>] => {
-          switch (entry._tag) {
-            case "Empty": {
-              const scan = Deferred.makeUnsafe<A>();
-              return [[firstScan(scan), Deferred.await(scan)], { _tag: "Scanning", scan }];
-            }
-            case "Scanning":
-              return [[Effect.void, Deferred.await(entry.scan)], entry];
-            case "Ready": {
-              const awaitRefresh = (pending: Deferred.Deferred<void>) =>
-                settled
-                  ? Deferred.await(pending).pipe(Effect.andThen(currentValue(entry.value)))
-                  : Effect.succeed(entry.value);
-              if (entry.refresh !== undefined) {
-                return [[Effect.void, awaitRefresh(entry.refresh)], entry];
-              }
-              if (entry.expiresAtNanos > now) {
-                return [[Effect.void, Effect.succeed(entry.value)], entry];
-              }
-              const pending = Deferred.makeUnsafe<void>();
-              return [[refresh, awaitRefresh(pending)], { ...entry, refresh: pending }];
-            }
+  const lookup = Effect.fn("StaleWhileRevalidate.lookup")(function* (settled: boolean) {
+    const now = yield* Clock.monotonicTimeNanos;
+    // Claiming a scan and starting it are one uninterruptible step: a caller
+    // interrupted between them would leave a claimed scan that never runs.
+    const result = yield* Ref.modify(
+      state,
+      (entry): readonly [readonly [Effect.Effect<unknown>, Effect.Effect<A>], Entry<A>] => {
+        switch (entry._tag) {
+          case "Empty": {
+            const scan = Deferred.makeUnsafe<A>();
+            return [[firstScan(scan), Deferred.await(scan)], { _tag: "Scanning", scan }];
           }
-        },
-      ).pipe(
-        Effect.flatMap(([start, result]) => Effect.as(start, result)),
-        Effect.uninterruptible,
-      );
-      return yield* result;
-    });
+          case "Scanning":
+            return [[Effect.void, Deferred.await(entry.scan)], entry];
+          case "Ready": {
+            const awaitRefresh = (pending: Deferred.Deferred<void>) =>
+              settled
+                ? Deferred.await(pending).pipe(Effect.andThen(currentValue(entry.value)))
+                : Effect.succeed(entry.value);
+            if (entry.refresh !== undefined) {
+              return [[Effect.void, awaitRefresh(entry.refresh)], entry];
+            }
+            if (entry.expiresAtNanos > now) {
+              return [[Effect.void, Effect.succeed(entry.value)], entry];
+            }
+            const pending = Deferred.makeUnsafe<void>();
+            return [[refresh, awaitRefresh(pending)], { ...entry, refresh: pending }];
+          }
+        }
+      },
+    ).pipe(
+      Effect.flatMap(([start, result]) => Effect.as(start, result)),
+      Effect.uninterruptible,
+    );
+    return yield* result;
+  });
   const read = lookup(false);
   const settled = lookup(true);
 
