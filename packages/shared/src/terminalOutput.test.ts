@@ -380,6 +380,7 @@ describe("appendTerminalOutput under adversarial output", () => {
       }
     }
     expect(feed(["abcdef", "\rX"], 3).text).toBe(feed(["abcdef\rX"], 3).text);
+    expect(feed(["a\r\u0301", "a"]).text).toBe("\u0301a");
   });
 });
 
