@@ -75,7 +75,18 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   hiddenThreads: readonly EnvironmentThreadShell[];
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
-  onFolderDrag?: ((group: SidebarProjectSnapshot | null) => void) | undefined;
+  drag?:
+    | {
+        effectAllowed: "copy" | "move" | "copyMove";
+        onChange: (group: SidebarProjectSnapshot | null) => void;
+      }
+    | undefined;
+  orderDrop?:
+    | {
+        canDrop: (target: SidebarProjectSnapshot) => boolean;
+        drop: (target: SidebarProjectSnapshot) => void;
+      }
+    | undefined;
   menu: ProjectFolderMenuActions;
 }) {
   const gt = useGT();
@@ -97,6 +108,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       )
     : null;
   const [menuOpen, setMenuOpen] = useState(false);
+  const [orderDropTarget, setOrderDropTarget] = useState(false);
   // Null anchors the menu to its "…" button; a right-click anchors it at the pointer.
   const [menuAnchor, setMenuAnchor] = useState<MenuAnchor>(null);
   const handleContextMenu = (event: ReactMouseEvent) => {
@@ -121,14 +133,37 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         tabIndex={0}
         data-sidebar-row={rowId}
         aria-expanded={!collapsed}
-        draggable={props.onFolderDrag !== undefined}
+        draggable={props.drag !== undefined}
         onDragStart={(event) => {
-          if (!props.onFolderDrag) return;
-          event.dataTransfer.effectAllowed = "copy";
+          if (!props.drag) return;
+          event.dataTransfer.effectAllowed = props.drag.effectAllowed;
           event.dataTransfer.setData(SIDEBAR_PROJECT_FOLDER_DRAG_TYPE, "project");
-          props.onFolderDrag(group);
+          props.drag.onChange(group);
         }}
-        onDragEnd={() => props.onFolderDrag?.(null)}
+        onDragEnd={() => props.drag?.onChange(null)}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes(SIDEBAR_PROJECT_FOLDER_DRAG_TYPE)) return;
+          const allowed = props.orderDrop?.canDrop(group) === true;
+          setOrderDropTarget(allowed);
+          if (!allowed) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+        }}
+        onDragLeave={(event) => {
+          if (
+            event.relatedTarget instanceof Node &&
+            event.currentTarget.contains(event.relatedTarget)
+          )
+            return;
+          setOrderDropTarget(false);
+        }}
+        onDrop={(event) => {
+          setOrderDropTarget(false);
+          if (!event.dataTransfer.types.includes(SIDEBAR_PROJECT_FOLDER_DRAG_TYPE)) return;
+          if (!props.orderDrop?.canDrop(group)) return;
+          event.preventDefault();
+          props.orderDrop.drop(group);
+        }}
         onClick={() => props.onToggle(group)}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
@@ -137,7 +172,10 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           props.onToggle(group);
         }}
         onContextMenu={handleContextMenu}
-        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&[draggable=true]]:cursor-grab"
+        className={cn(
+          "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&[draggable=true]]:cursor-grab",
+          orderDropTarget && "ring-2 ring-inset ring-ring",
+        )}
       >
         <ProjectFavicon project={group} className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90">
