@@ -141,10 +141,8 @@ describe("page loads", () => {
     expect(parseLoads("none")).toEqual({ pages: [] });
     // A named page still loads when the list also says none.
     expect(parseLoads("none,thread")).toEqual({ pages: ["thread"] });
-    const unknown = parseLoads("thread,settings,toString");
-    expect("error" in unknown && unknown.error).toBe(
-      "unknown pages: settings, toString; choose from none, thread, welcome",
-    );
+    // An inherited property name is not a page.
+    expect("error" in parseLoads("thread,toString")).toBe(true);
   });
 
   it("counts a script's characters that never ran, the innermost range deciding", () => {

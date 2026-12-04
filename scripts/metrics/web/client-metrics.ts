@@ -616,7 +616,8 @@ const readLoad = (name: LoadPage) => `(() => {
   const ready = load.ready[${JSON.stringify(name)}];
   return {
     readyMs: Math.round(ready),
-    blockedMs: Math.round(load.long.filter(([start]) => start < ready).reduce((sum, [, duration]) => sum + Math.max(0, duration - 50), 0)),
+    // A task the content appeared in counts only up to that moment.
+    blockedMs: Math.round(load.long.reduce((sum, [start, duration]) => sum + Math.max(0, Math.min(start + duration, ready) - start - 50), 0)),
   };
 })()`;
 const LoadReading = Schema.Struct({ readyMs: Schema.Number, blockedMs: Schema.Number });
@@ -680,6 +681,10 @@ const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
         started = requests.size;
       }
       const scripts = [...requests.values()].filter((entry) => entry.script);
+      const unfinished = scripts.filter((entry) => !entry.done).length;
+      if (unfinished > 0) {
+        throw new Error(`${unfinished} scripts were still loading 20 s after the content showed`);
+      }
       return {
         requests: requests.size,
         scripts: scripts.length,
