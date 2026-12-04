@@ -2633,6 +2633,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.guest-share-updated": {
               const payloadJson = yield* encodeThreadPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
+              const settledAt = nullableStringField(payload, "settledAt");
+              if (
+                event.type === "thread.settled" &&
+                event.payload.settledOverride === "settled" &&
+                event.payload.worktreePath !== null &&
+                settledAt !== null
+              ) {
+                // Queued with the settlement so a stop before its event is handled still runs the
+                // settle script on restart. A re-emitted settlement keeps its settledAt and is skipped.
+                yield* sql`
+                  INSERT INTO pending_settle_scripts (thread_id, settled_at)
+                  SELECT ${event.threadId}, ${settledAt}
+                  WHERE NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_threads
+                    WHERE thread_id = ${event.threadId}
+                      AND json_extract(payload_json, '$.settledAt') = ${settledAt}
+                  )
+                  ON CONFLICT (thread_id) DO UPDATE SET settled_at = excluded.settled_at
+                `;
+              }
               yield* sql`
               INSERT INTO orchestration_v2_projection_threads (
                 thread_id,
