@@ -100,7 +100,9 @@ it("shows the titled preview inside and outside search results from a collapsed 
     ).toBe(second.title);
   });
   await act(() =>
-    document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", bubbles: true })),
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }),
+    ),
   );
   await vi.waitFor(() => {
     expect(document.querySelector('body > div[aria-hidden="true"].pointer-events-none')).toBeNull();
