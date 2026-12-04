@@ -205,3 +205,48 @@ it.effect("removing a key while a catalog read is pending prevents the upload", 
     expect(exit._tag).toBe("Failure");
   }),
 );
+
+it.effect("silence filtering trims silent audio before an OpenRouter upload", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async (input) =>
+      new URL(String(input)).pathname.endsWith("/models")
+        ? Response.json({ data: [{ id: "acme/transcribe-1" }] })
+        : Response.json({ text: "hello" }),
+    );
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+        ),
+      ),
+    );
+    yield* service.setKey("openrouter", Redacted.make("router-key"));
+    const samples = new Float32Array(16_000 * 5);
+    for (let index = 32_000; index < 48_000; index++)
+      samples[index] = 0.5 * Math.sin((2 * Math.PI * 220 * index) / 16_000);
+    const uploadedBytes = (speechSilenceFiltering: boolean) =>
+      Effect.gen(function* () {
+        upstream.mockClear();
+        yield* service
+          .transcribe(
+            "openrouter",
+            new Uint8Array(samples.buffer),
+            { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechSilenceFiltering },
+            "acme/transcribe-1",
+          )
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+        const [, init] = upstream.mock.calls.find(([url]) =>
+          String(url).endsWith("/audio/transcriptions"),
+        )!;
+        const body = JSON.parse(yield* Effect.promise(() => new Response(init!.body).text())) as {
+          input_audio: { data: string };
+        };
+        return Buffer.from(body.input_audio.data, "base64").byteLength;
+      });
+    const untrimmed = yield* uploadedBytes(false);
+    expect(untrimmed).toBe(44 + samples.length * 2);
+    expect(yield* uploadedBytes(true)).toBeLessThan(untrimmed);
+  }),
+);
