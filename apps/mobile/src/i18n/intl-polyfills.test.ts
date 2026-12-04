@@ -1,7 +1,8 @@
 import * as NodeModule from "node:module";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
-vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
+const platform = vi.hoisted(() => ({ OS: "android" }));
+vi.mock("react-native", () => ({ Platform: platform }));
 
 const native = {
   localeCompare: String.prototype.localeCompare,
@@ -23,6 +24,7 @@ function restoreIntlProperty(
 
 describe("intl-polyfills", () => {
   beforeAll(async () => {
+    Reflect.deleteProperty(Intl, "PluralRules");
     await import("./intl-polyfills");
   });
   afterAll(() => {
@@ -50,6 +52,12 @@ describe("intl-polyfills", () => {
     expect(new Intl.PluralRules("pl").select(2)).toBe("few");
   });
 
+  it("registers Turkish plural rules when Intl.PluralRules is missing", () => {
+    expect(Intl.PluralRules.supportedLocalesOf(["tr"])).toEqual(["tr"]);
+    const rules = new Intl.PluralRules("tr");
+    expect([0, 1, 2].map((count) => rules.select(count))).toEqual(["other", "one", "other"]);
+  });
+
   it("keeps different Intl.Locale objects apart", () => {
     const date = new Date(Date.UTC(2026, 0, 31, 12));
     const options = { month: "long", timeZone: "UTC" } as const;
@@ -63,6 +71,48 @@ describe("intl-polyfills", () => {
     expect(date.toLocaleString("en-US", options)).toBe("09 AM");
   });
 
+  it("preserves explicit collation options on Android", () => {
+    expect("z".localeCompare("a")).toBe(new Intl.Collator().compare("z", "a"));
+    expect("ä".localeCompare("a", "de", { sensitivity: "base" })).toBe(0);
+    expect("ä".localeCompare("a", "sv", { sensitivity: "base" })).toBeGreaterThan(0);
+  });
+
+  it("preserves native date and time defaults, styles, and explicit fields", () => {
+    const date = new Date(Date.UTC(2026, 0, 31, 9, 23, 17));
+    const locale = "en-US";
+    const options = { timeZone: "UTC" } as const;
+    const dateStyle = { ...options, dateStyle: "long" } as const;
+    const timeStyle = { ...options, timeStyle: "short" } as const;
+    const fields = { ...options, hour: "2-digit" } as const;
+
+    expect(date.toLocaleDateString(locale, options)).toBe(
+      native.toLocaleDateString.call(date, locale, options),
+    );
+    expect(date.toLocaleTimeString(locale, options)).toBe(
+      native.toLocaleTimeString.call(date, locale, options),
+    );
+    expect(date.toLocaleDateString(locale, dateStyle)).toBe(
+      native.toLocaleDateString.call(date, locale, dateStyle),
+    );
+    expect(date.toLocaleTimeString(locale, timeStyle)).toBe(
+      native.toLocaleTimeString.call(date, locale, timeStyle),
+    );
+    const laterDate = new Date(Date.UTC(2026, 0, 31, 10, 23, 17));
+    expect(laterDate.toLocaleTimeString(locale, fields)).toBe(
+      native.toLocaleTimeString.call(laterDate, locale, fields),
+    );
+    expect(date.toLocaleTimeString(locale, fields)).toBe(
+      native.toLocaleTimeString.call(date, locale, fields),
+    );
+
+    expect(() => date.toLocaleDateString(locale, timeStyle)).toThrow(TypeError);
+    expect(() => date.toLocaleTimeString(locale, dateStyle)).toThrow(TypeError);
+    const invalidDate = new Date(NaN);
+    expect(invalidDate.toLocaleString(locale, options)).toBe(
+      native.toLocaleString.call(invalidDate, locale, options),
+    );
+  });
+
   it("follows a device time zone change", () => {
     const date = new Date(Date.UTC(2026, 0, 31, 12));
     process.env.TZ = "UTC";
@@ -71,4 +121,21 @@ describe("intl-polyfills", () => {
     expect(date.toLocaleTimeString("en-US")).not.toBe(utc);
     expect(date.toLocaleTimeString("en-US")).toBe(native.toLocaleTimeString.call(date, "en-US"));
   });
+});
+
+it("leaves native collation and date formatting methods in place on iOS", async () => {
+  platform.OS = "ios";
+  vi.resetModules();
+  try {
+    await import("./intl-polyfills");
+    expect(String.prototype.localeCompare).toBe(native.localeCompare);
+    expect(Date.prototype.toLocaleString).toBe(native.toLocaleString);
+    expect(Date.prototype.toLocaleDateString).toBe(native.toLocaleDateString);
+    expect(Date.prototype.toLocaleTimeString).toBe(native.toLocaleTimeString);
+  } finally {
+    platform.OS = "android";
+    restoreIntlProperty("DisplayNames", native.displayNames);
+    restoreIntlProperty("PluralRules", native.pluralRules);
+    vi.resetModules();
+  }
 });

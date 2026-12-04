@@ -64,6 +64,29 @@ describe("subscription widget snapshots", () => {
     expect(snapshot.url).toBe(deepLink);
     expect(JSON.stringify(snapshot)).not.toContain("private@example.com");
   });
+  it("formats widget reset times in the displayed regional locale", () => {
+    const snapshot = buildSubscriptionUsageSnapshot(
+      presentations(),
+      deepLink,
+      6,
+      undefined,
+      "tr-TR",
+    );
+    const resetAt = new Date(window.resetsAt);
+    const firstWindow = snapshot.providers[0]?.windows[0];
+    expect(snapshot.locale).toBe("tr-TR");
+    expect(firstWindow?.reset).toContain(
+      resetAt.toLocaleString("tr-TR", {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      }),
+    );
+    expect(firstWindow?.accounts?.[0]?.reset).toBe(
+      resetAt.toLocaleTimeString("tr-TR", { hour: "numeric", minute: "2-digit" }),
+    );
+  });
   it("splits a pooled window by account without exposing emails", () => {
     const claude = (id: string, overrides: Partial<ServerProvider>) =>
       provider({

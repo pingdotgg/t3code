@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import * as DateTime from "effect/DateTime";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { msg, plural, part as gtPart } from "gt-react";
+import { msg, plural, part as gtPart, type Msg } from "gt-react";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
@@ -413,6 +413,21 @@ export function isServerNetworkAccessible(input: {
 
 export function isTailscaleHttpsEndpoint(endpoint: AdvertisedEndpoint): boolean {
   return endpoint.id.startsWith("tailscale-magicdns:");
+}
+
+export function endpointDisplayLabel(
+  endpoint: AdvertisedEndpoint,
+  resolve: (message: string | Msg) => string,
+): string {
+  if (endpoint.source === "desktop-core") {
+    if (endpoint.id.startsWith("desktop-loopback:")) return resolve(msg("This machine"));
+    if (endpoint.id.startsWith("desktop-lan:")) return resolve(msg("Local network"));
+  }
+  if (endpoint.provider.id === "manual" && endpoint.id.startsWith("manual:")) {
+    if (endpoint.label === "Custom HTTPS") return resolve(msg("Custom HTTPS"));
+    if (endpoint.label === "Custom endpoint") return resolve(msg("Custom endpoint"));
+  }
+  return endpoint.label;
 }
 
 export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): string {

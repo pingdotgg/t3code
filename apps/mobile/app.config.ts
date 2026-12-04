@@ -2,6 +2,7 @@ import type { ExpoConfig } from "expo/config";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import gtConfig from "./gt.config.json" with { type: "json" };
 
 type AppVariant = "development" | "preview" | "production";
 
@@ -243,6 +244,7 @@ const config: ExpoConfig = {
   name: variant.appName,
   slug: "t3-code",
   platforms: ["ios", "android"],
+  locales: { tr: "./locales/tr.json" },
   scheme: variant.scheme,
   version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.1",
   runtimeVersion: {
@@ -274,6 +276,12 @@ const config: ExpoConfig = {
       "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
     },
     infoPlist: {
+      // GT ships these catalogs; iOS lists them in the per-app Language setting and localizes
+      // system UI to match. GT's "zh" catalog is Simplified Chinese.
+      CFBundleLocalizations: [gtConfig.defaultLocale, ...gtConfig.locales].map((locale) =>
+        locale === "zh" ? "zh-Hans" : locale,
+      ),
+      CFBundleAllowMixedLocalizations: true,
       UISupportedInterfaceOrientations: [
         "UIInterfaceOrientationPortrait",
         "UIInterfaceOrientationLandscapeLeft",

@@ -10,7 +10,11 @@ describe("resolveWebLocaleSelection", () => {
     ["system", ["zh-TW", "en-GB"], "en", undefined],
     ["en", ["en-GB"], "en", undefined],
     ["en", ["de-DE"], "en", "en"],
+    ["en", [], "en", "en"],
     ["de", ["en-US"], "de", "de"],
+    ["tr", ["en-US"], "tr", "tr"],
+    ["system", ["tr-TR", "en-US"], "tr", undefined],
+    ["unknown", ["nl-NL", "tr-TR"], "tr", undefined],
   ] as const)("%s with browser languages %j", (language, browserLocales, catalog, formatting) => {
     expect(resolveWebLocaleSelection(language, browserLocales)).toEqual({
       catalogLocale: catalog,

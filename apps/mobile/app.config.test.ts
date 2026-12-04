@@ -1,8 +1,12 @@
+// @effect-diagnostics nodeBuiltinImport:off - read the strings packaged in the widget extension.
+import * as NodeFS from "node:fs";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-association.json";
 import assetLinks from "../web/public/.well-known/assetlinks.json";
+import gtConfig from "./gt.config.json";
+import turkish from "./locales/tr.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
@@ -44,4 +48,43 @@ it.each([
     { scheme: "https", host, pathPrefix: "/threads/" },
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+});
+
+it("lists every GT catalog language as an iOS localization", async () => {
+  const config = await loadConfig("production");
+  const localizations: Array<string> = config.ios?.infoPlist?.CFBundleLocalizations;
+  expect(localizations).toHaveLength(gtConfig.locales.length + 1);
+  expect(localizations).toEqual(expect.arrayContaining(["en", "tr", "pt-BR", "zh-Hans"]));
+  // Apple identifies Chinese localizations by script, so GT's Simplified "zh" must be "zh-Hans".
+  expect(localizations).not.toContain("zh");
+});
+
+it("registers Turkish system strings and translates the generated widget configuration title", async () => {
+  const config = await loadConfig("production");
+  expect(config.locales?.tr).toBe("./locales/tr.json");
+  const widgetsPlugin = config.plugins?.find(
+    (plugin) => Array.isArray(plugin) && plugin[0] === "expo-widgets",
+  );
+  if (!Array.isArray(widgetsPlugin)) throw new Error("Missing expo-widgets plugin");
+  const { widgets } = widgetsPlugin[1] as {
+    widgets: Array<{
+      name: string;
+      displayName: string;
+      ios?: { configuration?: { title: string } };
+    }>;
+  };
+  const usage = widgets.find((widget) => widget.name === "SubscriptionUsage");
+  expect(usage).toBeDefined();
+  if (!usage?.ios?.configuration) throw new Error("Missing iOS usage widget configuration");
+  const gallery = NodeFS.readFileSync(
+    new URL("./locales/widgets/tr.lproj/Localizable.strings", import.meta.url),
+    "utf8",
+  );
+  expect(gallery).toContain(
+    `"${usage.displayName}" = "${turkish.android.subscription_usage_display_name}";`,
+  );
+  // Expo appends this suffix when it generates the App Intent's localized title.
+  expect(gallery).toContain(
+    `"${usage.ios.configuration.title} Configuration" = "Abonelik kullanımı ayarları";`,
+  );
 });

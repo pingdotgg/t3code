@@ -54,6 +54,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
         track: material.surfaceVariant,
         error: material.error,
       };
+  const percent = new Intl.NumberFormat(props.locale, { style: "percent" });
   // English until the app publishes its first snapshot in the UI language.
   const text = props.text ?? {
     refresh: "Open T3 to refresh",
@@ -215,7 +216,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
               maxLines={1}
               style={{ fontSize: 10, fontWeight: "bold" }}
             >
-              {`${account.remaining}%`}
+              {percent.format(account.remaining / 100)}
             </Text>
           </Row>
         ) : null}
@@ -263,7 +264,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
       maxLines={1}
       style={{ fontSize, fontWeight: "bold" }}
     >
-      {`${remaining}%`}
+      {percent.format(remaining / 100)}
     </Text>
   );
 
@@ -351,7 +352,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           {props.checkedAt
             ? text.asOf.replace(
                 "{time}",
-                new Date(props.checkedAt).toLocaleString(undefined, {
+                new Date(props.checkedAt).toLocaleString(props.locale, {
                   hour: "numeric",
                   minute: "2-digit",
                   month: "short",

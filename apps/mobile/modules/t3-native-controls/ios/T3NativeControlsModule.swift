@@ -1,3 +1,4 @@
+import T3NativeLocalization
 import AVFoundation
 import ExpoModulesCore
 import Photos
@@ -17,6 +18,9 @@ public final class T3NativeControlsModule: Module {
 
   public func definition() -> ModuleDefinition {
     Events("videoPlaybackChange")
+    Function("setDisplayedLocale") { (locale: String) in
+      T3NativeStrings.setLocale(locale)
+    }
     Constants {
       if #available(iOS 26.0, *) {
         return [
@@ -288,7 +292,7 @@ public final class T3NativeControlsModule: Module {
       throw NSError(
         domain: "T3NativeVideo",
         code: 2,
-        userInfo: [NSLocalizedDescriptionKey: "The video preview is no longer available."]
+        userInfo: [NSLocalizedDescriptionKey: T3NativeStrings.text("The video preview is no longer available.")]
       )
     }
     let presentation = T3NativeVideoPresentation(
@@ -349,7 +353,7 @@ public final class T3NativeControlsModule: Module {
         promise.reject(NSError(
           domain: "T3NativePhotos",
           code: 1,
-          userInfo: [NSLocalizedDescriptionKey: "Allow T3 Code to add photos in Settings."]
+          userInfo: [NSLocalizedDescriptionKey: T3NativeStrings.text("Allow T3 Code to add photos in Settings.")]
         ))
         return
       }
@@ -366,7 +370,9 @@ public final class T3NativeControlsModule: Module {
           promise.reject(error ?? NSError(
             domain: "T3NativePhotos",
             code: 2,
-            userInfo: [NSLocalizedDescriptionKey: isVideo ? "Photos could not save this video." : "Photos could not save this image."]
+            userInfo: [NSLocalizedDescriptionKey: isVideo
+              ? T3NativeStrings.text("Photos could not save this video.")
+              : T3NativeStrings.text("Photos could not save this image.")]
           ))
         }
       })
@@ -378,7 +384,7 @@ public final class T3NativeControlsModule: Module {
       throw NSError(
         domain: "T3NativePresentation",
         code: 2,
-        userInfo: [NSLocalizedDescriptionKey: "The presenting screen is no longer open."]
+        userInfo: [NSLocalizedDescriptionKey: T3NativeStrings.text("The presenting screen is no longer open.")]
       )
     }
     try presentFileShare(

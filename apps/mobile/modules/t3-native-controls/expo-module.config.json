@@ -1,6 +1,8 @@
 {
   "platforms": ["apple", "android"],
   "apple": {
+    "podspecPath": ["ios/T3NativeControls.podspec", "localization/T3NativeLocalization.podspec"],
+    "swiftModuleName": "T3NativeControls",
     "modules": ["T3NativeControlsModule", "T3KeyboardCommandsModule"],
     "appDelegateSubscribers": [
       "T3WorkspaceOrientationSubscriber",

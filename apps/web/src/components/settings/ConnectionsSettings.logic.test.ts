@@ -1,9 +1,11 @@
 import { type DesktopWslState, EnvironmentId } from "@t3tools/contracts";
 import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
+import type { Msg } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   applyWslEnableSelection,
   endpointDefaultPreferenceKey,
+  endpointDisplayLabel,
   formatAccessTimestamp,
   isServerNetworkAccessible,
   parseManualDesktopSshTarget,
@@ -199,6 +201,34 @@ describe("selectQrEndpointOption", () => {
     expect(selectQrEndpointOption(options, "tailscale-ip:gone", "nope")?.id).toBe(
       "tailscale-ip:http://100.84.12.7:4780",
     );
+  });
+});
+
+describe("endpointDisplayLabel", () => {
+  const mark = (message: string | Msg) => `[${String(message)}]`;
+
+  it("translates built-in names and keeps saved preference keys in English", () => {
+    const lan = createAdvertisedEndpoint({
+      id: "desktop-lan:http://192.168.1.42:4780",
+      label: "Local network",
+      provider: { id: "desktop-core", label: "Desktop", kind: "core", isAddon: false },
+      httpBaseUrl: "http://192.168.1.42:4780",
+      reachability: "lan",
+      source: "desktop-core",
+    });
+    expect(endpointDisplayLabel(lan, mark)).toBe("[Local network]");
+    expect(endpointDefaultPreferenceKey(lan)).toBe("desktop-core:lan:http");
+
+    const manual = createAdvertisedEndpoint({
+      id: "manual:https://box.example.org",
+      label: "Custom HTTPS",
+      provider: { id: "manual", label: "Manual", kind: "manual", isAddon: false },
+      httpBaseUrl: "https://box.example.org",
+      reachability: "public",
+      source: "user",
+    });
+    expect(endpointDisplayLabel(manual, mark)).toBe("[Custom HTTPS]");
+    expect(endpointDefaultPreferenceKey(manual)).toContain("Custom HTTPS");
   });
 });
 
