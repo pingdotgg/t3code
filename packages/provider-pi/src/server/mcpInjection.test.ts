@@ -148,6 +148,14 @@ describe("pi T3 MCP injection", () => {
     assert.deepInclude(resolvePiLaunchArgs("--plan @instructions.md"), { ok: false });
   });
 
+  it("rejects a positional prompt after --no-mcp, which takes no value", () => {
+    assert.deepInclude(resolvePiLaunchArgs("--no-mcp 'fix the bug'"), {
+      ok: false,
+      message: "Pi launch arguments cannot include positional prompt 'fix the bug'.",
+    });
+    assert.deepEqual(resolvePiLaunchArgs("--no-mcp"), { ok: true, args: ["--no-mcp"] });
+  });
+
   it("rejects --provider without --model, which Pi 1.0 refuses at startup", () => {
     const rejection = {
       ok: false,

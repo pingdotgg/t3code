@@ -3,11 +3,15 @@ import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Signature from "effect/crypto/Signature";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -418,9 +422,32 @@ export const CodexDriver: ProviderDriver<
         );
 
     // `codex login` and `codex logout` rewrite auth.json outside T3.
+    // A missing home cannot be watched, so wait for it, watch it, and recheck once that watch
+    // is ready: a login written before then produces no event.
+    const authChanges = (
+      recheckWhenReady: boolean,
+    ): Stream.Stream<unknown, PlatformError.PlatformError> =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const ready = yield* Deferred.make<void>();
+          const changes = fileSystem
+            .watch(accountKey, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) })
+            .pipe(Stream.filter((event) => pathService.basename(event.path) === "auth.json"));
+          return recheckWhenReady
+            ? Stream.merge(changes, Stream.fromEffect(Deferred.await(ready)))
+            : changes;
+        }),
+      ).pipe(
+        Stream.catchReason("PlatformError", "NotFound", () =>
+          Stream.fromEffect(
+            fileSystem
+              .exists(accountKey)
+              .pipe(Effect.repeat({ until: Boolean, schedule: Schedule.spaced("1 second") })),
+          ).pipe(Stream.drain, Stream.concat(Stream.suspend(() => authChanges(true)))),
+        ),
+      );
     if (effectiveConfig.enabled) {
-      yield* fileSystem.watch(accountKey).pipe(
-        Stream.filter((event) => pathService.basename(event.path) === "auth.json"),
+      yield* authChanges(false).pipe(
         Stream.debounce(Duration.millis(250)),
         Stream.runForEach(() =>
           codexHelper.invalidateAll.pipe(
@@ -428,7 +455,6 @@ export const CodexDriver: ProviderDriver<
             Effect.ignoreCause({ log: true }),
           ),
         ),
-        Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
         Effect.ignoreCause({ log: true }),
         Effect.forkScoped,
       );
