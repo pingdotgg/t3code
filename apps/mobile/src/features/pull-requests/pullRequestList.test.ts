@@ -501,6 +501,17 @@ describe("pullRequestFilterChoices", () => {
       }),
     ).toEqual(["am\u00e9lioration"]);
   });
+
+  it("keeps matching a decomposed loaded value by the letters before its combining mark", () => {
+    expect(
+      pullRequestFilterChoices({
+        selected: [],
+        suggestions: ["cafe\u0301"],
+        hosted: [],
+        query: "cafe",
+      }),
+    ).toEqual(["cafe\u0301"]);
+  });
 });
 
 describe("pullRequestProjectChoices", () => {

@@ -1118,6 +1118,12 @@ describe("filter picker choices", () => {
     expect(pullRequestLabelChoices(labels, [], "ame\u0301lioration")).toEqual(labels);
   });
 
+  it("keeps matching a decomposed loaded label by the letters before its combining mark", () => {
+    const labels = [{ name: "cafe\u0301", color: null, count: 1 }];
+
+    expect(pullRequestLabelChoices(labels, [], "cafe")).toEqual(labels);
+  });
+
   it("restores a selected label's color and count from loaded facets or host labels", () => {
     const loaded = [{ name: "bug", color: "d73a4a", count: 5 }];
     const hosted = [{ name: "size:XL", color: "d93f0b" }];

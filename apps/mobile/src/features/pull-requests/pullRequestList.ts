@@ -375,9 +375,13 @@ export function pullRequestFilterChoices(input: {
   readonly hosted: readonly string[];
   readonly query: string;
 }): readonly string[] {
-  const needle = foldPullRequestCompletionSearch(input.query.trim());
-  const loaded = input.suggestions.filter((value) =>
-    foldPullRequestCompletionSearch(value).includes(needle),
+  const plain = input.query.trim().toLowerCase();
+  const folded = foldPullRequestCompletionSearch(input.query.trim());
+  // Folding alone composes a stored "cafe\u0301" into "café", which "cafe" no longer reaches.
+  const loaded = input.suggestions.filter(
+    (value) =>
+      value.toLowerCase().includes(plain) ||
+      foldPullRequestCompletionSearch(value).includes(folded),
   );
   return distinctIgnoringCase([
     ...input.selected,
