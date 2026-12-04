@@ -13,10 +13,11 @@ import {
   type GitHubAuthTokens,
   type GitHubDeviceCodeResponse,
 } from "@t3tools/shared/mtalk/githubApp";
+import * as Clipboard from "expo-clipboard";
 import * as SecureStore from "expo-secure-store";
 import { T, useGT, Var } from "gt-react-native";
-import { useCallback, useEffect, useState } from "react";
-import { Linking, Pressable, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AppState, Linking, Pressable, View } from "react-native";
 
 import { AppText as Text, AppTextInput } from "../components/ui/AppText";
 import { buildPairingUrl } from "../features/connection/pairing";
@@ -57,6 +58,11 @@ export function GitHubFleetSection(props: {
   const [connectingEnvId, setConnectingEnvId] = useState<string | null>(null);
   const [connectingAll, setConnectingAll] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [pollingNow, setPollingNow] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const pollIntervalSecRef = useRef(6);
+  const lastPollAtRef = useRef(0);
+  const pollInFlightRef = useRef(false);
 
   const completeSignIn = useCallback(
     async (activeClientId: string, nextTokens: GitHubAuthTokens) => {
@@ -125,41 +131,85 @@ export function GitHubFleetSection(props: {
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls GitHub App Device Flow while authorization is pending
+  const runSinglePoll = useCallback(
+    async (activeClientId: string, activeDeviceCode: string): Promise<"continue" | "done"> => {
+      if (pollInFlightRef.current) return "continue";
+      pollInFlightRef.current = true;
+      lastPollAtRef.current = Date.now();
+      setPollingNow(true);
+      try {
+        const res = await pollGitHubDeviceFlow({
+          clientId: activeClientId,
+          deviceCode: activeDeviceCode,
+        });
+        if (res.status === "authorized") {
+          setDeviceAuth(null);
+          await completeSignIn(activeClientId, res.tokens);
+          return "done";
+        }
+        if (res.status === "slow_down") {
+          pollIntervalSecRef.current = Math.max(pollIntervalSecRef.current + 5, res.interval + 1);
+          return "continue";
+        }
+        if (res.status === "expired" || res.status === "denied") {
+          setDeviceAuth(null);
+          setStatusError(
+            res.status === "expired" ? gt`GitHub sign-in expired.` : gt`GitHub sign-in was denied.`,
+          );
+          return "done";
+        }
+        return "continue";
+      } catch (err) {
+        setStatusError(err instanceof Error ? err.message : String(err));
+        return "continue";
+      } finally {
+        pollInFlightRef.current = false;
+        setPollingNow(false);
+      }
+    },
+    [completeSignIn, gt],
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls GitHub App Device Flow with slow_down backoff and immediate resume on iOS foreground
   useEffect(() => {
     if (!deviceAuth || !clientId.trim()) return;
     let cancelled = false;
-    const timer = setInterval(
-      () => {
-        void pollGitHubDeviceFlow({
-          clientId: clientId.trim(),
-          deviceCode: deviceAuth.deviceCode,
-        })
-          .then(async (res) => {
-            if (cancelled) return;
-            if (res.status === "authorized") {
-              setDeviceAuth(null);
-              await completeSignIn(clientId.trim(), res.tokens);
-            } else if (res.status === "expired" || res.status === "denied") {
-              setDeviceAuth(null);
-              setStatusError(
-                res.status === "expired"
-                  ? gt`GitHub sign-in expired.`
-                  : gt`GitHub sign-in was denied.`,
-              );
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const activeClientId = clientId.trim();
+    const activeDeviceCode = deviceAuth.deviceCode;
+    pollIntervalSecRef.current = Math.max(6, deviceAuth.interval + 1);
+
+    const scheduleNext = (delayMs?: number) => {
+      if (cancelled) return;
+      if (timer) clearTimeout(timer);
+      const waitMs = delayMs ?? pollIntervalSecRef.current * 1000;
+      timer = setTimeout(
+        () => {
+          void runSinglePoll(activeClientId, activeDeviceCode).then((outcome) => {
+            if (!cancelled && outcome === "continue") {
+              scheduleNext();
             }
-          })
-          .catch((err) => {
-            if (!cancelled) setStatusError(err instanceof Error ? err.message : String(err));
           });
-      },
-      Math.max(5, deviceAuth.interval) * 1000,
-    );
+        },
+        Math.max(0, waitMs),
+      );
+    };
+
+    scheduleNext();
+
+    const appStateSub = AppState.addEventListener("change", (nextState) => {
+      if (cancelled || nextState !== "active") return;
+      const elapsedMs = Date.now() - lastPollAtRef.current;
+      const minWaitMs = pollIntervalSecRef.current * 1000;
+      scheduleNext(elapsedMs >= minWaitMs ? 250 : minWaitMs - elapsedMs + 250);
+    });
+
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      if (timer) clearTimeout(timer);
+      appStateSub.remove();
     };
-  }, [deviceAuth, clientId, completeSignIn, gt]);
+  }, [deviceAuth, clientId, runSinglePoll]);
 
   const ensureFreshAccessToken = async (
     currentClientId: string,
@@ -182,9 +232,13 @@ export function GitHubFleetSection(props: {
     if (!clientId.trim()) return;
     setBusy(true);
     setStatusError(null);
+    setCopiedCode(false);
     try {
       const started = await startGitHubDeviceFlow(clientId.trim());
+      lastPollAtRef.current = Date.now();
       setDeviceAuth(started);
+      await Clipboard.setStringAsync(started.userCode).catch(() => {});
+      setCopiedCode(true);
       await Linking.openURL(started.verificationUri);
     } catch (err) {
       setStatusError(err instanceof Error ? err.message : String(err));
@@ -298,20 +352,62 @@ export function GitHubFleetSection(props: {
             ) : null}
 
             {deviceAuth ? (
-              <View className="gap-1.5 rounded-2xl bg-subtle p-4">
+              <View className="gap-3 rounded-2xl bg-subtle p-4">
                 <Text className="text-xs text-foreground-muted">
                   <T>Enter this code in GitHub to authorize:</T>
                 </Text>
-                <Text className="font-mono text-2xl font-t3-bold tracking-wider text-foreground">
-                  {deviceAuth.userCode}
-                </Text>
-                <Pressable onPress={() => void Linking.openURL(deviceAuth.verificationUri)}>
-                  <Text className="text-xs font-t3-medium text-accent underline">
-                    <T>
-                      Open <Var>{deviceAuth.verificationUri}</Var>
-                    </T>
+                <View className="flex-row items-center justify-between gap-2">
+                  <Text className="font-mono text-2xl font-t3-bold tracking-wider text-foreground">
+                    {deviceAuth.userCode}
+                  </Text>
+                  <Pressable
+                    onPress={() => {
+                      void Clipboard.setStringAsync(deviceAuth.userCode).then(() =>
+                        setCopiedCode(true),
+                      );
+                    }}
+                    className="rounded-full border border-border-subtle px-3 py-1.5"
+                  >
+                    <Text className="text-xs font-t3-medium text-foreground">
+                      {copiedCode ? gt`Copied` : gt`Copy code`}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                <Pressable
+                  disabled={pollingNow || busy}
+                  onPress={() => {
+                    if (!clientId.trim()) return;
+                    void runSinglePoll(clientId.trim(), deviceAuth.deviceCode);
+                  }}
+                  style={{
+                    backgroundColor: primaryBtnBg,
+                    opacity: pollingNow || busy ? 0.6 : 1,
+                  }}
+                  className="items-center rounded-full px-4 py-2.5"
+                >
+                  <Text style={{ color: primaryBtnText }} className="text-xs font-t3-semibold">
+                    {pollingNow || busy ? gt`Checking GitHub…` : gt`I authorized it, continue`}
                   </Text>
                 </Pressable>
+
+                <View className="flex-row items-center justify-between gap-2">
+                  <Pressable onPress={() => void Linking.openURL(deviceAuth.verificationUri)}>
+                    <Text className="text-xs font-t3-medium text-accent underline">
+                      <T>Open github.com/login/device</T>
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setDeviceAuth(null);
+                      setStatusError(null);
+                    }}
+                  >
+                    <Text className="text-xs text-foreground-muted underline">
+                      <T>Cancel</T>
+                    </Text>
+                  </Pressable>
+                </View>
               </View>
             ) : (
               <View className="gap-3">

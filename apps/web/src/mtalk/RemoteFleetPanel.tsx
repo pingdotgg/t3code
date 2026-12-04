@@ -214,40 +214,60 @@ export function RemoteFleetPanel() {
     };
   }, [primaryEnvironmentId, fetchTunnelStatus, fetchProfileStatus, refreshTick]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls GitHub Device Flow authorization while an active device code is pending
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls GitHub Device Flow authorization with slow_down backoff while pending
   useEffect(() => {
     if (!primaryEnvironmentId || !deviceAuth) return;
     let cancelled = false;
-    const intervalMs = Math.max(5, deviceAuth.interval) * 1000;
-    const timer = window.setInterval(() => {
-      void pollDeviceAuth({
-        environmentId: primaryEnvironmentId,
-        input: {
-          deviceCode: deviceAuth.deviceCode,
-          ...(githubClientId.trim() ? { githubClientId: githubClientId.trim() } : {}),
-        },
-      }).then((res) => {
-        if (cancelled || res._tag === "Failure") return;
-        if (res.value.status === "authorized") {
-          setDeviceAuth(null);
-          if (res.value.profile) setProfile(res.value.profile);
-          toastManager.add({ type: "success", title: gt`Signed in with GitHub` });
-          setRefreshTick((tick) => tick + 1);
-        } else if (res.value.status === "expired" || res.value.status === "denied") {
-          setDeviceAuth(null);
-          toastManager.add({
-            type: "error",
-            title:
-              res.value.status === "expired"
-                ? gt`GitHub sign-in expired`
-                : gt`GitHub sign-in denied`,
-          });
-        }
-      });
-    }, intervalMs);
+    let timer: number | null = null;
+    let intervalSec = Math.max(6, deviceAuth.interval + 1);
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      timer = window.setTimeout(() => {
+        void pollDeviceAuth({
+          environmentId: primaryEnvironmentId,
+          input: {
+            deviceCode: deviceAuth.deviceCode,
+            ...(githubClientId.trim() ? { githubClientId: githubClientId.trim() } : {}),
+          },
+        }).then((res) => {
+          if (cancelled) return;
+          if (res._tag === "Failure") {
+            scheduleNext();
+            return;
+          }
+          if (res.value.status === "authorized") {
+            setDeviceAuth(null);
+            if (res.value.profile) setProfile(res.value.profile);
+            toastManager.add({ type: "success", title: gt`Signed in with GitHub` });
+            setRefreshTick((tick) => tick + 1);
+            return;
+          }
+          if (res.value.status === "slow_down") {
+            intervalSec = Math.max(intervalSec + 5, (res.value.interval ?? 10) + 1);
+            scheduleNext();
+            return;
+          }
+          if (res.value.status === "expired" || res.value.status === "denied") {
+            setDeviceAuth(null);
+            toastManager.add({
+              type: "error",
+              title:
+                res.value.status === "expired"
+                  ? gt`GitHub sign-in expired`
+                  : gt`GitHub sign-in denied`,
+            });
+            return;
+          }
+          scheduleNext();
+        });
+      }, intervalSec * 1000);
+    };
+
+    scheduleNext();
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [primaryEnvironmentId, deviceAuth, githubClientId, pollDeviceAuth, gt]);
 
