@@ -43,6 +43,19 @@ describe("GitHubQuota", () => {
     }).pipe(Effect.provide(GitHubQuota.layer)),
   );
 
+  it.effect("does not drop a live GraphQL counter that resets before another one", () =>
+    Effect.gen(function* () {
+      const quota = yield* GitHubQuota.GitHubQuota;
+      // One token, two live GraphQL counters that GitHub alternates between (real reset values).
+      const laterReset = 1796335693 * 1000;
+      const earlierReset = 1796334431 * 1000;
+      yield* quota.observe("github.com", headers(4000, "graphql", laterReset));
+      yield* quota.observe("github.com", headers(0, "graphql", earlierReset));
+      const refused = yield* Effect.flip(quota.admit("github.com", "graphql"));
+      assert.strictEqual(refused.retryAt, earlierReset);
+    }).pipe(Effect.provide(GitHubQuota.layer)),
+  );
+
   it.effect("lets interactive requests spend the reserve but not an empty quota", () =>
     Effect.gen(function* () {
       const quota = yield* GitHubQuota.GitHubQuota;

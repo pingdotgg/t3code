@@ -8,6 +8,7 @@ import * as Ref from "effect/Ref";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 const RESERVE_RATIO = 0.1;
+const WINDOW_MS = 3_600_000;
 
 type GitHubQuotaResource = string;
 
@@ -54,7 +55,8 @@ export class GitHubQuota extends Context.Service<
 >()("@t3tools/source-control-github/server/GitHubQuota") {}
 
 const make = Effect.gen(function* () {
-  const snapshots = yield* Ref.make<ReadonlyMap<string, QuotaSnapshot>>(new Map());
+  // One token's requests can land on several independent counters, each with its own window.
+  const counters = yield* Ref.make<ReadonlyMap<string, ReadonlyArray<QuotaSnapshot>>>(new Map());
   const keyOf = (host: string, resource: string, scope: string) =>
     `${host.trim().toLowerCase()}\0${resource}\0${scope}`;
 
@@ -62,14 +64,18 @@ const make = Effect.gen(function* () {
     function* (host, resource, options) {
       const now = yield* Clock.currentTimeMillis;
       const key = keyOf(host, resource, yield* SourceControlRateLimit.CredentialScope);
-      const snapshot = (yield* Ref.get(snapshots)).get(key);
-      if (snapshot === undefined || snapshot.resetAtMs <= now) return;
-      const floor = options?.allowReserve === true ? 1 : snapshot.limit * RESERVE_RATIO;
-      if (snapshot.remaining >= floor) return;
+      let retryAt: number | undefined;
+      for (const snapshot of (yield* Ref.get(counters)).get(key) ?? []) {
+        if (snapshot.resetAtMs <= now) continue;
+        const floor = options?.allowReserve === true ? 1 : snapshot.limit * RESERVE_RATIO;
+        if (snapshot.remaining >= floor) continue;
+        retryAt = Math.min(retryAt ?? Infinity, snapshot.resetAtMs);
+      }
+      if (retryAt === undefined) return;
       return yield* new SourceControlRateLimit.SourceControlRateLimitPausedError({
         provider: SourceControlProviderKind.make("github"),
         host: host.trim().toLowerCase(),
-        retryAt: snapshot.resetAtMs,
+        retryAt,
       });
     },
   );
@@ -78,17 +84,21 @@ const make = Effect.gen(function* () {
     function* (host, headers) {
       const quota = quotaFromHeaders(headers);
       if (quota === null) return;
+      const now = yield* Clock.currentTimeMillis;
       const key = keyOf(host, quota.resource, yield* SourceControlRateLimit.CredentialScope);
-      yield* Ref.update(snapshots, (current) => {
-        const previous = current.get(key);
-        // Regional responses can increase the balance within a window.
-        if (previous !== undefined && quota.resetAtMs < previous.resetAtMs) return current;
+      yield* Ref.update(counters, (current) => {
+        const live = (current.get(key) ?? []).filter((other) => other.resetAtMs > now);
+        // A window lasts an hour: a reset that far before another counter's has already passed.
+        if (live.some((other) => quota.resetAtMs <= other.resetAtMs - WINDOW_MS)) return current;
         const next = new Map(current);
-        next.set(key, {
-          limit: quota.limit,
-          remaining: quota.remaining,
-          resetAtMs: quota.resetAtMs,
-        });
+        next.set(key, [
+          // Regional responses can increase the balance within a window: the latest reading wins.
+          ...live.filter(
+            (other) =>
+              other.resetAtMs !== quota.resetAtMs && other.resetAtMs > quota.resetAtMs - WINDOW_MS,
+          ),
+          { limit: quota.limit, remaining: quota.remaining, resetAtMs: quota.resetAtMs },
+        ]);
         return next;
       });
     },
