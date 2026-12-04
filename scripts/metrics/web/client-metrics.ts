@@ -653,13 +653,14 @@ const sampleLoad = Effect.fn("clientMetrics.sampleLoad")(function* (
       } else if (now >= deadline) throw new Error(`Timed out waiting for ${selector}`);
       await page.waitForTimeout(100);
     }
+    const network = { requests, scripts, scriptKiB: Math.round(bytes / 1024) };
     const timing = await page.evaluate<{ readyMs: number; blockedMs: number }>(`(() => {
       const {ready, long} = window.__pageLoad;
       const blocked = long.reduce(
         (sum, [start, duration]) => sum + Math.max(0, Math.min(duration, ready - start) - 50), 0);
       return { readyMs: Math.round(ready), blockedMs: Math.round(blocked) };
     })()`);
-    return { ...timing, requests, scripts, scriptKiB: Math.round(bytes / 1024) };
+    return { ...timing, ...network };
   });
 }, Effect.scoped);
 
