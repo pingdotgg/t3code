@@ -168,9 +168,22 @@ export function replaceTextRange(
 /** A message that only invokes a slash command, such as `/context all`, not a path like `/src/a.ts`. */
 export function isSlashCommand(message: {
   readonly text: string;
-  readonly attachments: ReadonlyArray<unknown>;
+  readonly attachments?: ReadonlyArray<unknown> | undefined;
 }): boolean {
-  return message.attachments.length === 0 && /^\/[\w:-]+(?:\s|$)/u.test(message.text.trim());
+  return (
+    (message.attachments?.length ?? 0) === 0 && /^\/[\w:-]+(?:\s|$)/u.test(message.text.trim())
+  );
+}
+
+/** A provider maintenance command (`/compact`, `/logout`) with no attachments. */
+export function isNativeMaintenanceCommand(message: {
+  readonly text: string;
+  readonly attachments?: ReadonlyArray<unknown> | undefined;
+}): boolean {
+  return (
+    (message.attachments?.length ?? 0) === 0 &&
+    ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
+  );
 }
 
 /** `/clear` as the whole message arms a fresh session instead of sending. */
