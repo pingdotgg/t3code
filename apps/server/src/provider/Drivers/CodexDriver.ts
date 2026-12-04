@@ -424,7 +424,9 @@ export const CodexDriver: ProviderDriver<
     // `codex login` and `codex logout` rewrite auth.json outside T3.
     // A missing home cannot be watched, so wait for it, watch it, and recheck once that watch
     // is ready: a login written before then produces no event.
-    const authChanges = (recheckWhenReady: boolean): Stream.Stream<unknown, PlatformError.PlatformError> =>
+    const authChanges = (
+      recheckWhenReady: boolean,
+    ): Stream.Stream<unknown, PlatformError.PlatformError> =>
       Stream.unwrap(
         Effect.gen(function* () {
           const ready = yield* Deferred.make<void>();
@@ -441,10 +443,7 @@ export const CodexDriver: ProviderDriver<
             fileSystem
               .exists(accountKey)
               .pipe(Effect.repeat({ until: Boolean, schedule: Schedule.spaced("1 second") })),
-          ).pipe(
-            Stream.drain,
-            Stream.concat(Stream.suspend(() => authChanges(true))),
-          ),
+          ).pipe(Stream.drain, Stream.concat(Stream.suspend(() => authChanges(true)))),
         ),
       );
     if (effectiveConfig.enabled) {
