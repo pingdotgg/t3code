@@ -360,7 +360,6 @@ export function paintHeaders(
       context.fillStyle = active ? COLOURS.selectedLabel : COLOURS.label;
       context.fillText(label, x + width / 2, y + height / 2 + 0.5);
     }
-    context.restore();
     const endX = columns ? x + width : x;
     const endY = columns ? y : y + height;
     line(
@@ -371,6 +370,7 @@ export function paintHeaders(
       columns ? endX : endX + width,
       columns ? endY + height : endY,
     );
+    context.restore();
   };
   grid.colOffsets.slice(0, -1).forEach((offset, position) => {
     const index = trackIndex(grid.startCol, grid.colIndices, position);

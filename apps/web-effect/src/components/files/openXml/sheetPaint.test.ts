@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 
-import { paintSelection, type SheetPainter } from "./spreadsheet.ts";
+import { paintHeaders, paintSelection, type SheetPainter } from "./spreadsheet.ts";
 
 /** Records each stroke and outline, and whether a clip held when it was drawn. */
 const recorder = () => {
@@ -55,4 +55,17 @@ it("a selected cell scrolled behind a frozen pane paints no selection bar", () =
     { ratio: 1, width: 200, height: 100, range, active: range },
   );
   assert.deepStrictEqual(outlines, []);
+});
+
+it("scrolled header dividers stay out of the select-all corner", () => {
+  const { context, strokes } = recorder();
+  // Column A has scrolled under the row headers; its divider falls inside the corner.
+  paintHeaders(
+    context,
+    { startRow: 0, startCol: 0, rowOffsets: [0, 20], colOffsets: [-70, -6, 58] },
+    { ratio: 1, width: 200, height: 100, selected: { top: 0, bottom: 0, left: 0, right: 0 } },
+  );
+  const dividers = strokes.filter((stroke) => stroke.x1 === stroke.x2 && stroke.y2 === 20);
+  assert.isAbove(dividers.length, 0);
+  assert.isTrue(dividers.every((stroke) => stroke.clipped));
 });
