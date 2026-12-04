@@ -56,6 +56,7 @@ import { previewEnvironment } from "../../state/preview";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
+import type { TerminalCloseOptions } from "../ThreadTerminalDrawer";
 const SCRIPT_TERMINAL_COLS = 120;
 const SCRIPT_TERMINAL_ROWS = 30;
 
@@ -378,14 +379,18 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     focusTerminal(activeThreadRef, terminalId);
   };
   const activatePanelTerminalStable = useStableCallback(activatePanelTerminal);
-  const closePanelTerminal = (terminalId: string, target = activeThreadRef) => {
+  const closePanelTerminal = (
+    terminalId: string,
+    target = activeThreadRef,
+    options?: TerminalCloseOptions,
+  ) => {
     if (!target || !readEnvironmentScope(target.environmentId, AuthTerminalOperateScope)) return;
     const store = useRightPanelStore.getState();
     const surface = selectThreadRightPanelState(store.byThreadKey, target).surfaces.find(
       (entry) => entry.kind === "terminal" && entry.terminalIds.includes(terminalId),
     );
     if (!surface) return;
-    terminalActions.closeTerminalSession(terminalId, target);
+    if (!options?.sessionClosed) terminalActions.closeTerminalSession(terminalId, target);
     storeCloseTerminal(target, terminalId);
     store.closeTerminal(target, surface.id, terminalId);
     focusActivePanelTerminal(target);

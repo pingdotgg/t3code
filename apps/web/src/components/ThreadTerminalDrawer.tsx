@@ -489,6 +489,11 @@ export function shouldHandleTerminalExit(
   );
 }
 
+export interface TerminalCloseOptions {
+  /** The server already closed the session, so only the tab goes; its ID may already be reused. */
+  sessionClosed?: boolean;
+}
+
 interface TerminalViewportProps {
   advancedTypography: boolean;
   threadRef: ScopedThreadRef;
@@ -499,7 +504,7 @@ interface TerminalViewportProps {
   worktreePath?: string | null;
   runtimeEnv?: Record<string, string>;
   providerInstanceId?: ProviderInstanceId;
-  onSessionExited: () => void;
+  onSessionExited: (status: "closed" | "exited") => void;
   onAddTerminalContext?: (selection: TerminalContextSelection) => void;
   /** Focuses the viewport when it mounts; otherwise focus arrives through `focusTerminal`. */
   autoFocus?: boolean;
@@ -625,8 +630,8 @@ function TerminalSessionViewport({
   const selectionActionRequestIdRef = useRef(0);
   const readKeybindings = useEffectEvent(() => keybindings);
   const readThreadShortcutContext = useEffectEvent(() => threadShortcutContext(threadRef));
-  const handleSessionExited = useEffectEvent(() => {
-    if (hasTerminalWriteAccess()) onSessionExited();
+  const handleSessionExited = useEffectEvent((status: "closed" | "exited") => {
+    if (hasTerminalWriteAccess()) onSessionExited(status);
   });
   const handleAddTerminalContext = useEffectEvent((selection: TerminalContextSelection) => {
     onAddTerminalContext?.(selection);
@@ -698,9 +703,10 @@ function TerminalSessionViewport({
           terminal,
           status === "closed" ? m(msg("Terminal closed")) : m(msg("Process exited")),
         );
+        const exitedStatus = status === "closed" ? "closed" : "exited";
         window.setTimeout(() => {
           if (hasHandledExitRef.current) {
-            handleSessionExited();
+            handleSessionExited(exitedStatus);
           }
         }, 0);
       }
@@ -1336,7 +1342,11 @@ interface ThreadTerminalDrawerProps {
   newShortcutLabel?: string | undefined;
   closeShortcutLabel?: string | undefined;
   onActiveTerminalChange: (terminalId: string) => void;
-  onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
+  onCloseTerminal: (
+    terminalId: string,
+    threadRef?: ScopedThreadRef,
+    options?: TerminalCloseOptions,
+  ) => void;
   onHeightChange: (height: number) => void;
   onAddTerminalContext: (selection: TerminalContextSelection) => void;
   keybindings: ResolvedKeybindingsConfig;
@@ -1409,7 +1419,11 @@ function TerminalSplitPanes({
   terminalLabelById: ReadonlyMap<string, string>;
   resolveLaunchLocation: (terminalId: string) => TerminalLaunchLocation;
   onActiveTerminalChange: (terminalId: string) => void;
-  onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
+  onCloseTerminal: (
+    terminalId: string,
+    threadRef?: ScopedThreadRef,
+    options?: TerminalCloseOptions,
+  ) => void;
   advancedTypography: boolean;
   threadRef: ScopedThreadRef;
   threadId: ThreadId;
@@ -1461,7 +1475,9 @@ function TerminalSplitPanes({
                 {...(terminalLaunchLocation.runtimeEnv
                   ? { runtimeEnv: terminalLaunchLocation.runtimeEnv }
                   : {})}
-                onSessionExited={() => onCloseTerminal(terminalId, threadRef)}
+                onSessionExited={(status) =>
+                  onCloseTerminal(terminalId, threadRef, { sessionClosed: status === "closed" })
+                }
                 onAddTerminalContext={onAddTerminalContext}
                 visible={visible}
                 keybindings={keybindings}

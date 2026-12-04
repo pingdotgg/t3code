@@ -25,7 +25,7 @@ import { useEnvironmentScope } from "../state/session";
 import { useKnownTerminalSessions, useTerminalDrawerSessions } from "../state/terminalSessions";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadTerminalActions } from "./terminal/useThreadTerminalActions";
-import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
+import ThreadTerminalDrawer, { type TerminalCloseOptions } from "./ThreadTerminalDrawer";
 import { resolveTerminalWorktreePath } from "./ChatView.logic";
 
 /** Where a drawer or panel opens new terminals when a script run overrides the thread's own. */
@@ -180,12 +180,14 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     if (visible) focusTerminal(threadRef, terminalId);
   };
 
-  const closeTerminal = useStableCallback((terminalId: string) => {
-    if (!terminalActions.canWrite()) return;
-    terminalActions.closeTerminalSession(terminalId);
-    storeCloseTerminal(threadRef, terminalId);
-    if (visible) focusActiveDrawerTerminal(threadRef);
-  });
+  const closeTerminal = useStableCallback(
+    (terminalId: string, _threadRef?: ScopedThreadRef, options?: TerminalCloseOptions) => {
+      if (!terminalActions.canWrite()) return;
+      if (!options?.sessionClosed) terminalActions.closeTerminalSession(terminalId);
+      storeCloseTerminal(threadRef, terminalId);
+      if (visible) focusActiveDrawerTerminal(threadRef);
+    },
+  );
 
   const handleAddTerminalContext = (selection: TerminalContextSelection) => {
     if (!visible) {
@@ -254,7 +256,11 @@ export interface PersistentThreadTerminalPanelProps {
   onSplitTerminalVertical: () => void;
   onNewTerminal: () => void;
   onActiveTerminalChange: (terminalId: string) => void;
-  onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
+  onCloseTerminal: (
+    terminalId: string,
+    threadRef?: ScopedThreadRef,
+    options?: TerminalCloseOptions,
+  ) => void;
   splitShortcutLabel?: string | undefined;
   splitVerticalShortcutLabel?: string | undefined;
   newShortcutLabel?: string | undefined;
