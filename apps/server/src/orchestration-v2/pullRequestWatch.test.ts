@@ -679,6 +679,17 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(green.next, botDone, noRemarks).changes, []);
   });
 
+  it("waits for a successful check before announcing that CI passed", () => {
+    const skipped = check("deploy", "skipped");
+    const first = evaluatePullRequestWatch(watch(), detail({ checks: [skipped] }), noRemarks);
+    assert.deepEqual(first.changes, []);
+    assert.equal(first.next.passed, false);
+
+    const next = detail({ checks: [skipped, check("test", "success")] });
+    const result = evaluatePullRequestWatch(first.next, next, noRemarks);
+    assert.deepEqual(result.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+  });
+
   it("reports an owed non-required failure once after the required notice", () => {
     const required = { ...check("test", "success"), required: true };
     const early = detail({ checks: [required, check("e2e", "pending")] });
