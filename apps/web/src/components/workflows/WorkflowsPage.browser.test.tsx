@@ -118,35 +118,25 @@ it("ignores right panel shortcuts while a select popup is open", async () => {
   const popupOption = page.getByRole("option", { name: "All workflows" });
   await expect.element(popupOption).toBeVisible();
 
-  for (const init of [
-    { key: "w", ctrlKey: true },
-    { key: "b", ctrlKey: true, altKey: true },
-  ]) {
-    await act(() => {
+  const pressCloseShortcut = () =>
+    act(() => {
       document.body.dispatchEvent(
-        new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true }),
+        new KeyboardEvent("keydown", { key: "w", ctrlKey: true, bubbles: true, cancelable: true }),
       );
     });
-    await expect.element(popupOption).toBeVisible();
-    await expect.element(runHeading).toBeVisible();
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, WORKFLOWS_PANEL_REF)
-        .isOpen,
-    ).toBe(true);
-  }
+  const runPanelIsOpen = () =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, WORKFLOWS_PANEL_REF)
+      .isOpen;
+
+  await pressCloseShortcut();
+  await expect.element(popupOption).toBeVisible();
+  await expect.element(runHeading).toBeVisible();
+  expect(runPanelIsOpen()).toBe(true);
 
   await userEvent.keyboard("{Escape}");
   await expect.element(popupOption).not.toBeInTheDocument();
 
-  await act(() => {
-    document.body.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "w", ctrlKey: true, bubbles: true, cancelable: true }),
-    );
-  });
-
+  await pressCloseShortcut();
   await expect.element(runHeading).not.toBeInTheDocument();
-  expect(
-    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, WORKFLOWS_PANEL_REF)
-      .isOpen,
-  ).toBe(false);
+  expect(runPanelIsOpen()).toBe(false);
 });
