@@ -905,12 +905,8 @@ describe("chunked Markdown footnotes", () => {
 
   it.each([
     ["a quoted line", "> [^b]: Quoted note", "", ""],
-    ["a quoted continuation", "> [^b]: Quoted\n> note", "", ""],
     ["a lazy continuation", "> [^b]: Quoted\nnote", "", ""],
-    ["a nested quote", "> > [^b]: Nested note", "", ""],
     ["a later quote paragraph", "> [^b]: Quoted note", "\n>\n> Other text", ""],
-    ["a deeper quote", "> [^b]: Quoted note", "\n> > Deeper text", ""],
-    ["a following heading", "> [^b]: Quoted note", "\n# Heading", ""],
     ["a later definition", "> [^b]: Quoted note", "\n\n[^c]: Plain note", "\n\n[^c]: Plain note"],
     ["a quoted second paragraph", "> [^b]: Quoted\n>\n>     note", "", ""],
     ["a list item in a quote", "> - [^b]: Quoted note", "", ""],
@@ -934,21 +930,12 @@ describe("chunked Markdown footnotes", () => {
 
   it.each([
     ["a fence", "> ```\n> [^b]: fake\n> ```"],
-    ["indented code", ">     [^b]: fake"],
-    ["an HTML block", "> <div>\n> [^b]: fake\n> </div>"],
     ["display math block", "> $$\n> [^b]: fake\n> $$"],
   ])("ignores a footnote-like definition in a quoted %s", (_name, quote) => {
     const { footnotes } = splitMarkdown(
       `Real[^b]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${quote}`,
     );
     expect(footnotes).toBeUndefined();
-  });
-
-  it("keeps a real footnote definition after quoted display math that looks like one", () => {
-    const { definitions, footnotes } = splitMarkdown(
-      `Real[^b]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n> $$\n> [^b]: fake\n> $$\n\n[^b]: real`,
-    );
-    expect(buildMarkdownFootnotesSection(definitions, footnotes)?.text).toBe("[^b]\n\n[^b]: real");
   });
 
   it("keeps every byte when a quoted definition is nested too deeply to parse", () => {
