@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import {
   effectiveShortcutsForCommand,
+  findStepFromShortcut,
   formatShortcutLabel,
   isRichTextBoldShortcut,
   isSidebarToggleShortcut,
@@ -976,6 +977,24 @@ describe("isRichTextBoldShortcut", () => {
     const modB = event({ key: "b", metaKey: true });
     assert.isFalse(isRichTextBoldShortcut(modB, { isCollapsed: true }));
     assert.isFalse(isRichTextBoldShortcut(modB, null));
+  });
+});
+
+describe("findStepFromShortcut", () => {
+  it("steps on the platform's Mod+G, back with Shift, and leaves other chords alone", () => {
+    assert.equal(findStepFromShortcut(event({ key: "g", metaKey: true }), "MacIntel"), 1);
+    assert.equal(
+      findStepFromShortcut(event({ key: "G", metaKey: true, shiftKey: true }), "MacIntel"),
+      -1,
+    );
+    assert.equal(findStepFromShortcut(event({ key: "g", ctrlKey: true }), "Win32"), 1);
+    assert.equal(
+      findStepFromShortcut(event({ key: "п", code: "KeyG", ctrlKey: true }), "Win32"),
+      1,
+    );
+    assert.isNull(findStepFromShortcut(event({ key: "g", ctrlKey: true }), "MacIntel"));
+    assert.isNull(findStepFromShortcut(event({ key: "g", metaKey: true }), "Win32"));
+    assert.isNull(findStepFromShortcut(event({ key: "g", ctrlKey: true, altKey: true }), "Win32"));
   });
 });
 
