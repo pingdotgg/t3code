@@ -348,6 +348,13 @@ it.effect("keeps a detached download exclusive until the transfer finishes", () 
     expect(helperInterrupted).toBe(false);
     const removed = yield* Effect.result(speech.removeModel("test-model"));
     expect(Result.isFailure(removed) && removed.failure).toMatchObject({ _tag: "SpeechBusyError" });
+    const streamWhileDownloadingSelected = yield* Effect.result(
+      speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS).pipe(Effect.scoped),
+    );
+    expect(
+      Result.isFailure(streamWhileDownloadingSelected) && streamWhileDownloadingSelected.failure,
+    ).toMatchObject({ _tag: "SpeechBusyError" });
+    expect(yield* speech.status).toMatchObject({ state: "ready", modelLoadState: "unloaded" });
     const join = yield* speech
       .downloadModel("test-model")
       .pipe(Effect.forkChild({ startImmediately: true }));
@@ -390,6 +397,75 @@ it.effect("reports cancellation even after the speech weights are installed", ()
       models: expect.arrayContaining([
         expect.objectContaining({ id: "fallback-model", state: "installed", active: false }),
         expect.objectContaining({ id: "test-model", active: true }),
+      ]),
+    });
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("transcribes with an installed model while another model downloads", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    readyModels.delete("fallback-model");
+    readyModels.add(SILERO_VAD.id);
+    const started = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const helperStarted = yield* Deferred.make<void>();
+    download
+      .mockImplementationOnce(() =>
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.tap(() => Effect.sync(() => readyModels.add("fallback-model"))),
+          Effect.as("fallback.gguf"),
+        ),
+      )
+      .mockImplementationOnce(() =>
+        Deferred.succeed(helperStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.as("silero.gguf"),
+        ),
+      );
+
+    const pendingDownload = yield* speech.downloadModel("fallback-model").pipe(Effect.forkChild);
+    yield* Deferred.await(started);
+    yield* Deferred.await(helperStarted);
+
+    yield* Effect.gen(function* () {
+      const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+      yield* stream.feed(pcm());
+      expect(yield* stream.finish).toBe("hello");
+    }).pipe(Effect.scoped);
+
+    expect(yield* speech.status).toMatchObject({
+      state: "ready",
+      modelId: "test-model",
+      modelLoadState: "loaded",
+    });
+    yield* speech.unloadModel();
+    yield* speech.prepareModel;
+    expect(yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe("hello");
+
+    const selectingDownloading = yield* Effect.result(speech.selectModel("fallback-model"));
+    expect(Result.isFailure(selectingDownloading) && selectingDownloading.failure).toMatchObject({
+      _tag: "SpeechBusyError",
+    });
+    const removingDuringDownload = yield* Effect.result(speech.removeModel("test-model"));
+    expect(
+      Result.isFailure(removingDuringDownload) && removingDuringDownload.failure,
+    ).toMatchObject({ _tag: "SpeechBusyError" });
+
+    // Recording during a download must not start a competing Silero download.
+    expect(download.mock.calls.map(([model]) => model.id)).toEqual([
+      "fallback-model",
+      SILERO_VAD.id,
+    ]);
+    expect(native.begin).toHaveBeenLastCalledWith(expect.anything(), true, "test.gguf");
+
+    yield* Deferred.succeed(finish, undefined);
+    expect(yield* Fiber.join(pendingDownload)).toMatchObject({
+      cancelled: false,
+      models: expect.arrayContaining([
+        expect.objectContaining({ id: "fallback-model", state: "installed", active: false }),
+        expect.objectContaining({ id: "test-model", state: "installed", active: true }),
       ]),
     });
   }).pipe(Effect.provide(layer)),
@@ -500,16 +576,21 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
         { term: "C#", aliases: [] },
         { term: "React", aliases: ["瑞安特"] },
         { term: "Kubernetes", aliases: [] },
+        { term: "T3 Code", aliases: [] },
+        { term: "VSCode", aliases: [] },
+        { term: "iOS", aliases: [] },
       ],
     };
     const spoken =
       'a test with a i and ay eye. Robert, Roberts. "the publisher" and the publisher. (git hub), git (hub). ' +
       "git hub's API, git hub’s API, git’s hub, mac donald's menu, king's cross. vitamin c and plan c. " +
-      "我用github和瑞安特，部署到kubernetis上。Robert用git hub。githubで管理する。";
+      "我用github和瑞安特，部署到kubernetis上。Robert用git hub。githubで管理する。" +
+      "Open T 3 code and VS code. I use I os, not VS CODE or VS CODE's.";
     const expected =
       "a test with AI and AI. Bob, Roberts. O'Reilly and the publisher. (GitHub), git (hub). " +
       "GitHub's API, GitHub’s API, git’s hub, McDonald’s menu, King’s Cross. vitamin c and plan c. " +
-      "我用GitHub和React，部署到Kubernetes上。Bob用GitHub。GitHubで管理する。";
+      "我用GitHub和React，部署到Kubernetes上。Bob用GitHub。GitHubで管理する。" +
+      "Open T3 Code and VSCode. I use iOS, not VSCODE or VSCODE's.";
     native.transcribe.mockResolvedValueOnce({ text: spoken });
     native.finish.mockResolvedValueOnce(spoken);
     expect(yield* speech.transcribe(pcm(), options)).toBe(expected);
@@ -583,9 +664,34 @@ it.effect("unloads after the chosen idle period and reloads on the next recordin
     expect(native.dispose).not.toHaveBeenCalled();
     yield* TestClock.adjust(1);
     expect(native.dispose).toHaveBeenCalledOnce();
+    expect(yield* speech.status).toMatchObject({ modelLoadState: "unloaded" });
     yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
     expect(loadNative).toHaveBeenCalledTimes(2);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "manually unloads the worker and keeps the selected model installed for the next run",
+  () =>
+    Effect.gen(function* () {
+      const speech = yield* SpeechService.SpeechService;
+      yield* speech.updateModelUnloadTimeout("never");
+      yield* speech.selectModel("fallback-model");
+      yield* speech.prepareModel;
+      expect(yield* speech.status).toMatchObject({ modelLoadState: "loaded" });
+
+      yield* speech.unloadModel();
+      yield* speech.unloadModel();
+      expect(native.dispose).toHaveBeenCalledOnce();
+      expect(yield* speech.status).toMatchObject({
+        state: "ready",
+        modelId: "fallback-model",
+        modelLoadState: "unloaded",
+        modelUnloadTimeout: "never",
+      });
+      expect(yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe("hello");
+      expect(loadNative).toHaveBeenCalledTimes(2);
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect.each([
@@ -665,6 +771,9 @@ it.effect("holds model ownership until the stream scope closes and preserves sil
       const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
       const busy = yield* Effect.result(speech.selectModel("fallback-model"));
       expect(Result.isFailure(busy) && busy.failure).toMatchObject({ _tag: "SpeechBusyError" });
+      expect(yield* speech.status).toMatchObject({ modelLoadState: "busy" });
+      const unload = yield* Effect.result(speech.unloadModel());
+      expect(Result.isFailure(unload) && unload.failure).toMatchObject({ _tag: "SpeechBusyError" });
       yield* stream.feed(new Uint8Array(new Float32Array(160).buffer));
       expect(native.feed.mock.calls[0]?.[0]).toHaveLength(160);
       expect(yield* stream.finish).toBe("hello");

@@ -102,6 +102,25 @@ async function grant(allowed: boolean) {
   });
 }
 
+it("updates the draft direction as the prose changes", async () => {
+  setup();
+  permissions.allowed.add(secondary);
+  await using screen = await openEditor({ value: "Review the changes." });
+  const textarea = screen.container.querySelector("textarea")!;
+
+  expect(getComputedStyle(textarea).direction).toBe("ltr");
+
+  const hebrew = "Review בבקשה בדוק את התיקון לפני המיזוג.";
+  await userEvent.fill(textarea, hebrew);
+  expect(textarea.value).toBe(hebrew);
+  expect(getComputedStyle(textarea).direction).toBe("rtl");
+
+  const english = "Review the example `בבקשה בדוק את התיקון לפני המיזוג`.";
+  await userEvent.fill(textarea, english);
+  expect(textarea.value).toBe(english);
+  expect(getComputedStyle(textarea).direction).toBe("ltr");
+});
+
 it("keeps an edited draft through revocation and saves it after access returns without remounting", async () => {
   setup();
   permissions.allowed.add(secondary);
@@ -145,6 +164,34 @@ it("completes @mentions and !references on Enter, and Escape closes the list unt
   expect(onCancel).not.toHaveBeenCalled();
   expect(onSave).not.toHaveBeenCalled();
 });
+
+it.each(["ArrowUp", "ArrowDown"])(
+  "keeps Shift+%s available for native selection while completing mentions",
+  async (key) => {
+    setup();
+    permissions.allowed.add(secondary);
+    await using screen = await openEditor({ value: "previous line\n\nnext line" });
+    const textarea = screen.container.querySelector("textarea")!;
+    await userEvent.click(textarea);
+    const middle = "previous line\n".length;
+    textarea.setSelectionRange(middle, middle);
+    await userEvent.keyboard("@");
+    const first = page.getByRole("option", { name: /julius/ });
+    const second = page.getByRole("option", { name: /theo/ });
+    await expect.element(first).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(second).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(first).toHaveAttribute("aria-selected", "true");
+
+    await userEvent.keyboard(`{Shift>}{${key}}{/Shift}`);
+
+    expect(textarea.selectionStart).toBeLessThan(textarea.selectionEnd);
+    expect(textarea.value).toBe("previous line\n@\nnext line");
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+  },
+);
 
 it("Escape cancels the edit without closing the right panel sheet", async () => {
   setup();

@@ -364,7 +364,7 @@ it("tests the selected model after download and preserves its transcript across 
           await expect.element(screen.getByText("No models match.")).toBeVisible();
           await userEvent.clear(search);
           const languages = screen.getByRole("button", { name: /^Filter by language/ });
-          const languageSearch = screen.getByRole("textbox", { name: "Search languages" });
+          const languageSearch = screen.getByPlaceholder("Search languages");
           await userEvent.click(languages);
           await userEvent.fill(languageSearch, "fr");
           const french = screen.getByRole("menuitemcheckbox", { name: "French", exact: true });
@@ -373,12 +373,15 @@ it("tests the selected model after download and preserves its transcript across 
           await expect.element(screen.getByText("Bilingual", { exact: true })).toBeVisible();
           await expect.element(screen.getByText("B+", { exact: true })).toBeVisible();
           expect(screen.container.querySelector("#transcription-test")).toHaveAttribute("hidden");
-          await userEvent.click(languages);
+          languages.element().focus();
+          await userEvent.keyboard("{Enter}");
           await expect.element(languageSearch).toHaveValue("");
           await expect
             .element(screen.getByRole("menuitemcheckbox", { name: "All languages", exact: true }))
             .toBeVisible();
-          await userEvent.fill(languageSearch, "fr");
+          await expect.element(languageSearch).toHaveFocus();
+          await userEvent.keyboard("fr");
+          await expect.element(languageSearch).toHaveValue("fr");
           await userEvent.click(french);
           await userEvent.keyboard("{Escape}");
           await expect.element(result).toBeVisible();
@@ -516,7 +519,7 @@ it.each([
   },
 );
 
-it("recovers from a failed download progress poll without notifying, but reports a failed initial load", async () => {
+it("caps progress while downloading, recovers from a failed poll, and reports a failed initial load", async () => {
   const target = new PrimaryConnectionTarget({
     environmentId: EnvironmentId.make("voice-progress"),
     label: "Test environment",
@@ -538,6 +541,7 @@ it("recovers from a failed download progress poll without notifying, but reports
     supportsLanguageDetection: false,
     active: false,
     state: "downloading",
+    downloaded: 100,
   };
   const status = {
     supported: true,
@@ -553,17 +557,17 @@ it("recovers from a failed download progress poll without notifying, but reports
     gpuDevices: [],
   };
   const unavailable = () => new Response(null, { status: 503 });
+  const installed = deferred<Response>();
   const readModels = vi
-    .fn((_withBenchmarks: boolean) => unavailable())
-    .mockImplementationOnce(() => Response.json({ models: [model] }))
-    .mockImplementationOnce(unavailable)
-    .mockImplementationOnce(() => Response.json({ models: [{ ...model, state: "installed" }] }));
+    .fn(async (_withBenchmarks: boolean) => unavailable())
+    .mockResolvedValueOnce(Response.json({ models: [model] }))
+    .mockResolvedValueOnce(unavailable())
+    .mockImplementationOnce(() => installed.promise);
   const fetch = globalThis.fetch;
   using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, window.location.href);
     if (url.pathname === "/api/voice/status") return Promise.resolve(Response.json(status));
-    if (url.pathname === "/api/voice/models")
-      return Promise.resolve(readModels(url.searchParams.has("benchmarks")));
+    if (url.pathname === "/api/voice/models") return readModels(url.searchParams.has("benchmarks"));
     return fetch(input, init);
   });
   using notify = vi.spyOn(toastManager, "add").mockReturnValue("test");
@@ -576,6 +580,10 @@ it("recovers from a failed download progress poll without notifying, but reports
         </SettingsScopeProvider>
       );
       await using screen = await render(panel("first"));
+      const progress = screen.getByRole("progressbar", { name: "Tiny download progress" });
+      await expect.element(progress).toHaveAttribute("aria-valuenow", "99");
+      expect(progress.element().querySelector("div")?.style.width).toBe("99%");
+      installed.resolve(Response.json({ models: [{ ...model, state: "installed" }] }));
       await expect.element(screen.getByRole("button", { name: "Use model" })).toBeVisible();
       expect(readModels.mock.calls.map(([withBenchmarks]) => withBenchmarks)).toEqual([
         true,
@@ -680,6 +688,25 @@ it.each([
       .not.toBeChecked();
   },
 );
+
+it("tells an unchosen destination apart from a saved Off", async () => {
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => chooseAudioDestination(null));
+  window.localStorage.removeItem("t3code:voice-audio-grant:v1");
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  const destination = screen.getByRole("combobox", { name: "Transcribe with" });
+  await expect.element(destination).not.toHaveTextContent("Off");
+  await userEvent.click(destination);
+  await userEvent.click(screen.getByRole("option", { name: "Off" }));
+  await vi.waitFor(() =>
+    expect(window.localStorage.getItem("t3code:voice-audio-grant:v1")).toBe('"off"'),
+  );
+  await expect.element(destination).toHaveTextContent("Off");
+});
 
 it("keeps a missing destination selected without claiming it cannot transcribe", async () => {
   __setClientSettingsForTests(getClientSettings());
@@ -947,4 +974,106 @@ it("records from the first connected microphone in the saved order", async () =>
   await expect
     .element(screen.getByRole("button", { name: "Forget System default" }))
     .not.toBeInTheDocument();
+});
+
+it("keeps a newer microphone list when an older refresh finishes last", async () => {
+  const previous = getClientSettings();
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => __setClientSettingsForTests(previous));
+  __setClientSettingsForTests({ ...previous, voiceMicrophone: "usb", voiceMicrophones: [] });
+  const input = (deviceId: string, label: string) =>
+    ({ deviceId, label, groupId: deviceId, kind: "audioinput" }) as MediaDeviceInfo;
+  const usb = input("usb", "USB microphone");
+  const internal = input("internal", "Internal microphone");
+  using devices = vi
+    .spyOn(navigator.mediaDevices, "enumerateDevices")
+    .mockResolvedValue([usb, internal]);
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  const row = screen
+    .getByRole("list", { name: "Microphones, preferred first" })
+    .getByRole("listitem")
+    .nth(0);
+  await expect.element(row).toHaveTextContent("1USB microphoneIn use");
+
+  const olderScan = Promise.withResolvers<MediaDeviceInfo[]>();
+  devices.mockReturnValueOnce(olderScan.promise);
+  await userEvent.click(screen.getByRole("button", { name: "Refresh microphones" }));
+  devices.mockResolvedValue([internal]);
+  navigator.mediaDevices.dispatchEvent(new Event("devicechange"));
+  await expect.element(row).toHaveTextContent("1USB microphoneNot connected");
+
+  await act(async () => olderScan.resolve([usb, internal]));
+  expect(row.element()).toHaveTextContent("1USB microphoneNot connected");
+});
+
+it("finds French in the voice language filter with decomposed accents", async () => {
+  const target = new PrimaryConnectionTarget({
+    environmentId: EnvironmentId.make("voice-language-nfd"),
+    label: "Test environment",
+    httpBaseUrl: window.location.origin,
+    wsBaseUrl: "ws://localhost",
+  });
+  const prepared = { ...target, target, socketUrl: target.wsBaseUrl, httpAuthorization: null };
+  const model: EnvironmentSpeechModel = {
+    id: "multilingual",
+    name: "Multilingual",
+    description: "",
+    size: 100,
+    languages: ["en", "fr", "de"],
+    accuracy: 1,
+    speed: 1,
+    recommended: true,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    supportsLanguageDetection: false,
+    active: false,
+    state: "downloadable",
+  };
+  const status = {
+    supported: true,
+    state: "missing-model",
+    modelId: model.id,
+    model: model.name,
+    size: model.size,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    acceleration: "cpu",
+    benchmarkTier: "cpu",
+    modelUnloadTimeout: "never",
+    gpuDevices: [],
+  } satisfies EnvironmentSpeechStatus;
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
+    if (url.pathname === "/api/voice/status") return Promise.resolve(Response.json(status));
+    if (url.pathname === "/api/voice/models")
+      return Promise.resolve(Response.json({ models: [model] }));
+    return fetch(input, init);
+  });
+  using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
+    environmentId: target.environmentId,
+    label: target.label,
+    grantId: "test",
+    prepared,
+  }));
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+    { locale: "fr" },
+  );
+  const languages = screen.getByRole("button", { name: /^Filtrer par langue/ });
+  await userEvent.click(languages);
+  const languageSearch = screen.getByPlaceholder("Rechercher une langue");
+  const french = screen.getByRole("menuitemcheckbox", { name: "français", exact: true });
+  await userEvent.fill(languageSearch, "fran\u00e7ais");
+  await expect.element(french).toBeVisible();
+  await userEvent.fill(languageSearch, "franc\u0327ais");
+  await expect.element(french).toBeVisible();
+  await userEvent.fill(languageSearch, "fr");
+  await expect.element(french).toBeVisible();
 });
