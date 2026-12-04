@@ -9546,6 +9546,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           session.id === sourceProviderThread?.providerSessionId &&
           session.providerInstanceId === modelSelection.instanceId,
       )?.capabilities ?? capabilities;
+    // Without truncation, rolling back a later run swaps in an empty native session.
+    const sourceSessionLostForkHistory =
+      !forkCapabilities.checkpointing.providerCanRollbackConversation &&
+      sourceRunsAfterFork.some((run) => run.status === "rolled_back");
     const forkExecution =
       pendingForkTransfer === undefined || sourceRun === null
         ? null
@@ -9557,7 +9561,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               capabilities: forkCapabilities,
               sameProvider:
                 pendingForkTransfer.sourceProviderInstanceId === modelSelection.instanceId,
-              hasStrongNativeSource: sourceProviderThread?.nativeThreadRef?.strength === "strong",
+              hasStrongNativeSource:
+                sourceProviderThread?.nativeThreadRef?.strength === "strong" &&
+                !sourceSessionLostForkHistory,
               hasNativeTurnBoundary: sourceProviderTurn?.nativeTurnRef != null,
               sourceRunStatus: sourceRun.status,
               fromSpecificTurn: forkFromSpecificTurn,

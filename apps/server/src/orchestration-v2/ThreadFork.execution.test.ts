@@ -2500,3 +2500,246 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "a fork after a later rolled-back run hands off context when the source session cannot truncate",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const driver = ProviderDriverKind.make("antigravity");
+      const instanceId = ProviderInstanceId.make("antigravity");
+      const modelSelection = { instanceId, model: "test-model" };
+      const sourceThreadId = ThreadId.make("fork-rolled-back-source");
+      const targetThreadId = ThreadId.make("fork-rolled-back-target");
+      const providerThreadId = ProviderThreadId.make("fork-rolled-back-native-thread");
+      const sourceRunId = RunId.make("fork-rolled-back-source-run");
+      const sessionId = ProviderSessionId.make("fork-rolled-back-session");
+      const rolledBackRunId = RunId.make("fork-rolled-back-later-run");
+      const turn = (ordinal: number, runId: RunId) => {
+        const attemptId = RunAttemptId.make(`fork-rolled-back-attempt-${ordinal}`);
+        const providerTurnId = ProviderTurnId.make(`fork-rolled-back-turn-${ordinal}`);
+        const rootNodeId = NodeId.make(`fork-rolled-back-root-${ordinal}`);
+        return [
+          {
+            id: EventId.make(`fork-rolled-back-attempt-${ordinal}`),
+            type: "run-attempt.created" as const,
+            threadId: sourceThreadId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: attemptId,
+              runId,
+              attemptOrdinal: 1,
+              rootNodeId,
+              providerInstanceId: instanceId,
+              providerThreadId,
+              providerTurnId,
+              reason: "initial" as const,
+              status: "completed" as const,
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make(`fork-rolled-back-turn-${ordinal}`),
+            type: "provider-turn.updated" as const,
+            threadId: sourceThreadId,
+            occurredAt: now,
+            payload: {
+              id: providerTurnId,
+              providerThreadId,
+              nodeId: rootNodeId,
+              runAttemptId: attemptId,
+              nativeTurnRef: null,
+              ordinal,
+              status: "completed" as const,
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+        ];
+      };
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("fork-rolled-back-create-source"),
+        threadId: sourceThreadId,
+        projectId: ProjectId.make("fork-rolled-back-project"),
+        title: "Fork head source",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("fork-rolled-back-session"),
+            type: "provider-session.attached",
+            threadId: sourceThreadId,
+            driver,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: sessionId,
+              driver,
+              providerInstanceId: instanceId,
+              status: "ready",
+              cwd: "/workspace",
+              model: "test-model",
+              // An ACP agent with `session/fork` whose rollback replaces the native session.
+              capabilities: {
+                ...ClaudeProviderCapabilitiesV2,
+                threads: {
+                  ...ClaudeProviderCapabilitiesV2.threads,
+                  canForkThread: true,
+                  canForkFromTurn: false,
+                },
+                checkpointing: {
+                  ...ClaudeProviderCapabilitiesV2.checkpointing,
+                  providerCanRollbackConversation: false,
+                },
+              },
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+          },
+          {
+            id: EventId.make("fork-rolled-back-provider-thread"),
+            type: "provider-thread.updated",
+            threadId: sourceThreadId,
+            occurredAt: now,
+            payload: {
+              id: providerThreadId,
+              driver,
+              providerInstanceId: instanceId,
+              providerSessionId: sessionId,
+              appThreadId: sourceThreadId,
+              ownerNodeId: null,
+              nativeThreadRef: {
+                driver,
+                nativeId: "native-rolled-back-source",
+                strength: "strong",
+              },
+              nativeConversationHeadRef: null,
+              status: "idle",
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 2,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make("fork-rolled-back-source-run"),
+            type: "run.created",
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            occurredAt: now,
+            payload: {
+              id: sourceRunId,
+              threadId: sourceThreadId,
+              ordinal: 1,
+              providerInstanceId: instanceId,
+              modelSelection,
+              providerThreadId,
+              userMessageId: MessageId.make("fork-rolled-back-source-message"),
+              rootNodeId: null,
+              activeAttemptId: RunAttemptId.make("fork-rolled-back-attempt-1"),
+              status: "completed",
+              queuePosition: null,
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          ...turn(1, sourceRunId),
+          {
+            id: EventId.make("fork-rolled-back-later-run"),
+            type: "run.created",
+            threadId: sourceThreadId,
+            runId: rolledBackRunId,
+            occurredAt: now,
+            payload: {
+              id: rolledBackRunId,
+              threadId: sourceThreadId,
+              ordinal: 2,
+              providerInstanceId: instanceId,
+              modelSelection,
+              providerThreadId,
+              userMessageId: MessageId.make("fork-rolled-back-later-message"),
+              rootNodeId: null,
+              activeAttemptId: RunAttemptId.make("fork-rolled-back-attempt-2"),
+              status: "rolled_back",
+              queuePosition: null,
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          ...turn(2, rolledBackRunId),
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("fork-rolled-back-fork"),
+        sourceThreadId,
+        targetThreadId,
+        sourcePoint: { type: "run", runId: sourceRunId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("fork-rolled-back-continue"),
+        threadId: targetThreadId,
+        messageId: MessageId.make("fork-rolled-back-continue"),
+        text: "Continue the fork",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const target = yield* orchestrator.getThreadProjection(targetThreadId);
+      assert.lengthOf(target.contextHandoffs, 1);
+      assert.equal(target.providerThreads[0]?.forkedFrom, null);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "fork-rolled-back-native" },
+          ProviderAdapterRegistry.layerFromAdapters([
+            {
+              instanceId: ProviderInstanceId.make("antigravity"),
+              driver: ProviderDriverKind.make("antigravity"),
+              // Before a session negotiates, an ACP adapter cannot know the agent forks.
+              getCapabilities: () =>
+                Effect.succeed({
+                  ...ClaudeProviderCapabilitiesV2,
+                  threads: {
+                    ...ClaudeProviderCapabilitiesV2.threads,
+                    canForkThread: false,
+                    canForkFromTurn: false,
+                  },
+                }),
+              planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+              openSession: () => Effect.die("Execution is paused after dispatch"),
+            },
+          ]),
+          { runEffectWorker: false },
+        ),
+      ),
+    ),
+);
