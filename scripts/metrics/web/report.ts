@@ -49,54 +49,6 @@ export type Case = (typeof CASES)[number];
 export const isSwitchCase = (name: Case): name is SwitchCase =>
   (SWITCH_CASES as ReadonlyArray<string>).includes(name);
 
-/** Pages loaded from a blank tab before the cases run, each cold and then from the HTTP cache. */
-export const LOAD_PAGES = ["thread", "welcome"] as const;
-export type LoadPage = (typeof LOAD_PAGES)[number];
-
-/** The pages a `--loads` list names, in benchmark order; `none` skips them. */
-export function parseLoads(list: string): { pages: ReadonlyArray<LoadPage> } | { error: string } {
-  const named = list
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-  if (named.length === 0) return { pages: LOAD_PAGES };
-  const unknown = named.filter(
-    (entry) => entry !== "none" && !(LOAD_PAGES as ReadonlyArray<string>).includes(entry),
-  );
-  if (unknown.length > 0) {
-    return {
-      error: `unknown pages: ${unknown.join(", ")}; choose from none, ${LOAD_PAGES.join(", ")}`,
-    };
-  }
-  return { pages: LOAD_PAGES.filter((entry) => named.includes(entry)) };
-}
-
-/**
- * Characters of a script that never ran, from V8 precise coverage. Ranges nest and the
- * innermost decides, so an unused branch inside a called function counts as unused.
- */
-export function unusedCharacters(
-  functions: ReadonlyArray<{
-    readonly ranges: ReadonlyArray<{
-      readonly startOffset: number;
-      readonly endOffset: number;
-      readonly count: number;
-    }>;
-  }>,
-) {
-  const ranges = functions
-    .flatMap((entry) => entry.ranges)
-    .toSorted(
-      (a, b) =>
-        b.endOffset - b.startOffset - (a.endOffset - a.startOffset) ||
-        a.startOffset - b.startOffset,
-    );
-  const total = ranges.reduce((end, range) => Math.max(end, range.endOffset), 0);
-  const ran = new Uint8Array(total);
-  for (const range of ranges) ran.fill(range.count > 0 ? 1 : 0, range.startOffset, range.endOffset);
-  return { total, unused: total - ran.reduce((sum, flag) => sum + flag, 0) };
-}
-
 /** What React rendered during one step, from the render probe (`--renders`). */
 const Renders = Schema.Struct({
   commits: Schema.Number,
@@ -146,25 +98,14 @@ const Panel = Schema.Struct({
 });
 export type Panel = typeof Panel.Type;
 
-/** One full page load: what the browser fetched, and how long the page took to show its content. */
 const Load = Schema.Struct({
-  page: Schema.String,
-  /** `cold`: the HTTP cache was emptied first. `cached`: the load right after it. */
+  page: Schema.Literals(["thread", "welcome"]),
   cache: Schema.Literals(["cold", "cached"]),
-  round: Schema.Number,
-  /** Navigation start to the page's content being in the document. */
   readyMs: Schema.Number,
-  /** Long-task time past 50 ms each, until the content was there. */
   blockedMs: Schema.Number,
   requests: Schema.Number,
   scripts: Schema.Number,
-  /** Unpacked JavaScript the load fetched. */
   scriptKiB: Schema.Number,
-  /**
-   * Share of the loaded JavaScript's characters that never ran, from one extra cold load per page
-   * under V8 precise coverage.
-   */
-  unusedScriptPct: Schema.optional(Schema.Number),
 });
 export type Load = typeof Load.Type;
 
@@ -303,7 +244,6 @@ export function flatten(metrics: ClientMetrics): Map<string, number[]> {
       add(`${key}.requests`, entry.requests);
       add(`${key}.scripts`, entry.scripts);
       add(`${key}.scriptKiB`, entry.scriptKiB);
-      add(`${key}.unusedScriptPct`, entry.unusedScriptPct);
     }
     const groups = new Map<string, Switch[]>();
     for (const entry of run.switches) {
@@ -396,25 +336,8 @@ export function summaryTable(metrics: ClientMetrics) {
     "",
     `\`${metrics.meta.commit}\`, ${metrics.runs.length} run(s), ${metrics.meta.platform}, Chromium ${metrics.meta.chromium}`,
   ];
-  const loads = metrics.runs.flatMap((run) => run.loads ?? []);
-  if (loads.length > 0) {
-    lines.push(
-      "",
-      "| page load | cache | n | ready p50 | ready p90 | blocked p50 | requests | scripts | script KiB | never ran |",
-      "| :-- | :-- | --: | --: | --: | --: | --: | --: | --: | --: |",
-    );
-    for (const name of new Set(loads.map((entry) => entry.page))) {
-      for (const cache of ["cold", "cached"] as const) {
-        const rows = loads.filter((entry) => entry.page === name && entry.cache === cache);
-        if (rows.length === 0) continue;
-        const ready = rows.map((entry) => entry.readyMs);
-        const at = (pick: (entry: Load) => number) => cell(median(rows.map(pick)));
-        const unused = median(rows.flatMap((entry) => entry.unusedScriptPct ?? []));
-        lines.push(
-          `| ${name} | ${cache} | ${rows.length} | ${cell(median(ready))} | ${cell(percentile(ready, 90))} | ${at((entry) => entry.blockedMs)} | ${at((entry) => entry.requests)} | ${at((entry) => entry.scripts)} | ${at((entry) => entry.scriptKiB)} | ${unused === null ? "–" : `${cell(unused, 1)}%`} |`,
-        );
-      }
-    }
+  for (const [metric, values] of flatten(metrics)) {
+    if (metric.startsWith("load.")) lines.push(`\n${metric}: ${cell(median(values))}`);
   }
   if (switches.length > 0) {
     lines.push(

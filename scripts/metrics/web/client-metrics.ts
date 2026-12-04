@@ -35,12 +35,9 @@ import {
   ClientMetrics,
   compareClientMetrics,
   isSwitchCase,
-  LOAD_PAGES,
   noiseReport,
   parseCases,
-  parseLoads,
   summaryTable,
-  unusedCharacters,
   PROBE_KEYS,
   WORKLOAD_KEYS,
   workloadDifferences,
@@ -48,7 +45,6 @@ import {
   type Idle,
   type InteractionCase,
   type Load,
-  type LoadPage,
   type Memory,
   type Panel,
   type Run,
@@ -591,173 +587,102 @@ const evaluate = <S extends Schema.Top>(page: Page, script: string, schema: S) =
     ),
   );
 
-/** Where each loaded page lives and the node that means its content is there. */
-const LOAD_TARGETS: Record<
-  LoadPage,
-  { readonly path: (seeded: Seeded) => string; readonly ready: string }
-> = {
-  thread: {
-    path: (seeded) => `/${seeded.environmentId}/${seeded.threads.medium}`,
-    ready: "[data-timeline-row-id]",
-  },
-  welcome: { path: () => "/welcome", ready: "#root h1" },
-};
-
-/** Runs in each new document: when each page's content first appeared, and the long tasks. */
-const LOAD_PROBE = `(() => {
-  const load = (window.__clientMetricsLoad = { ready: {}, long: [] });
-  const targets = ${JSON.stringify(Object.entries(LOAD_TARGETS).map(([name, { ready }]) => [name, ready]))};
-  const look = () => {
-    for (const [name, selector] of targets) {
-      if (load.ready[name] === undefined && document.querySelector(selector)) load.ready[name] = performance.now();
-    }
-  };
-  new MutationObserver(look).observe(document, { childList: true, subtree: true });
-  new PerformanceObserver((list) => {
-    for (const entry of list.getEntries()) load.long.push([entry.startTime, entry.duration]);
-  }).observe({ type: "longtask", buffered: true });
-})()`;
-
-const readLoad = (name: LoadPage) => `(() => {
-  const load = window.__clientMetricsLoad;
-  const ready = load.ready[${JSON.stringify(name)}];
-  return {
-    readyMs: Math.round(ready),
-    // A task the content appeared in counts only up to that moment.
-    blockedMs: Math.round(load.long.reduce((sum, [start, duration]) => sum + Math.max(0, Math.min(start + duration, ready) - start - 50), 0)),
-  };
-})()`;
-const LoadReading = Schema.Struct({ readyMs: Schema.Number, blockedMs: Schema.Number });
-
-/**
- * Loads each page from a blank tab, with an empty HTTP cache and then again from the cache, and
- * reads what the browser fetched and how long the content took. One more load per page runs
- * under V8 precise coverage, untimed, for how much of the JavaScript never ran.
- */
-export const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
+const sampleLoad = Effect.fn("clientMetrics.sampleLoad")(function* (
   page: Page,
-  seeded: Seeded,
-  pages: ReadonlyArray<LoadPage>,
-  rounds: number,
+  url: string,
+  selector: string,
+  cache: Load["cache"],
 ) {
-  const loads: Load[] = [];
-  if (pages.length === 0) return loads;
   const cdp = yield* Effect.acquireRelease(
     browserPromise("CDP session", () => page.context().newCDPSession(page)),
     (session) => Effect.promise(() => session.detach()).pipe(Effect.ignore),
   );
-  // Counted from the network events, not Resource Timing, whose buffer stops at 250 entries.
-  const requests = new Map<string, { script: boolean; bytes: number; done: boolean }>();
-  let scriptFailure: string | undefined;
-  cdp.on("Network.requestWillBeSent", (event) => {
-    requests.set(event.requestId, { script: event.type === "Script", bytes: 0, done: false });
-  });
-  cdp.on("Network.dataReceived", (event) => {
-    const request = requests.get(event.requestId);
-    if (request) request.bytes += event.dataLength;
-  });
-  cdp.on("Network.loadingFinished", (event) => {
-    const request = requests.get(event.requestId);
-    if (request) request.done = true;
-  });
-  cdp.on("Network.loadingFailed", (event) => {
-    if (requests.get(event.requestId)?.script) scriptFailure ??= event.errorText;
-  });
-  cdp.on("Network.responseReceived", (event) => {
-    if (requests.get(event.requestId)?.script && event.response.status >= 400) {
-      scriptFailure = `HTTP ${event.response.status}`;
-    }
-  });
-  const probe = yield* browserPromise("load probe", async () => {
-    // Chromium runs a session's new-document scripts only while its Page domain is enabled.
-    await cdp.send("Page.enable");
+  return yield* browserPromise("page load", async () => {
+    await page.goto("about:blank");
+    if (cache === "cold") await cdp.send("Network.clearBrowserCache");
     await cdp.send("Network.enable");
-    await cdp.send("Profiler.enable");
-    return cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: LOAD_PROBE });
+    await using _probe = await page.addInitScript(`(() => {
+      const load = window.__pageLoad = { ready: null, long: [] };
+      new MutationObserver(() => {
+        if (load.ready === null && document.querySelector(${JSON.stringify(selector)}))
+          load.ready = performance.now();
+      }).observe(document, { childList: true, subtree: true });
+      new PerformanceObserver(list => {
+        for (const task of list.getEntries()) load.long.push([task.startTime, task.duration]);
+      }).observe({ type: 'longtask', buffered: true });
+    })()`);
+    const pending = new Set<string>();
+    let requests = 0;
+    let scripts = 0;
+    let bytes = 0;
+    let failure: string | undefined;
+    let lastRequest = performance.now();
+    cdp.on("Network.requestWillBeSent", ({ requestId, type }) => {
+      requests++;
+      lastRequest = performance.now();
+      if (type === "Script") {
+        scripts++;
+        pending.add(requestId);
+      }
+    });
+    cdp.on("Network.dataReceived", ({ requestId, dataLength }) => {
+      if (pending.has(requestId)) bytes += dataLength;
+    });
+    cdp.on("Network.loadingFinished", ({ requestId }) => pending.delete(requestId));
+    cdp.on("Network.loadingFailed", ({ requestId, errorText }) => {
+      if (pending.has(requestId)) failure ??= errorText;
+    });
+    cdp.on("Network.responseReceived", ({ requestId, response }) => {
+      if (pending.has(requestId) && response.status >= 400) failure = `HTTP ${response.status}`;
+    });
+    await page.goto(url, { waitUntil: "commit" });
+    const deadline = performance.now() + 90_000;
+    let readyAt: number | undefined;
+    for (;;) {
+      if (failure !== undefined) throw new Error(`Script download failed: ${failure}`);
+      const now = performance.now();
+      if (
+        readyAt === undefined &&
+        (await page.evaluate<boolean>("window.__pageLoad?.ready != null"))
+      ) {
+        readyAt = now;
+      }
+      if (readyAt !== undefined) {
+        if (pending.size === 0 && now - Math.max(lastRequest, readyAt) >= 1000) break;
+        if (now - readyAt >= 20_000) throw new Error("Page scripts did not settle within 20 s");
+      } else if (now >= deadline) throw new Error(`Timed out waiting for ${selector}`);
+      await page.waitForTimeout(100);
+    }
+    const timing = await page.evaluate<{ readyMs: number; blockedMs: number }>(`(() => {
+      const {ready, long} = window.__pageLoad;
+      const blocked = long.reduce(
+        (sum, [start, duration]) => sum + Math.max(0, Math.min(duration, ready - start) - 50), 0);
+      return { readyMs: Math.round(ready), blockedMs: Math.round(blocked) };
+    })()`);
+    return { ...timing, requests, scripts, scriptKiB: Math.round(bytes / 1024) };
   });
-  yield* Effect.addFinalizer(() =>
-    Effect.promise(() =>
-      cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: probe.identifier }),
-    ).pipe(Effect.ignore),
-  );
-  const open = (name: LoadPage, cold: boolean) =>
-    browserPromise(`load ${name}`, async () => {
-      await page.goto("about:blank");
-      if (cold) await cdp.send("Network.clearBrowserCache");
-      requests.clear();
-      scriptFailure = undefined;
-      await page.goto(`${seeded.origin}${LOAD_TARGETS[name].path(seeded)}`, {
-        waitUntil: "commit",
-      });
-      const deadline = Date.now() + 90_000;
-      while (!(await page.locator(LOAD_TARGETS[name].ready).count())) {
-        if (scriptFailure !== undefined)
-          throw new Error(`Script download failed: ${scriptFailure}`);
-        if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${name} content`);
-        await page.waitForTimeout(100);
-      }
-      // Chunks a page asks for after its content shows still count. Settled is a second with no
-      // new request and no script in flight; a stream that never ends must not hold the load open.
-      let started = requests.size;
-      for (let quiet = 0, polls = 0; quiet < 4 && polls < 80; polls++) {
-        await page.waitForTimeout(250);
-        if (scriptFailure !== undefined)
-          throw new Error(`Script download failed: ${scriptFailure}`);
-        const loading = [...requests.values()].some((entry) => entry.script && !entry.done);
-        quiet = requests.size === started && !loading ? quiet + 1 : 0;
-        started = requests.size;
-      }
-      const scripts = [...requests.values()].filter((entry) => entry.script);
-      const unfinished = scripts.filter((entry) => !entry.done).length;
-      if (unfinished > 0) {
-        throw new Error(`${unfinished} scripts were still loading 20 s after the content showed`);
-      }
-      return {
-        requests: requests.size,
-        scripts: scripts.length,
-        scriptKiB: Math.round(scripts.reduce((sum, entry) => sum + entry.bytes, 0) / 1024),
-      };
-    });
+}, Effect.scoped);
+
+export const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
+  page: Page,
+  seeded: Seeded,
+  pages: ReadonlyArray<Load["page"]>,
+  rounds: number,
+) {
+  const loads: Load[] = [];
   for (const name of pages) {
-    yield* browserPromise("coverage", () =>
-      cdp.send("Profiler.startPreciseCoverage", { callCount: false, detailed: true }),
-    );
-    yield* open(name, true);
-    const coverage = yield* browserPromise("coverage", async () => {
-      const taken = await cdp.send("Profiler.takePreciseCoverage");
-      await cdp.send("Profiler.stopPreciseCoverage");
-      return taken.result
-        .filter((script) => script.url.startsWith(`${seeded.origin}/assets/`))
-        .map((script) => unusedCharacters(script.functions));
-    });
-    const characters = coverage.reduce((sum, script) => sum + script.total, 0);
-    const unusedScriptPct =
-      characters === 0
-        ? undefined
-        : Math.round(
-            (coverage.reduce((sum, script) => sum + script.unused, 0) / characters) * 1000,
-          ) / 10;
+    const thread = name === "thread";
+    const path = thread ? `/${seeded.environmentId}/${seeded.threads.medium}` : "/welcome";
+    const selector = thread ? "[data-timeline-row-id]" : "#root h1";
     for (let round = 0; round < rounds; round++) {
       for (const cache of ["cold", "cached"] as const) {
-        const fetched = yield* open(name, cache === "cold");
-        const reading = yield* evaluate(page, readLoad(name), LoadReading);
-        loads.push({
-          page: name,
-          cache,
-          round,
-          ...reading,
-          ...fetched,
-          // The coverage load starts from an empty cache, so it describes the cold rows.
-          ...(cache === "cold" && unusedScriptPct !== undefined ? { unusedScriptPct } : {}),
-        });
-        yield* Console.error(
-          `round ${round + 1}/${rounds} load ${name} (${cache}): ready ${reading.readyMs} ms, ${fetched.requests} requests, ${fetched.scripts} scripts, ${fetched.scriptKiB} KiB of JavaScript`,
-        );
+        const reading = yield* sampleLoad(page, seeded.origin + path, selector, cache);
+        loads.push({ page: name, cache, ...reading });
       }
     }
   }
   return loads;
-}, Effect.scoped);
+});
 
 const memoryAfterGc = Effect.fn("clientMetrics.memory")(function* (page: Page, cdp: CDPSession) {
   yield* browserPromise("collect garbage", async () => {
@@ -1320,7 +1245,7 @@ interface MeasureOptions {
   readonly checkout: string;
   readonly root: string;
   readonly cases: ReadonlyArray<Case>;
-  readonly loads: ReadonlyArray<LoadPage>;
+  readonly loads: ReadonlyArray<Load["page"]>;
   readonly switchRounds: number;
   readonly longTurns: number;
   readonly trace: boolean;
@@ -1770,10 +1695,19 @@ const measureFlags = {
     Flag.withDefault(""),
   ),
   loads: Flag.String("loads").pipe(
-    Flag.withDescription(
-      `Pages to load from a blank tab before the cases, comma separated: ${LOAD_PAGES.join(", ")}, or none. Default: all.`,
-    ),
-    Flag.withDefault(""),
+    Flag.withDefault("thread,welcome"),
+    Flag.mapTryCatch((list) => {
+      const pages = ["thread", "welcome"] as const;
+      const names = list
+        .split(",")
+        .map((name) => name.trim())
+        .filter(Boolean);
+      for (const name of names) {
+        if (name !== "none" && !pages.some((page) => page === name))
+          throw new Error(`Unknown load page: ${name}`);
+      }
+      return pages.filter((page) => !names.length || names.includes(page));
+    }, String),
   ),
   trace: Flag.Boolean("trace").pipe(
     Flag.withDefault(false),
@@ -1827,13 +1761,6 @@ const casesOf = (list: string) => {
     : Effect.succeed(parsed.cases);
 };
 
-const loadsOf = (list: string) => {
-  const parsed = parseLoads(list);
-  return "error" in parsed
-    ? Effect.fail(new MetricsError({ message: parsed.error }))
-    : Effect.succeed(parsed.pages);
-};
-
 const slotNamesOf = (list: string) =>
   list
     .split(",")
@@ -1845,7 +1772,7 @@ const measureMeta = Effect.fn("clientMetrics.measureMeta")(function* (
   workload: {
     readonly renders: boolean;
     readonly cases: ReadonlyArray<Case>;
-    readonly loads: ReadonlyArray<LoadPage>;
+    readonly loads: ReadonlyArray<Load["page"]>;
     readonly switchRounds: number;
     readonly longTurns: number;
     readonly soak: number;
@@ -1879,7 +1806,6 @@ const runCommand = Command.make(
       Option.getOrElse(input.checkout, () => path.resolve(import.meta.dirname, "../../..")),
     );
     const cases = yield* casesOf(input.cases);
-    const loads = yield* loadsOf(input.loads);
     const meta = yield* metaFor(checkout);
     if (!input.skipBuild) yield* buildWeb(checkout, !input.unminified);
     const artifacts = Option.getOrUndefined(
@@ -1889,7 +1815,7 @@ const runCommand = Command.make(
       checkout,
       root: yield* workRoot,
       cases,
-      loads,
+      loads: input.loads,
       switchRounds: input.switchRounds,
       longTurns: input.longTurns,
       trace: input.trace,
@@ -1901,7 +1827,7 @@ const runCommand = Command.make(
     const metrics: ClientMetrics = {
       meta: {
         ...meta,
-        ...(yield* measureMeta(checkout, { ...input, cases, loads })),
+        ...(yield* measureMeta(checkout, { ...input, cases })),
         chromium: measured.chromium,
         loadAfter: yield* machineLoad,
       },
@@ -1941,7 +1867,6 @@ const abCommand = Command.make(
     const outDir = path.resolve(input.outDir);
     yield* fs.makeDirectory(outDir, { recursive: true });
     const cases = yield* casesOf(input.cases);
-    const loads = yield* loadsOf(input.loads);
     const floors = yield* readFloors(input.floors);
     const checkouts = [path.resolve(input.checkoutA), path.resolve(input.checkoutB)] as const;
     const metas = [yield* metaFor(checkouts[0]), yield* metaFor(checkouts[1])] as const;
@@ -1951,8 +1876,8 @@ const abCommand = Command.make(
       if (checkouts[1] !== checkouts[0]) yield* buildWeb(checkouts[1], !input.unminified);
     }
     const builds = [
-      yield* measureMeta(checkouts[0], { ...input, cases, loads }),
-      yield* measureMeta(checkouts[1], { ...input, cases, loads }),
+      yield* measureMeta(checkouts[0], { ...input, cases }),
+      yield* measureMeta(checkouts[1], { ...input, cases }),
     ] as const;
     const root = yield* workRoot;
     let chromiumVersion: string | null = null;
@@ -1969,7 +1894,7 @@ const abCommand = Command.make(
           checkout: checkouts[side],
           root,
           cases,
-          loads,
+          loads: input.loads,
           switchRounds: input.switchRounds,
           longTurns: input.longTurns,
           trace: input.trace,
