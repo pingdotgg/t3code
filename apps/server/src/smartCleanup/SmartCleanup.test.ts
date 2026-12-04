@@ -189,7 +189,12 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
     Effect.gen(function* () {
       const base = yield* idleShell;
       const merged = { pullRequests: [link("merged")] };
-      const failedRead = new Map([[threadPullRequestKeyOf(link("merged")), null]]);
+      const failedRead = new Map<string, PullRequestSummary | null>([
+        [threadPullRequestKeyOf(link("merged")), null],
+      ]);
+      const reopened = new Map<string, PullRequestSummary | null>([
+        [threadPullRequestKeyOf(link("merged")), { state: "open" } as PullRequestSummary],
+      ]);
       const cases: ReadonlyArray<
         readonly [
           name: string,
@@ -300,6 +305,17 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         ],
         ["an open change is a wait", { pullRequests: [link("open")] }, "pull_request_open"],
         ["a change never read is a gap", { pullRequests: [link(null)] }, "pull_request_unverified"],
+        [
+          "a change linked after it closed does not count",
+          { pullRequests: [link("closed", { closedAt: DateTime.formatIso(hoursAgo(12)) })] },
+          "no_recorded_outcome",
+        ],
+        [
+          "until a fresh read finds it open again",
+          { pullRequests: [link("closed", { closedAt: DateTime.formatIso(hoursAgo(12)) })] },
+          "pull_request_open",
+          { fresh: reopened },
+        ],
         [
           "a failed fresh read does not reuse the synced merge",
           merged,

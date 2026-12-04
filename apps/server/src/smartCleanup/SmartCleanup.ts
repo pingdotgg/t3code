@@ -20,12 +20,12 @@ import * as Layer from "effect/Layer";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import { settlementPullRequestLinks } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   normalizeThreadPullRequestKey,
   threadPullRequestKeyOf,
+  visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import { assessThread } from "./assessThread.ts";
 
@@ -141,7 +141,7 @@ const make = Effect.gen(function* () {
       const freshPullRequests = input.refreshPullRequests
         ? new Map(
             yield* Effect.forEach(
-              settlementPullRequestLinks(thread.pullRequests ?? []),
+              visibleThreadPullRequests(thread.pullRequests ?? []),
               (link) =>
                 pullRequests
                   .summary(

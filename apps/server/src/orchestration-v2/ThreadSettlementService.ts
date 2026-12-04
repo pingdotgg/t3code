@@ -123,7 +123,7 @@ function linkTerminalAtMs(link: SettlementPullRequestLink): number {
 }
 
 /** Exclude links added after merge or close; they record completed work rather than outcomes this thread awaits. */
-export function settlementPullRequestLinks(
+function settlementPullRequestLinks(
   links: ReadonlyArray<SettlementPullRequestLink>,
 ): ReadonlyArray<SettlementPullRequestLink> {
   return visibleThreadPullRequests(links).filter((link) => {

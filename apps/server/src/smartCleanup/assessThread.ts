@@ -16,10 +16,12 @@ import * as DateTime from "effect/DateTime";
 
 import {
   isSnoozed,
-  settlementPullRequestLinks,
   threadHasQueuedTurnStart,
 } from "../orchestration-v2/ThreadSettlementService.ts";
-import { threadPullRequestKeyOf } from "../sourceControl/threadPullRequests.ts";
+import {
+  threadPullRequestKeyOf,
+  visibleThreadPullRequests,
+} from "../sourceControl/threadPullRequests.ts";
 
 /** What one read of a pull request says about it, from the synced snapshot or a fresh read. */
 type PullRequestFacts = Pick<
@@ -77,9 +79,14 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
   const requestAt = thread.latestUserAuthoredMessageAt ?? thread.latestUserMessageAt ?? null;
   const protections = protectionsOf(thread);
 
-  const links = settlementPullRequestLinks(thread.pullRequests ?? []).map((link) => {
+  const links = visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) => {
     const fresh = input.freshPullRequests?.get(threadPullRequestKeyOf(link));
     const facts: PullRequestFacts | null = fresh === undefined ? link.snapshot : fresh;
+    // A link added after its pull request merged or closed records finished work, as in
+    // auto-settlement. Judged on the facts the row uses, so one reopened since counts again.
+    const endedAtMs = facts === null || facts.state === "open" ? null : parseMs(endedAtOf(facts));
+    const linkedAtMs = parseMs(link.linkedAt);
+    if (endedAtMs !== null && linkedAtMs !== null && endedAtMs < linkedAtMs) return [];
     const view: SmartCleanupPullRequest = {
       url: link.url,
       repository: link.repository,
@@ -89,7 +96,7 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
       observedAt:
         facts === null ? null : fresh === undefined ? (link.snapshot?.syncedAt ?? null) : nowIso,
     };
-    return { facts, view };
+    return [{ facts, view }];
   });
 
   const decide = (): {
