@@ -8409,7 +8409,7 @@
   "5e26a7ec14a66804": ["Usunąć wątek \\\"", ["title"], "\\\"?"],
   "58be89b53188dea6": "To trwale czyści historię konwersacji tego wątku.",
   "2713f967f437f01d": "Nie udało się usunąć wątku",
-  "2a75a0477e58f02c": ["Projects: ", ["projects"]],
+  "2a75a0477e58f02c": ["Projekty: ", ["projects"]],
   "985e9f1dac7c604e": "Szukaj projektów",
   "c5411f9b4e5753a8": "Szukaj projektów...",
   "a39800db88f2d5c6": ["Ustawienia projektu dla ", ["project"]],
@@ -8425,8 +8425,10 @@
       "count",
       "plural",
       {
-        "one": ["Show ", ["count"], " more"],
-        "other": ["Show ", ["count"], " more"]
+        "few": ["Pokaż ", ["count"], " więcej"],
+        "many": ["Pokaż ", ["count"], " więcej"],
+        "one": ["Pokaż ", ["count"], " więcej"],
+        "other": ["Pokaż ", ["count"], " więcej"]
       }
     ]
   ],

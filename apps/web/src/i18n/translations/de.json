@@ -7716,7 +7716,7 @@
   "5e26a7ec14a66804": ["Thread „", ["title"], "“ löschen?"],
   "58be89b53188dea6": "Dadurch wird der Gesprächsverlauf dieses Threads dauerhaft gelöscht.",
   "2713f967f437f01d": "Thread konnte nicht gelöscht werden",
-  "2a75a0477e58f02c": ["Projects: ", ["projects"]],
+  "2a75a0477e58f02c": ["Projekte: ", ["projects"]],
   "985e9f1dac7c604e": "Projekte durchsuchen",
   "c5411f9b4e5753a8": "Projekte durchsuchen...",
   "a39800db88f2d5c6": ["Projekteinstellungen für ", ["project"]],
@@ -7732,8 +7732,8 @@
       "count",
       "plural",
       {
-        "one": ["Show ", ["count"], " more"],
-        "other": ["Show ", ["count"], " more"]
+        "one": [["count"], " weiteren anzeigen"],
+        "other": [["count"], " weitere anzeigen"]
       }
     ]
   ],
