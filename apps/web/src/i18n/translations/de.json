@@ -2952,6 +2952,7 @@
   "65dacd78e64ee408": "Dieser Browser kann den Stream dieses Geräts nicht decodieren (WebCodecs nicht verfügbar).",
   "d3136d981487784d": "Dein DNS oder deine Firewall blockiert möglicherweise T3 Connect. Versuche ein anderes Netzwerk, etwa ein anderes WLAN oder mobile Daten.",
   "6fe2a1d2cdd2b639": "Er ist möglicherweise überlastet, im Ruhezustand oder nicht im Netzwerk.",
+  "e8736f47c47b6037": [["tokens"], " · over the ", ["limit"], " character limit"],
   "94bf1f38fc8b649e": [["host"], " hat die Nachricht nicht innerhalb von 60 Sekunden bestätigt."],
   "43f8b64a91308514": "Git-URL",
   "6e7f53f8debf9323": "URL",
@@ -7453,6 +7454,33 @@
       }
     ]
   ],
+  "85522ef116d12751": "Unknown",
+  "f835d6b3aa355568": ["Linear issue, ", ["identifier"], ": ", ["title"]],
+  "ac206c7c275ce695": [
+    "Sub-issues (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "f674228bf2a4ae95": [
+    "and ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " more"
+  ],
+  "98aab6005ad3a336": [
+    "Comments (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "73186cd41aeecc56": "Snapshot taken when attached; later edits in Linear are not included.",
   "2a4f4579de5fe8cc": [
     "Diese Umgebung wird von ",
     {
@@ -12798,6 +12826,32 @@
   "c82c2e3732669c2f": "Angehängte Dateien dürfen insgesamt bis zu 10 MB pro Nachricht groß sein.",
   "b8fa79bd3694a4d5": "Diese Datei kann nicht angehängt werden. Bilder müssen PNG, JPEG, GIF oder WebP sein.",
   "4ac4425e9c5460e8": "Dieses Element konnte nicht geladen werden.",
+  "394a951013b2c44a": "Teams",
+  "ca023b1a3cc05bd1": "Browse breadcrumb",
+  "d81160c8d425697a": "Could not load teams",
+  "df1daeeeef8f8d21": "Could not load this view",
+  "4f2a710fb2bfebc8": "Milestones",
+  "d39f4427827563b3": "Mehr laden",
+  "e1e82910770236b9": "No teams to browse",
+  "5335bfa5122f2639": "Connect Linear under Settings → Source control & issues.",
+  "b3b2882179bc4d0a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Showing what loaded before."
+  ],
+  "140cd7bcda75cf01": "This team has no projects.",
+  "c8f911dbf7a17369": "No milestone",
+  "e7efa870b19cd1e0": "No issues under this filter.",
+  "375dc5ddfc390786": [
+    "Completed (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
   "bbb158c9f8808458": "Der Kommentar konnte nicht gepostet werden",
   "c0a2d58ea50122a3": "Der Tracker hat es abgelehnt.",
   "687d9e0b04e5d23e": "Kommentar hinzufügen",
@@ -12892,6 +12946,7 @@
   "309a68dc21af399d": "Beliebig",
   "4dc86e84bb5ece63": "Die Personen konnten nicht gelesen werden",
   "4103b6b8e0ff3f46": "Es gibt mehr Personen, als hier aufgeführt sind.",
+  "8c24adf8dbe72061": "Blocked",
   "85da5e5141fa2893": "Die Verknüpfung des Issues konnte nicht aufgehoben werden",
   "8b025c5face1b204": "Das Issue konnte nicht verknüpft werden",
   "6d96e652810e6b8d": "Der Server hat es abgelehnt.",
@@ -12920,6 +12975,7 @@
   "29d8b88c443dab1f": "Kürzlich aktualisiert",
   "b09ad1ea73a1d76c": "Neueste",
   "ee07a37a7d4fa36f": "Die nächste Seite konnte nicht geladen werden.",
+  "cd87cdd348f8dc82": "Could not load issues",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -12952,7 +13008,104 @@
   "50d0eefcbc70f840": "Keine Issues mit diesen Filtern.",
   "c9cae7bac5f42342": "Mehr laden",
   "54f59582f641cbaf": "Issues",
+  "3a16e63273d7d383": "Projects",
   "5e187b57c02408b8": "Mir zugewiesene Issues",
+  "778a5eaa62ade6c2": ["Could not open a chat for ", ["displayKey"]],
+  "6c94b1dc306cf78f": "Versuche es erneut aus dem Projekt oder öffne zuerst einen Thread.",
+  "0f242b72049ea633": "Project to start in",
+  "8fa48d8b70fb0cee": "More ways to start",
+  "7e836a88206ce352": "Branch",
+  "a4627c1533e29c7d": "Priority",
+  "6df47c84cda57e36": "Parent",
+  "027aed91f4bf7e21": "Sub-issues",
+  "f3a47f83516118ad": "Blocked by",
+  "91c848c99b5b8f3b": "Blocking",
+  "dd271eb1b9b854a5": "Start chat",
+  "db8515b1b79df783": [
+    "New worktree · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "12b27bbe45e15858": "New worktree",
+  "f82d60f3c482f900": "Local checkout",
+  "22999e7a8171a598": "Run pipeline",
+  "b5fd7aa27e2d10d8": [["pipeline"], " on ", ["issue"]],
+  "0c3133dc97737fb9": [["pipeline"], " on ", ["issue"], " · ", ["machine"]],
+  "aa26251ed2ff4827": "Loading pipelines...",
+  "4b7e4233a0d8b0b8": ["No pipelines on ", ["machine"], ". Choose another machine."],
+  "9280881270984ffa": "No pipelines yet. Create one in Settings, then come back.",
+  "2525d310c48b9279": "Input view",
+  "46d7ab0e7f9300bb": "preview",
+  "a5958040aa2f4318": "edit",
+  "69e3454fb533302a": "Pipeline input",
+  "4a60f0faf05b4ef1": "Machine",
+  "08c653b6fa9487f0": "Auto balance unavailable. Choose a machine",
+  "ad7df5e49f7a88e1": ["Auto balance · ", ["machine"]],
+  "7d0e6942a0aebea3": ["New worktree · ", ["branch"], " from ", ["base"]],
+  "9cc8d01e52d52e70": ["New worktree · ", ["branch"]],
+  "a6f2541ae8f1eda6": ["New worktree from ", ["base"]],
+  "308ea52156ddce1a": "Last used",
+  "186bc6b3276bed8c": "Run pipeline from issue",
+  "bc55fe6538bbc937": "Pipeline",
+  "8d1d5f5c9d1b3766": [
+    "\"",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "\" isn't on this machine, so",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " is selected."
+  ],
+  "0d51bfcd49028226": [
+    "\"",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "\" isn't on",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", so ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " is selected."
+  ],
+  "ea5ac3cb82bce2eb": [
+    "Input",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": "· the pipeline's first step receives this as text"
+    }
+  ],
+  "96817932cb3782f8": "Reset edits",
+  "80bbda74ee500b82": "Rechner",
+  "4f706e35f1199c67": "Auto balance",
+  "42a4622dcc46ed67": "The project this issue is read through is not on this machine.",
+  "cd833311b431d436": "Runs in the issue's project. Steps use their own models.",
+  "83fe67d978fe6b19": [
+    "Runs in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Steps use their own models."
+  ],
+  "641562b0842365cd": "Start pipeline",
+  "857cd34f64280353": ["Could not link ", ["identifier"], " to the new thread"],
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Zugriff",
   "11940688ec3a7047": "Verbinden",
@@ -14245,7 +14398,6 @@
     ]
   ],
   "c0ddf3d7c5c08ac1": "Thread konnte nicht geöffnet werden",
-  "6c94b1dc306cf78f": "Versuche es erneut aus dem Projekt oder öffne zuerst einen Thread.",
   "a95055a8bc99c595": "In einem Thread gefragt",
   "7730aee3dee27102": [
     [
@@ -15660,7 +15812,6 @@
   "d732f806391636c1": "Importieren",
   "fb985d2dcf1206af": "Wird gelöscht",
   "c6ab5df45811c818": "Löschen",
-  "d39f4427827563b3": "Mehr laden",
   "cf976c825778a4fd": "Anbieter auflisten",
   "4e039697e2ab9f67": "Projekt für ACP-Anbieter",
   "6d408ae8f8b413c5": "Deaktiviert",
@@ -17356,6 +17507,9 @@
   ],
   "e913ae62f3907911": "Du wirst von den zugehörigen Websites abgemeldet. Server-Browser-Tabs in diesem Profil werden sofort geschlossen.",
   "7a4464dfc6c856e5": "Daten löschen",
+  "df698d89e8fff3b1": "Issues",
+  "f28b9db329aa6a49": "List GitHub, GitLab, Azure DevOps, Forgejo and Bitbucket issues on the Issues page. Off, it shows only Linear, opens on its teams and stops querying those hosts. Agents still read them.",
+  "239c989eb8cd4696": "Issues from git hosts",
   "a7c420e54506ca34": "Issue-Tracker",
   "6098c24bf1ab71d1": "Issue-Tracker konnten nicht geladen werden",
   "81166a3a6d78cf1e": ["Gib zuerst ", ["field"], " ein."],
@@ -17585,7 +17739,6 @@
   "9cab5bd6475291cf": "Diese Adresse prüfen",
   "03ce9bea5f88ddbd": "Diese App kann nicht bestätigen, dass es einer deiner Rechner ist. Der eingefügte Kopplungscode wird dorthin gesendet.",
   "30b696434167411f": "Verknüpft",
-  "80bbda74ee500b82": "Rechner",
   "613383a88d730855": "Mehrere Umgebungen verknüpfen",
   "5b94e4df777b5267": ["Mehrere Rechner von ", ["source"], " aus verknüpfen"],
   "7a06c344a44a1337": "Nichts auswählen",
@@ -21244,6 +21397,7 @@
   "c20dc0afc7217fec": "automatisch pullen standard-branch aktueller checkout fast forward upstream",
   "28245cf117e2dba3": "Standard-Merge-Methode",
   "05687ad16a38bd2d": "pull request merge squash rebase zuletzt gewählt",
+  "b73ad0d8ab802691": "issues page github gitlab linear only hide noise tracker list",
   "8741aa00df2aae1a": "linear jira issues tracker team api-schlüssel verbinden zuordnen projekt",
   "c3b53d05717c10dd": "Versionskontrolle",
   "21eb8942d936fa12": "Git-Fetch-Intervall",
@@ -21370,6 +21524,13 @@
     ]
   ],
   "edb38fdc9f7c97fa": "Nicht gesendeter Entwurf",
+  "ea326110da7f6753": [
+    "Draft · from ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "90a349d827d1dcf5": "Entwurf verwerfen",
   "849be05c37ee95a4": "Ordner ablegen erfordert die Desktop-App",
   "02851d34961b46f1": "Browser geben keine Ordnerpfade weiter. Verwende „Projekt hinzufügen“, um einen Ordner zu wählen.",

@@ -14535,5 +14535,151 @@
   "69dba10669cb16ad": ["Anbieter ", ["instance"], " ist hier nicht verfügbar."],
   "74dab5b7510a6b80": [["name"], " braucht dich"],
   "4ebad3a0708124a9": "Skills",
-  "2c75ba4c4b336da3": [["name"], " wartet auf deine Antwort"]
+  "2c75ba4c4b336da3": [["name"], " wartet auf deine Antwort"],
+  "f3a47f83516118ad": "Blocked by",
+  "954b58f04afe3ce4": "issues from git hosts",
+  "cd80308a83d75e44": ["Browse ", ["containers"]],
+  "dbd3870631a3dbdf": [
+    "No connected machine can run pipelines for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "ba1d31504eedd826": "Blocked",
+  "9cc8d01e52d52e70": ["New worktree · ", ["branch"]],
+  "5afcb513d3a036bf": "Start chat in",
+  "36adfe55cc6ea6de": "Labels",
+  "d79f92e41ff9eb2a": "No pipelines yet. Create one in T3 Code on your computer.",
+  "52c1c5355d3ba11a": "The thread was created without the issue link.",
+  "414f7dcf8026a363": "Could not start a chat",
+  "8d1d5f5c9d1b3766": [
+    "\"",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "\" isn't on this machine, so",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " is selected."
+  ],
+  "f4e2feedac0c7fa1": "Run pipeline",
+  "5f425b715033110f": "No issues here.",
+  "cf87f4704be9a047": "Preview",
+  "27533bf57faceaa3": "Edit",
+  "ed5840e3875bf147": ["Branch ", ["branch"], ". Copy"],
+  "9bc132050258f90d": ["Could not link ", ["issue"], " to the run"],
+  "be186309bc160b94": "No projects",
+  "9484ab51e7a44cff": "Connect Linear in a computer's Settings → Source control & issues to browse its teams.",
+  "239c989eb8cd4696": "Issues from git hosts",
+  "5bcdc0a3b14d9cc1": "List issues from GitHub, GitLab, Azure DevOps, Forgejo and Bitbucket in Issues. Off, Issues shows only Linear and opens on its teams; those hosts are not queried for the list. Agents can still read them.",
+  "5e4052fffe414852": "Run pipeline from issue",
+  "6a34ae1b537d12ef": "Start in project",
+  "3083abcb9734021f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " sub-issues"]
+      }
+    ]
+  ],
+  "79e1e315bf9af111": ["Priority ", ["priority"]],
+  "b94dfc607f1455dd": "Status",
+  "763eb654162c0189": [["team"], " has no projects yet."],
+  "f87367a001c4edad": "Browse projects",
+  "807c762a53c7ce9f": [["size"], " · the first step receives this as text"],
+  "d22b4d6374a64e2a": "Open in Linear",
+  "43aa34b36c281a80": "Failed to start the pipeline.",
+  "77c0f975e83753fb": "Issues",
+  "f7551c16659295e4": ["Comments (", ["count"], ")"],
+  "ab14ed41160b79f9": "Input",
+  "e8736f47c47b6037": [["tokens"], " · over the ", ["limit"], " character limit"],
+  "ad7df5e49f7a88e1": ["Auto balance · ", ["machine"]],
+  "1dfd2abe73f2a1d7": "Nothing to browse",
+  "36a3e7febd54104c": "Checking machines…",
+  "375dc5ddfc390786": [
+    "Completed (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "80d58a3fd4e4212a": "Project",
+  "fc6faa24230b4e6a": [["name"], "  ·  Last used"],
+  "630907db7ec6bb17": "Show the issue list",
+  "bda0259837dd8ba6": "Start chat",
+  "69e3454fb533302a": "Pipeline input",
+  "f6dc5c5e3959fad6": "Steps use their own models. The run takes text only.",
+  "392af72a04702461": "Start pipeline",
+  "ab0f1b1644c493e7": "Choose a team",
+  "efe4a8b5a11b8e49": ["Team ", ["team"]],
+  "de113f0c4276f10a": "The draft could not be created.",
+  "0a7853422483cfd7": "No open issues here.",
+  "08c653b6fa9487f0": "Auto balance unavailable. Choose a machine",
+  "498fca04e4226b3e": "blocked",
+  "3142a6397a47397d": "Choose a machine",
+  "9276c3e26fe9a56f": "Issues",
+  "a6f2541ae8f1eda6": ["New worktree from ", ["base"]],
+  "6d96e652810e6b8d": "The server refused it.",
+  "726443d37e78fba3": "No milestone",
+  "36b31b4a4e48790d": "Loading pipelines",
+  "5916244a2ac06f39": "Choose a project to start in",
+  "ea326110da7f6753": [
+    "Draft · from ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "dd8492c4a22336aa": "Couldn't load projects",
+  "5148003a8a8a9842": [
+    "No pipelines on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Choose another machine."
+  ],
+  "bc55fe6538bbc937": "Pipeline",
+  "7d0e6942a0aebea3": ["New worktree · ", ["branch"], " from ", ["base"]],
+  "c76098311d2cfd72": "linear only",
+  "96817932cb3782f8": "Reset edits",
+  "33a26666f21be0a0": "Couldn't load this project",
+  "beb2286a4d9c291d": "Local checkout",
+  "30ca3345e705c462": "Issue list",
+  "e5fd2015280c3ece": ["Sub-issues (", ["count"], ")"],
+  "a0f6befb29cb6e48": [
+    "\"",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "\" isn't on ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", so",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " is selected."
+  ],
+  "0f242b72049ea633": "Project to start in",
+  "2f2a49dad4e6ff41": "No closed issues here.",
+  "8e76e219de4977a4": "Loading the issue…",
+  "b302c6f4d9ec586a": "Couldn't load pipelines.",
+  "bbe587776ce9ef4f": "Couldn't load teams",
+  "c28130820438d2c2": ["Could not link ", ["issue"]],
+  "73186cd41aeecc56": "Snapshot taken when attached; later edits in Linear are not included.",
+  "e7fa4b36cd271dda": "Auto balance"
 }

@@ -421,15 +421,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 )}
                 {projectSelected ? null : (
-                  <SettingsSection title={gt("Issues", { $context: "settings section heading" })}>
+                  <SettingsSection title={gt({ context: "settings section heading" })`Issues`}>
                     <SettingsSwitchRow
                       icon="line.3.horizontal"
-                      label={gt("Issues from git hosts")}
+                      label={gt`Issues from git hosts`}
                       subtitle={managedSubtitle(
                         "gitHostIssuesEnabled",
-                        gt(
-                          "List issues from GitHub, GitLab, Azure DevOps, Forgejo and Bitbucket in Issues. Off, Issues shows only Linear and opens on its teams; those hosts are not queried for the list. Agents can still read them.",
-                        ),
+                        gt`List issues from GitHub, GitLab, Azure DevOps, Forgejo and Bitbucket in Issues. Off, Issues shows only Linear and opens on its teams; those hosts are not queried for the list. Agents can still read them.`,
                       )}
                       value={uniform("gitHostIssuesEnabled")}
                       disabled={disabledFor("gitHostIssuesEnabled")}

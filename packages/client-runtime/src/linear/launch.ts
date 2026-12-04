@@ -17,7 +17,7 @@ import {
 } from "@t3tools/shared/linearLaunch";
 import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export type LinearLaunchWorkspace = "worktree" | "local";
 
@@ -216,7 +216,7 @@ export function pipelineInputText(input: {
 }
 
 /** Size of the input; `startable` when it is non-empty and within the limit. */
-export function pipelineInputSummary(text: string, resolve: MFunctionType = mFallback) {
+export function pipelineInputSummary(text: string, resolve: M = mFallback) {
   const tokens = formatTokenEstimate(text.length);
   const overLimit = text.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
   return {
@@ -224,10 +224,9 @@ export function pipelineInputSummary(text: string, resolve: MFunctionType = mFal
     overLimit,
     startable: text.trim().length > 0 && !overLimit,
     sizeLabel: overLimit
-      ? resolve(msg("{tokens} · over the {limit} character limit"), {
-          tokens,
-          limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US"),
-        })
+      ? resolve(
+          msg`${{ tokens }} · over the ${{ limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US") }} character limit`,
+        )
       : tokens,
   };
 }

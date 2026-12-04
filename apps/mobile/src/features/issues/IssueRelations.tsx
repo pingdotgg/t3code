@@ -93,9 +93,7 @@ export function IssueRelations(props: {
       {project ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Browse {containers}", {
-            containers: containers.map((container) => container.name).join(", "),
-          })}
+          accessibilityLabel={gt`Browse ${{ containers: containers.map((container) => container.name).join(", ") }}`}
           onPress={openContainer}
           className="flex-row items-center gap-2 active:opacity-70"
         >
@@ -109,7 +107,7 @@ export function IssueRelations(props: {
       {detail.branchName ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Branch {branch}. Copy", { branch: detail.branchName })}
+          accessibilityLabel={gt`Branch ${{ branch: detail.branchName }}. Copy`}
           onPress={() => copyTextWithHaptic(detail.branchName!, { target: "branch name" })}
           className="flex-row items-center gap-2 active:opacity-70"
         >
@@ -127,7 +125,7 @@ export function IssueRelations(props: {
       {detail.priorityLabel ? (
         <View
           accessible
-          accessibilityLabel={gt("Priority {priority}", { priority: detail.priorityLabel })}
+          accessibilityLabel={gt`Priority ${{ priority: detail.priorityLabel }}`}
           className="flex-row items-center gap-2"
         >
           <SymbolView name="chart.bar.xaxis" size={14} tintColorClassName="accent-icon-muted" />

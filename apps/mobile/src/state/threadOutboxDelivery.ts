@@ -759,7 +759,7 @@ function linkCreatedThreadIssue(
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
       Dialog.alert(
-        m(msg("Could not link {issue}", { issue: issue.identifier })),
+        m(msg`Could not link ${{ issue: issue.identifier }}`),
         error instanceof Error
           ? error.message
           : m(msg("The thread was created without the issue link.")),

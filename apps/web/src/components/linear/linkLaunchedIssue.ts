@@ -37,9 +37,7 @@ export async function linkLaunchedIssue(input: {
     const failure = squashAtomCommandFailure(result);
     toastManager.add({
       type: "warning",
-      title: m(msg("Could not link {identifier} to the new thread"), {
-        identifier: input.issue.identifier,
-      }),
+      title: m(msg`Could not link ${{ identifier: input.issue.identifier }} to the new thread`),
       description: failure instanceof Error ? failure.message : m(msg("The server refused it.")),
     });
   }

@@ -110,7 +110,7 @@ export function IssueBrowseView({
 
   const crumbs: Array<{ level: string; label: string; target: IssueBrowsePosition | null }> = [];
   if (teams.length !== 1)
-    crumbs.push({ level: "teams", label: gt("Teams"), target: team === null ? null : {} });
+    crumbs.push({ level: "teams", label: gt`Teams`, target: team === null ? null : {} });
   if (team !== null) {
     const base = teamPosition(team);
     const { project, milestone } = teamLevel;
@@ -129,7 +129,7 @@ export function IssueBrowseView({
   }
 
   const breadcrumb = (
-    <WorkspaceBreadcrumb ariaLabel={gt("Browse breadcrumb")} wrap>
+    <WorkspaceBreadcrumb ariaLabel={gt`Browse breadcrumb`} wrap>
       {crumbs.map((crumb, index) => (
         <Fragment key={crumb.level}>
           {index > 0 ? (
@@ -180,7 +180,7 @@ export function IssueBrowseView({
         <PullRequestListGhost />
       ) : teams.length === 0 && teamsError ? (
         <PullRequestsUnavailableState
-          title={gt("Could not load teams")}
+          title={gt`Could not load teams`}
           icon={<IssueGlyph.issue />}
           error={teamsError}
           onRetry={onRetryTeams}
@@ -243,7 +243,7 @@ function BrowseToolbar({
       <Button
         size="icon-xs"
         variant="ghost-muted"
-        aria-label={gt("Refresh")}
+        aria-label={gt`Refresh`}
         onClick={refresh}
         disabled={refreshing}
       >
@@ -313,7 +313,7 @@ function BrowseLevel({
         {toolbar}
         {query.error !== null && !query.isPending ? (
           <PullRequestsUnavailableState
-            title={gt("Could not load this view")}
+            title={gt`Could not load this view`}
             icon={<IssueGlyph.issue />}
             error={query.error}
             onRetry={query.refresh}
@@ -380,7 +380,7 @@ function BrowseLevel({
       ) : null}
       {result.containers.length > 0 ? (
         <ContainerSection
-          heading={atTeam ? gt("Projects") : gt("Milestones")}
+          heading={atTeam ? gt`Projects` : gt`Milestones`}
           active={active}
           completed={completed}
           onOpen={openContainer}
@@ -430,7 +430,7 @@ function BrowseLevel({
               disabled={loadingMore}
               onClick={() => void loadMore()}
             >
-              {loadingMore ? gt("Loading…") : held.failure === null ? gt("Load more") : gt("Retry")}
+              {loadingMore ? gt`Loading…` : held.failure === null ? gt`Load more` : gt`Retry`}
             </Button>
           ) : null}
         </section>

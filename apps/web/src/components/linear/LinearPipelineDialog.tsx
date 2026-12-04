@@ -16,7 +16,7 @@ import { nextPipelineStartAttempt } from "@t3tools/client-runtime/pipeline-start
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, IssueDetail, PipelineDefinition } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { WorkflowIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
@@ -107,9 +107,13 @@ function PipelineChoice({
         <Radio value={pipeline.id} />
         <span className="text-sm font-medium text-foreground">{pipeline.name}</span>
         <span className="text-xs text-muted-foreground">
-          {gt("{count, plural, one {{count} step} other {{count} steps}}", {
-            count: pipeline.steps.length,
-          })}
+          {gt`${plural(
+            { count: pipeline.steps.length },
+            {
+              one: part`${{ count: pipeline.steps.length }} step`,
+              other: part`${{ count: pipeline.steps.length }} steps`,
+            },
+          )}`}
         </span>
         {lastUsed ? (
           <span className="ms-auto rounded border border-border px-1.5 py-px text-2xs text-muted-foreground">
@@ -262,12 +266,10 @@ function PipelineDialogBody({
         type: "success",
         title: m(msg("Pipeline started")),
         description: isPrimaryRun
-          ? m(msg("{pipeline} on {issue}"), { pipeline: pipeline.name, issue: detail.displayKey })
-          : m(msg("{pipeline} on {issue} · {machine}"), {
-              pipeline: pipeline.name,
-              issue: detail.displayKey,
-              machine: machine.label,
-            }),
+          ? m(msg`${{ pipeline: pipeline.name }} on ${{ issue: detail.displayKey }}`)
+          : m(
+              msg`${{ pipeline: pipeline.name }} on ${{ issue: detail.displayKey }} · ${{ machine: machine.label }}`,
+            ),
       }),
     );
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(parentRef) });
@@ -296,12 +298,10 @@ function PipelineDialogBody({
             {pipelines.pipelines.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 {!pipelines.loaded
-                  ? gt("Loading pipelines...")
+                  ? gt`Loading pipelines...`
                   : machineState.listEnvironmentId !== environmentId && listMachineLabel !== null
-                    ? gt("No pipelines on {machine}. Choose another machine.", {
-                        machine: listMachineLabel,
-                      })
-                    : gt("No pipelines yet. Create one in Settings, then come back.")}
+                    ? gt`No pipelines on ${{ machine: listMachineLabel }}. Choose another machine.`
+                    : gt`No pipelines yet. Create one in Settings, then come back.`}
               </p>
             ) : (
               <RadioGroup
@@ -357,7 +357,7 @@ function PipelineDialogBody({
                 ) : null}
                 <div
                   role="tablist"
-                  aria-label={gt("Input view")}
+                  aria-label={gt`Input view`}
                   className="flex rounded-md bg-muted p-0.5 text-xs"
                 >
                   {(["preview", "edit"] as const).map((value) => (
@@ -370,8 +370,8 @@ function PipelineDialogBody({
                       className={`rounded px-2 py-0.5 capitalize ${tab === value ? "bg-background text-foreground shadow-xs" : "text-muted-foreground"}`}
                     >
                       {value === "preview"
-                        ? gt("preview", { $context: "tab showing the rendered input" })
-                        : gt("edit", { $context: "tab for editing the input text" })}
+                        ? gt({ context: "tab showing the rendered input" })`preview`
+                        : gt({ context: "tab for editing the input text" })`edit`}
                     </button>
                   ))}
                 </div>
@@ -384,7 +384,7 @@ function PipelineDialogBody({
                 </div>
               ) : (
                 <Textarea
-                  aria-label={gt("Pipeline input")}
+                  aria-label={gt`Pipeline input`}
                   value={text}
                   onChange={(event) => setEdited(event.target.value)}
                   unstyled
@@ -414,17 +414,17 @@ function PipelineDialogBody({
                     if (value !== null) machineState.choose(value as EnvironmentId | "auto");
                   }}
                 >
-                  <SelectTrigger aria-label={gt("Machine")} className="w-full">
+                  <SelectTrigger aria-label={gt`Machine`} className="w-full">
                     <SelectValue>
                       {() => {
                         if (machineState.effective !== "auto") {
-                          return machine?.label ?? gt("Choose a machine");
+                          return machine?.label ?? gt`Choose a machine`;
                         }
-                        if (auto.state.kind === "checking") return gt("Checking machines…");
+                        if (auto.state.kind === "checking") return gt`Checking machines…`;
                         if (auto.state.kind === "unavailable") {
-                          return gt("Auto balance unavailable. Choose a machine");
+                          return gt`Auto balance unavailable. Choose a machine`;
                         }
-                        return gt("Auto balance · {machine}", { machine: machine?.label ?? "" });
+                        return gt`Auto balance · ${{ machine: machine?.label ?? "" }}`;
                       }}
                     </SelectValue>
                   </SelectTrigger>
@@ -461,7 +461,7 @@ function PipelineDialogBody({
                   if (value === "worktree" || value === "local") setWorkspace(value);
                 }}
               >
-                <SelectTrigger aria-label={gt("Workspace")} className="w-full">
+                <SelectTrigger aria-label={gt`Workspace`} className="w-full">
                   <SelectValue>
                     {() =>
                       workspace === "worktree" ? (
@@ -474,7 +474,7 @@ function PipelineDialogBody({
                           </span>
                         </span>
                       ) : (
-                        gt("Local checkout")
+                        gt`Local checkout`
                       )
                     }
                   </SelectValue>
@@ -483,14 +483,11 @@ function PipelineDialogBody({
                   <SelectItem value="worktree">
                     {branchName
                       ? baseRef
-                        ? gt("New worktree · {branch} from {base}", {
-                            branch: branchName,
-                            base: baseRef,
-                          })
-                        : gt("New worktree · {branch}", { branch: branchName })
+                        ? gt`New worktree · ${{ branch: branchName }} from ${{ base: baseRef }}`
+                        : gt`New worktree · ${{ branch: branchName }}`
                       : baseRef
-                        ? gt("New worktree from {base}", { base: baseRef })
-                        : gt("New worktree")}
+                        ? gt`New worktree from ${{ base: baseRef }}`
+                        : gt`New worktree`}
                   </SelectItem>
                   <SelectItem value="local">
                     <T>Local checkout</T>

@@ -54,15 +54,13 @@ export function IssueListSettingsSection() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   return (
-    <SettingsSection title={gt("Issues", { $context: "settings section" })}>
+    <SettingsSection title={gt({ context: "settings section" })`Issues`}>
       <SettingsRow
         serverScoped
         settingKeys={["gitHostIssuesEnabled"]}
         mixed={mixed}
         {...searchableSetting("git-host-issues")}
-        description={gt(
-          "List GitHub, GitLab, Azure DevOps, Forgejo and Bitbucket issues on the Issues page. Off, it shows only Linear, opens on its teams and stops querying those hosts. Agents still read them.",
-        )}
+        description={gt`List GitHub, GitLab, Azure DevOps, Forgejo and Bitbucket issues on the Issues page. Off, it shows only Linear, opens on its teams and stops querying those hosts. Agents still read them.`}
         control={
           <Switch
             mixed={mixed}
@@ -70,7 +68,7 @@ export function IssueListSettingsSection() {
             onCheckedChange={(checked) =>
               updateSettings({ gitHostIssuesEnabled: Boolean(checked) })
             }
-            aria-label={gt("Issues from git hosts")}
+            aria-label={gt`Issues from git hosts`}
           />
         }
       />

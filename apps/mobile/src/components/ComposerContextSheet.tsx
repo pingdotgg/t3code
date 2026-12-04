@@ -112,20 +112,20 @@ function LinearIssueSnapshot(props: { readonly record: LinearIssueContextRecord 
     <View className="gap-4">
       <ContextField label={breadcrumb.join(" › ")} value={`${record.identifier} ${record.title}`} />
       <ContextField
-        label={gt("Status", { $context: "issue workflow state" })}
+        label={gt({ context: "issue workflow state" })`Status`}
         value={meta.join(" · ")}
       />
       <ContextField
-        label={gt("Labels", { $context: "issue labels" })}
+        label={gt({ context: "issue labels" })`Labels`}
         value={record.labels.join(", ")}
       />
       <ContextField
-        label={gt("Description")}
+        label={gt`Description`}
         value={excerpt.length < description.length ? `${excerpt}…` : excerpt}
       />
       {record.subIssues.length > 0 ? (
         <ContextField
-          label={gt("Sub-issues ({count})", { count: record.subIssues.length })}
+          label={gt`Sub-issues (${{ count: record.subIssues.length }})`}
           value={record.subIssues
             .slice(0, 5)
             .map((sub) => `${sub.identifier} ${sub.title}`)
@@ -135,7 +135,7 @@ function LinearIssueSnapshot(props: { readonly record: LinearIssueContextRecord 
       ) : null}
       {record.blockedBy && record.blockedBy.length > 0 ? (
         <ContextField
-          label={gt("Blocked by")}
+          label={gt`Blocked by`}
           value={record.blockedBy
             .map((blocker) => `${blocker.identifier} ${blocker.title}`)
             .join("\n")}
@@ -143,7 +143,7 @@ function LinearIssueSnapshot(props: { readonly record: LinearIssueContextRecord 
       ) : null}
       {record.comments.length > 0 ? (
         <ContextField
-          label={gt("Comments ({count})", { count: record.comments.length })}
+          label={gt`Comments (${{ count: record.comments.length }})`}
           value={record.comments
             .slice(-2)
             .map(
@@ -157,7 +157,7 @@ function LinearIssueSnapshot(props: { readonly record: LinearIssueContextRecord 
       </Text>
       {/^https?:\/\//i.test(record.url) ? (
         <Button
-          label={gt("Open in Linear")}
+          label={gt`Open in Linear`}
           tone="secondary"
           onPress={() => void tryOpenExternalUrl(record.url, "markdown-link")}
           fullWidth

@@ -200,7 +200,7 @@ export function IssuePipelineSheet({
       setPending(false);
       if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
-        setError(failure instanceof Error ? failure.message : gt("Failed to start the pipeline."));
+        setError(failure instanceof Error ? failure.message : gt`Failed to start the pipeline.`);
       }
       return;
     }
@@ -224,8 +224,8 @@ export function IssuePipelineSheet({
       if (linked._tag === "Failure") {
         const failure = squashAtomCommandFailure(linked);
         Dialog.alert(
-          gt("Could not link {issue} to the run", { issue: detail.displayKey }),
-          failure instanceof Error ? failure.message : gt("The server refused it."),
+          gt`Could not link ${{ issue: detail.displayKey }} to the run`,
+          failure instanceof Error ? failure.message : gt`The server refused it.`,
         );
       }
     });
@@ -244,7 +244,7 @@ export function IssuePipelineSheet({
       );
     } else {
       navigation.goBack();
-      Dialog.alert(gt("Pipeline started"), gt("The run will appear in your thread list shortly."));
+      Dialog.alert(gt`Pipeline started`, gt`The run will appear in your thread list shortly.`);
     }
   };
 
@@ -261,13 +261,13 @@ export function IssuePipelineSheet({
       ) : null}
       <SheetHeader
         presentation={Platform.OS === "android" ? "inline" : "native"}
-        title={gt("Run pipeline from issue")}
+        title={gt`Run pipeline from issue`}
         subtitle={detail ? `${detail.displayKey} ${detail.title}` : undefined}
         onCancel={() => navigation.goBack()}
         dismissDisabled={pending}
-        accessibilityLabel={gt("Cancel")}
+        accessibilityLabel={gt`Cancel`}
         confirm={{
-          label: gt("Start pipeline"),
+          label: gt`Start pipeline`,
           onPress: () => void start(),
           disabled: !canStart,
           loading: pending,
@@ -297,7 +297,7 @@ export function IssuePipelineSheet({
                 {pipelines.length > 0 ? null : !pipelinesKnown ? (
                   <View
                     className="min-h-12 flex-row items-center gap-2"
-                    accessibilityLabel={gt("Loading pipelines")}
+                    accessibilityLabel={gt`Loading pipelines`}
                     accessibilityState={{ busy: true }}
                   >
                     <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
@@ -349,7 +349,7 @@ export function IssuePipelineSheet({
                       <View className="min-w-0 flex-1">
                         <Text numberOfLines={1} className="text-sm font-t3-medium text-foreground">
                           {candidate.id === lastUsedId
-                            ? gt("{name}  ·  Last used", { name: candidate.name })
+                            ? gt`${{ name: candidate.name }}  ·  Last used`
                             : candidate.name}
                         </Text>
                         <Text className="text-xs text-foreground-muted">
@@ -379,7 +379,7 @@ export function IssuePipelineSheet({
               <View className="gap-2">
                 <View className="flex-row items-center justify-between gap-2">
                   <Text className="text-sm font-t3-medium text-foreground">
-                    {gt("Input", { $context: "pipeline input text" })}
+                    {gt({ context: "pipeline input text" })`Input`}
                   </Text>
                   {edited !== null ? (
                     <Pressable
@@ -396,8 +396,8 @@ export function IssuePipelineSheet({
                 <SegmentedControl
                   size="compact"
                   options={[
-                    { value: "preview", label: gt("Preview", { $context: "tab, rendered view" }) },
-                    { value: "edit", label: gt("Edit", { $context: "tab, edit the text" }) },
+                    { value: "preview", label: gt({ context: "tab, rendered view" })`Preview` },
+                    { value: "edit", label: gt({ context: "tab, edit the text" })`Edit` },
                   ]}
                   selected={tab}
                   onSelect={setTab}
@@ -411,7 +411,7 @@ export function IssuePipelineSheet({
                 ) : (
                   <TextInput
                     multiline
-                    accessibilityLabel={gt("Pipeline input")}
+                    accessibilityLabel={gt`Pipeline input`}
                     value={text}
                     onChangeText={setEdited}
                     textAlignVertical="top"
@@ -424,18 +424,18 @@ export function IssuePipelineSheet({
                     summary.overLimit ? "text-danger-text" : "text-foreground-muted",
                   )}
                 >
-                  {gt("{size} · the first step receives this as text", { size: summary.sizeLabel })}
+                  {gt`${{ size: summary.sizeLabel }} · the first step receives this as text`}
                 </Text>
               </View>
 
               <View>
                 {machines.length >= 2 ? (
                   <Menu
-                    title={gt("Machine")}
+                    title={gt`Machine`}
                     actions={[
                       {
                         id: "auto",
-                        title: gt("Auto balance"),
+                        title: gt`Auto balance`,
                         state: machineState.effective === "auto" ? "on" : "off",
                       },
                       ...machines.map((candidate) => ({
@@ -461,15 +461,15 @@ export function IssuePipelineSheet({
                     }}
                   >
                     <PickerRow
-                      label={gt("Machine")}
+                      label={gt`Machine`}
                       value={
                         machineState.effective !== "auto"
-                          ? (machine?.label ?? gt("Choose a machine"))
+                          ? (machine?.label ?? gt`Choose a machine`)
                           : auto.state.kind === "checking"
-                            ? gt("Checking machines…")
+                            ? gt`Checking machines…`
                             : auto.state.kind === "unavailable"
-                              ? gt("Auto balance unavailable. Choose a machine")
-                              : gt("Auto balance · {machine}", { machine: machine?.label ?? "" })
+                              ? gt`Auto balance unavailable. Choose a machine`
+                              : gt`Auto balance · ${{ machine: machine?.label ?? "" }}`
                       }
                     />
                   </Menu>
@@ -486,25 +486,22 @@ export function IssuePipelineSheet({
                   </Text>
                 </View>
                 <Menu
-                  title={gt("Workspace")}
+                  title={gt`Workspace`}
                   actions={[
                     {
                       id: "worktree",
                       title: branchName
                         ? baseRef
-                          ? gt("New worktree · {branch} from {base}", {
-                              branch: branchName,
-                              base: baseRef,
-                            })
-                          : gt("New worktree · {branch}", { branch: branchName })
+                          ? gt`New worktree · ${{ branch: branchName }} from ${{ base: baseRef }}`
+                          : gt`New worktree · ${{ branch: branchName }}`
                         : baseRef
-                          ? gt("New worktree from {base}", { base: baseRef })
-                          : gt("New worktree"),
+                          ? gt`New worktree from ${{ base: baseRef }}`
+                          : gt`New worktree`,
                       state: workspace === "worktree" ? "on" : "off",
                     },
                     {
                       id: "local",
-                      title: gt("Local checkout"),
+                      title: gt`Local checkout`,
                       state: workspace === "local" ? "on" : "off",
                     },
                   ]}
@@ -515,8 +512,8 @@ export function IssuePipelineSheet({
                   }}
                 >
                   <PickerRow
-                    label={gt("Workspace")}
-                    value={workspace === "worktree" ? gt("New worktree") : gt("Local checkout")}
+                    label={gt`Workspace`}
+                    value={workspace === "worktree" ? gt`New worktree` : gt`Local checkout`}
                     {...(workspace === "worktree" && branchName ? { hint: branchName } : {})}
                   />
                 </Menu>
