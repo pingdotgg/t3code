@@ -1,0 +1,153 @@
+# mTalk fork changelog
+
+What mTalk changes relative to upstream T3 Code (`pingdotgg/t3code`), one entry per feature. The
+`sync-upstream` skill reads this before every merge to say what it will preserve, what upstream will
+overwrite, and what conflicts.
+
+**Keep it current.** Any commit that edits an upstream-owned file (anything outside `mtalk/`
+directories, `docs/mtalk/`, and `scripts/mtalk/`) adds or updates an entry in the same commit. Code
+that lives only in fork-only directories needs an entry only when it adds a new feature.
+
+Each entry has:
+
+- **What it does** for the person using mTalk.
+- **Upstream files touched**: the hooks a merge can break. Fork-only files are listed for context.
+- **On conflict**: the rule the sync follows without asking.
+- **Still works when**: the check that proves the feature survived a merge.
+
+Last synced with upstream: `6b12843cbe` (2026-12-02).
+
+---
+
+## Identity and invariants
+
+### Strip: telemetry, Clerk, T3 Connect relay, marketing site
+
+- **What it does:** removes analytics, Clerk sign-in, the cloud relay, the marketing site, the task
+  cache and upstream's CI workflows.
+- **Upstream files touched:** about 390 files deleted (`infra/relay`, `infra/task-cache`,
+  `apps/marketing`, `.github/workflows`, Clerk components in `apps/web` and `apps/desktop`), plus
+  the dependency lists in `package.json` files and `pnpm-workspace.yaml`.
+- **On conflict:** the deletion always wins. `scripts/mtalk/strip.ts` re-deletes anything upstream
+  re-adds. A new upstream feature that needs the relay or Clerk is not adopted; record it in
+  `mtalk/HUMAN-DECISIONS.md`.
+- **Still works when:** `vp run check:mtalk` passes.
+
+### Rebrand and isolated state
+
+- **What it does:** the app is `mTalk`, bundle ID `com.markwai.mtalk`, URL scheme `mtalk://`, CLI
+  `mtalk`, port `4773`, state in `~/.mtalk`. It runs beside a real T3 Code install without sharing
+  anything.
+- **Upstream files touched:** about 540 files carry small name, path or icon edits. The ones that
+  matter: `apps/mobile/app.config.ts`, `apps/desktop` app identity and build scripts
+  (`scripts/build-desktop-artifact.ts`), `apps/server/src/config.ts`, every `package.json` version
+  (reset to `0.0.1`), and user-facing copy including translation catalogs.
+- **On conflict:** take upstream's logic, keep mTalk's names, IDs, port and paths. Translation
+  catalogs: take upstream, then re-run `vp run i18n:generate`.
+- **Still works when:** `vp run check:mtalk` passes and no new `~/.t3`, `t3code://`, `3773` or
+  `T3 Code` product strings appear in the merge diff outside vendored references.
+
+### Global Antigravity CLI
+
+- **What it does:** uses the `agy`/`antigravity` CLI on PATH instead of a bundled one.
+- **Upstream files touched:** Antigravity provider discovery in `apps/server`.
+- **On conflict:** keep the PATH preference on top of upstream's change.
+- **Still works when:** the Antigravity provider shows as available in Settings → Providers.
+
+## Fleet and remote access
+
+### GitHub Fleet, Cloudflare Tunnel and peer links
+
+- **What it does:** sign in with GitHub once, and each Mac publishes its address to a private config
+  repo. Other Macs and iOS devices list the fleet and connect with one click, over a personal
+  Cloudflare Tunnel.
+- **Upstream files touched:**
+  - Server registration: `apps/server/src/server.ts`, `ws.ts`, `binCli.ts`, `cli/pair.ts`,
+    `auth/RpcAuthorization.ts`, `observability/RpcInstrumentation.ts`.
+  - Contracts: `packages/contracts/src/rpc.ts`, `clientRpcPermissions.ts`, `index.ts`.
+  - Web: `apps/web/src/routes/_chat.settings.connections.tsx`,
+    `components/settings/ConnectionsSettings.tsx` (accepts `children`),
+    `components/settings/AddEnvironmentDialog.tsx`.
+  - Mobile: `apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx`.
+  - Fork-only: `apps/server/src/mtalk/remote/`, `apps/web/src/mtalk/`, `apps/mobile/src/mtalk/`,
+    `packages/shared/src/mtalk/`, `packages/contracts/src/mtalk/`.
+- **On conflict:** take upstream's version of each file and re-add the mTalk registration lines
+  (RPC group, layer, route, panel). The fleet panels must stay inside the Environments page's
+  scroll container.
+- **Still works when:** Settings → Environments shows the fleet list under the local environment
+  with no overlap, and Connect on another Mac pairs.
+
+### Fleet search and repo catalog
+
+- **What it does:** searches threads across every Mac from a local mirror, lists the repos each Mac
+  has, and clones one on demand. Agents reach it through the `mtalk_fleet_*` MCP tools.
+- **Upstream files touched:** the same server and contract registration files as above, plus
+  `apps/server/src/mcp/McpHttpServer.ts`, `apps/web/src/components/CommandPalette.tsx`,
+  `apps/mobile/src/features/home/HomeScreen.tsx`. Fork-only: `apps/server/src/mtalk/fleet/`.
+- **On conflict:** take upstream and re-add the registration lines and the command palette entry.
+- **Still works when:** the command palette's fleet search returns a thread from another Mac.
+
+### App updates from GitHub Releases
+
+- **What it does:** each Mac checks `markwai/mTalk` releases and can update itself; a pill in the
+  sidebar shows when one is ready. Replaces upstream's auto-updater, which is stripped.
+- **Upstream files touched:** `apps/web/src/components/sidebar/SidebarChrome.tsx` (the pill),
+  `components/settings/SettingsPanels.tsx` (update section in General), server registration files
+  above. Fork-only: `MtalkUpdateService.ts`, `scripts/mtalk/*release*.sh`, `scripts/update-mtalk-*.sh`.
+- **On conflict:** take upstream and re-add the pill and the settings section. Never restore
+  upstream's updater (`DesktopUpdate`, `ElectronUpdater`, `app-updates`).
+- **Still works when:** Settings → General shows the mTalk update section and the current commit.
+
+## Interface
+
+### Working shelf on top
+
+- **What it does:** the Working section sits above everything else in the web/desktop sidebar and
+  the mobile thread list, inside a subtle tray with a divider.
+- **Upstream files touched:** `apps/web/src/components/Sidebar.tsx`, `Sidebar.logic.ts`,
+  `Sidebar.drag.ts`, `sidebar/SidebarThreadRow.tsx`; `apps/mobile/src/features/threads/threadListV2.ts`,
+  `useThreadListV2.ts`, `thread-list-v2-items.tsx`, `ThreadNavigationSidebar.tsx`,
+  `apps/mobile/src/features/home/HomeScreen.tsx`.
+- **On conflict:** this is the feature most likely to conflict, because upstream edits the sidebar
+  often. Take upstream's change, then re-apply the ordering and tray. If upstream reworks shelves so
+  the edit no longer maps, stop and ask.
+- **Still works when:** with one running thread, Working is the first section on web and on mobile.
+
+### Mobile thread row: project name and Rename
+
+- **What it does:** the mobile thread row shows the project name at the start of its bottom line by
+  default, and long-press offers Rename in the main menu (Copy thread ID moves under More).
+- **Upstream files touched:** `packages/client-runtime/src/threadRowLayout.ts`
+  (`MOBILE_DEFAULT_STORED_LAYOUT`), `apps/mobile/src/features/threads/threadListV2.ts`
+  (`layoutThreadListV2RowMenuActions`) and its test.
+- **On conflict:** take upstream and re-apply both small edits.
+- **Still works when:** `threadListV2.test.ts` and `threadRowLayout.test.ts` pass.
+
+### iOS multiple windows
+
+- **What it does:** several windows on iPad and the unfolded iPhone, "Open in New Window" on a
+  thread, and each window restores its own route. Built on upstream PR t3code#35363, which is not
+  merged upstream. See `docs/mtalk/ios-multi-window/`.
+- **Upstream files touched:** `apps/mobile/app.config.ts`, `src/App.tsx`,
+  `modules/t3-native-controls/ios/*`, `features/layout/**`, `features/connection/ConnectDeviceApprovalCoordinator.tsx`,
+  `features/keyboard/CommandPalette.tsx`, `features/threads/thread-list-v2-items.tsx`,
+  `lib/rootNavigation.ts`, `state/thread-order.ts`, and a dozen more under `apps/mobile/src`.
+- **On conflict:** if upstream has merged #35363 or a successor, prefer upstream's version and keep
+  only mTalk's additions (open thread in new window, per-window restore). Otherwise take upstream's
+  change and re-apply the fork's.
+- **Still works when:** on an iPad build, a second window opens from a thread's long-press menu and
+  both windows restore after relaunch.
+
+### Shared inline terminal
+
+- **What it does:** one `InlineTerminal` component used by provider sign-in and settings flows.
+- **Upstream files touched:** provider settings components under `apps/web/src/components`.
+- **On conflict:** take upstream; re-point to `InlineTerminal` only where it is a drop-in.
+- **Still works when:** a provider's sign-in terminal opens in Settings → Providers.
+
+## Tooling (fork-only, no upstream conflicts expected)
+
+- `vp run update:mac`, `vp run update:ios`, `vp run release:mac`: build, sign, install and publish.
+- `vp run migrate:t3`: read-only import of live threads from `~/.t3`.
+- `vp run check:mtalk`, `vp run sync:upstream`: invariant guard and merge runner.
+- `.github/workflows/mtalk-ci.yml`: the fork's own CI, kept when upstream workflows are stripped.
