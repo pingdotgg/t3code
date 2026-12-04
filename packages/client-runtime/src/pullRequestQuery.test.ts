@@ -175,6 +175,17 @@ describe("reading qualifiers out of a typed query", () => {
       },
     );
   });
+
+  it("spends the cap on distinct labels, not on repeats of one", () => {
+    const typed = parsePullRequestQuery(`${"label:bug ".repeat(10)}label:release`).filters;
+    expect(combinePullRequestFilters({}, typed).labels).toEqual([["bug"], ["release"]]);
+    expect(parsePullRequestQuery(`label:${"bug,".repeat(10)}release`).filters.labels).toEqual([
+      ["bug", "release"],
+    ]);
+    expect(
+      parsePullRequestQuery(`${"-label:wip ".repeat(10)}-label:draft`).filters.excludedLabels,
+    ).toEqual(["wip", "draft"]);
+  });
 });
 
 describe("colon-namespaced labels typed as a search", () => {
