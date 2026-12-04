@@ -12,12 +12,14 @@ export type ThreadHistoryLoadEarlierResult =
   | { readonly _tag: "busy" }
   | { readonly _tag: "error"; readonly message: string };
 
-/** How a load may leave or fill a gap in the timeline. Only a client that draws gaps asks. */
+/** Which part of the timeline to load and how far to continue. */
 export type ThreadHistoryRangeRequest = {
   /** With a target: take the page around it when it is far back, leaving a gap. */
   readonly detach?: boolean;
   /** Load the newest unloaded rows of the gap before this row. */
   readonly gapSeamItemId?: string;
+  /** Stop after one ordinary history page even if there is a human prompt farther back. */
+  readonly singlePage?: boolean;
 };
 
 export type ThreadHistoryHandler = {

@@ -543,6 +543,7 @@ function createPromptHistoryReader(input: {
                   environmentId: threadRef.environmentId,
                   input: {
                     threadId: threadRef.threadId,
+                    singlePage: true,
                     ...(gap === undefined ? {} : { gapSeamItemId: gap.seamItemId }),
                   },
                 },

@@ -311,7 +311,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       historyController.loadEarlier(TARGET.environmentId, THREAD_ID, undefined, anchorId),
     loadEarlier: (
       throughEntryId?: string,
-      range?: { readonly detach?: boolean; readonly gapSeamItemId?: string },
+      range?: ThreadHistoryController.ThreadHistoryRangeRequest,
     ) =>
       historyController.loadEarlier(
         TARGET.environmentId,
@@ -1380,9 +1380,12 @@ describe("EnvironmentThreads", () => {
         expect(requests).toEqual(expected);
       }),
     );
-    it.effect(
-      "keeps paging past notifications and agent turns when hasEarlierUserMessage is set",
-      () =>
+    it.effect.each([
+      { mode: "ordinary", range: undefined, requestsPerLoad: [["3", "2", "1"]] },
+      { mode: "single-page", range: { singlePage: true }, requestsPerLoad: [["3"], ["2"], ["1"]] },
+    ])(
+      "loads history past notifications and agent turns in $mode mode",
+      ({ range, requestsPerLoad }) =>
         Effect.gen(function* () {
           const notice = boundary({
             type: "notification",
@@ -1434,8 +1437,10 @@ describe("EnvironmentThreads", () => {
               );
             }),
           });
-          expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
-          expect(requests).toEqual(["3", "2", "1"]);
+          for (const expected of requestsPerLoad) {
+            expect(yield* harness.loadEarlier(undefined, range)).toEqual({ _tag: "loaded" });
+            expect(requests.splice(0)).toEqual(expected);
+          }
           const state = yield* SubscriptionRef.get(harness.threadState);
           expect(
             Option.getOrThrow(state.data).visibleTurnItems.some(
