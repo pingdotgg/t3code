@@ -810,7 +810,8 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     // iOS destroys this view under display: none and mounts a fresh one while JS keeps its
     // revision and draft. Continue from them, or JS drops every event the new view sends.
     nativeEventCount = document.mostRecentEventCount
-    if document.isNativeEcho && !isReset && hasControlledDocument && textView.serializedText() != document.value {
+    if document.isNativeEcho && !isReset && hasControlledDocument &&
+       !textView.serializedText().utf16.elementsEqual(document.value.utf16) {
       return
     }
     hasControlledDocument = true
@@ -972,7 +973,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     // UIKit moves the selection before textViewDidChange runs. Emitting here
     // would pair the post-edit text with a pre-edit revision counter, so let
     // the change event that follows carry both; only pure caret moves emit.
-    guard self.textView.serializedText() == value else {
+    guard self.textView.serializedText().utf16.elementsEqual(value.utf16) else {
       return
     }
     emitSelection()
@@ -1047,8 +1048,8 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       return
     }
     let shouldForce = force || hasDeferredForcedRebuild
-    let currentSource = textView.serializedText()
-    guard shouldForce || currentSource != value || !documentMatchesExpectedTokens() else {
+    let sourceChanged = !textView.serializedText().utf16.elementsEqual(value.utf16)
+    guard shouldForce || sourceChanged || !documentMatchesExpectedTokens() else {
       applyParagraphDirections()
       updatePlaceholderVisibility()
       return
@@ -1067,7 +1068,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     applyParagraphDirections()
     restoreBaseTypingAttributes()
     isApplyingControlledValue = false
-    if currentSource != value || previousSelection.start != targetSelection.start || previousSelection.end != targetSelection.end {
+    if sourceChanged || previousSelection.start != targetSelection.start || previousSelection.end != targetSelection.end {
       revealSelectionAfterLayout()
     } else {
       setNeedsLayout()
