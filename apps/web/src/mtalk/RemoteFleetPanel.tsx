@@ -487,9 +487,9 @@ export function RemoteFleetPanel() {
         lastError = String(minted.cause);
         continue;
       }
-      const pairingUrl = `${ep.url.replace(/\/+$/, "")}/pair#code=${encodeURIComponent(minted.value.pairingCode)}`;
       const connected = await connectPairing({
-        pairingUrl,
+        host: ep.url,
+        pairingCode: minted.value.pairingCode,
         expectedEnvironmentId: env.environmentId,
       });
       if (connected._tag === "Failure") {
@@ -552,18 +552,21 @@ export function RemoteFleetPanel() {
     if (pending.length === 0) return;
     setConnectingAll(true);
     let connectedCount = 0;
+    let lastError: string | null = null;
     try {
       for (const env of pending) {
         setConnectingEnvId(env.environmentId);
         const result = await connectSingleDiscovered(env);
         if (result.ok) connectedCount += 1;
+        else lastError = result.error ?? lastError;
       }
       toastManager.add({
         type: connectedCount > 0 ? "success" : "error",
         title:
           connectedCount > 0
             ? gt`Connected ${{ count: connectedCount }} of ${{ total: pending.length }} Macs`
-            : gt`Could not reach any offline Macs right now`,
+            : gt`Could not connect to any Mac in your fleet`,
+        ...(connectedCount === 0 && lastError !== null ? { description: lastError } : {}),
       });
     } finally {
       setConnectingEnvId(null);

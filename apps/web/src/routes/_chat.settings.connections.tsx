@@ -5,11 +5,10 @@ import { RemoteFleetPanel } from "../mtalk/RemoteFleetPanel";
 
 function SettingsConnectionsRoute() {
   return (
-    <>
-      <ConnectionsSettings view="environments" />
+    <ConnectionsSettings view="environments">
       <RemoteFleetPanel />
       <FleetSettingsPanel />
-    </>
+    </ConnectionsSettings>
   );
 }
 

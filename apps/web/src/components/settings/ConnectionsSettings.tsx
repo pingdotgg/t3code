@@ -177,11 +177,20 @@ function LocalVersionStatusLabel() {
 }
 
 /** Environments lists the machines this app connects to; access covers who may reach one of them. */
-export function ConnectionsSettings({ view }: { readonly view: "environments" | "access" }) {
+export function ConnectionsSettings({
+  view,
+  children,
+}: {
+  readonly view: "environments" | "access";
+  /** mTalk: fleet panels shown at the end of the Environments page, inside its scroll area. */
+  readonly children?: ReactNode;
+}) {
   return view === "access" ? (
     <AccessSettings />
   ) : (
-    <ConnectionsSettingsContent view="environments" accessEnvironmentId={null} />
+    <ConnectionsSettingsContent view="environments" accessEnvironmentId={null}>
+      {children}
+    </ConnectionsSettingsContent>
   );
 }
 
@@ -263,10 +272,12 @@ function ConnectionsSettingsContent({
   view,
   accessEnvironmentId,
   accessEnvironmentPicker = null,
+  children,
 }: {
   readonly view: "environments" | "access";
   readonly accessEnvironmentId: EnvironmentId | null;
   readonly accessEnvironmentPicker?: ReactNode;
+  readonly children?: ReactNode;
 }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -1899,6 +1910,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         : null}
       <LoadBalancingSettings environments={loadBalancingEnvironments} />
       <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
+      {children}
     </SettingsPageContainer>
   );
 }

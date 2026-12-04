@@ -1,8 +1,4 @@
-import type {
-  FleetListReposResult,
-  FleetMirrorRole,
-  FleetStatusResult,
-} from "@t3tools/contracts";
+import type { FleetListReposResult, FleetMirrorRole, FleetStatusResult } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import {
   DownloadIcon,
@@ -238,7 +234,7 @@ export function FleetSettingsPanel() {
   };
 
   return (
-    <div className="mt-8 space-y-6 border-t border-border/60 pt-6">
+    <div className="space-y-6 border-t border-border/60 pt-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-base font-semibold text-foreground">
@@ -452,11 +448,7 @@ export function FleetSettingsPanel() {
                       {machines
                         ? gt`Present on: ${{ machines }}`
                         : gt`Not cloned on any indexed Mac yet`}
-                      {repo.path
-                        ? ` · ${repo.path}`
-                        : repo.dir
-                          ? ` · ${repo.dir}`
-                          : ""}
+                      {repo.path ? ` · ${repo.path}` : repo.dir ? ` · ${repo.dir}` : ""}
                     </div>
                   </div>
                   {isLocal ? (
