@@ -41,6 +41,7 @@ import {
   presentPendingBackgroundWork,
   presentProviderGoal,
   presentRunStop,
+  providerGoalControls,
   readSelectedEffortValue,
   threadRuntimeHasInterruptibleRun,
 } from "./threadExecution.ts";
@@ -999,6 +1000,33 @@ describe("presentProviderGoal", () => {
       ).usage,
     ).toBe("1m / 1m tokens");
   });
+});
+
+describe("providerGoalControls", () => {
+  it.each([
+    // The server rejects every Antigravity goal control and Claude resume.
+    { driver: "antigravity", status: "paused", busy: false, canClear: false, canResume: false },
+    { driver: "antigravity", status: "active", busy: false, canClear: false, canResume: false },
+    { driver: "claudeAgent", status: "paused", busy: false, canClear: true, canResume: false },
+    { driver: "codex", status: "paused", busy: false, canClear: true, canResume: true },
+    { driver: "opencode", status: "blocked", busy: false, canClear: true, canResume: true },
+    { driver: undefined, status: "paused", busy: false, canClear: true, canResume: true },
+    // Resume waits for an idle thread and a goal that stopped short.
+    { driver: "codex", status: "paused", busy: true, canClear: true, canResume: false },
+    { driver: "codex", status: "active", busy: false, canClear: true, canResume: false },
+    { driver: "codex", status: "complete", busy: false, canClear: true, canResume: false },
+  ] as const)(
+    "offers $driver the controls the server accepts ($status, busy $busy)",
+    ({ driver, status, busy, ...controls }) => {
+      expect(
+        providerGoalControls({
+          goal: { objective: "Ship the feature", status },
+          driver: driver === undefined ? undefined : ProviderDriverKind.make(driver),
+          busy,
+        }),
+      ).toEqual(controls);
+    },
+  );
 });
 
 // A Japanese translation of the minutes-and-seconds duration only.
