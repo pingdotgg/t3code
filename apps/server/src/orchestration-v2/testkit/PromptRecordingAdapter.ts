@@ -74,6 +74,7 @@ export const makePromptRecordingAdapter = Effect.fn("makePromptRecordingAdapter"
     const publishProviderTurn = Effect.fn("PromptRecordingAdapter.publishProviderTurn")(function* (
       turn: ProviderAdapter.ProviderAdapterV2TurnInput,
       status: "running" | "completed" | "interrupted",
+      promptDropped?: true,
     ) {
       const now = yield* DateTime.now;
       yield* Queue.offer(events, {
@@ -91,6 +92,7 @@ export const makePromptRecordingAdapter = Effect.fn("makePromptRecordingAdapter"
           },
           ordinal: turn.providerTurnOrdinal,
           status,
+          ...(promptDropped === undefined ? {} : { promptDropped }),
           startedAt: now,
           completedAt: status === "running" ? null : now,
         },
@@ -100,8 +102,9 @@ export const makePromptRecordingAdapter = Effect.fn("makePromptRecordingAdapter"
     const publishTerminal = Effect.fn("PromptRecordingAdapter.publishTerminal")(function* (
       turn: ProviderAdapter.ProviderAdapterV2TurnInput,
       status: "completed" | "interrupted",
+      promptDropped?: true,
     ) {
-      yield* publishProviderTurn(turn, status);
+      yield* publishProviderTurn(turn, status, promptDropped);
       yield* Queue.offer(events, {
         type: "turn.terminal",
         driver,
@@ -109,6 +112,7 @@ export const makePromptRecordingAdapter = Effect.fn("makePromptRecordingAdapter"
         providerTurnId: providerTurnId(turn),
         runOrdinal: turn.runOrdinal,
         status,
+        ...(promptDropped === undefined ? {} : { promptDropped }),
         failure: null,
         threadDisposition: "reusable",
       });
@@ -178,6 +182,14 @@ export const makePromptRecordingAdapter = Effect.fn("makePromptRecordingAdapter"
       const turn = yield* Deferred.await(heldTurn(threadId));
       heldTurns.delete(threadId);
       yield* reply(turn, replyText);
+    });
+
+    const dropHeldPrompt = Effect.fn("PromptRecordingAdapter.dropHeldPrompt")(function* (
+      threadId: ThreadId,
+    ) {
+      const turn = yield* Deferred.await(heldTurn(threadId));
+      heldTurns.delete(threadId);
+      yield* publishTerminal(turn, "interrupted", true);
     });
 
     const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
@@ -302,6 +314,6 @@ export const makePromptRecordingAdapter = Effect.fn("makePromptRecordingAdapter"
       }),
     };
 
-    return { adapter, prompts, injected, finishHeldTurn };
+    return { adapter, prompts, injected, finishHeldTurn, dropHeldPrompt };
   },
 );

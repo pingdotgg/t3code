@@ -22,6 +22,7 @@ import * as Stream from "effect/Stream";
 import type * as TextGeneration from "../../textGeneration/TextGeneration.ts";
 import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
 import * as EventSink from "../EventSink.ts";
+import * as EffectWorker from "../EffectWorker.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { SIDE_CHAT_OUTCOME_EXCERPT_HEADER } from "../sideChat/notes.ts";
@@ -74,8 +75,9 @@ const runNoteScript = (script: SideChatNoteScript) =>
  */
 export const makeSideChatHarness = Effect.fn("makeSideChatHarness")(function* (
   name: string,
-  options: { readonly unreadSteers?: boolean } = {},
+  options: { readonly unreadSteers?: boolean; readonly runEffectWorker?: boolean } = {},
 ) {
+  const runEffectWorker = options.runEffectWorker;
   const cwd = yield* checkpointWorkspace(name);
   const provider = yield* makePromptRecordingAdapter({
     instanceId: LESSON_SELECTION.instanceId,
@@ -132,6 +134,7 @@ export const makeSideChatHarness = Effect.fn("makeSideChatHarness")(function* (
     ProviderAdapterRegistry.layerSingle(provider.adapter),
     {
       sideChatTextGeneration,
+      ...(runEffectWorker === undefined ? {} : { runEffectWorker }),
       wrapProjectionStore: (store) => ({
         ...store,
         getCheckpointCaptureContext: (threadId, ...args) => {
@@ -215,7 +218,23 @@ export const makeSideChatHarness = Effect.fn("makeSideChatHarness")(function* (
       creationSource: "web",
     });
     const awaited = options.await ?? (text.includes("[hold]") ? "running" : "completed");
-    if (awaited !== "none") yield* awaitRun(after, messageId, awaited);
+    if (awaited !== "none") {
+      if (runEffectWorker === false) {
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* worker.drain();
+        if (awaited === "completed") {
+          yield* awaitEvent(
+            after,
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.userMessageId === messageId &&
+              event.payload.status === "completed",
+          );
+          yield* worker.drain();
+        }
+      }
+      yield* awaitRun(after, messageId, awaited);
+    }
     return messageId;
   });
 
@@ -318,6 +337,7 @@ export const makeSideChatHarness = Effect.fn("makeSideChatHarness")(function* (
     /** Resolves once the summary writer has asked for an opening scripted under `marker`. */
     openingRequested: (marker: string) => Deferred.await(openingRequest(marker)),
     finishHeldTurn: provider.finishHeldTurn,
+    dropHeldPrompt: provider.dropHeldPrompt,
     holdCheckpointCapture: (threadId: ThreadId, gate: Deferred.Deferred<void>): void => {
       captureGates.set(threadId, gate);
     },

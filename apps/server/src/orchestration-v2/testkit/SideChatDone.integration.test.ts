@@ -9,6 +9,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -304,7 +305,9 @@ describe("side chat Done", () => {
 
   it.effect("a late opening summary lands on a side chat that Done already cascaded onto", () =>
     Effect.gen(function* () {
-      const harness = yield* makeSideChatHarness("side-chat-done-late-opening");
+      const harness = yield* makeSideChatHarness("side-chat-done-late-opening", {
+        runEffectWorker: false,
+      });
       yield* Effect.gen(function* () {
         const gate = yield* Deferred.make<string | null>();
         harness.scriptOpening(SPACE_QUESTION, { gate });
@@ -312,11 +315,27 @@ describe("side chat Done", () => {
         const space = yield* harness.openSideChat({ parentThreadId: lesson, label: SPACE });
         yield* harness.send(space, SPACE_QUESTION);
         const box = yield* harness.openSideChat({ parentThreadId: space, label: BOX });
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* TestClock.adjust("1 millis");
         const afterAsk = yield* harness.mark;
         const question = yield* harness.send(box, BOX_QUESTION, { await: "none" });
+        const opening = yield* worker.runOnce().pipe(Effect.forkChild);
+        yield* harness.openingRequested(SPACE_QUESTION);
+        const turnStart = yield* worker
+          .runOnce()
+          .pipe(Effect.forkChild({ startImmediately: true }));
 
         // Past the cap, box's first turn starts from the fallback context.
         yield* TestClock.adjust(Duration.millis(SIDE_CHAT_OPENING_WAIT_CAP_MS));
+        assert.isTrue(yield* Fiber.join(turnStart));
+        yield* harness.awaitEvent(
+          afterAsk,
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.userMessageId === question &&
+            event.payload.status === "completed",
+        );
+        yield* worker.drain();
         yield* harness.awaitRun(afterAsk, question, "completed");
         assert.equal((yield* harness.thread(box)).sideChat?.opening.status, "pending");
 
@@ -325,6 +344,8 @@ describe("side chat Done", () => {
         const afterDone = yield* harness.mark;
         yield* harness.finish(space);
         yield* Deferred.succeed(gate, "Late Box summary.");
+        yield* Fiber.join(opening);
+        yield* worker.drain();
         yield* harness.awaitEvent(
           afterDone,
           (event) =>
@@ -462,10 +483,10 @@ describe("side chat Done", () => {
         yield* harness.finish(space);
         const finished = yield* orchestrator.getThreadProjection(space);
         assert.isNotNull(finished.thread.sideChat?.done);
-        assert.isFalse(finished.turnItems.some((item) => item.type === "run_interrupt_request"));
+        assert.isTrue(finished.turnItems.some((item) => item.type === "run_interrupt_request"));
 
         yield* Deferred.succeed(captureGate, undefined);
-        yield* harness.awaitRun(after, held, "completed");
+        yield* harness.awaitRun(after, held, "interrupted");
         yield* harness.awaitEvent(
           after,
           (event) =>

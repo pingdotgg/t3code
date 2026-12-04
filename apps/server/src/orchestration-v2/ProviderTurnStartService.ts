@@ -3143,8 +3143,51 @@ export const layer: Layer.Layer<
         hasWorkspaceMoved: runControls.hasWorkspaceMoved,
         loadDroppedInlineHandoffs: () =>
           inlineDeliveryLock.withPermits(1)(
-            Effect.sync(() => {
+            Effect.gen(function* () {
               promptDroppedOnTerminal = true;
+              const deliveries = inlineDeliveredHandoffs.flatMap((handoff) =>
+                Object.entries(handoff.sideChatNoteDeliveries ?? {}),
+              );
+              if (deliveries.length > 0) {
+                const restore = Effect.gen(function* () {
+                  const thread = yield* projectionStore.getThread(projection.thread.id);
+                  const sideChatNoteDeliveries = { ...thread.sideChatNoteDeliveries };
+                  let changed = false;
+                  for (const [threadId, requestId] of deliveries) {
+                    if (sideChatNoteDeliveries[threadId as ThreadId] !== requestId) continue;
+                    delete sideChatNoteDeliveries[threadId as ThreadId];
+                    changed = true;
+                  }
+                  if (!changed) return;
+                  const occurredAt = yield* DateTime.now;
+                  yield* eventSink.write({
+                    events: [
+                      {
+                        id: yield* idAllocator.allocate.event({ threadId: thread.id }),
+                        type: "thread.metadata-updated",
+                        threadId: thread.id,
+                        providerInstanceId: thread.providerInstanceId,
+                        occurredAt,
+                        payload: { ...thread, sideChatNoteDeliveries },
+                      },
+                    ],
+                  });
+                });
+                const locked = threadDispatch.withLock(projection.thread.id, restore);
+                // Best effort: a failed rollback only loses the note resend, never the run's terminal.
+                yield* (
+                  lessonSideChat === undefined
+                    ? locked
+                    : threadDispatch.withLock(lessonSideChat.lessonThreadId, locked)
+                ).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Could not restore side-chat note deliveries", {
+                      runId: run.id,
+                      cause,
+                    }),
+                  ),
+                );
+              }
               return inlineDeliveredHandoffs;
             }),
           ),

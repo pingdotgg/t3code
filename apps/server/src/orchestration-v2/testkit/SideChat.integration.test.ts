@@ -1161,7 +1161,9 @@ describe("side chat opening context", () => {
 
   it.effect("gives a summary that missed the first turn to the next turn, once", () =>
     Effect.gen(function* () {
-      const harness = yield* makeSideChatHarness("side-chat-opening-late");
+      const harness = yield* makeSideChatHarness("side-chat-opening-late", {
+        runEffectWorker: false,
+      });
       yield* Effect.gen(function* () {
         const label = "observation space";
         const lateSummary = "LATE LESSON SUMMARY";
@@ -1169,18 +1171,32 @@ describe("side chat opening context", () => {
         harness.scriptOpening("Teach me RL environments.", { gate });
         const lesson = yield* harness.createLesson("Teach me RL environments.");
         const space = yield* harness.openSideChat({ parentThreadId: lesson, label });
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* TestClock.adjust("1 millis");
         const afterAsk = yield* harness.mark;
         const question = yield* harness.send(space, "What is an observation space?", {
           await: "none",
         });
-        // Claims queued behind this fiber's commit run only once it yields; yield until the opening
-        // is taken up so the turn start reaches its wait before the clock jumps.
+        const opening = yield* worker.runOnce().pipe(Effect.forkChild);
         yield* harness.openingRequested("Teach me RL environments.");
+        const turnStart = yield* worker
+          .runOnce()
+          .pipe(Effect.forkChild({ startImmediately: true }));
         yield* TestClock.adjust(Duration.millis(SIDE_CHAT_OPENING_WAIT_CAP_MS));
+        assert.isTrue(yield* Fiber.join(turnStart));
+        yield* harness.awaitEvent(
+          afterAsk,
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.userMessageId === question &&
+            event.payload.status === "completed",
+        );
+        yield* worker.drain();
         yield* harness.awaitRun(afterAsk, question, "completed");
 
         const afterSummary = yield* harness.mark;
         yield* Deferred.succeed(gate, lateSummary);
+        yield* Fiber.join(opening);
         yield* harness.awaitEvent(
           afterSummary,
           (event) =>
