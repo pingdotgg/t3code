@@ -12001,7 +12001,7 @@
   "af7899e312a4e8a6": "Ajouter un commentaire…",
   "2460963f1dc69e20": ["Commenter les lignes ", ["rangeLabel"]],
   "e0148ba13fb4142d": "Commenter",
-  "40ef11933aa35e8e": "⌘/Ctrl Enter pour envoyer",
+  "be7ff035ead03fdb": [["shortcut"], " pour envoyer"],
   "fb7f161a96a63695": "Chargement du diff…",
   "b69b7d542a6b90d3": "Réessayer de charger le diff",
   "77b6eadd6d957a32": "Aperçu partiel du diff",

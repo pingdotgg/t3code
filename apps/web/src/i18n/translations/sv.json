@@ -11867,7 +11867,7 @@
   "af7899e312a4e8a6": "Lägg till en kommentar…",
   "2460963f1dc69e20": ["Kommentera raderna ", ["rangeLabel"]],
   "e0148ba13fb4142d": "Kommentera",
-  "40ef11933aa35e8e": "⌘/Ctrl Enter för att skicka",
+  "be7ff035ead03fdb": [["shortcut"], " för att skicka"],
   "fb7f161a96a63695": "Läser in diff…",
   "b69b7d542a6b90d3": "Försök läsa in diffen igen",
   "77b6eadd6d957a32": "Partiell diffförhandsvisning",
