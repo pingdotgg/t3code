@@ -322,7 +322,7 @@ export const make = Effect.gen(function* () {
               Effect.map((value) =>
                 pathEntries(value, ";").some((entry) => sameWindowsPath(entry, binDirectory)),
               ),
-              Effect.orElseSucceed(() => true),
+              Effect.orElseSucceed(() => false),
               Effect.flatMap((landed) =>
                 landed ? Effect.void : fs.remove(pendingPathMarker).pipe(Effect.ignore),
               ),
