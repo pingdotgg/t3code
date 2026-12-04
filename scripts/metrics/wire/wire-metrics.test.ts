@@ -11,13 +11,15 @@ import {
 
 function makeServerBenchmark(overrides?: {
   readonly remoteWire?: number;
-  readonly desktopWire?: number;
+  readonly uncompressedWire?: number;
   readonly decoded?: number;
   readonly remoteCeiling?: number;
 }): WireTransferBenchmark {
-  const makeMode = (mode: "remote" | "desktop-local") => {
+  const makeMode = (mode: "remote" | "uncompressed") => {
     const totalWireBytes =
-      mode === "remote" ? (overrides?.remoteWire ?? 4_000) : (overrides?.desktopWire ?? 120_000);
+      mode === "remote"
+        ? (overrides?.remoteWire ?? 4_000)
+        : (overrides?.uncompressedWire ?? 120_000);
     const totalDecodedBytes = overrides?.decoded ?? 120_000;
     const scenario = {
       bucket: "active-streaming-ws",
@@ -79,7 +81,7 @@ function makeServerBenchmark(overrides?: {
     schemaVersion: 1,
     modes: {
       remote: makeMode("remote"),
-      "desktop-local": makeMode("desktop-local"),
+      uncompressed: makeMode("uncompressed"),
     },
   };
 }
@@ -119,6 +121,7 @@ describe("wire metrics report helpers", () => {
     expect(normalizeWireSnapshot(client)).toEqual({ schemaVersion: 1, client });
     expect(normalizeWireSnapshot(combined)).toEqual(combined);
     expect(normalizeWireSnapshot({ schemaVersion: 1 })).toBeNull();
+    expect(normalizeWireSnapshot({ schemaVersion: 1, metrics: [] })).toBeNull();
     expect(normalizeWireSnapshot("not-json")).toBeNull();
   });
 
@@ -152,7 +155,7 @@ describe("wire metrics report helpers", () => {
 
     const improved: WireSnapshot = {
       schemaVersion: 1,
-      server: makeServerBenchmark({ remoteWire: 2_000, desktopWire: 60_000, decoded: 60_000 }),
+      server: makeServerBenchmark({ remoteWire: 2_000, uncompressedWire: 60_000, decoded: 60_000 }),
       client: makeClientBenchmark({ lifecycle: 1, ackBytes: 140 }),
     };
     const improvedComparison = compareWireSnapshots(base, improved);
@@ -170,5 +173,11 @@ describe("wire metrics report helpers", () => {
     expect(regressedComparison.hasCeilingViolation).toBe(true);
     expect(regressedComparison.hasRegression).toBe(true);
     expect(regressedComparison.markdown).toContain("FAIL");
+
+    const missingClient: WireSnapshot = {
+      schemaVersion: 1,
+      server: makeServerBenchmark(),
+    };
+    expect(compareWireSnapshots(base, missingClient).hasRegression).toBe(true);
   });
 });

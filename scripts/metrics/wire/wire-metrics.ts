@@ -27,7 +27,7 @@ import {
   type WireTransferBenchmark,
 } from "./report.ts";
 
-const REPO_ROOT = new URL("../../..", import.meta.url).pathname;
+const REPO_ROOT_URL = new URL("../../..", import.meta.url);
 const SERVER_BENCHMARK_TEST = "apps/server/integration/wireTransferBenchmark.integration.test.ts";
 const CLIENT_BENCHMARK_TEST = "packages/client-runtime/src/state/wireEfficiency.test.ts";
 
@@ -66,9 +66,17 @@ const runVitestSuite = Effect.fn("wireMetrics.runVitestSuite")(function* (input:
   readonly testFile: string;
   readonly extraEnv: Readonly<Record<string, string>>;
 }) {
+  const path = yield* Path.Path;
+  const repoRoot = yield* path
+    .fromFileUrl(REPO_ROOT_URL)
+    .pipe(
+      Effect.mapError(
+        () => new MetricsError({ message: "failed to resolve repository root filesystem path" }),
+      ),
+    );
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const command = ChildProcess.make("vp", ["test", "run", input.testFile], {
-    cwd: REPO_ROOT,
+    cwd: repoRoot,
     env: input.extraEnv,
     extendEnv: true,
     stdout: "inherit",

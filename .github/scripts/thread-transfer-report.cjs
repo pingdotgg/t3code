@@ -10,7 +10,8 @@ const CLIENT_WIRE_ARTIFACT_NAME = "client-wire-benchmark-results";
 const CLIENT_WIRE_RESULT_FILE = "client-wire-benchmark.json";
 const COMMENT_MARKER = "<!-- t3-thread-transfer-report -->";
 const PROVIDERS = ["codex", "claudeAgent"];
-const WIRE_MODES = ["remote", "desktop-local"];
+const WIRE_MODES = ["remote", "uncompressed"];
+const MAX_COMMENT_CHARS = 60_000;
 const WIRE_TRANSPORTS = ["http-get", "http-post", "http-sse", "ws"];
 const WIRE_BYTE_TOTAL_KEYS = [
   "rxWireBytes",
@@ -69,6 +70,37 @@ const MAX_CLIENT_WIRE_METRICS = 50;
 
 function resultShaMarker(sha) {
   return `<!-- t3-thread-transfer-result-sha:${sha} -->`;
+}
+
+function resultCoverageMarker(sha, coverage) {
+  return `<!-- t3-thread-transfer-coverage:${sha}:${coverage.thread ? 1 : 0}${coverage.wire ? 1 : 0}${coverage.client ? 1 : 0} -->`;
+}
+
+function parseCoverageFromBody(body, sha) {
+  if (!body) return null;
+  const escapedSha = sha.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(
+    `<!-- t3-thread-transfer-coverage:${escapedSha}:([01])([01])([01]) -->`,
+  ).exec(body);
+  if (match) {
+    return { thread: match[1] === "1", wire: match[2] === "1", client: match[3] === "1" };
+  }
+  // Legacy comments with only resultShaMarker always came from thread-transfer-results.
+  if (body.includes(resultShaMarker(sha))) {
+    return { thread: true, wire: false, client: false };
+  }
+  return null;
+}
+
+function isStrictCoverageSubset(incoming, existing) {
+  const incomingCount = Number(incoming.thread) + Number(incoming.wire) + Number(incoming.client);
+  const existingCount = Number(existing.thread) + Number(existing.wire) + Number(existing.client);
+  return (
+    incomingCount < existingCount &&
+    (!incoming.thread || existing.thread) &&
+    (!incoming.wire || existing.wire) &&
+    (!incoming.client || existing.client)
+  );
 }
 
 function assertObject(value, label) {
@@ -178,6 +210,7 @@ function validateWireBenchmark(value) {
     throw new Error("wireBenchmark.schemaVersion must be 1");
   }
   assertExactKeys(value.modes, WIRE_MODES, "wireBenchmark.modes");
+  const scenarioIdsByMode = new Map();
   for (const mode of WIRE_MODES) {
     const modeLabel = `wireBenchmark.modes.${mode}`;
     const summary = value.modes[mode];
@@ -195,11 +228,16 @@ function validateWireBenchmark(value) {
     }
     assertWireCeiling(summary.composite.ceiling, `${modeLabel}.composite.ceiling`);
 
-    if (!Array.isArray(summary.buckets) || summary.buckets.length > MAX_WIRE_BUCKETS) {
-      throw new Error(`${modeLabel}.buckets must list at most ${MAX_WIRE_BUCKETS} buckets`);
+    if (
+      !Array.isArray(summary.buckets) ||
+      summary.buckets.length === 0 ||
+      summary.buckets.length > MAX_WIRE_BUCKETS
+    ) {
+      throw new Error(`${modeLabel}.buckets must list 1 to ${MAX_WIRE_BUCKETS} buckets`);
     }
     const seenBuckets = new Set();
     const seenScenarios = new Set();
+    const expectedComposite = Object.fromEntries(WIRE_BYTE_TOTAL_KEYS.map((key) => [key, 0]));
     for (const [bucketIndex, bucket] of summary.buckets.entries()) {
       const bucketLabel = `${modeLabel}.buckets[${bucketIndex}]`;
       assertExactKeys(bucket, WIRE_BUCKET_KEYS, bucketLabel);
@@ -221,12 +259,14 @@ function validateWireBenchmark(value) {
 
       if (
         !Array.isArray(bucket.scenarios) ||
+        bucket.scenarios.length === 0 ||
         bucket.scenarios.length > MAX_WIRE_SCENARIOS_PER_BUCKET
       ) {
         throw new Error(
-          `${bucketLabel}.scenarios must list at most ${MAX_WIRE_SCENARIOS_PER_BUCKET} scenarios`,
+          `${bucketLabel}.scenarios must list 1 to ${MAX_WIRE_SCENARIOS_PER_BUCKET} scenarios`,
         );
       }
+      const expectedRaw = Object.fromEntries(WIRE_BYTE_TOTAL_KEYS.map((key) => [key, 0]));
       for (const [scenarioIndex, scenario] of bucket.scenarios.entries()) {
         const sLabel = `${bucketLabel}.scenarios[${scenarioIndex}]`;
         assertExactKeys(scenario, WIRE_SCENARIO_KEYS, sLabel);
@@ -248,12 +288,43 @@ function validateWireBenchmark(value) {
         }
         for (const key of WIRE_BYTE_TOTAL_KEYS) {
           assertMetric(scenario[key], `${sLabel}.${key}`);
+          expectedRaw[key] += scenario[key];
+        }
+        if (scenario.totalWireBytes !== scenario.rxWireBytes + scenario.txWireBytes) {
+          throw new Error(`${sLabel}.totalWireBytes must equal rxWireBytes + txWireBytes`);
+        }
+        if (scenario.totalDecodedBytes !== scenario.rxDecodedBytes + scenario.txDecodedBytes) {
+          throw new Error(`${sLabel}.totalDecodedBytes must equal rxDecodedBytes + txDecodedBytes`);
         }
         assertMetric(scenario.rxMessages, `${sLabel}.rxMessages`);
         assertMetric(scenario.txMessages, `${sLabel}.txMessages`);
         assertWireCeiling(scenario.ceiling, `${sLabel}.ceiling`);
       }
+      for (const key of WIRE_BYTE_TOTAL_KEYS) {
+        if (bucket.raw[key] !== expectedRaw[key]) {
+          throw new Error(`${bucketLabel}.raw.${key} does not match scenario sum`);
+        }
+        const expectedWeighted = expectedRaw[key] * bucket.weight;
+        if (bucket.weighted[key] !== expectedWeighted) {
+          throw new Error(`${bucketLabel}.weighted.${key} does not match raw * weight`);
+        }
+        expectedComposite[key] += expectedWeighted;
+      }
     }
+    for (const key of WIRE_BYTE_TOTAL_KEYS) {
+      if (summary.composite[key] !== expectedComposite[key]) {
+        throw new Error(`${modeLabel}.composite.${key} does not match weighted bucket sum`);
+      }
+    }
+    scenarioIdsByMode.set(mode, seenScenarios);
+  }
+  const remoteIds = scenarioIdsByMode.get("remote");
+  const uncompressedIds = scenarioIdsByMode.get("uncompressed");
+  if (
+    remoteIds.size !== uncompressedIds.size ||
+    [...remoteIds].some((id) => !uncompressedIds.has(id))
+  ) {
+    throw new Error("wireBenchmark modes must contain identical scenario ids");
   }
   return value;
 }
@@ -263,9 +334,13 @@ function validateClientWireBenchmark(value) {
   if (value.schemaVersion !== 1) {
     throw new Error("clientWireBenchmark.schemaVersion must be 1");
   }
-  if (!Array.isArray(value.metrics) || value.metrics.length > MAX_CLIENT_WIRE_METRICS) {
+  if (
+    !Array.isArray(value.metrics) ||
+    value.metrics.length === 0 ||
+    value.metrics.length > MAX_CLIENT_WIRE_METRICS
+  ) {
     throw new Error(
-      `clientWireBenchmark.metrics must list at most ${MAX_CLIENT_WIRE_METRICS} metrics`,
+      `clientWireBenchmark.metrics must list 1 to ${MAX_CLIENT_WIRE_METRICS} metrics`,
     );
   }
   const seen = new Set();
@@ -437,14 +512,14 @@ function renderScenarios(current, baseline, ceilingChanges) {
 }
 
 function wireModeLabel(mode) {
-  return mode === "remote" ? "Remote" : "Desktop local";
+  return mode === "remote" ? "Remote" : "Uncompressed";
 }
 
 function isWireScenarioChangeNotable(mode, current, before) {
   if (!before) return false;
   if (current.totalDecodedBytes !== before.totalDecodedBytes) return true;
   const wireDelta = Math.abs(current.totalWireBytes - before.totalWireBytes);
-  if (mode === "desktop-local") return wireDelta > 0;
+  if (mode === "uncompressed") return wireDelta > 0;
   // Remote permessage-deflate / gzip fluctuates slightly across runs; surface real shifts only.
   return wireDelta > Math.max(64, Math.round(before.totalWireBytes * 0.01));
 }
@@ -609,6 +684,33 @@ function renderClientWireBenchmark(current, baseline, ceilingChanges) {
   };
 }
 
+function formatRunLink(run) {
+  return run ? `[\`${run.sha.slice(0, 7)}\`](${run.url})` : "unavailable";
+}
+
+function formatBaselineFooter(sections) {
+  const present = sections.filter((section) => section.present);
+  const runs = present.map((section) => section.baselineRun).filter(Boolean);
+  const uniqueUrls = new Set(runs.map((run) => run.url));
+  if (present.length <= 1 || (runs.length === present.length && uniqueUrls.size <= 1)) {
+    return `Baseline: ${formatRunLink(runs[0])}`;
+  }
+  return present
+    .map((section) => `${section.label} baseline: ${formatRunLink(section.baselineRun)}`)
+    .join(" · ");
+}
+
+function clampCommentBody(body, currentRunUrl) {
+  if (body.length <= MAX_COMMENT_CHARS) return body;
+  const compacted = body.replace(
+    /<details>\n<summary>([\s\S]*?)<\/summary>[\s\S]*?<\/details>/g,
+    (_, summary) =>
+      `<details>\n<summary>${summary}</summary>\n\n_Omitted to stay within GitHub's comment size limit — see the [CI run summary](${currentRunUrl})._\n\n</details>`,
+  );
+  if (compacted.length <= MAX_COMMENT_CHARS) return compacted;
+  return `${compacted.slice(0, MAX_COMMENT_CHARS - 120)}\n\n_Truncated to stay within GitHub's comment size limit — see the [CI run summary](${currentRunUrl})._`;
+}
+
 function renderComment(input) {
   const current = input.current;
   const baseline = input.baseline;
@@ -656,12 +758,22 @@ function renderComment(input) {
   );
   failed ||= scenarios.failed || wire.failed || clientWire.failed;
 
-  const effectiveBaselineRun =
-    input.baselineRun ?? input.baselineWireRun ?? input.baselineClientWireRun;
-  const baselineLink = effectiveBaselineRun
-    ? `[\`${effectiveBaselineRun.sha.slice(0, 7)}\`](${effectiveBaselineRun.url})`
-    : "unavailable";
-  const currentLink = `[\`${input.currentRun.sha.slice(0, 7)}\`](${input.currentRun.url})`;
+  const coverage = {
+    thread: Boolean(current),
+    wire: Boolean(input.currentWire),
+    client: Boolean(input.currentClientWire),
+  };
+  const partialCiFailure =
+    input.currentRun.conclusion !== "success" &&
+    (!coverage.thread || !coverage.wire || !coverage.client);
+
+  const baselineSections = [
+    { label: "Thread", present: coverage.thread, baselineRun: input.baselineRun },
+    { label: "Wire", present: coverage.wire, baselineRun: input.baselineWireRun },
+    { label: "Client wire", present: coverage.client, baselineRun: input.baselineClientWireRun },
+  ];
+  const baselineFooter = formatBaselineFooter(baselineSections);
+  const currentLink = formatRunLink(input.currentRun);
   const notices = [];
   if (current) {
     if (!baseline) {
@@ -672,14 +784,28 @@ function renderComment(input) {
       notices.push(
         "> ⚠️ The thread fixture changed, so impact percentages are not directly comparable to the `main` baseline.",
       );
-    } else if (!input.baselineRun.matchesBase) {
-      notices.push(
-        "> ℹ️ The exact PR base did not have a successful artifact. Baseline uses the latest successful `main` measurement shown below.",
-      );
     }
-  } else if (effectiveBaselineRun && !effectiveBaselineRun.matchesBase) {
+  }
+  const fallbackLabels = baselineSections
+    .filter((section) => section.present && section.baselineRun && !section.baselineRun.matchesBase)
+    .map((section) => section.label);
+  if (fallbackLabels.length > 0) {
+    const scope =
+      fallbackLabels.length === baselineSections.filter((s) => s.present).length
+        ? "Baseline uses"
+        : `${fallbackLabels.join(" and ")} baseline uses`;
     notices.push(
-      "> ℹ️ The exact PR base did not have a successful artifact. Baseline uses the latest successful `main` measurement shown below.",
+      `> ℹ️ The exact PR base did not have a successful artifact. ${scope} the latest successful \`main\` measurement shown below.`,
+    );
+  }
+  if (partialCiFailure) {
+    const missing = [
+      ...(!coverage.thread ? ["thread transfer"] : []),
+      ...(!coverage.wire ? ["wire benchmark"] : []),
+      ...(!coverage.client ? ["client wire efficiency"] : []),
+    ];
+    notices.push(
+      `> ⚠️ **Partial CI result** (CI concluded with \`${input.currentRun.conclusion}\`): missing ${missing.join(", ")} measurements.`,
     );
   }
   if (ceilingChanges.length > 0) {
@@ -688,14 +814,26 @@ function renderComment(input) {
     );
   }
 
-  return [
+  const heading = current ? "## Thread transfer impact" : "## Wire transfer impact";
+  const statusLine = failed
+    ? current
+      ? "❌ One or more thread transfer ceilings were exceeded."
+      : "❌ One or more wire transfer ceilings were exceeded."
+    : partialCiFailure
+      ? "⚠️ Measured suites are within their ceilings, but CI failed before every benchmark completed."
+      : current
+        ? "✅ Thread transfer remains within every enforced ceiling."
+        : coverage.wire
+          ? "✅ Wire transfer remains within every enforced ceiling."
+          : "✅ Client wire efficiency remains within every enforced ceiling.";
+
+  const body = [
     COMMENT_MARKER,
     resultShaMarker(input.currentRun.sha),
-    "## Thread transfer impact",
+    resultCoverageMarker(input.currentRun.sha, coverage),
+    heading,
     "",
-    failed
-      ? "❌ One or more thread transfer ceilings were exceeded."
-      : "✅ Thread transfer remains within every enforced ceiling.",
+    statusLine,
     ...(notices.length > 0 ? ["", ...notices] : []),
     "",
     ...(current
@@ -709,7 +847,7 @@ function renderComment(input) {
     ...scenarios.lines,
     ...wire.lines,
     ...clientWire.lines,
-    `Baseline: ${baselineLink} · PR result: ${currentLink} · Source CI: ${input.currentRun.conclusion}`,
+    `${baselineFooter} · PR result: ${currentLink} · Source CI: ${input.currentRun.conclusion}`,
     ...(current
       ? [
           "",
@@ -729,6 +867,7 @@ function renderComment(input) {
     "",
     "_Updated in place by a trusted workflow. PR artifacts are strictly validated and never executed._",
   ].join("\n");
+  return clampCommentBody(body, input.currentRun.url);
 }
 
 async function artifactsForRun(github, owner, repo, runId) {
@@ -852,22 +991,28 @@ async function resolve({ github, context, core }) {
   const needWireBaseline = Boolean(sourceWireArtifact);
   const needClientWireBaseline = Boolean(sourceClientWireArtifact);
 
-  for (const run of orderedRuns) {
-    const artifacts = await artifactsForRun(github, owner, repo, run.id);
-    if (!baselineRun && findResultArtifact(artifacts)) {
-      baselineRun = run;
+  if (needThreadBaseline || needWireBaseline || needClientWireBaseline) {
+    for (const run of orderedRuns) {
+      const artifacts = await artifactsForRun(github, owner, repo, run.id);
+      if (needThreadBaseline && !baselineRun && findResultArtifact(artifacts)) {
+        baselineRun = run;
+      }
+      if (needWireBaseline && !baselineWireRun && findArtifact(artifacts, WIRE_ARTIFACT_NAME)) {
+        baselineWireRun = run;
+      }
+      if (
+        needClientWireBaseline &&
+        !baselineClientWireRun &&
+        findArtifact(artifacts, CLIENT_WIRE_ARTIFACT_NAME)
+      ) {
+        baselineClientWireRun = run;
+      }
+      const done =
+        (!needThreadBaseline || baselineRun) &&
+        (!needWireBaseline || baselineWireRun) &&
+        (!needClientWireBaseline || baselineClientWireRun);
+      if (done) break;
     }
-    if (!baselineWireRun && findArtifact(artifacts, WIRE_ARTIFACT_NAME)) {
-      baselineWireRun = run;
-    }
-    if (!baselineClientWireRun && findArtifact(artifacts, CLIENT_WIRE_ARTIFACT_NAME)) {
-      baselineClientWireRun = run;
-    }
-    const done =
-      (!needThreadBaseline || baselineRun) &&
-      (!needWireBaseline || baselineWireRun) &&
-      (!needClientWireBaseline || baselineClientWireRun);
-    if (done) break;
   }
 
   core.setOutput("publish", "true");
@@ -921,6 +1066,12 @@ async function upsertComment(github, context, pullNumber, body, options = {}) {
     existing?.body?.includes(resultShaMarker(options.preserveResultSha))
   ) {
     return;
+  }
+  if (options.incomingCoverage && options.incomingSha && existing?.body) {
+    const existingCoverage = parseCoverageFromBody(existing.body, options.incomingSha);
+    if (existingCoverage && isStrictCoverageSubset(options.incomingCoverage, existingCoverage)) {
+      return;
+    }
   }
   if (existing) {
     await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
@@ -1045,6 +1196,14 @@ async function publish({ github, context, core }) {
     pullNumber,
     currentRun.sha,
     body,
+    {
+      incomingSha: currentRun.sha,
+      incomingCoverage: {
+        thread: Boolean(current),
+        wire: Boolean(currentWire),
+        client: Boolean(currentClientWire),
+      },
+    },
   );
   if (published) {
     core.info(`Updated thread transfer report on PR #${pullNumber}.`);

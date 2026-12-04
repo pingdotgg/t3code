@@ -67,6 +67,7 @@ import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -707,7 +708,7 @@ function makeUnifiedPrDiff(fileCount: number): string {
     const hunks = Array.from({ length: 3 }, (_, hunk) => {
       const start = 20 + hunk * 35;
       return [
-        `@@ -${start},6 +${start},8 @@ export function handleRequest${fileIndex}_${hunk}(payload: WirePayload) {`,
+        `@@ -${start},5 +${start},6 @@ export function handleRequest${fileIndex}_${hunk}(payload: WirePayload) {`,
         `   const cursor = payload.cursor ?? null;`,
         `-  const serialized = encodeLegacyEnvelope(payload, cursor);`,
         `-  return emitRawResponse(serialized);`,
@@ -763,13 +764,14 @@ const VCS_REMOTE_STATUS: VcsStatusRemoteResult = {
 function makeResourceTelemetrySnapshots(
   nowMs: number,
 ): ReadonlyArray<ResourceMonitorSnapshotEvent> {
-  const serverPid = process.pid;
+  // Fixed 6-digit PIDs anchored via externalProcesses keep decoded bytes identical across runs.
+  const rootPid = 420_000;
   const sampleCount = 60;
   return Array.from({ length: sampleCount }, (_, sampleIndex) => {
     const sampledAtUnixMs = nowMs - (sampleCount - sampleIndex) * 5_000;
     const processes: ResourceMonitorProcessSample[] = [
       {
-        pid: serverPid,
+        pid: rootPid,
         ppid: 1,
         startTimeMs: 100,
         runTimeMs: (sampleIndex + 1) * 5_000,
@@ -785,8 +787,8 @@ function makeResourceTelemetrySnapshots(
         ioSemantics: "storage",
       },
       ...Array.from({ length: 14 }, (_, workerIndex): ResourceMonitorProcessSample => ({
-        pid: serverPid + 10 + workerIndex,
-        ppid: serverPid,
+        pid: rootPid + 10 + workerIndex,
+        ppid: rootPid,
         startTimeMs: 200 + workerIndex * 10,
         runTimeMs: (sampleIndex + 1) * 5_000,
         name: workerIndex % 2 === 0 ? "claude" : "codex",
@@ -813,6 +815,7 @@ function makeResourceTelemetrySnapshots(
       scannedProcessCount: 120,
       retainedProcessCount: processes.length,
       inaccessibleProcessCount: 0,
+      externalProcesses: [{ pid: rootPid, startTimeMs: 100 }],
       processes,
     };
   });
@@ -937,8 +940,16 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Effect.provide(ProcessRunner.layer),
       );
 
-      const telemetryNowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const telemetryNowMs = DateTime.toEpochMillis(FIXED_TIME);
       const telemetrySnapshots = makeResourceTelemetrySnapshots(telemetryNowMs);
+      const realClock = yield* Clock.Clock;
+      const fixedTelemetryClock: Clock.Clock = {
+        ...realClock,
+        currentTimeMillis: Effect.succeed(telemetryNowMs),
+        currentTimeMillisUnsafe: () => telemetryNowMs,
+        currentTimeNanos: Effect.succeed(BigInt(telemetryNowMs) * 1_000_000n),
+        currentTimeNanosUnsafe: () => BigInt(telemetryNowMs) * 1_000_000n,
+      };
       const prDiffFixture = {
         patch: makeUnifiedPrDiff(15),
         truncated: false,
@@ -1064,14 +1075,27 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.provide(layerGitWorkflow),
       );
 
-      const layerTelemetry = ResourceTelemetry.layer.pipe(
+      const layerTelemetry = Layer.effect(
+        ResourceTelemetry.ResourceTelemetry,
+        Effect.map(ResourceTelemetry.ResourceTelemetry, (service) => ({
+          ...service,
+          readHistory: (input) =>
+            service
+              .readHistory(input)
+              .pipe(Effect.provideService(Clock.Clock, fixedTelemetryClock)),
+        })),
+      ).pipe(
         Layer.provide(
-          Layer.mergeAll(
-            NativeTelemetryClient.layerTest({
-              readHistory: () => Effect.succeed(telemetrySnapshots),
-            }),
-            layerDesktopTelemetry,
-            ResourceAttribution.layer,
+          ResourceTelemetry.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                NativeTelemetryClient.layerTest({
+                  readHistory: () => Effect.succeed(telemetrySnapshots),
+                }),
+                layerDesktopTelemetry,
+                ResourceAttribution.layer,
+              ),
+            ),
           ),
         ),
       );
@@ -1141,7 +1165,10 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(ProviderAuthService.ProviderAuthService)({}),
         Layer.mock(ProviderInstallation.ProviderInstallation)({}),
         Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-          listInstances: Effect.succeed([]),
+          listInstances: Effect.succeed([
+            { instanceId: CODEX_PROVIDER, snapshotForCwd: () => Effect.die("unused") } as never,
+            { instanceId: CLAUDE_PROVIDER, snapshotForCwd: () => Effect.die("unused") } as never,
+          ]),
         }),
         Layer.mock(ProviderLatestVersions.ProviderLatestVersions)({}),
         Layer.mock(ProviderMaintenanceRunner.ProviderMaintenanceRunner)({}),
@@ -1576,7 +1603,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         httpScenarioInput({
           bucket: "cold-connect-config",
           id: "shell-snapshot-conditional",
-          label: "HTTP fleet shell conditional refetch",
+          label: "HTTP fleet shell refetch with If-None-Match",
           transport: "http-get",
           measurement: shellConditionalHttp,
         }),
@@ -1831,6 +1858,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         ],
       });
 
+      // Await each chunk's stream frame so frame counts stay deterministic without timer-dependent coalescing.
       let reasoningText = "Analyzing transport framing and compression headroom.";
       let streamedChunks = 0;
       for (let chunk = 0; chunk < 25; chunk++) {
@@ -1972,8 +2000,9 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           totals: diffWebSocketTransferTotals(wsStream.recorder.totals(), beforeStreaming),
         }),
       );
+      yield* wsStream.close;
 
-      // CommandOutputHub streaming over real Ws.layer subscribeCommandOutput.
+      // CommandOutputHub streaming on a dedicated socket so thread-stream events never bleed in.
       yield* sink.write({
         events: [
           {
@@ -2002,31 +2031,41 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           },
         ],
       });
-      yield* wsStream.recorder.awaitFlushed;
-      const beforeCmdOutput = wsStream.recorder.totals();
+      const wsCommand = yield* openWs();
       const cmdFramesQueue = yield* Queue.unbounded<{
         readonly kind: string;
         readonly text: string;
         readonly running: boolean;
       }>();
-      yield* wsStream.client[ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]({
+      yield* wsCommand.client[ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]({
         threadId: STREAM_THREAD_ID,
         itemId: liveCommandId,
       }).pipe(
         Stream.runForEach((frame) => Queue.offer(cmdFramesQueue, frame)),
-        Scope.provide(wsStream.scope),
-        Effect.forkIn(wsStream.scope),
+        Scope.provide(wsCommand.scope),
+        Effect.forkIn(wsCommand.scope),
       );
       const initialCmdFrame = yield* Queue.take(cmdFramesQueue);
       assert.equal(initialCmdFrame.kind, "replace");
       assert.isTrue(initialCmdFrame.running);
+      let liveCmdText = initialCmdFrame.text;
+      let liveCmdFrames = 0;
+      const expectedBurstLines: string[] = [];
       for (let burst = 0; burst < 20; burst++) {
+        const line = `PASS apps/server/src/suite-${String(burst + 1).padStart(2, "0")}.test.ts (12 tests) 142ms\n`;
+        expectedBurstLines.push(line);
         yield* commandOutputHub.append({
           threadId: STREAM_THREAD_ID,
           itemId: liveCommandId,
-          chunk: `PASS apps/server/src/suite-${String(burst + 1).padStart(2, "0")}.test.ts (12 tests) 142ms\n`,
+          chunk: line,
         });
+        const frame = yield* Queue.take(cmdFramesQueue);
+        assert.isTrue(frame.running);
+        liveCmdText = frame.kind === "append" ? liveCmdText + frame.text : frame.text;
+        liveCmdFrames += 1;
       }
+      assert.equal(liveCmdFrames, 20);
+      assert.equal(liveCmdText, expectedBurstLines.join(""));
       yield* commandOutputHub.finish({ threadId: STREAM_THREAD_ID, itemId: liveCommandId });
       yield* sink.write({
         events: [
@@ -2048,11 +2087,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
               status: "completed",
               title: "Run test suite",
               input: "vp test run apps/server/integration",
-              output: Array.from(
-                { length: 20 },
-                (_, burst) =>
-                  `PASS apps/server/src/suite-${String(burst + 1).padStart(2, "0")}.test.ts (12 tests) 142ms\n`,
-              ).join(""),
+              output: expectedBurstLines.join(""),
               exitCode: 0,
               startedAt: FIXED_TIME,
               completedAt: FIXED_TIME,
@@ -2067,18 +2102,18 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           },
         ],
       });
-      const cmdFrames = yield* collectUntil(cmdFramesQueue, (frame) => !frame.running);
-      assert.isAbove(cmdFrames.length, 0);
-      yield* wsStream.recorder.awaitFlushed;
+      const finalCmdFrames = yield* collectUntil(cmdFramesQueue, (frame) => !frame.running);
+      assert.isAbove(finalCmdFrames.length, 0);
+      yield* wsCommand.recorder.awaitFlushed;
       scenarios.push(
         wsScenarioInput({
           bucket: "active-streaming-ws",
           id: "command-output-stream",
           label: "WS subscribeCommandOutput 20 bursts",
-          totals: diffWebSocketTransferTotals(wsStream.recorder.totals(), beforeCmdOutput),
+          totals: wsCommand.recorder.totals(),
         }),
       );
-      yield* wsStream.close;
+      yield* wsCommand.close;
 
       // Client->server interactive TX: probes, client activity reports, and thread.visit.
       const wsControl = yield* openWs();
@@ -2212,16 +2247,24 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const pty = ptyAdapter.processes[0];
       if (!pty) return yield* Effect.die("Expected in-memory PTY process");
       const marker = `__BENCH_TERM_END_${mode}__`;
-      for (let burst = 0; burst < 80; burst++) {
-        pty.emitData(
-          `\x1b[32m[${String(burst + 1).padStart(3, "0")}]\x1b[0m compiled packages/contracts/src/module-${String(burst + 1).padStart(2, "0")}.ts -> dist/module-${String(burst + 1).padStart(2, "0")}.mjs in 18ms\r\n`,
+      // Await each 5-line burst so OutputProtocol's 2ms coalescer never produces variable frame counts.
+      for (let group = 0; group < 16; group++) {
+        const lines: string[] = [];
+        for (let offset = 0; offset < 5; offset++) {
+          const lineNumber = group * 5 + offset + 1;
+          lines.push(
+            `\x1b[32m[${String(lineNumber).padStart(3, "0")}]\x1b[0m compiled packages/contracts/src/module-${String(lineNumber).padStart(2, "0")}.ts -> dist/module-${String(lineNumber).padStart(2, "0")}.mjs in 18ms\r\n`,
+          );
+        }
+        const burstToken = group === 15 ? `${marker}\r\n` : "";
+        const expectedTail =
+          group === 15 ? marker : `module-${String((group + 1) * 5).padStart(2, "0")}.mjs`;
+        pty.emitData(`${lines.join("")}${burstToken}`);
+        yield* collectUntil(
+          termQueue1,
+          (event) => event.type === "output" && event.data.includes(expectedTail),
         );
       }
-      pty.emitData(`${marker}\r\n`);
-      yield* collectUntil(
-        termQueue1,
-        (event) => event.type === "output" && event.data.includes(marker),
-      );
       yield* wsTerm1.recorder.awaitFlushed;
       const firstTermTotals = wsTerm1.recorder.totals();
       yield* wsTerm1.close;
@@ -2351,7 +2394,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         httpScenarioInput({
           bucket: "terminal-vcs-diff-sse",
           id: "sse-event-stream",
-          label: "HTTP SSE eventStreamResponse 25 events",
+          label: "HTTP SSE eventStreamResponse helper 25 events",
           transport: "http-sse",
           measurement: sseHttp,
         }),
@@ -2387,19 +2430,19 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
 
 it.live("enforces bidirectional RX+TX wire transfer benchmarks across real server handlers", () =>
   Effect.gen(function* () {
-    const [remote, desktopLocal] = yield* Effect.all(
-      [runModeBenchmark("remote"), runModeBenchmark("desktop-local")],
+    const [remote, uncompressed] = yield* Effect.all(
+      [runModeBenchmark("remote"), runModeBenchmark("uncompressed")],
       { concurrency: 2 },
     );
 
-    const report = buildWireTransferBenchmarkReport({ remote, desktopLocal });
+    const report = buildWireTransferBenchmarkReport({ remote, uncompressed });
     const markdown = formatWireBenchmarkMarkdown(report);
     const json = formatWireBenchmarkJson(report);
 
     assert.equal(report.modes.remote.buckets.length, WIRE_BENCHMARK_BUCKETS.length);
-    assert.equal(report.modes["desktop-local"].buckets.length, WIRE_BENCHMARK_BUCKETS.length);
+    assert.equal(report.modes.uncompressed.buckets.length, WIRE_BENCHMARK_BUCKETS.length);
 
-    for (const modeSummary of [report.modes.remote, report.modes["desktop-local"]]) {
+    for (const modeSummary of [report.modes.remote, report.modes.uncompressed]) {
       assert.isAbove(modeSummary.composite.rxWireBytes, 0);
       assert.isAbove(modeSummary.composite.txWireBytes, 0);
       assert.equal(
@@ -2417,7 +2460,7 @@ it.live("enforces bidirectional RX+TX wire transfer benchmarks across real serve
 
     assert.isBelow(
       report.modes.remote.composite.totalWireBytes,
-      report.modes["desktop-local"].composite.totalWireBytes,
+      report.modes.uncompressed.composite.totalWireBytes,
     );
 
     const fs = yield* FileSystem.FileSystem;
