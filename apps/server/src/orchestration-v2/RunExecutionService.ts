@@ -44,6 +44,7 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ThreadFacts from "../threadFacts/threadFacts.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -2284,10 +2285,10 @@ export const layer: Layer.Layer<
           }),
         );
         yield* touchMcpCredential;
-        const appContext = yield* McpAppModelContext.forProvider(
-          mcpAppModelContext,
-          input.run.threadId,
-        );
+        const appContext = [
+          ...(yield* McpAppModelContext.forProvider(mcpAppModelContext, input.run.threadId)),
+          ...(yield* ThreadFacts.forProvider(serverSettings, input.appThread)),
+        ];
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,

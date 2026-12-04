@@ -589,6 +589,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
+    id: "thread-facts-beta",
+    title: msg("Thread facts"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [
+      msg("beta thread facts context worktree branch pull request issue compaction agent"),
+    ],
+  },
+  {
     id: "workflow-skipped-runs",
     title: msg("Skipped runs kept"),
     to: "/settings/labs",

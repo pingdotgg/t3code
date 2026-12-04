@@ -319,6 +319,7 @@ describe("searchSettings", () => {
       ["Slowest Spans", "diagnostics"],
       ["Third-party notices", "open-source-licenses"],
       ["Your dictionary", "speech-dictionary"],
+      ["Thread facts", "thread-facts-beta"],
     ] as const) {
       expect(searchSettings(title)[0]?.id, title).toBe(id);
     }
