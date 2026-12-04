@@ -420,12 +420,15 @@ describe("pull request body segmentation", () => {
       attachments("See <https://example.test/a`b>, then `code\nhttps://example.test/a.mp4\nend`."),
     ).toEqual([]);
     expect(
-      attachments('See [docs](https://example.test/ "a ` b"), `code\nhttps://example.test/a.mp4\nend`.'),
+      attachments(
+        'See [docs](https://example.test/ "a ` b"), `code\nhttps://example.test/a.mp4\nend`.',
+      ),
     ).toEqual([]);
     // Paragraphs that need no parse leave its budget for the span after them.
     const compared = Array.from(
       { length: 40 },
-      (_, step) => `Compare x < y, run \`c\`. ${"Prose. ".repeat(64)}\nhttps://example.test/${step}.mp4`,
+      (_, step) =>
+        `Compare x < y, run \`c\`. ${"Prose. ".repeat(64)}\nhttps://example.test/${step}.mp4`,
     );
     expect(attachments(`${compared.join("\n\n")}\n\n${code}`)).toHaveLength(40);
     expect(attachments(`${"Release notes.\n\n".repeat(1100)}${code}`)).toEqual([]);
@@ -446,7 +449,9 @@ describe("pull request body segmentation", () => {
     // The link is lifted with its label, so its backtick opens nothing in what follows.
     const lifted = "[`first](https://example.test/first.mp4)\nUse ``example``";
     expect(videos(`${lifted}\nhttps://example.test/second.mp4\nend\``)).toBe(2);
-    expect(videos(`${lifted.split("\n")[0]}\nUse < 2 and \`code\`.\nhttps://example.test/a.mp4\nend\``)).toBe(2);
+    expect(
+      videos(`${lifted.split("\n")[0]}\nUse < 2 and \`code\`.\nhttps://example.test/a.mp4\nend\``),
+    ).toBe(2);
   });
 
   it("leaves an indented code line alone even when it is only a video link", () => {
