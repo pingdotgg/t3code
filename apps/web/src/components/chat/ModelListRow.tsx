@@ -68,28 +68,30 @@ export const ModelListRow = memo(function ModelListRow(props: {
         indicatorBackground="var(--popover)"
         badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
       />
-      <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
-        <div
-          className="min-w-0 truncate text-sm font-normal leading-snug"
-          // Names the row in full on hover only when it is cut off.
-          onPointerEnter={(event) => {
-            const name = event.currentTarget;
-            name.title = name.scrollWidth > name.clientWidth ? getDisplayModelName(model) : "";
-          }}
-        >
+      {/* Names, providers and slugs clip or repeat across rows, so hover tells them apart. */}
+      <SharedTooltipTrigger
+        render={<div className="flex min-w-0 flex-1 items-center gap-2 text-left" />}
+        disabled={Boolean(props.disabledReason)}
+        label={
+          <span className="flex flex-col">
+            <span>{getDisplayModelName(model)}</span>
+            <span>
+              {props.subProvider
+                ? `${props.providerDisplayName} · ${props.subProvider}`
+                : props.providerDisplayName}
+            </span>
+            <span>{props.slug}</span>
+          </span>
+        }
+      >
+        <div className="min-w-0 truncate text-sm font-normal leading-snug">
           {getDisplayModelName(model)}
           {/* The logo is decorative, so name the provider for screen readers. */}
           <span className="sr-only">, {props.providerDisplayName}</span>
         </div>
         {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
         {props.subProvider ? (
-          <span
-            className="min-w-0 shrink truncate text-xs text-muted-foreground/70"
-            onPointerEnter={(event) => {
-              const label = event.currentTarget;
-              label.title = label.scrollWidth > label.clientWidth ? (props.subProvider ?? "") : "";
-            }}
-          >
+          <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
             {props.subProvider}
           </span>
         ) : null}
@@ -106,7 +108,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
             <T context="badge on a model that cannot be selected">Unavailable</T>
           </Badge>
         ) : null}
-      </div>
+      </SharedTooltipTrigger>
 
       <div className="flex shrink-0 items-center gap-1.5">
         <SharedTooltipTrigger
