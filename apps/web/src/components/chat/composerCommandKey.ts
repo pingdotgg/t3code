@@ -249,7 +249,7 @@ export function composerCommandKeyHandler(input: {
     const { trigger } = resolveActiveComposerTrigger();
     const menuIsActive = !isLiteralPendingAnswer && trigger !== null;
     if (key === "Escape") {
-      if (event.isComposing || event.keyCode === 229) return false;
+      if (isImeEvent(event)) return false;
       if (!menuIsActive && promptSuggestion !== null && promptRef.current.length === 0) {
         dismissPromptSuggestion();
         return true;
