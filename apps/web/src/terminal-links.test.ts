@@ -88,6 +88,8 @@ describe("extractTerminalLinks", () => {
     'error: "something went wrong."',
     "see README.md, Node.js v22 on 127.0.0.1:3000",
     "README.md(42,7): see details",
+    "run.sh: line 3",
+    "my run.sh: line 3: foo: command not found",
     "main.cs(42,7): error CS1002: expected semicolon",
     "Connecting to api.example.com:443...",
     "dial tcp: lookup db.internal:5432: no such host",
@@ -134,16 +136,31 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["[(https://example.com/path)]", "https://example.com/path", 2],
+    ["[(https://example.com/wiki/Dune_(2021))]", "https://example.com/wiki/Dune_(2021)", 2],
+    ["{[(/tmp/docs)]}", "/tmp/docs", 3],
+  ])("trims mixed nested wrapper delimiters from %s", (raw, text, start) => {
+    expect(extractTerminalLinks(raw)).toEqual([
+      { kind: isTerminalUrl(text) ? "url" : "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
     ["https://example.com/a(b)c)", "https://example.com/a(b)c"],
     ["https://example.com/(docs)", "https://example.com/(docs)"],
     ["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"],
-    ["https://example.com/docs)}])", "https://example.com/docs)"],
+    ["https://example.com/docs)}])", "https://example.com/docs"],
     ["https://example.com/docs):", "https://example.com/docs):"],
+    ["https://example.com/docs.)", "https://example.com/docs"],
     ["/tmp/a[b]c]", "/tmp/a[b]c"],
-    ["/tmp/docs)}])", "/tmp/docs)"],
+    ["/tmp/docs)}])", "/tmp/docs"],
     ["/tmp/docs):", "/tmp/docs"],
+    ["./src/index.ts:12.)", "./src/index.ts:12"],
     ["/(60)", "/(60)"],
     ["/tmp/:[60]", "/tmp/:[60]"],
+    ["https://example.com/docs。", "https://example.com/docs"],
+    ["/tmp/a.txt:12，然后", "/tmp/a.txt:12"],
+    ["https://example.com/文档。", "https://example.com/文档。"],
   ])("trims only unbalanced closing delimiters from %s", (raw, text) => {
     expect(extractTerminalLinks(`see ${raw}`)).toEqual([
       { kind: isTerminalUrl(text) ? "url" : "path", text, start: 4, end: 4 + text.length },
@@ -208,6 +225,11 @@ describe("extractTerminalLinks", () => {
       "/app/src/Program.cs:12:5",
     ],
     [
+      "src/Program.cs(12,5): error CS1002: ; expected",
+      "src/Program.cs(12,5)",
+      "src/Program.cs:12:5",
+    ],
+    [
       String.raw`C:\app\UnitTest1.cs(12): error VSTEST1: Assert.True() Failure`,
       String.raw`C:\app\UnitTest1.cs(12)`,
       String.raw`C:\app\UnitTest1.cs:12`,
@@ -266,6 +288,36 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
+    [String.raw`  File "C:\app\x.py", line 12, in <module>`, String.raw`C:\app\x.py`],
+    ["Build file '/home/dev/app/build.gradle' line: 12", "/home/dev/app/build.gradle"],
+  ])("opens the quoted path at the line that follows it in %s", (line, path) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:12`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["/home/dev/app/run.sh: line 3: foo: command not found", "/home/dev/app/run.sh"],
+    ["run.sh: line 3: foo: command not found", "run.sh"],
+    ["PHP Warning:  x in /home/dev/app/index.php on line 12", "/home/dev/app/index.php"],
+    ['syntax error at /home/dev/app/job.pl line 7, near "}"', "/home/dev/app/job.pl"],
+  ])("opens the path at the line the words after it name in %s", (line, path) => {
+    const start = line.indexOf(path);
+    const row = /line (\d+)/.exec(line)?.[1];
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${row}`, start, end: start + path.length },
+    ]);
+  });
+
+  it("keeps the position a quoted traceback path already carries", () => {
+    expect(extractTerminalLinks('  File "/home/dev/app/x.py:5", line 12')).toEqual([
+      { kind: "path", text: "/home/dev/app/x.py:5", start: 8, end: 28 },
+    ]);
+  });
+
+  it.each([
     ["see /home/dev/app/notes:line for details", "/home/dev/app/notes:line"],
     ["see /home/dev/app/notes:line 0x1d", "/home/dev/app/notes:line"],
     ["see /home/dev/app/ok.py(3)f(x) for details", "/home/dev/app/ok.py(3)f(x)"],
@@ -287,6 +339,49 @@ describe("extractTerminalLinks", () => {
         start,
         end: start + path.length,
       },
+    ]);
+  });
+
+  it.each([
+    ["**https://example.com/docs**", "https://example.com/docs", 2],
+    ["see **https://example.com/docs**.", "https://example.com/docs", 6],
+    ["https://example.com/search?q=*", "https://example.com/search?q=*", 0],
+    ["**https://example.com/files/***", "https://example.com/files/*", 2],
+    ["(**https://example.com/docs**)", "https://example.com/docs", 3],
+    ["**https://example.com/search?q=**)**", "https://example.com/search?q=**", 2],
+    ["**(https://example.com/docs)**", "https://example.com/docs", 3],
+    ["**[https://example.com/docs]**.", "https://example.com/docs", 3],
+    ["**see (https://example.com/docs)**", "https://example.com/docs", 7],
+    ["**see https://example.com**", "https://example.com", 6],
+    ["**see https://example.com.**", "https://example.com", 6],
+    ["(**see https://example.com**)", "https://example.com", 7],
+    ["*see `https://example.com/?q=*`*", "https://example.com/?q=*", 6],
+    ["a ` stray **see (https://example.com)**", "https://example.com", 17],
+    ["https://example.com/search?q=)*", "https://example.com/search?q=)*", 0],
+    ["**see** (https://example.com/q=)*", "https://example.com/q=)*", 9],
+    ["**see**: https://example.com/search?q=)**", "https://example.com/search?q=)**", 9],
+    ["`**`: https://example.com/search?q=)**", "https://example.com/search?q=)**", 6],
+    ["2*3 https://example.com/search?q=)*", "https://example.com/search?q=)*", 4],
+    ["a*b (https://example.com/q=)*", "https://example.com/q=)*", 5],
+  ])(
+    "ends a URL before the Markdown emphasis marks around it, and only those, in %s",
+    (line, text, start) => {
+      expect(extractTerminalLinks(line)).toEqual([
+        { kind: "url", text, start, end: start + text.length },
+      ]);
+    },
+  );
+
+  it.each([
+    ["see **/etc/hosts** now", "/etc/hosts", 6],
+    ["(**./src/main.ts:12:3**)", "./src/main.ts:12:3", 3],
+    ["**~/notes/todo.md**.", "~/notes/todo.md", 2],
+    ["**see ./src/app.ts**", "./src/app.ts", 6],
+    ["**(see ./src/app.ts)**", "./src/app.ts", 7],
+    ["(**see ./src/app.ts**)", "./src/app.ts", 7],
+  ])("ends a path before the Markdown emphasis marks around it in %s", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
     ]);
   });
 
@@ -448,7 +543,7 @@ describe("resolvePathLinkTarget", () => {
     ["/tmp/report:[42,7]", "/tmp/report:[42,7]"],
     ["/tmp/notes:line 29", "/tmp/notes:line"],
     ["/tmp/ok.py(3)f()", "/tmp/ok.py(3)f()"],
-    ["src/Program.cs(3,10): error CS1002: x", "/repo/src/Program.cs"],
+    ["src/Program.cs(3,10): error CS1002: x", "/repo/src/Program.cs(3,10)"],
   ])("preserves existing path targets in %s", (line, target) => {
     const [link] = extractTerminalLinks(line);
     expect(resolveTerminalLinkTarget(link?.text ?? "", "/repo")).toBe(target);

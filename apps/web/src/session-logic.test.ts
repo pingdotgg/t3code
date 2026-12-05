@@ -416,6 +416,42 @@ describe("V2 session presentation", () => {
       );
     });
 
+    it("hides edit for the first run after a history gap until its predecessor loads", () => {
+      const prompt = makeStreamingTimelineFixture().visibleTurnItems[0]!;
+      if (prompt.item.type !== "user_message") throw new Error("Expected a user message fixture.");
+      const item = prompt.item;
+      const userRow = (ordinal: number) => {
+        const id = TurnItemId.make(`prompt-${ordinal}`);
+        return {
+          ...prompt,
+          position: ordinal,
+          sourceItemId: id,
+          item: {
+            ...item,
+            id,
+            ordinal,
+            runId: runId(ordinal),
+            messageId: MessageId.make(`user-${ordinal}`),
+          },
+        };
+      };
+      const rewindTargets = (ordinals: number[], hasGap: boolean) =>
+        Object.fromEntries(
+          deriveRevertTurnCountByUserMessageId({
+            timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+              visibleTurnItems: ordinals.map(userRow),
+              optimisticMessages: [],
+            }),
+            checkpoints: [checkpoint(1), checkpoint(99), checkpoint(100)],
+            historyGaps: hasGap ? [{ seamItemId: "prompt-100", ordinal: 100 }] : undefined,
+            threadStartCheckpointAvailable: true,
+            availableRevertTurnCounts: new Set([0, 1, 99, 100]),
+          }),
+        );
+      expect(rewindTargets([1, 100, 101], true)).toEqual({ "user-1": 0, "user-101": 100 });
+      expect(rewindTargets([1, 99, 100, 101], false)["user-100"]).toBe(99);
+    });
+
     it("can edit a cancelled run but cannot target its checkpoint without a provider turn", () => {
       expect(
         Object.fromEntries(
@@ -1353,6 +1389,40 @@ describe("native provider presentation in the v2 timeline", () => {
       supportsConversationRollback: false,
     });
     expect(rows.map((row) => row.kind)).toEqual(["message"]);
+  });
+
+  it("removes a withdrawn streaming reply without leaving an empty message", () => {
+    const draft: OrchestrationV2TurnItem = {
+      ...base,
+      type: "assistant_message",
+      messageId: MessageId.make("draft"),
+      status: "running",
+      text: "Draft answer",
+      streaming: true,
+    };
+    const reply: OrchestrationV2TurnItem = {
+      ...draft,
+      id: TurnItemId.make("reply"),
+      messageId: MessageId.make("reply"),
+      status: "completed",
+      text: "Final answer",
+      streaming: false,
+    };
+    const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState({
+      visibleTurnItems: [visible(draft)],
+      optimisticMessages: [],
+    });
+    const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      {
+        visibleTurnItems: [
+          visible({ ...draft, status: "cancelled", text: "", streaming: false }),
+          visible(reply),
+        ],
+        optimisticMessages: [],
+      },
+      previous,
+    );
+    expect(next.entries).toMatchObject([{ kind: "message", message: { text: "Final answer" } }]);
   });
 
   it.each([

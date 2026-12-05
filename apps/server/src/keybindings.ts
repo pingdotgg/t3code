@@ -20,9 +20,11 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -32,7 +34,9 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "./config.ts";
+import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   DEFAULT_KEYBINDINGS,
@@ -608,8 +612,81 @@ const make = Effect.gen(function* () {
 
     const revalidateAndEmitSafely = revalidateAndEmit.pipe(Effect.ignoreCause({ log: true }));
 
+    // `ready` completes once the watch is registered, or once it fails to be.
+    const watchFileChanges = (filePath: string, ready: Deferred.Deferred<void>) => {
+      const directory = path.dirname(filePath);
+      const resolvedFilePath = path.resolve(filePath);
+      const markReady = () => Deferred.doneUnsafe(ready, Exit.void);
+      return fs.watch(directory, { onReady: markReady }).pipe(
+        Stream.filter((event) => path.resolve(directory, event.path) === resolvedFilePath),
+        Stream.as(undefined),
+        Stream.ensuring(Effect.sync(markReady)),
+      );
+    };
+
+    // A symlinked file (dotfiles) changes in its target's directory, which the watch below never sees.
+    // Re-resolve whenever the link itself is replaced so a retargeted link is followed.
+    const resolveLinkTarget = resolveSymlinkTarget(keybindingsConfigPath).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.option,
+      Effect.map(Option.getOrUndefined),
+    );
+    const linkTargetReady = yield* Deferred.make<void>();
+    // `undefined` is an unresolvable chain (a cycle mid-retarget): nothing to watch yet, but keep polling.
+    const watchLinkTarget = (linkTargetPath: string | undefined) => {
+      if (linkTargetPath === undefined || linkTargetPath === keybindingsConfigPathResolved) {
+        return Stream.fromEffect(Deferred.succeed(linkTargetReady, undefined)).pipe(Stream.drain);
+      }
+      return watchDirectoryReplacements(
+        (parentReady) => watchFileChanges(path.dirname(linkTargetPath), parentReady),
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const registered = yield* Deferred.make<void>();
+            return Stream.merge(
+              watchFileChanges(linkTargetPath, registered).pipe(Stream.ignoreCause({ log: true })),
+              // Startup reloads once ready. Later watches trigger their own reload.
+              Stream.fromEffect(
+                Deferred.await(registered).pipe(
+                  Effect.andThen(Deferred.succeed(linkTargetReady, undefined)),
+                ),
+              ).pipe(
+                Stream.filter((completedStartup) => !completedStartup),
+                Stream.as(undefined),
+              ),
+            );
+          }),
+        ),
+      );
+    };
+    // A link further along the chain is replaced where no watch here sees it, so poll for it.
+    const linkTargetWatch = Stream.unwrap(
+      Effect.gen(function* () {
+        const linkTargetPath = yield* resolveLinkTarget;
+        const retargeted =
+          linkTargetPath === keybindingsConfigPathResolved
+            ? Stream.never
+            : Stream.tick("1 second").pipe(
+                Stream.mapEffect(() => resolveLinkTarget),
+                Stream.filter((next) => next !== linkTargetPath),
+                Stream.as(true),
+              );
+        return Stream.merge(
+          watchLinkTarget(linkTargetPath).pipe(Stream.as(false)),
+          retargeted,
+        ).pipe(
+          Stream.takeUntil((moved) => moved),
+          Stream.as(undefined),
+        );
+      }),
+    ).pipe(Stream.repeat(Schedule.forever));
+    const linkTargetEvents = watchDirectoryReplacements(
+      (ready) => watchFileChanges(keybindingsConfigPath, ready),
+      linkTargetWatch,
+    );
+
     // Saves emit multiple events; fs.watch may fire before content is flushed.
-    const debouncedKeybindingsEvents = fs.watch(keybindingsConfigDir).pipe(
+    const keybindingsEvents = fs.watch(keybindingsConfigDir).pipe(
       Stream.filter((event) => {
         return (
           event.path === keybindingsConfigFile ||
@@ -617,14 +694,19 @@ const make = Effect.gen(function* () {
           path.resolve(keybindingsConfigDir, event.path) === keybindingsConfigPathResolved
         );
       }),
+    );
+    const debouncedKeybindingsEvents = Stream.merge(keybindingsEvents, linkTargetEvents).pipe(
       Stream.debounce(Duration.millis(100)),
     );
 
     yield* Stream.runForEach(debouncedKeybindingsEvents, () => revalidateAndEmitSafely).pipe(
       Effect.ignoreCause({ log: true }),
+      Effect.ensuring(Deferred.succeed(linkTargetReady, undefined)),
       Effect.forkIn(watcherScope),
       Effect.asVoid,
     );
+    // Edits made once `start` returns must reach a registered watch.
+    yield* Deferred.await(linkTargetReady);
   });
 
   const start = Effect.gen(function* () {

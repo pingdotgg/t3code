@@ -16,6 +16,7 @@ import {
   imagesToAttachBesidePastedText,
   normalizeComposerImageFileMimeType,
   shouldHandleComposerAttachmentPaste,
+  clipboardImageNotReady,
 } from "./composerAttachmentFiles";
 
 describe("composer attachment files", () => {
@@ -104,6 +105,15 @@ describe("composer attachment files", () => {
     ]);
   });
 
+  it.each(["notes.constructor", "notes.__proto__"])(
+    "keeps %s with no MIME type on the file path",
+    (name) => {
+      const file = new File(["plain text"], name, { type: "" });
+      expect(classifyComposerAttachmentFile(file)).toBe("file");
+      expect(normalizeComposerImageFileMimeType(file)).toBe(file);
+    },
+  );
+
   it("preserves text paste when an application adds a synthetic generic file", () => {
     const file = new File(["clipboard"], "clipboard.rtf", { type: "application/rtf" });
 
@@ -115,11 +125,32 @@ describe("composer attachment files", () => {
     ).toBe(false);
   });
 
+  it("attaches a pasted PDF when its filename is the only text", () => {
+    const file = new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" });
+    const input = { files: [file], plainText: file.name };
+
+    expect(shouldHandleComposerAttachmentPaste(input)).toBe(true);
+    expect(shouldHandleComposerAttachmentPaste({ ...input, bypassAutoAttachment: true })).toBe(
+      false,
+    );
+    expect(shouldHandleComposerAttachmentPaste({ ...input, plainText: "\r\n" })).toBe(false);
+  });
+
   it("claims SVG pastes even when text is present", () => {
     const image = new File(["svg"], "diagram.svg", { type: "image/svg+xml" });
     expect(
       shouldHandleComposerAttachmentPaste({ files: [image], plainText: "Image caption" }),
     ).toBe(true);
+  });
+
+  it("attaches images with only blank clipboard lines unless pasting as text", () => {
+    const image = new File(["png"], "image.png", { type: "image/png" });
+    const input = { files: [image], plainText: "\r\n\n" };
+
+    expect(shouldHandleComposerAttachmentPaste(input)).toBe(true);
+    expect(shouldHandleComposerAttachmentPaste({ ...input, bypassAutoAttachment: true })).toBe(
+      false,
+    );
   });
 
   it("leaves a Word image-and-text clipboard to the text path, with or without Paste as Text", () => {
@@ -148,6 +179,29 @@ describe("composer attachment files", () => {
     expect(imagesToAttachBesidePastedText(message)).toEqual([image]);
     expect(imagesToAttachBesidePastedText({ ...message, htmlHasImageAndText: false })).toEqual([]);
     expect(imagesToAttachBesidePastedText({ ...message, bypassAutoAttachment: true })).toEqual([]);
+  });
+
+  it("reports a Universal Clipboard photo that has not arrived yet", () => {
+    const photo = new File(["png"], "image.png", { type: "image/png" });
+    const empty = new File([], "image.png", { type: "image/png" });
+    const emptyText = new File([], "notes.txt", { type: "text/plain" });
+    const emptyPsd = new File([], "art.psd", { type: "image/vnd.adobe.photoshop" });
+    const paste = { types: ["Files"], files: [], folders: [], unreadyImages: 0 };
+    // Chromium offers the image item but has no bytes for it yet.
+    expect(clipboardImageNotReady({ ...paste, unreadyImages: 1 })).toBe(true);
+    expect(clipboardImageNotReady({ ...paste, files: [empty] })).toBe(true);
+    expect(clipboardImageNotReady({ ...paste, files: [photo] })).toBe(false);
+    expect(clipboardImageNotReady({ ...paste, files: [empty, photo] })).toBe(false);
+    // These keep their own errors.
+    expect(clipboardImageNotReady({ ...paste, files: [emptyText] })).toBe(false);
+    expect(clipboardImageNotReady({ ...paste, files: [emptyPsd] })).toBe(false);
+    // A Finder copy names its files as text, and HTML beside an image pastes as usual.
+    expect(
+      clipboardImageNotReady({ ...paste, types: ["text/plain", "Files"], files: [empty] }),
+    ).toBe(false);
+    expect(
+      clipboardImageNotReady({ ...paste, types: ["text/html", "Files"], unreadyImages: 1 }),
+    ).toBe(false);
   });
 
   it("preserves text when the clipboard also includes generic image files", () => {

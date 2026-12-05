@@ -59,6 +59,7 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
 }));
 
 vi.mock(import("../../state/entities"), () => ({
+  useReopenedRemoteTasks: () => new Set(),
   useQuietThreadShell: ((ref: { environmentId: EnvironmentId; threadId: ThreadId } | null) =>
     ref ? (state.remoteShells.get(`${ref.environmentId}/${ref.threadId}`) ?? null) : null) as never,
   useQuietThreadProjection: ((ref: unknown) =>
@@ -794,4 +795,147 @@ it.each([1, 18])("continues scrolling the panel past a list of %i subagents", as
   viewport.scrollTop = 0;
   await userEvent.wheel(list, { delta: { y: 300 } });
   await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+});
+
+function makeSwitchedProviders() {
+  const claudeId = ProviderInstanceId.make("claude_pool");
+  const gemini1Id = ProviderInstanceId.make("antigravity");
+  const gemini2Id = ProviderInstanceId.make("antigravity_2");
+  const providers: ReadonlyArray<ServerProvider> = [
+    {
+      instanceId: claudeId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: "Claude",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [
+        { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+      ],
+      slashCommands: [],
+      skills: [],
+    },
+    {
+      instanceId: gemini1Id,
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Gemini 1",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [
+        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+      ],
+      slashCommands: [],
+      skills: [],
+    },
+    {
+      instanceId: gemini2Id,
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Gemini 2",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [
+        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+      ],
+      slashCommands: [],
+      skills: [],
+    },
+  ];
+  return { claudeId, gemini2Id, providers };
+}
+
+it("updates the lineage row icon, badge, and hover card when a delegated child switches providers, including when omitted from the shell", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const childId = ThreadId.make("switched-child");
+  const title = "Switched child";
+  const { claudeId, gemini2Id, providers } = makeSwitchedProviders();
+  state.providers.set(environmentId, providers);
+  const completedOnClaude = {
+    ...projection,
+    subagents: [
+      {
+        id: NodeId.make("task:switched"),
+        threadId: projection.thread.id,
+        runId: null,
+        parentNodeId: NodeId.make("node:parent"),
+        createdBy: "agent",
+        prompt: "Work",
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        providerInstanceId: claudeId,
+        providerThreadId: null,
+        childThreadId: childId,
+        nativeTaskRef: null,
+        title,
+        model: "claude-opus-5-5",
+        modelSelection: { instanceId: claudeId, model: "claude-opus-5-5" },
+        status: "completed",
+        result: "done",
+        startedAt: projection.thread.createdAt,
+        completedAt: projection.thread.updatedAt,
+        updatedAt: projection.thread.updatedAt,
+      },
+    ],
+  } satisfies OrchestrationV2ThreadProjection;
+  const switchedChildShell = (status: "running" | "completed") => ({
+    ...makeThreadFixture({
+      id: childId,
+      title,
+      providerInstanceId: gemini2Id,
+      modelSelection: { instanceId: gemini2Id, model: "gemini-4-neon" },
+      lineage: {
+        parentThreadId: projection.thread.id,
+        rootThreadId: projection.thread.id,
+        relationshipToParent: "subagent",
+      },
+    }).source,
+    status,
+    activityRunStatus: status === "running" ? ("running" as const) : null,
+  });
+
+  state.projection = completedOnClaude;
+  state.relatedShells = [switchedChildShell("running")];
+  const panel = () => (
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats={false}
+    />
+  );
+  await using screen = await render(panel());
+
+  const activeRow = screen.getByRole("button", { name: new RegExp(title) });
+  await expect.element(activeRow).toBeVisible();
+  expect(activeRow.element().textContent).toContain("G2");
+  expect(activeRow.element().querySelector('svg[viewBox="0 0 128 128"] image')).not.toBeNull();
+
+  // Once idle and omitted from the shell, expanding Previous agents loads the family
+  // so the row icon, badge, and hover card reflect Antigravity (G2) instead of Claude.
+  state.relatedShells = [];
+  state.family = { snapshotSequence: 2, threads: [switchedChildShell("completed")] };
+  await screen.rerender(panel());
+  await screen.getByRole("button", { name: /Previous agents/ }).click();
+  const previousRow = screen.getByRole("button", { name: new RegExp(title) });
+  await expect.element(previousRow).toBeVisible();
+  expect(previousRow.element().textContent).toContain("G2");
+  expect(previousRow.element().querySelector('svg[viewBox="0 0 128 128"] image')).not.toBeNull();
+
+  await userEvent.hover(previousRow);
+  await vi.waitFor(() => {
+    const popup = document.querySelector('[data-slot="tooltip-popup"]');
+    expect(popup?.textContent).toContain("4 Neon · Gemini 2");
+    expect(popup?.querySelector('svg[viewBox="0 0 128 128"] image')).not.toBeNull();
+  });
 });

@@ -1451,6 +1451,25 @@ describe("review thread decoding", () => {
     ).toBe("2026-07-02T00:00:00Z");
   });
 
+  it("keeps a filename's leading and trailing spaces on its thread", () => {
+    const reviewThreads = expectSuccess(
+      decodeReviewThreadsJson(
+        threadsJson([
+          {
+            id: "PRRT_3",
+            isResolved: false,
+            isOutdated: false,
+            path: " test.ts ",
+            line: 2,
+            diffSide: "RIGHT",
+            comments: { totalCount: 1, nodes: [comment("c3", "check this")] },
+          },
+        ]),
+      ),
+    );
+    expect(reviewThreads.threads[0]?.thread).toMatchObject({ path: " test.ts ", line: 2 });
+  });
+
   it("leaves an outdated thread without a line rather than pinning it to a stale one", () => {
     const reviewThreads = expectSuccess(
       decodeReviewThreadsJson(

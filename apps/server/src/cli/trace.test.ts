@@ -150,8 +150,19 @@ it("keeps sub-millisecond windows and rates without rounding printed dates", () 
   const row = formatted.split("\n").find((line) => line.startsWith("rpc"));
 
   assert.strictEqual(summary.spanCount, 2);
-  assert.strictEqual(row?.trim().split(/\s+/)[2], "120000.0");
+  assert.strictEqual(row?.trim().split(/\s+/)[2], "119994.1");
   assert.include(formatted, "from 2026-11-23T23:59:59.998Z to 2026-11-23T23:59:59.999Z");
+});
+
+it("keeps a rate for spans that ended nanoseconds apart", () => {
+  const summarizer = makeTraceSpanSummary();
+  ["1795478400000000000", "1795478400000000100"]
+    .map((endTimeUnixNano) => JSON.stringify({ name: "rpc", durationMs: 0.001, endTimeUnixNano }))
+    .forEach(summarizer.addLine);
+  const [rpc] = summarizer.finish().spans;
+
+  assert.strictEqual(rpc?.count, 2);
+  assert.strictEqual(rpc?.perMinute, 1_200_000_000);
 });
 
 it("includes an end time in scientific notation at the window boundary", () => {
@@ -161,6 +172,18 @@ it("includes an end time in scientific notation at the window boundary", () => {
   );
 
   assert.include(formatTraceSummary(summarizer.finish(), 25), "to 2026-11-24T00:00:00.001Z");
+});
+
+it("keeps sub-millisecond rates and dates of end times in scientific notation", () => {
+  const summarizer = makeTraceSpanSummary();
+  ["1.7954784000006e18", "1.7954784000016e18"]
+    .map((endTimeUnixNano) => JSON.stringify({ name: "rpc", durationMs: 1, endTimeUnixNano }))
+    .forEach(summarizer.addLine);
+  const formatted = formatTraceSummary(summarizer.finish(), 25);
+  const row = formatted.split("\n").find((line) => line.startsWith("rpc"));
+
+  assert.strictEqual(row?.trim().split(/\s+/)[2], "120007.7");
+  assert.include(formatted, "from 2026-11-24T00:00:00.000Z to 2026-11-24T00:00:00.001Z");
 });
 
 it("formats large summaries without overflowing the call stack", () => {

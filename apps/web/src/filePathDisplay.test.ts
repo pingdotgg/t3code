@@ -22,4 +22,16 @@ describe("formatWorkspaceRelativePath", () => {
       "~/.claude/CLAUDE.md:3",
     );
   });
+
+  it("keeps backslashes in POSIX file names literal", () => {
+    expect(formatWorkspaceRelativePath(String.raw`/repo/back\slash.txt:4`, "/repo")).toBe(
+      String.raw`repo/back\slash.txt:4`,
+    );
+    expect(formatWorkspaceRelativePath(String.raw`/C:/repo/src\a.ts:2`, String.raw`C:\repo`)).toBe(
+      "repo/src/a.ts:2",
+    );
+    expect(
+      formatWorkspaceRelativePath(String.raw`//server/share/repo/src\a.ts`, "//server/share/repo"),
+    ).toBe("repo/src/a.ts");
+  });
 });

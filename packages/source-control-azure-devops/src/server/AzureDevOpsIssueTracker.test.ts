@@ -558,4 +558,32 @@ describe("AzureDevOpsIssueTracker", () => {
       expect(error.cause).toBe(denied);
     }),
   );
+  it.effect("lists team members as assignees when az writes isContainer as null", () =>
+    Effect.gen(function* () {
+      const api = yield* tracker((args) => {
+        if (args.includes("list-member")) {
+          // `az devops team list-member` writes the fields it has no value for as null.
+          return encode([
+            {
+              identity: {
+                displayName: "Octo Cat",
+                uniqueName: "octo@acme.test",
+                imageUrl: "https://dev.azure.com/acme/_api/_common/identityImage?id=1",
+                isContainer: null,
+                inactive: null,
+              },
+            },
+          ]);
+        }
+        if (args[1] === "team") return encode([{ id: "team-1" }]);
+        return encode({ value: [] });
+      });
+      const candidates = yield* api.listCandidates!({
+        cwd: "/w",
+        host: "dev.azure.com",
+        scope: "acme/Web App",
+      });
+      expect(candidates.assignees.map((assignee) => assignee.login)).toEqual(["octo@acme.test"]);
+    }),
+  );
 });

@@ -15,6 +15,19 @@ describe("openDiffFilePrimaryAction", () => {
     useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
   });
 
+  it("keeps a literal tilde folder inside the repository when opening in the editor", () => {
+    const openInEditor = vi.fn();
+
+    openDiffFilePrimaryAction({
+      threadRef: null,
+      filePath: "~/notes.txt",
+      activeCwd: "/home/alex/repo",
+      openInEditor,
+    });
+
+    expect(openInEditor).toHaveBeenCalledExactlyOnceWith("/home/alex/repo/~/notes.txt");
+  });
+
   it("opens repository-relative diff files from a nested project", () => {
     const openInEditor = vi.fn();
 
@@ -69,6 +82,12 @@ describe("openDiffFilePrimaryAction", () => {
       workspaceRoot: "/repo/back\\slash",
       repositoryRoot: "/repo",
       expected: null,
+    },
+    {
+      filePath: "sub/file.txt",
+      workspaceRoot: "/tmp/repo /sub",
+      repositoryRoot: "/tmp/repo ",
+      expected: "file.txt",
     },
   ])(
     "resolves $filePath in $workspaceRoot",

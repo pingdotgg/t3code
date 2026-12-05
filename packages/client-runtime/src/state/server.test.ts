@@ -454,7 +454,8 @@ const makeConfigPersistenceHarness = Effect.fn("test.makeConfigPersistenceHarnes
     loadThread: () => Effect.succeedNone,
     saveThread: () => Effect.void,
     removeThread: () => Effect.void,
-    loadServerConfig: () => Effect.succeedSome(CONFIG),
+    loadServerConfig: () =>
+      Effect.succeedSome({ ...CONFIG, keybindingsConfigPath: "/cached/keybindings.json" }),
     saveServerConfig,
     loadVcsRefs: () => Effect.succeedNone,
     saveVcsRefs: () => Effect.void,
@@ -1412,68 +1413,71 @@ describe("server state projection", () => {
     expect(record(fetched, claude, true, [])).toEqual([]);
   });
 
-  it.effect("starts from cached configuration and persists the live projection", () =>
-    Effect.gen(function* () {
-      const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
-      const client = {
-        [WS_METHODS.subscribeServerConfig]: () => Stream.fromQueue(events),
-      } as unknown as WsRpcProtocolClient;
-      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-        target: TARGET,
-        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-        session: yield* SubscriptionRef.make(Option.some(session(client))),
-        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-        connect: Effect.void,
-        disconnect: Effect.void,
-        retryNow: Effect.void,
-      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-      const savedConfigs = yield* Queue.unbounded<ServerConfig>();
-      const cache = Persistence.EnvironmentCacheStore.of({
-        loadShell: () => Effect.succeedNone,
-        saveShell: () => Effect.void,
-        loadThread: () => Effect.succeedNone,
-        saveThread: () => Effect.void,
-        removeThread: () => Effect.void,
-        loadServerConfig: () => Effect.succeedSome(CONFIG),
-        saveServerConfig: (_environmentId, config) => Queue.offer(savedConfigs, config),
-        loadVcsRefs: () => Effect.succeedNone,
-        saveVcsRefs: () => Effect.void,
-        removeVcsRefs: () => Effect.void,
-        clearVcsRefs: () => Effect.void,
-        clear: () => Effect.void,
-      });
+  it.effect.each([true, false])(
+    "starts from cached configuration and writes only a changed live projection (changed: %s)",
+    (changed) =>
+      Effect.gen(function* () {
+        const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
+        const client = {
+          [WS_METHODS.subscribeServerConfig]: () => Stream.fromQueue(events),
+        } as unknown as WsRpcProtocolClient;
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+          session: yield* SubscriptionRef.make(Option.some(session(client))),
+          prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+        const savedConfigs = yield* Queue.unbounded<ServerConfig>();
+        const cache = Persistence.EnvironmentCacheStore.of({
+          loadShell: () => Effect.succeedNone,
+          saveShell: () => Effect.void,
+          loadThread: () => Effect.succeedNone,
+          saveThread: () => Effect.void,
+          removeThread: () => Effect.void,
+          loadServerConfig: () => Effect.succeedSome(CONFIG),
+          saveServerConfig: (_environmentId, config) => Queue.offer(savedConfigs, config),
+          loadVcsRefs: () => Effect.succeedNone,
+          saveVcsRefs: () => Effect.void,
+          removeVcsRefs: () => Effect.void,
+          clearVcsRefs: () => Effect.void,
+          clear: () => Effect.void,
+        });
 
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const state = yield* makeEnvironmentServerConfigState({}).pipe(
-            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-            Effect.provideService(Persistence.EnvironmentCacheStore, cache),
-          );
-          expect(Option.getOrThrow(yield* SubscriptionRef.get(state)).config).toBe(CONFIG);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const state = yield* makeEnvironmentServerConfigState({}).pipe(
+              Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+              Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+            );
+            expect(Option.getOrThrow(yield* SubscriptionRef.get(state)).config).toBe(CONFIG);
 
-          const providers: ServerConfig["providers"] = [];
-          yield* Queue.offer(events, {
-            version: 1,
-            type: "providerStatuses",
-            payload: { providers },
-          });
-          const projected = yield* SubscriptionRef.changes(state).pipe(
-            Stream.filter((value) =>
-              Option.match(value, {
-                onNone: () => false,
-                onSome: (projection) => projection.latestEvent.type === "providerStatuses",
-              }),
-            ),
-            Stream.runHead,
-          );
-          expect(Option.getOrThrow(Option.getOrThrow(projected)).config.providers).toEqual(
-            providers,
-          );
-        }),
-      );
+            const live = changed
+              ? { ...CONFIG, keybindingsConfigPath: "/live/keybindings.json" }
+              : CONFIG;
+            yield* Queue.offer(events, snapshotEvent(live));
+            const projected = yield* SubscriptionRef.changes(state).pipe(
+              Stream.filter((value) =>
+                Option.match(value, {
+                  onNone: () => false,
+                  onSome: (projection) => projection.source === "live",
+                }),
+              ),
+              Stream.runHead,
+            );
+            expect(Option.getOrThrow(Option.getOrThrow(projected)).config).toEqual(live);
+          }),
+        );
 
-      expect((yield* Queue.take(savedConfigs)).providers).toEqual([]);
-    }),
+        const saved = yield* Queue.poll(savedConfigs);
+        if (changed) {
+          expect(Option.getOrThrow(saved).keybindingsConfigPath).toBe("/live/keybindings.json");
+        } else {
+          expect(Option.isNone(saved)).toBe(true);
+        }
+      }),
   );
 
   it.effect("shows a reported stall but never caches it", () =>
@@ -1526,6 +1530,7 @@ describe("server state projection", () => {
             type: "snapshot",
             config: {
               ...CONFIG,
+              keybindingsConfigPath: "/live/keybindings.json",
               lastEventLoopStall,
               hostPressure: { ...CALM_HOST_PRESSURE, memory: "severe" },
             },

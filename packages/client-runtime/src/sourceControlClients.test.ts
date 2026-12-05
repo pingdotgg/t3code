@@ -106,6 +106,13 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
       repository: "team/project",
       number: 9,
     });
+    const nested = "https://forge.example/acme/team/pull/123/-/merge_requests/7";
+    expect(parse(nested)).toEqual({
+      host: "forge.example",
+      repository: "acme/team/pull/123",
+      number: 7,
+    });
+    expect(kindOf(nested)).toBe("gitlab");
     expect(
       sourceControlClients.changeRequestUrlFromReferenceAutolink(
         "https://gitlab.com/team/apps/web/-/merge_requests/42",

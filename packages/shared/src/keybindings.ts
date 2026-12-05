@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 
 export {
+  duplicateSymbolLetterKey,
   EVENT_CODE_SHORTCUT_KEYS,
   isMacPlatform,
   matchesKeybindingShortcut,
@@ -211,7 +212,7 @@ export function parseKeybindingShortcut(value: string): KeybindingShortcut | nul
         modKey = true;
         break;
       default: {
-        if (key !== null) return null;
+        if (key !== null || /\s/.test(token)) return null;
         key = normalizeKeyToken(token);
       }
     }

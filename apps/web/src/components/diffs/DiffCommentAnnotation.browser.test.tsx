@@ -59,33 +59,41 @@ it("leaves IME keys in a diff comment to the composition", async () => {
   expect(onComment).toHaveBeenCalledExactlyOnceWith("Draft");
 });
 
-it("Escape cancels a diff comment without closing the right panel sheet", async () => {
-  const onCloseSheet = vi.fn();
-  function Draft() {
-    const [open, setOpen] = useState(true);
-    if (!open) return null;
-    return (
-      <DiffCommentAnnotation
-        kind="draft"
-        rangeLabel="3"
-        text=""
-        onCancel={() => setOpen(false)}
-        onComment={() => {}}
-      />
+it.each(["textbox", "button"] as const)(
+  "Escape from a diff comment %s cancels the comment without closing the right panel sheet",
+  async (target) => {
+    const onCloseSheet = vi.fn();
+    function Draft() {
+      const [open, setOpen] = useState(true);
+      if (!open) return null;
+      return (
+        <DiffCommentAnnotation
+          kind="draft"
+          rangeLabel="3"
+          text=""
+          focusOnMount={false}
+          onCancel={() => setOpen(false)}
+          onComment={() => {}}
+        />
+      );
+    }
+    await using _screen = await render(
+      <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
+        <Draft />
+      </RightPanelSheet>,
     );
-  }
-  await using _screen = await render(
-    <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
-      <Draft />
-    </RightPanelSheet>,
-  );
-  const draft = page.getByRole("textbox", { name: "Comment on lines 3" });
-  await act(() => (draft.element() as HTMLElement).focus());
+    const draft = page.getByRole("textbox", { name: "Comment on lines 3" });
+    await act(() => (draft.element() as HTMLElement).focus());
+    if (target === "button") {
+      await userEvent.tab();
+      await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    }
 
-  await userEvent.keyboard("{Escape}");
-  await expect.element(draft).not.toBeInTheDocument();
-  expect(onCloseSheet).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Escape}");
+    expect(onCloseSheet).not.toHaveBeenCalled();
+    await expect.element(draft).not.toBeInTheDocument();
 
-  await userEvent.keyboard("{Escape}");
-  expect(onCloseSheet).toHaveBeenCalledOnce();
-});
+    await userEvent.keyboard("{Escape}");
+    expect(onCloseSheet).toHaveBeenCalledOnce();
+  },
+);

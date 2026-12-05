@@ -46,7 +46,7 @@ export default function ProviderAuthTerminal({
         if (/^https?:\/\//i.test(url))
           void ensureLocalApi()
             .shell.openExternal(url)
-            .catch(() => setError(gt("Could not open the provider link.")));
+            .catch(() => setError(gt`Could not open the provider link.`));
       },
     })
       .then((terminal) => {
@@ -58,7 +58,7 @@ export default function ProviderAuthTerminal({
         written.current = 0;
         setSurface(terminal);
       })
-      .catch(() => setError(gt("Could not load the sign-in terminal. Cancel and retry sign-in.")));
+      .catch(() => setError(gt`Could not load the sign-in terminal. Cancel and retry sign-in.`));
     return () => {
       disposed = true;
       created?.dispose();
@@ -69,7 +69,7 @@ export default function ProviderAuthTerminal({
     <>
       <div
         ref={mountSurface}
-        aria-label={gt("Provider sign-in terminal")}
+        aria-label={gt`Provider sign-in terminal`}
         className="relative h-64 overflow-hidden rounded-md border border-border"
       />
       {error ? (

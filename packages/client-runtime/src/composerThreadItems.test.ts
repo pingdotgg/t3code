@@ -1,13 +1,74 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   matchComposerEnvironmentItems,
+  matchComposerProjectItems,
   matchComposerThreadItems,
+  type ComposerProjectCandidate,
   type ComposerThreadCandidate,
 } from "./composerThreadItems.ts";
 
 const environmentId = EnvironmentId.make("env-composer");
+
+it("references projects by their host folder, leaving out other machines, archives and scratch", () => {
+  const project: ComposerProjectCandidate = {
+    id: ProjectId.make("common"),
+    environmentId,
+    title: "Common library",
+    workspaceRoot: "/work/Shared code",
+  };
+  const projects = [
+    project,
+    { ...project, id: ProjectId.make("remote"), environmentId: EnvironmentId.make("other") },
+    { ...project, id: ProjectId.make("archived"), archivedAt: "2026-10-01T00:00:00.000Z" },
+    { ...project, id: ProjectId.make("scratch"), isScratch: true as const },
+  ];
+  const expected = [
+    {
+      id: "project:env-composer:common",
+      type: "path",
+      path: "/work/Shared code",
+      label: "Common library",
+      description: "/work/Shared code",
+    },
+  ];
+  expect(matchComposerProjectItems({ projects, environmentId, query: " COMMON " })).toEqual(
+    expected,
+  );
+  expect(matchComposerProjectItems({ projects, environmentId, query: "shared" })).toEqual(expected);
+  expect(matchComposerProjectItems({ projects, environmentId, query: "" })).toEqual([]);
+  expect(matchComposerProjectItems({ projects, environmentId, query: "missing" })).toEqual([]);
+});
+
+it("matches a project's folder name, not the parent folders every project shares", () => {
+  const project: ComposerProjectCandidate = {
+    id: ProjectId.make("app"),
+    environmentId,
+    title: "App",
+    workspaceRoot: "/Users/me/code/web-app/",
+  };
+  const windowsProject = {
+    ...project,
+    id: ProjectId.make("tools"),
+    title: "Tools",
+    workspaceRoot: "C:\\Users\\me\\code\\Build tools",
+  };
+  const projects = [project, windowsProject];
+  for (const query of ["use", "users", "code", "/me/"]) {
+    expect(matchComposerProjectItems({ projects, environmentId, query })).toEqual([]);
+  }
+  expect(
+    matchComposerProjectItems({ projects, environmentId, query: "web-app" }).map(
+      (item) => item.label,
+    ),
+  ).toEqual(["App"]);
+  expect(
+    matchComposerProjectItems({ projects, environmentId, query: "build" }).map(
+      (item) => item.label,
+    ),
+  ).toEqual(["Tools"]);
+});
 
 function shell(
   id: string,
@@ -29,7 +90,7 @@ function shell(
   };
 }
 
-it("ranks thread mentions like the palette and leaves out subagent threads", () => {
+it("ranks thread mentions like the palette and leaves out subagent, remote-delegate, and departed threads", () => {
   const items = matchComposerThreadItems({
     shells: [
       shell("newer-mid-word", "Remodel the settings page", {
@@ -41,6 +102,22 @@ it("ranks thread mentions like the palette and leaves out subagent threads", () 
           rootThreadId: ThreadId.make("word"),
           parentThreadId: ThreadId.make("word"),
           relationshipToParent: "subagent",
+        },
+      }),
+      shell("remote-delegate", "Model task", {
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("env-parent"),
+          threadId: ThreadId.make("parent"),
+          title: "Model task",
+        },
+      }),
+      shell("departed", "Model handoff", {
+        handoff: {
+          handoffId: "h-1",
+          state: "departed",
+          environmentId: EnvironmentId.make("env-dest"),
+          label: "Dest",
+          threadId: ThreadId.make("dest"),
         },
       }),
       shell("other-environment", "Model docs", { environmentId: EnvironmentId.make("env-other") }),
@@ -130,6 +207,19 @@ describe("matchComposerEnvironmentItems", () => {
     { environmentId: EnvironmentId.make("env-vps"), label: "Hetzner VPS", machine: "cloud" },
     { environmentId: EnvironmentId.make("env-mini"), label: "Mac mini", machine: "mac-mini" },
   ] as const;
+
+  it("matches machine names typed in a different Unicode normalization form", () => {
+    const match = (label: string, query: string) =>
+      matchComposerEnvironmentItems({
+        environments: [{ environmentId: EnvironmentId.make("env-cafe"), label, machine: "server" }],
+        linkedEnvironments: new Map(),
+        environmentId: EnvironmentId.make("env-here"),
+        query,
+      }).map((item) => item.label);
+    expect(match("Caf\u00e9", "cafe\u0301")).toEqual(["Caf\u00e9"]);
+    expect(match("Cafe\u0301", "caf\u00e9")).toEqual(["Cafe\u0301"]);
+    expect(match("J\u030c", "j\u030c")).toEqual(["J\u030c"]);
+  });
 
   it("offers the other machines matching the query, never the composer's own", () => {
     expect(

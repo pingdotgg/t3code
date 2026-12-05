@@ -656,6 +656,53 @@ it.live.each(["needle", "wörld"])(
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("content search skips malformed .ignore character classes in both backends", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcsProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-ignore-class-" });
+    yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "[foo\n\\[bar\n");
+    for (const filename of ["[foo", "[bar"]) {
+      yield* fileSystem.writeFileString(path.join(cwd, filename), "scoutneedle\n");
+    }
+
+    const create = vi.spyOn(FileFinder, "create");
+    vi.spyOn(FileFinder.prototype, "getScanProgressAsync").mockResolvedValueOnce({
+      ok: true,
+      value: {
+        scannedFilesCount: 0,
+        isScanning: true,
+        isWatcherReady: false,
+        isWarmupComplete: false,
+      },
+    });
+    const grep = vi.spyOn(FileFinder.prototype, "grepAsync");
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = searchIndex.searchContents({
+      query: "scoutneedle",
+      limit: 10,
+      caseSensitive: false,
+      wholeWord: false,
+      useRegex: false,
+    });
+
+    const fallback = yield* search;
+    expect(grep).not.toHaveBeenCalled();
+    const finder = create.mock.results[0]?.value;
+    if (!finder?.ok) return yield* Effect.die("Could not get the native content index");
+    expect(yield* Effect.promise(() => finder.value.waitForIndexReady(15_000))).toEqual({
+      ok: true,
+      value: true,
+    });
+    const native = yield* search;
+    expect(grep).toHaveBeenCalledOnce();
+    expect(native.matches.map((match) => match.path)).toEqual(["[foo"]);
+    expect(fallback).toEqual(native);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 // Git grep's standard excludes skip every Git-ignored file, so a folder a `.ignore` re-includes needs its own pass.
 it.live("content search while indexing finds files a .ignore re-includes", () =>
   Effect.gen(function* () {
@@ -777,6 +824,101 @@ function fakeSymlinkFinder(
 
 const listedPaths = (searchIndex: WorkspaceSearchIndex.WorkspaceSearchIndex["Service"]) =>
   searchIndex.list().pipe(Effect.map((result) => result.entries.map((entry) => entry.path)));
+
+it.live("reloads ignore paths after the watcher reports an ignore-file change", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcsProcess = yield* VcsProcess.VcsProcess;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ignore-watch-" });
+      yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "");
+      yield* fileSystem.writeFileString(path.join(cwd, "ignored.ts"), "");
+      yield* fileSystem.writeFileString(path.join(cwd, "visible.ts"), "");
+      const { notifyWatchers } = fakeSymlinkFinder([], {
+        indexed: [
+          { path: "ignored.ts", kind: "file" },
+          { path: "visible.ts", kind: "file" },
+        ],
+      });
+
+      const searchIndex = yield* WorkspaceSearchIndex.make(cwd);
+      expect(yield* listedPaths(searchIndex)).toEqual(["ignored.ts", "visible.ts"]);
+
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "ignored.ts\n");
+      notifyWatchers([{ kind: "rescan", path: cwd }]);
+      expect(yield* listedPaths(searchIndex)).toEqual(["visible.ts"]);
+
+      yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "!ignored.ts\n");
+      notifyWatchers([{ kind: "rescan", path: cwd }]);
+      expect(yield* listedPaths(searchIndex)).toEqual(["ignored.ts", "visible.ts"]);
+
+      yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "");
+      notifyWatchers([{ kind: "rescan", path: cwd }]);
+      expect(yield* listedPaths(searchIndex)).toEqual(["visible.ts"]);
+
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "");
+      notifyWatchers([{ kind: "rescan", path: cwd }]);
+      expect(yield* listedPaths(searchIndex)).toEqual(["ignored.ts", "visible.ts"]);
+    }),
+  ).pipe(Effect.provide(testLayer)),
+);
+
+it.live("content search reloads ignore paths after the watcher reports an ignore-file change", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcsProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-ignore-watch-" });
+    yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "ignored.ts\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "ignored.ts"), "needle\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "visible.ts"), "needle\n");
+    const watchers: Array<(events: ReadonlyArray<WatchEvent>) => void> = [];
+    const items = ["ignored.ts", "visible.ts"].map((relativePath) => ({
+      relativePath,
+      lineNumber: 1,
+      lineContent: "needle",
+      matchRanges: [[0, 6]],
+    }));
+    vi.spyOn(FileFinder, "create").mockReturnValueOnce({
+      ok: true,
+      value: {
+        destroy: vi.fn(),
+        waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
+        getScanProgressAsync: async () => ({
+          ok: true as const,
+          value: { isScanning: false, isWarmupComplete: true },
+        }),
+        watchAsync: async (callback: (events: ReadonlyArray<WatchEvent>) => void) => {
+          watchers.push(callback);
+          return { ok: true as const, value: () => undefined };
+        },
+        grepAsync: async () => ({
+          ok: true as const,
+          value: { items, totalMatched: items.length, nextCursor: null },
+        }),
+      } as unknown as FileFinder,
+    });
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const matchedPaths = searchIndex
+      .searchContents({
+        query: "needle",
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+      })
+      .pipe(Effect.map((result) => result.matches.map((match) => match.path)));
+
+    expect(yield* matchedPaths).toEqual(["visible.ts"]);
+
+    yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "");
+    watchers.forEach((watcher) => watcher([{ kind: "rescan", path: cwd }]));
+    expect(yield* matchedPaths).toEqual(["ignored.ts", "visible.ts"]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
 
 it.effect("reads symlinks again after the watcher reports a change", () =>
   Effect.scoped(
@@ -1098,4 +1240,79 @@ it.live.each([
         .toSorted(),
     ).toEqual(expected);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live(
+  "content search reports a file past the per-file match cap as truncated in both backends",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcsProcess = yield* VcsProcess.VcsProcess;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-file-cap-" });
+      yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+      yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "out/\n");
+      yield* fileSystem.makeDirectory(path.join(cwd, "out"));
+      yield* fileSystem.writeFileString(path.join(cwd, "dense.ts"), "overcap\n".repeat(150));
+      yield* fileSystem.writeFileString(path.join(cwd, "exact.ts"), "exactcap\n".repeat(100));
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "whole.ts"),
+        `${"wordcap\n".repeat(100)}${"wordcapExtra\n".repeat(20)}`,
+      );
+      yield* fileSystem.writeFileString(path.join(cwd, "out/dense.ts"), "igncap\n".repeat(150));
+      yield* fileSystem.writeFileString(path.join(cwd, "other.ts"), "overcap\nexactcap\nigncap\n");
+
+      const create = vi.spyOn(FileFinder, "create");
+      const scanProgress = vi
+        .spyOn(FileFinder.prototype, "getScanProgressAsync")
+        .mockResolvedValue({
+          ok: true,
+          value: {
+            scannedFilesCount: 0,
+            isScanning: true,
+            isWatcherReady: false,
+            isWarmupComplete: false,
+          },
+        });
+      const grep = vi.spyOn(FileFinder.prototype, "grepAsync");
+      const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+      const search = (query: string, wholeWordRegex = false) =>
+        searchIndex.searchContents({
+          query,
+          limit: 500,
+          caseSensitive: true,
+          wholeWord: wholeWordRegex,
+          useRegex: wholeWordRegex,
+        });
+      const runChecks = Effect.fn(function* () {
+        const over = yield* search("overcap");
+        expect(over.matches.filter((match) => match.path === "dense.ts")).toHaveLength(100);
+        expect(over.matches).toHaveLength(101);
+        expect(over.truncated).toBe(true);
+
+        const exact = yield* search("exactcap");
+        expect(exact.matches).toHaveLength(101);
+        expect(exact.truncated).toBe(false);
+
+        const whole = yield* search("wordcap", true);
+        expect(whole.matches).toHaveLength(100);
+        expect(whole.truncated).toBe(false);
+
+        const ignored = yield* search("igncap");
+        expect(ignored.matches.map((match) => match.path)).toEqual(["other.ts"]);
+        expect(ignored.truncated).toBe(false);
+      });
+
+      yield* runChecks();
+      expect(grep).not.toHaveBeenCalled();
+      scanProgress.mockRestore();
+      const finder = create.mock.results[0]?.value;
+      if (!finder?.ok) return yield* Effect.die("Could not get the native content index");
+      expect(yield* Effect.promise(() => finder.value.waitForIndexReady(15_000))).toEqual({
+        ok: true,
+        value: true,
+      });
+      yield* runChecks();
+      expect(grep).toHaveBeenCalled();
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );

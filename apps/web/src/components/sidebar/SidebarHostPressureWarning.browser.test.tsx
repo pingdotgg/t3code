@@ -1,7 +1,10 @@
 import { CALM_HOST_PRESSURE, EnvironmentId, type HostPressure, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { act, render } from "../../../test/render";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 
 type Machine = { readonly environment: { readonly label: string }; hostPressure: HostPressure };
@@ -9,23 +12,30 @@ const state = vi.hoisted(() => ({
   configs: new Map<string, Machine>(),
   disconnected: new Set<string>(),
   presentationsAtom: Symbol("presentationsAtom"),
+  hostPressureAtom: Symbol("hostPressureAtom"),
 }));
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: { presentationsAtom: state.presentationsAtom },
+  environmentHostPressureAtom: state.hostPressureAtom,
 }));
 vi.mock("@effect/atom-react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@effect/atom-react")>();
   return {
     ...actual,
-    useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) =>
-      atom === state.presentationsAtom
-        ? new Map(
-            [...state.configs.keys()].map((id) => [
-              id,
-              { connection: { phase: state.disconnected.has(id) ? "offline" : "connected" } },
-            ]),
-          )
-        : (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest),
+    useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) => {
+      if (atom === state.presentationsAtom) {
+        return new Map(
+          [...state.configs.keys()].map((id) => [
+            id,
+            { connection: { phase: state.disconnected.has(id) ? "offline" : "connected" } },
+          ]),
+        );
+      }
+      if (atom === state.hostPressureAtom) {
+        return new Map([...state.configs].map(([id, config]) => [id, config.hostPressure]));
+      }
+      return (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest);
+    },
   };
 });
 vi.mock("../../state/entities", () => ({
@@ -70,6 +80,32 @@ describe("SidebarHostPressureWarning", () => {
     await using screen = await render(<SidebarHostPressureWarning />);
     expect(screen.container.querySelectorAll("[data-host-pressure]")).toHaveLength(1);
     expect(screen.container.textContent).toBe("Memory is slowing agents on cups");
+  });
+
+  it("reveals a truncated warning on hover and opens its details on click", async () => {
+    const label = "Build MacBook Pro for the integration team";
+    const warning = `${label} is overloaded`;
+    setup({ [label]: { cpu: "severe" } });
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <div className="w-44">
+          <SidebarHostPressureWarning />
+        </div>
+      </SharedTooltipProvider>,
+    );
+    const title = screen.getByText(warning, { exact: true }).element();
+    expect(title.scrollWidth).toBeGreaterThan(title.clientWidth);
+
+    const trigger = screen.getByRole("button", { name: warning });
+    await userEvent.hover(trigger);
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-slot="tooltip-popup"][data-open]')?.textContent).toBe(
+        warning,
+      ),
+    );
+
+    await userEvent.click(trigger);
+    await expect.element(page.getByRole("dialog")).toBeVisible();
   });
 
   it("collapses strained machines into one notice listing each", async () => {
