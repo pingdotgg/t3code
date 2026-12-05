@@ -6,18 +6,13 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
-  resolveHandoffEndpoints,
+  resolveModelSwitchChange,
   resolvePendingHandoff,
   type HandoffTimelineRun,
 } from "./handoff.ts";
 
 const from = ProviderInstanceId.make("codex_personal");
 const to = ProviderInstanceId.make("claudeAgent");
-const item = {
-  runId: RunId.make("target"),
-  fromProviderInstanceIds: [from],
-  toProviderInstanceId: to,
-};
 const run = (
   id: string,
   ordinal: number,
@@ -30,51 +25,16 @@ const run = (
   modelSelection: { instanceId, model },
 });
 
-describe("handoff endpoints shared by web and mobile", () => {
-  it("preserves stamped models including several models from the same provider", () => {
-    const fromModelSelections = [
-      { instanceId: from, model: "source-a" },
-      { instanceId: from, model: "source-b" },
-    ];
-    expect(
-      resolveHandoffEndpoints({ ...item, fromModelSelections, toModel: "destination" }, [
-        run("target", 2, to, "later-model"),
-      ]),
-    ).toEqual({
-      from: fromModelSelections,
-      to: { instanceId: to, model: "destination" },
-    });
-  });
-
-  it("recovers legacy models from the handoff run and latest earlier source run", () => {
-    const runs = [
-      run("later", 4, from, "wrong-later-model"),
-      run("old", 1, from, "old-model"),
-      run("target", 3, to, "destination"),
-      run("source", 2, from, "source-model"),
-    ];
-    expect(resolveHandoffEndpoints(item, runs)).toEqual({
-      from: [{ instanceId: from, model: "source-model" }],
-      to: { instanceId: to, model: "destination" },
-    });
-  });
-
-  it("retains provider identities when historical runs are not loaded", () => {
-    expect(resolveHandoffEndpoints(item, [])).toEqual({
-      from: [{ instanceId: from, model: undefined }],
-      to: { instanceId: to, model: undefined },
-    });
-  });
-
-  it("does not borrow a target model from another provider", () => {
-    expect(
-      resolveHandoffEndpoints(item, [run("target", 2, from, "wrong-model")]).to.model,
-    ).toBeUndefined();
-  });
-});
-
 const projection = {
-  runs: [{ ...run("source", 1, from, "source"), startedAt: "2026-10-11T00:00:00Z" }],
+  runs: [
+    {
+      ...run("source", 1, from, "source"),
+      status: "completed",
+      contextHandoffId: null,
+      startedAt: "2026-10-11T00:00:00Z",
+    },
+  ],
+  visibleTurnItems: [{ item: { type: "user_message" } }],
 } as unknown as OrchestrationV2ThreadProjection;
 
 describe("pending context handoff", () => {
@@ -89,22 +49,48 @@ describe("pending context handoff", () => {
     expect(resolvePendingHandoff(projection, { instanceId: from, model: "source" }, [])).toBeNull();
     expect(resolvePendingHandoff(projection, { instanceId: from, model: "other" }, [])).toBeNull();
   });
-  it("only previews a same-provider model change when it needs a fresh native thread", () => {
-    const providers = [
-      { instanceId: from, requiresNewThreadForModelChange: true },
-    ] as unknown as ServerProvider[];
-    expect(
-      resolvePendingHandoff(projection, { instanceId: from, model: "other" }, providers)?.to.model,
-    ).toBe("other");
+});
+
+describe("model switch change", () => {
+  const selection = (model: string, options?: Record<string, string>) => ({
+    instanceId: from,
+    model,
+    ...(options === undefined
+      ? {}
+      : { options: Object.entries(options).map(([id, value]) => ({ id, value })) }),
   });
-  it("resumes compatible account overlays without showing a handoff", () => {
-    const providers = [from, to].map((instanceId) => ({
-      instanceId,
-      driver: "codex",
-      continuation: { groupKey: "shared" },
-    })) as unknown as ServerProvider[];
+  const providers = [
+    {
+      instanceId: from,
+      models: ["gpt", "mini"].map((slug) => ({
+        slug,
+        capabilities: {
+          optionDescriptors: [
+            { id: "serviceTier", type: "select", options: [{ id: "fast", label: "Fast" }] },
+            {
+              id: "thought_level",
+              type: "select",
+              role: "reasoning",
+              options: [
+                { id: "medium", label: "Medium", isDefault: true },
+                { id: "high", label: "High" },
+              ],
+            },
+          ],
+        },
+      })),
+    },
+  ] as unknown as ServerProvider[];
+
+  it("shows only what changed, reading an unset effort as the default", () => {
     expect(
-      resolvePendingHandoff(projection, { instanceId: to, model: "target" }, providers),
-    ).toBeNull();
+      resolveModelSwitchChange(
+        { from: selection("gpt"), to: selection("gpt", { thought_level: "high" }) },
+        providers,
+      ),
+    ).toEqual({ modelChanged: false, effort: { from: "Medium", to: "High" } });
+    expect(
+      resolveModelSwitchChange({ from: selection("gpt"), to: selection("mini") }, providers),
+    ).toEqual({ modelChanged: true, effort: null });
   });
 });

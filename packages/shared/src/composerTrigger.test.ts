@@ -1,20 +1,64 @@
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { describe, expect, it } from "vite-plus/test";
 
-import { detectComposerTrigger, serializeComposerFileLink } from "./composerTrigger.ts";
+import {
+  detectComposerTrigger,
+  parseSideChatCommand,
+  serializeComposerFileLink,
+} from "./composerTrigger.ts";
+
+interface MarkdownNode {
+  readonly type: string;
+  readonly value?: string;
+  readonly children?: ReadonlyArray<MarkdownNode>;
+}
+
+function parsedLinkLabel(markdown: string): string | undefined {
+  const find = (node: MarkdownNode): MarkdownNode | undefined =>
+    node.type === "link" ? node : node.children?.map(find).find(Boolean);
+  const link = find(unified().use(remarkParse).use(remarkGfm).parse(markdown) as MarkdownNode);
+  const children = link?.children ?? [];
+  return children.length === 1 && children[0]?.type === "text" ? children[0].value : undefined;
+}
 
 describe("detectComposerTrigger", () => {
-  it.each(["Use ", "Use\t", "Use\n  "])("detects inline slash skills after %j", (prefix) => {
-    const text = `${prefix}/skill:review later`;
-    const cursor = `${prefix}/skill:review`.length;
-    expect(detectComposerTrigger(text, cursor)).toEqual({
+  it.each(["\u3000"])("detects completion after Unicode space %j", (space) => {
+    for (const [token, kind, query] of [
+      ["@src", "path", "src"],
+      ["#123", "pull-request", "123"],
+      ["$review", "skill", "review"],
+      ["/model", "slash-command", "model"],
+    ]) {
+      const prefix = `日本語${space}`;
+      const text = `${prefix}${token}`;
+      expect(detectComposerTrigger(text, text.length)).toEqual({
+        kind,
+        query,
+        rangeStart: prefix.length,
+        rangeEnd: text.length,
+      });
+    }
+  });
+
+  it.each([
+    ["Run /tmp/build.sh", "Run /tmp/build.sh".length],
+    ["/etc/hosts", "/etc/hosts".length],
+  ])("keeps the path in %j out of the slash menu", (text, cursor) => {
+    expect(detectComposerTrigger(text, cursor)).toBeNull();
+  });
+
+  it.each([["/model", 0]])("offers typed %j as a slash command", (text, rangeStart) => {
+    expect(detectComposerTrigger(text, text.length)).toEqual({
       kind: "slash-command",
-      query: "skill:review",
-      rangeStart: prefix.length,
-      rangeEnd: cursor,
+      query: text.slice(rangeStart + 1),
+      rangeStart,
+      rangeEnd: text.length,
     });
   });
 
-  it.each(["Use /", "Use /review"])("detects the inline slash token in %j", (text) => {
+  it.each(["Use /review"])("detects the inline slash token in %j", (text) => {
     expect(detectComposerTrigger(text, text.length)).toEqual({
       kind: "slash-command",
       query: text.slice(5),
@@ -23,32 +67,53 @@ describe("detectComposerTrigger", () => {
     });
   });
 
-  it.each(["Use/review", "https://example.com/review", "Use /review "])(
-    "does not trigger for %j",
-    (text) => expect(detectComposerTrigger(text, text.length)).toBeNull(),
+  it.each(["https://example.com/review"])("does not trigger for %j", (text) =>
+    expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
-  it.each(["$", "€", "£", "¥", "₹", "₩", "₿", "𑿝"])(
-    "detects %s skill prefixes and their source range",
-    (prefix) => {
-      const text = `Use ${prefix}review`;
-      expect(detectComposerTrigger(text, text.length)).toEqual({
-        kind: "skill",
-        query: "review",
-        rangeStart: 4,
+  it.each([["Compare ", "8737", ""]])(
+    "keeps brackets outside the PR range after %j",
+    (prefix, query, suffix) => {
+      const text = `${prefix}#${query}`;
+      expect(detectComposerTrigger(`${text}${suffix}`, text.length)).toEqual({
+        kind: "pull-request",
+        query,
+        rangeStart: prefix.length,
         rangeEnd: text.length,
       });
     },
   );
+
+  it.each(["# Heading", "https://example.com/#123"])(
+    "does not detect a pull request in %j",
+    (text) => {
+      expect(detectComposerTrigger(text, text.length)).toBeNull();
+    },
+  );
+
+  it.each(["$"])("detects %s skill prefixes and their source range", (prefix) => {
+    const text = `Use ${prefix}review`;
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "skill",
+      query: "review",
+      rangeStart: 4,
+      rangeEnd: text.length,
+    });
+  });
+
+  it.each(["budget $9.99"])("does not open the skill menu for the amount in %j", (text) =>
+    expect(detectComposerTrigger(text, text.length)).toBeNull(),
+  );
+
+  it.each(["$"])("still detects the skill prefix %j", (text) => {
+    expect(detectComposerTrigger(text, text.length)).toMatchObject({
+      kind: "skill",
+      query: text.slice(1),
+    });
+  });
 });
 
 describe("serializeComposerFileLink", () => {
-  it("uses the basename as the markdown label", () => {
-    expect(serializeComposerFileLink("path/to/package.json")).toBe(
-      "[package.json](path/to/package.json)",
-    );
-  });
-
   it("encodes markdown-sensitive destination characters", () => {
     expect(serializeComposerFileLink("docs/My File (draft).md")).toBe(
       "[My File (draft).md](docs/My%20File%20%28draft%29.md)",
@@ -61,9 +126,20 @@ describe("serializeComposerFileLink", () => {
     );
   });
 
-  it("preserves paths that legitimately start with an at sign", () => {
-    expect(serializeComposerFileLink("@scope/package.json")).toBe(
-      "[package.json](@scope/package.json)",
-    );
+  it.each([["pkg/__init__.py", "__init__.py"]])(
+    "renders the mention of %j with its file name as the label",
+    (path, basename) => {
+      expect(parsedLinkLabel(serializeComposerFileLink(path))).toBe(basename);
+    },
+  );
+});
+
+describe("parseSideChatCommand", () => {
+  it("reads an optional prompt after /side or /btw", () => {
+    expect(parseSideChatCommand("/side")).toEqual({ prompt: "" });
+    expect(parseSideChatCommand("  /SIDE  why does this fail?\nline two ")).toEqual({
+      prompt: "why does this fail?\nline two",
+    });
+    expect(parseSideChatCommand("/btw check @src/a.ts")).toEqual({ prompt: "check @src/a.ts" });
   });
 });

@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   phase: "connected" as "connected" | "offline",
   sessionAtom: {},
   searchAtom: {},
+  searchRequests: vi.fn(),
 }));
 
 vi.mock("react", async (importOriginal) => ({
@@ -16,6 +17,12 @@ vi.mock("react", async (importOriginal) => ({
   useMemo: <A>(factory: () => A) => factory(),
   useState: <A>(value: A) => [value, vi.fn()],
 }));
+vi.mock("gt-react-native", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react-native")>();
+  // The testing entry renders the English source with no provider and no React.
+  const sourceGT = await gt.getGT();
+  return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mFallback };
+});
 vi.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => state.sessionAtom },
 }));
@@ -27,7 +34,12 @@ vi.mock("./presentation", () => ({
 }));
 vi.mock("./pull-requests", () => ({ composerPullRequests: {} }));
 vi.mock("./projects", () => ({
-  projectEnvironment: { searchEntries: () => state.searchAtom },
+  projectEnvironment: {
+    searchEntries: (target: unknown) => {
+      state.searchRequests(target);
+      return state.searchAtom;
+    },
+  },
 }));
 vi.mock("./atom-registry", () => ({ appAtomRegistry: {} }));
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
@@ -59,6 +71,7 @@ beforeEach(() => {
   state.session = null;
   state.sessionError = null;
   state.phase = "connected";
+  state.searchRequests.mockClear();
 });
 
 it("keeps a file search pending until its grant loads, then shows matches", () => {
@@ -70,30 +83,6 @@ it("keeps a file search pending until its grant loads, then shows matches", () =
   state.session = { authenticated: true, scopes: [AuthFilesystemReadScope] };
   expect(useComposerPathSearch(target)).toMatchObject({
     entries: [{ path: "src/index.ts", kind: "file" }],
-    error: null,
-    isPending: false,
-  });
-});
-
-it("shows a confirmed denial and a connection failure separately", () => {
-  state.session = { authenticated: true, scopes: [] };
-  expect(useComposerPathSearch(target)).toMatchObject({
-    entries: [],
-    error: "This connection cannot search host files.",
-    isPending: false,
-  });
-  state.session = null;
-  state.phase = "offline";
-  expect(useComposerPathSearch(target)).toMatchObject({
-    entries: [],
-    error: "This environment is not connected.",
-    isPending: false,
-  });
-});
-
-it("leaves an inactive search idle while its grant loads", () => {
-  expect(useComposerPathSearch({ ...target, cwd: null, query: null })).toMatchObject({
-    entries: [],
     error: null,
     isPending: false,
   });

@@ -1,53 +1,179 @@
+import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import type { Nodes } from "hast";
+
 import {
-  findAndReplaceText,
-  type MarkdownNode,
-  type TextMatch,
-} from "~/vendor/mdast-find-and-replace";
-
-export {
-  splitPullRequestBody,
-  type PullRequestBodySegment,
+  splitPullRequestBody as splitBody,
+  type PullRequestBodySegment as BodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
+import {
+  markdownFootnoteCitations,
+  markdownFootnoteLabels,
+  markdownReferenceDefinitions,
+  wordsHast,
+  type MarkdownExtensions,
+} from "~/markdown/wordsHast";
 
-const AUTOLINK_CANDIDATE_PATTERN = /#[1-9]\d*|[0-9a-f]{40}/giu;
-const AUTOLINK_WORD_CHARACTER_PATTERN = /[A-Za-z0-9_]/u;
-const AUTOLINK_COMMIT_PREFIX_PATTERN = /[\s([{]/u;
-const AUTOLINK_IGNORED_TYPES = new Set(["link", "linkReference"]);
+type FootnoteMode = NonNullable<MarkdownExtensions["footnotes"]>;
 
-/** GitHub-style same-repository references for pull request prose, never code or authored links. */
-export function remarkPullRequestAutolinks(options: { readonly repositoryUrl: string }) {
-  const repositoryUrl = options.repositoryUrl.replace(/\/+$/u, "");
-  return (tree: MarkdownNode) => {
-    findAndReplaceText(
-      tree,
-      AUTOLINK_CANDIDATE_PATTERN,
-      (matched: string, match: TextMatch) => {
-        const reference = matched.startsWith("#");
-        const before = match.input[match.index - 1];
-        const after = match.input[match.index + matched.length];
-        if (
-          (before !== undefined &&
-            (reference
-              ? AUTOLINK_WORD_CHARACTER_PATTERN.test(before)
-              : !AUTOLINK_COMMIT_PREFIX_PATTERN.test(before))) ||
-          (after !== undefined && AUTOLINK_WORD_CHARACTER_PATTERN.test(after))
-        ) {
-          return false;
-        }
-        return {
-          type: "link",
-          url: reference
-            ? `${repositoryUrl}/issues/${matched.slice(1)}`
-            : `${repositoryUrl}/commit/${matched}`,
-          data: {
-            hProperties: {
-              dataPullRequestAutolink: reference ? "reference" : "commit",
-            },
-          },
-          children: [{ type: "text", value: reference ? matched : matched.slice(0, 7) }],
-        };
+/** `footnotes` is how a markdown segment renders the body's footnotes. */
+export type PullRequestBodySegment = BodySegment & { readonly footnotes?: FootnoteMode };
+
+/** How much text the footnote stubs and seeds may add across all segments. */
+const FOOTNOTE_PREFIX_MAX_ADDED_LENGTH = 256 * 1024;
+
+/**
+ * Lifted media renders each markdown segment as its own document. A segment that cites footnotes
+ * leads with one-line stubs and the citations before it, so numbers and ids match the whole body,
+ * and one trailing segment renders the body's notes.
+ */
+export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBodySegment> {
+  const segments = splitBody(body, markdownReferenceDefinitions);
+  if (segments.length < 2 || !body.includes("[^")) return segments;
+  const labels = markdownFootnoteLabels(body);
+  if (labels.length === 0) return segments;
+  const stubs = labels.map((label) => `[^${label}]: .`).join("\n");
+  const cited: string[] = [];
+  const withStubs: PullRequestBodySegment[] = [];
+  let added = 0;
+  for (const segment of segments) {
+    const bomLength =
+      segment.kind === "markdown" && segment.sourceOffset === 0 && segment.text.startsWith("\uFEFF")
+        ? 1
+        : 0;
+    const citations =
+      segment.kind === "markdown"
+        ? markdownFootnoteCitations(segment.text.slice(bomLength), labels)
+        : [];
+    if (segment.kind !== "markdown" || citations.length === 0) {
+      withStubs.push(segment);
+      continue;
+    }
+    // The comment closes the last stub, so a segment opening with indented code stays code.
+    const seed = cited.map((label) => `[^${label}]`).join(" ") || "<!-- -->";
+    const prefix = `${stubs}\n\n${seed}\n\n`;
+    // Seeds grow with segments times citations; past the budget the body renders as one document.
+    added += prefix.length;
+    if (added > FOOTNOTE_PREFIX_MAX_ADDED_LENGTH) {
+      const text = body.replace(/^(?:\r|\n)+/u, "");
+      return [
+        {
+          id: "markdown:0",
+          kind: "markdown",
+          text: text.trimEnd(),
+          sourceOffset: body.length - text.length,
+        },
+      ];
+    }
+    const footnotes = cited.length > 0 ? "omit-seeded" : "omit";
+    cited.push(...citations);
+    withStubs.push({
+      ...segment,
+      text: prefix + segment.text.slice(bomLength),
+      sourceOffset: segment.sourceOffset + bomLength - prefix.length,
+      footnotes,
+    });
+  }
+  if (cited.length === 0) return segments;
+  return [
+    ...withStubs,
+    { id: "footnotes", kind: "markdown", text: body, sourceOffset: 0, footnotes: "only" },
+  ];
+}
+
+const NO_EXTENSIONS: MarkdownExtensions = {};
+const footnoteExtensions = new WeakMap<MarkdownExtensions, Map<FootnoteMode, MarkdownExtensions>>();
+
+/** Kept per extension object, so a segment keeps sharing its renderer's parse cache. */
+export function pullRequestFootnoteExtensions(
+  extensions: MarkdownExtensions | undefined,
+  footnotes: FootnoteMode,
+): MarkdownExtensions {
+  const base = extensions ?? NO_EXTENSIONS;
+  let byMode = footnoteExtensions.get(base);
+  if (byMode === undefined) footnoteExtensions.set(base, (byMode = new Map()));
+  let withMode = byMode.get(footnotes);
+  if (withMode === undefined) byMode.set(footnotes, (withMode = { ...base, footnotes }));
+  return withMode;
+}
+const markdownExtensions = new Map<string, MarkdownExtensions>();
+
+/**
+ * One extension object per repository, so every comment of a pull request shares one markdown
+ * renderer and its parse cache instead of parsing again on each render.
+ */
+export function pullRequestMarkdownExtensions(
+  changeRequest: { readonly provider: string; readonly url: string } | null,
+): MarkdownExtensions {
+  if (changeRequest === null) return NO_EXTENSIONS;
+  const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
+    .repositoryUrl;
+  if (repositoryUrl === undefined) return NO_EXTENSIONS;
+  const key = `${changeRequest.provider}\u0000${repositoryUrl}`;
+  let extensions = markdownExtensions.get(key);
+  if (extensions === undefined) {
+    extensions = {
+      changeRequest: {
+        repositoryUrl,
+        autolinks: changeRequestReferenceAutolinker(changeRequest),
       },
-      AUTOLINK_IGNORED_TYPES,
-    );
-  };
+      githubEmoji: changeRequest.provider === "github",
+    };
+    markdownExtensions.set(key, extensions);
+  }
+  return extensions;
+}
+
+const PREVIEW_MARKDOWN = {
+  math: false,
+  breaks: false,
+  escapeHtml: false,
+  insights: false,
+  extensions: NO_EXTENSIONS,
+};
+const GITHUB_PREVIEW_MARKDOWN = {
+  ...PREVIEW_MARKDOWN,
+  extensions: { githubEmoji: true },
+};
+
+const PREVIEW_BLOCK_TAGS = new Set([
+  "blockquote",
+  "br",
+  "dd",
+  "details",
+  "div",
+  "dl",
+  "dt",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "hr",
+  "li",
+  "ol",
+  "p",
+  "pre",
+  "summary",
+  "table",
+  "td",
+  "th",
+  "tr",
+  "ul",
+]);
+
+function commentPreviewText(node: Nodes): string {
+  if (node.type === "text") return node.value;
+  if (node.type === "element" && node.tagName === "img") {
+    return typeof node.properties.alt === "string" ? node.properties.alt : "";
+  }
+  if (!("children" in node)) return "";
+  const text = node.children.map(commentPreviewText).join("");
+  return node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
+}
+
+export function pullRequestCommentPreview(body: string, provider: string): string {
+  const options = provider === "github" ? GITHUB_PREVIEW_MARKDOWN : PREVIEW_MARKDOWN;
+  return commentPreviewText(wordsHast(body, options)).replace(/\s+/gu, " ").trim();
 }

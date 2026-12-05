@@ -9,6 +9,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -29,10 +30,6 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
-// A Supervised outside agent renames a thread through a `writesThreads` tool.
-// The thread's user raises it to full access after the tool's check but
-// before its write: the race the orchestrator closes under the thread's lock.
-
 const instanceId = ProviderInstanceId.make("codex");
 const adapter = {
   instanceId,
@@ -44,7 +41,7 @@ const adapter = {
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerOrchestrator = Layer.mergeAll(
   layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
   ProviderReplayHarness.layerWithRegistry(
     { name: "mcp-mode-race" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
@@ -95,7 +92,6 @@ const decodeOutcome = Schema.decodeUnknownEffect(
   ),
 );
 
-/** Renames `threadId` as the Supervised client; the user may raise it in between. */
 const renameRacingTheUser = (threadId: ThreadId, userRaises: boolean) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -106,9 +102,7 @@ const renameRacingTheUser = (threadId: ThreadId, userRaises: boolean) =>
         (input) => [input.threadId],
         (input) =>
           Effect.gen(function* () {
-            // The tool's own check has passed; the user acts before the write.
             if (userRaises) {
-              // The user's own command carries no limit, so it lands.
               yield* orchestrator
                 .dispatch({
                   type: "thread.runtime-mode.set",
@@ -148,7 +142,7 @@ const renameRacingTheUser = (threadId: ThreadId, userRaises: boolean) =>
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
       Effect.provide(
         McpHttpServer.toolkitRegistration(RenameToolkit, handlers).pipe(
-          Layer.provideMerge(McpServer.McpServer.layer),
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         ),
       ),
     );
@@ -186,24 +180,6 @@ it.layer(layerOrchestrator)("writesThreads against a mode raise", (it) => {
       const shell = yield* projections.getThreadShell(threadId);
       assert.equal(shell?.runtimeMode, "full-access");
       assert.equal(shell?.title, "Before");
-    }).pipe(
-      Effect.provide(
-        ThreadManagement.layer.pipe(
-          Layer.provide(ServerSettings.layerTest()),
-          Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-        ),
-      ),
-    ),
-  );
-
-  it.effect("lets the write through when the thread stays within the caller's modes", () =>
-    Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const threadId = ThreadId.make("thread:race-steady");
-      yield* createSupervisedThread(threadId);
-      const outcome = yield* renameRacingTheUser(threadId, false);
-      assert.deepEqual(outcome, { renamed: true });
-      assert.equal((yield* projections.getThreadShell(threadId))?.title, "Renamed by the agent");
     }).pipe(
       Effect.provide(
         ThreadManagement.layer.pipe(

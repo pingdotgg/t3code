@@ -5,9 +5,16 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { Atom } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
+import {
+  type EnvironmentShellState,
+  type ShellCommandReceipt,
+  shellCommandHistoryInvalidated,
+} from "./shell.ts";
 
 interface PendingThreadUpdate {
   readonly threadId: ThreadId;
@@ -19,6 +26,9 @@ export function createOptimisticThreadLifecycle(
   sourceSnapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
+  commandHistoryAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<EnvironmentShellState["commandHistory"]>,
 ) {
   const pendingAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<ReadonlyArray<PendingThreadUpdate>>([]).pipe(Atom.keepAlive),
@@ -48,10 +58,18 @@ export function createOptimisticThreadLifecycle(
     }),
   );
 
+  // Until the durable snapshot catches up, an older pending update can still replace what shows.
+  const pendingThreadIdsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get): ReadonlySet<ThreadId> =>
+        new Set(get(pendingAtom(environmentId)).map((update) => update.threadId)),
+    ),
+  );
+
   function wrap<Input extends { readonly threadId: ThreadId }, E>(
     command: AtomCommand<
       { readonly environmentId: EnvironmentId; readonly input: Input },
-      { readonly sequence: number },
+      ShellCommandReceipt,
       E
     >,
     apply: (
@@ -60,43 +78,61 @@ export function createOptimisticThreadLifecycle(
       now: DateTime.Utc,
       accepted: boolean,
     ) => OrchestrationV2ThreadShell,
-  ): typeof command {
+  ): AtomCommand<
+    { readonly environmentId: EnvironmentId; readonly input: Input },
+    ShellCommandReceipt["value"],
+    E
+  > {
     return {
       label: command.label,
-      run: async (registry, target) => {
-        const now = DateTime.nowUnsafe();
-        const pending = pendingAtom(target.environmentId);
-        const source = sourceSnapshotAtom(target.environmentId);
-        const update: PendingThreadUpdate = {
-          threadId: target.input.threadId,
-          apply: (thread) => apply(thread, target.input, now, update.sequence !== undefined),
-        };
-        const remove = () =>
-          registry.update(pending, (current) => current.filter((item) => item !== update));
-        registry.update(pending, (current) => [...current, update]);
-        let confirmed = false;
-        try {
-          const result = await command.run(registry, target);
-          if (result._tag === "Success") {
-            update.sequence = result.value.sequence;
+      run: (registry, target) =>
+        Effect.suspend(() => {
+          const now = DateTime.nowUnsafe();
+          const pending = pendingAtom(target.environmentId);
+          const source = sourceSnapshotAtom(target.environmentId);
+          const history = commandHistoryAtom(target.environmentId);
+          let latestSequence = registry.get(source)?.snapshotSequence ?? -Infinity;
+          const update: PendingThreadUpdate = {
+            threadId: target.input.threadId,
+            apply: (thread) => apply(thread, target.input, now, update.sequence !== undefined),
+          };
+          const remove = () =>
+            registry.update(pending, (current) => current.filter((item) => item !== update));
+          // Stays applied after the reply until a snapshot at or past its sequence replaces it,
+          // or the shell rewinds (a restored backup) past the event log the reply refers to.
+          const confirm = ({ value: { sequence }, dispatched }: ShellCommandReceipt) => {
+            update.sequence = sequence;
             registry.update(pending, (current) => [...current]);
-            const reconcile = (snapshot: OrchestrationV2ShellSnapshot | null) => {
-              if (snapshot === null || snapshot.snapshotSequence >= result.value.sequence) {
+            const reconcile = () => {
+              const snapshot = registry.get(source);
+              const currentHistory = registry.get(history);
+              if (
+                shellCommandHistoryInvalidated(dispatched, currentHistory) ||
+                snapshot === null ||
+                snapshot.snapshotSequence >= sequence ||
+                (currentHistory === undefined && snapshot.snapshotSequence < latestSequence)
+              ) {
                 remove();
-                unsubscribe();
+                unsubscribeSource();
+                unsubscribeHistory();
+              } else {
+                latestSequence = snapshot.snapshotSequence;
               }
             };
-            const unsubscribe = registry.subscribe(source, reconcile);
-            reconcile(registry.get(source));
-            confirmed = true;
-          }
-          return result;
-        } finally {
-          if (!confirmed) remove();
-        }
-      },
+            const unsubscribeSource = registry.subscribe(source, reconcile);
+            const unsubscribeHistory = registry.subscribe(history, reconcile);
+            reconcile();
+          };
+          registry.update(pending, (current) => [...current, update]);
+          return command.run(registry, target).pipe(
+            Effect.onExit((exit) =>
+              Effect.sync(() => (Exit.isSuccess(exit) ? confirm(exit.value) : remove())),
+            ),
+            Effect.map(({ value }) => value),
+          );
+        }),
     };
   }
 
-  return { snapshotAtom, wrap };
+  return { snapshotAtom, pendingThreadIdsAtom, wrap };
 }

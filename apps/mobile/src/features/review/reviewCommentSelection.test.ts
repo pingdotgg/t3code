@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
+import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 
 import {
-  countReviewCommentContexts,
   formatReviewCommentContext,
+  getReviewCommentSelection,
+  reviewCommentSelectionScope,
+  selectReviewCommentSelection,
+  setReviewCommentTarget,
   parseReviewCommentMessageSegments,
+  reviewCommentComposerDraft,
   parseReviewInlineComments,
   type ReviewCommentTarget,
 } from "./reviewCommentSelection";
@@ -22,6 +27,8 @@ function makeTarget(): ReviewCommentTarget {
         change: "delete",
         oldLineNumber: 7,
         newLineNumber: null,
+        oldPosition: 7,
+        newPosition: 7,
         content: "const retryLimit = 2;",
         additionTokenIndex: null,
         deletionTokenIndex: 0,
@@ -33,6 +40,8 @@ function makeTarget(): ReviewCommentTarget {
         change: "add",
         oldLineNumber: null,
         newLineNumber: 7,
+        oldPosition: 8,
+        newPosition: 7,
         content: "const retryLimit = 4;",
         additionTokenIndex: 0,
         deletionTokenIndex: null,
@@ -43,47 +52,48 @@ function makeTarget(): ReviewCommentTarget {
 }
 
 describe("review comment serialization", () => {
-  it("keeps closing-tag text inside a chip label within a real review body", () => {
-    const body = "Before [</review_comment>](t3-context://v1/mention/context-1) after";
-    const serialized = `<review_comment sectionId="s" filePath="app.ts" startIndex="0" endIndex="0">${body}</review_comment>`;
-    const segments = parseReviewCommentMessageSegments(`${serialized} tail`);
-    expect(segments).toEqual([
-      { kind: "review-comment", comment: expect.objectContaining({ text: body }) },
-      { kind: "text", id: `review-comment-text:${serialized.length}`, text: " tail" },
-    ]);
-  });
+  it("reads an added review comment after the composer upgrades it to a context chip", () => {
+    const upgraded = reviewCommentComposerDraft(makeTarget(), "Please keep this configurable.");
+    const comments = parseReviewInlineComments(upgraded.text, {
+      version: 1,
+      records: upgraded.records,
+    });
 
-  it("keeps a closing tag inside a chip label out of the inline comment body", () => {
-    const body = "Before [</review_comment>](t3-context://v1/mention/context-1) after";
-    const serialized = `<review_comment sectionId="s" filePath="app.ts" startIndex="0" endIndex="0">${body}</review_comment>`;
-
-    expect(parseReviewInlineComments(serialized)).toEqual([
-      expect.objectContaining({ text: body }),
-    ]);
-  });
-
-  it("treats legacy markup inside a context label as opaque text", () => {
-    const text =
-      '[<review_comment sectionId="s" filePath="app.ts" startIndex="0" endIndex="0">Review this</review_comment>](t3-context://v1/mention/context-1)';
-    expect(parseReviewCommentMessageSegments(text)).toEqual([
-      { kind: "text", id: "review-comment-text:0", text },
-    ]);
-  });
-  it("preserves enough metadata for inline diff rendering", () => {
-    const serialized = formatReviewCommentContext(makeTarget(), "Please keep this configurable.");
-
-    expect(countReviewCommentContexts(serialized)).toBe(1);
-    expect(parseReviewInlineComments(serialized)).toEqual([
-      expect.objectContaining({
+    expect(comments).toEqual([
+      {
+        id: upgraded.records[0]!.contextId,
         sectionId: "section-1",
         sectionTitle: "Working tree",
         filePath: "apps/demo/src/main.ts",
         startIndex: 0,
         endIndex: 1,
+        rangeLabel: "7",
         text: "Please keep this configurable.",
-        diff: expect.stringContaining("-const retryLimit = 2;"),
-      }),
+        diff: "@@ -7,1 +7,1 @@\n-const retryLimit = 2;\n+const retryLimit = 4;",
+        fenceLanguage: "diff",
+      },
     ]);
+  });
+
+  it("keeps legacy comments and counts a typed comment only while its chip is present", () => {
+    const upgraded = upgradeLegacyContextMessage(
+      formatReviewCommentContext(makeTarget(), "Typed comment"),
+    );
+    const context = { version: 1, records: upgraded.records } as const;
+    const legacy = formatReviewCommentContext(makeTarget(), "Legacy comment");
+    const comments = parseReviewInlineComments(
+      `${legacy}\n${upgraded.text}\n${upgraded.text}`,
+      context,
+    );
+
+    expect(comments.map((comment) => comment.text)).toEqual(["Legacy comment", "Typed comment"]);
+    expect(parseReviewInlineComments(legacy, context).map((comment) => comment.text)).toEqual([
+      "Legacy comment",
+    ]);
+    expect(parseReviewInlineComments("", context)).toEqual([]);
+    expect(
+      parseReviewInlineComments(upgraded.text.replace("/review-comment/", "/mention/"), context),
+    ).toEqual([]);
   });
 
   it("splits chat text into review comment segments", () => {
@@ -129,43 +139,22 @@ describe("review comment serialization", () => {
       }),
     );
   });
+});
 
-  it("keeps fenced examples in comment prose separate from the context fence", () => {
-    const [segment] = parseReviewCommentMessageSegments(
-      [
-        '<review_comment sectionId="section-1" sectionTitle="Working tree" filePath="src/app.ts" startIndex="0" endIndex="0" rangeLabel="+1">',
-        "Try this:",
-        "```ts",
-        "const value = 1;",
-        "```",
-        "Then retry.",
-        "```diff",
-        "@@ -0,0 +1,1 @@",
-        "+one",
-        "```",
-        "</review_comment>",
-      ].join("\n"),
-    );
+describe("review comment selection store", () => {
+  const changes = { id: "git:branch-range", content: "hash-1" };
+  const scope = reviewCommentSelectionScope(1, "env:thread", changes)!;
+  const otherScope = reviewCommentSelectionScope(1, "env:thread", {
+    id: "turn:2",
+    content: "diff",
+  })!;
+  const target = makeTarget();
 
-    expect(segment).toEqual(
-      expect.objectContaining({
-        kind: "review-comment",
-        comment: expect.objectContaining({
-          text: ["Try this:", "```ts", "const value = 1;", "```", "Then retry."].join("\n"),
-          diff: "@@ -0,0 +1,1 @@\n+one",
-        }),
-      }),
-    );
-  });
+  it("reads as empty from another thread or section", () => {
+    setReviewCommentTarget(scope, target);
 
-  it("round-trips greater-than signs in review attributes", () => {
-    const serialized = formatReviewCommentContext(
-      { ...makeTarget(), sectionTitle: "Changes > 5" },
-      "Check this.",
-    );
-    const [comment] = parseReviewInlineComments(serialized);
-
-    expect(serialized).toContain('sectionTitle="Changes &gt; 5"');
-    expect(comment?.sectionTitle).toBe("Changes > 5");
+    expect(selectReviewCommentSelection(getReviewCommentSelection(), scope).target).toBe(target);
+    expect(selectReviewCommentSelection(getReviewCommentSelection(), otherScope).target).toBeNull();
+    expect(selectReviewCommentSelection(getReviewCommentSelection(), null).target).toBeNull();
   });
 });

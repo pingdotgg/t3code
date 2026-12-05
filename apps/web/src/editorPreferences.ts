@@ -10,11 +10,14 @@ import {
   type AtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
+import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
+import { msg } from "gt-react";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "./hooks/useLocalStorage";
-import { useCallback, useMemo } from "react";
+import { m } from "./i18n/messages";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
 import { readEnvironmentScope } from "./state/session";
@@ -28,7 +31,9 @@ export class PreferredEditorEnvironmentRequiredError extends Schema.TaggedError<
   },
 ) {
   override get message(): string {
-    return `Cannot open ${this.targetPath} because no environment is selected.`;
+    return m(
+      msg`Cannot open ${{ targetPath: this.targetPath }} because no environment is selected.`,
+    );
   }
 }
 
@@ -41,91 +46,106 @@ export class PreferredEditorUnavailableError extends Schema.TaggedError<Preferre
   },
 ) {
   override get message(): string {
-    return `No available editor can open ${this.targetPath} in environment ${this.environmentId}.`;
+    return m(
+      msg`No available editor can open ${{ targetPath: this.targetPath }} in environment ${{ environmentId: this.environmentId }}.`,
+    );
   }
 }
 
 export function usePreferredEditor(availableEditors: ReadonlyArray<EditorId>) {
   const [lastEditor, setLastEditor] = useLocalStorage(LAST_EDITOR_KEY, null, EditorId);
 
-  const effectiveEditor = useMemo(() => {
-    if (lastEditor && availableEditors.includes(lastEditor)) return lastEditor;
-    return EDITORS.find((editor) => availableEditors.includes(editor.id))?.id ?? null;
-  }, [lastEditor, availableEditors]);
+  const effectiveEditor =
+    lastEditor && availableEditors.includes(lastEditor)
+      ? lastEditor
+      : (EDITORS.find((editor) => availableEditors.includes(editor.id))?.id ?? null);
 
   return [effectiveEditor, setLastEditor] as const;
 }
 
 function resolveAndPersistPreferredEditor(availableEditors: readonly EditorId[]): EditorId | null {
   const availableEditorIds = new Set(availableEditors);
-  const stored = getLocalStorageItem(LAST_EDITOR_KEY, EditorId);
+  let stored: EditorId | null = null;
+  try {
+    stored = getLocalStorageItem(LAST_EDITOR_KEY, EditorId);
+  } catch (error) {
+    console.warn("Could not read the preferred editor.", error);
+  }
   if (stored && availableEditorIds.has(stored)) return stored;
   const editor = EDITORS.find((editor) => availableEditorIds.has(editor.id))?.id ?? null;
-  if (editor) setLocalStorageItem(LAST_EDITOR_KEY, editor, EditorId);
+  if (editor) {
+    try {
+      setLocalStorageItem(LAST_EDITOR_KEY, editor, EditorId);
+    } catch (error) {
+      console.warn("Could not save the preferred editor.", error);
+    }
+  }
   return editor ?? null;
 }
 
 export function useOpenInPreferredEditor(
   environmentId: EnvironmentId | null,
   availableEditors: readonly EditorId[],
+  projectRoot?: string,
 ) {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
     reportFailure: false,
   });
   type OpenInEditorError = AtomCommandFailure<Awaited<ReturnType<typeof openInEditor>>>;
 
-  return useCallback(
-    async (
-      targetPath: string,
-    ): Promise<
-      AtomCommandResult<
-        EditorId,
-        | OpenInEditorError
-        | PreferredEditorEnvironmentRequiredError
-        | PreferredEditorUnavailableError
-        | EnvironmentAuthorizationError
-      >
-    > => {
-      if (environmentId === null) {
-        return AsyncResult.failure(
-          Cause.fail(
-            new PreferredEditorEnvironmentRequiredError({
-              targetPath,
-            }),
-          ),
-        );
-      }
-      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
-        return AsyncResult.failure(
-          Cause.fail(
-            new EnvironmentAuthorizationError({
-              requiredScope: AuthOrchestrationOperateScope,
-              message: "This connection cannot open an editor on this environment.",
-            }),
-          ),
-        );
-      }
-      const editor = resolveAndPersistPreferredEditor(availableEditors);
-      if (!editor) {
-        return AsyncResult.failure(
-          Cause.fail(
-            new PreferredEditorUnavailableError({
-              environmentId,
-              targetPath,
-              availableEditorIds: availableEditors,
-            }),
-          ),
-        );
-      }
-      const result = await openInEditor({
-        environmentId,
-        input: {
-          cwd: targetPath,
-          editor,
-        },
-      });
-      return mapAtomCommandResult(result, () => editor);
-    },
-    [availableEditors, environmentId, openInEditor],
-  );
+  return async (
+    targetPath: string,
+  ): Promise<
+    AtomCommandResult<
+      EditorId,
+      | OpenInEditorError
+      | PreferredEditorEnvironmentRequiredError
+      | PreferredEditorUnavailableError
+      | EnvironmentAuthorizationError
+    >
+  > => {
+    if (environmentId === null) {
+      return AsyncResult.failure(
+        Cause.fail(
+          new PreferredEditorEnvironmentRequiredError({
+            targetPath,
+          }),
+        ),
+      );
+    }
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+      return AsyncResult.failure(
+        Cause.fail(
+          new EnvironmentAuthorizationError({
+            requiredScope: AuthOrchestrationOperateScope,
+            message: m(msg("This connection cannot open an editor on this environment.")),
+          }),
+        ),
+      );
+    }
+    const editor = resolveAndPersistPreferredEditor(availableEditors);
+    if (!editor) {
+      return AsyncResult.failure(
+        Cause.fail(
+          new PreferredEditorUnavailableError({
+            environmentId,
+            targetPath,
+            availableEditorIds: availableEditors,
+          }),
+        ),
+      );
+    }
+    const uri = /^file:\/\//iu.test(targetPath) ? parseFileUrlHref(targetPath) : null;
+    const { line, column } = uri ? splitFilePathPosition("", uri.hash) : {};
+    const result = await openInEditor({
+      environmentId,
+      input: {
+        cwd: uri ? safeDecodeURIComponent(uri.path) : targetPath,
+        ...(uri ? { position: { line, column } } : {}),
+        editor,
+        ...(projectRoot ? { projectRoot } : {}),
+      },
+    });
+    return mapAtomCommandResult(result, () => editor);
+  };
 }

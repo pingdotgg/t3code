@@ -1,12 +1,9 @@
 import { useAtomCommand } from "~/state/use-atom-command";
-/**
- * The actions a pull request offers, extracted from the detail panel so smaller surfaces — the
- * thread details panel's pull request row — perform them through the very same code. Two callers
- * running two copies of "merge" or "resolve in a thread" would drift apart one fix at a time;
- * these hooks are where that behavior lives, and the panels are only where it is rendered.
- */
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   ProjectId,
@@ -14,33 +11,52 @@ import type {
   PullRequestDetail,
   PullRequestMergeMethod,
   PullRequestRef,
+  PullRequestSummary,
+  ScopedProjectRef,
+  ScopedThreadRef,
 } from "@t3tools/contracts";
-import { useCallback, useRef, useState } from "react";
+import { msg, select, plural, part } from "gt-react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import {
+  sourceControlClients,
+  type ChangeRequestTerminology,
+} from "@t3tools/client-runtime/source-control-clients";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useClientSettings, useEnvironmentSettings } from "~/hooks/useSettings";
 import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKey,
   selectProjectGroupingSettings,
-} from "~/logicalProject";
+} from "@t3tools/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "~/sidebarProjectGrouping";
 import { useProjects } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
-import { usePreparePullRequestThreadAction } from "~/lib/sourceControlActions";
+import { usePreparePullRequestThreadAction } from "~/state/sourceControlActions";
+import { trackPendingDraftCheckout } from "~/lib/draftWorkspaceDefaults";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 
+import { m } from "~/i18n/messages";
+
 import { toastManager } from "../ui/toast";
-import { handoffPrompt, handoffReviewComments, readableFailure } from "./pullRequestDetail.logic";
+import { offHeadPullRequestCheckoutToast } from "./pullRequestCheckoutToast";
+import {
+  checkoutFailureDescription,
+  appendHandoff,
+  mergeHeadPin,
+  readableFailure,
+} from "./pullRequestDetail.logic";
 import { pullRequestEntryKey, type EnvironmentPullRequestEntry } from "./pullRequestList.logic";
 
-/** Resolve on demand so hidden quick actions do not rebuild the legacy project grouping. */
+import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";
+
 export function usePullRequestDefaultMergeMethodResolver(
   environmentId: EnvironmentId,
-  projectId: ProjectId,
+  projectId: ProjectId | null,
 ) {
   const projectDefault = useEnvironmentSettings(
     environmentId,
@@ -50,14 +66,13 @@ export function usePullRequestDefaultMergeMethodResolver(
   const grouping = useClientSettings(selectProjectGroupingSettings);
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  return useCallback(() => {
+  return () => {
     if (projectDefault != null) return projectDefault;
     if (Object.keys(legacyOverrides).length === 0) return undefined;
     const project = projects.find(
       (candidate) => candidate.environmentId === environmentId && candidate.id === projectId,
     );
     if (!project) return undefined;
-    // Duplicate sidebar rows borrow their logical group key from their siblings.
     const key =
       buildPhysicalToLogicalProjectKeyMap({
         projects,
@@ -66,176 +81,289 @@ export function usePullRequestDefaultMergeMethodResolver(
       }).get(derivePhysicalProjectKey(project)) ??
       deriveLogicalProjectKeyFromSettings(project, grouping);
     return legacyOverrides[key];
-  }, [
-    projectDefault,
-    projects,
-    environmentId,
-    projectId,
-    grouping,
-    primaryEnvironmentId,
-    legacyOverrides,
-  ]);
+  };
 }
 
-const ACTION_SUCCESS_LABELS: Record<PullRequestAction, string> = {
-  merge: "Merge requested",
-  ready: "Marked ready for review",
-  draft: "Converted to draft",
-  close: "Pull request closed",
-  reopen: "Pull request reopened",
-  "update-branch": "Branch updated with the base branch",
-  "enable-auto-merge": "Auto-merge enabled",
-  "disable-auto-merge": "Auto-merge disabled",
-  revert: "Revert pull request opened",
-  "delete-branch": "Branch deleted",
-  "approve-workflows": "Workflows approved",
-};
+const actionSuccessLabels = (term: ChangeRequestTermKind): Record<PullRequestAction, string> => ({
+  merge: m(msg("Merge requested")),
+  ready: m(msg("Marked ready for review")),
+  draft: m(msg("Converted to draft")),
+  close: m(
+    msg`${select(
+      { term },
+      {
+        mr: "Merge request",
+        cr: "Change request",
+        other: "Pull request",
+      },
+    )} closed`,
+  ),
+  reopen: m(
+    msg`${select(
+      { term },
+      {
+        mr: "Merge request",
+        cr: "Change request",
+        other: "Pull request",
+      },
+    )} reopened`,
+  ),
+  "update-branch": m(msg("Branch updated with the base branch")),
+  "enable-auto-merge": m(msg("Auto-merge enabled")),
+  "disable-auto-merge": m(msg("Auto-merge disabled")),
+  revert: m(
+    msg`Revert ${select(
+      { term },
+      {
+        mr: "merge request",
+        cr: "change request",
+        other: "pull request",
+      },
+    )} opened`,
+  ),
+  "delete-branch": m(msg("Branch deleted")),
+  "approve-workflows": m(msg("Workflows approved")),
+});
 
-/** Said as the thing that did not happen, rather than as the operation that returned an error. */
-const ACTION_FAILURE_LABELS: Record<PullRequestAction, string> = {
-  merge: "Could not merge this pull request",
-  ready: "Could not mark this ready for review",
-  draft: "Could not convert this to a draft",
-  close: "Could not close this pull request",
-  reopen: "Could not reopen this pull request",
-  "update-branch": "Could not update this branch",
-  "enable-auto-merge": "Could not enable auto-merge",
-  "disable-auto-merge": "Could not disable auto-merge",
-  revert: "Could not open a revert pull request",
-  "delete-branch": "Could not delete this branch",
-  "approve-workflows": "Could not approve workflows",
-};
+const actionFailureLabels = (term: ChangeRequestTermKind): Record<PullRequestAction, string> => ({
+  merge: m(
+    msg`Could not merge this ${select(
+      { term },
+      {
+        mr: "merge request",
+        cr: "change request",
+        other: "pull request",
+      },
+    )}`,
+  ),
+  ready: m(msg("Could not mark this ready for review")),
+  draft: m(msg("Could not convert this to a draft")),
+  close: m(
+    msg`Could not close this ${select(
+      { term },
+      {
+        mr: "merge request",
+        cr: "change request",
+        other: "pull request",
+      },
+    )}`,
+  ),
+  reopen: m(
+    msg`Could not reopen this ${select(
+      { term },
+      {
+        mr: "merge request",
+        cr: "change request",
+        other: "pull request",
+      },
+    )}`,
+  ),
+  "update-branch": m(msg("Could not update this branch")),
+  "enable-auto-merge": m(msg("Could not enable auto-merge")),
+  "disable-auto-merge": m(msg("Could not disable auto-merge")),
+  revert: m(
+    msg`Could not open a revert ${select(
+      { term },
+      {
+        mr: "merge request",
+        cr: "change request",
+        other: "pull request",
+      },
+    )}`,
+  ),
+  "delete-branch": m(msg("Could not delete this branch")),
+  "approve-workflows": m(msg("Could not approve workflows")),
+});
 
-/** What to try, for the times the host says only that it refused. */
-const ACTION_FAILURE_HINTS: Record<PullRequestAction, string> = {
-  merge:
-    "The host refused the merge. Check that you have write access, that the checks it requires have passed, and that the branch is not conflicting.",
-  ready: "The host refused it. Check that you have write access to this repository.",
-  draft: "The host refused it. Check that you have write access to this repository.",
-  close: "The host refused it. Check that you have write access, or that you opened it.",
-  reopen:
-    "The host refused it. Check that you have write access, and that the branch still exists.",
-  "update-branch":
-    "The host refused it. Check that you have write access, and that the base branch has not diverged in a way the host cannot merge.",
-  "enable-auto-merge":
-    "The host refused it. Check that auto-merge is enabled for this repository and that you have write access.",
-  "disable-auto-merge": "The host refused it. Check that you have write access to this repository.",
-  revert:
-    "The host refused it. Check that you have write access and that this pull request was merged on the host.",
-  "delete-branch":
-    "The host refused it. Check that you have write access to the source repository and that the branch has not moved since this page loaded.",
-  "approve-workflows":
-    "The host refused it. Check that you have Actions write access and that these workflow runs are still awaiting approval.",
-};
+const actionFailureHints = (term: ChangeRequestTermKind): Record<PullRequestAction, string> => ({
+  merge: m(
+    msg(
+      "The host refused the merge. Check that you have write access, that the checks it requires have passed, and that the branch is not conflicting.",
+    ),
+  ),
+  ready: m(msg("The host refused it. Check that you have write access to this repository.")),
+  draft: m(msg("The host refused it. Check that you have write access to this repository.")),
+  close: m(msg("The host refused it. Check that you have write access, or that you opened it.")),
+  reopen: m(
+    msg("The host refused it. Check that you have write access, and that the branch still exists."),
+  ),
+  "update-branch": m(
+    msg(
+      "The host refused it. Check that you have write access, and that the base branch has not diverged in a way the host cannot merge.",
+    ),
+  ),
+  "enable-auto-merge": m(
+    msg(
+      "The host refused it. Check that auto-merge is enabled for this repository and that you have write access.",
+    ),
+  ),
+  "disable-auto-merge": m(
+    msg("The host refused it. Check that you have write access to this repository."),
+  ),
+  revert: m(
+    msg`The host refused it. Check that you have write access and that this ${select(
+      { term },
+      {
+        mr: "merge request",
+        cr: "change request",
+        other: "pull request",
+      },
+    )} was merged on the host.`,
+  ),
+  "delete-branch": m(
+    msg(
+      "The host refused it. Check that you have write access to the source repository and that the branch has not moved since this page loaded.",
+    ),
+  ),
+  "approve-workflows": m(
+    msg(
+      "The host refused it. Check that you have Actions write access and that these workflow runs are still awaiting approval.",
+    ),
+  ),
+});
 
-/**
- * Runs one host action against a pull request, with the toasts every surface should say the same
- * way. `onSuccess` is where the caller re-reads whatever it is showing.
- */
 export function usePullRequestActionRunner({
   environmentId,
   reference,
+  headSha,
+  terminology,
   onSuccess,
+  onFailure,
   resolveMergeMethod,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef | null;
-  onSuccess?: (action: PullRequestAction) => void;
-  /** Small surfaces resolve repository settings on the click, not for every visible row. */
+  /** The head on screen, which a merge is pinned to. */
+  headSha?: string | undefined;
+  onFailure?: (action: PullRequestAction) => void;
+  terminology: ChangeRequestTerminology;
+  onSuccess?: (action: PullRequestAction, reply: PullRequestSummary | undefined) => void;
+  /** Resolve repository settings on click to avoid per-row reads. */
   resolveMergeMethod?: (detail: PullRequestDetail) => PullRequestMergeMethod;
 }) {
   const runAction = useAtomCommand(pullRequestEnvironment.runAction, {
     reportFailure: false,
   });
-  const [actionPending, setActionPending] = useState(false);
-  const pendingRef = useRef(false);
+  const pendingRef = useRef(new Map<string, PullRequestAction>());
+  const [pendingActions, setPendingActions] = useState<ReadonlyMap<string, PullRequestAction>>(
+    () => new Map(),
+  );
+  const actionKey =
+    reference === null
+      ? null
+      : JSON.stringify([
+          environmentId,
+          reference.projectId,
+          reference.host ?? null,
+          reference.repository,
+          reference.number,
+        ]);
+  const pendingAction = actionKey === null ? null : (pendingActions.get(actionKey) ?? null);
+  const actionPending = pendingAction !== null;
 
   const perform = async (action: PullRequestAction, method?: PullRequestMergeMethod) => {
-    if (pendingRef.current || reference === null) return;
-    pendingRef.current = true;
-    setActionPending(true);
-    try {
-      const result = await runAction({
-        environmentId,
-        input: {
-          ...reference,
-          action,
-          ...(method ? { mergeMethod: method } : resolveMergeMethod ? { resolveMergeMethod } : {}),
-        },
-      });
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-      toastManager.add({ type: "success", title: ACTION_SUCCESS_LABELS[action] });
-      onSuccess?.(action);
-    } catch (failure) {
+    if (actionKey === null || reference === null || pendingRef.current.has(actionKey)) return;
+    pendingRef.current.set(actionKey, action);
+    setPendingActions(new Map(pendingRef.current));
+    const result = await runAction({
+      environmentId,
+      input: {
+        ...reference,
+        action,
+        ...mergeHeadPin(action, headSha),
+        ...(method ? { mergeMethod: method } : resolveMergeMethod ? { resolveMergeMethod } : {}),
+      },
+    });
+    pendingRef.current.delete(actionKey);
+    setPendingActions(new Map(pendingRef.current));
+    if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: ACTION_FAILURE_LABELS[action],
-        description: readableFailure(failure, ACTION_FAILURE_HINTS[action]),
+        title: actionFailureLabels(changeRequestTermKind(terminology))[action],
+        description: readableFailure(
+          squashAtomCommandFailure(result),
+          actionFailureHints(changeRequestTermKind(terminology))[action],
+        ),
       });
-    } finally {
-      pendingRef.current = false;
-      setActionPending(false);
+      onFailure?.(action);
+      return;
     }
+    toastManager.add({
+      type: "success",
+      title: actionSuccessLabels(changeRequestTermKind(terminology))[action],
+    });
+    onSuccess?.(action, result.value);
   };
 
-  return { actionPending, perform };
+  return { actionPending, pendingAction, perform };
 }
 
-/** Queue a close sweep through the same environment lanes as individual actions. */
-export function usePullRequestCloseBatch(onClosed: (entry: EnvironmentPullRequestEntry) => void) {
+export function usePullRequestCloseBatch(
+  onClosed: (entry: EnvironmentPullRequestEntry, reply: PullRequestSummary | undefined) => void,
+) {
   const runAction = useAtomCommand(pullRequestEnvironment.runAction, { reportFailure: false });
   const pending = useRef(new Set<string>());
   const [closingKeys, setClosingKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const close = useCallback(
-    async (entries: readonly EnvironmentPullRequestEntry[]) => {
-      const batch = entries.filter((entry) => {
-        const key = pullRequestEntryKey(entry);
-        // The sweep only gathers rows whose host can close them, so state is all that is left.
-        if (entry.state !== "open" || pending.current.has(key)) return false;
-        pending.current.add(key);
+  const close = async (entries: readonly EnvironmentPullRequestEntry[]) => {
+    const batch = entries.filter((entry) => {
+      const key = pullRequestEntryKey(entry);
+      if (entry.state !== "open" || pending.current.has(key)) return false;
+      pending.current.add(key);
+      return true;
+    });
+    if (batch.length === 0) return;
+    setClosingKeys(new Set(pending.current));
+    const failures: string[] = [];
+    const outcomes = await Promise.all(
+      batch.map(async (entry) => {
+        const result = await runAction({
+          environmentId: entry.environmentId,
+          input: {
+            projectId: entry.projectId,
+            host: entry.host,
+            repository: entry.repository,
+            number: entry.number,
+            action: "close",
+          },
+        });
+        pending.current.delete(pullRequestEntryKey(entry));
+        setClosingKeys(new Set(pending.current));
+        if (result._tag === "Failure") {
+          failures.push(
+            `#${entry.number}: ${readableFailure(squashAtomCommandFailure(result), actionFailureHints(changeRequestTermKind(sourceControlClients.get(entry.provider).changeRequest)).close)}`,
+          );
+          return;
+        }
+        onClosed(entry, result.value);
         return true;
-      });
-      if (batch.length === 0) return;
-      setClosingKeys(new Set(pending.current));
-      let closed = 0;
-      const failures: string[] = [];
-      await Promise.all(
-        batch.map(async (entry) => {
-          try {
-            const result = await runAction({
-              environmentId: entry.environmentId,
-              input: {
-                projectId: entry.projectId,
-                host: entry.host,
-                repository: entry.repository,
-                number: entry.number,
-                action: "close",
-              },
-            });
-            if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-            closed++;
-            onClosed(entry);
-          } catch (failure) {
-            failures.push(
-              `#${entry.number}: ${readableFailure(failure, ACTION_FAILURE_HINTS.close)}`,
-            );
-          } finally {
-            pending.current.delete(pullRequestEntryKey(entry));
-            setClosingKeys(new Set(pending.current));
-          }
-        }),
-      );
-      toastManager.add({
-        type: failures.length > 0 ? "error" : "success",
-        title:
-          failures.length > 0
-            ? `Closed ${closed} of ${batch.length} pull requests`
-            : `Closed ${closed} pull request${closed === 1 ? "" : "s"}`,
-        ...(failures.length > 0 ? { description: failures.slice(0, 3).join("\n") } : {}),
-      });
-    },
-    [onClosed, runAction],
-  );
+      }),
+    );
+    const closed = outcomes.filter(Boolean).length;
+    toastManager.add({
+      type: failures.length > 0 ? "error" : "success",
+      title:
+        failures.length > 0
+          ? m(
+              msg`${plural(
+                { total: batch.length },
+                {
+                  one: part`Closed ${{ closed }} of ${{ total: batch.length }} pull request`,
+                  other: part`Closed ${{ closed }} of ${{ total: batch.length }} pull requests`,
+                },
+              )}`,
+            )
+          : m(
+              msg`${plural(
+                { closed },
+                {
+                  one: part`Closed ${{ closed }} pull request`,
+                  other: part`Closed ${{ closed }} pull requests`,
+                },
+              )}`,
+            ),
+      ...(failures.length > 0 ? { description: failures.slice(0, 3).join("\n") } : {}),
+    });
+  };
   return { close, closingKeys };
 }
 
@@ -244,24 +372,80 @@ export interface PullRequestThreadTask {
   reviewComments?: ReadonlyArray<ReviewCommentContext>;
 }
 
-/** What a hand-off needs to know about the pull request it is handing over. */
+export function writeHandoffToComposer(
+  target: ScopedThreadRef | DraftId,
+  task: PullRequestThreadTask,
+) {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getComposerDraft(target);
+  const next = appendHandoff(
+    { prompt: draft?.prompt ?? "", reviewComments: draft?.reviewComments ?? [] },
+    task,
+  );
+  store.setPrompt(target, next.prompt);
+  store.setReviewComments(target, next.reviewComments);
+}
+
+type PreparedCheckout = Awaited<
+  ReturnType<ReturnType<typeof usePreparePullRequestThreadAction>["run"]>
+>;
+type DraftCheckoutResult = PreparedCheckout | { readonly _tag: "Cancelled" };
+
+/**
+ * Moves the draft opened for a checkout onto it once it is ready, keeping whatever the user
+ * typed meanwhile. A send from that draft waits for this so it starts in the checkout.
+ */
+export function prepareDraftCheckout(
+  draftId: DraftId,
+  projectRef: ScopedProjectRef,
+  mode: "local" | "worktree",
+  checkout: Promise<PreparedCheckout>,
+  signal?: AbortSignal,
+): Promise<DraftCheckoutResult> {
+  const { promise: result, resolve, reject } = Promise.withResolvers<DraftCheckoutResult>();
+  const onAbort = () => resolve({ _tag: "Cancelled" });
+  // A local checkout keeps moving the project's own ref, so its draft waits for it even when dismissed.
+  if (mode === "worktree") signal?.addEventListener("abort", onAbort, { once: true });
+  checkout
+    .then(
+      (prepared) => {
+        signal?.removeEventListener("abort", onAbort);
+        if (!isCurrent() || signal?.aborted) return resolve({ _tag: "Cancelled" });
+        if (prepared._tag === "Failure") return resolve(prepared);
+        const { branch, worktreePath, pullRequest } = prepared.value;
+        // A waiting send resumes right after this and must render the checkout first.
+        flushSync(() =>
+          useComposerDraftStore.getState().setDraftThreadContext(draftId, {
+            branch,
+            worktreePath,
+            envMode: worktreePath === null ? "local" : "worktree",
+            workspaceExplicit: true,
+            // The draft carries the pull request until its first send makes it a thread, which links it.
+            checkoutPullRequest: { url: pullRequest.url, branch },
+          }),
+        );
+        resolve(prepared);
+      },
+      (error) => {
+        signal?.removeEventListener("abort", onAbort);
+        if (!isCurrent() || signal?.aborted) return resolve({ _tag: "Cancelled" });
+        reject(error);
+      },
+    )
+    .catch(reject);
+  const isCurrent = trackPendingDraftCheckout(
+    draftId,
+    projectRef,
+    result.then((prepared) => prepared._tag === "Success"),
+  );
+  return result;
+}
+
 export type PullRequestHandoffDetail = Pick<
   PullRequestDetail,
   "projectId" | "workspaceRoot" | "url"
 >;
 
-/**
- * What the last hand-off wrote into each draft, kept outside React because the panel that wrote it
- * is closed by the time the next one opens. It is how a prompt the reader has since edited is told
- * apart from the one they were handed: only the sentence still exactly as written may be replaced.
- */
-const lastHandoffPromptByDraft = new Map<DraftId, string>();
-
-/**
- * The hand-offs from a pull request into a thread: a question that needs nothing checked out, and
- * a task that needs the branch under the agent's feet first. One `handoff` key holds them all to
- * one at a time, whatever surface pressed the button.
- */
 export function usePullRequestHandoffs({
   environmentId,
   detail,
@@ -274,17 +458,15 @@ export function usePullRequestHandoffs({
     environmentId,
     cwd: detail?.workspaceRoot ?? null,
   });
-  // Which handoff is preparing, keyed so a per-finding button can say "Preparing..." on itself
-  // alone. One at a time whatever the key: they all check the same pull request out.
+  // Serialize all handoffs because they check out the same pull request.
   const [handoff, setHandoff] = useState<string | null>(null);
+  // Prompt links hand over a URL alone, so the URL is what names the host.
+  const terminology = (
+    (detail && sourceControlClients.findByChangeRequestUrl(detail.url)) ||
+    sourceControlClients.get(undefined)
+  ).changeRequest;
 
-  /**
-   * Opens a thread on this project and leaves the task in its composer for the reader to send.
-   *
-   * Nothing is checked out: asking a question is not a reason to move somebody's working tree or
-   * to make a worktree they did not ask for. The two hand-offs that do need the code call this
-   * after preparing it, so there is one path from "a task" to "a thread holding it".
-   */
+  // Questions must not change checkouts or create worktrees.
   const openThreadWithTask = async (
     projectRef: ReturnType<typeof scopeProjectRef>,
     task: PullRequestThreadTask | null,
@@ -297,33 +479,11 @@ export function usePullRequestHandoffs({
         () => null,
       ));
     if (session === null) return null;
-    const store = useComposerDraftStore.getState();
     if (task === null) return session;
-    // The latest press is the ask: it takes over what an earlier hand-off left, prompt and chips
-    // both, rather than stacking a second one under the first. What the reader typed themselves
-    // survives — the composer they are handed is not always a fresh one, and a prompt they have
-    // since edited is theirs rather than the hand-off's.
-    const draft = store.getComposerDraft(session.draftId);
-    const existingComments = draft?.reviewComments ?? [];
-    const prompt = handoffPrompt(
-      {
-        prompt: draft?.prompt ?? "",
-        lastHandoffPrompt: lastHandoffPromptByDraft.get(session.draftId),
-      },
-      task.prompt,
-    );
-    // Remember the hand-off's own contribution, not the merged prompt: only that sentence is
-    // this session's to take back next time, and the reader's text around it is not.
-    lastHandoffPromptByDraft.set(session.draftId, task.prompt);
-    store.setPrompt(session.draftId, prompt);
-    store.setReviewComments(
-      session.draftId,
-      handoffReviewComments(existingComments, task.reviewComments ?? []),
-    );
+    writeHandoffToComposer(session.draftId, task);
     return session;
   };
 
-  /** A question about the change, which needs a thread and nothing else. */
   const startAsk = async (kind: string, task: PullRequestThreadTask) => {
     if (!detail || handoff !== null) return;
     setHandoff(kind);
@@ -333,128 +493,147 @@ export function usePullRequestHandoffs({
     if (opened === null) {
       toastManager.add({
         type: "error",
-        title: "Could not open a thread",
-        description: "Try again from the project, or open a thread first.",
+        title: m(msg("Could not open a thread")),
+        description: m(msg("Try again from the project, or open a thread first.")),
       });
       return;
     }
     toastManager.add({
       type: "success",
-      title: "Asked in a thread",
-      // "Ask" leaves the composer empty on purpose, so saying the question is in it would send
-      // the reader looking for something that is not there. The chips are what landed.
+      title: m(msg("Asked in a thread")),
       description:
         task.prompt.length > 0
-          ? "The question is in the composer — read it over, then send."
-          : "The pull request is in the composer — type your question, then send.",
+          ? m(msg("The question is in the composer. Read it over, then send."))
+          : m(
+              msg`The ${select(
+                { term: changeRequestTermKind(terminology) },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )} is in the composer. Type your question, then send.`,
+            ),
     });
   };
 
-  // Every handoff works the same way: check the pull request out into its own worktree, open a
-  // thread there, and — when it carries a task — put that in the composer for the user to read
-  // before sending. Checking out is the whole point of the ones that carry nothing.
   const startHandoff = async (
     kind: string,
     task: PullRequestThreadTask | null,
-    // A worktree leaves whatever is open alone, which is why it is the default. Checking out in
-    // the repository itself is what you want when the point is to run the thing where you
-    // already work — and it moves the branch under everything else that is open there.
     mode: "worktree" | "local" = "worktree",
   ) => {
     if (!detail || handoff !== null) return;
     setHandoff(kind);
-    // The menu closes on the press and takes its "Preparing..." label with it, so this is the
-    // only thing answering for the checkout. It carries no timeout of its own: a loading toast
-    // never expires, and an explicit one would survive the update and pin the result on screen.
+    // Dismissing the loading toast cancels the handoff before it touches a draft.
+    const cancel = new AbortController();
+    // Explicit timeouts survive toast updates and would pin the result after loading.
     const toastId = toastManager.add({
       type: "loading",
-      title: "Preparing the pull request checkout...",
+      title: m(
+        msg`Preparing the ${select(
+          { term: changeRequestTermKind(terminology) },
+          {
+            mr: "merge request",
+            cr: "change request",
+            other: "pull request",
+          },
+        )} checkout...`,
+      ),
+      onClose: () => {
+        cancel.abort();
+      },
     });
     const projectRef = scopeProjectRef(environmentId, detail.projectId);
-    // The thread is opened before the checkout rather than after it, because the project's setup
-    // script only runs for a checkout that knows which thread it is for — and a worktree with no
-    // dependencies installed is not something anyone can test.
+    // Checkout setup requires the thread to exist first.
     const opened = await newThread(projectRef).then(
       (session) => session,
       () => null,
     );
+    if (cancel.signal.aborted) {
+      setHandoff(null);
+      return;
+    }
     if (opened === null) {
       setHandoff(null);
-      // Without a thread there is nowhere for the checkout to belong: its setup script would not
-      // run and its task would have no composer to land in. Better to stop before touching the
-      // working tree than to prepare a worktree nobody asked for.
       toastManager.update(toastId, {
         type: "error",
-        title: "Could not open a thread for the checkout",
-        description: "Try again from the project, or open a thread first.",
+        title: m(msg("Could not open a thread for the checkout")),
+        description: m(msg("Try again from the project, or open a thread first.")),
       });
       return;
     }
-    const prepared = await prepareThread.run({
+    const checkout = prepareThread.run({
       reference: detail.url,
       mode,
       threadId: opened.threadId,
     });
-    if (prepared._tag === "Failure") {
-      setHandoff(null);
-      // The server says what to do about it — that the branch is already checked out in the main
-      // repository, say — and that sentence is the only way out of the failure.
-      const detailMessage =
-        prepareThread.error instanceof Error ? prepareThread.error.message : null;
-      toastManager.update(toastId, {
-        type: "error",
-        title: "Could not prepare the pull request checkout",
-        ...(detailMessage ? { description: detailMessage } : {}),
-      });
-      return;
-    }
-    // The same thread again, now that there is somewhere to point it at. A local checkout has
-    // no worktree of its own, so the thread runs where the repository already is.
-    const pointed = await newThread(projectRef, {
-      branch: prepared.value.branch,
-      worktreePath: prepared.value.worktreePath,
-      envMode: prepared.value.worktreePath === null ? "local" : "worktree",
-    }).then(
-      (session) => session !== null,
-      () => false,
+    const prepared = await prepareDraftCheckout(
+      opened.draftId,
+      projectRef,
+      mode,
+      checkout,
+      cancel.signal,
     );
-    if (!pointed) {
-      setHandoff(null);
-      // The checkout is on disk; only the thread failed to move onto it. Writing the task now
-      // would send the agent at whatever the thread was already open on — which is the one
-      // outcome worth stopping for, since it reads as success and is not.
+    if (cancel.signal.aborted || prepared._tag === "Cancelled") {
+      if (!cancel.signal.aborted) toastManager.close(toastId);
+      // Dismissal frees the draft, but the server checkout runs on and a retry would race it.
+      void checkout.then(
+        () => setHandoff(null),
+        () => setHandoff(null),
+      );
+      return;
+    }
+    setHandoff(null);
+    if (prepared._tag === "Failure") {
       toastManager.update(toastId, {
         type: "error",
-        title: "Checked out, but the thread stayed where it was",
-        description: `The checkout is ready on \`${prepared.value.branch}\`. Point a thread at it from the branch picker, then ask again.`,
+        title: m(
+          msg`Could not prepare the ${select(
+            { term: changeRequestTermKind(terminology) },
+            {
+              mr: "merge request",
+              cr: "change request",
+              other: "pull request",
+            },
+          )} checkout`,
+        ),
+        description: checkoutFailureDescription(
+          isAtomCommandInterrupted(prepared) ? undefined : squashAtomCommandFailure(prepared),
+        ),
       });
       return;
     }
-    // Released here whatever happened next: a loading toast never expires on its own, so leaving
-    // this set would spin forever and lock every handoff behind it until a reload.
-    setHandoff(null);
-    // A worktree that was already there and had been worked in keeps whatever it holds, so the
-    // thread opens on older code than the pull request carries. Said once, in place of the
-    // success, because everything else about the handoff did happen.
-    const staleCheckoutToast = {
-      type: "warning",
-      title: "Checked out, but not on the latest commits",
-      description:
-        "The checkout could not be moved onto the pull request's latest commits, so the code there is older than the pull request. Uncommitted work or local commits keep it where it is.",
-    } as const;
     if (task === null) {
       toastManager.update(
         toastId,
         prepared.value.isOnPullRequestHead
           ? {
               type: "success",
-              title: mode === "local" ? "Checked out here" : "Checked out",
+              title: mode === "local" ? m(msg("Checked out here")) : m(msg("Checked out")),
               description:
                 mode === "local"
-                  ? "This repository is on the pull request's branch, with a thread open on it."
-                  : "The pull request is in its own worktree, with a thread open on it.",
+                  ? m(
+                      msg`This repository is on the ${select(
+                        { term: changeRequestTermKind(terminology) },
+                        {
+                          mr: "merge request",
+                          cr: "change request",
+                          other: "pull request",
+                        },
+                      )}'s branch, with a thread open on it.`,
+                    )
+                  : m(
+                      msg`The ${select(
+                        { term: changeRequestTermKind(terminology) },
+                        {
+                          mr: "merge request",
+                          cr: "change request",
+                          other: "pull request",
+                        },
+                      )} is in its own worktree, with a thread open on it.`,
+                    ),
             }
-          : staleCheckoutToast,
+          : offHeadPullRequestCheckoutToast(terminology),
       );
       return;
     }
@@ -464,10 +643,10 @@ export function usePullRequestHandoffs({
       prepared.value.isOnPullRequestHead
         ? {
             type: "success",
-            title: "Checkout ready",
-            description: "The task is in the composer — read it over, then send.",
+            title: m(msg("Checkout ready")),
+            description: m(msg("The task is in the composer. Read it over, then send.")),
           }
-        : staleCheckoutToast,
+        : offHeadPullRequestCheckoutToast(terminology),
     );
   };
 

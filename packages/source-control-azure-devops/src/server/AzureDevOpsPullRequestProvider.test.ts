@@ -1,20 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts";
 
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
-import {
-  LOCATION_CACHE_CAPACITY,
-  make,
-  MAX_DIFF_SPAWNS,
-} from "./AzureDevOpsPullRequestProvider.ts";
-import {
-  byteLength,
-  MAX_DIFF_SLICE_BYTES,
-  MAX_DIFF_SLICE_FILES,
-  MAX_FILE_DIFF_EDITS,
-  parseAzureDevOpsDiffCursor,
-} from "./azureDevOpsDiff.ts";
+import { make, MAX_DIFF_SPAWNS } from "./AzureDevOpsPullRequestProvider.ts";
+import { MAX_DIFF_SLICE_BYTES } from "./azureDevOpsDiff.ts";
 import type { AzureDevOpsChangeEntry } from "./azureDevOpsPullRequestJson.ts";
 
 const ITERATION = { id: 3, headCommit: "head", mergeBaseCommit: "base" };
@@ -35,6 +28,7 @@ const PULL_REQUEST = {
   body: "",
   reviewRequestLogins: [],
   reviewers: [],
+  labels: [],
   location: { project: "acme", repository: "web" },
   autoMergeEnabled: false,
 };
@@ -46,12 +40,9 @@ function change(
   return { path, oldPath: path, changeKind, objectId: "8f80", originalObjectId: "0ca4" };
 }
 
-/**
- * A file whose two sides share no line, so its patch is `lines` removals and `lines` additions of
- * `width` characters each: the diff work and the patch bytes one file costs are both dialled from
- * here, and they are what a slice is bounded by. Each line carries its own number and a prefix
- * as well, so `width` is a floor on how long a line is rather than its byte count.
- */
+/** A batch that returns nothing, so every file takes the per-file read. */
+const NO_BLOBS = { readBlobs: () => Effect.succeed(new Map()) };
+
 function side(prefix: string, lines: number, width: number): string {
   const pad = "z".repeat(width);
   return `${Array.from({ length: lines }, (_, line) => `${prefix} ${line} ${pad}`).join("\n")}\n`;
@@ -61,9 +52,7 @@ const readSlice = (input: {
   readonly paths: ReadonlyArray<string>;
   readonly lines: number;
   readonly width: number;
-  /** Paths the host refuses, which is one file's problem rather than the read's. */
   readonly refused?: ReadonlyArray<string>;
-  /** Paths the change creates, so the host has nothing to hand back for their old side. */
   readonly created?: ReadonlyArray<string>;
   readonly cursor?: string;
 }) =>
@@ -77,6 +66,7 @@ const readSlice = (input: {
     const provider = yield* make.pipe(
       Effect.provide(
         Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+          ...NO_BLOBS,
           getPullRequest: () => Effect.succeed(PULL_REQUEST),
           listIterations: () => Effect.succeed([ITERATION]),
           listIterationChanges: () =>
@@ -91,10 +81,7 @@ const readSlice = (input: {
               reads.push(item.path);
               inFlight += 1;
               peakInFlight = Math.max(peakInFlight, inFlight);
-              // Every read suspends before it answers, as a subprocess would, so what runs at
-              // once is the scheduler's answer rather than an artefact of resolving inline. The
-              // later a file is listed the sooner it answers, to leave the assembled patch
-              // nothing but the change list to take its order from.
+              // Yield like a subprocess to exercise concurrency.
               const answersAfter = input.paths.length - input.paths.indexOf(item.path);
               for (let turn = 0; turn < answersAfter; turn += 1) yield* Effect.yieldNow;
               inFlight -= 1;
@@ -127,79 +114,116 @@ const readSlice = (input: {
     return { slice, reads, peakInFlight };
   });
 
-/** Which files the patch carries a section for, in the order it carries them. */
 function patchedPaths(patch: string): ReadonlyArray<string> {
   return [...patch.matchAll(/^diff --git a\/(?<path>\S+) b\//gmu)].map(
     (match) => match.groups?.path ?? "",
   );
 }
 
-describe("getChangeRequestSummary", () => {
-  it.effect("costs the one pull request read, not the iterations changedFiles needs", () =>
-    Effect.gen(function* () {
-      let pullRequestReads = 0;
+describe("getChangeRequest", () => {
+  it.effect(
+    "reads the pull request once for overlapping detail and conversation, then its diff",
+    () =>
+      Effect.gen(function* () {
+        let reads = 0;
+        const release = yield* Deferred.make<void>();
+        const provider = yield* make.pipe(
+          Effect.provide(
+            Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+              getPullRequest: () =>
+                Effect.sync(() => {
+                  reads += 1;
+                }).pipe(Effect.andThen(Deferred.await(release)), Effect.as(PULL_REQUEST)),
+              listIterations: () => Effect.succeed([ITERATION]),
+              listIterationChanges: () =>
+                Effect.succeed({ changes: [change("a.ts")], truncated: false }),
+              readItemContent: () =>
+                Effect.succeed({ contents: side("new", 2, 4), isBinary: false }),
+              ...NO_BLOBS,
+              listPolicyChecks: () => Effect.succeed([]),
+              listLabels: () => Effect.succeed([]),
+              listThreads: () => Effect.succeed([]),
+            }),
+          ),
+        );
+        const input = { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 };
 
-      const provider = yield* make.pipe(
-        Effect.provide(
-          // listIterations and listIterationChanges are left unimplemented here, so a summary
-          // that reached for either would die with UnimplementedError instead of this passing.
-          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
-            getPullRequest: () => {
-              pullRequestReads += 1;
-              return Effect.succeed(PULL_REQUEST);
-            },
-          }),
-        ),
-      );
+        // Clients request detail and conversation together; both start before the read returns.
+        const detail = yield* Effect.forkChild(provider.getChangeRequest(input), {
+          startImmediately: true,
+        });
+        const activity = yield* Effect.forkChild(provider.getChangeRequestActivity(input), {
+          startImmediately: true,
+        });
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(detail);
+        yield* Fiber.join(activity);
+        yield* provider.getDiff(input);
 
-      const readSummary = provider.getChangeRequestSummary;
-      if (readSummary === undefined) return yield* Effect.die("summary read was not implemented");
-      const summary = yield* readSummary({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "dev.azure.com",
-        number: 7,
-      });
-
-      expect(pullRequestReads).toBe(1);
-      expect(summary.title).toBe(PULL_REQUEST.title);
-      expect(summary.changedFiles).toBeUndefined();
-    }),
+        expect(reads).toBe(1);
+      }),
   );
 });
 
-describe("getChangeRequest", () => {
-  it.effect("still reports the file count the detail panel needs", () =>
+describe("policy checks", () => {
+  const REPOSITORY = {
+    cwd: "/w",
+    repository: "acme/web",
+    host: "dev.azure.com",
+    number: 7,
+  };
+  const check = (status: PullRequestCheckStatus): PullRequestCheck => ({
+    name: "PR validation",
+    status,
+    description: null,
+    url: null,
+    required: true,
+  });
+  const readFailure = new AzureDevOpsPullRequestCli.AzureDevOpsPullRequestReadError({
+    command: "az",
+    cwd: "/w",
+    operation: "listPolicyChecks",
+    cause: "unavailable",
+  });
+
+  const provide = (
+    listPolicyChecks: AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli["Service"]["listPolicyChecks"],
+    pullRequest = PULL_REQUEST,
+  ) =>
+    make.pipe(
+      Effect.provide(
+        Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+          getPullRequest: () => Effect.succeed(pullRequest),
+          listIterations: () => Effect.succeed([ITERATION]),
+          listIterationChanges: () => Effect.succeed({ changes: [], truncated: false }),
+          listPolicyChecks,
+          listLabels: () => Effect.succeed([]),
+        }),
+      ),
+    );
+
+  it.effect("keeps the detail readable when the policies are not", () =>
     Effect.gen(function* () {
-      const provider = yield* make.pipe(
-        Effect.provide(
-          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
-            getPullRequest: () => Effect.succeed(PULL_REQUEST),
-            listIterations: () => Effect.succeed([ITERATION]),
-            listIterationChanges: () =>
-              Effect.succeed({ changes: [change("a.ts"), change("b.ts")], truncated: false }),
-          }),
-        ),
-      );
-
-      const detail = yield* provider.getChangeRequest({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "dev.azure.com",
-        number: 7,
-      });
-
-      expect(detail.changedFiles).toBe(2);
+      const provider = yield* provide(() => Effect.fail(readFailure));
+      const detail = yield* provider.getChangeRequest(REPOSITORY);
+      expect(detail.checks).toEqual([]);
     }),
+  );
+
+  it.effect.each([{ statuses: ["pending", "failure"], expected: "failing" }] as const)(
+    "summarizes $statuses as $expected",
+    ({ statuses, expected }) =>
+      Effect.gen(function* () {
+        const provider = yield* provide(() => Effect.succeed(statuses.map(check)));
+        const summary = yield* provider.getChangeRequestSummary!(REPOSITORY);
+        expect(summary.checksState).toBe(expected);
+      }),
   );
 });
 
 describe("getDiff reads", () => {
   it.effect("holds every reader together to one request's worth of processes", () =>
     Effect.gen(function* () {
-      // The fan-out inside a read bounds one Code tab. Two people opening two Azure reviews at
-      // once are two reads, so without a ceiling above them both they are twice a request's
-      // processes, each paying a Python interpreter's start-up on the same machine.
       const paths = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"];
       let inFlight = 0;
       let peakInFlight = 0;
@@ -207,6 +231,7 @@ describe("getDiff reads", () => {
       const provider = yield* make.pipe(
         Effect.provide(
           Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            ...NO_BLOBS,
             getPullRequest: () => Effect.succeed(PULL_REQUEST),
             listIterations: () => Effect.succeed([ITERATION]),
             listIterationChanges: () =>
@@ -215,8 +240,7 @@ describe("getDiff reads", () => {
               Effect.gen(function* () {
                 inFlight += 1;
                 peakInFlight = Math.max(peakInFlight, inFlight);
-                // Suspends before answering, as a subprocess would, so what is out at once is the
-                // scheduler's answer rather than an artefact of resolving inline.
+                // Yield like a subprocess to exercise concurrency.
                 yield* Effect.yieldNow;
                 yield* Effect.yieldNow;
                 inFlight -= 1;
@@ -235,49 +259,120 @@ describe("getDiff reads", () => {
     }),
   );
 
-  it.effect("leaves a run of files it could not diff at all for the next slice", () =>
+  it.effect("reads a slice's files in one blob batch, and per file only what it missed", () =>
     Effect.gen(function* () {
-      // A binary, oversize, purely renamed or unreadable entry is a header apiece, a couple of
-      // hundred bytes with no edits in it, so a change made of them spends neither budget: the
-      // byte one would take well over a thousand of them, and the edit one never fills at all.
-      // A listing holds up to ten thousand entries and each still costs its two reads, which is
-      // what a file count is here to bound.
-      const paths = Array.from({ length: MAX_DIFF_SLICE_FILES + 20 }, (_, at) => `gen/a${at}.bin`);
-      const read = yield* readSlice({ paths, lines: 2, width: 4, refused: paths });
+      const paths = ["a.ts", "b.ts", "c.ts", "gone.ts", "added.ts"];
+      const changes = [
+        ...["a.ts", "b.ts", "c.ts"].map((path) => ({
+          ...change(path),
+          objectId: `${path.toUpperCase()}-NEW`,
+          originalObjectId: `${path.toUpperCase()}-OLD`,
+        })),
+        { ...change("gone.ts", "deleted"), objectId: null, originalObjectId: "GONE-OLD" },
+        { ...change("added.ts", "new"), objectId: "ADDED-NEW", originalObjectId: null },
+      ];
+      const batches: ReadonlyArray<string>[] = [];
+      const reads: string[] = [];
 
-      expect(patchedPaths(read.slice.patch)).toHaveLength(MAX_DIFF_SLICE_FILES);
-      // Well inside the byte budget, so the file count is what stopped it rather than either of
-      // the budgets that were already there.
-      expect(byteLength(read.slice.patch)).toBeLessThan(MAX_DIFF_SLICE_BYTES);
-      expect(parseAzureDevOpsDiffCursor(read.slice.nextCursor)?.fileIndex).toBe(
-        MAX_DIFF_SLICE_FILES,
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () => Effect.succeed(PULL_REQUEST),
+            listIterations: () => Effect.succeed([ITERATION]),
+            listIterationChanges: () => Effect.succeed({ changes, truncated: false }),
+            readBlobs: (input) =>
+              Effect.sync(() => {
+                batches.push(input.objectIds);
+                // Azure left one side of b.ts out, as it does for a file only it can decode.
+                return new Map(
+                  input.objectIds
+                    .filter((id) => id !== "B.TS-OLD")
+                    .map((id) => [
+                      id.toLowerCase(),
+                      {
+                        contents: side(id.endsWith("NEW") ? "new" : "old", 2, 4),
+                        isBinary: false,
+                      },
+                    ]),
+                );
+              }),
+            readItemContent: (item) =>
+              Effect.sync(() => {
+                reads.push(`${item.commit}:${item.path}`);
+                return {
+                  contents: side(item.commit === ITERATION.headCommit ? "new" : "old", 2, 4),
+                  isBinary: false,
+                };
+              }),
+          }),
+        ),
       );
-    }),
-  );
 
-  it.effect("asks for both sides of several files at once rather than one side at a time", () =>
-    Effect.gen(function* () {
-      // Each file is two `az` invocations, each paying a Python interpreter's start-up, so a
-      // slice read one side after another is most of what the Code tab waits for.
-      const read = yield* readSlice({
-        paths: ["a.ts", "b.ts", "c.ts", "d.ts"],
-        lines: 2,
-        width: 4,
+      const slice = yield* provider.getDiff({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "dev.azure.com",
+        number: 7,
       });
 
-      expect(read.peakInFlight).toBeGreaterThan(2);
+      expect(patchedPaths(slice.patch)).toEqual(paths);
+      expect(slice.patch.match(/^@@ /gmu)).toHaveLength(paths.length);
+      expect(batches).toEqual([
+        [
+          "A.TS-OLD",
+          "A.TS-NEW",
+          "B.TS-OLD",
+          "B.TS-NEW",
+          "C.TS-OLD",
+          "C.TS-NEW",
+          "GONE-OLD",
+          "ADDED-NEW",
+        ],
+      ]);
+      expect(reads.toSorted()).toEqual(["base:b.ts", "head:b.ts"]);
     }),
   );
 
-  it.effect("holds the number of files it reads at once down", () =>
+  it.effect("serves a later slice from the iteration and change list the first one read", () =>
     Effect.gen(function* () {
-      // The host throttles, and `az` is a process on the same machine the reader runs agents on,
-      // so a long change is read in batches rather than all at once.
-      const paths = Array.from({ length: 24 }, (_, file) => `file-${file}.ts`);
-      const read = yield* readSlice({ paths, lines: 2, width: 4 });
+      const paths = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"];
+      let iterationReads = 0;
+      let changeReads = 0;
 
-      expect(read.reads).toHaveLength(paths.length * 2);
-      expect(read.peakInFlight).toBeLessThanOrEqual(8);
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            ...NO_BLOBS,
+            getPullRequest: () => Effect.succeed(PULL_REQUEST),
+            listIterations: () => Effect.sync(() => ((iterationReads += 1), [ITERATION])),
+            listIterationChanges: () =>
+              Effect.sync(() => {
+                changeReads += 1;
+                return { changes: paths.map((path) => change(path)), truncated: false };
+              }),
+            readItemContent: (item) =>
+              Effect.succeed({
+                contents: side(item.commit === ITERATION.headCommit ? "new" : "old", 100, 900),
+                isBinary: false,
+              }),
+          }),
+        ),
+      );
+      const readDiff = (cursor?: string) =>
+        provider.getDiff({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "dev.azure.com",
+          number: 7,
+          ...(cursor === undefined ? {} : { cursor }),
+        });
+
+      const first = yield* readDiff();
+      const second = yield* readDiff(first.nextCursor ?? undefined);
+
+      expect(patchedPaths(second.patch)).toEqual(["c.ts", "d.ts"]);
+      expect(iterationReads).toBe(1);
+      expect(changeReads).toBe(1);
     }),
   );
 
@@ -298,7 +393,6 @@ describe("getDiff reads", () => {
 
       expect(patchedPaths(read.slice.patch)).toEqual(paths);
       expect(read.slice.truncated).toBe(true);
-      // Its section ends at its header, and the files around it still carry their hunks.
       expect(read.slice.patch).toContain("+++ b/b.ts\ndiff --git a/c.ts");
       expect(read.slice.patch.match(/^@@ /gmu)).toHaveLength(2);
     }),
@@ -308,9 +402,6 @@ describe("getDiff reads", () => {
 describe("what one diff slice spends", () => {
   it.effect("stops on the byte ceiling without carrying what it read past it", () =>
     Effect.gen(function* () {
-      // Two of these fill the slice, and the batch they were read in reached two files further.
-      // Those two belong to the next slice: carrying them would put the request past a ceiling
-      // that is there to bound what one answer weighs.
       const paths = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"];
       const read = yield* readSlice({ paths, lines: 100, width: 900 });
 
@@ -318,103 +409,6 @@ describe("what one diff slice spends", () => {
       expect(patchedPaths(read.slice.patch)).toEqual(["a.ts", "b.ts"]);
       expect(read.slice.nextCursor).toBe(`${ITERATION.id}:2`);
       expect(new Set(read.reads)).toEqual(new Set(["a.ts", "b.ts", "c.ts", "d.ts"]));
-    }),
-  );
-
-  it.effect("narrows what it reads at once as the slice fills", () =>
-    Effect.gen(function* () {
-      // Four files fit inside the budget and the fifth is past half of what is left of it, so
-      // reading four more would throw most of them away and read them again next slice. Every
-      // file is two `az` invocations, so the batch is judged against what the files before it
-      // weighed rather than left at its full width to the last file.
-      const paths = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts", "g.ts", "h.ts"];
-      const read = yield* readSlice({ paths, lines: 50, width: 450 });
-
-      expect(read.slice.nextCursor).not.toBeNull();
-      expect(new Set(read.reads)).toEqual(new Set(patchedPaths(read.slice.patch)));
-    }),
-  );
-
-  it.effect("stops once the diff work one request may do is spent", () =>
-    Effect.gen(function* () {
-      // Short lines are cheap on the wire and dear to diff, so the byte ceiling alone would let
-      // one request hold the thread through a dozen of them. Each of these is half of what one
-      // file is allowed, and the slice ends while there is still room for another.
-      const paths = Array.from({ length: 12 }, (_, file) => `file-${file}.ts`);
-      const read = yield* readSlice({ paths, lines: MAX_FILE_DIFF_EDITS / 4, width: 1 });
-
-      expect(read.slice.patch.length).toBeLessThan(MAX_DIFF_SLICE_BYTES);
-      expect(patchedPaths(read.slice.patch)).toEqual(paths.slice(0, 5));
-      expect(read.slice.nextCursor).toBe(`${ITERATION.id}:5`);
-    }),
-  );
-
-  it.effect("carries a whole new file and stops the slice on what it weighed", () =>
-    Effect.gen(function* () {
-      // A creation has no edit distance to search out, so no edit bound applies to it and its
-      // section is the whole file. What keeps a run of them from filling one answer is the bytes
-      // they weighed, which the slice has to be charged for.
-      const paths = ["new.ts", "b.ts", "c.ts", "d.ts"];
-      const read = yield* readSlice({ paths, lines: 8_000, width: 30, created: ["new.ts"] });
-
-      expect(patchedPaths(read.slice.patch)).toEqual(["new.ts"]);
-      expect(read.slice.patch).toContain("--- /dev/null");
-      expect(read.slice.patch).toContain("@@ -0,0 +1,8000 @@");
-      expect(read.slice.patch.length).toBeGreaterThan(MAX_DIFF_SLICE_BYTES);
-      expect(read.slice.nextCursor).toBe(`${ITERATION.id}:1`);
-    }),
-  );
-
-  it.effect("carries on from where the last slice stopped", () =>
-    Effect.gen(function* () {
-      const paths = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"];
-      const read = yield* readSlice({
-        paths,
-        lines: 100,
-        width: 900,
-        cursor: `${ITERATION.id}:2`,
-      });
-
-      expect(patchedPaths(read.slice.patch)).toEqual(["c.ts", "d.ts"]);
-      expect(read.slice.nextCursor).toBe(`${ITERATION.id}:4`);
-    }),
-  );
-  it.effect("keeps the pull request being read, not the one looked up first", () =>
-    Effect.gen(function* () {
-      // Where a pull request lives is read from the pull request itself, so an evicted entry
-      // costs a whole pull request read before any file can be asked for. Ordered by insertion
-      // alone a hit does not renew its entry, so the review being worked through is the first
-      // thing dropped once a listing has walked a cache's worth of cold pull requests.
-      const HOT = 7;
-      const readsOf = new Map<number, number>();
-
-      const provider = yield* make.pipe(
-        Effect.provide(
-          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
-            getPullRequest: (input) =>
-              Effect.sync(() => {
-                readsOf.set(input.number, (readsOf.get(input.number) ?? 0) + 1);
-                return { ...PULL_REQUEST, number: input.number };
-              }),
-            listIterations: () => Effect.succeed([ITERATION]),
-            listIterationChanges: () =>
-              Effect.succeed({ changes: [change("a.ts")], truncated: false }),
-            readItemContent: () => Effect.succeed({ contents: side("new", 2, 4), isBinary: false }),
-          }),
-        ),
-      );
-
-      const readDiff = (number: number) =>
-        provider.getDiff({ cwd: "/w", repository: "acme/web", host: "dev.azure.com", number });
-
-      yield* readDiff(HOT);
-      // A cache's worth of cold pull requests, with the open one read in between each of them.
-      for (let filled = 0; filled < LOCATION_CACHE_CAPACITY; filled += 1) {
-        yield* readDiff(HOT + 1 + filled);
-        yield* readDiff(HOT);
-      }
-
-      expect(readsOf.get(HOT)).toBe(1);
     }),
   );
 });

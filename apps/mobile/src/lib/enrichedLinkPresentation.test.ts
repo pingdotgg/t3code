@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { ComposerContextId, ReviewCommentContextRecord } from "@t3tools/contracts";
-import {
-  enrichedContextLinkPresentation,
-  enrichedLinkVariantPattern,
-  enrichedSkillLinkRegex,
-  enrichedSkillReference,
-  ENRICHED_INLINE_FILE_LINK_REGEX,
-} from "./enrichedLinkPresentation";
+import type { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ENRICHED_INLINE_FILE_LINK_REGEX, threadChipTargets } from "./enrichedLinkPresentation";
 
 describe("Enriched link presentation", () => {
   it("recognizes file-shaped code without turning commands or URLs into links", () => {
@@ -16,97 +10,77 @@ describe("Enriched link presentation", () => {
       "/tmp/report.md",
       "C:\\repo\\app.tsx",
       "app.tsx:12:3",
+      "src/http.ts:42-64",
+      "http.ts:42-64",
+      "src/a.ts#L10-L20",
+      "a.ts#L10-L20",
+      "app/(auth)/login/page.tsx",
+      "src/routes/[id]/+page.svelte",
+      "app/routes/posts.$id.tsx",
+      "node_modules/@scope/pkg/index.js",
+      "+page.svelte:42",
+      "[id].tsx:10:2",
+      "posts.$id.tsx:18-24",
+      "(auth).tsx:5",
     ]) {
       expect(ENRICHED_INLINE_FILE_LINK_REGEX.test(path), path).toBe(true);
     }
     for (const text of [
       "npm run dev",
       "port:3000",
+      "port:3000-3010",
       "TODO:12",
       "example.com",
       "https://example.com/app.tsx",
       "x + y",
       "README.md",
+      "Dockerfile",
+      "docker/Dockerfiles",
       "/app/settings",
+      "src/a.ts#section",
+      "src/a.ts#L10-L20-extra",
+      "me@example.com:80",
+      "+page.svelte",
     ]) {
       expect(ENRICHED_INLINE_FILE_LINK_REGEX.test(text), text).toBe(false);
     }
   });
 
-  it("only recognizes complete known skill names and escapes their punctuation", () => {
-    const regex = enrichedSkillLinkRegex([{ name: "check" }, { name: "check.mobile" }]);
-    expect(regex?.exec("Try $check.mobile next")?.[0]).toBe("$check.mobile");
-    expect(regex?.exec("Try $check-mobile next")).toBeNull();
-    expect(regex?.exec("Try $checkXmobile next")).toBeNull();
-    expect(regex?.exec("prefix$check next")).toBeNull();
-    expect(enrichedSkillLinkRegex([])).toBeNull();
-  });
-  it.each(["$", "€", "£", "¥", "₹", "₩", "₿", "𑿝"])(
-    "recognizes and presents known skills with %s while rejecting adjacent tokens",
-    (sigil) => {
-      const skills = [{ name: "check", displayName: "Check" }];
-      const regex = enrichedSkillLinkRegex(skills)!;
-      expect(regex.exec(`Try ${sigil}check now`)?.[0]).toBe(`${sigil}check`);
-      expect(enrichedSkillReference(`${sigil}check`, skills)).toBe(skills[0]);
-      expect(regex.test(`prefix${sigil}check`)).toBe(false);
-      expect(regex.test(`${sigil}check-extra`)).toBe(false);
-      expect(regex.test(`${sigil}unknown`)).toBe(false);
-      expect(regex.test(`${sigil}${sigil}check`)).toBe(false);
-    },
-  );
-  it("matches only the complete URL, including literal regex metacharacters", () => {
-    const url = "file:///workspace/app[1].tsx?line=3+4";
-    const pattern = new RegExp(enrichedLinkVariantPattern(url));
-    expect(pattern.test(url)).toBe(true);
-    expect(pattern.test(`${url}/child`)).toBe(false);
-    expect(pattern.test("file:///workspace/app1Xtsx?line=34")).toBe(false);
-  });
-
-  it("uses context identity for PR status even when labels are identical", () => {
-    const record: ReviewCommentContextRecord = {
-      version: 1,
-      contextId: "review_1" as ComposerContextId,
-      kind: "review-comment",
-      label: "Review",
-      sectionId: "pull-request:7",
-      sectionTitle: "Review",
-      filePath: "app.tsx",
-      startIndex: 0,
-      endIndex: 1,
-      rangeLabel: "line 1",
-      text: "Comment",
-      diff: "",
-      pullRequest: {
-        number: 7,
-        title: "Review",
-        url: "https://github.com/example/repo/pull/7",
-        headBranch: "feature",
-        baseBranch: "main",
-        state: "merged",
-        isDraft: false,
+  it("finds each linked thread once and resolves thread records to their own environment", () => {
+    const here = "env-here" as EnvironmentId;
+    const there = "env-there" as EnvironmentId;
+    expect(
+      threadChipTargets(
+        here,
+        "See [A](t3-thread://v1/thread_a), [A again](t3-thread://v1/thread_a), [B](t3-thread://v1/thread_b) and [D](t3-thread://v2/env-there/thread_d).",
+        [
+          {
+            version: 1,
+            contextId: "thr1" as ComposerContextId,
+            kind: "thread",
+            label: "C",
+            environmentId: there,
+            threadId: "thread_c" as ThreadId,
+            title: "C",
+          },
+        ],
+      ),
+    ).toEqual([
+      { href: "t3-thread://v1/thread_a", environmentId: here, threadId: "thread_a", link: true },
+      { href: "t3-thread://v1/thread_b", environmentId: here, threadId: "thread_b", link: true },
+      {
+        href: "t3-thread://v2/env-there/thread_d",
+        environmentId: there,
+        threadId: "thread_d",
+        link: true,
       },
-    };
-    expect(
-      enrichedContextLinkPresentation("t3-context://v1/review-comment/review_1", [record]),
-    ).toEqual({ color: "#8a70dd", icon: "git" });
-    expect(
-      enrichedContextLinkPresentation("t3-context://v1/review-comment/review_2", [record]),
-    ).toEqual({ color: "#8a70dd", icon: "markdown" });
-  });
-
-  it("retains recognizable presentation for unavailable and future context kinds", () => {
-    expect(enrichedContextLinkPresentation("t3-context://v1/terminal/missing")).toEqual({
-      color: "#009f6e",
-      icon: "bash",
-    });
-    expect(enrichedContextLinkPresentation("t3-context://v1/skill/missing")).toEqual({
-      color: "#b261be",
-      icon: "mcp",
-    });
-    expect(enrichedContextLinkPresentation("t3-context://v1/future/missing")).toEqual({
-      color: "#0090cd",
-      icon: "default",
-    });
-    expect(enrichedContextLinkPresentation("https://example.com/terminal/missing")).toBeUndefined();
+      {
+        href: "t3-context://v1/thread/thr1",
+        environmentId: there,
+        threadId: "thread_c",
+        link: false,
+      },
+    ]);
+    expect(threadChipTargets(here, "No links here.")).toEqual([]);
   });
 });

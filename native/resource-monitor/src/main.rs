@@ -18,9 +18,13 @@ const INPUT_QUEUE_CAPACITY: usize = 64;
 const MAX_HISTORY_RETAINED_ENTRIES: usize = 20_000;
 const MAX_HISTORY_RETAINED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PROCESS_NAME_BYTES: usize = 1_024;
-const MAX_PROCESS_COMMAND_BYTES: usize = 16 * 1_024;
 const MAX_PROCESS_STATUS_BYTES: usize = 256;
 const HISTORY_CHUNK_SNAPSHOTS: usize = 32;
+const TWO_STAGE_PROCESS_REFRESH: bool = cfg!(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows"
+));
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +71,9 @@ enum Command {
         request_id: String,
     },
     ProcessTable {
+        #[cfg(target_os = "macos")]
+        #[serde(default)]
+        identities: bool,
         version: u32,
         request_id: String,
     },
@@ -74,6 +81,10 @@ enum Command {
         version: u32,
         request_id: String,
         window_ms: u64,
+    },
+    MemoryPressure {
+        version: u32,
+        request_id: String,
     },
     Shutdown {
         version: u32,
@@ -90,6 +101,7 @@ impl Command {
             | Self::SampleNow { version, .. }
             | Self::ProcessTable { version, .. }
             | Self::ReadHistory { version, .. }
+            | Self::MemoryPressure { version, .. }
             | Self::Shutdown { version } => *version,
         }
     }
@@ -110,6 +122,18 @@ struct Capabilities {
     io_bytes: bool,
     process_start_time: bool,
     process_tree: bool,
+    process_identities: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MemoryPressureEvent<'a> {
+    version: u32,
+    #[serde(rename = "type")]
+    event_type: &'static str,
+    request_id: &'a str,
+    /// macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical.
+    level: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -132,6 +156,13 @@ enum IoSemantics {
     AllIo,
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum ElectronRole {
+    Renderer,
+    Gpu,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ProcessSample {
@@ -141,6 +172,8 @@ struct ProcessSample {
     run_time_ms: u64,
     name: String,
     command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    electron_role: Option<ElectronRole>,
     status: String,
     cpu_percent: f32,
     cpu_time_ms: u64,
@@ -161,12 +194,96 @@ struct ProcessTableEntry {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ProcessTableEvent<'a> {
+struct ProcessTableEvent<'a, T> {
     version: u32,
     #[serde(rename = "type")]
     event_type: &'static str,
     request_id: &'a str,
-    processes: Vec<ProcessTableEntry>,
+    processes: Vec<T>,
+}
+
+#[cfg(target_os = "macos")]
+mod mac_process_identities {
+    use serde::Serialize;
+    use std::ffi::{CStr, c_char, c_void};
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Identity {
+        pid: i32,
+        ppid: i32,
+        pgid: i32,
+        start_time_micros: i64,
+        name: String,
+    }
+
+    unsafe extern "C" {
+        fn t3_process_identities(
+            context: *mut c_void,
+            visit: extern "C" fn(*mut c_void, i32, i32, i32, i64, *const c_char),
+        ) -> i32;
+    }
+
+    extern "C" fn visit(
+        context: *mut c_void,
+        pid: i32,
+        ppid: i32,
+        pgid: i32,
+        start_time_micros: i64,
+        name: *const c_char,
+    ) {
+        // The C function calls back synchronously with the vector passed by read().
+        let rows = unsafe { &mut *context.cast::<Vec<Identity>>() };
+        rows.push(Identity {
+            pid,
+            ppid,
+            pgid,
+            start_time_micros,
+            name: unsafe { CStr::from_ptr(name) }
+                .to_string_lossy()
+                .into_owned(),
+        });
+    }
+
+    pub fn read() -> Vec<Identity> {
+        let mut rows = Vec::<Identity>::new();
+        if unsafe { t3_process_identities((&raw mut rows).cast(), visit) } != 0 {
+            rows.clear();
+        }
+        rows
+    }
+    #[test]
+    fn reports_the_same_process_group_and_start_second_as_ps() {
+        use std::process::{Command, id};
+        let row = read()
+            .into_iter()
+            .find(|row| row.pid == id() as i32)
+            .unwrap();
+        let output = Command::new("ps")
+            .env("TZ", "UTC0")
+            .env("LC_ALL", "C")
+            .args(["-p", &id().to_string(), "-o", "ppid=,pgid=,lstart="])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        let mut fields = text.split_whitespace();
+        assert_eq!(fields.next().unwrap().parse::<i32>().unwrap(), row.ppid);
+        assert_eq!(fields.next().unwrap().parse::<i32>().unwrap(), row.pgid);
+        let date = Command::new("date")
+            .env("LC_ALL", "C")
+            .args([
+                "-u",
+                "-r",
+                &(row.start_time_micros / 1_000_000).to_string(),
+                "+%a %b %e %T %Y",
+            ])
+            .output()
+            .unwrap();
+        assert!(date.status.success());
+        let utc = String::from_utf8(date.stdout).unwrap();
+        assert!(fields.eq(utc.split_whitespace()));
+    }
 }
 
 impl ProcessSample {
@@ -350,6 +467,12 @@ impl HistoryRecorder {
     }
 }
 
+struct Discovery {
+    external_processes: Vec<ExternalProcess>,
+    tracked: HashSet<u32>,
+    scanned_process_count: usize,
+}
+
 struct Collector {
     system: System,
     sequence: u64,
@@ -365,18 +488,181 @@ impl Collector {
         }
     }
 
-    fn prime_cpu_usage(&mut self) {
+    fn prime_cpu_usage(&mut self, config: &CollectorConfig) {
+        self.discover(config);
+    }
+
+    fn discover(&mut self, config: &CollectorConfig) -> Discovery {
+        let (rows, scanned_process_count) = self.discovery_rows(config);
+        let start_time_ms_by_pid = rows
+            .iter()
+            .map(|(pid, _, start_time_ms)| (*pid, *start_time_ms))
+            .collect::<HashMap<_, _>>();
+        let external_processes = config
+            .external_processes
+            .iter()
+            .filter_map(|(pid, expected_start_time_ms)| {
+                let actual_start_time_ms = *start_time_ms_by_pid.get(pid)?;
+                matches_external_identity(actual_start_time_ms, *expected_start_time_ms).then_some(
+                    ExternalProcess {
+                        pid: *pid,
+                        start_time_ms: Some(actual_start_time_ms),
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut roots = external_processes
+            .iter()
+            .map(|process| process.pid)
+            .collect::<HashSet<_>>();
+        roots.insert(config.root_pid);
+        let tracked = select_tracked_pids(&rows, &roots);
+        #[cfg(target_os = "windows")]
+        self.refresh_tracked_cpu(&tracked);
+        self.cpu_baseline_refreshed_at = Some(Instant::now());
+        Discovery {
+            external_processes,
+            tracked,
+            scanned_process_count,
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn discovery_rows(&mut self, _config: &CollectorConfig) -> (Vec<(u32, u32, u64)>, usize) {
         self.system.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
             process_discovery_refresh_kind(),
         );
-        self.cpu_baseline_refreshed_at = Some(Instant::now());
+        let rows = self
+            .system
+            .processes()
+            .iter()
+            .map(|(pid, process)| {
+                let pid = pid.as_u32();
+                let ppid = process.parent().map(Pid::as_u32).unwrap_or(0);
+                (pid, ppid, process.start_time().saturating_mul(1_000))
+            })
+            .collect::<Vec<_>>();
+        let scanned_process_count = rows.len();
+        (rows, scanned_process_count)
     }
 
+    // sysinfo opens every process it lists with PROCESS_VM_READ, which anti-cheat
+    // software flags. List with Toolhelp instead and open only possible T3 descendants.
+    #[cfg(target_os = "windows")]
+    fn discovery_rows(&mut self, config: &CollectorConfig) -> (Vec<(u32, u32, u64)>, usize) {
+        let listed = windows_processes::list();
+        let parent_rows = listed
+            .iter()
+            .map(|process| (process.pid, process.ppid, 0))
+            .collect::<Vec<_>>();
+        let mut candidate_roots = config
+            .external_processes
+            .keys()
+            .copied()
+            .collect::<HashSet<_>>();
+        candidate_roots.insert(config.root_pid);
+        // With equal start times every descendant is a candidate.
+        let candidates = select_tracked_pids(&parent_rows, &candidate_roots);
+        let rows = parent_rows
+            .into_iter()
+            .filter(|(pid, _, _)| candidates.contains(pid))
+            .map(|(pid, ppid, _)| {
+                let start_time = windows_processes::start_time(pid).unwrap_or(0);
+                (pid, ppid, start_time.saturating_mul(1_000))
+            })
+            .collect::<Vec<_>>();
+        (rows, listed.len())
+    }
+
+    // CPU usage needs a baseline per process, so the long-lived System holds the
+    // tracked tree only. A live process that left the tree is dropped by starting over.
+    #[cfg(target_os = "windows")]
+    fn refresh_tracked_cpu(&mut self, tracked: &HashSet<u32>) {
+        let mut keep = tracked
+            .iter()
+            .copied()
+            .map(Pid::from_u32)
+            .collect::<HashSet<_>>();
+        keep.insert(Pid::from_u32(std::process::id()));
+        let held = self
+            .system
+            .processes()
+            .keys()
+            .copied()
+            .chain(keep.iter().copied())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&held),
+            true,
+            process_discovery_refresh_kind(),
+        );
+        if self
+            .system
+            .processes()
+            .keys()
+            .any(|pid| !keep.contains(pid))
+        {
+            self.system = System::new();
+            let keep = keep.into_iter().collect::<Vec<_>>();
+            self.system.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&keep),
+                true,
+                process_discovery_refresh_kind(),
+            );
+        }
+    }
+
+    // Terminal polling asks for this every second while a shell is open. On
+    // Linux one read of /proc/<pid>/stat has everything; sysinfo also opens
+    // /proc/<pid>/status and builds a full record per process, ~3x the CPU.
+    #[cfg(target_os = "linux")]
     fn process_table(&self) -> Vec<ProcessTableEntry> {
-        // Use a dedicated System so this refresh cannot reset the CPU
-        // baseline tracked by self.system for snapshots.
+        use std::io::Read;
+
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        let mut buffer = Vec::with_capacity(512);
+        let mut processes = entries
+            .filter_map(|entry| {
+                let entry = entry.ok()?;
+                let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
+                buffer.clear();
+                std::fs::File::open(entry.path().join("stat"))
+                    .ok()?
+                    .read_to_end(&mut buffer)
+                    .ok()?;
+                let (name, ppid) = parse_proc_stat(&buffer)?;
+                Some(ProcessTableEntry { pid, ppid, name })
+            })
+            .collect::<Vec<_>>();
+        processes.sort_by_key(|process| process.pid);
+        processes
+    }
+
+    #[cfg(target_os = "windows")]
+    fn process_table(&self) -> Vec<ProcessTableEntry> {
+        let mut processes = windows_processes::list()
+            .into_iter()
+            // Kernel idle PID 0 would fail the server's positive-PID event schema.
+            .filter(|process| process.pid != 0)
+            .map(|process| ProcessTableEntry {
+                pid: process.pid,
+                ppid: process.ppid,
+                name: truncate_utf8(process.name, MAX_PROCESS_NAME_BYTES),
+            })
+            .collect::<Vec<_>>();
+        processes.sort_by_key(|process| process.pid);
+        processes
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    fn process_table(&self) -> Vec<ProcessTableEntry> {
+        // A separate System preserves snapshot CPU baselines.
         let mut process_table_system = System::new();
         process_table_system.refresh_processes_specifics(
             ProcessesToUpdate::All,
@@ -388,10 +674,7 @@ impl Collector {
             .iter()
             .filter_map(|(pid, process)| {
                 let pid = pid.as_u32();
-                // Pid 0 is the kernel idle process on some platforms. The
-                // processTable contract requires positive pids, and one zero
-                // would fail the whole event decode on the server, so drop it
-                // here. It can never be a terminal descendant.
+                // Kernel idle PID 0 would fail the server's positive-PID event schema.
                 if pid == 0 {
                     return None;
                 }
@@ -416,46 +699,13 @@ impl Collector {
             thread::sleep(delay);
         }
         let collection_started = Instant::now();
-        self.system.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            process_discovery_refresh_kind(),
-        );
-        self.cpu_baseline_refreshed_at = Some(Instant::now());
-
-        let rows = self
-            .system
-            .processes()
-            .iter()
-            .map(|(pid, process)| {
-                let pid = pid.as_u32();
-                let ppid = process.parent().map(Pid::as_u32).unwrap_or(0);
-                (pid, ppid, process.start_time().saturating_mul(1_000))
-            })
-            .collect::<Vec<_>>();
-        let external_processes = config
-            .external_processes
-            .iter()
-            .filter_map(|(pid, expected_start_time_ms)| {
-                let (_, _, actual_start_time_ms) = rows
-                    .iter()
-                    .find(|(candidate_pid, _, _)| candidate_pid == pid)?;
-                matches_external_identity(*actual_start_time_ms, *expected_start_time_ms).then_some(
-                    ExternalProcess {
-                        pid: *pid,
-                        start_time_ms: Some(*actual_start_time_ms),
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
-        let mut roots = external_processes
-            .iter()
-            .map(|process| process.pid)
-            .collect::<HashSet<_>>();
-        roots.insert(config.root_pid);
-        let tracked = select_tracked_pids(&rows, &roots);
+        let Discovery {
+            external_processes,
+            tracked,
+            scanned_process_count,
+        } = self.discover(config);
         let tracked_process_count = tracked.len();
-        let process_details = if cfg!(target_os = "linux") && !tracked.is_empty() {
+        let process_details = if TWO_STAGE_PROCESS_REFRESH && !tracked.is_empty() {
             let monitor_pid = Pid::from_u32(std::process::id());
             let mut detail_pids = tracked
                 .iter()
@@ -502,27 +752,23 @@ impl Collector {
                     return None;
                 }
                 let disk_usage = details.disk_usage();
-                let command = if details.cmd().is_empty() {
-                    process.name().to_string_lossy().into_owned()
-                } else {
-                    details
-                        .cmd()
-                        .iter()
-                        .map(|part| part.to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                };
+                let name = truncate_utf8(
+                    process.name().to_string_lossy().into_owned(),
+                    MAX_PROCESS_NAME_BYTES,
+                );
+                // Derive labels here so snapshots and history never hold command lines.
+                let command = script_provider(&name, details.cmd())
+                    .map_or_else(|| name.clone(), str::to_owned);
+                let electron_role = electron_role(details.cmd());
 
                 Some(ProcessSample {
                     pid,
                     ppid: process.parent().map(Pid::as_u32).unwrap_or(0),
                     start_time_ms: process.start_time().saturating_mul(1_000),
                     run_time_ms: process.run_time().saturating_mul(1_000),
-                    name: truncate_utf8(
-                        process.name().to_string_lossy().into_owned(),
-                        MAX_PROCESS_NAME_BYTES,
-                    ),
-                    command: truncate_utf8(command, MAX_PROCESS_COMMAND_BYTES),
+                    name,
+                    command,
+                    electron_role,
                     status: truncate_utf8(
                         format!("{:?}", process.status()),
                         MAX_PROCESS_STATUS_BYTES,
@@ -547,7 +793,7 @@ impl Collector {
             sequence: self.sequence,
             sampled_at_unix_ms: unix_time_ms(),
             collection_duration_micros: collection_started.elapsed().as_micros() as u64,
-            scanned_process_count: self.system.processes().len(),
+            scanned_process_count,
             retained_process_count: processes.len(),
             inaccessible_process_count: inaccessible_process_count(
                 tracked_process_count,
@@ -560,9 +806,69 @@ impl Collector {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod windows_processes {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    pub struct ListedProcess {
+        pub pid: u32,
+        pub ppid: u32,
+        pub name: String,
+    }
+
+    pub fn list() -> Vec<ListedProcess> {
+        let mut processes = Vec::new();
+        let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+            return processes;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut next = unsafe { Process32FirstW(snapshot, &mut entry) };
+        while next.is_ok() {
+            let name_len = entry
+                .szExeFile
+                .iter()
+                .position(|&unit| unit == 0)
+                .unwrap_or(entry.szExeFile.len());
+            processes.push(ListedProcess {
+                pid: entry.th32ProcessID,
+                ppid: entry.th32ParentProcessID,
+                name: String::from_utf16_lossy(&entry.szExeFile[..name_len]),
+            });
+            next = unsafe { Process32NextW(snapshot, &mut entry) };
+        }
+        let _ = unsafe { CloseHandle(snapshot) };
+        processes
+    }
+
+    /// Seconds since the Unix epoch, computed as sysinfo's `Process::start_time` is.
+    pub fn start_time(pid: u32) -> Option<u64> {
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+        let mut creation = FILETIME::default();
+        let mut exit = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        let times =
+            unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
+        let _ = unsafe { CloseHandle(handle) };
+        times.ok()?;
+        let ticks = (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime);
+        (ticks / 10_000_000).checked_sub(11_644_473_600)
+    }
+}
+
 // Keep CPU baselines separate. Even a metadata refresh resets Linux process times.
 fn process_discovery_refresh_kind() -> ProcessRefreshKind {
-    if cfg!(target_os = "linux") {
+    if TWO_STAGE_PROCESS_REFRESH {
         ProcessRefreshKind::nothing().with_cpu().without_tasks()
     } else {
         process_refresh_kind()
@@ -576,6 +882,66 @@ fn process_refresh_kind() -> ProcessRefreshKind {
         .with_disk_usage()
         .with_cmd(UpdateKind::Always)
         .without_tasks()
+}
+
+fn script_provider(name: &str, args: &[std::ffi::OsString]) -> Option<&'static str> {
+    let name = name.to_ascii_lowercase();
+    if !matches!(
+        name.strip_suffix(".exe").unwrap_or(&name),
+        "node" | "bun" | "deno"
+    ) {
+        return None;
+    }
+    let args = args
+        .iter()
+        .map(|arg| arg.to_string_lossy().to_ascii_lowercase())
+        .collect::<Vec<_>>();
+    [
+        "codex",
+        "claude",
+        "cursor",
+        "opencode",
+        "grok",
+        "antigravity",
+    ]
+    .into_iter()
+    .find(|provider| {
+        args.iter().any(|arg| {
+            arg.contains(*provider) || (*provider == "antigravity" && arg.contains("gemini"))
+        })
+    })
+}
+
+fn electron_role(args: &[std::ffi::OsString]) -> Option<ElectronRole> {
+    let has = |flag| {
+        args.iter()
+            .any(|arg| arg.as_encoded_bytes().eq_ignore_ascii_case(flag))
+    };
+    if has(b"--type=renderer") {
+        Some(ElectronRole::Renderer)
+    } else if has(b"--type=gpu-process") {
+        Some(ElectronRole::Gpu)
+    } else {
+        None
+    }
+}
+
+/// Name and parent pid from `/proc/<pid>/stat`: `pid (comm) state ppid ...`.
+/// The name may itself contain spaces and parentheses, so it ends at the last `)`.
+#[cfg(any(target_os = "linux", test))]
+fn parse_proc_stat(stat: &[u8]) -> Option<(String, u32)> {
+    let open = stat.iter().position(|&byte| byte == b'(')?;
+    let close = stat.iter().rposition(|&byte| byte == b')')?;
+    let name = stat.get(open + 1..close)?;
+    let mut fields = stat.get(close + 1..)?.split(|&byte| byte == b' ');
+    fields.next()?;
+    fields.next()?;
+    let ppid = std::str::from_utf8(fields.next()?).ok()?.parse().ok()?;
+    let name = truncate_utf8(
+        String::from_utf8_lossy(name).into_owned(),
+        MAX_PROCESS_NAME_BYTES,
+    );
+    Some((name, ppid))
 }
 
 fn inaccessible_process_count(selected: usize, materialized: usize) -> usize {
@@ -599,9 +965,7 @@ fn matches_external_identity(
     actual_start_time_ms: u64,
     expected_start_time_ms: Option<u64>,
 ) -> bool {
-    // sysinfo reports process starts at whole-second precision. Normalize the
-    // higher-resolution Electron timestamp to that same bucket instead of
-    // accepting adjacent seconds, which could attach a quickly reused PID.
+    // Match sysinfo's whole-second precision without admitting reused PIDs from adjacent seconds.
     expected_start_time_ms.is_none_or(|expected| {
         actual_start_time_ms == expected - (expected % PROCESS_START_TIME_PRECISION_MS)
     })
@@ -727,6 +1091,39 @@ fn sample_now_deadline(
     current.or_else(|| interval.map(|duration| now + duration))
 }
 
+// A syscall, not a spawned `sysctl`: under memory pressure a new process may not start at all.
+#[cfg(target_os = "macos")]
+fn memory_pressure_level() -> Option<u32> {
+    use std::ffi::{c_char, c_int, c_void};
+    unsafe extern "C" {
+        fn sysctlbyname(
+            name: *const c_char,
+            oldp: *mut c_void,
+            oldlenp: *mut usize,
+            newp: *mut c_void,
+            newlen: usize,
+        ) -> c_int;
+    }
+    let mut level: c_int = 0;
+    let mut size = std::mem::size_of::<c_int>();
+    // SAFETY: the name is NUL-terminated and `level` is an int buffer of `size` bytes.
+    let status = unsafe {
+        sysctlbyname(
+            c"kern.memorystatus_vm_pressure_level".as_ptr(),
+            (&raw mut level).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (status == 0 && level > 0).then_some(level as u32)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn memory_pressure_level() -> Option<u32> {
+    None
+}
+
 fn write_event<T: Serialize>(writer: &mut impl Write, event: &T) -> io::Result<()> {
     serde_json::to_writer(&mut *writer, event)?;
     writer.write_all(b"\n")?;
@@ -804,6 +1201,7 @@ fn main() -> io::Result<()> {
                 io_bytes: true,
                 process_start_time: true,
                 process_tree: true,
+                process_identities: cfg!(target_os = "macos"),
             },
         },
     )?;
@@ -872,7 +1270,9 @@ fn main() -> io::Result<()> {
                                 .map(|process| (process.pid, process.start_time_ms))
                                 .collect(),
                         });
-                        collector.prime_cpu_usage();
+                        if let Some(current) = config.as_ref() {
+                            collector.prime_cpu_usage(current);
+                        }
                         next_sample_at = sample_interval.map(|_| Instant::now());
                     }
                     Command::SetExternalProcesses { processes, .. } => {
@@ -929,6 +1329,22 @@ fn main() -> io::Result<()> {
                             )?;
                         }
                     }
+                    #[cfg(target_os = "macos")]
+                    Command::ProcessTable {
+                        identities: true,
+                        request_id,
+                        ..
+                    } => {
+                        write_event(
+                            &mut writer,
+                            &ProcessTableEvent {
+                                version: PROTOCOL_VERSION,
+                                event_type: "processTable",
+                                request_id: &request_id,
+                                processes: mac_process_identities::read(),
+                            },
+                        )?;
+                    }
                     Command::ProcessTable { request_id, .. } => {
                         let event = ProcessTableEvent {
                             version: PROTOCOL_VERSION,
@@ -955,6 +1371,17 @@ fn main() -> io::Result<()> {
                             )?;
                         }
                     }
+                    Command::MemoryPressure { request_id, .. } => {
+                        write_event(
+                            &mut writer,
+                            &MemoryPressureEvent {
+                                version: PROTOCOL_VERSION,
+                                event_type: "memoryPressure",
+                                request_id: &request_id,
+                                level: memory_pressure_level(),
+                            },
+                        )?;
+                    }
                     Command::Shutdown { .. } => return Ok(()),
                 }
             }
@@ -967,6 +1394,27 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_memory_pressure_level_only_on_macos() {
+        let command: Command = serde_json::from_str(
+            r#"{"version":3,"type":"memoryPressure","requestId":"pressure-1"}"#,
+        )
+        .unwrap();
+        assert!(
+            matches!(command, Command::MemoryPressure { ref request_id, .. } if request_id == "pressure-1")
+        );
+
+        let level = memory_pressure_level();
+        if cfg!(target_os = "macos") {
+            assert!(
+                matches!(level, Some(1 | 2 | 4)),
+                "unexpected level {level:?}"
+            );
+        } else {
+            assert_eq!(level, None);
+        }
+    }
 
     #[test]
     fn selects_roots_and_all_descendants() {
@@ -1006,10 +1454,19 @@ mod tests {
 
     #[test]
     fn validates_external_process_start_identity() {
-        assert!(matches_external_identity(10_000, None));
-        assert!(matches_external_identity(10_000, Some(10_999)));
-        assert!(!matches_external_identity(10_000, Some(11_000)));
-        assert!(!matches_external_identity(10_000, Some(9_999)));
+        for (actual, expected, matches) in [
+            (10_000, None, true),
+            (10_000, Some(10_000), true),
+            (10_000, Some(10_999), true),
+            (10_000, Some(11_000), false),
+            (10_000, Some(9_999), false),
+            (0, Some(999), true),
+            (0, Some(1_000), false),
+            (u64::MAX, None, true),
+            (u64::MAX, Some(u64::MAX), false),
+        ] {
+            assert_eq!(matches_external_identity(actual, expected), matches);
+        }
     }
 
     #[test]
@@ -1030,9 +1487,104 @@ mod tests {
             .find(|process| process.pid == config.root_pid)
             .expect("selected process");
 
-        assert!(!process.command.is_empty());
+        assert!(!process.name.is_empty());
+        assert_eq!(process.command, process.name);
         assert!(process.resident_bytes > 0);
         assert!(process.cpu_percent.is_finite());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_holds_no_process_outside_the_tracked_tree() {
+        let mut collector = Collector::new();
+        let config = CollectorConfig {
+            root_pid: u32::MAX,
+            sample_interval: None,
+            external_processes: HashMap::new(),
+        };
+        let snapshot = collector.sample(&config, None);
+        let own_pid = std::process::id();
+
+        assert!(snapshot.scanned_process_count > 1);
+        assert_eq!(
+            collector
+                .system
+                .processes()
+                .keys()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![Pid::from_u32(own_pid)]
+        );
+        assert!(
+            collector
+                .process_table()
+                .iter()
+                .any(|process| process.pid == own_pid && process.ppid != 0)
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn keeps_command_lines_and_memory_out_of_the_discovery_table() {
+        let mut collector = Collector::new();
+        let mut config = CollectorConfig {
+            root_pid: u32::MAX,
+            sample_interval: None,
+            external_processes: HashMap::new(),
+        };
+        assert!(collector.sample(&config, None).processes.is_empty());
+
+        let pid = Pid::from_u32(std::process::id());
+        let unselected = collector.system.process(pid).expect("discovered process");
+        assert!(unselected.cmd().is_empty());
+        assert_eq!(unselected.memory(), 0);
+        assert_eq!(unselected.virtual_memory(), 0);
+
+        config.external_processes = [
+            (pid.as_u32(), Some(0)),
+            (u32::MAX, None),
+            (pid.as_u32(), None),
+        ]
+        .into_iter()
+        .collect();
+        let snapshot = collector.sample(&config, None);
+        let selected = snapshot
+            .processes
+            .iter()
+            .find(|process| process.pid == pid.as_u32())
+            .expect("external process details");
+        assert!(!selected.command.is_empty());
+        assert!(selected.resident_bytes > 0);
+        assert!(selected.start_time_ms > 0);
+        assert_eq!(
+            snapshot
+                .external_processes
+                .iter()
+                .map(|process| (process.pid, process.start_time_ms))
+                .collect::<Vec<_>>(),
+            vec![(pid.as_u32(), Some(selected.start_time_ms))],
+        );
+
+        config.root_pid = pid.as_u32();
+        config.external_processes.insert(pid.as_u32(), Some(0));
+        let snapshot = collector.sample(&config, None);
+        assert!(snapshot.external_processes.is_empty());
+        assert_eq!(
+            snapshot
+                .processes
+                .iter()
+                .filter(|process| process.pid == pid.as_u32())
+                .count(),
+            1,
+        );
+
+        let retained = collector
+            .system
+            .process(pid)
+            .expect("retained CPU baseline");
+        assert!(retained.cmd().is_empty());
+        assert_eq!(retained.memory(), 0);
+        assert_eq!(retained.virtual_memory(), 0);
     }
 
     #[test]
@@ -1206,6 +1758,7 @@ mod tests {
             run_time_ms: 0,
             name: "process".to_owned(),
             command,
+            electron_role: None,
             status: "Run".to_owned(),
             cpu_percent: 0.0,
             cpu_time_ms: 0,
@@ -1307,6 +1860,43 @@ mod tests {
     }
 
     #[test]
+    fn parses_proc_stat_names_with_spaces_and_parentheses() {
+        assert_eq!(
+            parse_proc_stat(b"4242 (tmux: server) S 1 4242 4242 0 -1 4194560 3101"),
+            Some(("tmux: server".to_owned(), 1))
+        );
+        assert_eq!(
+            parse_proc_stat(b"77 (a) b (c)) R 4242 77 77 34816 77 4194304"),
+            Some(("a) b (c)".to_owned(), 4242))
+        );
+        assert_eq!(parse_proc_stat(b"77 (truncated"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_process_table_reports_own_process_like_sysinfo() {
+        let collector = Collector::new();
+        let mut system = System::new();
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing().without_tasks(),
+        );
+        let own_pid = std::process::id();
+        let table = collector.process_table();
+        let own = table
+            .iter()
+            .find(|process| process.pid == own_pid)
+            .expect("own process");
+        let expected = system
+            .process(Pid::from_u32(own_pid))
+            .expect("sysinfo own process");
+        assert_eq!(own.ppid, expected.parent().map(Pid::as_u32).unwrap_or(0));
+        assert_eq!(own.name, expected.name().to_string_lossy());
+        assert!(table.windows(2).all(|pair| pair[0].pid < pair[1].pid));
+    }
+
+    #[test]
     fn refreshes_commands_without_enumerating_linux_tasks() {
         let refresh_kind = process_refresh_kind();
 
@@ -1315,6 +1905,21 @@ mod tests {
         assert!(refresh_kind.cpu());
         assert!(refresh_kind.memory());
         assert!(refresh_kind.disk_usage());
+    }
+
+    #[test]
+    fn recognizes_fixed_labels_for_script_providers_and_electron_processes() {
+        let args = [
+            "node",
+            "/opt/node_modules/@anthropic-ai/claude-code/cli.js",
+            "--type=renderer",
+            "--label=example",
+        ]
+        .map(std::ffi::OsString::from);
+
+        assert_eq!(script_provider("node.exe", &args), Some("claude"));
+        assert_eq!(script_provider("sh", &args), None);
+        assert!(matches!(electron_role(&args), Some(ElectronRole::Renderer)));
     }
 
     #[test]

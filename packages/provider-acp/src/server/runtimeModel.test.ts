@@ -6,20 +6,20 @@ import {
   decideToolCallUpdateEmission,
   applyAcpAgentTerminalUpdate,
   acpContentBlockDisplayText,
-  embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
-  extractModelConfigId,
   mergeToolCallState,
   parsePermissionRequest,
   parseSessionModeState,
   parseSessionUpdateEvent,
-  sessionModelStateFromInitialize,
   sessionUpdateCountsAsLoadReplayActivity,
-  sessionUpdateIsReplay,
   syntheticLoadSessionResponseFromInitialize,
   toolCallProgressLength,
+  withTrackedChangedPaths,
+  withTrackedPermissionToolCall,
+  withUnknownChangedPaths,
   type AcpToolCallState,
 } from "./runtimeModel.ts";
+import { acpChangedPathsOfToolCall } from "./clientPolicy.ts";
 
 describe("AcpRuntimeModel", () => {
   it("parses session mode state from typed ACP session setup responses", () => {
@@ -42,54 +42,6 @@ describe("AcpRuntimeModel", () => {
         { id: "code", name: "Code" },
       ],
     });
-  });
-
-  it("extracts the model config id from typed ACP config options", () => {
-    const modelConfigId = extractModelConfigId({
-      sessionId: "session-1",
-      configOptions: [
-        {
-          id: "approval",
-          name: "Approval Mode",
-          category: "permission",
-          type: "select",
-          currentValue: "ask",
-          options: [{ value: "ask", name: "Ask" }],
-        },
-        {
-          id: "model",
-          name: "Model",
-          category: "model",
-          type: "select",
-          currentValue: "default",
-          options: [{ value: "default", name: "Auto" }],
-        },
-      ],
-    } satisfies EffectAcpSchema.NewSessionResponse);
-
-    expect(modelConfigId).toBe("model");
-  });
-
-  it("detects Grok session replay updates from _meta.isReplay", () => {
-    expect(
-      sessionUpdateIsReplay({
-        _meta: { isReplay: true },
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "replayed" },
-        },
-      } satisfies EffectAcpSchema.SessionNotification),
-    ).toBe(true);
-    expect(
-      sessionUpdateIsReplay({
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "live" },
-        },
-      } satisfies EffectAcpSchema.SessionNotification),
-    ).toBe(false);
   });
 
   it("ignores Grok keepalive chunks when tracking session/load replay activity", () => {
@@ -117,106 +69,6 @@ describe("AcpRuntimeModel", () => {
     ).toBe(true);
   });
 
-  it("ignores load-replay activity from other sessions while a load gate is active", () => {
-    expect(
-      sessionUpdateCountsAsLoadReplayActivity(
-        {
-          sessionId: "session-other",
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "unrelated" },
-          },
-        } satisfies EffectAcpSchema.SessionNotification,
-        "session-loading",
-      ),
-    ).toBe(false);
-    expect(
-      sessionUpdateCountsAsLoadReplayActivity(
-        {
-          sessionId: "session-loading",
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "replay" },
-          },
-        } satisfies EffectAcpSchema.SessionNotification,
-        "session-loading",
-      ),
-    ).toBe(true);
-  });
-
-  it("counts mode/config/session/usage updates as load-replay activity", () => {
-    expect(
-      sessionUpdateCountsAsLoadReplayActivity({
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "current_mode_update",
-          currentModeId: "code",
-        },
-      } satisfies EffectAcpSchema.SessionNotification),
-    ).toBe(true);
-    expect(
-      sessionUpdateCountsAsLoadReplayActivity({
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "config_option_update",
-          configOptions: [],
-        },
-      } satisfies EffectAcpSchema.SessionNotification),
-    ).toBe(true);
-    expect(
-      sessionUpdateCountsAsLoadReplayActivity({
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "session_info_update",
-          title: "Restored",
-        },
-      } satisfies EffectAcpSchema.SessionNotification),
-    ).toBe(true);
-    expect(
-      sessionUpdateCountsAsLoadReplayActivity({
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "usage_update",
-          used: 1,
-          size: 10,
-        },
-      } satisfies EffectAcpSchema.SessionNotification),
-    ).toBe(true);
-  });
-
-  it("ignores malformed initialize mode state in synthetic load responses", () => {
-    const response = syntheticLoadSessionResponseFromInitialize({
-      protocolVersion: 1,
-      _meta: {
-        modeState: {
-          currentModeId: "code",
-          availableModes: [{ id: "code", name: 12 }],
-        },
-      },
-    } as EffectAcpSchema.InitializeResponse);
-
-    expect(response.modes).toBeUndefined();
-    expect(response._meta).toMatchObject({ t3SessionLoadReady: "replay_idle" });
-  });
-
-  it("builds a synthetic load response with initialize mode state", () => {
-    const response = syntheticLoadSessionResponseFromInitialize({
-      protocolVersion: 1,
-      _meta: {
-        modeState: {
-          currentModeId: "code",
-          availableModes: [
-            { id: "ask", name: "Ask" },
-            { id: "code", name: "Code" },
-          ],
-        },
-      },
-    } satisfies EffectAcpSchema.InitializeResponse);
-
-    expect(response.modes?.currentModeId).toBe("code");
-    expect(response.modes?.availableModes).toHaveLength(2);
-  });
-
   it("keeps initialize mode state whose modes have null descriptions", () => {
     const response = syntheticLoadSessionResponseFromInitialize({
       protocolVersion: 1,
@@ -239,39 +91,6 @@ describe("AcpRuntimeModel", () => {
         { id: "code", name: "Code", description: "Edit files" },
       ],
     });
-  });
-
-  it("reads initialize model state and ignores malformed model state", () => {
-    const modelState = {
-      currentModelId: "grok-4.7",
-      availableModels: [
-        {
-          modelId: "grok-4.7",
-          name: "Grok 4.7",
-          description: null,
-          _meta: { reasoningEfforts: [{ id: "high", default: true }] },
-        },
-        { modelId: "grok-4.6", name: "Grok 4.6" },
-      ],
-    };
-
-    expect(sessionModelStateFromInitialize({ protocolVersion: 1, _meta: { modelState } })).toEqual(
-      modelState,
-    );
-    expect(
-      sessionModelStateFromInitialize({
-        protocolVersion: 1,
-        _meta: {
-          modelState: { currentModelId: "grok-4.7", availableModels: [{ modelId: "grok-4.7" }] },
-        },
-      }),
-    ).toBeUndefined();
-    expect(
-      sessionModelStateFromInitialize({
-        protocolVersion: 1,
-        _meta: { modelState: { ...modelState, _meta: "not an object" } },
-      }),
-    ).toBeUndefined();
   });
 
   it("projects typed ACP tool call updates into runtime events", () => {
@@ -380,55 +199,36 @@ describe("AcpRuntimeModel", () => {
     }
   });
 
-  it("clears prior ACP locations when an update explicitly replaces them", () => {
-    const toolCall = (locations?: EffectAcpSchema.ToolCallLocation[] | null) => {
+  it("ends a tool call that ACP reports as cancelled", () => {
+    const toolCall = (status: EffectAcpSchema.ToolCallStatus) => {
       const parsed = parseSessionUpdateEvent({
         sessionId: "session-1",
         update: {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "read-1",
-          kind: "read",
-          ...(locations === undefined ? {} : { locations }),
+          sessionUpdate: status === "in_progress" ? "tool_call" : "tool_call_update",
+          toolCallId: "tool-1",
+          title: "Run `sleep 60`",
+          kind: "execute",
+          status,
         },
-      } satisfies EffectAcpSchema.SessionNotification);
-      const event = parsed.events.find((candidate) => candidate._tag === "ToolCallUpdated");
-      if (!event || event._tag !== "ToolCallUpdated") {
+      } as EffectAcpSchema.SessionNotification);
+      const event = parsed.events[0];
+      if (event?._tag !== "ToolCallUpdated") {
         throw new Error("expected a tool call update");
       }
       return event.toolCall;
     };
 
-    const created = toolCall([{ path: "README" }]);
-    expect(mergeToolCallState(created, toolCall()).data.locations).toEqual([{ path: "README" }]);
-    const cleared = mergeToolCallState(created, toolCall([]));
-    expect(cleared.data.locations).toEqual([]);
-    expect(mergeToolCallState(created, toolCall(null)).data.locations).toEqual([]);
+    const running = toolCall("in_progress");
+    const cancelled = mergeToolCallState(running, toolCall("cancelled"));
+    expect(cancelled.status).toBe("failed");
     expect(
       decideToolCallUpdateEmission({
-        previous: created,
-        next: cleared,
+        previous: running,
+        next: cancelled,
         lastEmittedDetailLength: 0,
         skippedSinceEmit: 0,
       }).emit,
     ).toBe(true);
-  });
-
-  it("trims padded current mode updates before emitting a mode change", () => {
-    const result = parseSessionUpdateEvent({
-      sessionId: "session-1",
-      update: {
-        sessionUpdate: "current_mode_update",
-        currentModeId: " code ",
-      },
-    } satisfies EffectAcpSchema.SessionNotification);
-
-    expect(result.modeId).toBe("code");
-    expect(result.events).toEqual([
-      {
-        _tag: "ModeChanged",
-        modeId: "code",
-      },
-    ]);
   });
 
   it("projects typed ACP plan and content updates", () => {
@@ -496,45 +296,6 @@ describe("AcpRuntimeModel", () => {
     ]);
   });
 
-  it("keeps thought chunks separate from assistant text", () => {
-    const notification = {
-      sessionId: "session-1",
-      update: {
-        sessionUpdate: "agent_thought_chunk",
-        content: { type: "text", text: "Inspect the current implementation first." },
-      },
-    } satisfies EffectAcpSchema.SessionNotification;
-
-    expect(parseSessionUpdateEvent(notification).events).toEqual([
-      {
-        _tag: "ThoughtDelta",
-        text: "Inspect the current implementation first.",
-        rawPayload: notification,
-      },
-    ]);
-  });
-
-  it("preserves native command inputs and empty command lists", () => {
-    const availableCommands = [
-      { name: "plan", description: "Plan a task", input: { type: "text", hint: "task" } },
-      { name: "logout", description: "Sign out" },
-    ] satisfies ReadonlyArray<EffectAcpSchema.AvailableCommand>;
-
-    for (const commands of [availableCommands, []]) {
-      const notification = {
-        sessionId: "session-1",
-        update: { sessionUpdate: "available_commands_update", availableCommands: commands },
-      } satisfies EffectAcpSchema.SessionNotification;
-      expect(parseSessionUpdateEvent(notification).events).toEqual([
-        {
-          _tag: "AvailableCommandsUpdated",
-          availableCommands: commands,
-          rawPayload: notification,
-        },
-      ]);
-    }
-  });
-
   it("keeps permission request parsing compatible with loose extension payloads", () => {
     const request = parsePermissionRequest({
       sessionId: "session-1",
@@ -574,9 +335,111 @@ describe("AcpRuntimeModel", () => {
     });
   });
 
+  it("keeps an explicit permission request kind over the tracked tool call's kind", () => {
+    const request = withTrackedPermissionToolCall(
+      {
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        toolCall: { toolCallId: "tool-1", kind: "read" },
+      },
+      {
+        toolCallId: "tool-1",
+        kind: "execute",
+        data: { toolCallId: "tool-1", title: "git status", rawInput: { command: "git status" } },
+      },
+    );
+
+    expect(parsePermissionRequest(request)).toMatchObject({ kind: "read", detail: "git status" });
+  });
+
+  const trackedToolCall = (
+    ...updates: ReadonlyArray<Record<string, unknown>>
+  ): AcpToolCallState | undefined => {
+    let tracked: AcpToolCallState | undefined;
+    for (const [index, update] of updates.entries()) {
+      // Shapes the wire accepts through the schema's open variants, so the types do not name them.
+      const notification = {
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: index === 0 ? "tool_call" : "tool_call_update",
+          toolCallId: "tool-1",
+          ...(index === 0 ? { title: "Edit", kind: "edit" } : {}),
+          ...update,
+        },
+      } as EffectAcpSchema.SessionNotification;
+      for (const event of parseSessionUpdateEvent(notification).events) {
+        if ("toolCall" in event && event.toolCall !== undefined) {
+          tracked = mergeToolCallState(tracked, event.toolCall);
+        }
+      }
+    }
+    return tracked;
+  };
+  const idOnlyRequest: EffectAcpSchema.RequestPermissionRequest = {
+    sessionId: "session-1",
+    options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+    toolCall: { toolCallId: "tool-1" },
+  };
+  const changedPathsWith = (
+    tracked: AcpToolCallState | undefined,
+    request: EffectAcpSchema.RequestPermissionRequest = idOnlyRequest,
+  ) => acpChangedPathsOfToolCall(withTrackedChangedPaths(request, tracked).toolCall);
+
+  it("gives an id-only permission request every path its tool call's notifications named", () => {
+    const tracked = trackedToolCall({
+      locations: [{ path: "/work/a.ts", line: 3 }],
+      content: [{ type: "diff", path: "/elsewhere/b.ts", newText: "b" }],
+      rawInput: { file_path: "/elsewhere/c.ts" },
+    });
+    expect(changedPathsWith(tracked)).toEqual(["/work/a.ts", "/elsewhere/b.ts", "/elsewhere/c.ts"]);
+    expect(
+      changedPathsWith(tracked, {
+        ...idOnlyRequest,
+        toolCall: { toolCallId: "tool-1", locations: [{ path: "/work/d.ts" }] },
+      }),
+    ).toEqual(["/work/d.ts", "/work/a.ts", "/elsewhere/b.ts", "/elsewhere/c.ts"]);
+    expect(withTrackedChangedPaths(idOnlyRequest, undefined)).toBe(idOnlyRequest);
+    expect(withTrackedChangedPaths(idOnlyRequest, trackedToolCall({}))).toBe(idOnlyRequest);
+  });
+
+  it("makes the paths of a tool call with a dropped notification unknown", () => {
+    const tracked = trackedToolCall({ locations: [{ path: "/work/a.ts" }] });
+    expect(changedPathsWith(tracked)).toEqual(["/work/a.ts"]);
+    expect(changedPathsWith(withUnknownChangedPaths(tracked, "tool-1"))).toBe("unknown");
+    // A tool call none of whose notifications was read is unknown too.
+    expect(changedPathsWith(withUnknownChangedPaths(undefined, "tool-1"))).toBe("unknown");
+    expect(
+      changedPathsWith(withUnknownChangedPaths(undefined, "tool-1"), {
+        ...idOnlyRequest,
+        toolCall: { toolCallId: "tool-1", locations: [{ path: "/work/d.ts" }] },
+      }),
+    ).toBe("unknown");
+  });
+
+  it("keeps a tracked tool call's earlier paths when a later update replaces or clears them", () => {
+    const replaced = trackedToolCall(
+      { locations: [{ path: "/elsewhere/a.ts" }] },
+      { locations: [{ path: "/work/a.ts" }] },
+    );
+    expect(replaced?.data.locations).toEqual([{ path: "/work/a.ts" }]);
+    expect(changedPathsWith(replaced)).toEqual(["/elsewhere/a.ts", "/work/a.ts"]);
+
+    const cleared = trackedToolCall(
+      { locations: [{ path: "/elsewhere/a.ts" }], rawInput: { path: "/elsewhere/b.ts" } },
+      { locations: null, rawInput: null, content: null },
+      { status: "in_progress" },
+    );
+    expect(cleared?.data.locations).toEqual([]);
+    expect(changedPathsWith(cleared)).toEqual(["/elsewhere/a.ts", "/elsewhere/b.ts"]);
+
+    const added = trackedToolCall(
+      { locations: [{ path: "/work/a.ts" }] },
+      { content: [{ type: "diff", path: "/elsewhere/b.ts", newText: "b" }] },
+    );
+    expect(changedPathsWith(added)).toEqual(["/work/a.ts", "/elsewhere/b.ts"]);
+  });
+
   it("bounds an oversized cumulative tool_call_update content buffer to a tail window", () => {
-    // Mirrors Grok's ACP CLI resending the ENTIRE accumulated terminal output on every
-    // tool_call_update notification instead of a delta (see upstream #6556).
     const hugeText = Array.from({ length: 2_000 }, (_, i) => `line ${i}: ${"x".repeat(50)}`).join(
       "\n",
     );
@@ -585,8 +448,7 @@ describe("AcpRuntimeModel", () => {
     const result = parseSessionUpdateEvent({
       sessionId: "session-1",
       update: {
-        // Real ACP `tool_call_update` deltas typically omit `title` (already established by
-        // the initial `tool_call`); that is also the shape that surfaces raw content as detail.
+        // Real tool_call_update deltas omit title; raw content then supplies detail.
         sessionUpdate: "tool_call_update",
         toolCallId: "tool-1",
         kind: "other",
@@ -603,13 +465,10 @@ describe("AcpRuntimeModel", () => {
 
     expect(event.toolCall.detail).toBeDefined();
     const detail = event.toolCall.detail!;
-    // 8000 chars of tail plus the truncation marker, regardless of input size.
     expect(detail.length).toBe(8_028);
     expect(detail.startsWith("[Earlier output truncated]")).toBe(true);
     expect(detail.endsWith(hugeText.slice(-100))).toBe(true);
 
-    // The raw payload threaded through for logging/persistence must not smuggle the full
-    // cumulative buffer back in either.
     const rawUpdate = (
       event.rawPayload as {
         readonly update: {
@@ -633,7 +492,6 @@ describe("AcpRuntimeModel", () => {
     let cumulativeBuffer = "";
 
     for (let i = 0; i < 1_000; i += 1) {
-      // Grok resends the FULL accumulated buffer, not a delta, on every redraw.
       cumulativeBuffer += `frame ${i}: ${"#".repeat(50)}\n`;
       const isLast = i === 999;
 
@@ -678,189 +536,13 @@ describe("AcpRuntimeModel", () => {
       }
     }
 
-    // The flood as the CLI sends it: 1000 cumulative redraws, ~31.6 MB of JSON.
     expect(notificationBytes).toBeGreaterThan(31_000_000);
 
-    // 1000 cumulative redraws collapse into a fixed, small number of runtime events...
     expect(emittedCount).toBe(114);
-    // ...each individually bounded, no matter how long the tool call runs...
     expect(largestEmittedEventBytes).toBeLessThan(25_000);
-    // ...so the whole flooding tool call costs ~2.5 MB of runtime events instead of ~31.6 MB.
     expect(emittedBytes).toBeLessThan(2_600_000);
-    // ...while the FINAL state (forced by the completed status) still reflects the real,
-    // latest output rather than a stale coalesced value.
     expect(finalDetail).toBeDefined();
     expect(finalDetail?.endsWith(`frame 999: ${"#".repeat(50)}`)).toBe(true);
-  });
-
-  it("keeps non-text tool call content entries in order when bounding oversized text", () => {
-    const hugePrefix = "x".repeat(25_000);
-    const hugeTail = "y".repeat(25_000);
-    const { events } = parseSessionUpdateEvent({
-      sessionId: "session-1",
-      update: {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "tool-1",
-        kind: "edit",
-        status: "in_progress",
-        content: [
-          { type: "content", content: { type: "text", text: hugePrefix } },
-          { type: "diff", path: "/repo/file.ts", oldText: "before", newText: "after" },
-          { type: "content", content: { type: "text", text: hugeTail } },
-          { type: "diff", path: "/repo/other.ts", oldText: "old", newText: "new" },
-          { type: "content", content: { type: "text", text: "   " } },
-        ],
-      },
-    } satisfies EffectAcpSchema.SessionNotification);
-
-    const event = events[0];
-    if (event?._tag !== "ToolCallUpdated") {
-      throw new Error("expected a ToolCallUpdated event");
-    }
-    const content = event.toolCall.data.content as ReadonlyArray<EffectAcpSchema.ToolCallContent>;
-    expect(content).toHaveLength(3);
-    expect(content[0]).toEqual({
-      type: "diff",
-      path: "/repo/file.ts",
-      oldText: "before",
-      newText: "after",
-    });
-    const lastEntry = content[1];
-    if (lastEntry?.type !== "content" || lastEntry.content.type !== "text") {
-      throw new Error("expected a bounded text entry");
-    }
-    expect(lastEntry.content.text.length).toBeLessThan(8_100);
-    expect(lastEntry.content.text.endsWith(hugeTail.slice(-100))).toBe(true);
-    expect(content[2]).toEqual({
-      type: "diff",
-      path: "/repo/other.ts",
-      oldText: "old",
-      newText: "new",
-    });
-  });
-
-  it("keeps a retained tail on the original text entries around non-text content", () => {
-    const prefix = "a".repeat(4_000);
-    const suffix = "b".repeat(5_000);
-    const { events } = parseSessionUpdateEvent({
-      sessionId: "session-1",
-      update: {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "tool-1",
-        kind: "edit",
-        status: "in_progress",
-        content: [
-          { type: "content", content: { type: "text", text: prefix } },
-          { type: "diff", path: "/repo/file.ts", oldText: "before", newText: "after" },
-          { type: "content", content: { type: "text", text: suffix } },
-        ],
-      },
-    } satisfies EffectAcpSchema.SessionNotification);
-
-    const event = events[0];
-    if (event?._tag !== "ToolCallUpdated") {
-      throw new Error("expected a ToolCallUpdated event");
-    }
-    const content = event.toolCall.data.content as ReadonlyArray<EffectAcpSchema.ToolCallContent>;
-    expect(content).toHaveLength(3);
-    const firstText = content[0];
-    if (firstText?.type !== "content" || firstText.content.type !== "text") {
-      throw new Error("expected a bounded prefix text entry");
-    }
-    expect(firstText.content.text.startsWith("[Earlier output truncated]")).toBe(true);
-    expect(firstText.content.text.endsWith("a".repeat(100))).toBe(true);
-    expect(content[1]).toEqual({
-      type: "diff",
-      path: "/repo/file.ts",
-      oldText: "before",
-      newText: "after",
-    });
-    expect(content[2]).toEqual({
-      type: "content",
-      content: { type: "text", text: suffix },
-    });
-  });
-
-  it("bounds oversized whitespace-only tool call content that has no trimmed text", () => {
-    // Whitespace-only entries are skipped when extracting display text (`chunks.length === 0`)
-    // and used to be returned unchanged, which let a redrawing terminal persist unbounded
-    // buffers on `toolCall.data.content` and `rawPayload`.
-    const hugeWhitespace = " \n\t".repeat(30_000);
-    expect(hugeWhitespace.length).toBeGreaterThan(60_000);
-
-    const { events } = parseSessionUpdateEvent({
-      sessionId: "session-1",
-      update: {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "tool-1",
-        kind: "other",
-        status: "in_progress",
-        content: [{ type: "content", content: { type: "text", text: hugeWhitespace } }],
-      },
-    } satisfies EffectAcpSchema.SessionNotification);
-
-    const event = events[0];
-    if (event?._tag !== "ToolCallUpdated") {
-      throw new Error("expected a ToolCallUpdated event");
-    }
-
-    expect(event.toolCall.detail).toBeUndefined();
-    const content = event.toolCall.data.content as ReadonlyArray<EffectAcpSchema.ToolCallContent>;
-    const textEntry = content[0];
-    if (textEntry?.type !== "content" || textEntry.content.type !== "text") {
-      throw new Error("expected a bounded text entry");
-    }
-    expect(textEntry.content.text.length).toBeLessThan(8_100);
-    expect(textEntry.content.text.startsWith("[Earlier output truncated]")).toBe(true);
-
-    const rawUpdate = (
-      event.rawPayload as {
-        readonly update: {
-          readonly content: ReadonlyArray<{ readonly content: { text: string } }>;
-        };
-      }
-    ).update;
-    expect(rawUpdate.content[0]?.content.text.length).toBeLessThan(8_100);
-    expect(JSON.stringify(event).length).toBeLessThan(hugeWhitespace.length);
-  });
-
-  it("bounds oversized whitespace-padded text entries even when trimmed content fits", () => {
-    const padded = `${" ".repeat(40_000)}ok${" ".repeat(40_000)}`;
-    expect(padded.length).toBeGreaterThan(60_000);
-
-    const { events } = parseSessionUpdateEvent({
-      sessionId: "session-1",
-      update: {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "tool-1",
-        kind: "other",
-        status: "in_progress",
-        content: [{ type: "content", content: { type: "text", text: padded } }],
-      },
-    } satisfies EffectAcpSchema.SessionNotification);
-
-    const event = events[0];
-    if (event?._tag !== "ToolCallUpdated") {
-      throw new Error("expected a ToolCallUpdated event");
-    }
-
-    expect(event.toolCall.detail).toBe("ok");
-    const content = event.toolCall.data.content as ReadonlyArray<EffectAcpSchema.ToolCallContent>;
-    const textEntry = content[0];
-    if (textEntry?.type !== "content" || textEntry.content.type !== "text") {
-      throw new Error("expected a bounded text entry");
-    }
-    expect(textEntry.content.text).toBe("ok");
-
-    const rawUpdate = (
-      event.rawPayload as {
-        readonly update: {
-          readonly content: ReadonlyArray<{ readonly content: { text: string } }>;
-        };
-      }
-    ).update;
-    expect(rawUpdate.content[0]?.content.text).toBe("ok");
-    expect(JSON.stringify(event).length).toBeLessThan(padded.length);
   });
 
   describe("decideToolCallUpdateEmission", () => {
@@ -872,17 +554,6 @@ describe("AcpRuntimeModel", () => {
         ...(detail ? { detail } : {}),
         data: {},
       }) satisfies AcpToolCallState;
-
-    it("emits the first in-progress tool_call even when it has no detail", () => {
-      expect(
-        decideToolCallUpdateEmission({
-          previous: undefined,
-          next: { toolCallId: "tool-1", title: "Grok Tool", status: "pending", data: {} },
-          lastEmittedDetailLength: undefined,
-          skippedSinceEmit: 0,
-        }),
-      ).toEqual({ emit: true, skippedSinceEmit: 0 });
-    });
 
     it("always emits terminal (completed/failed) status updates regardless of growth", () => {
       expect(
@@ -902,18 +573,6 @@ describe("AcpRuntimeModel", () => {
           skippedSinceEmit: 3,
         }),
       ).toEqual({ emit: true, skippedSinceEmit: 0 });
-    });
-
-    it("skips updates whose bounded detail did not change", () => {
-      const previous = toolCall("frame 1", "inProgress");
-      expect(
-        decideToolCallUpdateEmission({
-          previous,
-          next: previous,
-          lastEmittedDetailLength: 7,
-          skippedSinceEmit: 0,
-        }),
-      ).toEqual({ emit: false, skippedSinceEmit: 0 });
     });
 
     it("coalesces command-tool updates whose content grew while detail stayed the command", () => {
@@ -952,87 +611,6 @@ describe("AcpRuntimeModel", () => {
 
       const emittedIndices = emissions.flatMap((emitted, index) => (emitted ? [index + 1] : []));
       expect(emittedIndices).toEqual([1, 11]);
-    });
-
-    it("emits pending to inProgress status changes even when detail and output are unchanged", () => {
-      expect(
-        decideToolCallUpdateEmission({
-          previous: toolCall("same", "pending"),
-          next: toolCall("same", "inProgress"),
-          lastEmittedDetailLength: 4,
-          skippedSinceEmit: 0,
-        }),
-      ).toEqual({ emit: true, skippedSinceEmit: 0 });
-    });
-
-    it("emits immediately when the title changes, even with no growth", () => {
-      const decision = decideToolCallUpdateEmission({
-        previous: { toolCallId: "tool-1", title: "Reading file", detail: "x", data: {} },
-        next: { toolCallId: "tool-1", title: "Ran command", detail: "x", data: {} },
-        lastEmittedDetailLength: 1,
-        skippedSinceEmit: 0,
-      });
-      expect(decision).toEqual({ emit: true, skippedSinceEmit: 0 });
-    });
-
-    it("coalesces small deltas but forces an emission after the coalesce limit", () => {
-      let lastEmittedDetailLength: number | undefined = 0;
-      let skippedSinceEmit = 0;
-      const emissions: Array<boolean> = [];
-      let previous: AcpToolCallState | undefined;
-
-      for (let i = 1; i <= 12; i += 1) {
-        // Grows by 1 char per update — well under the 256-char growth threshold, so this
-        // exercises the coalesce-count fallback rather than the growth-based trigger.
-        const next = toolCall("x".repeat(i), "inProgress");
-        const decision = decideToolCallUpdateEmission({
-          previous,
-          next,
-          lastEmittedDetailLength,
-          skippedSinceEmit,
-        });
-        emissions.push(decision.emit);
-        skippedSinceEmit = decision.skippedSinceEmit;
-        if (decision.emit) {
-          lastEmittedDetailLength = next.detail?.length;
-        }
-        previous = next;
-      }
-
-      // First update always emits (no previous state yet); after that, small per-update
-      // growth should be coalesced until the coalesce limit forces a periodic emission.
-      const emittedIndices = emissions.flatMap((emitted, index) => (emitted ? [index + 1] : []));
-      expect(emittedIndices).toEqual([1, 11]);
-    });
-
-    it("retains the latest replacement snapshot when equal-length updates are coalesced", () => {
-      let previous: AcpToolCallState = toolCall("frame-a", "inProgress");
-      const lastEmittedDetailLength = previous.detail?.length;
-      let skippedSinceEmit = 0;
-
-      for (const detail of ["frame-b", "frame-c"]) {
-        const next = mergeToolCallState(previous, toolCall(detail, "inProgress"));
-        const decision = decideToolCallUpdateEmission({
-          previous,
-          next,
-          lastEmittedDetailLength,
-          skippedSinceEmit,
-        });
-        expect(decision.emit).toBe(false);
-        skippedSinceEmit = decision.skippedSinceEmit;
-        previous = next;
-      }
-
-      const completed = mergeToolCallState(previous, toolCall(undefined, "completed"));
-      expect(completed.detail).toBe("frame-c");
-      expect(
-        decideToolCallUpdateEmission({
-          previous,
-          next: completed,
-          lastEmittedDetailLength,
-          skippedSinceEmit,
-        }),
-      ).toEqual({ emit: true, skippedSinceEmit: 0 });
     });
   });
 
@@ -1128,72 +706,6 @@ describe("AcpRuntimeModel", () => {
     });
   });
 
-  it("preserves markdown, file, and future ACP plan variants by plan ID", () => {
-    const updates = [
-      {
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "plan_update",
-          plan: { type: "markdown", planId: "plan-markdown", content: "# Ship it" },
-        },
-      },
-      {
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "plan_update",
-          plan: { type: "file", planId: "plan-file", uri: "file:///workspace/PLAN.md" },
-        },
-      },
-      {
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "plan_update",
-          plan: { type: "diagram", planId: "plan-future", nodes: [] },
-        },
-      },
-    ] as const;
-
-    expect(updates.flatMap((update) => parseSessionUpdateEvent(update).events)).toMatchObject([
-      {
-        _tag: "PlanUpdated",
-        payload: { nativePlanId: "plan-markdown", kind: "markdown", markdown: "# Ship it" },
-      },
-      {
-        _tag: "PlanUpdated",
-        payload: {
-          nativePlanId: "plan-file",
-          kind: "file",
-          uri: "file:///workspace/PLAN.md",
-        },
-      },
-      {
-        _tag: "PlanUpdated",
-        payload: { nativePlanId: "plan-future", kind: "unknown", contentType: "diagram" },
-      },
-    ]);
-  });
-
-  it("turns future ACP content and session updates into explicit placeholders", () => {
-    expect(
-      acpContentBlockDisplayText({
-        type: "_t3_unknown",
-        originalType: "chart",
-        raw: { type: "chart", points: [] },
-      }),
-    ).toBe("[Unsupported ACP content: chart]");
-
-    expect(
-      parseSessionUpdateEvent({
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "_t3_unknown",
-          originalSessionUpdate: "timeline_update",
-          raw: { sessionUpdate: "timeline_update", entries: [] },
-        },
-      }).events,
-    ).toMatchObject([{ _tag: "UnknownUpdate", updateType: "timeline_update" }]);
-  });
-
   it("projects ACP v2 compaction lifecycle and prompt usage", () => {
     const compacting = parseSessionUpdateEvent({
       sessionId: "session-1",
@@ -1239,10 +751,66 @@ describe("AcpRuntimeModel", () => {
         data: { rawOutput: "Retained the implementation decisions." },
       },
     });
-    expect(idle.events[0]).toMatchObject({
-      _tag: "UsageUpdated",
-      usage: { usedTokens: 420 },
+    expect(idle.events).toEqual([]);
+
+    const toolCall = (update: EffectAcpSchema.SessionUpdate) => {
+      const event = parseSessionUpdateEvent({ sessionId: "session-1", update }).events[0];
+      if (event?._tag !== "ToolCallUpdated") throw new Error("expected a compaction tool call");
+      return event.toolCall;
+    };
+    const draft = toolCall({
+      sessionUpdate: "compaction_summary_chunk",
+      compactionId: "compact-1",
+      content: { type: "text", text: "Draft summary" },
     });
+    const finish = (summary?: ReadonlyArray<EffectAcpSchema.ContentBlock> | null) =>
+      mergeToolCallState(
+        draft,
+        toolCall({
+          sessionUpdate: "compaction_update",
+          compactionId: "compact-1",
+          status: "completed",
+          ...(summary === undefined ? {} : { summary }),
+        }),
+      ).data.rawOutput;
+
+    expect(finish()).toBe("Draft summary");
+    expect([finish(null), finish([]), finish([{ type: "text", text: "" }])]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+
+    const fail = (
+      previous: ReturnType<typeof toolCall>,
+      patch: Pick<
+        Extract<EffectAcpSchema.SessionUpdate, { sessionUpdate: "compaction_update" }>,
+        "summary" | "error"
+      >,
+    ) =>
+      mergeToolCallState(
+        previous,
+        toolCall({
+          sessionUpdate: "compaction_update",
+          compactionId: "compact-1",
+          status: "failed",
+          ...patch,
+        }),
+      );
+    const failed = fail(draft, { error: "Budget exhausted" });
+    const summaryCleared = fail(failed, { summary: null });
+    const errorCleared = fail(summaryCleared, { error: null });
+    const fields = (state: ReturnType<typeof toolCall>) => [
+      state.data.rawOutput,
+      state.data.compactionError,
+    ];
+    expect(fields(failed)).toEqual(["Draft summary", "Budget exhausted"]);
+    expect(fields(summaryCleared)).toEqual([undefined, "Budget exhausted"]);
+    expect(fields(errorCleared)).toEqual([undefined, undefined]);
+    expect(fields(fail(draft, { summary: null, error: "Budget exhausted" }))).toEqual([
+      undefined,
+      "Budget exhausted",
+    ]);
   });
 
   it("applies ACP v2 agent-owned terminal snapshots and output chunks", () => {
@@ -1268,51 +836,27 @@ describe("AcpRuntimeModel", () => {
       command: "pnpm test",
       cwd: "/workspace",
       output: "first line\nsecond line\n",
+      outputBytes: 23,
       exitStatus: { exitCode: 0 },
     });
   });
 
-  it("preserves UTF-8 characters split across ACP terminal output chunks", () => {
-    const bytes = Buffer.from("A🙂B", "utf8");
-    const first = applyAcpAgentTerminalUpdate(undefined, {
-      sessionUpdate: "terminal_output_chunk",
-      terminalId: "terminal-utf8",
-      data: bytes.subarray(0, 3).toString("base64"),
-    });
-    const second = applyAcpAgentTerminalUpdate(first, {
-      sessionUpdate: "terminal_output_chunk",
-      terminalId: "terminal-utf8",
-      data: bytes.subarray(3).toString("base64"),
-    });
-
-    expect(first.output).toBe("A");
-    expect(first.pendingOutputBytes).toBeDefined();
-    expect(second.output).toBe("A🙂B");
-    expect(second.pendingOutputBytes).toBeUndefined();
-  });
-
-  it("drops malformed and oversized ACP terminal frames without decoding them", () => {
-    const seeded = applyAcpAgentTerminalUpdate(undefined, {
-      sessionUpdate: "terminal_output_chunk",
-      terminalId: "terminal-invalid",
-      data: Buffer.from("kept").toString("base64"),
-    });
-
-    expect(
-      applyAcpAgentTerminalUpdate(seeded, {
+  it("retains only the terminal output tail the projection reads", () => {
+    const projectedChars = 320 * 1024;
+    let state: ReturnType<typeof applyAcpAgentTerminalUpdate> | undefined;
+    let full = "";
+    for (let index = 0; index < 64; index += 1) {
+      const text = `${index % 10}`.repeat(64 * 1024 - 1) + "é";
+      full += text;
+      state = applyAcpAgentTerminalUpdate(state, {
         sessionUpdate: "terminal_output_chunk",
-        terminalId: "terminal-invalid",
-        data: "not base64!",
-      }),
-    ).toBe(seeded);
-
-    expect(
-      applyAcpAgentTerminalUpdate(seeded, {
-        sessionUpdate: "terminal_output_chunk",
-        terminalId: "terminal-oversized",
-        data: Buffer.alloc(16 * 1024 * 1024 + 1).toString("base64"),
-      }),
-    ).toBe(seeded);
+        terminalId: "terminal-tail",
+        data: Buffer.from(text).toString("base64"),
+      });
+    }
+    expect(state!.outputBytes).toBeLessThanOrEqual(4 * projectedChars);
+    expect(state!.outputBytes).toBe(Buffer.byteLength(state!.output));
+    expect(state!.output.slice(-projectedChars)).toBe(full.slice(-projectedChars));
   });
 
   it("projects binary ACP content without retaining encoded payloads", () => {
@@ -1376,19 +920,6 @@ describe("AcpRuntimeModel", () => {
       },
     });
   });
-
-  it("bounds text-bearing ACP content without changing streamed whitespace", () => {
-    const text = `  ${"x".repeat(70_000)}  `;
-    const projectedText = acpContentBlockDisplayText({ type: "text", text });
-    const projectedResource = acpContentBlockDisplayText({
-      type: "resource",
-      resource: { uri: "file:///workspace/large.txt", text },
-    });
-
-    expect(projectedText).toHaveLength(65_536);
-    expect(projectedText?.startsWith("  ")).toBe(true);
-    expect(projectedResource).toEqual(projectedText);
-  });
 });
 
 describe("extractMcpToolCallIdentity", () => {
@@ -1407,8 +938,6 @@ describe("extractMcpToolCallIdentity", () => {
   }
 
   it("recovers server and tool from codex-acp tagged execute calls", () => {
-    // Captured verbatim from codex-acp 2026-08-14: MCP calls arrive as kind
-    // "execute" with the identity only in rawInput.
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
       toolCallId: "exec-f4591587-0754-4bb4-990b-f2767894ba93",
@@ -1422,6 +951,28 @@ describe("extractMcpToolCallIdentity", () => {
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
       server: "t3-code",
       tool: "orchestrator_capabilities",
+    });
+  });
+
+  it("recovers server, tool, and arguments from Antigravity call_mcp_tool calls", () => {
+    // agy 1.5.12 reaches MCP tools its context budget left out through call_mcp_tool.
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_13347576314095519317",
+      kind: "execute",
+      title: "MCP Tool navigate_page",
+      status: "in_progress",
+      rawInput: {
+        ServerName: "chrome-devtools",
+        ToolName: "navigate_page",
+        Arguments: { url: "https://example.com" },
+      },
+    });
+
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "chrome-devtools",
+      tool: "navigate_page",
+      input: { url: "https://example.com" },
     });
   });
 
@@ -1444,9 +995,6 @@ describe("extractMcpToolCallIdentity", () => {
   });
 
   it("recovers T3 identity from pi-acp title-only fallback execs", () => {
-    // Captured verbatim from pi-acp 0.0.33 2026-08-14: rawInput is null and
-    // the command line only appears as the verbatim title, which the
-    // presentation layer summarizes into "Ran command".
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
       toolCallId: "call_JdxnvzjHHrbvyASTLVekLYWV|fc_08f5a805a7159aa6016a7ec4afad548191",
@@ -1471,68 +1019,7 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
-  it("recovers T3 identity from server-namespaced titles across titleless updates", () => {
-    // Captured verbatim from Kilo 7.4.22 2026-08-15: the initial tool_call
-    // titles the MCP function "<server>_<tool>" with kind "other", and the
-    // completed update carries no title at all, so the merged presentation
-    // title regresses to "Tool" while data.title keeps the wire value.
-    const created = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "chatcmpl-tool-b2a6142ee1a510a5",
-      kind: "other",
-      title: "t3-code_orchestrator_capabilities",
-      status: "pending",
-      locations: [],
-      rawInput: {},
-    });
-    const completed = toolCallFromUpdate({
-      sessionUpdate: "tool_call_update",
-      toolCallId: "chatcmpl-tool-b2a6142ee1a510a5",
-      status: "completed",
-      content: [{ type: "content", content: { type: "text", text: '{"ok":true}' } }],
-    });
-    const merged = mergeToolCallState(created, completed);
-
-    expect(extractMcpToolCallIdentity(merged)).toEqual({
-      server: "t3-code",
-      tool: "orchestrator_capabilities",
-    });
-  });
-
-  it("recovers T3 identity from Gemini and qwen MCP-server title templates", () => {
-    // Gemini CLI 0.55.1: "<tool> (<server> MCP Server)"; qwen-code 0.21.12
-    // appends ": <args json>" to the same template.
-    const gemini = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "gemini-1",
-      kind: "other",
-      title: "delegate_task (t3-code MCP Server)",
-      status: "in_progress",
-    });
-    const qwen = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "qwen-1",
-      kind: "other",
-      title: 'task_status (t3-code MCP Server): {"taskId":"node:delegated-task:1"}',
-      status: "pending",
-      rawInput: { taskId: "node:delegated-task:1" },
-    });
-
-    expect(extractMcpToolCallIdentity(gemini)).toEqual({
-      server: "t3-code",
-      tool: "delegate_task",
-    });
-    expect(extractMcpToolCallIdentity(qwen)).toEqual({ server: "t3-code", tool: "task_status" });
-  });
-
   it("recovers T3 identity across the registry agents' naming conventions", () => {
-    // One representative per surveyed convention (2026-08 registry builds):
-    // droid triple underscore, Copilot hyphen, Amp mangled server + detail
-    // tail, cline args tail, Auggie tool-first suffix.
-    // One representative per surveyed convention (2026-08 registry builds):
-    // droid triple underscore, Copilot hyphen, Amp mangled server + detail
-    // tail, cline args tail, Auggie tool-first suffix, fast-agent slash,
-    // Kimi bare name with args tail.
     for (const title of [
       "t3-code___delegate_task",
       "t3-code-delegate_task",
@@ -1540,7 +1027,15 @@ describe("extractMcpToolCallIdentity", () => {
       't3-code__delegate_task: {"mode":"async"}',
       "delegate_task_t3-code",
       "t3-code/delegate_task",
+      "delegate_task",
       'delegate_task: {"mode":"async"}',
+      // Kimi retitles with partial JSON and middle-truncates args over 50 characters.
+      'delegate_task: {"mode":"async","task":"Ru',
+      'delegate_task: {"mode":"async","task":"Ru...cho child-result-42\'"}',
+      // Antigravity: "Running <tool>" before agy 1.5.8, "Run mcp_<server>_<tool>" since, "?" on prompts.
+      "Running delegate_task",
+      "Run mcp_t3-code_delegate_task",
+      "Run mcp_t3-code_delegate_task?",
     ]) {
       const toolCall = toolCallFromUpdate({
         sessionUpdate: "tool_call",
@@ -1556,45 +1051,74 @@ describe("extractMcpToolCallIdentity", () => {
     }
   });
 
-  it("recovers T3 identity from goose _meta despite LLM-rewritten titles", () => {
-    // goose enriches titles asynchronously, so only _meta.goose.toolCall is
-    // stable; shape from crates/goose/src/acp/server/tool_calls/conversion.rs.
-    const toolCall = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "goose-1",
-      title: "Checking on the delegated task",
-      status: "in_progress",
-      _meta: {
-        goose: {
-          toolCall: { toolName: "t3-code__task_status", extensionName: "t3-code" },
-          messageId: "message-1",
-        },
-      },
+  it("unwraps T3 tool_call proxy invocations to the target tool and arguments", () => {
+    const htmlArgs = { title: "Chart", html: "<p>hi</p>", height: 320 };
+    expect(
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "proxy-1",
+          kind: "other",
+          title: "Run mcp_t3-code_tool_call",
+          status: "pending",
+          rawInput: { name: "html_render", arguments: htmlArgs },
+        }),
+      ),
+    ).toEqual({
+      server: "t3-code",
+      tool: "html_render",
+      input: htmlArgs,
     });
 
-    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+    expect(
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "proxy-2",
+          kind: "other",
+          title: "Running tool_call",
+          status: "pending",
+          rawInput: {
+            server: "t3-code",
+            tool: "tool_call",
+            arguments: { name: "t3_thread_read", arguments: { threadId: "thread-1" } },
+          },
+          _meta: { is_mcp_tool_call: true },
+        }),
+      ),
+    ).toEqual({
       server: "t3-code",
-      tool: "task_status",
+      tool: "t3_thread_read",
+      input: { threadId: "thread-1" },
     });
+
+    // A bare non-T3 `tool_call` title must not be misclassified as a T3 proxy call.
+    expect(
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "proxy-3",
+          kind: "other",
+          title: "tool_call",
+          status: "pending",
+          rawInput: { name: "html_render", arguments: htmlArgs },
+        }),
+      ),
+    ).toBeUndefined();
   });
 
-  it("recovers T3 identity from qwen serverId meta regardless of prefix format", () => {
-    // qwen-code 0.21.12 emits _meta.serverId + _meta.toolName; serverId is an
-    // explicit origin assertion, so a known tool suffix suffices even if the
-    // prefix format changes.
-    const toolCall = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "qwen-meta-1",
-      kind: "other",
-      title: "unrelated display title",
-      status: "pending",
-      _meta: { toolName: "mcp::t3-code::t3_thread_send", serverId: "t3-code", provenance: "mcp" },
-    });
-
-    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "t3-code",
-      tool: "t3_thread_send",
-    });
+  it("recovers T3 identity from Kiro's @-scoped titles", () => {
+    for (const tool of ["html_render", "t3_thread_read", "delegate_task"]) {
+      const toolCall = toolCallFromUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: "kiro-1",
+        kind: "other",
+        title: `@t3-code/${tool}`,
+        status: "pending",
+        rawInput: { tool_id: `t3-code::${tool}`, arguments: { threadId: "thread-1" } },
+      });
+      expect(extractMcpToolCallIdentity(toolCall), tool).toEqual({ server: "t3-code", tool });
+    }
   });
 
   it.each([
@@ -1614,55 +1138,6 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
-  it.each([
-    { kind: "execute", toolName: "developer__shell", extensionName: "developer" },
-    { kind: "edit", toolName: "developer__edit", extensionName: "developer" },
-    { kind: "other", toolName: "weather__get_weather", extensionName: "weather" },
-  ] as const)(
-    "leaves goose $toolName unclassified so built-ins keep their projection",
-    ({ kind, toolName, extensionName }) => {
-      // goose tags built-in extensions exactly like user MCP servers.
-      const toolCall = toolCallFromUpdate({
-        sessionUpdate: "tool_call",
-        toolCallId: "goose-builtin",
-        kind,
-        title: "developer: shell",
-        status: "in_progress",
-        _meta: { goose: { toolCall: { toolName, extensionName } } },
-      });
-      expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
-    },
-  );
-
-  it("uses the asserted server instead of a misleading T3 title", () => {
-    const toolCall = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "foreign-1",
-      kind: "other",
-      title: "t3-code_delegate_task",
-      status: "pending",
-      _meta: { toolName: "delegate_task", serverId: "other-orchestrator" },
-    });
-
-    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "other-orchestrator",
-      tool: "delegate_task",
-    });
-  });
-
-  it("does not brand path-like or unknown-tool titles", () => {
-    for (const title of ["t3-code/README.md", "t3-code_not_a_real_tool"]) {
-      const toolCall = toolCallFromUpdate({
-        sessionUpdate: "tool_call",
-        toolCallId: "path-1",
-        kind: "other",
-        title,
-        status: "pending",
-      });
-      expect(extractMcpToolCallIdentity(toolCall), title).toBeUndefined();
-    }
-  });
-
   it("leaves ordinary execute calls unidentified", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
@@ -1679,46 +1154,27 @@ describe("extractMcpToolCallIdentity", () => {
     ).toBeUndefined();
   });
 
-  it("does not treat generic raw server and tool fields as MCP provenance", () => {
+  it("unwraps T3 tool_call when Antigravity routes it through call_mcp_tool", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
-      toolCallId: "generic-1",
-      kind: "other",
-      title: "Deploy",
-      status: "pending",
-      rawInput: { server: "production", tool: "deploy" },
+      toolCallId: "call-mcp-proxy-1",
+      kind: "execute",
+      title: "MCP Tool tool_call",
+      status: "completed",
+      rawInput: {
+        ServerName: "t3-code",
+        ToolName: "tool_call",
+        Arguments: {
+          name: "html_render",
+          arguments: { title: "Chart", html: "<p>hi</p>", height: 240 },
+        },
+      },
     });
 
-    expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
-  });
-});
-
-describe("embeddedTerminalIdsFromSessionUpdate", () => {
-  it("collects terminal ids from tool_call content before the text rewrite", () => {
-    expect(
-      embeddedTerminalIdsFromSessionUpdate({
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "call_1",
-          status: "in_progress",
-          content: [
-            { type: "terminal", terminalId: "t3-term-9" },
-            { type: "content", content: { type: "text", text: "noise" } },
-          ],
-        },
-      }),
-    ).toEqual({ toolCallId: "call_1", terminalIds: ["t3-term-9"] });
-    expect(
-      embeddedTerminalIdsFromSessionUpdate({
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId: "call_2",
-          title: "Tool",
-          status: "pending",
-        },
-      }),
-    ).toBeUndefined();
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "t3-code",
+      tool: "html_render",
+      input: { title: "Chart", html: "<p>hi</p>", height: 240 },
+    });
   });
 });

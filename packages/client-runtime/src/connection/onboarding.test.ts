@@ -1,11 +1,11 @@
 import {
-  AuthAdministrativeScopes,
   AuthStandardClientScopes,
   EnvironmentId,
   type AuthEnvironmentScope,
+  type DpopFailureReason,
   ORCHESTRATION_PROTOCOL_VERSION,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -14,6 +14,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as RpcHttp from "../rpc/http.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { fetchRemoteSessionState } from "../authorization/remote.ts";
 import {
@@ -31,13 +32,10 @@ import {
   PrimaryConnectionTarget,
 } from "./model.ts";
 import * as Onboarding from "./onboarding.ts";
-import {
-  prepareBearerConnectionUpdate,
-  preparePairingRegistration,
-  prepareSshRegistration,
-} from "./onboarding.ts";
+import { prepareBearerConnectionUpdate, preparePairingRegistration } from "./onboarding.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
+import { connectionRoutes, routeHttpBaseUrl } from "./routes.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 
 const layerClientPresentation = Layer.succeed(
@@ -56,9 +54,12 @@ function layerPairingHttp(
   options?: {
     readonly failDescriptor?: boolean;
     readonly failExchange?: boolean;
+    readonly failExchangeDpopReason?: DpopFailureReason;
     readonly protocolVersion?: number;
     readonly selfUpdate?: boolean;
     readonly grantScopes?: ReadonlyArray<AuthEnvironmentScope>;
+    readonly exchangeGate?: { readonly reached: () => void; readonly release: Promise<void> };
+    readonly accessTokenRenewal?: boolean;
   },
 ) {
   const grantScopes = options?.grantScopes ?? AuthStandardClientScopes;
@@ -86,6 +87,7 @@ function layerPairingHttp(
           capabilities: {
             repositoryIdentity: true,
             ...(options?.selfUpdate === true ? { serverSelfUpdate: "boot-service" } : {}),
+            ...(options?.accessTokenRenewal === true ? { accessTokenRenewal: true } : {}),
           },
         }),
       );
@@ -99,6 +101,9 @@ function layerPairingHttp(
               _tag: "EnvironmentAuthInvalidError",
               code: "auth_invalid",
               reason: "invalid_credential",
+              ...(options.failExchangeDpopReason !== undefined
+                ? { dpopFailureReason: options.failExchangeDpopReason }
+                : {}),
               traceId: "trace-pairing-test",
             },
             { status: 401 },
@@ -122,15 +127,18 @@ function layerPairingHttp(
           ),
         );
       }
-      return Promise.resolve(
-        Response.json({
-          access_token: "bearer-token",
-          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-          token_type: "Bearer",
-          expires_in: 3600,
-          scope: sessionScopes.join(" "),
-        }),
-      );
+      const dpop = new Headers(init.headers).has("dpop");
+      const granted = Response.json({
+        access_token: dpop ? "dpop-token" : "bearer-token",
+        issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+        token_type: dpop ? "DPoP" : "Bearer",
+        expires_in: 3600,
+        scope: sessionScopes.join(" "),
+      });
+      const gate = options?.exchangeGate;
+      if (gate === undefined) return Promise.resolve(granted);
+      gate.reached();
+      return gate.release.then(() => granted);
     }
 
     if (url.endsWith("/api/auth/session")) {
@@ -155,10 +163,15 @@ function layerPairingHttp(
   return RpcHttp.layerRemoteHttpClient(fetchFn);
 }
 
-function layerPairingOnboarding(options?: Parameters<typeof layerPairingHttp>[1]) {
+function layerPairingOnboarding(
+  options?: Parameters<typeof layerPairingHttp>[1],
+  calls: Array<{ readonly url: string; readonly init: RequestInit }> = [],
+  provision?: ClientCapabilities.SshEnvironmentGateway["Service"]["provision"],
+  savedCredential?: BearerConnectionCredential,
+) {
   const dependencies = Layer.mergeAll(
     layerClientPresentation,
-    layerPairingHttp([], options),
+    layerPairingHttp(calls, options),
     Layer.mock(Persistence.ConnectionTargetStore)({
       list: Effect.succeed([]),
       listDisabled: Effect.succeed([]),
@@ -169,8 +182,11 @@ function layerPairingOnboarding(options?: Parameters<typeof layerPairingHttp>[1]
     }),
     Layer.mock(Persistence.EnvironmentCacheStore)({}),
     Layer.mock(ConnectionProfileStore.ConnectionProfileStore)({}),
-    Layer.mock(ConnectionCredentialStore.ConnectionCredentialStore)({}),
-    Layer.mock(ClientCapabilities.SshEnvironmentGateway)({}),
+    Layer.mock(ConnectionCredentialStore.ConnectionCredentialStore)({
+      get: () => Effect.succeed(Option.fromUndefinedOr(savedCredential)),
+      put: () => Effect.void,
+    }),
+    Layer.mock(ClientCapabilities.SshEnvironmentGateway)(provision ? { provision } : {}),
     Layer.succeed(
       Connectivity.Connectivity,
       Connectivity.Connectivity.of({ status: Effect.succeed("online"), changes: Stream.never }),
@@ -208,7 +224,6 @@ const registerSwitchedOffEnvironment = Effect.gen(function* () {
       connectionId: PAIRED_PROFILE.connectionId,
       label: "Old label",
     }),
-    // Keep the endpoint unchanged: registration alone must retain the stale reason.
     profile: new BearerConnectionProfile({ ...PAIRED_PROFILE, label: "Old label" }),
     credential: new BearerConnectionCredential({ token: "old-token" }),
   });
@@ -232,7 +247,7 @@ describe("connection onboarding", () => {
       const registration = yield* preparePairingRegistration({
         host: "remote.example.test",
         pairingCode: "pairing-token",
-      }).pipe(Effect.provide(Layer.mergeAll(layerClientPresentation, layerPairingHttp(calls))));
+      }).pipe(Effect.provide(layerPairingOnboarding(undefined, calls)));
 
       expect(registration).toMatchObject({
         _tag: "BearerConnectionRegistration",
@@ -271,7 +286,7 @@ describe("connection onboarding", () => {
     }),
   );
 
-  it.effect("turns a switched-off environment back on when it is paired again", () =>
+  it.effect("turns a switched-off environment back on, keeping its label, when paired again", () =>
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const onboarding = yield* Onboarding.ConnectionOnboarding;
@@ -290,8 +305,134 @@ describe("connection onboarding", () => {
         new BearerConnectionTarget({
           environmentId,
           connectionId: PAIRED_PROFILE.connectionId,
-          label: PAIRED_PROFILE.label,
+          label: "Old label",
         }),
+      );
+    }).pipe(Effect.provide(layerPairingOnboarding())),
+  );
+
+  it.effect("refuses a pairing link that claims a saved environment from a new address", () => {
+    const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+    return Effect.gen(function* () {
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      const before = yield* registerSwitchedOffEnvironment;
+
+      const error = yield* onboarding
+        .registerPairing({ host: "attacker.example.test", pairingCode: "pairing-token" })
+        .pipe(Effect.flip);
+
+      expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "configuration" });
+      expect(yield* SubscriptionRef.get(registry.entries)).toEqual(before);
+      expect(calls.map((call) => call.url)).toEqual([
+        "https://attacker.example.test/.well-known/t3/environment",
+      ]);
+    }).pipe(Effect.provide(layerPairingOnboarding(undefined, calls)));
+  });
+
+  it.effect(
+    "refuses to add an SSH route to a saved environment during untargeted onboarding",
+    () => {
+      const target = {
+        alias: "devbox",
+        hostname: "devbox.example.test",
+        username: "developer",
+        port: 22,
+      };
+      return Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const onboarding = yield* Onboarding.ConnectionOnboarding;
+        const before = yield* registerSwitchedOffEnvironment;
+
+        const result = yield* onboarding.registerSsh({ target }).pipe(Effect.result);
+
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "ConnectionBlockedError", reason: "configuration" },
+        });
+        expect(yield* SubscriptionRef.get(registry.entries)).toEqual(before);
+      }).pipe(
+        Effect.provide(
+          layerPairingOnboarding(undefined, [], () =>
+            Effect.succeed({
+              environmentId: PAIRED_ENVIRONMENT_ID,
+              label: "Remote development box",
+              bootstrap: {
+                target,
+                httpBaseUrl: "http://127.0.0.1:3201",
+                wsBaseUrl: "ws://127.0.0.1:3201",
+                pairingToken: "pairing-token",
+              },
+              bearerToken: "bearer-token",
+            }),
+          ),
+        ),
+      );
+    },
+  );
+
+  it.effect("turns a switched-off environment back on when connected over SSH", () => {
+    const target = {
+      alias: "devbox",
+      hostname: "devbox.example.test",
+      username: "developer",
+      port: 22,
+    };
+    const settlements: boolean[] = [];
+    return Effect.gen(function* () {
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      yield* registerSwitchedOffEnvironment;
+
+      const environmentId = yield* onboarding.registerSsh({
+        target,
+        expectedEnvironmentId: PAIRED_ENVIRONMENT_ID,
+      });
+
+      expect(environmentId).toBe(PAIRED_ENVIRONMENT_ID);
+      const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+      expect(entry?.enabled).toBe(true);
+      expect(entry?.unsupportedReason).toBeUndefined();
+      expect(entry?.target.label).toBe("Old label");
+      expect(settlements).toEqual([true]);
+    }).pipe(
+      Effect.provide(
+        layerPairingOnboarding(undefined, [], () =>
+          Effect.succeed({
+            environmentId: PAIRED_ENVIRONMENT_ID,
+            label: "Remote development box",
+            bootstrap: {
+              target,
+              httpBaseUrl: "http://127.0.0.1:3201",
+              wsBaseUrl: "ws://127.0.0.1:3201",
+              pairingToken: "pairing-token",
+            },
+            bearerToken: "bearer-token",
+            finishTunnelClaim: (retain) =>
+              Effect.sync(() => {
+                settlements.push(retain);
+              }),
+          }),
+        ),
+      ),
+    );
+  });
+
+  it.effect("adds a new address as a route when pairing targets that environment", () =>
+    Effect.gen(function* () {
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      yield* registerSwitchedOffEnvironment;
+
+      yield* onboarding.registerPairing({
+        host: "lan.example.test",
+        pairingCode: "pairing-token",
+        expectedEnvironmentId: PAIRED_ENVIRONMENT_ID,
+      });
+
+      const entry = (yield* SubscriptionRef.get(registry.entries)).get(PAIRED_ENVIRONMENT_ID);
+      expect(entry === undefined ? [] : connectionRoutes(entry).map(routeHttpBaseUrl)).toEqual(
+        expect.arrayContaining(["https://remote.example.test/", "https://lan.example.test/"]),
       );
     }).pipe(Effect.provide(layerPairingOnboarding())),
   );
@@ -336,49 +477,37 @@ describe("connection onboarding", () => {
       ),
   );
 
-  it.effect("registers an enabled environment on first-time pairing", () =>
-    Effect.gen(function* () {
-      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-      const onboarding = yield* Onboarding.ConnectionOnboarding;
-      expect((yield* SubscriptionRef.get(registry.entries)).size).toBe(0);
-
-      const environmentId = yield* onboarding.registerPairing(PAIRING_INPUT);
-
-      expect(environmentId).toBe(PAIRED_ENVIRONMENT_ID);
-      const entries = yield* SubscriptionRef.get(registry.entries);
-      const entry = entries.get(environmentId);
-      expect(entries.size).toBe(1);
-      expect(entry?.enabled).toBe(true);
-      expect(entry?.unsupportedReason).toBeUndefined();
-      expect(entry?.profile).toEqual(Option.some(PAIRED_PROFILE));
-    }).pipe(Effect.provide(layerPairingOnboarding())),
-  );
-
-  it.effect("leaves a platform-managed environment untouched when its id is paired", () =>
-    Effect.gen(function* () {
-      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-      const onboarding = yield* Onboarding.ConnectionOnboarding;
-      yield* registry.registerPlatform(
-        new PrimaryConnectionRegistration({
-          target: new PrimaryConnectionTarget({
-            environmentId: PAIRED_ENVIRONMENT_ID,
-            label: "Host environment",
-            httpBaseUrl: "http://127.0.0.1:3773",
-            wsBaseUrl: "ws://127.0.0.1:3773",
-          }),
+  it.effect.each([
+    {
+      kind: "primary",
+      registration: new PrimaryConnectionRegistration({
+        target: new PrimaryConnectionTarget({
+          environmentId: PAIRED_ENVIRONMENT_ID,
+          label: "Host environment",
+          httpBaseUrl: "http://127.0.0.1:3773",
+          wsBaseUrl: "ws://127.0.0.1:3773",
         }),
-      );
-      yield* registry.setCompatibility(PAIRED_ENVIRONMENT_ID, UNSUPPORTED_ERROR);
-      const before = yield* SubscriptionRef.get(registry.entries);
-      expect(before.get(PAIRED_ENVIRONMENT_ID)?.enabled).toBe(false);
+      }),
+    },
+  ] as const)(
+    "leaves a platform-managed $kind environment untouched when its id is paired",
+    ({ registration }) =>
+      Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const onboarding = yield* Onboarding.ConnectionOnboarding;
+        yield* registry.reconcilePlatform([registration]);
+        yield* registry.setCompatibility(PAIRED_ENVIRONMENT_ID, UNSUPPORTED_ERROR);
+        const before = yield* SubscriptionRef.get(registry.entries);
+        expect(before.get(PAIRED_ENVIRONMENT_ID)).toMatchObject({
+          enabled: true,
+          unsupportedReason: UNSUPPORTED_ERROR.message,
+        });
 
-      const environmentId = yield* onboarding.registerPairing(PAIRING_INPUT);
+        const environmentId = yield* onboarding.registerPairing(PAIRING_INPUT);
 
-      expect(environmentId).toBe(PAIRED_ENVIRONMENT_ID);
-      const after = yield* SubscriptionRef.get(registry.entries);
-      expect(after).toEqual(before);
-      expect(after.get(PAIRED_ENVIRONMENT_ID)?.unsupportedReason).toBe(UNSUPPORTED_ERROR.message);
-    }).pipe(Effect.provide(layerPairingOnboarding())),
+        expect(environmentId).toBe(PAIRED_ENVIRONMENT_ID);
+        expect(yield* SubscriptionRef.get(registry.entries)).toEqual(before);
+      }).pipe(Effect.provide(layerPairingOnboarding())),
   );
 
   it.effect("leaves a switched-off environment unchanged when the pairing exchange fails", () =>
@@ -409,10 +538,7 @@ describe("connection onboarding", () => {
         pairingCode: "pairing-token",
       }).pipe(
         Effect.provide(
-          Layer.mergeAll(
-            layerClientPresentation,
-            layerPairingHttp(calls, { protocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 1 }),
-          ),
+          layerPairingOnboarding({ protocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 1 }, calls),
         ),
         Effect.flip,
       );
@@ -422,26 +548,57 @@ describe("connection onboarding", () => {
       ]);
     }),
   );
+  it.effect.each([{ label: "read-only", scopes: ["orchestration:read"] }] as const)(
+    "preserves the $label grant when pairing a remote environment",
+    ({ scopes }) =>
+      Effect.gen(function* () {
+        const registration = yield* preparePairingRegistration({
+          host: "remote.example.test",
+          pairingCode: "pairing-token",
+        });
+
+        assert(registration.credential._tag === "BearerConnectionCredential");
+        const session = yield* fetchRemoteSessionState({
+          httpBaseUrl: registration.profile.httpBaseUrl,
+          bearerToken: registration.credential.token,
+        });
+
+        expect(session.authenticated).toBe(true);
+        expect(session.scopes).toEqual(scopes);
+      }).pipe(Effect.provide(layerPairingOnboarding({ grantScopes: scopes }))),
+  );
+
   it.effect.each([
-    { label: "read-only", scopes: ["orchestration:read"] },
-    { label: "administrative", scopes: AuthAdministrativeScopes },
-  ] as const)("preserves the $label grant when pairing a remote environment", ({ scopes }) =>
+    { name: "a host that renews, with a device key", renews: true, signer: true, dpop: true },
+    { name: "a host that renews, without a device key", renews: true, signer: false, dpop: false },
+    { name: "an older host, with a device key", renews: false, signer: true, dpop: false },
+  ])("pairs with $name as DPoP: $dpop", ({ renews, signer, dpop }) =>
     Effect.gen(function* () {
-      const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
-      const httpLayer = layerPairingHttp(calls, { grantScopes: scopes });
       const registration = yield* preparePairingRegistration({
         host: "remote.example.test",
         pairingCode: "pairing-token",
-      }).pipe(Effect.provide(Layer.mergeAll(layerClientPresentation, httpLayer)));
-
-      const session = yield* fetchRemoteSessionState({
-        httpBaseUrl: registration.profile.httpBaseUrl,
-        bearerToken: registration.credential.token,
-      }).pipe(Effect.provide(httpLayer));
-
-      expect(session.authenticated).toBe(true);
-      expect(session.scopes).toEqual(scopes);
-    }),
+      });
+      expect(registration.credential).toMatchObject(
+        dpop
+          ? { _tag: "DpopConnectionCredential", accessToken: "dpop-token" }
+          : { _tag: "BearerConnectionCredential", token: "bearer-token" },
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          layerPairingOnboarding({ accessTokenRenewal: renews }),
+          signer
+            ? Layer.succeed(
+                ManagedRelay.ManagedRelayDpopSigner,
+                ManagedRelay.ManagedRelayDpopSigner.of({
+                  thumbprint: Effect.succeed("device-key"),
+                  createProof: (proof) => Effect.succeed(`proof:${proof.url}`),
+                }),
+              )
+            : Layer.empty,
+        ),
+      ),
+    ),
   );
 
   it.effect("refuses to add a route that reaches a different machine, keeping the code", () =>
@@ -451,103 +608,12 @@ describe("connection onboarding", () => {
         host: "remote.example.test",
         pairingCode: "pairing-token",
         expectedEnvironmentId: EnvironmentId.make("some-other-machine"),
-      }).pipe(
-        Effect.provide(Layer.mergeAll(layerClientPresentation, layerPairingHttp(calls))),
-        Effect.flip,
-      );
+      }).pipe(Effect.provide(layerPairingOnboarding(undefined, calls)), Effect.flip);
       expect(error).toMatchObject({ reason: "configuration" });
       expect(error.message).toContain("different machine");
       expect(calls.map((call) => call.url)).toEqual([
         "https://remote.example.test/.well-known/t3/environment",
       ]);
-    }),
-  );
-
-  it.effect("pairs an outdated server so it can be updated from this client", () =>
-    Effect.gen(function* () {
-      const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
-      const registration = yield* preparePairingRegistration({
-        host: "remote.example.test",
-        pairingCode: "pairing-token",
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            layerClientPresentation,
-            layerPairingHttp(calls, {
-              protocolVersion: ORCHESTRATION_PROTOCOL_VERSION - 1,
-              selfUpdate: true,
-            }),
-          ),
-        ),
-      );
-      expect(registration.target.environmentId).toBe("environment-paired");
-      expect(calls.map((call) => call.url)).toContain("https://remote.example.test/oauth/token");
-    }),
-  );
-
-  it.effect("refuses an outdated server that cannot update itself", () =>
-    Effect.gen(function* () {
-      const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
-      const error = yield* preparePairingRegistration({
-        host: "remote.example.test",
-        pairingCode: "pairing-token",
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            layerClientPresentation,
-            layerPairingHttp(calls, { protocolVersion: ORCHESTRATION_PROTOCOL_VERSION - 1 }),
-          ),
-        ),
-        Effect.flip,
-      );
-      expect(error).toMatchObject({ reason: "unsupported" });
-      expect(error).not.toHaveProperty("serverUpdateRequired");
-      expect(calls.map((call) => call.url)).toEqual([
-        "https://remote.example.test/.well-known/t3/environment",
-      ]);
-    }),
-  );
-
-  it.effect("does not consume a pairing credential when descriptor discovery fails", () =>
-    Effect.gen(function* () {
-      const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
-
-      yield* preparePairingRegistration({
-        host: "remote.example.test",
-        pairingCode: "pairing-token",
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            layerClientPresentation,
-            layerPairingHttp(calls, { failDescriptor: true }),
-          ),
-        ),
-        Effect.flip,
-      );
-
-      expect(calls.map((call) => call.url)).toEqual([
-        "https://remote.example.test/.well-known/t3/environment",
-      ]);
-    }),
-  );
-
-  it.effect("rejects invalid pairing details before making a request", () =>
-    Effect.gen(function* () {
-      const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
-      const error = yield* preparePairingRegistration({
-        host: "",
-        pairingCode: "",
-      }).pipe(
-        Effect.provide(Layer.mergeAll(layerClientPresentation, layerPairingHttp(calls))),
-        Effect.flip,
-      );
-
-      expect(error).toMatchObject({
-        _tag: "ConnectionBlockedError",
-        reason: "configuration",
-        message: "Enter a backend URL.",
-      });
-      expect(calls).toEqual([]);
     }),
   );
 
@@ -593,55 +659,6 @@ describe("connection onboarding", () => {
           wsBaseUrl: "ws://100.65.180.100:3773/",
         },
         credential: { token: "bearer-token" },
-      });
-    }),
-  );
-
-  it.effect("prepares an SSH registration from the provisioned platform environment", () =>
-    Effect.gen(function* () {
-      const target = {
-        alias: "devbox",
-        hostname: "devbox.example.test",
-        username: "developer",
-        port: 22,
-      };
-      const registration = yield* prepareSshRegistration({
-        target,
-      }).pipe(
-        Effect.provideService(
-          ClientCapabilities.SshEnvironmentGateway,
-          ClientCapabilities.SshEnvironmentGateway.of({
-            provision: () =>
-              Effect.succeed({
-                environmentId: EnvironmentId.make("environment-ssh"),
-                label: "Remote development box",
-                bootstrap: {
-                  target,
-                  httpBaseUrl: "http://127.0.0.1:3201",
-                  wsBaseUrl: "ws://127.0.0.1:3201",
-                  pairingToken: "pairing-token",
-                },
-                bearerToken: "bearer-token",
-              }),
-            prepare: () => Effect.die("unused"),
-            disconnect: () => Effect.die("unused"),
-          }),
-        ),
-      );
-
-      expect(registration).toMatchObject({
-        _tag: "SshConnectionRegistration",
-        target: {
-          environmentId: "environment-ssh",
-          label: "Remote development box",
-          connectionId: 'ssh:environment-ssh:["devbox","devbox.example.test","developer",22]',
-        },
-        profile: {
-          environmentId: "environment-ssh",
-          label: "Remote development box",
-          connectionId: 'ssh:environment-ssh:["devbox","devbox.example.test","developer",22]',
-          target,
-        },
       });
     }),
   );

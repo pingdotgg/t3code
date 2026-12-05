@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import {
   useId,
   useRef,
@@ -14,7 +15,6 @@ function clamp(value: number) {
   return Math.min(1, Math.max(0, value));
 }
 
-/** Keep pointer capture and drag completion consistent across color controls. */
 function useColorDrag(
   update: (event: PointerEvent<HTMLDivElement>) => void,
   onInteractionEnd?: () => void,
@@ -29,14 +29,13 @@ function useColorDrag(
     onInteractionEnd?.();
   };
   return {
-    // The thumb stays inside the control at its extremes, and only animates
-    // keyboard adjustments, never continuous pointer movement.
     thumbTransition: isDragging
       ? undefined
       : "left 80ms linear, top 80ms linear, background-color 80ms linear",
     handlers: {
       onPointerDown(event: PointerEvent<HTMLDivElement>) {
         if (pointerId.current !== null || event.button !== 0) return;
+        event.preventDefault();
         pointerId.current = event.pointerId;
         (focusTarget?.current ?? event.currentTarget).focus({ preventScroll: true });
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -57,7 +56,6 @@ type ColorControlProps<T> = {
   label: string;
   value: T;
   onChange: (value: T) => void;
-  /** Flush pending consumer updates when pointer interaction finishes. */
   onInteractionEnd?: () => void;
   className?: string;
 };
@@ -70,6 +68,7 @@ export function ColorSaturationValuePlane({
   className,
   variant = "inset",
 }: ColorControlProps<HsvColor> & { variant?: "inset" | "edge" }) {
+  const gt = useGT();
   const instructionsId = useId();
   const saturationRef = useRef<HTMLInputElement>(null);
   const { handlers, thumbTransition } = useColorDrag(
@@ -113,7 +112,7 @@ export function ColorSaturationValuePlane({
 
   return (
     <div
-      aria-label={`${label} saturation and brightness`}
+      aria-label={gt`${{ label }} saturation and brightness`}
       role="group"
       className={cn(
         "relative cursor-crosshair touch-none overflow-hidden bg-[linear-gradient(to_top,#000,transparent),linear-gradient(to_right,#fff,transparent)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-popover",
@@ -126,15 +125,25 @@ export function ColorSaturationValuePlane({
       {...handlers}
     >
       <span id={instructionsId} className="sr-only">
-        Use arrow keys to adjust the focused value. Hold Shift for larger steps. Use Home and End
-        for the minimum and maximum. Press Tab to move between saturation and brightness.
+        <T>
+          Use arrow keys to adjust the focused value. Hold Shift for larger steps. Use Home and End
+          for the minimum and maximum. Press Tab to move between saturation and brightness.
+        </T>
       </span>
       {(
         [
-          ["s", "Saturation"],
-          ["v", "Brightness"],
+          [
+            "s",
+            gt`${{ label }} saturation`,
+            gt`Saturation ${{ value: Math.round(value.s * 100) }}%`,
+          ],
+          [
+            "v",
+            gt`${{ label }} brightness`,
+            gt`Brightness ${{ value: Math.round(value.v * 100) }}%`,
+          ],
         ] as const
-      ).map(([axis, axisLabel]) => (
+      ).map(([axis, axisLabel, axisValueText]) => (
         <label key={axis} className="contents">
           <input
             ref={axis === "s" ? saturationRef : undefined}
@@ -143,7 +152,7 @@ export function ColorSaturationValuePlane({
             max={100}
             step="any"
             value={value[axis] * 100}
-            aria-label={`${label} ${axisLabel.toLowerCase()}`}
+            aria-label={axisLabel}
             aria-describedby={instructionsId}
             aria-valuetext={`${Math.round(value[axis] * 100)}%`}
             className="peer sr-only"
@@ -156,7 +165,7 @@ export function ColorSaturationValuePlane({
             aria-hidden
             className="pointer-events-none invisible absolute bottom-2 left-2 z-10 rounded bg-popover px-1.5 py-0.5 text-xs text-popover-foreground peer-focus-visible:visible"
           >
-            {axisLabel} {Math.round(value[axis] * 100)}%
+            {axisValueText}
           </span>
         </label>
       ))}
@@ -186,6 +195,11 @@ export function ColorHueSlider({
   }, onInteractionEnd);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      onChange(event.key === "Home" ? 0 : 360);
+      return;
+    }
     if (!["ArrowDown", "ArrowLeft", "ArrowRight", "ArrowUp"].includes(event.key)) return;
     event.preventDefault();
     const step = event.shiftKey ? 10 : 1;

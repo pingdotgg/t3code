@@ -1,13 +1,14 @@
 import {
-  BearerConnectionTarget,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
+  SshConnectionProfile,
   SshConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import { buildRemoteOpenUrl, EnvironmentId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveRemoteOpenState } from "./remoteOpen";
+import { remoteFallbackEditors, resolveRemoteOpenState } from "./remoteOpen";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -19,6 +20,18 @@ const primaryTarget = (httpBaseUrl: string) =>
     wsBaseUrl: httpBaseUrl.replace("http", "ws"),
   });
 
+const sshRoute = (target: { readonly alias: string; readonly username: string | null }) => ({
+  target: new SshConnectionTarget({ environmentId, label: "sol", connectionId: "ssh-1" }),
+  profile: Option.some(
+    new SshConnectionProfile({
+      connectionId: "ssh-1",
+      environmentId,
+      label: "sol",
+      target: { ...target, hostname: "sol.tail1234.ts.net", port: null },
+    }),
+  ),
+});
+
 const TAILSCALE_TARGETS = [
   { kind: "tailscale", host: "sol.tail1234.ts.net" },
   { kind: "mdns", host: "sol.local" },
@@ -29,9 +42,10 @@ describe("resolveRemoteOpenState", () => {
     expect(
       resolveRemoteOpenState({
         target: primaryTarget("http://127.0.0.1:8000"),
-        sshAlias: null,
+        routes: [],
         isDesktopRenderer: false,
         remoteOpenTargets: TAILSCALE_TARGETS,
+        hostEnvironmentId: null,
       }),
     ).toEqual({ mode: "local-exec" });
   });
@@ -40,9 +54,10 @@ describe("resolveRemoteOpenState", () => {
     expect(
       resolveRemoteOpenState({
         target: primaryTarget("https://sol.tail1234.ts.net"),
-        sshAlias: null,
+        routes: [],
         isDesktopRenderer: false,
         remoteOpenTargets: TAILSCALE_TARGETS,
+        hostEnvironmentId: null,
       }),
     ).toEqual({
       mode: "remote-links",
@@ -50,47 +65,55 @@ describe("resolveRemoteOpenState", () => {
     });
   });
 
-  it("keeps exec behavior for the desktop app's own primary even on a NAT URL", () => {
-    // wsl-only mode binds the primary to the WSL2 NAT address; it is still
-    // this machine because the desktop app manages its own primary backend.
+  it("leaves a bare desktop SSH alias for the editor to resolve through SSH config", () => {
+    const state = resolveRemoteOpenState({
+      target: new SshConnectionTarget({ environmentId, label: "sol", connectionId: "ssh-1" }),
+      routes: [sshRoute({ alias: "sol", username: null })],
+      isDesktopRenderer: true,
+      remoteOpenTargets: [
+        { kind: "tailscale", host: "sol.tail1234.ts.net", username: "server-user" },
+      ],
+      hostEnvironmentId: null,
+    });
+    expect(state).toEqual({ mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } });
+    if (state.mode !== "remote-links") throw new Error("Expected a remote link");
     expect(
-      resolveRemoteOpenState({
-        target: primaryTarget("http://172.29.112.1:14369"),
-        sshAlias: null,
-        isDesktopRenderer: true,
-        remoteOpenTargets: TAILSCALE_TARGETS,
-      }),
-    ).toEqual({ mode: "local-exec" });
+      buildRemoteOpenUrl({ editor: "vscode", ...state.host, absolutePath: "/work/project" }),
+    ).toBe("vscode://vscode-remote/ssh-remote+sol/work/project?windowId=_blank");
+    expect(
+      buildRemoteOpenUrl({ editor: "zed", ...state.host, absolutePath: "/work/project" }),
+    ).toBe("zed://ssh/sol/work/project");
+    expect(
+      buildRemoteOpenUrl({ editor: "idea", ...state.host, absolutePath: "/work/project" }),
+    ).toBe(
+      "jetbrains://gateway/ssh/environment?h=sol&launchIde=true&ideHint=IU&projectHint=%2Fwork%2Fproject",
+    );
   });
 
-  it("keeps exec behavior for desktop-local secondary backends", () => {
+  it.each([
+    { alias: "server", username: "admin-user" },
+    { alias: "admin-user@server", username: null },
+  ])("keeps one login username in editor links for $alias (username: '$username')", (sshTarget) => {
+    const state = resolveRemoteOpenState({
+      target: new SshConnectionTarget({ environmentId, label: "server", connectionId: "ssh-1" }),
+      routes: [sshRoute(sshTarget)],
+      isDesktopRenderer: true,
+      remoteOpenTargets: TAILSCALE_TARGETS,
+      hostEnvironmentId: null,
+    });
+    expect(state.mode).toBe("remote-links");
+    if (state.mode !== "remote-links") throw new Error("Expected a remote link");
     expect(
-      resolveRemoteOpenState({
-        target: new BearerConnectionTarget({
-          environmentId,
-          label: "WSL (Ubuntu)",
-          connectionId: "local:wsl-1",
-        }),
-        sshAlias: null,
-        isDesktopRenderer: false,
-        remoteOpenTargets: TAILSCALE_TARGETS,
-      }),
-    ).toEqual({ mode: "local-exec" });
-  });
-
-  it("prefers the desktop SSH alias over server-advertised hosts", () => {
+      buildRemoteOpenUrl({ editor: "vscode", ...state.host, absolutePath: "/work/project" }),
+    ).toBe("vscode://vscode-remote/ssh-remote+admin-user%40server/work/project?windowId=_blank");
     expect(
-      resolveRemoteOpenState({
-        target: new SshConnectionTarget({
-          environmentId,
-          label: "sol",
-          connectionId: "ssh-1",
-        }),
-        sshAlias: "sol",
-        isDesktopRenderer: true,
-        remoteOpenTargets: TAILSCALE_TARGETS,
-      }),
-    ).toEqual({ mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } });
+      buildRemoteOpenUrl({ editor: "zed", ...state.host, absolutePath: "/work/project" }),
+    ).toBe("zed://ssh/admin-user@server/work/project");
+    expect(
+      buildRemoteOpenUrl({ editor: "idea", ...state.host, absolutePath: "/work/project" }),
+    ).toBe(
+      "jetbrains://gateway/ssh/environment?h=server&launchIde=true&ideHint=IU&projectHint=%2Fwork%2Fproject&u=admin-user",
+    );
   });
 
   it("reports unavailable when a remote environment advertises no hosts", () => {
@@ -98,88 +121,58 @@ describe("resolveRemoteOpenState", () => {
       expect(
         resolveRemoteOpenState({
           target: new RelayConnectionTarget({ environmentId, label: "sol" }),
-          sshAlias: null,
+          routes: [],
           isDesktopRenderer: false,
           remoteOpenTargets,
+          hostEnvironmentId: null,
         }),
       ).toEqual({ mode: "remote-unavailable" });
     }
   });
+});
 
-  it("falls back to exec when the environment has no catalog entry", () => {
+describe("remoteFallbackEditors", () => {
+  it("keeps the VS Code fallback for remote links on a Mac", () => {
     expect(
-      resolveRemoteOpenState({
-        target: null,
-        sshAlias: null,
-        isDesktopRenderer: false,
-        remoteOpenTargets: undefined,
+      remoteFallbackEditors({
+        userAgent:
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+        platform: "MacIntel",
+        maxTouchPoints: 0,
       }),
-    ).toEqual({ mode: "local-exec" });
+    ).toEqual(["vscode"]);
   });
 });
 
 describe("buildRemoteOpenUrl", () => {
-  it("builds a vscode-remote deep link", () => {
-    expect(
-      buildRemoteOpenUrl({
-        editor: "vscode",
-        host: "sol.tail1234.ts.net",
-        absolutePath: "/home/theo/code/my repo",
-      }),
-    ).toBe("vscode://vscode-remote/ssh-remote+sol.tail1234.ts.net/home/theo/code/my%20repo");
-  });
+  it("adds a file position only for confirmed VS Code-family file targets", () => {
+    const targets = [
+      ["vscode", true, "vscode://vscode-remote/ssh-remote+sol/tmp/my%20file.md:1:1"],
+      ["cursor", true, "cursor://vscode-remote/ssh-remote+sol/tmp/my%20file.md:1:1"],
+      ["vscode", false, "vscode://vscode-remote/ssh-remote+sol/tmp/my%20file.md?windowId=_blank"],
+      [
+        "vscode",
+        undefined,
+        "vscode://vscode-remote/ssh-remote+sol/tmp/my%20file.md?windowId=_blank",
+      ],
+      ["zed", true, "zed://ssh/sol/tmp/my%20file.md"],
+      [
+        "pycharm",
+        true,
+        "jetbrains://gateway/ssh/environment?h=sol&launchIde=true&ideHint=PY&projectHint=%2Ftmp%2Fmy+file.md",
+      ],
+    ] as const;
 
-  it("uses the fork's scheme", () => {
-    expect(buildRemoteOpenUrl({ editor: "cursor", host: "sol", absolutePath: "/tmp/x" })).toBe(
-      "cursor://vscode-remote/ssh-remote+sol/tmp/x",
-    );
-  });
-
-  it("roots Windows paths", () => {
-    expect(
-      buildRemoteOpenUrl({ editor: "vscode", host: "sol", absolutePath: "C:\\Users\\theo" }),
-    ).toBe("vscode://vscode-remote/ssh-remote+sol/C%3A/Users/theo");
-  });
-
-  it("builds Zed's ssh deep link", () => {
-    expect(
-      buildRemoteOpenUrl({
-        editor: "zed",
-        host: "sol.tail1234.ts.net",
-        absolutePath: "/home/theo/code/my repo",
-      }),
-    ).toBe("zed://ssh/sol.tail1234.ts.net/home/theo/code/my%20repo");
-  });
-
-  it("drops the Windows drive letter for Zed", () => {
-    expect(
-      buildRemoteOpenUrl({ editor: "zed", host: "sol", absolutePath: "C:\\Users\\theo" }),
-    ).toBe("zed://ssh/sol/Users/theo");
-    expect(buildRemoteOpenUrl({ editor: "zed", host: "sol", absolutePath: "/C:/project" })).toBe(
-      "zed://ssh/sol/C%3A/project",
-    );
-  });
-
-  it("builds a Toolbox ssh deep link for JetBrains IDEs", () => {
-    expect(
-      buildRemoteOpenUrl({
-        editor: "pycharm",
-        host: "sol.tail1234.ts.net",
-        absolutePath: "/home/theo/code/my repo",
-      }),
-    ).toBe(
-      "jetbrains://gateway/ssh/environment?h=sol.tail1234.ts.net&launchIde=true&ideHint=PY&projectHint=%2Fhome%2Ftheo%2Fcode%2Fmy+repo",
-    );
-    expect(
-      buildRemoteOpenUrl({ editor: "idea", host: "sol", absolutePath: "C:\\Users\\theo" }),
-    ).toBe(
-      "jetbrains://gateway/ssh/environment?h=sol&launchIde=true&ideHint=IU&projectHint=C%3A%2FUsers%2Ftheo",
-    );
-  });
-
-  it("returns undefined for editors without remote support", () => {
-    expect(buildRemoteOpenUrl({ editor: "kiro", host: "sol", absolutePath: "/tmp/x" })).toBe(
-      undefined,
-    );
+    for (const [editor, isFile, expected] of targets) {
+      expect(
+        buildRemoteOpenUrl({
+          editor,
+          host: "sol",
+          absolutePath: "/tmp/my file.md",
+          ...(isFile === undefined ? {} : { isFile }),
+        }),
+        `${editor}, isFile=${isFile}`,
+      ).toBe(expected);
+    }
   });
 });

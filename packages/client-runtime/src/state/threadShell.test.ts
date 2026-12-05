@@ -5,15 +5,19 @@ import {
   RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { isThreadWorking } from "./threadInbox.ts";
+import { filterVisibleThreadListThreads } from "./threadList.ts";
 import { childThreadInputsTitle, createEnvironmentThreadShellAtoms } from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
@@ -21,6 +25,9 @@ const remoteEnvironmentId = EnvironmentId.make("remote-environment-v2");
 const otherProjectId = ProjectId.make("other-project");
 
 function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environmentId]) {
+  const connectionPhaseAtom = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make<EnvironmentConnectionPhase>("connected"),
+  );
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<OrchestrationV2ShellSnapshot | null>(v2ShellSnapshot),
   );
@@ -46,11 +53,67 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     registry: AtomRegistry.make(),
     snapshotAtom,
     catalogValueAtom,
-    threads: createEnvironmentThreadShellAtoms({ catalogValueAtom, snapshotAtom }),
+    connectionPhaseAtom,
+    threads: createEnvironmentThreadShellAtoms({
+      catalogValueAtom,
+      snapshotAtom,
+      connectionPhaseAtom,
+      hiddenThreadTagsAtom: () => Atom.make(null),
+    }),
   };
 }
 
 describe("v2 thread shell lists", () => {
+  it("updates cached point and list reads on connection loss and recovery without changing runtime", () => {
+    const { registry, threads, snapshotAtom, connectionPhaseAtom } = makeHarness([
+      environmentId,
+      remoteEnvironmentId,
+    ]);
+    const raw = {
+      ...v2ThreadShell,
+      status: "running" as const,
+      activeRunId: RunId.make("run-disconnected"),
+      latestRunId: RunId.make("run-disconnected"),
+      pinnedAt: v2Now,
+    };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [raw] });
+    const ref = { environmentId, threadId: raw.id };
+    const reads = Atom.make((get) =>
+      [
+        get(threads.threadShellAtom(ref)),
+        get(threads.quietThreadShellAtom(ref)),
+        ...get(threads.threadShellsAtom),
+        ...get(threads.quietThreadShellsAtom),
+        ...get(threads.navigationThreadShellsAtom),
+        ...get(
+          threads.threadShellsForProjectRefsAtom([{ environmentId, projectId: raw.projectId }]),
+        ),
+      ].filter((thread) => thread?.environmentId === environmentId),
+    );
+    const dispose = registry.mount(reads);
+    const before = registry.get(threads.threadShellAtom(ref));
+    const other = registry.get(
+      threads.threadShellAtom({ ...ref, environmentId: remoteEnvironmentId }),
+    );
+    for (const phase of ["reconnecting", "error", "offline", "connecting", "connected"] as const) {
+      registry.set(connectionPhaseAtom(environmentId), phase);
+      expect(registry.get(reads)).toHaveLength(6);
+      for (const thread of registry.get(reads)) {
+        expect(thread).toMatchObject({
+          connectionPhase: phase,
+          pinnedAt: DateTime.formatIso(v2Now),
+        });
+        expect(thread?.runtime).toEqual(before?.runtime);
+        expect(thread?.source).toBe(raw);
+      }
+      expect(
+        registry.get(threads.threadShellAtom({ ...ref, environmentId: remoteEnvironmentId })),
+      ).toBe(other);
+    }
+    dispose();
+    registry.dispose();
+  });
+
   it("preserves ordered reference arrays when a middle thread changes", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const snapshot = {
@@ -106,7 +169,7 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
-  it("counts a subagent question on its parent only while the subagent runs", () => {
+  it("keeps a live subagent question inside the parent without flagging its thread", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = v2ThreadShell;
     const child = {
@@ -130,26 +193,149 @@ describe("v2 thread shell lists", () => {
     const dispose = registry.mount(inputs);
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, child] });
     expect(registry.get(inputs).map((thread) => thread.id)).toEqual([child.id]);
-    // A follow-up queued behind the blocked run leaves the question live.
+    expect(
+      registry.get(threads.threadShellAtom({ environmentId, threadId: root.id }))
+        ?.pendingSubagentRequest,
+    ).toBeNull();
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,
       threads: [root, { ...child, status: "queued" as const }],
     });
     expect(registry.get(inputs).map((thread) => thread.id)).toEqual([child.id]);
-    // An async question stays pending after the run that asked it completes.
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,
       threads: [root, { ...child, status: "completed" as const, activityRunStatus: null }],
     });
     expect(registry.get(inputs)).toEqual([]);
-    // Older servers omit the activity run, so the latest run's status decides.
     const { activityRunStatus: _omitted, ...legacyChild } = child;
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,
       threads: [root, { ...legacyChild, status: "completed" as const }],
     });
     expect(registry.get(inputs)).toEqual([]);
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, child] });
+    expect(registry.get(inputs).map((thread) => thread.id)).toEqual([child.id]);
     dispose();
+    registry.dispose();
+  });
+
+  it("flags the parent while a live subagent waits on a secret card", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const root = v2ThreadShell;
+    const child = {
+      ...root,
+      id: ThreadId.make("child"),
+      creationSource: "mcp" as const,
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+      lineage: {
+        ...root.lineage,
+        parentThreadId: root.id,
+        relationshipToParent: "subagent" as const,
+      },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("secret-card"),
+        kind: "user_input" as const,
+        createdAt: v2Now,
+        blocking: true,
+        userOnly: true,
+      },
+    };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, child] });
+    expect(
+      registry.get(threads.threadShellAtom({ environmentId, threadId: root.id }))
+        ?.pendingSubagentRequest,
+    ).toBe("user_input");
+    registry.dispose();
+  });
+
+  it("rolls a side chat's questions and approvals up to its parent row", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const root = v2ThreadShell;
+    const sideChat = {
+      ...root,
+      id: ThreadId.make("side-chat"),
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+      latestRunId: RunId.make("side-chat-run"),
+      lineage: {
+        ...root.lineage,
+        parentThreadId: root.id,
+        relationshipToParent: "fork" as const,
+        sideChat: true,
+      },
+    };
+    const request = { id: RuntimeRequestId.make("ask"), createdAt: v2Now };
+    const parentRef = { environmentId, threadId: root.id };
+    const parent = threads.threadShellAtom(parentRef);
+    const inputs = threads.childThreadInputsAtom(parentRef);
+    const disposeParent = registry.mount(parent);
+    const disposeInputs = registry.mount(inputs);
+    const disposeNavigation = registry.mount(threads.navigationThreadShellsAtom);
+    const withRequest = (
+      kind: "user_input" | "command",
+      options: { readonly blocking?: boolean } = {},
+    ) =>
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        threads: [
+          root,
+          {
+            ...sideChat,
+            pendingRuntimeRequest: {
+              ...request,
+              kind,
+              ...(options.blocking === undefined ? {} : { blocking: options.blocking }),
+            },
+          },
+        ],
+      });
+
+    withRequest("user_input");
+    expect(registry.get(parent)?.pendingSubagentRequest).toBe("user_input");
+    expect(childThreadInputsTitle(registry.get(inputs))).toBe("Side chat needs input");
+    expect(registry.get(threads.navigationThreadShellsAtom).map((thread) => thread.id)).toEqual([
+      root.id,
+    ]);
+
+    withRequest("user_input", { blocking: false });
+    expect(registry.get(parent)?.pendingSubagentRequest).toBe("user_input");
+
+    withRequest("command");
+    expect(registry.get(parent)?.pendingSubagentRequest).toBe("approval");
+    expect(childThreadInputsTitle(registry.get(inputs))).toBe("Side chat needs approval");
+
+    const helper = {
+      ...sideChat,
+      id: ThreadId.make("side-chat-helper"),
+      creationSource: "mcp" as const,
+      lineage: {
+        ...sideChat.lineage,
+        parentThreadId: sideChat.id,
+        relationshipToParent: "subagent" as const,
+        sideChat: false,
+      },
+      pendingRuntimeRequest: { ...request, kind: "command" as const },
+    };
+    const sideChats = threads.sideChatsAtom(parentRef);
+    const disposeSideChats = registry.mount(sideChats);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, sideChat, helper],
+    });
+    expect(registry.get(parent)?.pendingSubagentRequest).toBe("approval");
+    expect(
+      registry.get(sideChats).map((thread) => [thread.id, thread.pendingSubagentRequest]),
+    ).toEqual([[sideChat.id, "approval"]]);
+
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, sideChat] });
+    expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
+    expect(registry.get(sideChats).map((thread) => thread.pendingSubagentRequest)).toEqual([null]);
+    expect(registry.get(inputs)).toEqual([]);
+    disposeSideChats();
+    disposeNavigation();
+    disposeInputs();
+    disposeParent();
     registry.dispose();
   });
 
@@ -172,7 +358,6 @@ describe("v2 thread shell lists", () => {
       id: ThreadId.make("review-helper"),
       lineage: { ...child.lineage, parentThreadId: child.id },
     };
-    // The parent's turn ended; the delegated review keeps it in Working.
     const root = {
       ...v2ThreadShell,
       latestRunId: RunId.make("root-run"),
@@ -217,77 +402,140 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
-  it("leaves switched-off environments out of navigation", () => {
-    const { registry, threads, catalogValueAtom } = makeHarness([
+  it("lists a task a linked environment runs for a listed thread under that thread", () => {
+    const { registry, threads, snapshotAtom, catalogValueAtom } = makeHarness([
       environmentId,
       remoteEnvironmentId,
     ]);
-    const dispose = registry.mount(threads.navigationThreadShellsAtom);
-    const environmentsOf = () =>
-      new Set(registry.get(threads.navigationThreadShellsAtom).map((t) => t.environmentId));
-    expect(environmentsOf()).toEqual(new Set([environmentId, remoteEnvironmentId]));
-
-    const setRemoteEnabled = (enabled: boolean) => {
-      const catalog = registry.get(catalogValueAtom);
-      const entries = new Map(catalog.entries);
-      entries.set(remoteEnvironmentId, { ...entries.get(remoteEnvironmentId)!, enabled });
-      registry.set(catalogValueAtom, { ...catalog, entries });
+    const parent = v2ThreadShell;
+    const task = {
+      ...v2ThreadShell,
+      id: ThreadId.make("remote-task"),
+      creationSource: "mcp" as const,
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+      delegatedFrom: { environmentId, threadId: parent.id, title: parent.title },
     };
-    setRemoteEnabled(false);
-    expect(environmentsOf()).toEqual(new Set([environmentId]));
-    setRemoteEnabled(true);
-    expect(environmentsOf()).toEqual(new Set([environmentId, remoteEnvironmentId]));
-    dispose();
+    const helper = {
+      ...task,
+      id: ThreadId.make("remote-helper"),
+      delegatedFrom: undefined,
+      lineage: {
+        ...task.lineage,
+        parentThreadId: task.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    const approval = {
+      id: RuntimeRequestId.make("cat-file"),
+      kind: "command" as const,
+      createdAt: v2Now,
+    };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [task, helper],
+    });
+    const parentRef = { environmentId, threadId: parent.id };
+    const inputs = threads.childThreadInputsAtom(parentRef);
+    const disposeNavigation = registry.mount(threads.navigationThreadShellsAtom);
+    const disposeParent = registry.mount(threads.threadShellAtom(parentRef));
+    const disposeInputs = registry.mount(inputs);
+    const listed = () =>
+      registry
+        .get(threads.navigationThreadShellsAtom)
+        .map((thread) => `${thread.environmentId}/${thread.id}`);
+    expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
+
+    // The helper the task started there asks for approval: the parent here hears of it.
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [task, { ...helper, pendingRuntimeRequest: approval }],
+    });
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBe(
+      "approval",
+    );
+    expect(registry.get(inputs).map((thread) => `${thread.environmentId}/${thread.id}`)).toEqual([
+      `${remoteEnvironmentId}/${helper.id}`,
+    ]);
+
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        task,
+        { ...helper, pendingRuntimeRequest: { ...approval, kind: "user_input" as const } },
+      ],
+    });
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBeNull();
+    expect(registry.get(inputs).map((thread) => thread.id)).toEqual([helper.id]);
+
+    // A secret card needs the user, so it still reaches the parent here.
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        task,
+        {
+          ...helper,
+          pendingRuntimeRequest: { ...approval, kind: "user_input" as const, userOnly: true },
+        },
+      ],
+    });
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBe(
+      "user_input",
+    );
+
+    // A task whose parent is gone there is listed on its own, as is one whose
+    // parent's environment is switched off.
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [] });
+    expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
+    // Archiving the parent here leaves the task there unarchived, so it is listed on its own.
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...parent, archivedAt: v2Now }],
+    });
+    expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
+    expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
+    const catalog = registry.get(catalogValueAtom);
+    const entries = new Map(catalog.entries);
+    entries.set(environmentId, { ...entries.get(environmentId)!, enabled: false });
+    registry.set(catalogValueAtom, { ...catalog, entries });
+    expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
+    disposeInputs();
+    disposeParent();
+    disposeNavigation();
     registry.dispose();
   });
 
-  it("shares point and list values without retaining an atom for every listed thread", () => {
-    const harness = makeHarness();
-    const snapshot = {
-      ...v2ShellSnapshot,
-      threads: Array.from({ length: 200 }, (_, index) => ({
-        ...v2ThreadShell,
-        id: ThreadId.make(`thread-${index}`),
-      })),
-    };
-    harness.registry.set(harness.snapshotAtom(environmentId), snapshot);
-    const listAtom = harness.threads.threadShellsAtom;
-    const projectListAtom = harness.threads.threadShellsForProjectRefsAtom([
-      { environmentId, projectId: v2ThreadShell.projectId },
-    ]);
-    const disposeList = harness.registry.mount(listAtom);
-    const disposeProjectList = harness.registry.mount(projectListAtom);
-    try {
-      const before = harness.registry.get(listAtom);
-      expect(before).toHaveLength(200);
-      expect(harness.registry.get(projectListAtom)).toEqual(before);
-      expect(harness.registry.getNodes().size).toBeLessThan(20);
-      const firstAtom = harness.threads.threadShellAtom({
+  it.each([{ reason: "switched-off", state: { enabled: false } }])(
+    "leaves $reason environments out of navigation until restored",
+    ({ state }) => {
+      const { registry, threads, catalogValueAtom } = makeHarness([
         environmentId,
-        threadId: snapshot.threads[0]!.id,
-      });
-      expect(harness.registry.get(firstAtom)).toBe(before[0]);
+        remoteEnvironmentId,
+      ]);
+      const dispose = registry.mount(threads.navigationThreadShellsAtom);
+      const environmentsOf = () =>
+        new Set(registry.get(threads.navigationThreadShellsAtom).map((t) => t.environmentId));
+      expect(environmentsOf()).toEqual(new Set([environmentId, remoteEnvironmentId]));
 
-      harness.registry.set(harness.snapshotAtom(environmentId), {
-        ...snapshot,
-        snapshotSequence: 1,
-        threads: snapshot.threads.map((thread, index) =>
-          index === 199 ? { ...thread, title: "Updated last thread" } : thread,
-        ),
-      });
-      const after = harness.registry.get(listAtom);
-      expect(after[0]).toBe(before[0]);
-      expect(after.at(-1)).not.toBe(before.at(-1));
-      expect(after.at(-1)?.title).toBe("Updated last thread");
-      expect(harness.registry.get(projectListAtom).at(-1)).toBe(after.at(-1));
-      expect(harness.registry.get(firstAtom)).toBe(after[0]);
-      expect(harness.registry.getNodes().size).toBeLessThan(20);
-    } finally {
-      disposeProjectList();
-      disposeList();
-      harness.registry.dispose();
-    }
-  });
+      const setRemotePaused = (paused: boolean) => {
+        const catalog = registry.get(catalogValueAtom);
+        const entries = new Map(catalog.entries);
+        entries.set(remoteEnvironmentId, {
+          ...entries.get(remoteEnvironmentId)!,
+          ...(paused ? state : { enabled: true, unsupportedReason: undefined }),
+        });
+        registry.set(catalogValueAtom, { ...catalog, entries });
+      };
+      setRemotePaused(true);
+      expect(environmentsOf()).toEqual(new Set([environmentId]));
+      setRemotePaused(false);
+      expect(environmentsOf()).toEqual(new Set([environmentId, remoteEnvironmentId]));
+      dispose();
+      registry.dispose();
+    },
+  );
 
   it("preserves project memberships on updates and keeps the same thread separate per environment", () => {
     const harness = makeHarness([environmentId, remoteEnvironmentId]);
@@ -335,5 +583,144 @@ describe("v2 thread shell lists", () => {
       disposeList();
       harness.registry.dispose();
     }
+  });
+
+  it("keeps the quiet shell through streaming ticks and follows every change once the run stops", () => {
+    const harness = makeHarness();
+    const runId = RunId.make("streaming-run");
+    const running: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      latestRunId: runId,
+      activeRunId: runId,
+      status: "running",
+      itemCount: 1,
+      visibleItemCount: 1,
+    };
+    const setThread = (thread: OrchestrationV2ThreadShell, sequence: number) =>
+      harness.registry.set(harness.snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: sequence,
+        threads: [thread],
+      });
+    const at = (seconds: number) => DateTime.add(v2Now, { seconds });
+    setThread(running, 1);
+    const ref = { environmentId, threadId: v2ThreadShell.id };
+    const quietAtom = harness.threads.quietThreadShellAtom(ref);
+    const dispose = harness.registry.mount(quietAtom);
+    try {
+      const first = harness.registry.get(quietAtom);
+      setThread({ ...running, updatedAt: at(1), itemCount: 4, visibleItemCount: 3 }, 2);
+      expect(harness.registry.get(quietAtom)).toBe(first);
+      expect(harness.registry.get(harness.threads.threadShellAtom(ref))?.itemCount).toBe(4);
+
+      setThread({ ...running, updatedAt: at(2), itemCount: 5, title: "Renamed" }, 3);
+      const renamed = harness.registry.get(quietAtom);
+      expect(renamed?.title).toBe("Renamed");
+
+      const stopped: OrchestrationV2ThreadShell = {
+        ...running,
+        activeRunId: null,
+        status: "completed",
+      };
+      setThread({ ...stopped, title: "Renamed", updatedAt: at(3) }, 4);
+      const completed = harness.registry.get(quietAtom);
+      expect(completed).not.toBe(renamed);
+      setThread({ ...stopped, title: "Renamed", updatedAt: at(4) }, 5);
+      expect(harness.registry.get(quietAtom)?.updatedAt).toBe(DateTime.formatIso(at(4)));
+      expect(harness.registry.get(quietAtom)).not.toBe(completed);
+    } finally {
+      dispose();
+      harness.registry.dispose();
+    }
+  });
+
+  it("keeps the navigation list through streaming ticks and follows the run's end", () => {
+    const harness = makeHarness();
+    const runId = RunId.make("streaming-navigation-run");
+    const running: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      latestRunId: runId,
+      activeRunId: runId,
+      status: "running",
+      itemCount: 1,
+      visibleItemCount: 1,
+    };
+    const idle = { ...v2ThreadShell, id: ThreadId.make("idle-thread") };
+    const setThreads = (thread: OrchestrationV2ThreadShell, sequence: number) =>
+      harness.registry.set(harness.snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: sequence,
+        threads: [idle, thread],
+      });
+    const at = (seconds: number) => DateTime.add(v2Now, { seconds });
+    setThreads(running, 1);
+    const listAtom = harness.threads.navigationThreadShellsAtom;
+    const dispose = harness.registry.mount(listAtom);
+    try {
+      const first = harness.registry.get(listAtom);
+      expect(first).toHaveLength(2);
+      setThreads({ ...running, updatedAt: at(1), itemCount: 4, visibleItemCount: 3 }, 2);
+      expect(harness.registry.get(listAtom)).toBe(first);
+
+      setThreads({ ...running, updatedAt: at(2), title: "Renamed" }, 3);
+      const renamed = harness.registry.get(listAtom);
+      expect(renamed).not.toBe(first);
+      expect(renamed[0]).toBe(first[0]);
+      expect(renamed[1]?.title).toBe("Renamed");
+
+      setThreads({ ...running, activeRunId: null, status: "completed", updatedAt: at(3) }, 4);
+      expect(harness.registry.get(listAtom)[1]?.updatedAt).toBe(DateTime.formatIso(at(3)));
+    } finally {
+      dispose();
+      harness.registry.dispose();
+    }
+  });
+});
+
+describe("filterVisibleThreadListThreads", () => {
+  it("lists a moved thread once, where it continues", () => {
+    const here = EnvironmentId.make("environment-here");
+    const there = EnvironmentId.make("environment-there");
+    const thread = (envId: EnvironmentId, id: string) => ({
+      environmentId: envId,
+      id: ThreadId.make(id),
+      projectId: "project",
+      archivedAt: null,
+      lineage: {
+        rootThreadId: ThreadId.make(id),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+    });
+    const visible = filterVisibleThreadListThreads([
+      {
+        ...thread(here, "thread-left-behind"),
+        handoff: {
+          state: "departed" as const,
+          environmentId: there,
+          handoffId: "handoff-1",
+          label: "There",
+          threadId: ThreadId.make("thread-continues"),
+        },
+      },
+      thread(there, "thread-continues"),
+    ]);
+    expect(visible.map((entry) => entry.id)).toEqual(["thread-continues"]);
+
+    // An archived continuation is not listed, so the copy left behind still is.
+    const left = {
+      ...thread(here, "thread-left"),
+      handoff: {
+        state: "departed" as const,
+        environmentId: there,
+        handoffId: "handoff-2",
+        label: "There",
+        threadId: ThreadId.make("thread-archived-there"),
+      },
+    };
+    const archived = { ...thread(there, "thread-archived-there"), archivedAt: "2026-01-01" };
+    expect(filterVisibleThreadListThreads([left, archived]).map((entry) => entry.id)).toEqual([
+      "thread-left",
+    ]);
   });
 });

@@ -1,4 +1,4 @@
-import { AppText as Text } from "../../components/AppText";
+import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import type { ComponentProps, ReactNode } from "react";
 import { Pressable, View } from "react-native";
@@ -28,16 +28,17 @@ export function WorkLogIconSlot({ children }: { children: ReactNode }) {
   return <View className="relative h-6 w-6 shrink-0 items-center justify-center">{children}</View>;
 }
 
-/** Consumers supply actions/content; sizing comes from the feed's accessibility-aware metrics. */
 export function WorkLogPressable({
   children,
   rowSizing,
+  trailing,
   ...props
 }: Omit<ComponentProps<typeof Pressable>, "children" | "className" | "style" | "hitSlop"> & {
   children: ReactNode;
   rowSizing?: ReturnType<typeof deriveThreadWorkLogSizing>;
+  trailing?: ReactNode;
 }) {
-  return (
+  const pressable = (
     <Pressable {...props} hitSlop={4} className="rounded-md px-0.5 py-0 active:bg-subtle">
       <View
         className="flex-row items-center gap-1.5"
@@ -47,9 +48,16 @@ export function WorkLogPressable({
       </View>
     </Pressable>
   );
+  return trailing ? (
+    <View className="flex-row items-center gap-2">
+      <View className="min-w-0 flex-1">{pressable}</View>
+      {trailing}
+    </View>
+  ) : (
+    pressable
+  );
 }
 
-/** Headers stay one line; only the separate detail content can wrap. */
 export function WorkLogLabel({
   children,
   tone = "default",

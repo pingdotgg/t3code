@@ -1,30 +1,6 @@
-/**
- * Detects markdown that the renderer draws as a block requiring a definite
- * user-bubble width: fenced and indented code blocks, GFM tables, ordered
- * lists, and blockquotes when requested by the caller.
- *
- * Fenced code blocks and tables report an intrinsic width equal to their
- * widest line, which is effectively unbounded. A user bubble sizes itself
- * from its content
- * (`maxWidth` with no `width`), so Android lays the bubble's children out
- * during the unclamped intrinsic pass — where the surrounding paragraphs
- * collapse to a single line — and never repositions them once the width is
- * clamped back to `maxWidth`. The result is siblings drawn on top of each
- * other inside an over-tall bubble. Pinning the bubble's width removes the
- * intrinsic pass entirely, which is the same reason review-comment bubbles
- * already carry an explicit width.
- *
- * Ordered lists hit the same Android layout bug because each item contains a
- * flexing content column inside a shrink-to-fit row.
- *
- * A four-space ordered marker is only treated as a list when the preceding
- * non-empty line is a less-indented list item. This keeps standalone indented
- * code out of the heuristic while covering nested lists.
- */
+/** Android never repositions children after maxWidth clamps; wide blocks and ordered lists need definite width. */
 
 const FENCED_CODE_BLOCK = /^ {0,3}(?:```|~~~)/m;
-// Trades some precision for a simple check, favoring false positives over false
-// negatives: list-shaped paragraph may get a wider bubble
 const ORDERED_LIST_ITEM = /^ {0,3}\d{1,9}[.)](?:[ \t]+|$)/;
 const INDENTED_ORDERED_LIST_ITEM = /^( {4,})\d{1,9}[.)](?:[ \t]+|$)/;
 const ANY_LIST_ITEM = /^( *)(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/;
@@ -43,8 +19,8 @@ function stripBlockquotePrefixes(line: string): string {
   return content;
 }
 
-function hasIndentedCodeBlock(text: string): boolean {
-  return text.split("\n").some((rawLine) => {
+function hasIndentedCodeBlock(lines: ReadonlyArray<string>): boolean {
+  return lines.some((rawLine) => {
     const line = stripBlockquotePrefixes(rawLine);
     let column = 0;
     let index = 0;
@@ -65,14 +41,10 @@ function hasIndentedCodeBlock(text: string): boolean {
   });
 }
 
-function hasBlockquote(text: string): boolean {
-  return text.split("\n").some((line) => BLOCKQUOTE_PREFIX.test(line));
-}
-
-function hasOrderedListItem(text: string): boolean {
+function hasOrderedListItem(lines: ReadonlyArray<string>): boolean {
   let previousNonEmptyLine: string | null = null;
 
-  for (const rawLine of text.split("\n")) {
+  for (const rawLine of lines) {
     const line = stripBlockquotePrefixes(rawLine);
     if (ORDERED_LIST_ITEM.test(line)) {
       return true;
@@ -80,7 +52,9 @@ function hasOrderedListItem(text: string): boolean {
 
     const nestedMatch = INDENTED_ORDERED_LIST_ITEM.exec(line);
     const parentMatch =
-      previousNonEmptyLine === null ? null : ANY_LIST_ITEM.exec(previousNonEmptyLine);
+      nestedMatch === null || previousNonEmptyLine === null
+        ? null
+        : ANY_LIST_ITEM.exec(previousNonEmptyLine);
     if (
       nestedMatch?.[1] !== undefined &&
       parentMatch?.[1] !== undefined &&
@@ -112,17 +86,18 @@ export function hasWideMarkdownBlock(
   if (FENCED_CODE_BLOCK.test(text)) {
     return true;
   }
-  if (options.includeBlockquotes === true && hasBlockquote(text)) {
+  const lines = text.split("\n");
+  if (options.includeBlockquotes === true && lines.some((line) => BLOCKQUOTE_PREFIX.test(line))) {
     return true;
   }
-  if (hasIndentedCodeBlock(text)) {
+  if (hasIndentedCodeBlock(lines)) {
     return true;
   }
-  if (options.includeOrderedLists !== false && hasOrderedListItem(text)) {
+  if (options.includeOrderedLists !== false && hasOrderedListItem(lines)) {
     return true;
   }
   if (!text.includes("|")) {
     return false;
   }
-  return text.split("\n").some(isTableDelimiterRow);
+  return lines.some(isTableDelimiterRow);
 }

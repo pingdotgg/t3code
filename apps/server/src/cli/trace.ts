@@ -1,8 +1,3 @@
-/**
- * `t3 trace summary` - per-span counts, rates, and latency percentiles from
- * the local server trace file and its rotated backups. It reads the files
- * directly, so it works while the server is stalled or stopped.
- */
 import { PositiveInt } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -12,6 +7,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
@@ -20,19 +16,14 @@ import { streamTraceFileLines, toRotatedTracePaths } from "../diagnostics/TraceD
 import { resolveBaseDir } from "../os-jank.ts";
 import { baseDirFlag, DurationFromString, traceFileConfig, traceMaxFilesConfig } from "./config.ts";
 
-// Only the fields the summary needs. Other record fields are ignored.
 const decodeTraceSpanLine = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       name: Schema.String,
       durationMs: Schema.Finite,
-      endTimeUnixNano: Schema.FiniteFromString,
-      // Server (`effect-span`) records.
+      endTimeUnixNano: Schema.Union([Schema.BigIntFromString, Schema.FiniteFromString]),
       exit: Schema.optional(Schema.Struct({ _tag: Schema.String })),
-      // Browser (`otlp-span`) records. Effect's OTLP tracer writes code "2" for
-      // errors. It marks interrupts with an `effect.fiber.interrupted`
-      // attribute; clients before Effect 4.0.2 wrote code "1" with message
-      // "Interrupted" instead.
+      // OTLP errors use code 2; interrupts carry effect.fiber.interrupted, or code 1 with Interrupted before Effect 4.0.2.
       status: Schema.optional(
         Schema.Struct({
           code: Schema.optional(Schema.String),
@@ -46,21 +37,19 @@ const decodeTraceSpanLine = Schema.decodeUnknownOption(
   ),
 );
 
-/**
- * Groups trace NDJSON by span name. Call `addLine` once per line as the files
- * stream in, then `finish` for the summary. Spans that ended before `sinceMs`
- * are left out. Rates are per minute between the first and last span end,
- * since spans are written when they end.
- */
-export function makeTraceSpanSummary(sinceMs = -Infinity) {
-  // Keep each span's duration (8 bytes, a few MB for the default 110 MB of
-  // rotated traces) for exact percentiles. A bounded sketch would save little
-  // and make p50 and p90 approximate.
+export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duration.Duration }) {
+  const sinceMs = window ? window.nowMs - Duration.toMillis(window.duration) : -Infinity;
+  const sinceNanos =
+    window && Duration.isFinite(window.duration)
+      ? BigInt(window.nowMs) * 1_000_000n - Duration.toNanosUnsafe(window.duration)
+      : undefined;
   const byName = new Map<string, { durations: number[]; interrupted: number; failures: number }>();
   let spanCount = 0;
   let skippedLineCount = 0;
-  let firstEndMs = Infinity;
-  let lastEndMs = -Infinity;
+  let firstEndNanos: bigint | undefined;
+  let lastEndNanos: bigint | undefined;
+  let firstPrintedMs = Infinity;
+  let lastPrintedMs = -Infinity;
 
   const addLine = (line: string) => {
     if (line.trim().length === 0) return;
@@ -69,23 +58,36 @@ export function makeTraceSpanSummary(sinceMs = -Infinity) {
       skippedLineCount += 1;
       return;
     }
-    const endMs = span.endTimeUnixNano / 1_000_000;
+    const endMs = Number(span.endTimeUnixNano) / 1_000_000;
     // The report prints end times as dates, so skip ones outside the Date range.
     if (Option.isNone(DateTime.make(endMs))) {
       skippedLineCount += 1;
       return;
     }
-    if (endMs < sinceMs) return;
+    const beforeWindow =
+      sinceNanos !== undefined && typeof span.endTimeUnixNano === "bigint"
+        ? span.endTimeUnixNano < sinceNanos
+        : endMs < sinceMs;
+    if (beforeWindow) return;
 
     spanCount += 1;
-    firstEndMs = Math.min(firstEndMs, endMs);
-    lastEndMs = Math.max(lastEndMs, endMs);
+    // Epoch nanoseconds exceed float precision, so rate bounds stay exact until subtracted.
+    const endNanos =
+      typeof span.endTimeUnixNano === "bigint"
+        ? span.endTimeUnixNano
+        : BigInt(Math.round(span.endTimeUnixNano));
+    if (firstEndNanos === undefined || endNanos < firstEndNanos) firstEndNanos = endNanos;
+    if (lastEndNanos === undefined || endNanos > lastEndNanos) lastEndNanos = endNanos;
+    const printedMs =
+      typeof span.endTimeUnixNano === "bigint" ? Number(span.endTimeUnixNano / 1_000_000n) : endMs;
+    firstPrintedMs = Math.min(firstPrintedMs, printedMs);
+    lastPrintedMs = Math.max(lastPrintedMs, printedMs);
     const stats = byName.get(span.name) ?? { durations: [], interrupted: 0, failures: 0 };
     stats.durations.push(span.durationMs);
     if (
       span.exit?._tag === "Interrupted" ||
       span.attributes?.["effect.fiber.interrupted"] === true ||
-      span.status?.message === "Interrupted"
+      (span.status?.code === "1" && span.status.message === "Interrupted")
     ) {
       stats.interrupted += 1;
     }
@@ -94,11 +96,10 @@ export function makeTraceSpanSummary(sinceMs = -Infinity) {
   };
 
   const finish = () => {
-    const minutes = (lastEndMs - firstEndMs) / 60_000;
+    const minutes = Number((lastEndNanos ?? 0n) - (firstEndNanos ?? 0n)) / 60_000_000_000;
     const spans = [...byName]
       .map(([name, { durations, interrupted, failures }]) => {
         const sorted = durations.toSorted((left, right) => left - right);
-        // Nearest-rank percentile.
         const percentile = (p: number) => sorted[Math.ceil(p * sorted.length) - 1]!;
         return {
           name,
@@ -113,14 +114,24 @@ export function makeTraceSpanSummary(sinceMs = -Infinity) {
       })
       .toSorted((left, right) => right.count - left.count || left.name.localeCompare(right.name));
 
-    return { spanCount, skippedLineCount, firstEndMs, lastEndMs, minutes, spans };
+    return {
+      spanCount,
+      skippedLineCount,
+      firstEndMs: firstPrintedMs,
+      lastEndMs: lastPrintedMs,
+      minutes,
+      spans,
+    };
   };
 
   return { addLine, finish };
 }
 
+const formatSkippedLines = (count: number) =>
+  count === 1 ? "Skipped 1 line that is not a span." : `Skipped ${count} lines that are not spans.`;
+
 const formatMs = (ms: number) =>
-  ms < 1_000 ? `${Math.round(ms)}ms` : `${(ms / 1_000).toFixed(1)}s`;
+  Math.round(ms) < 1_000 ? `${Math.round(ms)}ms` : `${Math.round(ms / 100) / 10}s`;
 
 function formatTraceSummary(
   summary: ReturnType<ReturnType<typeof makeTraceSpanSummary>["finish"]>,
@@ -144,13 +155,14 @@ function formatTraceSummary(
       String(span.failures),
     ]);
   const table = [header, ...rows];
-  const widths = header.map((_, column) => Math.max(...table.map((row) => row[column]!.length)));
+  const widths = header.map((_, column) =>
+    table.reduce((max, row) => Math.max(max, row[column]!.length), 0),
+  );
   const formatIso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+  const hiddenCount = summary.spans.length - limit;
   return [
-    `${summary.spanCount} spans ended from ${formatIso(summary.firstEndMs)} to ${formatIso(summary.lastEndMs)} (${summary.minutes.toFixed(1)} min).`,
-    ...(summary.skippedLineCount > 0
-      ? [`Skipped ${summary.skippedLineCount} lines that are not spans.`]
-      : []),
+    `${summary.spanCount} ${summary.spanCount === 1 ? "span" : "spans"} ended from ${formatIso(summary.firstEndMs)} to ${formatIso(summary.lastEndMs)} (${summary.minutes.toFixed(1).replace(/\.0+$/, "")} min).`,
+    ...(summary.skippedLineCount > 0 ? [formatSkippedLines(summary.skippedLineCount)] : []),
     "",
     ...table.map((row) =>
       row
@@ -159,8 +171,11 @@ function formatTraceSummary(
         )
         .join("  "),
     ),
-    ...(summary.spans.length > limit
-      ? ["", `${summary.spans.length - limit} more span names. Use --limit to show more.`]
+    ...(hiddenCount > 0
+      ? [
+          "",
+          `${hiddenCount} more ${hiddenCount === 1 ? "span name" : "span names"}. Use --limit to show more.`,
+        ]
       : []),
   ].join("\n");
 }
@@ -182,8 +197,6 @@ const traceSummaryCommand = Command.make("summary", {
   Command.withHandler(
     Effect.fn("cli.trace.summary")(function* (flags) {
       const fs = yield* FileSystem.FileSystem;
-      // T3CODE_TRACE_FILE, else the userdata trace file for --base-dir or
-      // T3CODE_HOME. Implicit dev runs write elsewhere; set T3CODE_TRACE_FILE.
       const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);
       const baseDir = yield* resolveBaseDir(
         Option.getOrUndefined(Option.orElse(flags.baseDir, () => envHome)),
@@ -191,20 +204,31 @@ const traceSummaryCommand = Command.make("summary", {
       const traceFilePath =
         (yield* traceFileConfig) ??
         (yield* ServerConfig.deriveServerPaths(baseDir, undefined)).serverTracePath;
-      const sinceMs = Option.isSome(flags.since)
-        ? (yield* Clock.currentTimeMillis) - Duration.toMillis(flags.since.value)
+      const window = Option.isSome(flags.since)
+        ? { nowMs: yield* Clock.currentTimeMillis, duration: flags.since.value }
         : undefined;
-      const summarizer = makeTraceSpanSummary(sinceMs);
-      yield* Effect.forEach(
+      const summarizer = makeTraceSpanSummary(window);
+      const reads = yield* Effect.forEach(
         toRotatedTracePaths(traceFilePath, yield* traceMaxFilesConfig),
-        (path) => streamTraceFileLines(fs, path, summarizer.addLine),
-        { discard: true },
+        (path) => streamTraceFileLines(fs, path, summarizer.addLine).pipe(Effect.result),
       );
       const summary = summarizer.finish();
+      const failures = reads.filter(Result.isFailure);
+      const firstFailure = failures[0];
+      if (
+        firstFailure &&
+        summary.spanCount === 0 &&
+        !reads.some((read) => Result.isSuccess(read) && read.success)
+      ) {
+        return yield* firstFailure.failure;
+      }
+      for (const { failure } of failures) {
+        yield* Console.error(failure.message);
+      }
 
       yield* Console.log(
         summary.spanCount === 0
-          ? `No spans found in ${traceFilePath} or its rotated files${sinceMs === undefined ? "" : " in that window"}.${summary.skippedLineCount > 0 ? ` Skipped ${summary.skippedLineCount} lines that are not spans.` : ""}`
+          ? `No spans found in ${traceFilePath} or its rotated files${window === undefined ? "" : " in that window"}.${summary.skippedLineCount > 0 ? ` ${formatSkippedLines(summary.skippedLineCount)}` : ""}`
           : formatTraceSummary(summary, flags.limit),
       );
     }),

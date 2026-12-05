@@ -1,20 +1,27 @@
+import { Select, T, useGT, Var, plural, part } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
-import { AppText } from "../../components/AppText";
-import { SymbolView } from "../../components/AppSymbol";
+import { AppText } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
 
-/** Opens the thread's server-hosted browser tabs. Sits beside the device preview button. */
 export function BrowserPreviewButton(props: {
   readonly count: number;
   readonly onPress: () => void;
   readonly compact?: boolean;
 }) {
   const compact = props.compact ?? true;
+  const gt = useGT();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={props.count === 1 ? "View browser" : `View ${props.count} browser tabs`}
-      accessibilityHint="Watch and control browser tabs open in this thread"
+      accessibilityLabel={gt`${plural(
+        { count: props.count },
+        {
+          "=1": "View browser",
+          other: part`View ${{ count: props.count }} browser tabs`,
+        },
+      )}`}
+      accessibilityHint={gt`Watch and control browser tabs open in this thread`}
       onPress={props.onPress}
       className={
         compact
@@ -25,7 +32,11 @@ export function BrowserPreviewButton(props: {
       <SymbolView name="globe" size={20} tintColorClassName="accent-icon" type="monochrome" />
       {!compact ? (
         <AppText className="font-t3-medium text-xs text-foreground">
-          {props.count === 1 ? "One tab open" : `${props.count} tabs open`}
+          <T>
+            <Select value={props.count === 1 ? "singular" : "other"} singular="One tab open">
+              <Var>{props.count}</Var> tabs open
+            </Select>
+          </T>
         </AppText>
       ) : props.count > 1 ? (
         <View className="absolute right-1.5 top-1.5 min-w-4 items-center rounded-full bg-primary px-1">

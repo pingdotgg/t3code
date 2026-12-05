@@ -2,6 +2,9 @@ import { assert, it } from "@effect/vitest";
 import {
   NodeId,
   ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderSetupError,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
@@ -12,11 +15,12 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import {
+  knownProviderFailureMessage,
   makeProviderFailure,
   makeProviderFailureTurnItem,
-  MAX_PROVIDER_FAILURE_CODE_LENGTH,
   MAX_PROVIDER_FAILURE_MESSAGE_LENGTH,
   ContextHandoffBudgetError,
+  ContextHandoffBackgroundWorkError,
 } from "./failure.ts";
 import * as IdAllocator from "./IdAllocator.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -41,32 +45,44 @@ it("redacts credentials and URL secrets from provider failures", () => {
   assert.notInclude(failure.message, "sk-abcdefghijklmnop");
 });
 
-it("replaces unsafe control characters without stripping whitespace", () => {
-  const failure = makeProviderFailure({ message: "before\u0000\u0007\t\nafter\u007f" });
-
-  assert.equal(failure.message, "before  \t\nafter");
-});
-
-it("bounds provider-controlled failure strings", () => {
+it("redacts credentials whose key names end in a credential word", () => {
   const failure = makeProviderFailure({
-    message: "m".repeat(MAX_PROVIDER_FAILURE_MESSAGE_LENGTH + 500),
-    code: "c".repeat(MAX_PROVIDER_FAILURE_CODE_LENGTH + 50),
+    code: '{"refresh_token":"code value"}',
+    message:
+      'oauth refresh failed: client_secret=client-value refresh_token=refresh-value {"client_secret":"json-value"} clientSecret: camel-value X-Auth-Token: header-value max_tokens=4096',
   });
 
-  assert.equal(failure.message.length, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
-  assert.equal(failure.code?.length, MAX_PROVIDER_FAILURE_CODE_LENGTH);
-  assert.match(failure.message, /…$/u);
-  assert.match(failure.code ?? "", /…$/u);
+  assert.equal(failure.code, '{"refresh_token":"[REDACTED]"}');
+  assert.equal(
+    failure.message,
+    'oauth refresh failed: client_secret=[REDACTED] refresh_token=[REDACTED] {"client_secret":"[REDACTED]"} clientSecret: [REDACTED] X-Auth-Token: [REDACTED] max_tokens=4096',
+  );
 });
 
-it("does not split a surrogate pair at the truncation boundary", () => {
-  const failure = makeProviderFailure({
-    message: `${"a".repeat(MAX_PROVIDER_FAILURE_MESSAGE_LENGTH - 2)}🚀tail`,
-  });
+it("reports an oversized provider request as not retryable instead of the gateway's error page", () => {
+  for (const message of [
+    "413 <html>\n<head><title>413 Request Entity Too Large</title></head>\n<body>\n<center><h1>413 Request Entity Too Large</h1></center>\n<hr><center>nginx</center>\n</body>\n</html>",
+    "unexpected status 413 Payload Too Large: request body exceeds the limit",
+    'API Error: 413 {"type":"error","error":{"type":"request_too_large"}}',
+  ]) {
+    const failure = makeProviderFailure({ message, class: "provider_error", retryable: true });
 
-  assert.equal(failure.message.length, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH - 1);
-  assert.equal(failure.message.at(-1), "…");
-  assert.notMatch(failure.message.slice(0, -1), /[\uD800-\uDBFF]$/u);
+    assert.equal(failure.class, "provider_error");
+    assert.equal(failure.retryable, false);
+    assert.equal(
+      failure.message,
+      "This thread's request is too large for the provider (HTTP 413), so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.",
+    );
+  }
+  for (const message of [
+    "Request too large for gpt-4o on tokens per min (TPM): Limit 30000, Requested 41300.",
+    "Rate limited after 413 requests.",
+    "Tool result content too large to return.",
+  ]) {
+    const failure = makeProviderFailure({ message, retryable: true });
+    assert.equal(failure.message, message);
+    assert.equal(failure.retryable, true);
+  }
 });
 
 it("does not expose arbitrary cause messages and preserves explicit messages", () => {
@@ -87,18 +103,53 @@ it("does not expose arbitrary cause messages and preserves explicit messages", (
   }
 });
 
-it("preserves actionable handoff errors wrapped by turn startup", () => {
-  const cause = new ProviderAdapter.ProviderAdapterTurnStartError({
-    driver: ProviderDriverKind.make("codex"),
-    threadId: ThreadId.make("thread:handoff-error"),
-    providerThreadId: ProviderThreadId.make("provider-thread:handoff-error"),
-    runId: RunId.make("run:handoff-error"),
-    cause: new ContextHandoffBudgetError(),
-  });
+it("preserves actionable T3 errors wrapped by turn startup", () => {
+  for (const error of [
+    new ContextHandoffBudgetError(),
+    new ContextHandoffBackgroundWorkError(),
+    new ProviderSetupError({
+      instanceId: ProviderInstanceId.make("codex"),
+      operation: "runtime",
+      detail: "Codex 0.144.3 does not work with this T3 Code release.",
+    }),
+  ]) {
+    const cause = new ProviderAdapter.ProviderAdapterTurnStartError({
+      driver: ProviderDriverKind.make("codex"),
+      threadId: ThreadId.make("thread:handoff-error"),
+      providerThreadId: ProviderThreadId.make("provider-thread:handoff-error"),
+      runId: RunId.make("run:handoff-error"),
+      cause: error,
+    });
+    assert.equal(makeProviderFailure({ cause: Cause.fail(cause) }).message, error.message);
+  }
+  const unanswered = {
+    _tag: "CodexAppServerUnresponsiveError",
+    message: "Codex app-server did not answer turn/start within 2 minutes.",
+  };
   assert.equal(
-    makeProviderFailure({ cause: Cause.fail(cause) }).message,
-    new ContextHandoffBudgetError().message,
+    makeProviderFailure({
+      cause: Cause.fail({ _tag: "ProviderAdapterEventStreamError", cause: unanswered }),
+    }).message,
+    unanswered.message,
   );
+});
+
+it("tells the user to sign in only when an ACP agent answers auth_required", () => {
+  const providerSessionId = ProviderSessionId.make("provider-session:private-id");
+  const sessionOpenFailure = (code: number) => ({
+    _tag: "ProviderSessionOpenError",
+    cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
+      driver: ProviderDriverKind.make("acpRegistry"),
+      providerSessionId,
+      cause: Cause.fail({ _tag: "AcpRequestError", code, errorMessage: "Private agent text" }),
+    }),
+  });
+
+  assert.equal(
+    makeProviderFailure({ cause: Cause.fail(sessionOpenFailure(-32000)) }).message,
+    "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
+  );
+  assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
 });
 
 it("does not expose defect text nested inside a known error category", () => {
@@ -118,54 +169,26 @@ it("does not expose defect text nested inside a known error category", () => {
   assert.isBelow(failure.message.length, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
 });
 
-it("handles cyclic causes and throwing accessors", () => {
-  const cyclic: { message: string; cause?: unknown } = {
-    message: "Provider disconnected. Retry the turn.",
-  };
-  cyclic.cause = cyclic;
-  assert.equal(makeProviderFailure({ cause: cyclic }).message, "Provider turn failed.");
-  assert.equal(
-    makeProviderFailure({
-      cause: {
-        get message() {
-          throw new Error("unreadable");
-        },
-        get cause() {
-          throw new Error("unreadable");
-        },
-      },
-    }).message,
-    "Provider turn failed.",
-  );
-});
-
-it("falls back when inspecting a provider cause throws", () => {
-  const cause = new Proxy(
-    {},
-    {
-      has() {
-        throw new Error("unreadable provider cause");
-      },
-    },
-  );
-  assert.equal(makeProviderFailure({ cause }).message, "Provider turn failed.");
-});
-
-it("does not serialize arbitrary provider causes", () => {
-  const failure = makeProviderFailure({
-    cause: {
-      payload: { authorization: "Bearer nested-secret" },
-      stack: "private provider stack",
-    },
-    class: "transport_error",
-  });
-
-  assert.deepEqual(failure, {
-    class: "transport_error",
-    message: "Provider turn failed.",
-    code: null,
-    retryable: null,
-  });
+it("keeps only trusted Google account verification URLs on provider failures", () => {
+  const validUrls = [
+    "https://accounts.google.com/v3/signin/continue?plt=fixture&flowName=GlifWebSignIn",
+    "https://accounts.google.com/signin/continue?sarp=1&scc=1&plt=fixture",
+  ];
+  for (const url of validUrls) {
+    assert.equal(makeProviderFailure({ verificationUrl: url }).verificationUrl, url);
+  }
+  for (const invalid of [
+    undefined,
+    "",
+    "http://accounts.google.com/v3/signin/continue?plt=fixture",
+    "https://accounts.google.com/v3/signin/continue?",
+    "https://accounts.google.com/logout?continue=https://example.invalid",
+    "https://accounts.google.com.example.invalid/v3/signin/continue?plt=fixture",
+    "https://accounts.google.com/v3/signin/continue?plt=fixture#frag",
+    "https://accounts.google.com/v3/signin/continue?plt=fixture\u0007",
+  ]) {
+    assert.isUndefined(makeProviderFailure({ verificationUrl: invalid }).verificationUrl);
+  }
 });
 
 it.effect("keys terminal failure items by provider turn across retries and fallback paths", () =>

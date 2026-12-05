@@ -1,6 +1,8 @@
 import type { UsageProviderKind } from "@t3tools/contracts";
 
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { PROVIDER_DISPLAY_NAMES, ProviderDriverKind } from "@t3tools/contracts";
+
+import type { UsageMetric } from "./usageShortcuts";
 
 type UsageProviderPresentation = {
   readonly label: string;
@@ -8,11 +10,6 @@ type UsageProviderPresentation = {
   readonly driverKind: ProviderDriverKind;
 };
 
-/**
- * Exhaustive presentation for providers supported by the usage contract.
- * Declaration order is reused by every chart and table, so adding a provider
- * only requires its contract support and one entry here.
- */
 export const PROVIDER_PRESENTATION = {
   codex: {
     label: "Codex",
@@ -25,12 +22,15 @@ export const PROVIDER_PRESENTATION = {
     driverKind: ProviderDriverKind.make("claudeAgent"),
   },
   grok: {
-    label: "Grok Build",
-    // Contrast-aware neutral between the Codex series and muted chart chrome.
+    label: PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make("grok")] ?? "Grok",
     color: "color-mix(in oklab, var(--contrast-foreground) 72%, var(--background))",
     driverKind: ProviderDriverKind.make("grok"),
   },
-  cursor: { label: "Cursor", color: "#8b8b8b", driverKind: ProviderDriverKind.make("cursor") },
+  cursor: {
+    label: PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make("cursor")] ?? "Grok Build",
+    color: "#8b8b8b",
+    driverKind: ProviderDriverKind.make("cursor"),
+  },
   opencode: {
     label: "OpenCode",
     color: "#5b9bbd",
@@ -46,12 +46,15 @@ export const PROVIDER_PRESENTATION = {
     color: "#4d9f8a",
     driverKind: ProviderDriverKind.make("pi"),
   },
+  muse: {
+    label: "Muse Code",
+    color: "#0866ff",
+    driverKind: ProviderDriverKind.make("muse"),
+  },
 } satisfies Record<UsageProviderKind, UsageProviderPresentation>;
 
-/** Stable provider reading order across charts, summaries, tables, and hover rows. */
 export const PROVIDER_ORDER = Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[];
 
-/** Providers with real activity, independent of the metric currently displayed. */
 export function providersWithUsage(
   totals: readonly {
     readonly provider: UsageProviderKind;
@@ -65,4 +68,19 @@ export function providersWithUsage(
       .map((entry) => entry.provider),
   );
   return PROVIDER_ORDER.filter((provider) => active.has(provider));
+}
+
+export function rankProvidersByMetric(
+  providers: readonly UsageProviderKind[],
+  totals: readonly {
+    readonly provider: UsageProviderKind;
+    readonly costUsd: number;
+    readonly totalTokens: number;
+  }[],
+  metric: UsageMetric,
+): readonly UsageProviderKind[] {
+  const field = metric === "cost" ? "costUsd" : "totalTokens";
+  const value = (provider: UsageProviderKind) =>
+    totals.find((entry) => entry.provider === provider)?.[field] ?? 0;
+  return providers.toSorted((left, right) => value(right) - value(left));
 }

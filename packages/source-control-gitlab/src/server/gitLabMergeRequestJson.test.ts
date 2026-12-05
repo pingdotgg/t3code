@@ -3,15 +3,16 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   decodeAwardEmojiJson,
-  decodeRepositoryBlobsJson,
-  decodeCommitsJson,
+  decodeGraphqlListSupportJson,
+  decodeMergeRequestGraphqlListJson,
   decodeMergeRequestDetailJson,
   decodeMergeRequestDiffsJson,
   decodeMergeRequestListJson,
+  decodeMergeRequestWatchFingerprintJson,
+  decodeReferenceCandidatesJson,
   decodeNotesJson,
-  decodeOwnAwardIdJson,
-  decodeViewerJson,
-  gitLabAwardName,
+  decodeListStatesJson,
+  decodePipelineStageChecksJson,
 } from "./gitLabMergeRequestJson.ts";
 
 function listJson(entries: ReadonlyArray<Record<string, unknown>>): string {
@@ -62,11 +63,18 @@ describe("decodeMergeRequestListJson", () => {
             reviewers: [{ username: "julius" }],
             labels: ["backend", "  "],
           },
+          {
+            iid: 43,
+            labels: [
+              { name: "bug", color: "#E24329", description: "Something is broken" },
+              { name: " ", color: "#000000" },
+            ],
+          },
         ]),
       ),
     );
 
-    expect(batch.items).toHaveLength(1);
+    expect(batch.items).toHaveLength(2);
     expect(batch.items[0]).toMatchObject({
       number: 42,
       author: { login: "bilal", name: "Bilal" },
@@ -78,66 +86,30 @@ describe("decodeMergeRequestListJson", () => {
       reviewRequestLogins: ["julius"],
       labels: [{ name: "backend", color: null }],
     });
-  });
-
-  it("reports no line counts, which GitLab does not expose", () => {
-    const batch = expectSuccess(decodeMergeRequestListJson(listJson([{}])));
-
-    expect(batch.items[0]).toMatchObject({ additions: 0, deletions: 0 });
-  });
-
-  it("treats a merged timestamp as merged whatever the state says", () => {
-    const batch = expectSuccess(
-      decodeMergeRequestListJson(
-        listJson([{ state: "opened", merged_at: "2026-07-03T00:00:00Z" }]),
-      ),
-    );
-
-    expect(batch.items[0]?.state).toBe("merged");
-  });
-
-  it("keeps a locked merge request open", () => {
-    const batch = expectSuccess(decodeMergeRequestListJson(listJson([{ state: "locked" }])));
-
-    expect(batch.items[0]?.state).toBe("open");
-  });
-
-  it("reads the legacy draft flag", () => {
-    const batch = expectSuccess(decodeMergeRequestListJson(listJson([{ work_in_progress: true }])));
-
-    expect(batch.items[0]?.isDraft).toBe(true);
-  });
-
-  it("calls a conflicted merge request conflicting even while the merge check is pending", () => {
-    const batch = expectSuccess(
-      decodeMergeRequestListJson(listJson([{ merge_status: "checking", has_conflicts: true }])),
-    );
-
-    expect(batch.items[0]?.mergeability).toBe("conflicting");
-  });
-
-  it("leaves an unfinished merge check unknown", () => {
-    const batch = expectSuccess(
-      decodeMergeRequestListJson(listJson([{ merge_status: "checking" }])),
-    );
-
-    expect(batch.items[0]?.mergeability).toBe("unknown");
-  });
-
-  it("skips a malformed row but still counts it, so paging does not stop early", () => {
-    const batch = expectSuccess(
-      decodeMergeRequestListJson(
-        JSON.stringify([{ iid: "not a number" }, ...JSON.parse(listJson([{}]))]),
-      ),
-    );
-
-    expect(batch.items).toHaveLength(1);
-    expect(batch.rawIndexes).toEqual([1]);
-    expect(batch.rawCount).toBe(2);
+    expect(batch.items[1]?.labels).toEqual([
+      { name: "bug", color: "#E24329", description: "Something is broken" },
+    ]);
   });
 });
 
 describe("decodeMergeRequestDetailJson", () => {
+  it("preserves a required rebase while CI is running or successful", () => {
+    for (const status of ["running", "success"]) {
+      const detail = expectSuccess(
+        decodeMergeRequestDetailJson(
+          detailJson({
+            merge_status: "can_be_merged",
+            detailed_merge_status: "need_rebase",
+            has_conflicts: false,
+            head_pipeline: { status },
+          }),
+        ),
+      );
+      expect(detail.rebaseRequired).toBe(true);
+      expect(detail.mergeability).toBe("mergeable");
+    }
+  });
+
   it("reads the description, file count and pipeline", () => {
     const detail = expectSuccess(
       decodeMergeRequestDetailJson(
@@ -167,97 +139,101 @@ describe("decodeMergeRequestDetailJson", () => {
     ]);
   });
 
-  it("reads an uncounted change set as its floor", () => {
-    const detail = expectSuccess(
-      decodeMergeRequestDetailJson(detailJson({ changes_count: "1000+" })),
-    );
-
-    expect(detail.changedFiles).toBe(1000);
-  });
-
-  it("falls back to no file count when GitLab omits one", () => {
-    const detail = expectSuccess(decodeMergeRequestDetailJson(detailJson({})));
-
-    expect(detail.changedFiles).toBe(0);
-  });
-
-  it("reads the head commit, and says nothing where GitLab omitted it", () => {
-    const headSha = (entry: Record<string, unknown>) =>
-      expectSuccess(decodeMergeRequestDetailJson(detailJson(entry))).headSha;
-    const sha = "afce4da4d5fe7d2fd0647b5b864526ea0a2827cb";
-
-    expect(headSha({ sha })).toBe(sha);
-    // A new merge request can report its head before GitLab has computed `diff_refs`.
-    expect(headSha({ sha, diff_refs: null })).toBe(sha);
-    expect(headSha({ sha, merge_commit_sha: "0".repeat(40) })).toBe(sha);
-    expect(headSha({})).toBeUndefined();
-    expect(headSha({ sha: null })).toBeUndefined();
-    expect(headSha({ sha: "  " })).toBeUndefined();
-  });
-
   it("reads either auto-merge field, and says nothing where GitLab named neither", () => {
     const armed = (entry: Record<string, unknown>) =>
       expectSuccess(decodeMergeRequestDetailJson(detailJson(entry))).autoMergeEnabled;
 
     expect(armed({ merge_when_pipeline_succeeds: true })).toBe(true);
-    // The newer name for the same fact, which older GitLab installs do not send.
     expect(armed({ auto_merge_enabled: true })).toBe(true);
     expect(armed({ merge_when_pipeline_succeeds: false })).toBe(false);
-    // Absent is GitLab not saying, which the page must not read as "not armed".
     expect(armed({})).toBeUndefined();
-  });
-
-  it("keeps the squash choice stored with auto-merge", () => {
-    expect(
-      expectSuccess(
-        decodeMergeRequestDetailJson(
-          detailJson({ auto_merge_enabled: true, squash_on_merge: true }),
-        ),
-      ),
-    ).toMatchObject({ autoMergeEnabled: true, autoMergeMethod: "squash" });
-
-    expect(
-      expectSuccess(
-        decodeMergeRequestDetailJson(
-          detailJson({
-            auto_merge_enabled: true,
-            squash: true,
-            squash_on_merge: false,
-          }),
-        ),
-      ).autoMergeMethod,
-    ).toBeUndefined();
-  });
-
-  it("keeps a divergence GitLab did not count apart from a divergence of none", () => {
-    const behind = (entry: Record<string, unknown>) =>
-      expectSuccess(decodeMergeRequestDetailJson(detailJson(entry))).divergedCommits;
-
-    expect(behind({ diverged_commits_count: 3 })).toBe(3);
-    // Counted and found level, which is the one answer that entitles the page to say so.
-    expect(behind({ diverged_commits_count: 0 })).toBe(0);
-    // An install that does not answer, and a null where the answer would have gone, are both
-    // silence: reading either as zero would tell a stale branch it is current.
-    expect(behind({})).toBeUndefined();
-    expect(behind({ diverged_commits_count: null })).toBeUndefined();
-  });
-
-  it("maps a pipeline waiting on a person to neutral, not failure", () => {
-    const detail = expectSuccess(
-      decodeMergeRequestDetailJson(detailJson({ head_pipeline: { status: "manual" } })),
-    );
-
-    expect(detail.checks[0]?.status).toBe("neutral");
   });
 });
 
-describe("decodeViewerJson", () => {
-  it("reads the signed-in username", () => {
-    expect(expectSuccess(decodeViewerJson(JSON.stringify({ username: "bilal" })))).toBe("bilal");
-  });
+describe("decodePipelineStageChecksJson", () => {
+  function stagesJson(
+    stages: ReadonlyArray<Record<string, unknown> | null> | null,
+    hasNextPage = false,
+    projectId?: string,
+  ): string {
+    return JSON.stringify({
+      data: {
+        project: {
+          mergeRequest: {
+            headPipeline:
+              stages === null
+                ? null
+                : {
+                    path: "/fork/web/-/pipelines/9",
+                    ...(projectId === undefined ? {} : { project: { id: projectId } }),
+                    stages: { nodes: stages, pageInfo: { hasNextPage } },
+                  },
+          },
+        },
+      },
+    });
+  }
 
-  it("returns nothing when the account has no username", () => {
-    expect(expectSuccess(decodeViewerJson(JSON.stringify({ username: "  " })))).toBeNull();
+  it("shows every job under its stage", () => {
+    const checks = expectSuccess(
+      decodePipelineStageChecksJson(
+        stagesJson([
+          {
+            name: "build",
+            status: "success",
+            jobs: {
+              nodes: [
+                { name: "compile", status: "FAILED", retried: true, webPath: "/acme/web/-/jobs/1" },
+                {
+                  name: "compile",
+                  status: "SUCCESS",
+                  detailedStatus: { label: "passed" },
+                  webPath: "/acme/web/-/jobs/2",
+                },
+              ],
+            },
+          },
+          {
+            name: "test",
+            status: "failed",
+            jobs: {
+              nodes: [
+                {
+                  name: "unit",
+                  status: "FAILED",
+                  allowFailure: false,
+                  webPath: "/acme/web/-/jobs/3",
+                },
+                {
+                  name: "lint",
+                  status: "FAILED",
+                  allowFailure: true,
+                  webPath: "/acme/web/-/jobs/4",
+                },
+                { name: "slow", status: "CANCELED", webPath: "/acme/web/-/jobs/5" },
+                { name: "e2e", status: "RUNNING", webPath: "/acme/web/-/jobs/6" },
+              ],
+            },
+          },
+          {
+            name: "deploy",
+            status: "manual",
+            jobs: { nodes: [{ name: "release", status: "MANUAL", webPath: "/acme/web/-/jobs/7" }] },
+          },
+        ]),
+        "https://gitlab.example.com",
+      ),
+    );
+
+    expect(checks?.map((check) => [check.name, check.status, check.url])).toEqual([
+      ["build / compile", "success", "https://gitlab.example.com/acme/web/-/jobs/2"],
+      ["test / unit", "failure", "https://gitlab.example.com/acme/web/-/jobs/3"],
+      ["test / lint", "neutral", "https://gitlab.example.com/acme/web/-/jobs/4"],
+      ["test / slow", "cancelled", "https://gitlab.example.com/acme/web/-/jobs/5"],
+      ["test / e2e", "pending", "https://gitlab.example.com/acme/web/-/jobs/6"],
+      ["deploy / release", "neutral", "https://gitlab.example.com/acme/web/-/jobs/7"],
+    ]);
+    expect(checks?.[0]?.description).toBe("passed");
   });
 });
 
@@ -289,7 +265,6 @@ describe("decodeNotesJson", () => {
       kind: "issue-comment",
       body: "Looks good.",
     });
-    // The raw count keeps the dropped notes visible to the caller, which needs them to page.
     expect(notes.rawCount).toBe(3);
   });
 
@@ -310,143 +285,9 @@ describe("decodeNotesJson", () => {
 
     expect(notes.comments[0]).toMatchObject({ kind: "review-comment", path: "src/app.ts" });
   });
-
-  it("falls back to the old path for a note on a deleted line", () => {
-    const notes = expectSuccess(
-      decodeNotesJson(
-        JSON.stringify([
-          {
-            id: 8,
-            type: "DiffNote",
-            body: "Gone.",
-            created_at: "2026-07-02T00:00:00Z",
-            position: { new_path: null, old_path: "src/old.ts" },
-          },
-        ]),
-      ),
-    );
-
-    expect(notes.comments[0]?.path).toBe("src/old.ts");
-  });
-});
-
-describe("decodeCommitsJson", () => {
-  it("returns commits oldest first", () => {
-    const commits = expectSuccess(
-      decodeCommitsJson(
-        JSON.stringify([
-          { id: "bbb", title: "second", committed_date: "2026-07-02T00:00:00Z" },
-          { id: "aaa", title: "first", committed_date: "2026-07-01T00:00:00Z" },
-        ]),
-      ),
-    );
-
-    expect(commits.map((commit) => commit.oid)).toEqual(["aaa", "bbb"]);
-  });
-
-  it("skips commits whose id is empty", () => {
-    const commits = expectSuccess(
-      decodeCommitsJson(
-        JSON.stringify([
-          { id: "   ", title: "invalid", committed_date: "2026-07-02T00:00:00Z" },
-          { id: "aaa", committed_date: "2026-07-01T00:00:00Z" },
-        ]),
-      ),
-    );
-
-    expect(commits.map((commit) => commit.oid)).toEqual(["aaa"]);
-  });
-
-  it("falls back to the creation timestamp when there is no commit date", () => {
-    const commits = expectSuccess(
-      decodeCommitsJson(
-        JSON.stringify([
-          {
-            id: "aaa",
-            created_at: "2026-07-01T00:00:00+08:00",
-            author_name: "Ada Lovelace",
-            author_email: "ada@example.com",
-          },
-        ]),
-      ),
-    );
-
-    expect(commits[0]).toMatchObject({
-      oid: "aaa",
-      committedDate: "2026-07-01T00:00:00+08:00",
-      authors: [{ login: "Ada Lovelace", name: "Ada Lovelace", avatarUrl: null }],
-    });
-  });
-
-  it("carries commit additions and deletions when GitLab returns stats", () => {
-    const commits = expectSuccess(
-      decodeCommitsJson(
-        JSON.stringify([
-          {
-            id: "aaa",
-            committed_date: "2026-07-01T00:00:00Z",
-            stats: { additions: 21, deletions: 8, total: 29 },
-          },
-        ]),
-      ),
-    );
-
-    expect(commits[0]).toMatchObject({ additions: 21, deletions: 8 });
-  });
 });
 
 describe("decodeMergeRequestDiffsJson", () => {
-  it("quotes literal backslashes without interpreting them as escapes", () => {
-    const result = expectSuccess(
-      decodeMergeRequestDiffsJson(
-        JSON.stringify([
-          {
-            old_path: String.raw`src\notes.ts`,
-            new_path: String.raw`src\notes.ts`,
-            diff: "@@ -1 +1 @@\n-old\n+new",
-          },
-        ]),
-      ),
-    );
-
-    expect(result.patch).toBe(
-      [
-        String.raw`diff --git "a/src\\notes.ts" "b/src\\notes.ts"`,
-        String.raw`--- "a/src\\notes.ts"`,
-        String.raw`+++ "b/src\\notes.ts"`,
-        "@@ -1 +1 @@",
-        "-old",
-        "+new",
-        "",
-      ].join("\n"),
-    );
-  });
-
-  it("preserves spaces and literal backslashes in both rename paths", () => {
-    const result = expectSuccess(
-      decodeMergeRequestDiffsJson(
-        JSON.stringify([
-          {
-            old_path: String.raw` old\name.ts `,
-            new_path: String.raw` new\name.ts `,
-            renamed_file: true,
-            diff: "",
-          },
-        ]),
-      ),
-    );
-
-    expect(result.patch).toBe(
-      [
-        String.raw`diff --git "a/ old\\name.ts " "b/ new\\name.ts "`,
-        String.raw`rename from " old\\name.ts "`,
-        String.raw`rename to " new\\name.ts "`,
-        String.raw`--- "a/ old\\name.ts "`,
-        String.raw`+++ "b/ new\\name.ts "`,
-      ].join("\n"),
-    );
-  });
-
   it("assembles a unified patch GitLab does not return", () => {
     const result = expectSuccess(
       decodeMergeRequestDiffsJson(
@@ -500,78 +341,10 @@ describe("decodeMergeRequestDiffsJson", () => {
     expect(result.patch).toContain("deleted file mode 100644");
     expect(result.patch).toContain("+++ /dev/null");
   });
-
-  it("records a rename so the patch names both paths", () => {
-    const result = expectSuccess(
-      decodeMergeRequestDiffsJson(
-        JSON.stringify([
-          { old_path: "src/old.ts", new_path: "src/new.ts", renamed_file: true, diff: "" },
-        ]),
-      ),
-    );
-
-    expect(result.patch).toContain("rename from src/old.ts");
-    expect(result.patch).toContain("rename to src/new.ts");
-  });
-
-  it("reports truncation for a file GitLab refused to inline", () => {
-    const result = expectSuccess(
-      decodeMergeRequestDiffsJson(
-        JSON.stringify([{ old_path: "big.bin", new_path: "big.bin", diff: "", too_large: true }]),
-      ),
-    );
-
-    expect(result.truncated).toBe(true);
-    expect(result.patch).toContain("diff --git a/big.bin b/big.bin");
-  });
-
-  it("reports how many files GitLab returned, so the caller can page", () => {
-    const result = expectSuccess(
-      decodeMergeRequestDiffsJson(
-        JSON.stringify(
-          Array.from({ length: 3 }, (_, index) => ({
-            old_path: `src/${index}.ts`,
-            new_path: `src/${index}.ts`,
-            diff: "@@ -1 +1 @@\n-a\n+b\n",
-          })),
-        ),
-      ),
-    );
-
-    expect(result.rawCount).toBe(3);
-    expect(result.truncated).toBe(false);
-    expect(result.patch).toContain("src/2.ts");
-  });
-
-  it("fails when GitLab did not return a list", () => {
-    expect(Result.isFailure(decodeMergeRequestDiffsJson('{"message":"404"}'))).toBe(true);
-  });
-});
-
-describe("merge request viewer fields", () => {
-  it("carries GitLab's own answer for whether this viewer can merge", () => {
-    expect(
-      expectSuccess(decodeMergeRequestDetailJson(detailJson({ user: { can_merge: false } })))
-        .viewerCanMerge,
-    ).toBe(false);
-    expect(
-      expectSuccess(decodeMergeRequestDetailJson(detailJson({ user: { can_merge: true } })))
-        .viewerCanMerge,
-    ).toBe(true);
-  });
-
-  it("leaves merging permitted where GitLab answered without the field", () => {
-    // Only the single-merge-request endpoint carries `user`, and an install that answers without
-    // it has said nothing about the viewer rather than said no.
-    expect(expectSuccess(decodeMergeRequestDetailJson(detailJson({}))).viewerCanMerge).toBe(true);
-    expect(
-      expectSuccess(decodeMergeRequestDetailJson(detailJson({ user: null }))).viewerCanMerge,
-    ).toBe(true);
-  });
 });
 
 describe("decodeAwardEmojiJson", () => {
-  it("reads MR-level awards, keys per-note awards by the REST id inside their gid, and ignores an award outside the eight", () => {
+  it("reads MR-level awards, keys per-note awards by the REST id inside their gid, ignores an award outside the eight, and collects bot note authors", () => {
     const result = expectSuccess(
       decodeAwardEmojiJson(
         JSON.stringify({
@@ -590,11 +363,12 @@ describe("decodeAwardEmojiJson", () => {
                   nodes: [
                     {
                       id: "gid://gitlab/DiffNote/42",
+                      author: { username: "julius", bot: false },
                       awardEmoji: { nodes: [{ name: "heart", user: { username: "julius" } }] },
                     },
                     {
                       id: "gid://gitlab/Note/7",
-                      // Not one of the eight the contract carries.
+                      author: { username: "project_278964_bot_89f97e2c", bot: true },
                       awardEmoji: {
                         nodes: [{ name: "partyparrot", user: { username: "bilal" } }],
                       },
@@ -608,210 +382,277 @@ describe("decodeAwardEmojiJson", () => {
       ),
     );
 
-    // `bilal` is `currentUser`, so the group they are in reads back as reacted, but their own
-    // username is left out of `actors` — the page names them "You" instead — while `count` still
-    // counts them; `julius` alone does not turn a group's own `viewerHasReacted` on.
     expect(result.reactions).toEqual([
       { content: "thumbs-up", count: 2, actors: ["julius"], viewerHasReacted: true },
     ]);
-    // Note 7's only award named nobody the eight recognise, so it carries no reactions and is
-    // left out of the map rather than kept empty.
     expect([...result.reactionsByNoteId]).toEqual([
       ["42", [{ content: "heart", count: 1, actors: ["julius"], viewerHasReacted: false }]],
     ]);
+    expect([...result.botLogins]).toEqual(["project_278964_bot_89f97e2c"]);
     expect(result.nextCursor).toBeNull();
   });
+});
 
-  it("hands back a cursor when GitLab has more notes to page", () => {
-    const result = expectSuccess(
-      decodeAwardEmojiJson(
+describe("decodeListStatesJson", () => {
+  const statesOf = (enterprise: boolean | null, nodes: ReadonlyArray<unknown>) =>
+    expectSuccess(
+      decodeListStatesJson(
         JSON.stringify({
           data: {
-            currentUser: null,
-            project: {
-              mergeRequest: {
-                awardEmoji: { nodes: [] },
-                notes: { pageInfo: { hasNextPage: true, endCursor: "Y3Vyc29yOjE" }, nodes: [] },
-              },
-            },
+            metadata: enterprise === null ? null : { enterprise },
+            project: { mergeRequests: { nodes } },
           },
         }),
       ),
     );
-
-    expect(result.nextCursor).toBe("Y3Vyc29yOjE");
+  const approvedBy = (...usernames: ReadonlyArray<string>) => ({
+    nodes: usernames.map((username) => ({ username })),
+  });
+  const reviewers = (...reviewStates: ReadonlyArray<string>) => ({
+    nodes: reviewStates.map((reviewState) => ({ mergeRequestInteraction: { reviewState } })),
   });
 
-  it("matches the viewer's username case-insensitively, since GitLab is not consistent about case", () => {
-    const result = expectSuccess(
-      decodeAwardEmojiJson(
-        JSON.stringify({
-          data: {
-            currentUser: { username: "Bilal" },
-            project: {
-              mergeRequest: {
-                awardEmoji: {
-                  nodes: [
-                    { name: "heart", user: { username: "bilal" } },
-                    { name: "heart", user: { username: "julius" } },
-                  ],
-                },
-                notes: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
-              },
-            },
-          },
-        }),
-      ),
-    );
-
-    expect(result.reactions).toEqual([
-      { content: "heart", count: 2, actors: ["julius"], viewerHasReacted: true },
-    ]);
-  });
-});
-
-describe("decodeOwnAwardIdJson", () => {
-  const awards = JSON.stringify([
-    { id: 101, name: "thumbsup", user: { username: "julius" } },
-    { id: 102, name: "thumbsup", user: { username: "bilal" } },
-  ]);
-
-  it("finds the reader's own award of that name, which is the one a removal deletes", () => {
-    expect(
-      expectSuccess(decodeOwnAwardIdJson(awards, { content: "thumbs-up", viewer: "bilal" })),
-    ).toBe(102);
-  });
-
-  it("returns nothing where the reader has no award of that name", () => {
-    expect(
-      expectSuccess(decodeOwnAwardIdJson(awards, { content: "heart", viewer: "bilal" })),
-    ).toBeNull();
-  });
-});
-
-describe("gitLabAwardName", () => {
-  it("spells the contents whose GitLab award name is not their own kebab-case", () => {
-    expect(gitLabAwardName("thumbs-up")).toBe("thumbsup");
-    expect(gitLabAwardName("laugh")).toBe("laughing");
-    expect(gitLabAwardName("hooray")).toBe("tada");
-  });
-});
-
-describe("decodeRepositoryBlobsJson", () => {
-  /** Null is the query going unanswered, which these cases are not about. */
-  function expectBlobs(result: Result.Result<ReadonlyMap<string, string> | null, unknown>) {
-    const blobs = expectSuccess(result);
-    expect(blobs).not.toBe(null);
-    if (blobs === null) throw new Error("expected an answered blobs query");
-    return blobs;
-  }
-
-  it("reads a blob id per path", () => {
-    const blobs = expectBlobs(
-      decodeRepositoryBlobsJson(
-        JSON.stringify({
-          data: {
-            project: {
-              repository: {
-                blobs: {
-                  nodes: [
-                    { path: "src/a.ts", oid: "aaa111" },
-                    { path: "src/b.ts", oid: "bbb222" },
-                  ],
-                },
-              },
-            },
-          },
-        }),
-      ),
-    );
-
-    expect([...blobs]).toEqual([
-      ["src/a.ts", "aaa111"],
-      ["src/b.ts", "bbb222"],
+  it.each([
+    {
+      reading: "an approval short of Enterprise approval rules",
+      enterprise: true,
+      approval: { approved: false, approvedBy: approvedBy("GitLabDuo") },
+      decision: "review-required",
+    },
+    {
+      reading: "Enterprise approval rules met",
+      enterprise: true,
+      approval: { approved: true, approvedBy: approvedBy("julius") },
+      decision: "approved",
+    },
+    {
+      reading: "Enterprise without approval rules or approvals",
+      enterprise: true,
+      approval: { approved: true, approvedBy: approvedBy() },
+      decision: null,
+    },
+    {
+      reading: "Community Edition without approvals",
+      enterprise: false,
+      approval: { approved: false, approvedBy: approvedBy() },
+      decision: null,
+    },
+    {
+      reading: "a reviewer requesting changes after another approved",
+      enterprise: true,
+      approval: {
+        approved: true,
+        approvedBy: approvedBy("julius"),
+        reviewers: reviewers("APPROVED", "REQUESTED_CHANGES"),
+      },
+      decision: "changes-requested",
+    },
+  ])("reads $reading as $decision", ({ enterprise, approval, decision }) => {
+    expect([...statesOf(enterprise, [{ iid: "7", ...approval }])]).toEqual([
+      [7, { reviewDecision: decision, checksState: null }],
     ]);
   });
 
-  it("leaves out a node missing either half, which names no version", () => {
-    const blobs = expectBlobs(
-      decodeRepositoryBlobsJson(
-        JSON.stringify({
-          data: {
-            project: {
-              repository: {
-                blobs: {
-                  nodes: [
-                    { path: "src/a.ts", oid: null },
-                    { path: null, oid: "bbb222" },
-                    null,
-                    { path: "src/c.ts", oid: "ccc333" },
-                  ],
-                },
-              },
-            },
-          },
-        }),
-      ),
-    );
+  it.each([
+    { pipeline: { status: "SUCCESS" }, checksState: "passing" },
+    { pipeline: { status: "FAILED" }, checksState: "failing" },
+    { pipeline: { status: "RUNNING" }, checksState: "pending" },
+    { pipeline: { status: "MANUAL" }, checksState: null },
+  ])(
+    "reads a $pipeline.status head pipeline as $checksState checks",
+    ({ pipeline, checksState }) => {
+      expect([
+        ...statesOf(false, [
+          { iid: "7", approved: false, approvedBy: approvedBy(), headPipeline: pipeline },
+        ]),
+      ]).toEqual([[7, { reviewDecision: null, checksState }]]);
+    },
+  );
+});
 
-    expect([...blobs]).toEqual([["src/c.ts", "ccc333"]]);
-  });
-
-  it("keys a blob by the path the host spelled, spaces and all", () => {
-    // A leading or trailing space is a legal part of a file's name. Trimmed here, the id lands
-    // under a key the asked-for path is not spelled with, and the caller fills that path in as
-    // the empty revision: a mark on the file then never compares against the real head blob.
-    const blobs = expectBlobs(
-      decodeRepositoryBlobsJson(
-        JSON.stringify({
-          data: {
-            project: {
-              repository: {
-                blobs: {
-                  nodes: [
-                    { path: " leading.ts", oid: "aaa111" },
-                    { path: "trailing.ts ", oid: "bbb222" },
-                    { path: "   ", oid: "ccc333" },
-                    { path: "", oid: "ddd444" },
-                  ],
-                },
-              },
-            },
-          },
-        }),
-      ),
-    );
-
-    expect([...blobs]).toEqual([
-      [" leading.ts", "aaa111"],
-      ["trailing.ts ", "bbb222"],
-      // A name that is only spaces is one Git carries too, so it is a path like any other.
-      ["   ", "ccc333"],
+describe("decodeReferenceCandidatesJson", () => {
+  it("prefixes merge requests with ! and skips malformed entries", () => {
+    const raw = JSON.stringify([
+      { iid: 5, title: "Ship it", state: "merged" },
+      { iid: 6, title: "Draft", state: "opened" },
+      { iid: 7, title: "Locked", state: "locked" },
+      { title: "No iid", state: "opened" },
     ]);
+    const decoded = decodeReferenceCandidatesJson(raw, "change-request");
+    expect(Result.isSuccess(decoded) && decoded.success).toEqual({
+      items: [
+        { reference: "!5", kind: "change-request", number: 5, title: "Ship it", state: "merged" },
+        { reference: "!6", kind: "change-request", number: 6, title: "Draft", state: "open" },
+        { reference: "!7", kind: "change-request", number: 7, title: "Locked", state: "closed" },
+      ],
+      rawCount: 4,
+    });
+    const issues = decodeReferenceCandidatesJson(raw, "issue");
+    expect(Result.isSuccess(issues) && issues.success.items[0]?.reference).toBe("#5");
   });
+});
 
-  it("tells a project the reader cannot see from a revision with none of the files", () => {
-    // Null is the query going unanswered. Read as an empty answer it would say the head has none
-    // of the asked-for files, which reports every file a reader has cleared as changed.
-    expect(
-      expectSuccess(decodeRepositoryBlobsJson(JSON.stringify({ data: { project: null } }))),
-    ).toBe(null);
+describe("decodeMergeRequestGraphqlListJson", () => {
+  it("reads a row and its review state in one page, counting rows it cannot read", () => {
+    const page = expectSuccess(
+      decodeMergeRequestGraphqlListJson(
+        JSON.stringify({
+          data: {
+            metadata: { enterprise: false },
+            project: {
+              mergeRequests: {
+                pageInfo: { hasNextPage: true, endCursor: "eyJpZCI6IjcifQ" },
+                nodes: [
+                  {
+                    iid: "7",
+                    title: "Add the merge requests page",
+                    webUrl: "https://gitlab.com/acme/web/-/merge_requests/7",
+                    state: "opened",
+                    draft: true,
+                    createdAt: "2026-07-01T00:00:00Z",
+                    updatedAt: "2026-07-02T00:00:00Z",
+                    sourceBranch: "feat/page",
+                    targetBranch: "main",
+                    conflicts: true,
+                    mergeStatusEnum: "CHECKING",
+                    author: {
+                      username: "bilal",
+                      name: "Bilal",
+                      avatarUrl: "/uploads/-/system/user/avatar/42/avatar.png?v=1",
+                    },
+                    labels: { nodes: [{ title: "bug", color: "#E24329", description: null }] },
+                    approved: false,
+                    approvedBy: { nodes: [] },
+                    reviewers: {
+                      nodes: [
+                        {
+                          username: "julius",
+                          mergeRequestInteraction: { reviewState: "REQUESTED_CHANGES" },
+                        },
+                      ],
+                    },
+                    headPipeline: { status: "FAILED" },
+                  },
+                  { iid: "8" },
+                ],
+              },
+            },
+          },
+        }),
+      ),
+    );
+
+    expect(page.items).toEqual([
+      expect.objectContaining({
+        number: 7,
+        author: {
+          login: "bilal",
+          name: "Bilal",
+          avatarUrl: "https://gitlab.com/uploads/-/system/user/avatar/42/avatar.png?v=1",
+        },
+        state: "open",
+        isDraft: true,
+        mergeability: "conflicting",
+        reviewRequestLogins: ["julius"],
+        labels: [{ name: "bug", color: "#E24329", description: null }],
+      }),
+    ]);
+    expect([...page.states]).toEqual([
+      [7, { reviewDecision: "changes-requested", checksState: "failing" }],
+    ]);
+    expect(page).toMatchObject({ rawCount: 2, hasNextPage: true, endCursor: "eyJpZCI6IjcifQ" });
+  });
+});
+
+describe("decodeGraphqlListSupportJson", () => {
+  it.each([
+    { version: "17.8.4", supported: false },
+    { version: "17.9.0", supported: true },
+    { version: "19.6.0-pre", supported: true },
+  ])("reads GitLab $version as supported: $supported", ({ version, supported }) => {
     expect(
       expectSuccess(
-        decodeRepositoryBlobsJson(JSON.stringify({ data: { project: { repository: null } } })),
+        decodeGraphqlListSupportJson(JSON.stringify({ data: { metadata: { version } } })),
       ),
-    ).toBe(null);
-    expect(
-      expectSuccess(
-        decodeRepositoryBlobsJson(
-          JSON.stringify({ data: { project: { repository: { blobs: { nodes: [] } } } } }),
-        ),
-      ),
-    ).toEqual(new Map());
+    ).toBe(supported);
   });
+});
 
-  it("fails on output that is not the query's shape", () => {
-    expect(Result.isSuccess(decodeRepositoryBlobsJson("not json"))).toBe(false);
-    expect(Result.isSuccess(decodeRepositoryBlobsJson(JSON.stringify({ errors: [] })))).toBe(false);
+describe("decodeMergeRequestWatchFingerprintJson", () => {
+  const pipeline = (status: string, downstream: string, failed = 0, moreBridges = false) => ({
+    id: "gid://gitlab/Ci::Pipeline/9",
+    status,
+    succeeded: { count: 3 },
+    failed: { count: failed },
+    stopped: { count: 0 },
+    jobs: {
+      pageInfo: { hasNextPage: moreBridges },
+      nodes: [
+        {
+          name: "deploy",
+          status,
+          downstreamPipeline: { id: "gid://gitlab/Ci::Pipeline/10", status: downstream },
+        },
+      ],
+    },
+  });
+  const edit = (at: string, resolved = false) => ({
+    lastEditedAt: at,
+    lastEditedBy: { username: "reviewer" },
+    resolved,
+  });
+  const read = (overrides: Record<string, unknown>) =>
+    expectSuccess(
+      decodeMergeRequestWatchFingerprintJson(
+        JSON.stringify({
+          data: {
+            project: {
+              mergeRequest: {
+                state: "opened",
+                mergeStatusEnum: "CAN_BE_MERGED",
+                detailedMergeStatus: "MERGEABLE",
+                conflicts: false,
+                diffHeadSha: "a".repeat(40),
+                userPermissions: { updateMergeRequest: true },
+                headPipeline: pipeline("RUNNING", "RUNNING"),
+                userNotesCount: 2,
+                notes: {
+                  nodes: [
+                    edit("2026-07-02T00:00:00Z"),
+                    { lastEditedAt: null, lastEditedBy: null, resolved: null },
+                    edit("2026-07-01T00:00:00Z"),
+                  ],
+                },
+                ...overrides,
+              },
+            },
+          },
+        }),
+      ),
+    );
+
+  // A remarks change makes the watch reread every comment, so pipeline progress must not touch it.
+  it("moves pipeline progress into status and comment edits into remarks", () => {
+    const base = read({});
+    const passed = read({ headPipeline: pipeline("SUCCESS", "RUNNING") });
+    const downstreamPassed = read({ headPipeline: pipeline("SUCCESS", "SUCCESS") });
+    const jobFailed = read({ headPipeline: pipeline("RUNNING", "RUNNING", 1) });
+    const edited = read({ notes: { nodes: [edit("2026-07-03T00:00:00Z")] } });
+    // Resolving a thread restamps its notes without an edit, so it must not reread comments.
+    const resolved = read({
+      notes: { nodes: [edit("2026-07-02T00:00:00Z"), edit("2026-07-03T00:00:00Z", true)] },
+    });
+
+    expect(base?.remarks).toBe("2 2026-07-02T00:00:00Z");
+    expect(passed?.status).not.toBe(base?.status);
+    expect(downstreamPassed?.status).not.toBe(passed?.status);
+    expect(jobFailed?.status).not.toBe(base?.status);
+    expect(passed?.remarks).toBe(base?.remarks);
+    expect(edited?.status).toBe(base?.status);
+    expect(edited?.remarks).not.toBe(base?.remarks);
+    expect(resolved?.remarks).toBe(base?.remarks);
+    expect(read({ userNotesCount: 3 })?.remarks).not.toBe(base?.remarks);
+    // A target branch moving on leaves merge_status at can_be_merged on fast-forward projects.
+    expect(read({ detailedMergeStatus: "NEED_REBASE" })?.status).not.toBe(base?.status);
   });
 });

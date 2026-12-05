@@ -1,5 +1,5 @@
-import { useCallback } from "react";
-
+import { useGT } from "gt-react-native";
+import { useFormattingLocale } from "../../../../i18n/formattingLocale";
 import {
   MAX_TERMINAL_FONT_SIZE,
   MIN_TERMINAL_FONT_SIZE,
@@ -15,24 +15,27 @@ import {
 import { FontSizeSliderRow } from "../components/FontSizeSliderRow";
 
 export function TerminalAppearanceSection() {
+  const gt = useGT();
+  const locale = useFormattingLocale();
   const { isReady, appearance, setTerminalFontSize } = useAppearancePreferences();
+  const fontSizeFormat = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
   const custom = appearance.isTerminalFontSizeCustom;
 
-  const handleToggleCustom = useCallback(
-    (enabled: boolean) => {
-      setTerminalFontSize(enabled ? appearance.terminalFontSize : null);
-    },
-    [appearance.terminalFontSize, setTerminalFontSize],
-  );
+  const handleToggleCustom = (enabled: boolean) => {
+    setTerminalFontSize(enabled ? appearance.terminalFontSize : null);
+  };
 
   return (
-    <SettingsSection title="Terminal">
+    <SettingsSection title={gt({ context: "settings section for the terminal" })`Terminal`}>
       <TerminalAppearancePreview fontSize={appearance.terminalFontSize} />
       <AppearancePreviewSeparator />
       <SettingsSwitchRow
         disabled={!isReady}
         icon="terminal"
-        label="Custom font size"
+        label={gt`Custom font size`}
         onValueChange={handleToggleCustom}
         value={custom}
       />
@@ -40,13 +43,13 @@ export function TerminalAppearanceSection() {
         <FontSizeSliderRow
           disabled={!isReady}
           icon="textformat.size"
-          label="Font size"
+          label={gt`Font size`}
           max={MAX_TERMINAL_FONT_SIZE}
           min={MIN_TERMINAL_FONT_SIZE}
           onChange={setTerminalFontSize}
           step={TERMINAL_FONT_SIZE_STEP}
           value={appearance.terminalFontSize}
-          valueLabel={`${appearance.terminalFontSize.toFixed(1)} pt`}
+          valueLabel={gt`${{ size: fontSizeFormat.format(appearance.terminalFontSize) }} pt`}
         />
       ) : null}
     </SettingsSection>

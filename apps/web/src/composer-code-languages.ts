@@ -1,20 +1,17 @@
-/**
- * The languages a composer fence can be switched to from its header, and how
- * a choice is written back into the fence's info string.
- *
- * Ids are the names the highlighter and the file icons both know. The list
- * is curated rather than every grammar the highlighter bundles: a picker is
- * for the common case, and any other language can still be typed on the
- * fence line, where it shows as its own entry.
- */
+import { msg } from "gt-react";
+
+import { m, type MessageResolver } from "./i18n/messages";
+
 export const CODE_BLOCK_LANGUAGES = [
-  { id: "", label: "Plain text" },
+  { id: "", label: msg("Plain text") },
+  { id: "asm", label: msg("Assembly") },
   { id: "bash", label: "Bash" },
   { id: "c", label: "C" },
   { id: "cpp", label: "C++" },
   { id: "csharp", label: "C#" },
   { id: "css", label: "CSS" },
   { id: "dart", label: "Dart" },
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- code language name
   { id: "diff", label: "Diff" },
   { id: "dockerfile", label: "Dockerfile" },
   { id: "elixir", label: "Elixir" },
@@ -40,9 +37,13 @@ export const CODE_BLOCK_LANGUAGES = [
   { id: "sql", label: "SQL" },
   { id: "svelte", label: "Svelte" },
   { id: "swift", label: "Swift" },
+  { id: "systemverilog", label: "SystemVerilog" },
   { id: "toml", label: "TOML" },
   { id: "tsx", label: "TSX" },
   { id: "typescript", label: "TypeScript" },
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- code language name
+  { id: "verilog", label: "Verilog" },
+  { id: "vhdl", label: "VHDL" },
   { id: "vue", label: "Vue" },
   { id: "xml", label: "XML" },
   { id: "yaml", label: "YAML" },
@@ -51,47 +52,63 @@ export const CODE_BLOCK_LANGUAGES = [
 
 export type CodeBlockLanguage = { readonly id: string; readonly label: string };
 
-/** Short names people type on the fence line, labelled like the entry they mean. */
 const LANGUAGE_ALIASES: Record<string, string> = {
+  assembly: "asm",
   cs: "csharp",
   "c++": "cpp",
   js: "javascript",
   md: "markdown",
+  plaintext: "",
   py: "python",
   rb: "ruby",
   rs: "rust",
+  s: "asm",
   sh: "bash",
   shell: "bash",
+  sv: "systemverilog",
+  "system-verilog": "systemverilog",
+  text: "",
   ts: "typescript",
+  txt: "",
   yml: "yaml",
 };
 
-/** The language is the info string's first word; the rest belongs to the fence. */
 export function languageOfInfoString(info: string): string {
   return info.trim().split(/\s+/, 1)[0] ?? "";
 }
 
-/**
- * Replaces the language and keeps everything around it: the whitespace the
- * fence had before it and whatever follows it. Plain text clears it, unless
- * something follows: a bare `title=x` would read as the language, so that
- * keeps `text` in front.
- */
+/** Plain text clears the language unless trailing metadata would be parsed as one. */
 export function withInfoStringLanguage(info: string, language: string): string {
   const leading = /^\s*/.exec(info)![0];
-  // The language is the first word, so what follows it is empty or starts
-  // with whitespace.
   const rest = info.slice(leading.length + languageOfInfoString(info).length);
   if (language) return `${leading}${language}${rest}`;
   return rest.trim() ? `${leading}text${rest}` : "";
 }
 
-/** The canonical entry a language names, if the picker lists it. */
 export function codeLanguageEntry(language: string): CodeBlockLanguage | null {
-  const id = language === "text" ? "" : (LANGUAGE_ALIASES[language.toLowerCase()] ?? language);
-  return CODE_BLOCK_LANGUAGES.find((entry) => entry.id === id.toLowerCase()) ?? null;
+  const key = language.toLowerCase();
+  const id = (Object.hasOwn(LANGUAGE_ALIASES, key) ? LANGUAGE_ALIASES[key] : undefined) ?? key;
+  return CODE_BLOCK_LANGUAGES.find((entry) => entry.id === id) ?? null;
 }
 
-export function codeLanguageLabel(language: string): string {
-  return codeLanguageEntry(language)?.label ?? language;
+/** Substring matches on label or id, with the entry an alias names (`ts`, `yml`) first. */
+export function filterCodeLanguages<T extends CodeBlockLanguage>(
+  items: readonly T[],
+  query: string,
+): readonly T[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return items;
+  const aliasId = codeLanguageEntry(needle)?.id;
+  const aliased = items.find((entry) => entry.id === aliasId);
+  const matches = items.filter(
+    (entry) =>
+      entry !== aliased &&
+      (entry.label.toLowerCase().includes(needle) || entry.id.includes(needle)),
+  );
+  return aliased ? [aliased, ...matches] : matches;
+}
+
+export function codeLanguageLabel(language: string, resolve: MessageResolver = m): string {
+  const label = codeLanguageEntry(language)?.label;
+  return label === undefined ? language : resolve(label);
 }

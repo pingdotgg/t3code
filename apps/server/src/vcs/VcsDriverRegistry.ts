@@ -14,9 +14,7 @@ import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 
 const DETECTION_CACHE_CAPACITY = 2_048;
-// Status polls detect every open cwd each tick, and detection costs three git
-// processes. `detect` re-checks each hit against the disk, so this TTL only
-// bounds rare changes those stats cannot see.
+// Detection costs three git processes per cwd; cached hits still stat disk, so TTL bounds only undetectable changes.
 const DETECTION_CACHE_TTL = Duration.minutes(5);
 
 export interface VcsDriverResolveInput {
@@ -53,12 +51,6 @@ function parseDetectionCacheKey(key: string): {
   readonly requestedKind: VcsDriverKind | "auto";
 } {
   const separatorIndex = key.indexOf("\0");
-  if (separatorIndex === -1) {
-    return {
-      cwd: key,
-      requestedKind: "auto",
-    };
-  }
   return {
     requestedKind: key.slice(0, separatorIndex) as VcsDriverKind | "auto",
     cwd: key.slice(separatorIndex + 1),
@@ -93,7 +85,16 @@ export const make = Effect.gen(function* () {
     driver: VcsDriver.VcsDriver["Service"],
     cwd: string,
   ) {
-    const repository = yield* driver.detectRepository(cwd);
+    // Status, review and source control show a repository Git cannot read as none at all.
+    // Checkpoints need the failure, so CheckpointStore asks the driver directly.
+    const repository = yield* driver.detectRepository(cwd).pipe(
+      Effect.catchTags({
+        VcsProcessExitError: (error) =>
+          error.operation === GitVcsDriver.WORK_TREE_PROBE_OPERATION
+            ? Effect.succeed(null)
+            : Effect.fail(error),
+      }),
+    );
     if (!repository) {
       return null;
     }
@@ -118,18 +119,17 @@ export const make = Effect.gen(function* () {
     return yield* detectWithDriver("git", git, input.cwd);
   });
 
-  // The cwd and each parent below the repository root. A new `.git` in any of
-  // them means `git init` made a nested repository. Falls back to the cwd alone
-  // when the root is not above it, such as a cwd reached through a symlink.
+  // Symlinks can put cwd outside root; then inspect cwd alone.
   const foldersBelowRoot = (cwd: string, rootPath: string) => {
     const relative = path.relative(path.resolve(rootPath), path.resolve(cwd));
-    if (relative.startsWith("..") || path.isAbsolute(relative)) return [cwd];
+    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      return [cwd];
+    }
     return Array.from({ length: relative.split(path.sep).length }, (_, levelsUp) =>
       path.resolve(cwd, ...Array<string>(levelsUp).fill("..")),
     );
   };
 
-  // What `detect` re-checks on every cache hit, using stats instead of git.
   const readDiskState = (cwd: string, repository: VcsRepositoryIdentity) =>
     Effect.all({
       gitEntries: Effect.forEach(foldersBelowRoot(cwd, repository.rootPath), (folder) =>
@@ -165,8 +165,6 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  // A hit is stale when its worktree or `.git` folder was removed, or when
-  // `git init` created a nested repository between the cwd and its root.
   const detect: VcsDriverRegistry["Service"]["detect"] = Effect.fn("VcsDriverRegistry.detect")(
     function* (input) {
       const requestedKind = yield* projectConfig.resolveKind(input);
@@ -185,6 +183,12 @@ export const make = Effect.gen(function* () {
       return (yield* Cache.get(detectionCache, key))?.handle ?? null;
     },
   );
+
+  // Like an unreadable one, a work tree Git redirects elsewhere reads as none; resolve says why.
+  const detectOrNone: VcsDriverRegistry["Service"]["detect"] = (input) =>
+    detect(input).pipe(
+      Effect.catchTags({ VcsRepositoryDetectionError: () => Effect.succeed(null) }),
+    );
 
   const resolve: VcsDriverRegistry["Service"]["resolve"] = Effect.fn("VcsDriverRegistry.resolve")(
     function* (input) {
@@ -207,7 +211,7 @@ export const make = Effect.gen(function* () {
 
   return VcsDriverRegistry.of({
     get,
-    detect,
+    detect: detectOrNone,
     resolve,
   });
 });

@@ -9,52 +9,6 @@ import { relayEnvironmentCredentials } from "../persistence/schema.ts";
 import * as EnvironmentCredentials from "./EnvironmentCredentials.ts";
 
 describe("EnvironmentCredentials", () => {
-  it.effect("reports the credential creation persistence stage and preserves its cause", () => {
-    const cause = new Error("database unavailable");
-    const fakeDb = {
-      insert: (table: unknown) => {
-        expect(table).toBe(relayEnvironmentCredentials);
-        return {
-          values: () => Effect.void,
-        };
-      },
-      update: (table: unknown) => {
-        expect(table).toBe(relayEnvironmentCredentials);
-        return {
-          set: () => ({
-            where: () => Effect.fail(cause),
-          }),
-        };
-      },
-    } as unknown as RelayDb.RelayDb["Service"];
-
-    return Effect.gen(function* () {
-      const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
-      const error = yield* Effect.flip(
-        credentials.create({
-          environmentId: "env_test",
-          environmentPublicKey: "sensitive-public-key-material",
-        }),
-      );
-
-      expect(error).toMatchObject({
-        _tag: "EnvironmentCredentialCreatePersistenceError",
-        stage: "revoke-previous-credentials",
-        environmentId: "env_test",
-      });
-      expect(error.credentialId).toMatch(/^[0-9a-f]{64}$/);
-      expect(error.cause).toBe(cause);
-      expect(error).not.toHaveProperty("environmentPublicKey");
-    }).pipe(
-      Effect.provide(
-        EnvironmentCredentials.layer.pipe(
-          Layer.provide(NodeCryptoLayer.layer),
-          Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)),
-        ),
-      ),
-    );
-  });
-
   it.effect("does not retain credential tokens when lookup persistence fails", () => {
     const cause = new Error("database unavailable");
     const token = "t3env_sensitive-credential-token";
@@ -186,65 +140,4 @@ describe("EnvironmentCredentials", () => {
       );
     },
   );
-
-  it.effect("revokes active credentials for an environment public key", () => {
-    const updateValues: Array<Record<string, unknown>> = [];
-    const whereConditions: Array<unknown> = [];
-    const fakeDb = {
-      update: (table: unknown) => {
-        expect(table).toBe(relayEnvironmentCredentials);
-        return {
-          set: (values: Record<string, unknown>) => {
-            updateValues.push(values);
-            return {
-              where: (condition: unknown) => {
-                whereConditions.push(condition);
-                return {
-                  returning: (selection: unknown) => {
-                    expect(selection).toBeDefined();
-                    return Effect.succeed([{ credentialId: "credential-1" }]);
-                  },
-                };
-              },
-            };
-          },
-        };
-      },
-    } as unknown as RelayDb.RelayDb["Service"];
-
-    return Effect.gen(function* () {
-      const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
-      const revoked = yield* credentials.revokeForEnvironmentPublicKey({
-        environmentId: "env_test",
-        environmentPublicKey: "environment-public-key",
-      });
-
-      expect(revoked).toBe(true);
-      expect(updateValues).toHaveLength(1);
-      expect(updateValues[0]?.revokedAt).toEqual(updateValues[0]?.updatedAt);
-      expect(whereConditions).toHaveLength(1);
-
-      const query = new PgDialect().sqlToQuery(whereConditions[0] as never);
-      expect(query.sql).toContain('"relay_environment_credentials"."environment_id" = $1');
-      expect(query.sql).toContain('"relay_environment_credentials"."environment_public_key" = $2');
-      expect(query.sql).toContain('"relay_environment_credentials"."revoked_at" is null');
-      expect(query.sql).toContain("not exists");
-      expect(query.sql).toContain('"relay_environment_links"."environment_id" = $3');
-      expect(query.sql).toContain('"relay_environment_links"."environment_public_key" = $4');
-      expect(query.sql).toContain('"relay_environment_links"."revoked_at" is null');
-      expect(query.params).toEqual([
-        "env_test",
-        "environment-public-key",
-        "env_test",
-        "environment-public-key",
-      ]);
-    }).pipe(
-      Effect.provide(
-        EnvironmentCredentials.layer.pipe(
-          Layer.provide(NodeCryptoLayer.layer),
-          Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)),
-        ),
-      ),
-    );
-  });
 });

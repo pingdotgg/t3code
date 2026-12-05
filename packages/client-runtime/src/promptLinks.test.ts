@@ -7,7 +7,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  findPromptLinkProject,
+  findPromptLinkProjects,
   findPromptLinkPullRequestThread,
   resolvePromptLinkModelSelection,
 } from "./promptLinks.ts";
@@ -18,8 +18,8 @@ const identity = (canonicalKey: string, origin?: string): RepositoryIdentity => 
   ...(origin ? { origin: { canonicalKey: origin } } : {}),
 });
 
-describe("findPromptLinkProject", () => {
-  it("takes the first exact match and never a fork of the repository", () => {
+describe("findPromptLinkProjects", () => {
+  it("keeps exact matches in order and never a fork of the repository", () => {
     const projects = [
       {
         id: "fork",
@@ -29,41 +29,41 @@ describe("findPromptLinkProject", () => {
       { id: "recent", repositoryIdentity: identity("github.com/PingDotGG/T3Code") },
       { id: "older", repositoryIdentity: identity("github.com/pingdotgg/t3code") },
     ];
-    expect(findPromptLinkProject(projects, { owner: "pingdotgg", name: "t3code" })?.id).toBe(
-      "recent",
-    );
-    expect(findPromptLinkProject(projects, { owner: "me", name: "t3code" })?.id).toBe("fork");
-    expect(findPromptLinkProject(projects, { owner: "gitlab", name: "x" })).toBeUndefined();
+    const ids = (owner: string, name: string) =>
+      findPromptLinkProjects(projects, { owner, name }).map((project) => project.id);
+    expect(ids("pingdotgg", "t3code")).toEqual(["recent", "older"]);
+    expect(ids("me", "t3code")).toEqual(["fork"]);
+    expect(ids("gitlab", "x")).toEqual([]);
   });
 });
 
 describe("findPromptLinkPullRequestThread", () => {
-  const link = (number: number, source: ThreadPullRequestLink["source"] = "created") =>
-    ({
+  it("takes the newest linked thread, never a side chat that inherited the link", () => {
+    const link: ThreadPullRequestLink = {
       host: "github.com",
-      repository: "pingdotgg/t3code",
-      number,
-      url: `https://github.com/pingdotgg/t3code/pull/${number}`,
-      source,
+      repository: "acme/web",
+      number: 7,
+      url: "https://github.com/acme/web/pull/7",
+      source: "manual",
       linkedAt: "2026-01-01T00:00:00.000Z",
       snapshot: null,
       stack: null,
-    }) satisfies ThreadPullRequestLink;
-
-  it("finds the most recently updated thread linked to the pull request", () => {
-    const threads = [
-      { id: "old", updatedAt: "2026-01-01T00:00:00.000Z", pullRequests: [link(7)] },
-      { id: "new", updatedAt: "2026-02-01T00:00:00.000Z", pullRequests: [link(7)] },
-      { id: "other", updatedAt: "2026-03-01T00:00:00.000Z", pullRequests: [link(8)] },
-      {
-        id: "dismissed",
-        updatedAt: "2026-04-01T00:00:00.000Z",
-        pullRequests: [link(7, "stack-dismissed")],
-      },
-    ];
-    const pullRequest = { owner: "PingDotGG", name: "t3code", number: 7 };
-    expect(findPromptLinkPullRequestThread(threads, pullRequest)?.id).toBe("new");
-    expect(findPromptLinkPullRequestThread(threads, { ...pullRequest, number: 9 })).toBeUndefined();
+    };
+    const thread = (id: string, updatedAt: string, sideChat?: boolean) => ({
+      id,
+      updatedAt,
+      pullRequests: [link],
+      ...(sideChat === undefined ? {} : { lineage: { sideChat } }),
+    });
+    const found = findPromptLinkPullRequestThread(
+      [
+        thread("old", "2026-01-01T00:00:00.000Z"),
+        thread("parent", "2026-01-02T00:00:00.000Z", false),
+        thread("side-chat", "2026-01-03T00:00:00.000Z", true),
+      ],
+      { owner: "acme", name: "web", number: 7 },
+    );
+    expect(found?.id).toBe("parent");
   });
 });
 
@@ -72,15 +72,21 @@ describe("resolvePromptLinkModelSelection", () => {
     instanceId: string,
     driver: string,
     status: "ready" | "warning" | "error" | "disabled" = "ready",
+    models: ReadonlyArray<{
+      readonly slug: string;
+      readonly name: string;
+      readonly aliases?: ReadonlyArray<string>;
+      readonly isDefault?: boolean;
+    }> = [
+      { slug: "small", name: "Small" },
+      { slug: "big", name: "Big", aliases: ["opus"], isDefault: true },
+    ],
   ) => ({
     instanceId: ProviderInstanceId.make(instanceId),
     driver: ProviderDriverKind.make(driver),
     enabled: true,
     status,
-    models: [
-      { slug: "small", name: "Small" },
-      { slug: "big", name: "Big", aliases: ["opus"], isDefault: true },
-    ],
+    models,
   });
 
   it("maps the requested provider and model onto a usable instance", () => {

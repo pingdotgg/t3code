@@ -1,10 +1,10 @@
+import { T, useGT, plural, part } from "gt-react";
 import type { PullRequestReviewGuideNote } from "@t3tools/contracts";
 
 import { cn } from "~/lib/utils";
 
 import { GuideProse } from "./GuideProse";
 
-/** The letter that ties a note to its line in an excerpt. */
 export function GuideNoteMarker({ marker }: { marker: string }) {
   return (
     <span
@@ -16,7 +16,6 @@ export function GuideNoteMarker({ marker }: { marker: string }) {
   );
 }
 
-/** A stop's notes, lettered in the order the excerpts mark them. */
 export function GuideNotes({
   notes,
   className,
@@ -24,13 +23,20 @@ export function GuideNotes({
   notes: ReadonlyArray<{ readonly marker: string; readonly note: PullRequestReviewGuideNote }>;
   className?: string;
 }) {
+  const gt = useGT();
   if (notes.length === 0) return null;
   return (
     <section className={cn("flex min-w-0 flex-col gap-2", className)}>
       <h4 className="flex items-baseline justify-between gap-2 text-xs font-medium text-foreground">
-        Notes on this stop
+        <T>Notes on this stop</T>
         <span className="font-normal text-muted-foreground tabular-nums">
-          {notes.length === 1 ? "1 note" : `${notes.length} notes`}
+          {gt`${plural(
+            { count: notes.length },
+            {
+              one: part`${{ count: notes.length }} note`,
+              other: part`${{ count: notes.length }} notes`,
+            },
+          )}`}
         </span>
       </h4>
       <ol className="flex flex-col gap-3">

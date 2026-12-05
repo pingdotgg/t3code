@@ -1,19 +1,11 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-/**
- * The single floating control over a pull request. Commenting on the change and submitting the
- * review that carries the Code tab's line comments used to float as two buttons that crowded
- * each other and read as the same offer twice; they are two modes of one composer now.
- *
- * Opening picks the mode with work waiting in it, so a reader who has collected line comments
- * lands on the review and everyone else lands on the comment box. Either mode's draft survives
- * the toggle: they are separate texts going to separate places, and merging them would send a
- * summary as a comment or the reverse.
- */
 import type { EnvironmentId, PullRequestDetailView, PullRequestRef } from "@t3tools/contracts";
 import { MessageSquareIcon, Trash2Icon, XIcon } from "lucide-react";
+import { T, useGT, plural, part, select } from "gt-react";
 import { useRef, useState } from "react";
 
 import { Button } from "../ui/button";
+import { OpenPopupRegistration } from "../ui/open-popups";
 import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { PullRequestCommentForm } from "./PullRequestCommentForm";
@@ -23,11 +15,15 @@ import {
   usePendingReviewComments,
   usePullRequestReviewStore,
 } from "./pullRequestReviewStore";
+import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
+
+import { changeRequestTermKind } from "./changeRequestTerm";
 
 export function PullRequestComposer({
   environmentId,
   reference,
   detail,
+  shownHeadSha,
   actionPending,
   onCommentAction,
   onCommented,
@@ -37,6 +33,8 @@ export function PullRequestComposer({
   environmentId: EnvironmentId;
   reference: PullRequestRef;
   detail: PullRequestDetailView;
+  /** The head the reader was shown, which a background refresh of `detail` can run ahead of. */
+  shownHeadSha: string | undefined;
   actionPending: boolean;
   onCommentAction: (
     body: string,
@@ -44,12 +42,10 @@ export function PullRequestComposer({
   ) => Promise<{ readonly commentPosted: boolean }>;
   onCommented: () => void;
   onReviewSubmitted: () => void;
-  /**
-   * Opens the composer on the review, each time the number changes. The guide's last stop asks
-   * for it, so finishing the tour lands on the comments it collected and the verdict.
-   */
   openReviewRequest?: number | undefined;
 }) {
+  const gt = useGT();
+  const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
   const [open, setOpen] = useState(false);
   const [reviewPending, setReviewPending] = useState(false);
   const [requestedMode, setRequestedMode] = useState<"comment" | "review">("comment");
@@ -57,8 +53,7 @@ export function PullRequestComposer({
   const reviewRef = useRef<HTMLTextAreaElement>(null);
   const pendingComments = usePendingReviewComments(reference);
   const clearComments = usePullRequestReviewStore((store) => store.clear);
-  // A summary typed but not sent is review work too, and it outlives the popover. Selected as a
-  // boolean rather than the text, so typing one does not re-render the composer per keystroke.
+  // Unsent summaries outlive the popover; select a boolean to avoid per-keystroke renders.
   const reviewKey = pullRequestReviewKey(reference);
   const summaryStarted = usePullRequestReviewStore(
     (store) => (store.summaries[reviewKey] ?? "").trim().length > 0,
@@ -71,9 +66,6 @@ export function PullRequestComposer({
     setOpen(true);
   }
 
-  // What is offered is the intersection of two different questions: what this host can do at
-  // all, and what this account may do on this repository. Either one saying no means a control
-  // that would only ever end in a refusal.
   const canComment = detail.capabilities.comment && detail.viewerPermissions.comment;
   const verdicts = detail.capabilities.review.verdicts.filter((verdict) =>
     detail.viewerPermissions.verdicts.includes(verdict),
@@ -90,16 +82,49 @@ export function PullRequestComposer({
         setOpen(next);
       }}
     >
+      {open ? <OpenPopupRegistration /> : null}
       <PopoverTrigger
         render={<Button size="icon" variant="glass" />}
-        // The only label this control has, so the pending count belongs in it: the badge beside
-        // the icon is decorative and a reader who cannot see it still needs the number.
         aria-label={
           pendingComments.length > 0
-            ? `Review pull request, ${pendingComments.length} ${pendingComments.length === 1 ? "comment" : "comments"} pending`
+            ? gt`${plural(
+                { count: pendingComments.length },
+                {
+                  one: part`Review ${select(
+                    { term },
+                    {
+                      mr: "merge request",
+                      cr: "change request",
+                      other: "pull request",
+                    },
+                  )}, ${{ count: pendingComments.length }} comment pending`,
+                  other: part`Review ${select(
+                    { term },
+                    {
+                      mr: "merge request",
+                      cr: "change request",
+                      other: "pull request",
+                    },
+                  )}, ${{ count: pendingComments.length }} comments pending`,
+                },
+              )}`
             : reviewStarted || !canComment
-              ? "Review pull request"
-              : "Comment on pull request"
+              ? gt`Review ${select(
+                  { term },
+                  {
+                    mr: "merge request",
+                    cr: "change request",
+                    other: "pull request",
+                  },
+                )}`
+              : gt`Comment on ${select(
+                  { term },
+                  {
+                    mr: "merge request",
+                    cr: "change request",
+                    other: "pull request",
+                  },
+                )}`
         }
       >
         <MessageSquareIcon className="size-4" />
@@ -119,12 +144,19 @@ export function PullRequestComposer({
         sideOffset={8}
         width="lg"
         initialFocus={mode === "review" ? reviewRef : commentRef}
-        aria-label="Pull request composer"
+        aria-label={gt`${select(
+          { term },
+          {
+            mr: "Merge request",
+            cr: "Change request",
+            other: "Pull request",
+          },
+        )} composer`}
       >
         <div className="mb-3 flex items-center justify-between gap-2">
           {canComment && verdicts.length > 0 ? (
             <ToggleGroup
-              aria-label="Composer mode"
+              aria-label={gt`Composer mode`}
               variant="segmented"
               value={[mode]}
               onValueChange={(next) => {
@@ -132,14 +164,34 @@ export function PullRequestComposer({
                 if (value === "comment" || value === "review") setRequestedMode(value);
               }}
             >
-              <Toggle value="comment">Comment</Toggle>
+              <Toggle value="comment">
+                <T context="noun, composer mode">Comment</T>
+              </Toggle>
               <Toggle value="review">
-                {pendingComments.length > 0 ? `Review (${pendingComments.length})` : "Review"}
+                {pendingComments.length > 0
+                  ? gt`Review (${{ count: pendingComments.length }})`
+                  : gt({ context: "noun, composer mode" })`Review`}
               </Toggle>
             </ToggleGroup>
           ) : (
             <PopoverTitle>
-              {mode === "review" ? "Review pull request" : "Comment on pull request"}
+              {mode === "review"
+                ? gt`Review ${select(
+                    { term },
+                    {
+                      mr: "merge request",
+                      cr: "change request",
+                      other: "pull request",
+                    },
+                  )}`
+                : gt`Comment on ${select(
+                    { term },
+                    {
+                      mr: "merge request",
+                      cr: "change request",
+                      other: "pull request",
+                    },
+                  )}`}
             </PopoverTitle>
           )}
           <div className="flex items-center gap-1">
@@ -147,8 +199,8 @@ export function PullRequestComposer({
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label="Discard pending line comments"
-                title="Discard pending line comments"
+                aria-label={gt`Discard pending line comments`}
+                title={gt`Discard pending line comments`}
                 disabled={reviewPending}
                 onClick={() => clearComments(reviewKey)}
               >
@@ -157,19 +209,22 @@ export function PullRequestComposer({
             ) : null}
             <PopoverClose
               render={<Button size="icon-xs" variant="ghost" />}
-              aria-label="Close composer"
+              aria-label={gt`Close composer`}
             >
               <XIcon className="size-3.5" />
             </PopoverClose>
           </div>
         </div>
-        {/* Keep both forms mounted across toggles and dismissal so drafts and in-flight
-            submit guards survive closing and reopening the composer. */}
+        {/* Keep forms mounted to preserve drafts and submit guards across dismissal. */}
         {verdicts.length > 0 ? (
           <div hidden={mode !== "review"}>
             <PullRequestReviewForm
+              active={open && mode === "review"}
               environmentId={environmentId}
               reference={reference}
+              headSha={shownHeadSha}
+              completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
+              term={term}
               verdicts={verdicts}
               requestChangesSummaryRequired={sourceControlClients
                 .get(detail.provider)
@@ -181,12 +236,15 @@ export function PullRequestComposer({
                 setOpen(false);
                 onReviewSubmitted();
               }}
+              // A refusal usually means new commits, so show what the host has now.
+              onRefused={onReviewSubmitted}
             />
           </div>
         ) : null}
         {canComment ? (
           <div hidden={mode !== "comment"}>
             <PullRequestCommentForm
+              active={open && mode === "comment"}
               environmentId={environmentId}
               reference={reference}
               detail={detail}

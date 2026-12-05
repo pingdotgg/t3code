@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
-import { type ReactNode, useCallback, useMemo, useSyncExternalStore } from "react";
+import { msg, T, useGT, useMessages } from "gt-react";
+import { type ReactNode, useSyncExternalStore } from "react";
 
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
-import { serverEnvironment } from "~/state/server";
+import { environmentIdsKey } from "~/state/environmentAtomList";
+import { environmentUpdateStatesAtom } from "~/state/server";
 import { useServerUpdate } from "../ServerUpdateAction";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -11,7 +13,9 @@ import {
   describeUpdateCapsule,
   formatUpdateElapsed,
   RUN_STATUS_LABELS,
+  resolveRestoredRetry,
   resolveUpdateRunMachineStatus,
+  type UpdateEverythingMachine,
   type UpdateEverythingRun,
   type UpdateRunLocalState,
   type UpdateRunMachineView,
@@ -22,92 +26,110 @@ import {
   retryFailedUpdateRunServers,
 } from "./updateEverythingRun";
 
-/** The current time, rounded down to `intervalMs` so it changes once per
-    interval. With null it is read only when something else renders. */
 function useNow(intervalMs: number | null): number {
   const step = intervalMs ?? 60_000;
-  const subscribe = useCallback(
-    (onChange: () => void) => {
-      if (intervalMs === null) return () => {};
-      const timer = setInterval(onChange, intervalMs);
-      return () => clearInterval(timer);
-    },
-    [intervalMs],
-  );
+  const subscribe = (onChange: () => void) => {
+    if (intervalMs === null) return () => {};
+    const timer = setInterval(onChange, intervalMs);
+    return () => clearInterval(timer);
+  };
   return useSyncExternalStore(subscribe, () => Math.floor(Date.now() / step) * step);
 }
 
-function useUpdateRunMachineViews(run: UpdateEverythingRun): ReadonlyArray<UpdateRunMachineView> {
-  const viewsAtom = useMemo(
-    () =>
-      Atom.make((get) =>
-        run.machines.map((machine) => ({
-          machine,
-          status: resolveUpdateRunMachineStatus(
-            machine,
-            run.phase,
-            get(serverEnvironment.updateStateAtom(machine.environmentId)),
-          ),
-        })),
-      ),
-    [run],
+function useUpdateRunMachineViews(
+  run: UpdateEverythingRun,
+  current: ReadonlyArray<UpdateEverythingMachine>,
+): ReadonlyArray<UpdateRunMachineView> {
+  const updateStates = useAtomValue(
+    environmentUpdateStatesAtom(
+      environmentIdsKey(run.machines.map(({ environmentId }) => environmentId)),
+    ),
   );
-  return useAtomValue(viewsAtom);
+  return run.machines.map((machine, index) => ({
+    machine,
+    status: resolveUpdateRunMachineStatus(machine, run.phase, updateStates[index]!),
+    restoredRetry: resolveRestoredRetry(machine, current),
+  }));
 }
 
-function localStatusLabel(run: UpdateEverythingRun, local: UpdateRunLocalState, now: number) {
-  if (run.phase === "countdown" && run.restartAt !== null) {
-    return `restarts in ${Math.max(0, Math.ceil((run.restartAt - now) / 1000))}s`;
-  }
-  if (run.phase === "installing") return "restarting";
+function restartSecondsLeft(run: UpdateEverythingRun, now: number): number | null {
+  return run.phase === "countdown" && run.restartAt !== null
+    ? Math.max(0, Math.ceil((run.restartAt - now) / 1000))
+    : null;
+}
+
+function localStatusLabel(
+  run: UpdateEverythingRun,
+  local: UpdateRunLocalState,
+  now: number,
+  resolve: MessageResolver,
+) {
+  const seconds = restartSecondsLeft(run, now);
+  if (seconds !== null) return resolve(msg`restarts in ${{ seconds }}s`);
+  if (run.phase === "installing") return resolve(msg("restarting"));
   if (local?.status === "downloading") {
-    return `downloading${local.percent === null ? "" : ` ${Math.floor(local.percent)}%`}`;
+    return local.percent === null
+      ? resolve(msg("downloading"))
+      : resolve(msg`downloading ${{ percent: Math.floor(local.percent) }}%`);
   }
-  return "restarts after the servers";
+  return resolve(msg("restarts after the servers"));
 }
 
-/**
- * The sidebar update button while an "update everything" pass runs. It grows
- * left into the free footer space and names the most urgent thing: this
- * app's restart countdown, a slow machine, progress, or a failure. Click it
- * for every machine. Time labels change once a second only during the
- * countdown, and otherwise once every 30 seconds.
- */
 export function SidebarUpdateCapsule({
   run,
+  current,
   local,
   icon,
   onRestart,
 }: {
   readonly run: UpdateEverythingRun;
+  /** Every server as it is now, to rebuild the retry of a row restored after a relaunch. */
+  readonly current: ReadonlyArray<UpdateEverythingMachine>;
   readonly local: UpdateRunLocalState;
   readonly icon: ReactNode;
-  /** Installs this app's downloaded update after the user postponed it. */
   readonly onRestart?: () => Promise<void>;
 }) {
-  const machines = useUpdateRunMachineViews(run);
+  const machines = useUpdateRunMachineViews(run, current);
   const hasActiveMachine = machines.some(
     ({ status }) => status !== "done" && status !== "failed" && status !== "waiting",
   );
   const now = useNow(run.phase === "countdown" ? 1_000 : hasActiveMachine ? 30_000 : null);
-  const view = describeUpdateCapsule(run, machines, local, now);
+  const gt = useGT();
+  const m = useMessages();
+  const view = describeUpdateCapsule(run, machines, local, now, m);
   const updateServer = useServerUpdate();
   const failed = machines.some(({ status }) => status === "failed");
   const settled = !hasActiveMachine && run.localVersion === null;
+  const restartSeconds = restartSecondsLeft(run, now);
+  const expandedControlClassName =
+    restartSeconds === null
+      ? "@min-[5rem]/sidebar-update:block"
+      : "@min-[12rem]/sidebar-update:block";
 
   const actionLabel =
-    view.action === "later" ? "Later" : view.action === "retry" ? "Retry" : "Dismiss";
+    view.action === "later" ? gt`Later` : view.action === "retry" ? gt`Retry` : gt`Dismiss`;
   const runAction = () => {
     if (view.action === "later") postponeUpdateRestart();
-    else if (view.action === "retry") retryFailedUpdateRunServers(updateServer);
-    else dismissSettledUpdateRunMachines();
+    else if (view.action === "retry") {
+      retryFailedUpdateRunServers(
+        updateServer,
+        new Map(
+          machines.flatMap(({ machine, restoredRetry }) =>
+            restoredRetry === null ? [] : [[machine.environmentId, restoredRetry] as const],
+          ),
+        ),
+      );
+    } else dismissSettledUpdateRunMachines();
   };
 
   return (
     <Popover>
       <div
         className={cn(
-          "relative flex h-8 min-w-0 flex-1 items-center rounded-full bg-sidebar-control-surface text-sidebar-foreground",
+          "relative ml-auto flex h-8 w-8 shrink-0 items-center justify-end rounded-full bg-sidebar-control-surface text-sidebar-foreground transition-[width] duration-200 ease-out motion-reduce:transition-none",
+          restartSeconds === null
+            ? "@min-[5rem]/sidebar-update:w-full"
+            : "@min-[12rem]/sidebar-update:w-full",
           view.tone === "slow" && "ring-1 ring-warning/40 ring-inset",
           view.tone === "failed" && "ring-1 ring-destructive/40 ring-inset",
         )}
@@ -123,41 +145,61 @@ export function SidebarUpdateCapsule({
             />
           }
         />
-        <span className="pointer-events-none relative min-w-0 flex-1 truncate pl-3 text-xs">
+        <span
+          className={cn(
+            "pointer-events-none relative hidden min-w-0 flex-1 truncate pl-3 text-xs transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none",
+            expandedControlClassName,
+          )}
+        >
           <span className={cn(view.tone === "failed" && "text-destructive")}>{view.label}</span>
           {view.slow ? (
             <span className="text-warning tabular-nums"> {view.slow.elapsed}</span>
           ) : null}
         </span>
-        {/* The footer leaves little room, so an action takes the icon's place. */}
         {view.action !== null ? (
           <button
             type="button"
-            className="relative shrink-0 cursor-pointer pr-3 pl-1.5 text-xs underline decoration-muted-foreground/60 underline-offset-3 hover:decoration-current"
+            className={cn(
+              "relative hidden shrink-0 cursor-pointer pr-3 pl-1.5 text-xs underline decoration-muted-foreground/60 underline-offset-3 hover:decoration-current transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none",
+              expandedControlClassName,
+            )}
             onClick={runAction}
           >
             {actionLabel}
           </button>
-        ) : (
-          <span className="pointer-events-none relative grid size-8 shrink-0 place-items-center">
-            {icon}
-          </span>
-        )}
+        ) : null}
+        <span
+          className={cn(
+            "pointer-events-none relative grid size-8 shrink-0 place-items-center",
+            view.action !== null &&
+              (restartSeconds === null
+                ? "@min-[5rem]/sidebar-update:hidden"
+                : "@min-[12rem]/sidebar-update:hidden"),
+            restartSeconds !== null &&
+              "rounded-full text-xs font-medium tabular-nums ring-1 ring-current/22 ring-inset",
+          )}
+        >
+          {restartSeconds !== null ? m(msg`${{ seconds: restartSeconds }}s`) : icon}
+        </span>
       </div>
       <PopoverPopup side="top" align="end" padding="compact" width="sm">
         <div className="flex flex-col gap-1 text-xs">
           {run.localVersion !== null ? (
             <div className="flex items-center justify-between gap-3">
-              <span>This app</span>
+              <span>
+                <T>This app</T>
+              </span>
               <span className="text-muted-foreground tabular-nums">
-                {localStatusLabel(run, local, now)}
+                {localStatusLabel(run, local, now, m)}
               </span>
             </div>
           ) : onRestart ? (
             <div className="flex items-center justify-between gap-3">
-              <span>This app</span>
+              <span>
+                <T>This app</T>
+              </span>
               <Button size="xs" variant="outline" onClick={() => void onRestart()}>
-                Restart to update
+                <T>Restart to update</T>
               </Button>
             </div>
           ) : null}
@@ -171,9 +213,9 @@ export function SidebarUpdateCapsule({
                     status === "failed" ? "text-destructive" : "text-muted-foreground",
                   )}
                 >
-                  {RUN_STATUS_LABELS[status]}
+                  {m(RUN_STATUS_LABELS[status])}
                   {status !== "done" && status !== "failed" && status !== "waiting"
-                    ? ` ${formatUpdateElapsed(now - machine.startedAt)}`
+                    ? ` ${formatUpdateElapsed(now - machine.startedAt, m)}`
                     : ""}
                 </span>
               </div>
@@ -182,16 +224,16 @@ export function SidebarUpdateCapsule({
               ) : null}
             </div>
           ))}
-          {settled && failed ? (
+          {view.action !== null ? (
             <div className="mt-1 flex justify-end gap-1">
-              {view.action === "retry" ? (
-                <Button size="xs" variant="outline" onClick={runAction}>
-                  Retry
+              <Button size="xs" variant="outline" onClick={runAction}>
+                {actionLabel}
+              </Button>
+              {settled && failed && view.action !== "dismiss" ? (
+                <Button size="xs" variant="ghost" onClick={dismissSettledUpdateRunMachines}>
+                  <T>Dismiss</T>
                 </Button>
               ) : null}
-              <Button size="xs" variant="ghost" onClick={dismissSettledUpdateRunMachines}>
-                Dismiss
-              </Button>
             </div>
           ) : null}
         </div>

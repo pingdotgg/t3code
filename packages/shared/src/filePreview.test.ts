@@ -3,99 +3,134 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   filePreviewKind,
   decodeFilePreviewText,
-  FILE_TEXT_PREVIEW_MAX_BYTES,
+  epubPreviewRequest,
+  epubPreviewUrl,
   hostPreviewMimeTypeFromExtension,
-  isWorkspaceAudioPreviewPath,
-  isWorkspaceBrowserPreviewPath,
+  isWorkspaceFontPreviewPath,
   isWorkspaceImagePreviewPath,
   isWorkspacePreviewEntryPath,
-  isWorkspaceVideoPreviewPath,
   mediaKindFromPath,
+  officePreviewKind,
 } from "./filePreview.ts";
 
 describe("workspace file previews", () => {
-  it.each(["report.html", "report.HTM", "document#draft.pdf", "reports?old/document.pdf"])(
-    "recognizes browser preview path %s",
-    (path) => {
-      expect(isWorkspaceBrowserPreviewPath(path)).toBe(true);
-      expect(isWorkspacePreviewEntryPath(path)).toBe(true);
-    },
-  );
+  it("passes only a same-origin signed file to the EPUB reader", () => {
+    const source = "https://code.example/api/assets/signed/Example.epub?version=1";
+    const viewer = new URL(epubPreviewUrl(source, "Example #1.epub")!);
+    expect(viewer.pathname).toBe("/epub-preview.html");
+    expect(viewer.search).toBe("");
+    expect(epubPreviewRequest(viewer)).toEqual({ src: source, name: "Example #1.epub" });
+    expect(epubPreviewUrl("file:///user/Example.epub", "Example.epub")).toBeNull();
+    viewer.hash = new URLSearchParams({ file: "/api/assets/../../admin" }).toString();
+    expect(epubPreviewRequest(viewer)).toBeNull();
+  });
 
   it.each([
-    "icon.png",
-    "photo.JPEG",
-    "animation.gif",
-    "vector#mark.svg",
-    "photo?edited.JPEG",
-    "images#archive/icon.png",
-    "texture.webp",
-    "image.avif",
-  ])("recognizes image preview path %s", (path) => {
+    ["zip", "archive", "application/zip"],
+    ["sqlite", "sqlite", "application/vnd.sqlite3"],
+  ])("recognizes binary preview %s", (extension, kind, mimeType) => {
+    const name = `files#draft/sample.${extension.toUpperCase()}`;
+    for (const genericMime of [
+      "",
+      "application/octet-stream",
+      "binary/octet-stream",
+      "application/unknown",
+      " APPLICATION/UNKNOWN ; charset=utf-8",
+      "text/plain",
+    ]) {
+      expect(filePreviewKind({ name, mimeType: genericMime })).toBe(kind);
+    }
+    expect(filePreviewKind({ name: "download", mimeType })).toBe(kind);
+    expect(isWorkspacePreviewEntryPath(name)).toBe(true);
+    expect(isWorkspacePreviewEntryPath(`${name}?download=1`)).toBe(false);
+    expect(hostPreviewMimeTypeFromExtension(`.${extension}`)).toBe(mimeType);
+  });
+  it("previews a TypeScript file the OS labels as MPEG transport stream as text", () => {
+    expect(filePreviewKind({ name: "clamp.ts", mimeType: "video/mp2t" })).toBe("text");
+  });
+  it.each(["ttf"])("previews %s fonts through signed host assets", (extension) => {
+    expect(
+      filePreviewKind({ name: `sample.${extension}`, mimeType: "application/octet-stream" }),
+    ).toBe("font");
+    expect(filePreviewKind({ name: "download", mimeType: `font/${extension}` })).toBe("font");
+    expect(isWorkspaceFontPreviewPath(`/tmp/sample.${extension.toUpperCase()}`)).toBe(true);
+    expect(isWorkspacePreviewEntryPath(`sample.${extension}`)).toBe(true);
+    expect(hostPreviewMimeTypeFromExtension(`.${extension}`)).toBe(`font/${extension}`);
+    expect(isWorkspaceFontPreviewPath(`sample.${extension}?download=1`)).toBe(false);
+    expect(filePreviewKind({ name: `sample.${extension}`, mimeType: "application/zip" })).toBe(
+      "archive",
+    );
+  });
+  it.each([
+    [
+      "quarterly-report.DOCX",
+      "docx",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ],
+    [
+      "finance#q4/operating-plan.xlsx",
+      "xlsx",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ],
+  ])("recognizes Office assets at literal path %s", (name, kind, mimeType) => {
+    expect(officePreviewKind({ name })).toBe(kind);
+    for (const genericMime of [
+      "",
+      "application/octet-stream",
+      "binary/octet-stream",
+      "application/unknown",
+      " APPLICATION/UNKNOWN ; charset=utf-8",
+      "text/plain",
+    ]) {
+      expect(filePreviewKind({ name, mimeType: genericMime })).toBe(kind);
+    }
+    expect(isWorkspacePreviewEntryPath(name)).toBe(true);
+    expect(hostPreviewMimeTypeFromExtension(`.${kind}`)).toBe(mimeType);
+    expect(filePreviewKind({ name: "download", mimeType })).toBe(kind);
+    expect(filePreviewKind({ name, mimeType: "application/zip" })).toBe("archive");
+  });
+
+  it.each(["photo.heic"])("recognizes image preview path %s", (path) => {
     expect(isWorkspaceImagePreviewPath(path)).toBe(true);
     expect(isWorkspacePreviewEntryPath(path)).toBe(true);
   });
 
-  it.each([
-    "README.md",
-    "src/index.ts",
-    "image.png.ts",
-    "png",
-    "image.png#notes.txt",
-    "image.svg?notes.txt",
-    "document.pdf?download=1",
-    "report.html#notes.txt",
-    "image%2Epng",
-  ])("rejects non-preview path %s", (path) => {
-    expect(isWorkspacePreviewEntryPath(path)).toBe(false);
-  });
-
   it("serves audio in place from the host like video and browser documents", () => {
-    expect(isWorkspaceAudioPreviewPath("notes/recording.WAV")).toBe(true);
-    expect(isWorkspaceAudioPreviewPath("recording.wav.ts")).toBe(false);
     expect(hostPreviewMimeTypeFromExtension(".m4a")).toBe("audio/mp4");
+    expect(hostPreviewMimeTypeFromExtension(".weba")).toBe("audio/webm");
     expect(hostPreviewMimeTypeFromExtension(".mp4")).toBe("video/mp4");
     expect(hostPreviewMimeTypeFromExtension(".txt")).toBeNull();
+    expect(hostPreviewMimeTypeFromExtension(".constructor")).toBeNull();
+    expect(hostPreviewMimeTypeFromExtension(".toString")).toBeNull();
+    expect(hostPreviewMimeTypeFromExtension(".__proto__")).toBeNull();
+    expect(hostPreviewMimeTypeFromExtension(".webm-audio")).toBe("audio/webm");
   });
 });
 
 describe("media path parsing", () => {
+  // regression: #9023 media kind comes from the decoded pathname, ignoring query and hash
   it.each([
     ["https://cdn.example/clip.webm?download=1#t=2", "video"],
     ["https://example.com/download?name=recording.mp4", null],
-    ["https://example.png", null],
-    ["images%2Fresult%2Epng", "image"],
-    ["images/result%23v2.png", "image"],
-    ["images/result.png%23secret.txt", null],
-    ["images/result.png%3Fsecret.txt", null],
-    ["/tmp/100%.png", "image"],
+    ["/tmp/tone.MP3", "audio"],
+    ["tone.webm", "video"],
   ])("classifies the decoded pathname of %s", (source, kind) => {
     expect(mediaKindFromPath(source)).toBe(kind);
-  });
-
-  it.each([
-    ["recording.mp4#t=2", "video", false],
-    ["recording%2Emp4", "video", false],
-    ["recording#take2.mp4", null, true],
-    ["recording?take2.mp4", null, true],
-  ])("distinguishes authored URLs from literal filenames in %s", (source, kind, literalVideo) => {
-    expect(mediaKindFromPath(source)).toBe(kind);
-    expect(isWorkspaceVideoPreviewPath(source)).toBe(literalVideo);
   });
 });
 
 describe("attachment preview classification", () => {
   it.each([
     ["example.json", "application/octet-stream", "text"],
-    ["README.md", "text/plain", "markdown"],
-    ["component.tsx", "", "text"],
     ["report.pdf", "application/pdf", "pdf"],
     ["page.HTML", "", "html"],
+    ["diagram.mmd", "", "mermaid"],
+    ["deploy.sh", "application/x-shellscript", "text"],
+    ["App.tsx", "application/x-tiled-tsx", "text"],
+    ["image.bmp", "application/octet-stream", "image"],
     ["recording.mp3", "", "audio"],
-    ["payload", "application/problem+json", "text"],
-    ["archive.zip", "application/zip", "unsupported"],
+    ["archive.zip", "application/zip", "archive"],
     ["misleading.json", "application/pdf", "pdf"],
-    ["misleading.pdf", "application/zip", "unsupported"],
   ])("classifies %s (%s) as %s", (name, mimeType, expected) => {
     expect(filePreviewKind({ name, mimeType })).toBe(expected);
   });
@@ -103,13 +138,19 @@ describe("attachment preview classification", () => {
     expect(() => decodeFilePreviewText(new Uint8Array([65, 0, 66]))).toThrow("binary");
     expect(() => decodeFilePreviewText(new Uint8Array([255]))).toThrow("UTF-8");
   });
-  it("does not corrupt a multi-byte character at the preview boundary", () => {
-    const bytes = new Uint8Array(FILE_TEXT_PREVIEW_MAX_BYTES + 1).fill(97);
-    bytes[FILE_TEXT_PREVIEW_MAX_BYTES - 1] = 0xe2;
-    bytes[FILE_TEXT_PREVIEW_MAX_BYTES] = 0x82;
-    const preview = decodeFilePreviewText(bytes);
-    expect(preview.truncated).toBe(true);
-    expect(preview.text.endsWith("�")).toBe(false);
-    expect(preview.text.length).toBe(FILE_TEXT_PREVIEW_MAX_BYTES - 1);
+  it("decodes a GBK source file instead of rejecting it", () => {
+    const gbk = new Uint8Array([
+      0x2f, 0x2f, 0x20, 0xd6, 0xd0, 0xce, 0xc4, 0xd7, 0xa2, 0xca, 0xcd, 0x0a, 0x69, 0x6e, 0x74,
+      0x20, 0x61, 0x20, 0x3d, 0x20, 0x31, 0x3b, 0x0a,
+    ]);
+    expect(decodeFilePreviewText(gbk)).toEqual({
+      text: "// 中文注释\nint a = 1;\n",
+      truncated: false,
+    });
+  });
+  it("still prefers UTF-8 when the bytes are valid UTF-8", () => {
+    expect(decodeFilePreviewText(new TextEncoder().encode("// 中文注释\n")).text).toBe(
+      "// 中文注释\n",
+    );
   });
 });

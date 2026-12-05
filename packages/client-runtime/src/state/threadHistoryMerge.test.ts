@@ -1,20 +1,31 @@
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
 import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import {
-  applyHistoryPageMeta,
-  clearActiveHistoryLoading,
-  isActiveHistoryRequestCursor,
+  applyHistoryRangeMeta,
+  EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+  EMPTY_THREAD_HISTORY_META,
+  historyGapSeamsByRow,
+  MAX_AUTO_CONTINUE_HISTORY_BYTES,
+  MAX_AUTO_CONTINUE_HISTORY_ITEMS,
+  MAX_AUTO_CONTINUE_HISTORY_PAGES,
   mergeOlderHistoryIntoProjection,
-  shouldShowLoadEarlierControl,
+  mergeOlderSubagentsIntoProjection,
+  nextEarlierHistoryContinuationBudget,
+  type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import { derivePendingThreadRequests } from "./threadRequests.ts";
 
 const NOW = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 
-function row(index: number): OrchestrationV2ProjectedTurnItem {
+function row(index: number) {
   const id = `item-${index}` as never;
   return {
     position: index,
@@ -41,10 +52,30 @@ function row(index: number): OrchestrationV2ProjectedTurnItem {
       completedAt: NOW,
       updatedAt: NOW,
     },
-  };
+  } satisfies OrchestrationV2ProjectedTurnItem;
 }
 
 describe("threadHistoryMerge", () => {
+  it("keeps each seam at its canonical ordinal when rendered rows fold or disappear", () => {
+    const visible = [row(10), row(20), row(30)];
+    const history = {
+      ...EMPTY_THREAD_HISTORY_META,
+      gaps: visible.map(({ sourceItemId, item }) => ({
+        seamItemId: sourceItemId,
+        cursor: sourceItemId,
+        ordinal: item.ordinal,
+      })),
+    };
+    const rows = [
+      { id: "earlier", endOrdinal: 5 },
+      { id: "folded", endOrdinal: 25 },
+    ];
+    expect([...historyGapSeamsByRow(history.gaps, rows, (row) => row.endOrdinal)]).toEqual([
+      ["folded", ["item-10", "item-20"]],
+      [null, ["item-30"]],
+    ]);
+  });
+
   it("fills activity around partial messages in canonical order and preserves live edits", () => {
     const initial = { ...v2Projection, turnItems: [row(4).item], visibleTurnItems: [row(4)] };
     const preview = [row(1), row(3)];
@@ -70,6 +101,29 @@ describe("threadHistoryMerge", () => {
     expect(complete.visibleTurnItems[1]?.item).toBe(updated.item);
     expect(complete.visibleTurnItems.map((entry) => entry.position)).toEqual([0, 1, 2, 3, 4]);
     expect(new Set(complete.turnItems.map((item) => item.id)).size).toBe(5);
+    const anchorItem = {
+      ...updated.item,
+      deferredWork: { cursor: "work", itemCount: 4, lastOrdinal: 5 },
+    };
+    const deferred = {
+      ...live,
+      turnItems: live.turnItems.map((item) => (item.id === anchorItem.id ? anchorItem : item)),
+      visibleTurnItems: live.visibleTurnItems.map((entry) =>
+        entry.item.id === anchorItem.id ? { ...entry, item: anchorItem } : entry,
+      ),
+    };
+    const loadedWork = mergeOlderHistoryIntoProjection(deferred, [row(1), row(2), row(3)], {
+      anchorId: anchorItem.id,
+      nextCursor: null,
+    });
+    expect(loadedWork.visibleTurnItems.map((entry) => entry.sourceItemId)).toEqual([
+      "item-1",
+      "item-2",
+      "item-3",
+      "item-4",
+    ]);
+    expect(loadedWork.visibleTurnItems[0]?.item.title).toBe("newer live title");
+    expect(loadedWork.visibleTurnItems[0]?.item.deferredWork).toBeUndefined();
     const hidden = {
       ...partial,
       visibleTurnItems: partial.visibleTurnItems.filter(
@@ -88,6 +142,77 @@ describe("threadHistoryMerge", () => {
       "item-3",
       "item-4",
     ]);
+  });
+
+  it("places pages beside gaps by ordinal and tracks what each leaves unloaded", () => {
+    const rows = (first: number, last: number) =>
+      Array.from({ length: last - first + 1 }, (_, offset) => row(first + offset));
+    let projection: OrchestrationV2ThreadProjection = {
+      ...v2Projection,
+      turnItems: [],
+      visibleTurnItems: rows(90, 99),
+    };
+    let history: ThreadHistoryMeta = {
+      ...EMPTY_THREAD_HISTORY_META,
+      historyCursor: "before-90",
+      hasMoreHistory: true,
+    };
+    const land = (page: Parameters<typeof applyHistoryRangeMeta>[2], requestCursor: string) => {
+      history = applyHistoryRangeMeta(history, projection.visibleTurnItems, page, requestCursor);
+      projection = mergeOlderHistoryIntoProjection(projection, page.items, undefined, true);
+      return projection.visibleTurnItems.map((entry) => entry.item.ordinal - 1);
+    };
+    const page = (first: number, last: number, detached?: true) => ({
+      items: rows(first, last),
+      nextCursor: first === 0 ? null : `before-${first}`,
+      hasMoreHistory: first > 0,
+      ...(detached ? { detached } : {}),
+    });
+
+    // A jump far back: the page around the target, and a gap down to the rows held.
+    expect(land(page(10, 19, true), "before-90")).toEqual([
+      ...rows(10, 19).map((entry) => entry.position),
+      ...rows(90, 99).map((entry) => entry.position),
+    ]);
+    expect(history).toMatchObject({
+      historyCursor: "before-10",
+      hasMoreHistory: true,
+      gaps: [{ cursor: "before-90", seamItemId: "item-90", afterOrdinal: 20, ordinal: 91 }],
+    });
+
+    // A second jump inside that gap splits it in two.
+    land(page(50, 59, true), "before-90");
+    expect(history.gaps).toEqual([
+      { cursor: "before-50", seamItemId: "item-50", ordinal: 51, afterOrdinal: 20 },
+      { cursor: "before-90", seamItemId: "item-90", afterOrdinal: 60, ordinal: 91 },
+    ]);
+
+    // Filling the lower gap moves its seam up, then closes it once a page reaches held rows.
+    land(page(70, 89), "before-90");
+    expect(history.gaps).toEqual([
+      { cursor: "before-50", seamItemId: "item-50", ordinal: 51, afterOrdinal: 20 },
+      { cursor: "before-70", seamItemId: "item-70", ordinal: 71, afterOrdinal: 60 },
+    ]);
+    land(page(58, 69), "before-70");
+    expect(history.gaps).toEqual([
+      { cursor: "before-50", seamItemId: "item-50", ordinal: 51, afterOrdinal: 20 },
+    ]);
+
+    // A fill that runs past the stretch above it closes that gap and loads on above it.
+    const filled = land(page(5, 49), "before-50");
+    expect(filled).toEqual(rows(5, 99).map((entry) => entry.position));
+    expect(history.gaps).toBeUndefined();
+    expect(history).toMatchObject({ historyCursor: "before-5", hasMoreHistory: true });
+
+    // The stop request a page carries from outside its range says nothing of where it starts.
+    const request = { ...row(2), item: { ...row(2).item, type: "run_interrupt_request" } };
+    projection = { ...projection, visibleTurnItems: rows(90, 99) };
+    history = { ...EMPTY_THREAD_HISTORY_META, historyCursor: "before-90", hasMoreHistory: true };
+    land({ ...page(40, 49, true), items: [request as never, ...rows(40, 49)] }, "before-90");
+    expect(history).toMatchObject({
+      historyCursor: "before-40",
+      gaps: [{ cursor: "before-90", seamItemId: "item-90", afterOrdinal: 50, ordinal: 91 }],
+    });
   });
 
   it("prepends older rows and dedupes by source identity", () => {
@@ -114,6 +239,22 @@ describe("threadHistoryMerge", () => {
     ]);
   });
 
+  it("adds older subagent records and keeps the newer record of one already held", () => {
+    const subagent = (id: string, model: string) =>
+      ({ id, model, status: "completed" }) as unknown as OrchestrationV2Subagent;
+    const live = subagent("agent-live", "claude-sonnet-live");
+    const projection = { ...v2Projection, subagents: [live] };
+    const merged = mergeOlderSubagentsIntoProjection(projection, [
+      subagent("agent-old", "claude-haiku-4-5-20251001"),
+      subagent("agent-live", "claude-sonnet-stale"),
+    ]);
+    expect(merged.subagents.map((agent) => [agent.id, agent.model])).toEqual([
+      ["agent-old", "claude-haiku-4-5-20251001"],
+      ["agent-live", "claude-sonnet-live"],
+    ]);
+    expect(mergeOlderSubagentsIntoProjection(projection, undefined)).toBe(projection);
+  });
+
   it("fills inherited activity without confusing identical item IDs from different source threads", () => {
     const inherited = (index: number) => ({
       ...row(index),
@@ -138,126 +279,6 @@ describe("threadHistoryMerge", () => {
     expect(merged.visibleTurnItems[1]?.item).toBe(preview.item);
     expect(merged.turnItems).toEqual([local.item]);
     expect(mergeOlderHistoryIntoProjection(merged, [inherited(0), inherited(1)])).toBe(merged);
-  });
-
-  it("retains live rows that arrived after the older page was fetched", () => {
-    const live = [row(5), row(6)];
-    const projection = {
-      ...v2Projection,
-      turnItems: live.map((entry) => entry.item),
-      visibleTurnItems: live.map((entry, position) => ({ ...entry, position })),
-    };
-    const older = [row(3), row(4)];
-    const merged = mergeOlderHistoryIntoProjection(projection, older);
-    expect(merged.visibleTurnItems.map((entry) => entry.sourceItemId)).toEqual([
-      "item-3",
-      "item-4",
-      "item-5",
-      "item-6",
-    ]);
-  });
-
-  it("does not resurrect a local item hidden while an older page was in flight", () => {
-    const stalePageRow = row(1);
-    const currentItem = {
-      ...stalePageRow.item,
-      output: "newer live output",
-      updatedAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
-    };
-    const projection = {
-      ...v2Projection,
-      turnItems: [currentItem],
-      visibleTurnItems: [],
-    };
-
-    const merged = mergeOlderHistoryIntoProjection(projection, [stalePageRow]);
-
-    expect(merged).toBe(projection);
-    expect(merged.turnItems).toEqual([currentItem]);
-    expect(merged.visibleTurnItems).toEqual([]);
-  });
-
-  it("marks history expanded after a successful page", () => {
-    const next = applyHistoryPageMeta(
-      {
-        historyCursor: "cursor-a",
-        hasMoreHistory: true,
-        loading: true,
-        error: null,
-        expanded: false,
-        latestLocalTurnOrdinal: 42,
-      },
-      { nextCursor: "cursor-b", hasMoreHistory: true },
-    );
-    expect(next).toEqual({
-      historyCursor: "cursor-b",
-      hasMoreHistory: true,
-      loading: false,
-      error: null,
-      expanded: true,
-      latestLocalTurnOrdinal: 42,
-    });
-  });
-
-  it("only applies history responses for the active request cursor", () => {
-    expect(isActiveHistoryRequestCursor("cursor-a", { historyCursor: "cursor-a" })).toBe(true);
-    expect(isActiveHistoryRequestCursor("cursor-a", { historyCursor: "cursor-b" })).toBe(false);
-    expect(isActiveHistoryRequestCursor("cursor-a", { historyCursor: null })).toBe(false);
-  });
-
-  it("clears loading on interrupt only for the active request cursor", () => {
-    const loading = {
-      historyCursor: "cursor-a",
-      hasMoreHistory: true,
-      loading: true,
-      error: null,
-      expanded: false,
-      latestLocalTurnOrdinal: 10,
-    };
-    expect(clearActiveHistoryLoading("cursor-a", loading)).toEqual({
-      ...loading,
-      loading: false,
-    });
-    // Stale cursor must not mutate replacement progressive meta.
-    expect(
-      clearActiveHistoryLoading("cursor-a", { ...loading, historyCursor: "cursor-b" }),
-    ).toEqual({ ...loading, historyCursor: "cursor-b" });
-    // Already idle: identity-preserving no-op shape.
-    const idle = { ...loading, loading: false };
-    expect(clearActiveHistoryLoading("cursor-a", idle)).toBe(idle);
-  });
-
-  it("shows the load-earlier control when history remains or a local error is set", () => {
-    expect(
-      shouldShowLoadEarlierControl({
-        historyCursor: "c",
-        hasMoreHistory: true,
-        loading: false,
-        error: null,
-        expanded: false,
-        latestLocalTurnOrdinal: null,
-      }),
-    ).toBe(true);
-    expect(
-      shouldShowLoadEarlierControl({
-        historyCursor: null,
-        hasMoreHistory: false,
-        loading: false,
-        error: "Could not load earlier activity.",
-        expanded: true,
-        latestLocalTurnOrdinal: null,
-      }),
-    ).toBe(true);
-    expect(
-      shouldShowLoadEarlierControl({
-        historyCursor: null,
-        hasMoreHistory: false,
-        loading: false,
-        error: null,
-        expanded: false,
-        latestLocalTurnOrdinal: null,
-      }),
-    ).toBe(false);
   });
 
   it("retains merged older rows when a live turn-item update arrives", () => {
@@ -288,200 +309,214 @@ describe("threadHistoryMerge", () => {
     expect(next?.visibleTurnItems[3]?.item).toEqual(liveItem);
   });
 
-  it("keeps a history-page interrupt result visible when its request was retained at cold open", () => {
-    // Cold bounded window: only a recent filler. Request was retained in
-    // turnItems (not visible). Result arrives later via load-earlier merge.
-    const runId = "run-interrupt-cold" as never;
-    const nodeId = "node-interrupt-cold" as never;
-    const recent = row(5);
-    const requestItem = {
-      id: "item-interrupt-request" as never,
-      type: "run_interrupt_request" as const,
-      threadId: v2ThreadId,
-      runId,
-      nodeId,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
-      status: "completed" as const,
-      title: null,
-      message: "Stopping",
-      startedAt: NOW,
-      completedAt: NOW,
-      updatedAt: NOW,
-    };
-    const resultItem = {
-      id: "item-interrupt-result" as never,
-      type: "run_interrupt_result" as const,
-      threadId: v2ThreadId,
-      runId,
-      nodeId,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 2,
-      status: "completed" as const,
-      title: null,
-      message: "Stopped",
-      startedAt: NOW,
-      completedAt: NOW,
-      updatedAt: NOW,
-    };
-    const resultRow = {
-      position: 0,
-      visibility: "local" as const,
-      sourceThreadId: v2ThreadId,
-      sourceItemId: resultItem.id,
-      item: resultItem,
-    };
-    const coldOpen = {
-      ...v2Projection,
-      runs: [
-        {
-          id: runId,
-          threadId: v2ThreadId,
-          ordinal: 1,
-          providerInstanceId: "codex" as never,
-          modelSelection: { instanceId: "codex" as never, model: "gpt-5" },
-          providerThreadId: null,
-          userMessageId: "message-1" as never,
-          rootNodeId: nodeId,
-          activeAttemptId: null,
-          status: "running" as const,
-          requestedAt: NOW,
-          startedAt: NOW,
-          completedAt: null,
-          checkpointId: null,
-          contextHandoffId: null,
-        },
-      ],
-      attempts: [
-        {
-          id: "attempt-1" as never,
-          runId,
-          attemptOrdinal: 1,
-          rootNodeId: nodeId,
-          providerInstanceId: "codex" as never,
-          providerThreadId: "provider-thread-1" as never,
-          providerTurnId: null,
-          reason: "initial" as const,
-          status: "running" as const,
-          startedAt: NOW,
-          completedAt: null,
-        },
-      ],
-      // Request retained from full projection; no result yet in the window.
-      turnItems: [requestItem, recent.item],
-      visibleTurnItems: [{ ...recent, position: 0 }],
-    };
+  // regression: #25806 a pending question card retained outside the window shows when paged in
+  it.each(["completed", "rolled_back"] as const)(
+    "keeps a pending question actionable when paging a %s run",
+    (status) => {
+      const recent = row(5);
+      const runId = "question-run" as never;
+      const nodeId = "question-node" as never;
+      const card = {
+        id: "item-question" as never,
+        type: "user_input_request" as const,
+        threadId: v2ThreadId,
+        runId,
+        nodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "running" as const,
+        title: null,
+        requestId: "request-question" as never,
+        responseMode: "message" as const,
+        questions: [{ id: "scope", header: "Scope", question: "Which scope?", options: [] }],
+        startedAt: NOW,
+        completedAt: null,
+        updatedAt: NOW,
+      };
+      const coldOpen = {
+        ...v2Projection,
+        runs: [
+          {
+            id: runId,
+            threadId: v2ThreadId,
+            ordinal: 1,
+            providerInstanceId: v2Projection.thread.providerInstanceId,
+            modelSelection: v2Projection.thread.modelSelection,
+            providerThreadId: null,
+            userMessageId: "question-message" as never,
+            rootNodeId: nodeId,
+            activeAttemptId: null,
+            status,
+            requestedAt: NOW,
+            startedAt: NOW,
+            completedAt: NOW,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        ],
+        runtimeRequests: [
+          {
+            id: card.requestId,
+            nodeId,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "user_input" as const,
+            status: "pending" as const,
+            responseCapability: { type: "message" as const },
+            createdAt: NOW,
+            resolvedAt: null,
+          },
+        ],
+        turnItems: [card, recent.item],
+        visibleTurnItems: [{ ...recent, position: 0 }],
+      };
 
-    const requestMerged = mergeOlderHistoryIntoProjection(coldOpen, [
-      {
-        position: 0,
-        visibility: "local",
-        sourceThreadId: v2ThreadId,
-        sourceItemId: requestItem.id,
-        item: requestItem,
-      },
-    ]);
-    expect(requestMerged.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual([
-      "item-interrupt-request",
-      "item-5",
-    ]);
-
-    const rolledBackRequestMerged = mergeOlderHistoryIntoProjection(
-      {
-        ...coldOpen,
-        runs: coldOpen.runs.map((run) => ({
-          ...run,
-          status: "rolled_back" as const,
-          completedAt: NOW,
-        })),
-      },
-      [
+      // A row of the run that was never in the window, such as one paged in after a rollback.
+      const ran = { ...row(1), item: { ...row(1).item, runId } };
+      const merged = mergeOlderHistoryIntoProjection(coldOpen, [
+        { ...row(0), position: 0 },
+        ran,
         {
-          position: 0,
+          position: 1,
           visibility: "local",
           sourceThreadId: v2ThreadId,
-          sourceItemId: requestItem.id,
-          item: requestItem,
+          sourceItemId: card.id,
+          item: card,
         },
-      ],
-    );
-    expect(
-      rolledBackRequestMerged.visibleTurnItems.map((entry) => String(entry.sourceItemId)),
-    ).toEqual(["item-5"]);
+      ]);
 
-    const merged = mergeOlderHistoryIntoProjection(coldOpen, [resultRow]);
-    expect(merged.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual([
-      "item-interrupt-result",
-      "item-5",
-    ]);
-    expect(merged.turnItems.some((item) => item.type === "run_interrupt_request")).toBe(true);
-    expect(merged.turnItems.some((item) => item.type === "run_interrupt_result")).toBe(true);
+      expect(merged.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual(
+        status === "rolled_back"
+          ? ["item-0", "item-5"]
+          : ["item-0", "item-1", "item-question", "item-5"],
+      );
+      expect(merged.turnItems).toContain(card);
+      const pending = derivePendingThreadRequests(merged).userInputs;
+      expect(pending).toEqual(derivePendingThreadRequests(coldOpen).userInputs);
+      expect(pending).toHaveLength(1);
+      expect(pending[0]).toMatchObject({
+        requestId: card.requestId,
+        dismissible: true,
+        questions: card.questions.map((question) => ({ ...question, multiSelect: false })),
+      });
+    },
+  );
 
-    const attemptSuperseded = applyOrchestrationV2ProjectionEvent(
-      merged,
-      {
-        id: "event-attempt-superseded" as never,
-        type: "run-attempt.updated",
-        threadId: v2ThreadId,
-        runId,
-        occurredAt: NOW,
-        payload: {
-          id: "attempt-1" as never,
-          runId,
-          attemptOrdinal: 1,
-          rootNodeId: nodeId,
-          providerInstanceId: "codex" as never,
-          providerThreadId: "provider-thread-1" as never,
-          providerTurnId: null,
-          reason: "initial",
-          status: "superseded",
-          startedAt: NOW,
-          completedAt: NOW,
-        },
-      } as never,
-      { partialTimeline: true },
-    );
-
-    expect(attemptSuperseded?.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual([
-      "item-interrupt-result",
-      "item-5",
-    ]);
-
-    // Without the cold-open retained request, the same update would hide the result.
-    const withoutRequest = {
-      ...merged,
-      turnItems: merged.turnItems.filter((item) => item.type !== "run_interrupt_request"),
+  it("keeps paging across notifications and agent turns when hasEarlierUserMessage is set, within per-click bounds", () => {
+    const notification = {
+      ...row(1),
+      item: {
+        ...row(1).item,
+        type: "notification" as const,
+        source: { kind: "monitor" as const },
+        outcome: "completed" as const,
+        summary: "Checks finished",
+      },
     };
-    const hidden = applyOrchestrationV2ProjectionEvent(
-      withoutRequest,
+    const next = nextEarlierHistoryContinuationBudget(
       {
-        id: "event-attempt-superseded-missing" as never,
-        type: "run-attempt.updated",
-        threadId: v2ThreadId,
-        runId,
-        occurredAt: NOW,
-        payload: {
-          id: "attempt-1" as never,
-          runId,
-          attemptOrdinal: 1,
-          rootNodeId: nodeId,
-          providerInstanceId: "codex" as never,
-          providerThreadId: "provider-thread-1" as never,
-          providerTurnId: null,
-          reason: "initial",
-          status: "superseded",
-          startedAt: NOW,
-          completedAt: NOW,
-        },
-      } as never,
-      { partialTimeline: true },
+        items: [notification],
+        hasMoreHistory: true,
+        hasEarlierUserMessage: true,
+      },
+      EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
     );
-    expect(hidden?.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual(["item-5"]);
+    expect(next).toEqual({
+      pages: 1,
+      items: 1,
+      bytes: JSON.stringify([notification]).length,
+    });
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        { pages: MAX_AUTO_CONTINUE_HISTORY_PAGES - 2, items: 1, bytes: 1 },
+      ),
+    ).not.toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        { pages: MAX_AUTO_CONTINUE_HISTORY_PAGES - 1, items: 1, bytes: 1 },
+      ),
+    ).toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        { pages: 1, items: MAX_AUTO_CONTINUE_HISTORY_ITEMS - 2, bytes: 1 },
+      ),
+    ).not.toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        { pages: 1, items: MAX_AUTO_CONTINUE_HISTORY_ITEMS - 1, bytes: 1 },
+      ),
+    ).toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        { pages: 1, items: 1, bytes: MAX_AUTO_CONTINUE_HISTORY_BYTES - 1 },
+      ),
+    ).toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+        },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [row(1)],
+          hasMoreHistory: true,
+        },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).not.toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [row(1)],
+          hasMoreHistory: true,
+          detached: true,
+          hasEarlierUserMessage: true,
+        },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [row(1)],
+          hasMoreHistory: false,
+          hasEarlierUserMessage: true,
+        },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).toBeNull();
   });
 });

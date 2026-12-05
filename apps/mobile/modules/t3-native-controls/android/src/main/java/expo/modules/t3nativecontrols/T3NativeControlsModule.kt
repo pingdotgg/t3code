@@ -1,13 +1,25 @@
 package expo.modules.t3nativecontrols
 
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.text.format.DateFormat
+import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Coroutine
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 import java.net.URI
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
@@ -16,10 +28,27 @@ class T3NativeControlsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
 
+    // React Native sets this once, at launch, from the system theme rather than the app's.
+    AsyncFunction("setNavigationBarStyle") { light: Boolean ->
+      // Below Android 10, React Native paints the navigation bar color itself.
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@AsyncFunction
+      val window = appContext.currentActivity?.window ?: return@AsyncFunction
+      val controller = WindowCompat.getInsetsController(window, window.decorView)
+      controller.isAppearanceLightNavigationBars = light
+    }.runOnQueue(Queues.MAIN)
+
     Function("is24HourFormat") {
       val context = appContext.reactContext ?: error("The app is not active.")
       DateFormat.is24HourFormat(context)
     }
+
+    AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
+
+    AsyncFunction("dpopKeyMatches") { privateKey: ByteArray, publicKey: ByteArray ->
+      T3DpopKeys.matches(privateKey, publicKey)
+    }
+
+    AsyncFunction("signDpop") { key: ByteArray, input: ByteArray -> T3DpopKeys.sign(key, input) }
 
     AsyncFunction("openFile") { uri: String, mimeType: String, promise: Promise ->
       check(filePreviewPromise == null) { "A document viewer is already open." }
@@ -41,6 +70,16 @@ class T3NativeControlsModule : Module() {
       } catch (error: Exception) {
         filePreviewPromise = null
         throw error
+      }
+    }
+
+    // Off the shared module queue: copying a long video must not hold up other native calls.
+    AsyncFunction("saveToMediaLibrary").Coroutine { uri: String, mimeType: String, name: String ->
+      val context = appContext.reactContext ?: error("The app is not active.")
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        withContext(Dispatchers.IO) { saveToMediaLibrary(context, Uri.parse(uri), mimeType, name) }
+      } else {
+        error("Saving to the gallery needs Android 10 or later.")
       }
     }
 
@@ -83,4 +122,42 @@ class T3NativeControlsModule : Module() {
         ?.writeText(scene)
     }
   }
+}
+
+// Android 10+ lets apps add their own media without a storage permission.
+@RequiresApi(Build.VERSION_CODES.Q)
+private fun saveToMediaLibrary(context: Context, source: Uri, mimeType: String, name: String) {
+  val video = mimeType.startsWith("video/")
+  val kind = if (video) "video" else "image"
+  val resolver = context.contentResolver
+  val values = ContentValues().apply {
+    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+    put(
+      MediaStore.MediaColumns.RELATIVE_PATH,
+      "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/T3 Code"
+    )
+    put(MediaStore.MediaColumns.IS_PENDING, 1)
+  }
+  val collection = if (video) {
+    MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+  } else {
+    MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+  }
+  val target =
+    resolver.insert(collection, values)
+      ?: error("Could not create the $kind in the gallery.")
+  runCatching {
+    val input = resolver.openInputStream(source) ?: error("The $kind is no longer available.")
+    input.use { from ->
+      val output = resolver.openOutputStream(target) ?: error("Could not write the $kind.")
+      output.use { from.copyTo(it) }
+    }
+    resolver.update(
+      target,
+      ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+      null,
+      null
+    )
+  }.onFailure { resolver.delete(target, null, null) }.getOrThrow()
 }

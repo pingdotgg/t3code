@@ -21,8 +21,16 @@ function openDatabase() {
         request.result.createObjectStore(STORE_NAME);
       }
     });
-    request.addEventListener("success", () => resolve(request.result));
-    request.addEventListener("error", () => reject(request.error));
+    request.addEventListener("success", () => {
+      database = Promise.resolve(request.result);
+      resolve(request.result);
+    });
+    request.addEventListener("error", () => {
+      database = undefined;
+      reject(request.error);
+    });
+    // A blocked open stays pending until other tabs close their connections, and a new open
+    // would queue behind it. Fail fast meanwhile; its eventual success replaces the rejection.
     request.addEventListener("blocked", () => reject(new Error("Project icon cache is blocked.")));
   }));
 }
@@ -45,7 +53,6 @@ async function withStore<A>(
   return request?.result;
 }
 
-/** Rasterizes a bitmap that is too large to inline, retrying at half size. */
 async function downscaleProjectFavicon(
   image: { readonly mimeType: string; readonly bytes: Uint8Array<ArrayBuffer> },
   signal: AbortSignal,

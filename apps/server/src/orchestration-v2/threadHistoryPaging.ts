@@ -5,35 +5,67 @@ import type {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
 /**
- * Match the V1 conversation windows. Item/byte budgets only apply to histories
- * without turn starts; tool activity must not split an ordinary conversation turn.
+ * Every window stops at the byte budget. A window that holds a user turn also
+ * stops at `maxUserTurns` or `maxTurnItems` rows, which keeps ordinary turns
+ * whole (V1 kept 500 activities). Any other window, such as an agent-driven
+ * thread or the inside of one very long turn, stops at `maxItems` rows.
  */
 export const THREAD_HISTORY_PAGE_POLICY = {
   maxUserTurns: 10,
   maxItems: 75,
+  maxTurnItems: 500,
   maxEncodedBytes: 1_048_576,
+  trimUnmatchedTurn: true,
 } as const;
 
-export const OLDER_THREAD_USER_TURN_LIMIT = 20;
+export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;
 
-/** Load conversation rows before the bulk of a turn's folded tool activity. */
+export const OLDER_THREAD_USER_TURN_LIMIT = 40;
+
+export const THREAD_HISTORY_MAX_RAW_TURNS = 150;
+
+export const OLDER_THREAD_HISTORY_PAGE_POLICY = {
+  maxUserTurns: OLDER_THREAD_USER_TURN_LIMIT,
+  maxItems: 150,
+  maxTurnItems: 1_000,
+  maxRawTurns: 300,
+  maxEncodedBytes: 2 * 1_048_576,
+} as const;
+
 export function isConversationHistoryItem(item: Pick<OrchestrationV2TurnItem, "type">): boolean {
   return !["command_execution", "reasoning", "file_change", "dynamic_tool"].includes(item.type);
 }
-export const THREAD_HISTORY_MAX_RAW_TURNS = 150;
 
-/** Extra rows let the projection query retain an inclusive cursor and prove another page exists. */
+/**
+ * A jump to an entry far back loads every row on the way, and the client shows none of
+ * them until the entry arrives. Its pages are bounded by size alone, since each extra
+ * page is a round trip that reads the thread again.
+ */
+const THREAD_HISTORY_JUMP_PAGE_POLICY = {
+  maxRawTurns: Number.POSITIVE_INFINITY,
+  maxItems: 4_000,
+  maxEncodedBytes: 8 * 1_048_576,
+} as const;
+
 export const THREAD_HISTORY_SNAPSHOT_ROW_LIMIT = THREAD_HISTORY_PAGE_POLICY.maxItems + 2;
+/** The snapshot query's row limit once the history has a user turn. */
+export const THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT = THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 2;
 
-/** Reject absurd cursors before base64 work or JSON parse. */
-export const THREAD_HISTORY_CURSOR_MAX_LENGTH = 4_096;
+const THREAD_HISTORY_CURSOR_MAX_LENGTH = 4_096;
 
 export type ThreadHistoryPagePolicy = {
   readonly maxUserTurns?: number | undefined;
   readonly maxItems: number;
+  /** Defaults to `maxItems`. */
+  readonly maxTurnItems?: number | undefined;
+  /** Defaults to `THREAD_HISTORY_MAX_RAW_TURNS`. */
+  readonly maxRawTurns?: number | undefined;
   readonly maxEncodedBytes: number;
+  /** Trim to `maxItems` when a turn-bounded window ends before reaching a user turn (cold open). */
+  readonly trimUnmatchedTurn?: boolean | undefined;
 };
 
 export type ThreadHistoryCursorPayload = {
@@ -42,6 +74,8 @@ export type ThreadHistoryCursorPayload = {
   readonly st: string;
   readonly si: string;
   readonly p: number;
+  readonly o?: number;
+  readonly inclusive?: boolean;
 };
 
 type HistoryRow = Pick<
@@ -54,28 +88,50 @@ type HistoryRow = Pick<
     readonly inputIntent?: string;
     readonly createdBy?: string;
     readonly runId?: string | null;
+    readonly status?: OrchestrationV2TurnItem["status"];
+    readonly parentItemId?: string | null;
+    readonly ordinal?: number;
+    readonly runStatus?: string | undefined;
+    readonly attemptId?: string | null | undefined;
+    readonly attemptStatus?: string | null | undefined;
+    readonly persistentOutput?: boolean;
+    readonly deferredWork?: OrchestrationV2TurnItem["deferredWork"];
   };
 };
+/** What a caller that passes only the newest part of a history knows about the rows it left out. */
+export type ThreadHistoryPrefix = {
+  readonly hasUserTurn: boolean;
+  /** True when any human user message (including a steer) lies among the rows left out. */
+  readonly hasHumanUserMessage?: boolean | undefined;
+  /** Runs that have a user message or notification among the rows left out. */
+  readonly startedRuns: ReadonlySet<string>;
+};
+
 export type SelectTimelinePageResult<Row extends HistoryRow = OrchestrationV2ProjectedTurnItem> = {
   readonly items: ReadonlyArray<Row>;
   readonly nextCursor: string | null;
   readonly hasMoreHistory: boolean;
+  readonly hasEarlierUserMessage?: true;
+  /**
+   * Set with `prefix`: the oldest row the selection read, which can be older than `items[0]`.
+   * The page is the same as on the full history only when a row lies before this one.
+   */
+  readonly oldestScanned?: Row | undefined;
 };
 
 export type BoundedProjectionResult = {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly historyCursor: string | null;
   readonly hasMoreHistory: boolean;
-  /** Max ordinal across the authoritative full projection's local turnItems. */
   readonly latestLocalTurnOrdinal: number | null;
-  readonly payloadBudgetExceeded: boolean;
 };
 
-export class InvalidThreadHistoryCursorError extends Error {
-  readonly _tag = "InvalidThreadHistoryCursorError";
-  constructor(message = "Invalid thread history cursor.") {
-    super(message);
-    this.name = "InvalidThreadHistoryCursorError";
+export class InvalidThreadHistoryCursorError extends Schema.TaggedError<InvalidThreadHistoryCursorError>()(
+  "InvalidThreadHistoryCursorError",
+  {},
+) {
+  override get message(): string {
+    return "Invalid thread history cursor.";
   }
 }
 
@@ -83,16 +139,11 @@ function bytesOfJson(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
-/** Ordinary history-page cost: one projected row (item is nested once). */
 export function projectedRowEncodedBytes(row: HistoryRow): number {
   return bytesOfJson(row);
 }
 
-/**
- * Bounded-snapshot cost: local rows also land in `projection.turnItems`, so
- * charge the nested item a second time. Inherited rows only appear in the
- * visible list.
- */
+/** Charge local items twice because bounded snapshots also include projection.turnItems; inherited rows appear only once. */
 export function projectedRowBoundedSnapshotEncodedBytes(
   row: OrchestrationV2ProjectedTurnItem,
   threadId: ThreadId | string,
@@ -117,6 +168,8 @@ export function encodeThreadHistoryCursor(input: {
   readonly sourceThreadId: ThreadId | string;
   readonly sourceItemId: TurnItemId | string;
   readonly position: number;
+  readonly ordinal?: number | undefined;
+  readonly inclusive?: boolean;
 }): string {
   return encodeCursorPayload({
     v: 1,
@@ -124,6 +177,8 @@ export function encodeThreadHistoryCursor(input: {
     st: String(input.sourceThreadId),
     si: String(input.sourceItemId),
     p: input.position,
+    ...(input.ordinal === undefined ? {} : { o: input.ordinal }),
+    ...(input.inclusive ? { inclusive: true } : {}),
   });
 }
 
@@ -142,21 +197,24 @@ export function decodeThreadHistoryCursor(cursor: string): ThreadHistoryCursorPa
     typeof parsed !== "object" ||
     parsed === null ||
     !("v" in parsed) ||
-    (parsed as { v: unknown }).v !== 1 ||
+    parsed.v !== 1 ||
     !("seq" in parsed) ||
-    typeof (parsed as { seq: unknown }).seq !== "number" ||
-    !Number.isInteger((parsed as { seq: number }).seq) ||
-    (parsed as { seq: number }).seq < 0 ||
+    typeof parsed.seq !== "number" ||
+    !Number.isInteger(parsed.seq) ||
+    parsed.seq < 0 ||
     !("st" in parsed) ||
-    typeof (parsed as { st: unknown }).st !== "string" ||
-    (parsed as { st: string }).st.length === 0 ||
+    typeof parsed.st !== "string" ||
+    parsed.st.length === 0 ||
     !("si" in parsed) ||
-    typeof (parsed as { si: unknown }).si !== "string" ||
-    (parsed as { si: string }).si.length === 0 ||
+    typeof parsed.si !== "string" ||
+    parsed.si.length === 0 ||
     !("p" in parsed) ||
-    typeof (parsed as { p: unknown }).p !== "number" ||
-    !Number.isInteger((parsed as { p: number }).p) ||
-    (parsed as { p: number }).p < 0
+    typeof parsed.p !== "number" ||
+    !Number.isInteger(parsed.p) ||
+    parsed.p < 0 ||
+    ("o" in parsed &&
+      (typeof parsed.o !== "number" || !Number.isInteger(parsed.o) || parsed.o < 0)) ||
+    ("inclusive" in parsed && typeof parsed.inclusive !== "boolean")
   ) {
     throw new InvalidThreadHistoryCursorError();
   }
@@ -170,17 +228,125 @@ function isThreadHistoryTurnStart(item: HistoryRow["item"]): boolean {
   );
 }
 
-/**
- * Marks the turn starts of a chronological timeline. A wake (PR watch, task
- * completion) starts its run with a notification instead of a user message, so
- * a notification starts a turn when it is its run's first input. One steered
- * into a running turn comes later. ProjectionStore's `run_starts` window query
- * applies the same rule.
- */
-export function threadHistoryTurnStarts(
+export const DEFERRED_WORK_ITEM_TYPES = [
+  "command_execution",
+  "reasoning",
+  "file_change",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+] as const;
+
+function isDeferrableWorkItem(item: HistoryRow["item"]): boolean {
+  return (
+    item.status === "completed" &&
+    item.persistentOutput !== true &&
+    DEFERRED_WORK_ITEM_TYPES.some((type) => type === item.type)
+  );
+}
+
+/** A row that folds when its run is not blocked and its group is large enough. */
+export function isFoldableWorkItem(item: HistoryRow["item"]): boolean {
+  return (
+    item.runId != null &&
+    (item.runStatus === "completed" || item.attemptStatus === "superseded") &&
+    isDeferrableWorkItem(item)
+  );
+}
+
+export function deferWorkHistoryRows<Row extends HistoryRow>(
+  items: ReadonlyArray<Row>,
+  inlineLimit = THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
+  retainEntryId?: string,
+): Row[] {
+  const blocked = new Set(
+    items.flatMap(({ item }) =>
+      item.runId != null &&
+      (item.type === "run_interrupt_request" ||
+        item.type === "run_interrupt_result" ||
+        (item.type === "error" && item.status === "failed" && item.parentItemId == null))
+        ? [item.runId]
+        : [],
+    ),
+  );
+  const segments = new Map<string, number>();
+  const groups = new Map<string, Row[]>();
+  for (const row of items) {
+    const item = row.item;
+    if (item.runId == null) continue;
+    if (item.type === "user_message") segments.set(item.runId, (segments.get(item.runId) ?? 0) + 1);
+    if (blocked.has(item.runId) || !isFoldableWorkItem(item)) continue;
+    const key = `${row.sourceThreadId}:${item.runId}:${segments.get(item.runId) ?? 0}:${item.attemptId ?? ""}`;
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  const omitted = new Set<Row>();
+  const anchors = new Map<Row, Row>();
+  for (const group of groups.values()) {
+    if (group.length <= inlineLimit) continue;
+    const first = group[0]!;
+    const last = group.at(-1)!;
+    for (const row of group.slice(1)) {
+      if (row.sourceItemId !== retainEntryId) omitted.add(row);
+    }
+    anchors.set(first, {
+      ...first,
+      item: {
+        ...first.item,
+        deferredWork: {
+          cursor: encodeThreadHistoryCursor({
+            snapshotSequence: 0,
+            sourceThreadId: last.sourceThreadId,
+            sourceItemId: last.sourceItemId,
+            position: last.item.ordinal ?? last.position,
+            inclusive: true,
+          }),
+          itemCount: group.length,
+          lastOrdinal: last.item.ordinal ?? last.position,
+        },
+      },
+    });
+  }
+  return items.flatMap((row) => (omitted.has(row) ? [] : [anchors.get(row) ?? row]));
+}
+
+export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
+  readonly items: ReadonlyArray<Row>;
+  readonly cursor: string;
+  readonly throughEntryId?: string | undefined;
+  readonly snapshotSequence: number;
+  readonly rowEncodedBytes?: ((row: Row) => number) | undefined;
+}): SelectTimelinePageResult<Row> {
+  const cursor = decodeThreadHistoryCursor(input.cursor);
+  const end = findCursorEndIndex(input.items, cursor);
+  const start = input.items.findIndex((row) => row.sourceItemId === input.throughEntryId);
+  if (start < 0 || start >= end) throw new InvalidThreadHistoryCursorError();
+  const anchor = input.items[start]!;
+  const items = input.items
+    .slice(start, end)
+    .filter(
+      (row) =>
+        row.sourceThreadId === anchor.sourceThreadId &&
+        row.item.runId === anchor.item.runId &&
+        row.item.attemptId === anchor.item.attemptId &&
+        isDeferrableWorkItem(row.item),
+    );
+  return selectOlderTimelinePage({
+    items,
+    exclusiveEndIndex: items.length,
+    snapshotSequence: input.snapshotSequence,
+    rowEncodedBytes: input.rowEncodedBytes,
+    policy: OLDER_THREAD_HISTORY_PAGE_POLICY,
+  });
+}
+
+/** Notifications can start wake turns when they are the run's first input; match ProjectionStore run_starts. */
+function threadHistoryTurnStarts(
   items: ReadonlyArray<HistoryRow["item"]>,
+  earlierRuns?: ReadonlySet<string>,
 ): ReadonlyArray<boolean> {
-  const startedRuns = new Set<string>();
+  const startedRuns = new Set<string>(earlierRuns);
   return items.map((item) => {
     if (item.type !== "user_message" && item.type !== "notification") return false;
     const firstInput = item.runId != null && !startedRuns.has(item.runId);
@@ -189,17 +355,18 @@ export function threadHistoryTurnStarts(
   });
 }
 
-/** Steering belongs to its existing turn and must not consume another page slot. */
 export function isThreadHistoryUserTurn(item: HistoryRow["item"]): boolean {
   return (
     isThreadHistoryTurnStart(item) && item.type === "user_message" && item.createdBy === "user"
   );
 }
 
+export function isThreadHistoryHumanUserMessage(item: HistoryRow["item"]): boolean {
+  return item.type === "user_message" && item.createdBy === "user";
+}
+
 /**
- * Walk a chronological timeline backward from the exclusive end, collecting rows
- * through complete user turns. Histories without turn starts use row budgets
- * and always admit at least one row so oversized items cannot deadlock paging.
+ * Always admit at least one row so oversized items cannot deadlock paging.
  */
 function selectOlderTimelinePage<Row extends HistoryRow>(input: {
   readonly items: ReadonlyArray<Row>;
@@ -207,8 +374,9 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly rowEncodedBytes?: ((row: Row) => number) | undefined;
+  readonly prefix?: ThreadHistoryPrefix | undefined;
 }): SelectTimelinePageResult<Row> {
-  const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
+  const policy: ThreadHistoryPagePolicy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const rowCost = input.rowEncodedBytes ?? projectedRowEncodedBytes;
   const end = Math.min(Math.max(input.exclusiveEndIndex, 0), input.items.length);
   if (end <= 0) {
@@ -220,26 +388,39 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
   let userTurns = 0;
   let rawTurns = 0;
   const candidates = input.items.slice(0, end);
-  const turnStarts = threadHistoryTurnStarts(candidates.map((row) => row.item));
-  const turnLimit = candidates.some((row) => isThreadHistoryUserTurn(row.item))
-    ? policy.maxUserTurns
-    : undefined;
+  const turnStarts = threadHistoryTurnStarts(
+    candidates.map((row) => row.item),
+    input.prefix?.startedRuns,
+  );
+  const turnLimit =
+    input.prefix?.hasUserTurn === true ||
+    candidates.some((row) => isThreadHistoryUserTurn(row.item))
+      ? policy.maxUserTurns
+      : undefined;
+  const maxItems =
+    turnLimit === undefined ? policy.maxItems : (policy.maxTurnItems ?? policy.maxItems);
   for (let index = end - 1; index >= 0; index -= 1) {
     const row = input.items[index]!;
-    const rowBytes = turnLimit === undefined ? rowCost(row) : 0;
     if (
       selected.length > 0 &&
-      (turnLimit === undefined
-        ? selected.length >= policy.maxItems || encodedBytes + rowBytes > policy.maxEncodedBytes
-        : userTurns >= turnLimit || rawTurns >= THREAD_HISTORY_MAX_RAW_TURNS)
+      (selected.length >= maxItems ||
+        (turnLimit !== undefined &&
+          (userTurns >= turnLimit ||
+            rawTurns >= (policy.maxRawTurns ?? THREAD_HISTORY_MAX_RAW_TURNS))))
     ) {
       break;
     }
+    const rowBytes = rowCost(row);
+    if (selected.length > 0 && encodedBytes + rowBytes > policy.maxEncodedBytes) break;
     selected.push(row);
     encodedBytes += rowBytes;
     if (isThreadHistoryUserTurn(row.item)) userTurns += 1;
     if (turnStarts[index]) rawTurns += 1;
   }
+  // Inside a turn longer than a cold-open window, no selected row starts a user turn.
+  // The snapshot query uses `maxItems` there, so cold-open selection trims to match.
+  const oldestScanned = selected.at(-1);
+  if (userTurns === 0 && policy.trimUnmatchedTurn === true) selected.splice(policy.maxItems);
   selected.reverse();
 
   const oldest = selected[0];
@@ -250,6 +431,19 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
       )
     : -1;
   const hasMoreHistory = oldestIndex > 0;
+  const hasHumanSteer =
+    hasMoreHistory &&
+    userTurns === 0 &&
+    selected.some((row) => isThreadHistoryHumanUserMessage(row.item));
+  const hasEarlierUserMessage =
+    hasMoreHistory &&
+    userTurns === 0 &&
+    (hasHumanSteer
+      ? input.prefix?.hasUserTurn === true ||
+        input.items.slice(0, oldestIndex).some((row) => isThreadHistoryUserTurn(row.item))
+      : input.prefix?.hasUserTurn === true ||
+        input.prefix?.hasHumanUserMessage === true ||
+        input.items.slice(0, oldestIndex).some((row) => isThreadHistoryHumanUserMessage(row.item)));
   const nextCursor =
     hasMoreHistory && oldest
       ? encodeThreadHistoryCursor({
@@ -257,6 +451,7 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
           sourceThreadId: oldest.sourceThreadId,
           sourceItemId: oldest.sourceItemId,
           position: oldest.position,
+          ordinal: oldest.visibility === "local" ? oldest.item.ordinal : undefined,
         })
       : null;
 
@@ -264,6 +459,8 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
     items: renumberPositions(selected),
     nextCursor,
     hasMoreHistory,
+    ...(hasEarlierUserMessage ? { hasEarlierUserMessage: true as const } : {}),
+    ...(input.prefix === undefined ? {} : { oldestScanned }),
   };
 }
 
@@ -272,6 +469,7 @@ export function selectRecentTimelineWindow(input: {
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly rowEncodedBytes?: ((row: OrchestrationV2ProjectedTurnItem) => number) | undefined;
+  readonly prefix?: ThreadHistoryPrefix | undefined;
 }): SelectTimelinePageResult {
   return selectOlderTimelinePage({
     items: input.items,
@@ -279,26 +477,89 @@ export function selectRecentTimelineWindow(input: {
     snapshotSequence: input.snapshotSequence,
     ...(input.policy === undefined ? {} : { policy: input.policy }),
     ...(input.rowEncodedBytes === undefined ? {} : { rowEncodedBytes: input.rowEncodedBytes }),
+    ...(input.prefix === undefined ? {} : { prefix: input.prefix }),
   });
 }
 
-function findCursorIndex(
-  items: ReadonlyArray<Pick<HistoryRow, "sourceThreadId" | "sourceItemId">>,
+export function findCursorEndIndex(
+  items: ReadonlyArray<HistoryRow>,
   cursor: ThreadHistoryCursorPayload,
 ): number {
   const byIdentity = items.findIndex(
     (row) => String(row.sourceThreadId) === cursor.st && String(row.sourceItemId) === cursor.si,
   );
   if (byIdentity !== -1) {
-    return byIdentity;
+    return byIdentity + (cursor.inclusive ? 1 : 0);
   }
-  // Identity miss can happen if the cursor item was deleted; fall back to the
-  // recorded position clamped into the current timeline so pagination can
-  // continue from a stable-ish anchor rather than failing hard. Clamp to
-  // items.length (exclusive end) so a shrunken timeline never 400s forever.
-  // decodeThreadHistoryCursor already guarantees p is a non-negative integer.
-  return Math.min(cursor.p, items.length);
+  // Rollback can hide the anchor and shift every newer row's visible position.
+  const ordinal = cursor.o;
+  if (ordinal !== undefined) {
+    const boundary = items.findIndex(
+      (row) =>
+        row.visibility === "local" &&
+        String(row.sourceThreadId) === cursor.st &&
+        row.item.ordinal !== undefined &&
+        (row.item.ordinal > ordinal ||
+          (row.item.ordinal === ordinal && String(row.sourceItemId) >= cursor.si)),
+    );
+    return boundary === -1 ? items.length : boundary;
+  }
+  // Inclusive deferred cursors carry source ordinals. Older history cursors carry positions.
+  const byPosition = items.findIndex((row) =>
+    cursor.inclusive
+      ? String(row.sourceThreadId) === cursor.st && (row.item.ordinal ?? row.position) > cursor.p
+      : row.position >= cursor.p,
+  );
+  return byPosition === -1 ? items.length : byPosition;
 }
+
+/**
+ * Older pages use `OLDER_THREAD_HISTORY_PAGE_POLICY`, and a page on the way to
+ * `throughEntryId` takes the jump policy. Callers that re-bound a page must reuse
+ * this policy or they drop the target again.
+ */
+export function olderHistoryPagePolicy<Row extends HistoryRow>(input: {
+  readonly items: ReadonlyArray<Row>;
+  readonly cursor: string;
+  readonly policy?: ThreadHistoryPagePolicy | undefined;
+  readonly throughEntryId?: string | undefined;
+}): ThreadHistoryPagePolicy {
+  const policy = input.policy ?? OLDER_THREAD_HISTORY_PAGE_POLICY;
+  if (input.throughEntryId === undefined) return policy;
+  const anchorIndex = findCursorEndIndex(input.items, decodeThreadHistoryCursor(input.cursor));
+  const targetIndex = input.items.findIndex(
+    (row) => (row.item.messageId ?? row.item.id) === input.throughEntryId,
+  );
+  if (targetIndex < 0 || targetIndex >= anchorIndex) return policy;
+  // The page stops at the user turn that holds the target.
+  const turns = input.items
+    .slice(targetIndex, anchorIndex)
+    .filter((row) => isThreadHistoryUserTurn(row.item)).length;
+  return {
+    ...THREAD_HISTORY_JUMP_PAGE_POLICY,
+    maxUserTurns: turns + (isThreadHistoryUserTurn(input.items[targetIndex]!.item) ? 0 : 1),
+  };
+}
+
+const THREAD_HISTORY_DETACHED_USER_TURN_LIMIT = 20;
+/** A jump target closer to the cursor than this loads with the rows between them. */
+export const THREAD_HISTORY_DETACH_MIN_ROWS = 1_000;
+/** How far past a jump target its page runs. Under the page's row bound, so the page reaches back to it. */
+export const THREAD_HISTORY_DETACHED_LEAD_ROWS = 350;
+/** As far as turns go: the page's turn bound less the turns it keeps before the target. */
+export const THREAD_HISTORY_DETACHED_LEAD_TURNS = THREAD_HISTORY_DETACHED_USER_TURN_LIMIT - 3;
+/** Where the page ends when the lead does not fit. Fewer than the smallest page holds. */
+export const THREAD_HISTORY_DETACHED_TRAILING_ROWS = 30;
+/**
+ * A stretch with no user turn pages by `maxItems`, which is a screenful. A page around a
+ * jump target is the only one loaded there, so it holds what a page with a turn does.
+ */
+export const THREAD_HISTORY_DETACHED_PAGE_POLICY: ThreadHistoryPagePolicy = {
+  ...THREAD_HISTORY_PAGE_POLICY,
+  maxUserTurns: THREAD_HISTORY_DETACHED_USER_TURN_LIMIT,
+  maxItems: THREAD_HISTORY_PAGE_POLICY.maxTurnItems,
+  trimUnmatchedTurn: false,
+};
 
 export function selectHistoryPageFromCursor<Row extends HistoryRow>(input: {
   readonly items: ReadonlyArray<Row>;
@@ -307,42 +568,47 @@ export function selectHistoryPageFromCursor<Row extends HistoryRow>(input: {
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly rowEncodedBytes?: ((row: Row) => number) | undefined;
   readonly throughEntryId?: string | undefined;
+  /** Where the page ends in `items`. Set when `items` can lack the cursor's row. */
+  readonly exclusiveEndIndex?: number | undefined;
+  /** Set when `items` holds only the newest part of the history. */
+  readonly prefix?: ThreadHistoryPrefix | undefined;
 }): SelectTimelinePageResult<Row> {
   const decoded = decodeThreadHistoryCursor(input.cursor);
-  const anchorIndex = findCursorIndex(input.items, decoded);
-  let policy = input.policy ?? {
-    ...THREAD_HISTORY_PAGE_POLICY,
-    maxUserTurns: OLDER_THREAD_USER_TURN_LIMIT,
-  };
-  if (input.throughEntryId !== undefined) {
-    const targetIndex = input.items.findIndex(
-      (row) => (row.item.messageId ?? row.item.id) === input.throughEntryId,
-    );
-    if (targetIndex >= 0 && targetIndex < anchorIndex) {
-      // A search jump can combine two pages, but never grow into an unbounded read.
-      const turns = input.items
-        .slice(targetIndex, anchorIndex)
-        .filter((row) => isThreadHistoryUserTurn(row.item)).length;
-      policy = {
-        ...policy,
-        maxUserTurns: Math.min(
-          OLDER_THREAD_USER_TURN_LIMIT * 2,
-          Math.max(
-            OLDER_THREAD_USER_TURN_LIMIT,
-            turns + (isThreadHistoryUserTurn(input.items[targetIndex]!.item) ? 0 : 1),
-          ),
-        ),
-        maxItems: policy.maxItems * 2,
-      };
-    }
-  }
   return selectOlderTimelinePage({
     items: input.items,
-    exclusiveEndIndex: anchorIndex,
+    exclusiveEndIndex: input.exclusiveEndIndex ?? findCursorEndIndex(input.items, decoded),
     snapshotSequence: input.snapshotSequence,
     ...(input.rowEncodedBytes === undefined ? {} : { rowEncodedBytes: input.rowEncodedBytes }),
-    policy,
+    policy: olderHistoryPagePolicy(input),
+    prefix: input.prefix,
   });
+}
+
+/**
+ * Row and byte budgets can split a turn between an interrupt result and its
+ * older request. Clients read a superseded result without a request as a
+ * legacy steer and hide it, so a page carries the requests its results need.
+ */
+export function missingInterruptRequests<Row extends HistoryRow>(
+  items: ReadonlyArray<Row>,
+  page: ReadonlyArray<Pick<HistoryRow, "item" | "sourceThreadId" | "sourceItemId" | "position">>,
+): Row[] {
+  const runs = new Set<string>();
+  for (const row of page) {
+    if (row.item.type === "run_interrupt_result" && row.item.runId != null)
+      runs.add(row.item.runId);
+  }
+  for (const row of page) {
+    if (row.item.type === "run_interrupt_request" && row.item.runId != null)
+      runs.delete(row.item.runId);
+  }
+  if (runs.size === 0) return [];
+  return items.filter(
+    (row) =>
+      row.item.type === "run_interrupt_request" &&
+      row.item.runId != null &&
+      runs.has(row.item.runId),
+  );
 }
 
 function isLocalProjectedRow(
@@ -352,13 +618,30 @@ function isLocalProjectedRow(
   return row.visibility === "local" || String(row.sourceThreadId) === String(projection.thread.id);
 }
 
-/**
- * Visibility for superseded `run_interrupt_result` rows depends on a matching
- * `run_interrupt_request` in `turnItems`. Keep every small request item from the
- * full projection even when it sits outside the recent visible window, so a
- * later history page that introduces the matching result still has the request
- * available for live attempt/run reducers.
- */
+function pendingRequestIdsOf(
+  projection: Pick<OrchestrationV2ThreadProjection, "runtimeRequests">,
+): ReadonlySet<string> {
+  return new Set(
+    projection.runtimeRequests
+      .filter((request) => request.status === "pending")
+      .map((request) => String(request.id)),
+  );
+}
+
+// Clients build the answer panel of an open question or approval from its row,
+// and a run that kept working pushes that row out of the newest turns.
+function isRetainedDependency(
+  item: OrchestrationV2TurnItem,
+  pendingRequestIds: ReadonlySet<string>,
+): boolean {
+  return (
+    item.type === "run_interrupt_request" ||
+    ((item.type === "user_input_request" || item.type === "approval_request") &&
+      pendingRequestIds.has(String(item.requestId)))
+  );
+}
+
+/** Retain small requests outside the visible window; later result pages still need them for attempt/run reducers. */
 function retainedInterruptRequestTurnItems(
   projection: OrchestrationV2ThreadProjection,
   visible: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
@@ -370,12 +653,12 @@ function retainedInterruptRequestTurnItems(
     }
   }
 
+  const pendingRequestIds = pendingRequestIdsOf(projection);
   const retained: OrchestrationV2TurnItem[] = [];
   for (const item of projection.turnItems) {
-    if (item.type !== "run_interrupt_request") {
+    if (!isRetainedDependency(item, pendingRequestIds)) {
       continue;
     }
-    // Already covered by local turnItems for the visible window.
     if (visibleLocalIds.has(String(item.id))) {
       continue;
     }
@@ -388,16 +671,7 @@ function localTurnItemsForVisibleWindow(
   projection: OrchestrationV2ThreadProjection,
   visible: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
 ): OrchestrationV2TurnItem[] {
-  const localIds = new Set<string>();
-  for (const row of visible) {
-    if (isLocalProjectedRow(projection, row)) {
-      localIds.add(String(row.sourceItemId));
-    }
-  }
-  if (localIds.size === 0) {
-    return [];
-  }
-  return projection.turnItems.filter((item) => localIds.has(String(item.id)));
+  return visible.filter((row) => isLocalProjectedRow(projection, row)).map((row) => row.item);
 }
 
 function messagesForBoundedProjection(
@@ -434,15 +708,13 @@ function messagesForBoundedProjection(
     (message) =>
       retainedMessageIds.has(String(message.id)) ||
       (message.runId !== null && retainedRunIds.has(String(message.runId))) ||
-      message.delegatedCompletion !== undefined,
+      message.delegatedCompletion !== undefined ||
+      // Keep the workflow script outside the history window; clients use it to open the coordinator thread.
+      message.workflowScript === true,
   );
 }
 
-/**
- * Max local turn ordinal over the authoritative full projection turnItems.
- * Used as a cheap partial-timeline watermark so old missing turn-item updates
- * cannot append newest when the bounded window has no local rows.
- */
+/** Watermark prevents old missing updates from appending newest when bounded windows lack local rows. */
 export function computeLatestLocalTurnOrdinal(
   turnItems: ReadonlyArray<{ readonly ordinal: number }>,
 ): number | null {
@@ -455,10 +727,6 @@ export function computeLatestLocalTurnOrdinal(
   return latest;
 }
 
-/**
- * Encoded timeline contribution for a bounded snapshot: visible rows plus the
- * duplicated local turnItems and any retained interrupt-request dependencies.
- */
 export function boundedTimelineEncodedBytes(input: {
   readonly visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
@@ -473,10 +741,6 @@ export function boundedTimelineEncodedBytes(input: {
   return total;
 }
 
-/**
- * Builds a partial thread projection with full control-plane arrays and a
- * bounded recent timeline window plus matching local turnItems.
- */
 export function buildBoundedThreadProjection(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly snapshotSequence: number;
@@ -484,23 +748,37 @@ export function buildBoundedThreadProjection(input: {
 }): BoundedProjectionResult {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
+  const runOrdinals = new Map(input.projection.runs.map((run) => [run.id, run.ordinal]));
+  let latestTodoList: (typeof input.projection.plans)[number] | undefined;
+  let latestTodoListOrdinal = -1;
+  for (const plan of input.projection.plans) {
+    const ordinal = plan.runId === null ? undefined : runOrdinals.get(plan.runId);
+    if (
+      plan.kind === "todo_list" &&
+      plan.status !== "superseded" &&
+      ordinal !== undefined &&
+      ordinal >= latestTodoListOrdinal
+    ) {
+      latestTodoList = plan;
+      latestTodoListOrdinal = ordinal;
+    }
+  }
   const controlProjection = {
     ...input.projection,
-    plans: input.projection.plans.filter((plan) => plan.status === "active"),
+    plans: input.projection.plans.filter(
+      (plan) => plan.status === "active" || plan.id === latestTodoList?.id,
+    ),
     contextHandoffs: input.projection.contextHandoffs.filter(
       (handoff) => handoff.status === "pending" || handoff.status === "ready",
     ),
   };
   const latestLocalTurnOrdinal = computeLatestLocalTurnOrdinal(input.projection.turnItems);
 
-  // Reserve bytes for small interrupt-request dependencies that may sit outside
-  // the recent window but are required for visibility of results inside it.
   const dependencyReserve = (() => {
-    // Upper bound: all request items in the full projection. Window selection
-    // uses this reserve so the final contribution stays under the cap.
     let reserve = 0;
+    const pendingRequestIds = pendingRequestIdsOf(controlProjection);
     for (const item of controlProjection.turnItems) {
-      if (item.type === "run_interrupt_request") {
+      if (isRetainedDependency(item, pendingRequestIds)) {
         reserve += bytesOfJson(item);
       }
     }
@@ -512,16 +790,12 @@ export function buildBoundedThreadProjection(input: {
     turnItems: [],
     visibleTurnItems: [],
   });
+  // Control state cannot be paged, so the window keeps half the budget; dependency cards take their reserve from that half.
   const windowBudget = Math.max(
-    0,
+    Math.max(policy.maxEncodedBytes / 2 - dependencyReserve, 0),
     policy.maxEncodedBytes - dependencyReserve - controlBytes - 1_024,
   );
-  const windowPolicy: ThreadHistoryPagePolicy = {
-    maxUserTurns: policy.maxUserTurns,
-    maxItems: policy.maxItems,
-    // Zero still admits the first row via the at-least-one rule.
-    maxEncodedBytes: windowBudget,
-  };
+  const windowPolicy: ThreadHistoryPagePolicy = { ...policy, maxEncodedBytes: windowBudget };
 
   const window = selectRecentTimelineWindow({
     items: controlProjection.visibleTurnItems,
@@ -553,9 +827,14 @@ export function buildBoundedThreadProjection(input: {
     turnItems.flatMap((item) => (item.type === "handoff" ? [String(item.contextHandoffId)] : [])),
   );
   const plans = input.projection.plans
-    .filter((plan) => plan.status === "active" || visiblePlanIds.has(String(plan.id)))
+    .filter(
+      (plan) =>
+        plan.status === "active" ||
+        plan.id === latestTodoList?.id ||
+        visiblePlanIds.has(String(plan.id)),
+    )
     .map((plan) =>
-      plan.status === "active"
+      plan.status === "active" || plan.id === latestTodoList?.id
         ? plan
         : plan.kind === "proposed_plan"
           ? { ...plan, markdown: "", detailInTurnItem: true as const }
@@ -586,12 +865,6 @@ export function buildBoundedThreadProjection(input: {
     projection,
     historyCursor: window.nextCursor,
     hasMoreHistory: window.hasMoreHistory,
-    // Always from the full projection so inherited-only windows still carry a
-    // watermark for partial live reducers.
     latestLocalTurnOrdinal,
-    // Adding timeline rows and historical summaries cannot shrink control state.
-    // Avoid serializing the whole timeline when control state already exceeds the cap.
-    payloadBudgetExceeded:
-      controlBytes > policy.maxEncodedBytes || bytesOfJson(projection) > policy.maxEncodedBytes,
   };
 }

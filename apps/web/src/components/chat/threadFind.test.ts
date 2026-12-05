@@ -1,11 +1,32 @@
 import { describe, expect, it } from "vite-plus/test";
-import { formatThreadFindCount, stepThreadFindIndex } from "./threadFind";
+import { nextThreadFindAnnouncement, type ThreadFindAnnouncement } from "./threadFind";
 
-describe("thread find navigation", () => {
-  it("clamps, wraps, and formats positions", () => {
-    expect(stepThreadFindIndex(2, 3, 1)).toBe(0);
-    expect(stepThreadFindIndex(0, 3, -1)).toBe(2);
-    expect(formatThreadFindCount(4, 2)).toBe("2/2");
-    expect(formatThreadFindCount(0, 0)).toBe("0/0");
+type Step = Omit<ThreadFindAnnouncement, "provisional"> & { readonly provisional?: boolean };
+
+function replay(steps: readonly Step[]) {
+  let current: ThreadFindAnnouncement | null = null;
+  const spoken: string[] = [];
+  for (const step of steps) {
+    const next = nextThreadFindAnnouncement(current, { provisional: false, ...step });
+    if (next.text !== (current?.text ?? "")) spoken.push(next.text);
+    current = next;
+  }
+  return spoken;
+}
+
+describe("nextThreadFindAnnouncement", () => {
+  it("speaks each settled search or step once and stays silent through streamed refreshes", () => {
+    expect(
+      replay([
+        { navigationId: 1, text: "Searching…", settled: true, provisional: true },
+        { navigationId: 1, text: "1/…", settled: false },
+        { navigationId: 1, text: "1/3", settled: true },
+        { navigationId: 1, text: "1/…", settled: false },
+        { navigationId: 1, text: "1/4", settled: true },
+        { navigationId: 2, text: "1/4", settled: false },
+        { navigationId: 2, text: "2/4", settled: true },
+        { navigationId: 2, text: "2/5", settled: true },
+      ]),
+    ).toEqual(["Searching…", "1/3", "2/4"]);
   });
 });

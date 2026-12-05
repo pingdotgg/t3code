@@ -1,10 +1,14 @@
+import {
+  trimOptionalString,
+  normalizeRefName,
+} from "@t3tools/source-control-core/server/pullRequestUtils";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 export interface NormalizedAzureDevOpsPullRequestRecord {
@@ -13,6 +17,7 @@ export interface NormalizedAzureDevOpsPullRequestRecord {
   readonly url: string;
   readonly baseRefName: string;
   readonly headRefName: string;
+  readonly headSha?: string;
   readonly state: "open" | "closed" | "merged";
   readonly isDraft?: boolean;
   readonly isCrossRepository: boolean;
@@ -36,11 +41,15 @@ const AzureDevOpsPullRequestSchema = Schema.Struct({
       ),
     }),
   ),
-  sourceRefName: TrimmedNonEmptyString,
-  targetRefName: TrimmedNonEmptyString,
+  sourceRefName: GitRefName,
+  targetRefName: GitRefName,
+  /** The source branch's tip as of Azure's last merge evaluation: the pull request's head. */
+  lastMergeSourceCommit: Schema.optional(
+    Schema.NullOr(Schema.Struct({ commitId: Schema.optional(Schema.NullOr(Schema.String)) })),
+  ),
   status: Schema.String,
   isDraft: Schema.optional(Schema.Boolean),
-  /** The fork the head branch lives in. `az` prints `null` for a pull request from the same repo. */
+  /** `az` prints `null` for a pull request from the same repo. */
   forkSource: Schema.optional(Schema.Unknown),
   creationDate: Schema.optional(Schema.OptionFromNullOr(Schema.DateTimeUtcFromString)),
   closedDate: Schema.optional(Schema.OptionFromNullOr(Schema.DateTimeUtcFromString)),
@@ -54,15 +63,6 @@ const AzureDevOpsPullRequestSchema = Schema.Struct({
     }),
   ),
 });
-
-function trimOptionalString(value: string | null | undefined): string | null {
-  const trimmed = value?.trim() ?? "";
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function normalizeRefName(refName: string): string {
-  return refName.trim().replace(/^refs\/heads\//, "");
-}
 
 function normalizeAzureDevOpsPullRequestState(status: string): "open" | "closed" | "merged" {
   switch (status.trim().toLowerCase()) {
@@ -79,11 +79,6 @@ function encodeAzureDevOpsPathSegment(segment: string): string {
   return encodeURIComponent(segment);
 }
 
-/**
- * The organization root a REST url belongs to, which is where a browser url has to be hung when
- * Azure answered with neither a web link nor a repository url. Read from what Azure returned
- * rather than from the local remote, whose shape varies.
- */
 function azureDevOpsOrganizationBaseFromRestApiUrl(
   value: string | null | undefined,
 ): string | null {
@@ -116,12 +111,6 @@ function azureDevOpsOrganizationBaseFromRestApiUrl(
   }
 }
 
-/**
- * Where a pull request lives in a browser. Azure answers with a web link when asked for one and
- * otherwise leaves it to be assembled, so all three routes are tried in the order they can be
- * trusted. Takes plain fields so both the source control provider and the pull requests page
- * can share it.
- */
 export function azureDevOpsPullRequestWebUrl(input: {
   readonly pullRequestId: number;
   readonly webLink?: string | null | undefined;
@@ -169,6 +158,7 @@ function normalizeAzureDevOpsPullRequestRecord(
   raw: Schema.Schema.Type<typeof AzureDevOpsPullRequestSchema>,
 ): NormalizedAzureDevOpsPullRequestRecord {
   const state = normalizeAzureDevOpsPullRequestState(raw.status);
+  const headSha = trimOptionalString(raw.lastMergeSourceCommit?.commitId);
   const terminalAt = Option.match(raw.closedDate ?? Option.none(), {
     onNone: () => null,
     onSome: DateTime.formatIso,
@@ -179,6 +169,7 @@ function normalizeAzureDevOpsPullRequestRecord(
     url: normalizeAzureDevOpsPullRequestUrl(raw),
     baseRefName: normalizeRefName(raw.targetRefName),
     headRefName: normalizeRefName(raw.sourceRefName),
+    ...(headSha ? { headSha } : {}),
     state,
     ...(raw.isDraft === true ? { isDraft: true } : {}),
     isCrossRepository: raw.forkSource != null,

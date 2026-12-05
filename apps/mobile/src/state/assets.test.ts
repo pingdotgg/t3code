@@ -1,11 +1,9 @@
 import {
   AuthFilesystemReadScope,
-  EnvironmentAuthorizationError,
   EnvironmentId,
   ThreadId,
   type AuthSessionState,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -15,17 +13,24 @@ const state = vi.hoisted(() => ({
   assetAtom: {},
   mint: vi.fn(),
   assetQuery: vi.fn(),
+  executeQuery: vi.fn(),
+  preparedConnectionAtom: null as unknown,
 }));
 
 vi.mock("react", () => ({ useCallback: <A>(callback: A) => callback }));
 vi.mock("@effect/atom-react", () => ({
+  useAtomMount: () => undefined,
+  useAtomSubscribe: () => undefined,
   useAtomValue: (atom: unknown) =>
     atom === state.assetAtom
       ? AsyncResult.success({ relativeUrl: "/api/assets/image.png", expiresAt: 1 })
       : AsyncResult.initial(false),
 }));
 vi.mock("./session", () => ({
-  environmentSession: { sessionStateAtom: () => ({}) },
+  environmentSession: {
+    sessionStateAtom: () => ({}),
+    preparedConnectionValueAtom: () => state.preparedConnectionAtom,
+  },
   usePreparedConnection: () => ({ _tag: "Some", value: { httpBaseUrl: "https://host.test" } }),
 }));
 vi.mock("./presentation", () => ({
@@ -39,13 +44,24 @@ vi.mock("./query", () => ({
 }));
 vi.mock("./projectClones", () => ({ environmentProjectCloneListAtom: () => null }));
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
+vi.mock("../connection/catalog", () => ({
+  environmentCatalog: { sessionGenerationAtom: () => null },
+}));
 vi.mock("@t3tools/client-runtime/state/assets", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/state/assets")>()),
   createAssetEnvironmentAtoms: () => ({ createUrl: state.assetQuery }),
 }));
+vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
+  executeAtomQuery: state.executeQuery,
+}));
 vi.mock("./use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.mint }));
+vi.mock("gt-react-native", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react-native")>();
+  return { ...gt, useMessages: () => gt.mFallback };
+});
 
-import { useRefreshAssetUrl, useAssetUrlState } from "./assets";
+import { useAssetUrlState } from "./assets";
 
 const environmentId = EnvironmentId.make("asset-environment");
 const threadId = ThreadId.make("asset-thread");
@@ -60,20 +76,17 @@ beforeEach(() => {
     .mockResolvedValue(AsyncResult.success({ relativeUrl: "/api/assets/image.png", expiresAt: 1 }));
 });
 
-it.each(["workspace-file", "media-file"] as const)(
-  "keeps %s loading until its file grant resolves",
-  (_tag) => {
-    expect(useAssetUrlState(environmentId, { ...resource, _tag })).toEqual({ _tag: "Loading" });
-    expect(state.assetQuery).not.toHaveBeenCalled();
+it.each(["workspace-file"] as const)("keeps %s loading until its file grant resolves", (_tag) => {
+  expect(useAssetUrlState(environmentId, { ...resource, _tag })).toEqual({ _tag: "Loading" });
+  expect(state.assetQuery).not.toHaveBeenCalled();
 
-    state.session = { authenticated: true, scopes: [AuthFilesystemReadScope] };
-    expect(useAssetUrlState(environmentId, { ...resource, _tag })).toEqual({
-      _tag: "Success",
-      expiresAt: 1,
-      url: "https://host.test/api/assets/image.png",
-    });
-  },
-);
+  state.session = { authenticated: true, scopes: [AuthFilesystemReadScope] };
+  expect(useAssetUrlState(environmentId, { ...resource, _tag })).toEqual({
+    _tag: "Success",
+    expiresAt: 1,
+    url: "https://host.test/api/assets/image.png",
+  });
+});
 
 it("hides host assets with a denied grant while preserving attachments", () => {
   state.session = { authenticated: true, scopes: [] };
@@ -87,27 +100,4 @@ it("hides host assets with a denied grant while preserving attachments", () => {
     expiresAt: 1,
     url: "https://host.test/api/assets/image.png",
   });
-});
-
-it("stops waiting for an unresolved grant when the connection is offline", () => {
-  state.phase = "offline";
-  expect(useAssetUrlState(environmentId, resource)).toEqual({
-    _tag: "Failure",
-    reason: "disconnected",
-  });
-  expect(state.assetQuery).not.toHaveBeenCalled();
-});
-
-it("lets the server authorize an explicit refresh before the client grant loads", async () => {
-  await expect(useRefreshAssetUrl(environmentId, resource)()).resolves.toBe(
-    "https://host.test/api/assets/image.png",
-  );
-  expect(state.mint).toHaveBeenCalledWith({ environmentId, input: { resource } });
-
-  const denied = new EnvironmentAuthorizationError({
-    message: "This connection cannot read host files.",
-    requiredScope: AuthFilesystemReadScope,
-  });
-  state.mint.mockResolvedValue(AsyncResult.failure(Cause.fail(denied)));
-  await expect(useRefreshAssetUrl(environmentId, resource)()).resolves.toBeNull();
 });

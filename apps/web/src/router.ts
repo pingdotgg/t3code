@@ -1,15 +1,13 @@
 import { createRouter, RouterHistory } from "@tanstack/react-router";
 
+import { observeNavigationBlockers } from "./lib/navigationBlockers";
 import { routeTree } from "./routeTree.gen";
 
 export function getRouter(history: RouterHistory) {
   return createRouter({
     routeTree,
-    history,
+    history: observeNavigationBlockers(history),
     context: {},
-    // Route components are split chunks (autoCodeSplitting in vite.config);
-    // fetching them on hover/focus intent hides the load from the first
-    // settings or pull-request navigation.
     defaultPreload: "intent",
   });
 }

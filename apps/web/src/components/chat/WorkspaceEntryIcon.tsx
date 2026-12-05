@@ -1,11 +1,12 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { useMessages } from "gt-react";
 
 import { useFileMetadata } from "../../hooks/useFileMetadata";
+import { TooltipPath } from "../ui/tooltip";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
-/** Path chips share metadata queries across messages and the composer. A file
- * icon is neutral while the environment is offline or the path is unknown. */
 export function WorkspaceEntryIcon(props: {
   path: string;
   environmentId?: EnvironmentId | null | undefined;
@@ -30,12 +31,14 @@ export function WorkspaceEntryTooltip(props: {
   cwd?: string | undefined;
 }) {
   const metadata = useFileMetadata(props.environmentId, props.path, props.cwd);
+  const messages = useMessages();
+  const locale = useFormattingLocale();
   return (
     <>
-      {props.label ?? props.path}
+      <TooltipPath>{props.label ?? props.path}</TooltipPath>
       {metadata?.byteLength === undefined
         ? null
-        : ` · ${formatAttachmentSize(metadata.byteLength)}`}
+        : ` · ${formatAttachmentSize(metadata.byteLength, messages, locale)}`}
     </>
   );
 }

@@ -2,18 +2,19 @@
 import * as NodeHttp2 from "node:http2";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
-
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Undici from "undici";
 import { afterAll, afterEach, beforeAll, describe, expect } from "vite-plus/test";
 
-import { builtinFetchUsesHttp2, installHttp1FetchDispatcher } from "./outboundHttp.ts";
+import {
+  builtinFetchUsesHttp2,
+  ignoreMacosTypeOfServiceEinval,
+  installHttp1FetchDispatcher,
+} from "./outboundHttp.ts";
 
-// Test-only self-signed P-256 certificate for 127.0.0.1, valid until 2126; not a
-// secret. Node cannot mint X.509 certificates without a library, and a local
-// server only offers h2 over ALPN, which needs TLS.
+// Non-secret, self-signed 127.0.0.1 certificate, valid until 2126; ALPN h2 requires TLS.
 const TEST_KEY = `-----BEGIN PRIVATE KEY-----
 MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg3EwCztQysKTvzdcR
 g0LWq+axzUd4tHi9PyMdqh7PlGShRANCAARfQpoLgv/tOsHWCLriDza7Ruaey2b7
@@ -34,8 +35,6 @@ A+Ke/q0rNPya3fjQa9O5B+kCIQC1SfmdNaFcNJ4JINlus4FfrRnfKiADS2MIJR9f
 -----END CERTIFICATE-----
 `;
 
-// An h2-capable origin, like api.github.com, that answers with the HTTP
-// version the client negotiated.
 const server = NodeHttp2.createSecureServer(
   { allowHTTP1: true, key: TEST_KEY, cert: TEST_CERT },
   (request, response) => response.end(request.httpVersion),
@@ -43,6 +42,7 @@ const server = NodeHttp2.createSecureServer(
 let origin = "";
 const defaultCaCertificates = NodeTls.getCACertificates("default");
 const defaultDispatcher = Undici.getGlobalDispatcher();
+const defaultAttemptTimeout = NodeNet.getDefaultAutoSelectFamilyAttemptTimeout();
 
 beforeAll(async () => {
   NodeTls.setDefaultCACertificates([...defaultCaCertificates, TEST_CERT]);
@@ -52,6 +52,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   Undici.setGlobalDispatcher(defaultDispatcher);
+  NodeNet.setDefaultAutoSelectFamilyAttemptTimeout(defaultAttemptTimeout);
 });
 
 afterAll(async () => {
@@ -61,7 +62,6 @@ afterAll(async () => {
 
 const versionViaGlobalDispatcher = async () => (await Undici.request(origin)).body.text();
 
-// Node's built-in fetch, the path the server's own requests take.
 const versionViaBuiltinFetch = () =>
   HttpClient.get(origin).pipe(
     Effect.flatMap((response) => response.text),
@@ -70,21 +70,18 @@ const versionViaBuiltinFetch = () =>
 
 describe("installHttp1FetchDispatcher", () => {
   it("makes the global dispatcher negotiate HTTP/1.1 and keeps the env proxy agent", async () => {
-    // undici 8's default agent, the one Node 26's fetch uses.
     Undici.setGlobalDispatcher(new Undici.Agent());
     expect(await versionViaGlobalDispatcher()).toBe("2.0");
 
     installHttp1FetchDispatcher();
     expect(await versionViaGlobalDispatcher()).toBe("1.1");
 
-    // Node installs this agent for --use-env-proxy; replacing it would drop the proxy.
     Undici.setGlobalDispatcher(new Undici.EnvHttpProxyAgent());
     installHttp1FetchDispatcher();
     expect(Undici.getGlobalDispatcher()).toBeInstanceOf(Undici.EnvHttpProxyAgent);
   });
 
-  // Only a runtime that bundles undici 8 (Node 26+) offers h2 through the
-  // built-in fetch, so only there can this prove fetch reads the new dispatcher.
+  // Only bundled undici 8 (Node 26+) offers fetch h2 and can prove dispatcher replacement.
   it.effect.runIf(builtinFetchUsesHttp2(process.versions.undici))(
     "moves the built-in fetch off HTTP/2",
     () =>
@@ -94,4 +91,28 @@ describe("installHttp1FetchDispatcher", () => {
         expect(yield* versionViaBuiltinFetch()).toBe("1.1");
       }),
   );
+});
+
+describe("ignoreMacosTypeOfServiceEinval", () => {
+  const errnoError = (code: string) =>
+    Object.assign(new Error(`setTypeOfService ${code}`), { code, syscall: "setTypeOfService" });
+
+  it("swallows only an Error with code EINVAL on macOS", () => {
+    let error: unknown = errnoError("EINVAL");
+    const prototype = {
+      setTypeOfService(this: NodeNet.Socket, _typeOfService: number): NodeNet.Socket {
+        throw error;
+      },
+    };
+    ignoreMacosTypeOfServiceEinval("darwin", prototype);
+
+    const socket = new NodeNet.Socket();
+    expect(prototype.setTypeOfService.call(socket, 0)).toBe(socket);
+
+    error = errnoError("EPERM");
+    expect(() => prototype.setTypeOfService.call(socket, 0)).toThrow(error);
+
+    error = { code: "EINVAL" };
+    expect(() => prototype.setTypeOfService.call(socket, 0)).toThrow();
+  });
 });

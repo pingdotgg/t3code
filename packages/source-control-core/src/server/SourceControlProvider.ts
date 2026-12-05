@@ -27,7 +27,6 @@ export interface SourceControlProviderContext {
   readonly provider: SourceControlProviderInfo;
   readonly remoteName: string;
   readonly remoteUrl: string;
-  /** An explicit web authority can disambiguate Forgejo logins sharing an SSH alias. */
   readonly requestedHost?: string;
 }
 
@@ -40,10 +39,22 @@ export interface SourceControlRefSelector {
 const MAX_ERROR_TRANSPORT_VALUE_LENGTH = 256;
 
 /**
- * Sanitizes user-provided source-control identifiers before attaching them to
- * contract errors. This is intentionally narrower than request validation: it
- * only strips URL secrets and bounds diagnostic values sent over transport.
+ * The fixed product text a provider failure carries for the user, if it has one. Any other
+ * detail may be upstream response text, so callers show a generic message instead.
  */
+export function userFacingSourceControlDetail(cause: unknown): string | undefined {
+  return typeof cause === "object" &&
+    cause !== null &&
+    "userFacingDetail" in cause &&
+    typeof cause.userFacingDetail === "string"
+    ? cause.userFacingDetail
+    : undefined;
+}
+
+export function repositoryNotFoundDetail(repository: string): string {
+  return `Repository ${transportSafeSourceControlErrorValue(repository)} was not found. Check the owner and name and try again.`;
+}
+
 export function transportSafeSourceControlErrorValue(value: string): string {
   let printable = "";
   for (const character of value) {
@@ -60,11 +71,19 @@ export function transportSafeSourceControlErrorValue(value: string): string {
     url.search = "";
     url.hash = "";
     safe = url.toString();
-  } catch {
-    // Plain repository and change-request identifiers are not URLs.
+  } catch {}
+
+  if (safe.length <= MAX_ERROR_TRANSPORT_VALUE_LENGTH) {
+    return safe;
   }
 
-  return safe.slice(0, MAX_ERROR_TRANSPORT_VALUE_LENGTH);
+  let end = MAX_ERROR_TRANSPORT_VALUE_LENGTH;
+  const before = safe.charCodeAt(end - 1);
+  const after = safe.charCodeAt(end);
+  if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) {
+    end -= 1;
+  }
+  return safe.slice(0, end);
 }
 
 export function parseSourceControlOwnerRef(
@@ -94,15 +113,15 @@ export function sourceControlRefFromInput(input: {
   return input.source ?? parseSourceControlOwnerRef(input.headSelector);
 }
 
-/** The repository path a remote URL names (`owner/name`, or deeper for nested groups). */
 export function repositoryPathFromRemoteUrl(url: string | null): string | null {
-  const trimmed = url?.trim() ?? "";
+  const remote = url?.trim() ?? "";
+  const trimmed = /^(?:ssh|https?|git):\/\//iu.test(remote) ? remote.split(/[?#]/u, 1)[0]! : remote;
   if (trimmed.length === 0) {
     return null;
   }
 
   const match =
-    /^(?:[^@/\s]+@[^:/\s]+:|(?:ssh|https?|git):\/\/[^/]+\/)((?:[^/\s]+\/)+[^/\s]+?)(?:\.git)?\/?$/iu.exec(
+    /^(?:[^@/:\s]+@[^:/\s]+:\/?|[^@:/\\\s]{2,}:(?!:)\/?|(?:ssh|https?|git):\/\/[^/\s]+\/)((?:[^/\s]+(?: +[^/\s]+)*\/)+[^/\s]+?(?: +[^/\s]+?)*)(?:\.git)?\/?$/iu.exec(
       trimmed,
     );
   const path = match?.[1]?.trim() ?? "";
@@ -113,34 +132,19 @@ export class SourceControlProvider extends Context.Service<
   SourceControlProvider,
   {
     readonly kind: SourceControlProviderKind;
-    /**
-     * How to look up a branch's change requests: which head selectors to ask about, and how many
-     * results to read per selector. The caller checks the owner against what comes back, so a
-     * host that cannot search `owner:branch` can drop those selectors without losing anything.
-     * Absent asks about every selector, reading 1 for the open lookup and 20 for any state.
-     */
+    /** The caller verifies owners, so hosts may drop unsupported `owner:branch` selectors. */
     readonly headBranchProbe?: (input: {
       readonly headSelectors: ReadonlyArray<string>;
       readonly state: "open" | "all";
+      /** `owner:branch` to read instead of bare names, when the caller knows the head's owner. */
+      readonly ownerHeadSelector?: string | undefined;
     }) => { readonly headSelectors: ReadonlyArray<string>; readonly limit: number };
-    /**
-     * The repository's change request template at `treeish`, for change request content
-     * generation to follow. Absent means the host has no template convention.
-     */
     readonly readChangeRequestTemplate?: (input: {
       readonly cwd: string;
       readonly treeish: string;
     }) => Effect.Effect<Option.Option<string>>;
-    /**
-     * The repository's `owner/name` from a remote URL, for a host whose remote paths can carry
-     * more than that (Forgejo's HTTP installation mount). Absent means the whole path.
-     */
+    /** Strip installation mounts from remote paths; absent means use the whole path. */
     readonly repositoryNameFromRemoteUrl?: (url: string) => string | null;
-    /**
-     * Fills in what a repository identity read from git cannot know, such as the browser URL of
-     * a host the remote URL does not name. `resolveContext` asks the registry which host (and
-     * base URL) serves a remote. Only consulted for identities this host may own.
-     */
     readonly refineRepositoryIdentity?: (input: {
       readonly identity: RepositoryIdentity;
       readonly resolveContext: (input: {
@@ -148,8 +152,53 @@ export class SourceControlProvider extends Context.Service<
         readonly context: SourceControlProviderContext;
       }) => Effect.Effect<SourceControlProviderContext | null, SourceControlProviderError>;
     }) => Effect.Effect<RepositoryIdentity, SourceControlProviderError>;
-    /** Optional capability for issue and change-request subjects. */
+    /**
+     * The web host serving a remote, for a host whose remote URL may not name it (an SSH alias
+     * for one of several servers). It answers for the context's `requestedHost` when the caller
+     * narrows to one. Absent, or null, means the remote's own host is the web host.
+     */
+    readonly resolveRemoteWebHost?: (input: {
+      readonly cwd: string;
+      readonly context: SourceControlProviderContext;
+      readonly resolveContext: (input: {
+        readonly cwd: string;
+        readonly context: SourceControlProviderContext;
+      }) => Effect.Effect<SourceControlProviderContext | null, SourceControlProviderError>;
+    }) => Effect.Effect<string | null, SourceControlProviderError>;
     readonly resolveLink?: ResolveSourceControlLink;
+    /**
+     * Whether `createChangeRequest` from `cwd` targets `repository`, the `owner/name` of the
+     * context's remote, for a host whose tools let configuration outside the remotes name another
+     * repository. Absent means it does.
+     */
+    readonly createsChangeRequestsIn?: (input: {
+      readonly cwd: string;
+      readonly context: SourceControlProviderContext;
+      readonly repository: string | null;
+    }) => Effect.Effect<boolean>;
+    /**
+     * Told when T3 records `baseBranch`, a branch name on the host, as the base `branch` was cut
+     * from, for a host whose own tools keep that in git config of their own.
+     */
+    readonly recordBranchBase?: (input: {
+      readonly cwd: string;
+      readonly branch: string;
+      readonly baseBranch: string;
+    }) => Effect.Effect<void>;
+    /** True when `createChangeRequest` opens the change request as a draft when asked. */
+    readonly createsDraftChangeRequests?: boolean;
+    /**
+     * The private companion of the checkout's repository, made when it has none. The branch of
+     * a private change request is pushed to `url` and never to the repository itself, which
+     * everyone can read. Absent on a host without private change requests.
+     */
+    readonly privateChangeRequestRemote?: (input: {
+      readonly cwd: string;
+      readonly context?: SourceControlProviderContext;
+    }) => Effect.Effect<
+      { readonly url: string; readonly repository: string },
+      SourceControlProviderError
+    >;
     readonly listChangeRequests: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;
@@ -157,6 +206,11 @@ export class SourceControlProvider extends Context.Service<
       readonly headSelector: string;
       readonly state: ChangeRequestState | "all";
       readonly limit?: number;
+      /**
+       * `owner/name` to search instead of the repository `createChangeRequest` targets. Only a
+       * host with `createsChangeRequestsIn` can target another repository, so others ignore it.
+       */
+      readonly repository?: string;
     }) => Effect.Effect<ReadonlyArray<ChangeRequest>, SourceControlProviderError>;
     readonly getChangeRequest: (input: {
       readonly cwd: string;
@@ -172,11 +226,17 @@ export class SourceControlProvider extends Context.Service<
       readonly headSelector: string;
       readonly title: string;
       readonly bodyFile: string;
+      /** Honored only by a provider with `createsDraftChangeRequests`. */
+      readonly draft?: boolean;
+      /** Asked only of a provider with `privateChangeRequestRemote`, which holds the head. */
+      readonly private?: boolean;
     }) => Effect.Effect<void, SourceControlProviderError>;
     readonly getRepositoryCloneUrls: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;
       readonly repository: string;
+      /** The host the repository is on. Without it, the checkout's host. */
+      readonly host?: string;
     }) => Effect.Effect<SourceControlRepositoryCloneUrls, SourceControlProviderError>;
     readonly createRepository: (input: {
       readonly cwd: string;

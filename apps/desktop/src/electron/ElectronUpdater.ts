@@ -1,12 +1,137 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Runs the same shell command electron-updater would, without blocking.
+import * as NodeChildProcess from "node:child_process";
+
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import { autoUpdater } from "electron-updater";
+import { AppImageUpdater, autoUpdater, DebUpdater } from "electron-updater";
 
 type AutoUpdater = typeof autoUpdater;
+type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
+
+// Electron holds the AppImage runtime's keepalive pipe and some files without O_CLOEXEC; a
+// relaunched AppImage inherits them, so old runtimes and FUSE mounts never exit. bash (AppRun
+// already needs it; dash cannot close multi-digit fds) closes them before exec'ing the AppImage.
+// -p skips BASH_ENV and exported functions in the helper only; the AppImage still receives both.
+const CLOSE_INHERITED_FDS_THEN_EXEC =
+  'for fd in /proc/self/fd/*; do fd=${fd##*/}; case $fd in *[!0-9]*|[012]) ;; *) eval "exec $fd>&-" ;; esac; done; exec "$@"';
+
+const relaunchWithoutInheritedDescriptors = (updater: AppImageUpdater) => {
+  const spawnLog = (AppImageUpdater.prototype as unknown as { spawnLog: SpawnLog }).spawnLog;
+  (updater as unknown as { spawnLog: SpawnLog }).spawnLog = function (cmd, args = [], ...rest) {
+    return spawnLog.call(
+      this,
+      "bash",
+      ["-p", "-c", CLOSE_INHERITED_FDS_THEN_EXEC, cmd, cmd, ...args],
+      ...rest,
+    );
+  };
+};
+
+interface DebUpdaterInternals {
+  readonly installerPath: string | null;
+  readonly downloadedUpdateHelper: { readonly downloadedFileInfo: unknown } | null;
+  quitAndInstallCalled: boolean;
+  readonly app: { relaunch: () => void };
+  readonly _logger: {
+    info: (message: string) => void;
+    warn: (message: string) => void;
+    error: (message: string) => void;
+  };
+  hasCommand: (cmd: string) => boolean;
+  detectPackageManager: (pms: Array<string>) => string;
+  runCommandWithSudoIfNeeded: (commandWithArgs: Array<string>) => string;
+  spawnSyncLog: (cmd: string, args?: Array<string>, env?: object) => string;
+  sanitizeEnvPath: (envPath: string) => string;
+  doInstall: (options: { readonly isForceRunAfter: boolean }) => boolean;
+}
+
+// DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
+// whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
+// quoting, PATH sanitizing) and runs it asynchronously instead.
+const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: Array<string>) => {
+  let resolved: { cmd: string; args: Array<string> } | undefined;
+  updater.spawnSyncLog = function (cmd, args = [], env) {
+    if (cmd === "command") return DebUpdater.prototype["spawnSyncLog"].call(this, cmd, args, env);
+    resolved = { cmd, args };
+    return "";
+  };
+  try {
+    updater.runCommandWithSudoIfNeeded(commandWithArgs);
+  } finally {
+    delete (updater as Partial<DebUpdaterInternals>).spawnSyncLog;
+  }
+  const { cmd, args } = resolved!;
+  updater._logger.info(`Executing: ${cmd} with args: ${args}`);
+  return new Promise<void>((resolve, reject) => {
+    const child = NodeChildProcess.spawn(cmd, args, {
+      env: { ...process.env, PATH: updater.sanitizeEnvPath(process.env.PATH ?? "") },
+      shell: true,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    child.stderr?.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.once("error", reject);
+    child.once("close", (status) => {
+      if (status === 0) return resolve();
+      updater._logger.error(stderr);
+      reject(new Error(`Command ${cmd} exited with code ${status}`));
+    });
+  });
+};
+
+const installDebInBackground = async (
+  updater: DebUpdaterInternals,
+  isSilent: boolean,
+  isForceRunAfter: boolean,
+) => {
+  if (updater.quitAndInstallCalled) return;
+  const installerPath = updater.installerPath;
+  if (installerPath === null || updater.downloadedUpdateHelper?.downloadedFileInfo == null) {
+    throw new Error("No update filepath provided, can't quit and install");
+  }
+  if (!updater.hasCommand("dpkg") && !updater.hasCommand("apt")) {
+    throw new Error("Neither dpkg nor apt command found. Cannot install .deb package.");
+  }
+  // Only the first command is recorded: the runner never throws, so upstream's fallback never runs.
+  let install: Array<string> | undefined;
+  DebUpdater.installWithCommandRunner(
+    updater.detectPackageManager(["dpkg", "apt"]) as "dpkg" | "apt",
+    installerPath,
+    (commandWithArgs) => {
+      install ??= commandWithArgs;
+    },
+    updater._logger,
+  );
+  updater.quitAndInstallCalled = true;
+  try {
+    await runWithSudoInBackground(updater, install!).catch((error) => {
+      if (install![0] !== "dpkg") throw error;
+      updater._logger.warn(String(error instanceof Error ? error.message : error));
+      updater._logger.warn(
+        "dpkg installation failed, trying to fix broken dependencies with apt-get",
+      );
+      return runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
+    });
+  } finally {
+    updater.quitAndInstallCalled = false;
+  }
+  // The package is installed; let electron-updater's own quitAndInstall relaunch and quit.
+  updater.doInstall = function ({ isForceRunAfter }) {
+    if (isForceRunAfter) this.app.relaunch();
+    return true;
+  };
+  try {
+    (updater as unknown as DebUpdater).quitAndInstall(isSilent, isForceRunAfter);
+  } finally {
+    delete (updater as Partial<DebUpdaterInternals>).doInstall;
+  }
+};
 
 export type ElectronUpdaterFeedUrl = Parameters<AutoUpdater["setFeedURL"]>[0];
 
@@ -80,49 +205,59 @@ export class ElectronUpdater extends Context.Service<
   }
 >()("@t3tools/desktop/electron/ElectronUpdater") {}
 
-/** @public Service construction is part of the canonical Effect module API. */
+/** @public */
 export const make = ElectronUpdater.of({
-  setFeedURL: (options) =>
-    Effect.suspend(() => {
+  setFeedURL: Effect.fn("ElectronUpdater.setFeedURL")(function (options) {
+    return Effect.suspend(() => {
       autoUpdater.setFeedURL(options);
       return Effect.void;
-    }),
-  setAutoDownload: (value) =>
-    Effect.suspend(() => {
+    });
+  }),
+  setAutoDownload: Effect.fn("ElectronUpdater.setAutoDownload")(function (value) {
+    return Effect.suspend(() => {
       autoUpdater.autoDownload = value;
       return Effect.void;
-    }),
-  setAutoInstallOnAppQuit: (value) =>
-    Effect.suspend(() => {
+    });
+  }),
+  setAutoInstallOnAppQuit: Effect.fn("ElectronUpdater.setAutoInstallOnAppQuit")(function (value) {
+    return Effect.suspend(() => {
       autoUpdater.autoInstallOnAppQuit = value;
       return Effect.void;
-    }),
-  setChannel: (channel) =>
-    Effect.suspend(() => {
+    });
+  }),
+  setChannel: Effect.fn("ElectronUpdater.setChannel")(function (channel) {
+    return Effect.suspend(() => {
       autoUpdater.channel = channel;
       return Effect.void;
-    }),
-  setAllowPrerelease: (value) =>
-    Effect.suspend(() => {
+    });
+  }),
+  setAllowPrerelease: Effect.fn("ElectronUpdater.setAllowPrerelease")(function (value) {
+    return Effect.suspend(() => {
       autoUpdater.allowPrerelease = value;
       return Effect.void;
-    }),
+    });
+  }),
   allowDowngrade: Effect.sync(() => autoUpdater.allowDowngrade),
-  setAllowDowngrade: (value) =>
-    Effect.suspend(() => {
+  setAllowDowngrade: Effect.fn("ElectronUpdater.setAllowDowngrade")(function (value) {
+    return Effect.suspend(() => {
       autoUpdater.allowDowngrade = value;
       return Effect.void;
-    }),
-  setFullChangelog: (value) =>
-    Effect.suspend(() => {
+    });
+  }),
+  setFullChangelog: Effect.fn("ElectronUpdater.setFullChangelog")(function (value) {
+    return Effect.suspend(() => {
       autoUpdater.fullChangelog = value;
       return Effect.void;
-    }),
-  setDisableDifferentialDownload: (value) =>
-    Effect.suspend(() => {
-      autoUpdater.disableDifferentialDownload = value;
-      return Effect.void;
-    }),
+    });
+  }),
+  setDisableDifferentialDownload: Effect.fn("ElectronUpdater.setDisableDifferentialDownload")(
+    function (value) {
+      return Effect.suspend(() => {
+        autoUpdater.disableDifferentialDownload = value;
+        return Effect.void;
+      });
+    },
+  ),
   checkForUpdates: Effect.suspend(() => {
     const channel = autoUpdater.channel;
     return Effect.tryPromise({
@@ -137,9 +272,26 @@ export const make = ElectronUpdater.of({
       catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
     }).pipe(Effect.asVoid);
   }),
-  quitAndInstall: ({ isSilent, isForceRunAfter }) =>
-    Effect.suspend(() => {
+  quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
+    isSilent,
+    isForceRunAfter,
+  }) {
+    return Effect.suspend(() => {
       const channel = autoUpdater.channel;
+      if (autoUpdater instanceof AppImageUpdater) relaunchWithoutInheritedDescriptors(autoUpdater);
+      if (autoUpdater instanceof DebUpdater) {
+        const updater = autoUpdater as unknown as DebUpdaterInternals;
+        return Effect.tryPromise({
+          try: () => installDebInBackground(updater, isSilent, isForceRunAfter),
+          catch: (cause) =>
+            new ElectronUpdaterQuitAndInstallError({
+              channel,
+              isSilent,
+              isForceRunAfter,
+              cause,
+            }),
+        });
+      }
       return Effect.try({
         try: () => autoUpdater.quitAndInstall(isSilent, isForceRunAfter),
         catch: (cause) =>
@@ -150,8 +302,9 @@ export const make = ElectronUpdater.of({
             cause,
           }),
       });
-    }),
-  on: (eventName, listener) => {
+    });
+  }),
+  on: Effect.fn("ElectronUpdater.on")(function (eventName, listener) {
     const eventTarget = autoUpdater as unknown as {
       on: (eventName: string, listener: (...args: Array<unknown>) => void) => void;
       removeListener: (eventName: string, listener: (...args: Array<unknown>) => void) => void;
@@ -166,7 +319,7 @@ export const make = ElectronUpdater.of({
           eventTarget.removeListener(eventName, untypedListener);
         }),
     ).pipe(Effect.asVoid);
-  },
+  }),
 });
 
 export const layer = Layer.succeed(ElectronUpdater, make);

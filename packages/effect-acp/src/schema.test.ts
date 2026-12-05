@@ -13,25 +13,35 @@ describe("pinned ACP wire schemas", () => {
     expect(accepts({ type: "future_content", payload: { value: 1 } })).toBe(true);
   });
 
-  it("requires both the elicitation scope and the selected mode's fields", () => {
-    const accepts = Schema.is(V2.CreateElicitationRequest);
-    const form = {
+  it("decodes titled multi-select form fields in v1 and v2", () => {
+    const titled = (anyOf: ReadonlyArray<unknown>) => ({
       sessionId: "session-1",
       mode: "form",
-      message: "Choose a branch",
-      requestedSchema: { type: "object", properties: {} },
-    };
-    expect(accepts(form)).toBe(true);
-    expect(accepts({ ...form, requestedSchema: undefined })).toBe(false);
-    expect(accepts({ ...form, sessionId: undefined })).toBe(false);
-    expect(accepts({ sessionId: "session-1", mode: "url", message: "Sign in" })).toBe(false);
+      message: "Pick areas",
+      requestedSchema: {
+        type: "object",
+        properties: { areas: { type: "array", minItems: 1, items: { anyOf } } },
+        required: ["areas"],
+      },
+    });
+    const form = titled([
+      { const: "api", title: "API", description: "Server routes" },
+      { const: "ui", title: "Interface" },
+    ]);
+    for (const request of [V1.CreateElicitationRequest, V2.CreateElicitationRequest]) {
+      expect(Schema.decodeUnknownSync(request)(form)).toEqual(form);
+      expect(Schema.is(request)(titled([{ const: "api" }]))).toBe(false);
+    }
   });
 
-  it("keeps v1 command inputs compatible with native agents", () => {
-    const command = { name: "plan", description: "Make a plan", input: { hint: "Task" } };
-    expect(Schema.is(V1.AvailableCommand)(command)).toBe(true);
-    expect(
-      Schema.is(V2.AvailableCommand)({ ...command, input: { type: "text", hint: "Task" } }),
-    ).toBe(true);
+  it("accepts any v1 config value tag except a boolean tag on a value id", () => {
+    const isSetConfig = Schema.is(V1.SetSessionConfigOptionRequest);
+    const request = { sessionId: "session-1", configId: "model", value: "fast" };
+
+    for (const type of [undefined, null, "future_tag", 1]) {
+      expect(isSetConfig(type === undefined ? request : { ...request, type })).toBe(true);
+    }
+    expect(isSetConfig({ ...request, type: "boolean" })).toBe(false);
+    expect(isSetConfig({ ...request, type: "boolean", value: true })).toBe(true);
   });
 });

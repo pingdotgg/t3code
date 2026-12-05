@@ -7,7 +7,7 @@ import {
   WS_METHODS,
   type ServerConfig,
   type ServerConfigStreamEvent,
-  type ServerSettings,
+  ServerSettings,
   type UsageSource,
   type UsageSummary,
   type UsageSummaryInput,
@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -29,14 +30,14 @@ import {
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
-import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { EnvironmentQueryStore } from "./queryPersistence.ts";
+import { runAtomCommand } from "./runtime.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
-import { refreshUsage } from "./usage.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("usage-environment"),
@@ -54,6 +55,7 @@ const INPUT: UsageSummaryInput = {
 const CONFIG = {
   settings: DEFAULT_SERVER_SETTINGS,
   environment: { serverVersion: "0.0.1", capabilities: {} },
+  providers: [] as ServerConfig["providers"],
 } as ServerConfig;
 
 const PRICING = { status: "unavailable" as const, source: "test", fetchedAt: null, knownModels: 0 };
@@ -74,12 +76,15 @@ const cursorSource = (refreshing: boolean): UsageSource => ({
   ...(refreshing ? { refreshing: true as const } : {}),
 });
 
+const sameServerSettings = Schema.toEquivalence(ServerSettings);
+
 const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
   beforeRead: (
     request: number,
     input: UsageSummaryInput,
   ) => Effect.Effect<void, UsageReadError> = () => Effect.void,
   sources: (input: UsageSummaryInput) => readonly UsageSource[] = () => [],
+  queryStore: typeof EnvironmentQueryStore.Service = null,
 ) {
   const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
   let settings = DEFAULT_SERVER_SETTINGS;
@@ -131,9 +136,11 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
   const session: RpcSession = {
     client,
     initialConfig: Effect.succeed(CONFIG),
-    subscribeServerConfig: (input) => client.subscribeServerConfig(input),
+    subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
     probe: Effect.void,
+    inboundFrames: Effect.succeed(0),
+    awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -169,9 +176,10 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
     clear: () => Effect.void,
   });
   const runtime = Atom.runtime(
-    Layer.merge(
+    Layer.mergeAll(
       Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
       Layer.succeed(Persistence.EnvironmentCacheStore, cache),
+      Layer.succeed(EnvironmentQueryStore, queryStore),
     ),
   );
   const initialConfigValueAtom = Atom.make(CONFIG);
@@ -190,8 +198,9 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
       type: "settingsUpdated",
       payload: { settings },
     });
+    // An equal settings document keeps the previous object, so match on content.
     yield* AtomRegistry.toStream(registry, atoms.settingsValueAtom(TARGET.environmentId)).pipe(
-      Stream.filter((current) => current === next),
+      Stream.filter((current) => current !== null && sameServerSettings(current, next)),
       Stream.runHead,
     );
   });
@@ -220,7 +229,6 @@ function settledSummary<E>(
   );
 }
 
-/** Answers with a refreshing Cursor source; the `awaitRefresh` request runs `followUp` first. */
 const makeRefreshingHarness = Effect.fn("ServerUsageTest.makeRefreshingHarness")(function* (
   followUp: Effect.Effect<void, UsageReadError>,
 ) {
@@ -230,7 +238,13 @@ const makeRefreshingHarness = Effect.fn("ServerUsageTest.makeRefreshingHarness")
       input.awaitRefresh === true
         ? Deferred.succeed(followUpStarted, undefined).pipe(Effect.andThen(followUp))
         : Effect.void,
-    (input) => [cursorSource(input.awaitRefresh !== true)],
+    // The saved answer differs from the plain one, so a test can tell which was kept.
+    (input) => [
+      {
+        ...cursorSource(input.awaitRefresh !== true),
+        ...(input.provisional === true ? { scannedFiles: 0 } : {}),
+      },
+    ],
   );
   return { ...harness, followUpStarted };
 });
@@ -251,159 +265,180 @@ function waitForCost<E>(
   );
 }
 
-it.effect("refreshes cached usage windows only when override prices change", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const current = harness.summary();
-      const previous = harness.summary({ ...INPUT, sinceDay: UsageDay.make("2026-08-01") });
-      const unmountCurrent = harness.registry.mount(current);
-      const unmountPrevious = harness.registry.mount(previous);
-      yield* waitForCost(harness.registry, current, 0);
-      yield* waitForCost(harness.registry, previous, 0);
-      unmountPrevious();
-      expect(harness.requests()).toBe(2);
-
-      const prices = {
-        "custom-model": { inputCostPerMillionTokens: 3, outputCostPerMillionTokens: 9 },
-        "other-model": { inputCostPerMillionTokens: 1, outputCostPerMillionTokens: 2 },
-      };
-      yield* harness.updateSettings({ ...DEFAULT_SERVER_SETTINGS, usagePriceOverrides: prices });
-      yield* waitForCost(harness.registry, current, 3);
-      yield* waitForCost(harness.registry, previous, 3);
-      expect(harness.requests()).toBe(4);
-
-      yield* harness.updateSettings({
-        ...DEFAULT_SERVER_SETTINGS,
-        usagePriceOverrides: {
-          "other-model": { outputCostPerMillionTokens: 2, inputCostPerMillionTokens: 1 },
-          "custom-model": { outputCostPerMillionTokens: 9, inputCostPerMillionTokens: 3 },
-        },
-      });
-      yield* harness.updateSettings({
-        ...DEFAULT_SERVER_SETTINGS,
-        usagePriceOverrides: prices,
-        defaultTheme: "custom-theme",
-      });
-      yield* harness.updateSettings(DEFAULT_SERVER_SETTINGS);
-      yield* waitForCost(harness.registry, current, 0);
-      yield* waitForCost(harness.registry, previous, 0);
-      expect(harness.requests()).toBe(6);
-      unmountCurrent();
-    }),
-  ),
-);
-
 it.effect("restarts a pending usage read after a price change", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const started = yield* Deferred.make<void>();
-      const interrupted = yield* Deferred.make<void>();
-      const harness = yield* makeHarness((request) =>
-        request === 1
-          ? Deferred.succeed(started, undefined).pipe(
-              Effect.andThen(Effect.never),
-              Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
-            )
-          : Effect.void,
-      );
-      const summary = harness.summary();
-      const unmount = harness.registry.mount(summary);
-      yield* Deferred.await(started);
-      yield* harness.updateSettings({
-        ...DEFAULT_SERVER_SETTINGS,
-        usagePriceOverrides: {
-          "custom-model": { inputCostPerMillionTokens: 5, outputCostPerMillionTokens: 10 },
-        },
-      });
-      yield* waitForCost(harness.registry, summary, 5);
-      yield* Deferred.await(interrupted);
-      expect(harness.requests()).toBe(2);
-      unmount();
-    }),
-  ),
-);
-
-it.effect("settles after one usage read when no source is refreshing", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const summary = harness.summary();
-      const unmount = harness.registry.mount(summary);
-      yield* settledSummary(harness.registry, summary);
-      expect(harness.inputs()).toEqual([INPUT]);
-      unmount();
-    }),
-  ),
-);
-
-it.effect("shows the cached usage summary until one awaited refresh replaces it", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const refreshed = yield* Deferred.make<void>();
-      const harness = yield* makeRefreshingHarness(Deferred.await(refreshed));
-      const summary = harness.summary();
-      const unmount = harness.registry.mount(summary);
-      yield* Deferred.await(harness.followUpStarted);
-
-      const provisional = harness.registry.get(summary);
-      expect(AsyncResult.isSuccess(provisional) && provisional.waiting).toBe(true);
-      expect(Option.getOrNull(AsyncResult.value(provisional))?.sources).toEqual([
-        cursorSource(true),
-      ]);
-      expect(harness.inputs()).toEqual([INPUT, { ...INPUT, awaitRefresh: true }]);
-
-      yield* Deferred.succeed(refreshed, undefined);
-      expect((yield* settledSummary(harness.registry, summary)).sources).toEqual([
-        cursorSource(false),
-      ]);
-      expect(harness.requests()).toBe(2);
-      unmount();
-    }),
-  ),
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const interrupted = yield* Deferred.make<void>();
+    const harness = yield* makeHarness((request) =>
+      request === 1
+        ? Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+          )
+        : Effect.void,
+    );
+    const summary = harness.summary();
+    const unmount = harness.registry.mount(summary);
+    yield* Deferred.await(started);
+    yield* harness.updateSettings({
+      ...DEFAULT_SERVER_SETTINGS,
+      usagePriceOverrides: {
+        "custom-model": { inputCostPerMillionTokens: 5, outputCostPerMillionTokens: 10 },
+      },
+    });
+    yield* waitForCost(harness.registry, summary, 5);
+    yield* Deferred.await(interrupted);
+    expect(harness.requests()).toBe(2);
+    unmount();
+  }),
 );
 
 it.effect("keeps the cached usage summary when the awaited refresh fails", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const harness = yield* makeRefreshingHarness(
-        Effect.fail(new UsageReadError({ reason: "scanFailed", detail: "Cursor is down" })),
-      );
-      const summary = harness.summary();
-      const unmount = harness.registry.mount(summary);
-      expect((yield* settledSummary(harness.registry, summary)).sources).toEqual([
-        cursorSource(true),
-      ]);
-      expect(AsyncResult.isSuccess(harness.registry.get(summary))).toBe(true);
-      expect(harness.requests()).toBe(2);
-      unmount();
-    }),
-  ),
+  Effect.gen(function* () {
+    const harness = yield* makeRefreshingHarness(
+      Effect.fail(new UsageReadError({ reason: "scanFailed", detail: "Cursor is down" })),
+    );
+    const summary = harness.summary();
+    const unmount = harness.registry.mount(summary);
+    expect((yield* settledSummary(harness.registry, summary)).sources).toEqual([
+      cursorSource(true),
+    ]);
+    expect(AsyncResult.isSuccess(harness.registry.get(summary))).toBe(true);
+    // The saved answer is followed by a plain read before the one that waits for Cursor.
+    expect(
+      harness.inputs().map(({ provisional, awaitRefresh }) => ({ provisional, awaitRefresh })),
+    ).toEqual([
+      { provisional: true, awaitRefresh: undefined },
+      { provisional: undefined, awaitRefresh: undefined },
+      { provisional: undefined, awaitRefresh: true },
+    ]);
+    // With figures on screen, a refresh reads them exactly instead of asking for saved ones.
+    yield* harness.updateSettings({
+      ...DEFAULT_SERVER_SETTINGS,
+      usagePriceOverrides: {
+        "custom-model": { inputCostPerMillionTokens: 5, outputCostPerMillionTokens: 10 },
+      },
+    });
+    yield* waitForCost(harness.registry, summary, 5);
+    expect(harness.inputs()[3]?.provisional).toBeUndefined();
+    unmount();
+  }),
 );
 
-it.effect("finishes a manual usage refresh only after the awaited refresh", () =>
-  Effect.scoped(
+it.effect(
+  "persists settled daily usage summaries, skips provisional RPC when cached, and skips hourly persistence",
+  () =>
     Effect.gen(function* () {
-      const refreshed = yield* Deferred.make<void>();
-      const harness = yield* makeRefreshingHarness(Deferred.await(refreshed));
-      const presentation = Atom.make({
-        connection: { phase: "connected" },
-      } as EnvironmentPresentation | null);
-      let finished = false;
-      const refreshing = refreshUsage({
-        registry: harness.registry,
-        server: harness.atoms,
-        presentations: { presentationAtom: () => presentation },
-        environmentIds: [TARGET.environmentId],
-        input: INPUT,
-      }).then(() => {
-        finished = true;
+      const saved = new Map<string, string>();
+      const store: NonNullable<typeof EnvironmentQueryStore.Service> = {
+        load: (_environmentId, key) => Effect.succeed(Option.fromUndefinedOr(saved.get(key))),
+        save: (_environmentId, key, payload) =>
+          Effect.sync(() => {
+            saved.set(key, payload);
+          }),
+      };
+
+      const first = yield* makeHarness(
+        () => Effect.void,
+        () => [],
+        store,
+      );
+      const firstSummary = first.summary();
+      const unmountFirst = first.registry.mount(firstSummary);
+      yield* settledSummary(first.registry, firstSummary);
+      yield* Effect.yieldNow;
+      expect(saved.size).toBe(1);
+      unmountFirst();
+
+      // A fresh client registry emits the persisted summary immediately and skips provisional RPC.
+      const liveStarted = yield* Deferred.make<void>();
+      const releaseLive = yield* Deferred.make<void>();
+      const second = yield* makeHarness(
+        () =>
+          Deferred.succeed(liveStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseLive)),
+          ),
+        () => [],
+        store,
+      );
+      const secondSummary = second.summary();
+      const unmountSecond = second.registry.mount(secondSummary);
+      const cached = yield* AtomRegistry.toStream(second.registry, secondSummary).pipe(
+        Stream.filterMap((result) =>
+          AsyncResult.isSuccess(result) ? Result.succeed(result.value) : Result.failVoid,
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      expect(cached.sinceDay).toBe(INPUT.sinceDay);
+      yield* Deferred.await(liveStarted);
+      expect(
+        second.inputs().map(({ provisional, maxStaleMs }) => ({ provisional, maxStaleMs })),
+      ).toEqual([{ provisional: undefined, maxStaleMs: 60_000 }]);
+      yield* Deferred.succeed(releaseLive, undefined);
+      yield* settledSummary(second.registry, secondSummary);
+
+      // Explicit refresh via refreshUsageRates forces the next read to omit maxStaleMs.
+      yield* Effect.promise(() =>
+        runAtomCommand(second.registry, second.atoms.refreshUsageRates, {
+          environmentId: TARGET.environmentId,
+          input: {},
+        }),
+      );
+      second.registry.refresh(secondSummary);
+      yield* AtomRegistry.toStream(second.registry, secondSummary).pipe(
+        Stream.filter(
+          (result) =>
+            AsyncResult.isSuccess(result) && !result.waiting && second.inputs().length >= 2,
+        ),
+        Stream.runHead,
+      );
+      expect(second.inputs()[1]?.maxStaleMs).toBeUndefined();
+      unmountSecond();
+
+      // Hourly windows are not persisted to EnvironmentQueryStore.
+      const savedBeforeHourly = saved.size;
+      const hourlySummary = second.summary({
+        ...INPUT,
+        resolution: "hour",
+        sinceTime: "2026-09-03T12:00:00.000Z",
+        untilTime: "2026-09-04T12:00:00.000Z",
       });
-      yield* Deferred.await(harness.followUpStarted);
-      expect(finished).toBe(false);
-      yield* Deferred.succeed(refreshed, undefined);
-      yield* Effect.promise(() => refreshing);
-      expect(harness.requests()).toBe(2);
+      const unmountHourly = second.registry.mount(hourlySummary);
+      yield* settledSummary(second.registry, hourlySummary);
+      yield* Effect.yieldNow;
+      expect(saved.size).toBe(savedBeforeHourly);
+      unmountHourly();
+
+      // Forced refresh disables maxStaleMs on both the initial read and any refreshing follow-up.
+      const forcedHarness = yield* makeRefreshingHarness(Effect.void);
+      const forcedSummary = forcedHarness.summary({ ...INPUT, maxStaleMs: 30_000 });
+      const unmountForced = forcedHarness.registry.mount(forcedSummary);
+      yield* settledSummary(forcedHarness.registry, forcedSummary);
+      const countBeforeForced = forcedHarness.inputs().length;
+      yield* Effect.promise(() =>
+        runAtomCommand(forcedHarness.registry, forcedHarness.atoms.refreshUsageRates, {
+          environmentId: TARGET.environmentId,
+          input: {},
+        }),
+      );
+      forcedHarness.registry.refresh(forcedSummary);
+      yield* AtomRegistry.toStream(forcedHarness.registry, forcedSummary).pipe(
+        Stream.filter(
+          (result) =>
+            AsyncResult.isSuccess(result) &&
+            !result.waiting &&
+            forcedHarness.inputs().length >= countBeforeForced + 2,
+        ),
+        Stream.runHead,
+      );
+      const forcedCalls = forcedHarness.inputs().slice(countBeforeForced);
+      expect(
+        forcedCalls.map(({ awaitRefresh, maxStaleMs }) => ({ awaitRefresh, maxStaleMs })),
+      ).toEqual([
+        { awaitRefresh: undefined, maxStaleMs: undefined },
+        { awaitRefresh: true, maxStaleMs: undefined },
+      ]);
+      unmountForced();
     }),
-  ),
 );

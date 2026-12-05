@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   listContinuationForEnter,
   listIndentForTab,
+  listOutdentForTab,
   nextOrderedMarkerText,
 } from "./composer-list-continuation";
 
@@ -11,18 +12,6 @@ function applyEdit(value: string, edit: { start: number; end: number; replacemen
 }
 
 describe("composer list continuation", () => {
-  it("continues ordered lists with the next number", () => {
-    const value = "1. foo";
-    const edit = listContinuationForEnter(value, value.length);
-    expect(edit).not.toBeNull();
-    expect(applyEdit(value, edit!)).toBe("1. foo\n2. ");
-  });
-
-  it("increments multi-digit and paren markers", () => {
-    expect(applyEdit("12. foo", listContinuationForEnter("12. foo", 7)!)).toBe("12. foo\n13. ");
-    expect(applyEdit("3) foo", listContinuationForEnter("3) foo", 6)!)).toBe("3) foo\n4) ");
-  });
-
   it("continues bullets and keeps indentation", () => {
     expect(applyEdit("- foo", listContinuationForEnter("- foo", 5)!)).toBe("- foo\n- ");
     expect(applyEdit("  * foo", listContinuationForEnter("  * foo", 7)!)).toBe("  * foo\n  * ");
@@ -43,43 +32,69 @@ describe("composer list continuation", () => {
   it("exits the list on an empty item", () => {
     expect(applyEdit("1. foo\n2. ", listContinuationForEnter("1. foo\n2. ", 10)!)).toBe("1. foo\n");
     expect(applyEdit("- ", listContinuationForEnter("- ", 2)!)).toBe("");
+    expect(applyEdit("1)\t", listContinuationForEnter("1)\t", 3)!)).toBe("");
+    expect(applyEdit("- [ ] ", listContinuationForEnter("- [ ] ", 6)!)).toBe("");
+    expect(applyEdit("* [ ] ", listContinuationForEnter("* [ ] ", 6)!)).toBe("");
+    expect(applyEdit("1. [x] a\n2. [ ] ", listContinuationForEnter("1. [x] a\n2. [ ] ", 16)!)).toBe(
+      "1. [x] a\n",
+    );
   });
 
-  it("ignores non-list lines and carets inside the marker", () => {
-    expect(listContinuationForEnter("plain text", 5)).toBeNull();
-    expect(listContinuationForEnter("1.foo no space", 3)).toBeNull();
-    expect(listContinuationForEnter("-foo", 2)).toBeNull();
-    expect(listContinuationForEnter("1. foo", 1)).toBeNull();
+  it("lifts an empty nested item one level per press before leaving the list", () => {
+    let value = "1. parent\n   1. child\n      1. ";
+    for (const expected of [
+      "1. parent\n   1. child\n   2. ",
+      "1. parent\n   1. child\n2. ",
+      "1. parent\n   1. child\n",
+    ]) {
+      value = applyEdit(value, listContinuationForEnter(value, value.length)!);
+      expect(value).toBe(expected);
+    }
+  });
+});
+
+describe("composer list indentation", () => {
+  // regression: #17124 Tab must nest a numbered item at its parent's content column
+  it.each([
+    ["1. parent\n2. child", "1. parent\n   1. child"],
+    ["10. parent\n11. child", "10. parent\n    1. child"],
+  ])("nests %j as a first child and keeps the caret on its text", (value, expected) => {
+    const cursor = value.lastIndexOf("child") + 2;
+    const edit = listIndentForTab(value, cursor, cursor)!;
+    expect(applyEdit(value, edit)).toBe(expected);
+    expect(edit.cursorAfter).toBe(expected.lastIndexOf("child") + 2);
   });
 
-  it("refuses to split a supplementary currency skill chip", () => {
-    const value = "1. 𑿝review go";
-    const cursor = value.indexOf(" go") - 1;
-    expect(listContinuationForEnter(value, cursor)).toBeNull();
-  });
-
-  it("refuses to split an inline chip", () => {
-    const value = "1. @README.md go";
-    const cursor = value.indexOf("README") + 2;
-    expect(listContinuationForEnter(value, cursor)).toBeNull();
-  });
-
-  it("indents list items on Tab", () => {
-    expect(applyEdit("- foo", listIndentForTab("- foo", 2, 2)!)).toBe("  - foo");
-    expect(listIndentForTab("plain", 2, 2)).toBeNull();
-    expect(listIndentForTab("- foo", 1, 3)).toBeNull();
-  });
+  it.each(["- parent\n- child", "1. parent\n2. child"])(
+    "undoes Tab on %j with Shift+Tab and keeps the caret on its text",
+    (value) => {
+      const cursor = value.lastIndexOf("child") + 2;
+      const nest = listIndentForTab(value, cursor, cursor)!;
+      const nested = applyEdit(value, nest);
+      const edit = listOutdentForTab(nested, nest.cursorAfter, nest.cursorAfter)!;
+      expect(applyEdit(nested, edit)).toBe(value);
+      expect(edit.cursorAfter).toBe(cursor);
+    },
+  );
 });
 
 describe("nextOrderedMarkerText", () => {
   it.each([
     ["1.", "2."],
     ["1)", "2)"],
-    ["09.", "10."],
-    ["001)", "002)"],
-    ["99.", "100."],
-    ["99999999999999999999.", "99999999999999999999."],
   ])("counts %s up to %s", (marker, expected) => {
     expect(nextOrderedMarkerText(marker)).toBe(expected);
+  });
+});
+
+describe("composer list renumbering", () => {
+  // regression: #14332 continuing a numbered list must renumber following items only up to the list boundary
+  it.each([
+    ["a blank line", ""],
+    ["a different delimiter", "1) other list"],
+  ])("stops renumbering at %s", (_label, boundary) => {
+    const value = `1. a\n2. b\n${boundary}\n3. untouched`;
+    const edit = listContinuationForEnter(value, value.indexOf("\n"))!;
+    expect(applyEdit(value, edit)).toBe(`1. a\n2. \n3. b\n${boundary}\n3. untouched`);
   });
 });

@@ -1,20 +1,52 @@
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import type { PullRequestActor } from "@t3tools/contracts";
+import IconAlertTriangle from "@tabler/icons-react-native/IconAlertTriangle";
 import { Image } from "expo-image";
-import { ActivityIndicator, View } from "react-native";
+import { useGT, select } from "gt-react-native";
+import { View } from "react-native";
+import { useResolveClassNames } from "uniwind";
 
-import { AppText as Text } from "../../components/AppText";
+import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
-import { EmptyState } from "../../components/EmptyState";
+import { changeRequestTermKind } from "../../lib/changeRequestTerm";
+import { EmptyState } from "../../components/ui/EmptyState";
 
 export function PullRequestReadStatus(props: {
   readonly pending: boolean;
   readonly error: string | null;
+  readonly terminology: ChangeRequestTerminology;
 }) {
+  const gt = useGT();
   return props.pending ? (
-    <ActivityIndicator className="my-12" colorClassName="accent-icon" />
+    <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
   ) : props.error ? (
-    <EmptyState title="Couldn't load this pull request" detail={props.error} variant="plain" />
+    <EmptyState
+      title={gt`Couldn't load this ${select(
+        { term: changeRequestTermKind(props.terminology) },
+        {
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
+        },
+      )}`}
+      detail={props.error}
+      variant="plain"
+    />
   ) : null;
+}
+
+export function PullRequestConflictBadge(props: { readonly surfaceClassName: string }) {
+  const { color } = useResolveClassNames("text-danger-foreground");
+  const { color: surface } = useResolveClassNames(props.surfaceClassName);
+  return (
+    <View pointerEvents="none" className="absolute -right-1 -bottom-1">
+      <IconAlertTriangle size={15} strokeWidth={2.5} color={surface} fill={surface} />
+      <View className="absolute inset-0">
+        <IconAlertTriangle size={15} strokeWidth={2.5} color={color} />
+      </View>
+    </View>
+  );
 }
 
 export function PullRequestAvatar(props: {
@@ -36,7 +68,7 @@ export function PullRequestAvatar(props: {
       style={{ width: size, height: size }}
     >
       <Text className="font-t3-medium text-foreground-muted" style={{ fontSize: size * 0.45 }}>
-        {props.actor?.login.slice(0, 1).toUpperCase() ?? "?"}
+        {props.actor ? [...props.actor.login][0]?.toUpperCase() : "?"}
       </Text>
     </View>
   );

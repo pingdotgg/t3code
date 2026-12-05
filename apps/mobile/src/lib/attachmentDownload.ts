@@ -1,7 +1,9 @@
 import type { ChatFileAttachment } from "@t3tools/contracts";
 import type { Directory } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
+import { msg } from "gt-react-native";
 
+import { m } from "../i18n/messages";
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
 
@@ -67,7 +69,7 @@ async function availableSharing(signal: AbortSignal) {
   const canShare = await Sharing.isAvailableAsync();
   if (signal.aborted) return null;
   if (!canShare) {
-    throw new Error("Saving and sharing files is unavailable on this device.");
+    throw new Error(m(msg("Saving and sharing files is unavailable on this device.")));
   }
   return Sharing;
 }
@@ -140,7 +142,7 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
           shared = true;
         } catch (cause) {
           if (!signal.aborted) {
-            throw new Error("Could not open the share sheet. Try again.", { cause });
+            throw new Error(m(msg("Could not open the share sheet. Try again.")), { cause });
           }
         } finally {
           endHandoff();
@@ -160,15 +162,13 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
   };
 }
 
-/** A readable reason for a viewer refusing a file; native rejections carry stack text. */
 export function nativeViewerErrorMessage(cause: unknown): string {
   const text = cause instanceof Error ? cause.message : String(cause);
   return /ActivityNotFound|cannot be previewed/i.test(text)
-    ? "No app on this device can show this format. Save or share it to open it elsewhere."
-    : "The file could not be opened. Check the connection and try again.";
+    ? m(msg("No app on this device can show this format. Save or share it to open it elsewhere."))
+    : m(msg("The file could not be opened. Check the connection and try again."));
 }
 
-/** Open an Android document in a viewer, retaining the cache while another app reads it. */
 export async function openAttachmentInViewer(input: {
   readonly uri: string;
   readonly attachment: AttachmentFileMetadata;
@@ -207,6 +207,7 @@ export async function downloadAttachmentForPreview(input: {
   readonly url: string;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
+  readonly allowInlineImage?: boolean;
 }): Promise<AttachmentPreviewFile | null> {
   if (input.signal.aborted) return null;
   const { File } = await import("expo-file-system");
@@ -216,7 +217,26 @@ export async function downloadAttachmentForPreview(input: {
       cached.preview.dispose();
       return null;
     }
-    await File.downloadFileAsync(input.url, cached.file, { signal: input.signal });
+    const inline = input.allowInlineImage && /^data:image\/([^,]+),([^#]*)/i.exec(input.url);
+    if (inline) {
+      const [, header = "", payload = ""] = inline;
+      cached.file.create();
+      if (/;\s*base64\s*$/i.test(header)) {
+        await cached.file.write(decodeURIComponent(payload), { encoding: "base64" });
+      } else {
+        const encoder = new TextEncoder();
+        const bytes = payload
+          .split(/(%[\da-f]{2})/i)
+          .flatMap((part) =>
+            /^%[\da-f]{2}$/i.test(part)
+              ? [Number.parseInt(part.slice(1), 16)]
+              : [...encoder.encode(part)],
+          );
+        await cached.file.write(Uint8Array.from(bytes));
+      }
+    } else {
+      await File.downloadFileAsync(input.url, cached.file, { signal: input.signal });
+    }
     if (input.signal.aborted) {
       cached.preview.dispose();
       return null;
@@ -226,13 +246,15 @@ export async function downloadAttachmentForPreview(input: {
     // Android may leave a partial file after a failed or interrupted request.
     cached.preview.dispose();
     if (input.signal.aborted) return null;
-    throw new Error("Could not download the attachment. Check the connection and try again.", {
-      cause,
-    });
+    throw new Error(
+      m(msg("Could not download the attachment. Check the connection and try again.")),
+      {
+        cause,
+      },
+    );
   }
 }
 
-/** Downloads original bytes for the native save/share sheet, including inline video responses. */
 export async function downloadAndShareAttachment(input: {
   readonly url: string;
   readonly attachment: AttachmentFileMetadata;
@@ -249,7 +271,6 @@ export async function downloadAndShareAttachment(input: {
   }
 }
 
-/** Shares a cache copy so another app never relies on the lifetime of a composer draft. */
 export async function shareLocalAttachment(input: {
   readonly uri: string;
   readonly attachment: AttachmentFileMetadata;
@@ -265,7 +286,7 @@ export async function shareLocalAttachment(input: {
       await new File(input.uri).copy(cached.file);
     } catch (cause) {
       if (input.signal.aborted) return;
-      throw new Error("Could not prepare the attachment for sharing.", { cause });
+      throw new Error(m(msg("Could not prepare the attachment for sharing.")), { cause });
     }
     if (!input.signal.aborted) {
       await cached.preview.share(input.signal, input.sourceIdentifier);
@@ -275,16 +296,25 @@ export async function shareLocalAttachment(input: {
   }
 }
 
-/**
- * Shares bytes made on this device (an MCP App's download) through the same
- * cache and share sheet. False when the share sheet could not be shown.
- */
+export async function writeGeneratedAttachmentFile(input: {
+  readonly bytes: Uint8Array;
+  readonly attachment: AttachmentFileMetadata;
+}): Promise<AttachmentPreviewFile> {
+  const cached = await createCachedAttachmentFile(input.attachment);
+  try {
+    await cached.file.write(input.bytes);
+    return cached.preview;
+  } catch (error) {
+    cached.preview.dispose();
+    throw error;
+  }
+}
+
 export async function shareGeneratedAttachment(input: {
   readonly bytes: Uint8Array;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
 }): Promise<boolean> {
-  // An unavailable share sheet is a refusal for the caller, not a failure.
   const sharing = await availableSharing(input.signal).catch(() => null);
   if (sharing === null) return false;
   const cached = await createCachedAttachmentFile(input.attachment);

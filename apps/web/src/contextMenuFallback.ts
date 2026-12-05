@@ -1,8 +1,11 @@
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
+import { msg } from "gt-react";
+
+import { m } from "./i18n/messages";
+import { trackSafePolygon, type SafePolygonSide } from "./lib/safePolygon";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-// Inline Lucide-style icon paths (stroke-based, viewBox 0 0 24 24, strokeWidth 2).
 const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<string, string> }>> = {
   archive: [
     { tag: "rect", attrs: { width: "20", height: "5", x: "2", y: "3", rx: "1" } },
@@ -66,6 +69,14 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     },
     { tag: "path", attrs: { d: "m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10" } },
   ],
+  "message-square": [
+    {
+      tag: "path",
+      attrs: {
+        d: "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z",
+      },
+    },
+  ],
   "message-square-plus": [
     {
       tag: "path",
@@ -111,6 +122,29 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     },
     { tag: "circle", attrs: { cx: "12", cy: "12", r: "3" } },
   ],
+  "user-plus": [
+    { tag: "path", attrs: { d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" } },
+    { tag: "circle", attrs: { cx: "9", cy: "7", r: "4" } },
+    { tag: "line", attrs: { x1: "19", x2: "19", y1: "8", y2: "14" } },
+    { tag: "line", attrs: { x1: "22", x2: "16", y1: "11", y2: "11" } },
+  ],
+  "monitor-up": [
+    { tag: "path", attrs: { d: "m9 10 3-3 3 3" } },
+    { tag: "path", attrs: { d: "M12 13V7" } },
+    { tag: "rect", attrs: { width: "20", height: "14", x: "2", y: "3", rx: "2" } },
+    { tag: "path", attrs: { d: "M12 17v4" } },
+    { tag: "path", attrs: { d: "M8 21h8" } },
+  ],
+  "folder-plus": [
+    { tag: "path", attrs: { d: "M12 10v6" } },
+    { tag: "path", attrs: { d: "M9 13h6" } },
+    {
+      tag: "path",
+      attrs: {
+        d: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+      },
+    },
+  ],
   "folder-tree": [
     {
       tag: "path",
@@ -127,6 +161,13 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "path", attrs: { d: "M3 5a2 2 0 0 0 2 2h3" } },
     { tag: "path", attrs: { d: "M3 3v13a2 2 0 0 0 2 2h3" } },
   ],
+  "text-search": [
+    { tag: "path", attrs: { d: "M21 5H3" } },
+    { tag: "path", attrs: { d: "M10 12H3" } },
+    { tag: "path", attrs: { d: "M10 19H3" } },
+    { tag: "circle", attrs: { cx: "17", cy: "15", r: "3" } },
+    { tag: "path", attrs: { d: "m21 19-1.9-1.9" } },
+  ],
   trash: [
     { tag: "path", attrs: { d: "M3 6h18" } },
     { tag: "path", attrs: { d: "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" } },
@@ -142,6 +183,7 @@ function createIconElement(name: string, tone: "neutral" | "destructive"): SVGSV
     return null;
   }
   const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("xmlns", SVG_NS);
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("fill", "none");
@@ -197,55 +239,77 @@ function isNodeWithinMenuStack(target: EventTarget | null, menuStack: readonly H
   return false;
 }
 
-// Only one fallback menu exists at a time in the renderer; the active one is
-// tracked so a state change (for example a terminal selection clearing) can
-// dismiss it with the same result as an outside click or Escape.
-let activeContextMenuDismiss: (() => void) | null = null;
+function resolveSubmenuSide(trigger: HTMLElement, submenu: HTMLElement): SafePolygonSide {
+  const triggerRect = trigger.getBoundingClientRect();
+  const submenuRect = submenu.getBoundingClientRect();
+  return submenuRect.left + submenuRect.width / 2 < triggerRect.left + triggerRect.width / 2
+    ? "left"
+    : "right";
+}
+
+interface SubmenuSafePolygon {
+  readonly trigger: HTMLButtonElement;
+  pendingAction: (() => void) | null;
+  stop: () => void;
+}
+
+let activeContextMenuDismiss: ((restoreFocus?: boolean) => void) | null = null;
 
 export function isContextMenuOpen(): boolean {
   return activeContextMenuDismiss !== null;
 }
 
-/**
- * Closes the currently open fallback context menu, resolving its show() with
- * null (the same result as dismissing by outside click or Escape). No-op when
- * no fallback menu is open.
- */
-export function dismissContextMenu(): void {
-  activeContextMenuDismiss?.();
+export function dismissContextMenu(restoreFocus = true): void {
+  activeContextMenuDismiss?.(restoreFocus);
   activeContextMenuDismiss = null;
 }
 
-/**
- * Imperative DOM-based context menu for non-Electron environments.
- * Supports nested submenus and resolves with the clicked leaf item id.
- */
 export function showContextMenuFallback<T extends string>(
   items: readonly ContextMenuItem<T>[],
   position?: { x: number; y: number },
+  source?: ContextMenuSource,
 ): Promise<T | null> {
+  dismissContextMenu();
   return new Promise<T | null>((resolve) => {
-    const previouslyFocusedElement =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    let focusedElement = document.activeElement;
+    while (focusedElement?.shadowRoot?.activeElement) {
+      focusedElement = focusedElement.shadowRoot.activeElement;
+    }
+    const previouslyFocusedElement = focusedElement instanceof HTMLElement ? focusedElement : null;
     const menuStack: HTMLDivElement[] = [];
     const submenuTriggerStack: Array<HTMLButtonElement | undefined> = [];
+    const safePolygonByLevel: Array<SubmenuSafePolygon | undefined> = [];
     let isDisposed = false;
     let canDismissFromPointer = false;
 
-    const dismiss = () => cleanup(null);
+    const stopSafePolygonFromLevel = (minLevel: number) => {
+      for (let index = minLevel; index < safePolygonByLevel.length; index += 1) {
+        const guard = safePolygonByLevel[index];
+        if (!guard) continue;
+        safePolygonByLevel[index] = undefined;
+        guard.stop();
+      }
+      safePolygonByLevel.length = Math.min(safePolygonByLevel.length, minLevel);
+    };
 
-    const cleanup = (result: T | null) => {
+    const dismiss = (restoreFocus = true) => cleanup(null, restoreFocus);
+
+    const cleanup = (result: T | null, restoreFocus = true) => {
       if (isDisposed) {
         return;
       }
       isDisposed = true;
+      stopSafePolygonFromLevel(0);
       if (activeContextMenuDismiss === dismiss) {
         activeContextMenuDismiss = null;
       }
-      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("contextmenu", onContextMenu, true);
-      const shouldRestoreFocus = isNodeWithinMenuStack(document.activeElement, menuStack);
+      document.removeEventListener("focusin", onFocusIn);
+      window.removeEventListener("blur", onWindowBlur);
+      const shouldRestoreFocus =
+        restoreFocus && isNodeWithinMenuStack(document.activeElement, menuStack);
       for (const menu of menuStack) {
         menu.remove();
       }
@@ -256,11 +320,78 @@ export function showContextMenuFallback<T extends string>(
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        cleanup(null);
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey
+      )
+        return;
+      const level = menuStack.findIndex((menu) =>
+        isNodeWithinMenuStack(document.activeElement, [menu]),
+      );
+      if (level < 0) return;
+      const menu = menuStack[level]!;
+      const buttons = [...menu.querySelectorAll<HTMLButtonElement>("button")].filter(
+        (button) => !button.disabled,
+      );
+      const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      let target: HTMLButtonElement | undefined;
+      switch (event.key) {
+        case "ArrowDown":
+          target = buttons[(index + 1) % buttons.length];
+          break;
+        case "ArrowUp":
+          target =
+            buttons[(index < 0 ? buttons.length - 1 : index - 1 + buttons.length) % buttons.length];
+          break;
+        case "Home":
+          target = buttons[0];
+          break;
+        case "End":
+          target = buttons.at(-1);
+          break;
+        case "ArrowRight":
+          if (buttons[index]?.getAttribute("aria-haspopup") !== "menu") return;
+          buttons[index]?.click();
+          break;
+        case " ":
+        case "Enter":
+          // Keyboard activation must not depend on the opening pointer gesture's frame.
+          canDismissFromPointer = true;
+          buttons[index]?.click();
+          break;
+        case "ArrowLeft":
+          if (level === 0) return;
+        // Fall through to cancel this submenu only.
+        case "Escape": {
+          const parent = submenuTriggerStack[level];
+          if (parent) {
+            parent.focus({ preventScroll: true });
+            closeMenusFromLevel(level);
+          } else cleanup(null);
+          break;
+        }
+        case "Tab":
+          // Tab closes the menu and continues from the element that opened it.
+          cleanup(null);
+          return;
+        default:
+          return;
       }
+      stopSafePolygonFromLevel(0);
+      event.preventDefault();
+      event.stopPropagation();
+      if (target && target !== submenuTriggerStack[level + 1]) closeMenusFromLevel(level + 1);
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "nearest" });
     };
+
+    const onFocusIn = (event: FocusEvent) => {
+      if (!isNodeWithinMenuStack(event.target, menuStack)) cleanup(null, false);
+    };
+    const onWindowBlur = () => cleanup(null, false);
 
     const onPointerDown = (event: PointerEvent) => {
       if (!canDismissFromPointer || isNodeWithinMenuStack(event.target, menuStack)) {
@@ -278,6 +409,14 @@ export function showContextMenuFallback<T extends string>(
     };
 
     const closeMenusFromLevel = (level: number) => {
+      stopSafePolygonFromLevel(Math.max(0, level - 1));
+      if (
+        level > 0 &&
+        menuStack.length > level &&
+        isNodeWithinMenuStack(document.activeElement, menuStack.slice(level))
+      ) {
+        menuStack[level - 1]?.focus({ preventScroll: true });
+      }
       while (menuStack.length > level) {
         submenuTriggerStack.pop()?.setAttribute("aria-expanded", "false");
         menuStack.pop()?.remove();
@@ -301,10 +440,12 @@ export function showContextMenuFallback<T extends string>(
       menu.style.left = `${preferredLeft}px`;
       menu.style.top = `${preferredTop}px`;
       menu.dataset.level = String(level);
+      menu.dataset.contextMenu = "true";
+      menu.setAttribute("role", "menu");
+      menu.setAttribute("aria-label", parentTrigger?.textContent ?? m(msg("Context menu")));
+      menu.tabIndex = -1;
 
       const inner = document.createElement("div");
-      // Fit the viewport (minus clampMenuPosition's 4px margins) so menus only
-      // scroll when the window is shorter than the menu itself.
       inner.className =
         "max-h-[calc(100vh-0.5rem)] min-w-0 max-w-sm overflow-y-auto overflow-x-hidden p-1";
       inner.style.cssText =
@@ -337,6 +478,9 @@ export function showContextMenuFallback<T extends string>(
         button.type = "button";
         const isDisabled = item.disabled === true;
         button.disabled = isDisabled;
+        button.tabIndex = -1;
+        button.setAttribute("role", "menuitem");
+        button.setAttribute("aria-disabled", String(isDisabled));
         const rowBase =
           "flex w-full cursor-default select-none items-center gap-2 rounded-sm px-2 py-1 text-left outline-none transition-colors sm:min-h-7 sm:text-sm min-h-8 text-base";
         button.className = isDisabled
@@ -356,8 +500,6 @@ export function showContextMenuFallback<T extends string>(
         }
 
         if (typeof item.checked === "boolean") {
-          // Option rows use the icon slot for the check so labels line up
-          // with icon rows. The unselected option keeps the slot empty.
           button.setAttribute("role", "menuitemradio");
           button.setAttribute("aria-checked", item.checked ? "true" : "false");
           const check = item.checked ? createIconElement("check", "neutral") : null;
@@ -370,6 +512,12 @@ export function showContextMenuFallback<T extends string>(
             spacer.setAttribute("aria-hidden", "true");
             button.appendChild(spacer);
           }
+        } else if (typeof item.iconImage === "string") {
+          const image = document.createElement("img");
+          image.src = item.iconImage;
+          image.alt = "";
+          image.className = "size-4.5 shrink-0 sm:size-4";
+          button.appendChild(image);
         } else if (typeof item.icon === "string") {
           const icon = createIconElement(item.icon, isLeafDestructive ? "destructive" : "neutral");
           if (icon) {
@@ -381,6 +529,17 @@ export function showContextMenuFallback<T extends string>(
         label.className = "min-w-0 flex-1 truncate";
         label.textContent = item.label;
         button.appendChild(label);
+
+        if (item.detail) {
+          // The comma gives screen readers a pause between label and detail.
+          button.setAttribute("aria-label", `${item.label}, ${item.detail}`);
+          const detail = document.createElement("span");
+          detail.className = "ms-auto shrink-0 ps-4 text-muted-foreground text-xs";
+          detail.style.cssText =
+            "margin-inline-start:auto;flex-shrink:0;padding-inline-start:1rem;color:var(--contrast-muted-foreground);font-size:0.75rem;";
+          detail.textContent = item.detail;
+          button.appendChild(detail);
+        }
 
         if (hasChildren) {
           button.setAttribute("aria-haspopup", "menu");
@@ -415,14 +574,110 @@ export function showContextMenuFallback<T extends string>(
                 ? "var(--destructive-foreground)"
                 : "var(--contrast-foreground)";
           };
-          button.addEventListener("mouseenter", () => {
+          const openSubmenu = (focusFirstItem = false) => {
+            if (submenuTriggerStack[level + 1] !== button || !menuStack[level + 1]) {
+              const rect = button.getBoundingClientRect();
+              const nextLeft = rect.right + 4;
+              const nextTop = rect.top;
+              openMenu(item.children!, nextLeft, nextTop, level + 1, button);
+              button.setAttribute("aria-expanded", "true");
+            }
+
+            const childMenu = menuStack[level + 1];
+            if (!childMenu) {
+              return;
+            }
+            if (focusFirstItem) {
+              [...childMenu.querySelectorAll<HTMLButtonElement>("button")]
+                .find((childButton) => !childButton.disabled)
+                ?.focus();
+            }
+          };
+          const activateHover = () => {
             button.focus({ preventScroll: true });
             isHovered = true;
             updateHighlight();
+            if (hasChildren) {
+              openSubmenu();
+            } else {
+              closeMenusFromLevel(level + 1);
+            }
+          };
+          button.addEventListener("mouseenter", () => {
+            const guard = safePolygonByLevel[level];
+            if (guard) {
+              if (guard.trigger === button) {
+                stopSafePolygonFromLevel(level);
+                button.focus({ preventScroll: true });
+                isHovered = true;
+                updateHighlight();
+              } else {
+                guard.pendingAction = activateHover;
+              }
+              return;
+            }
+            activateHover();
           });
-          button.addEventListener("mouseleave", () => {
+          button.addEventListener("mouseleave", (event) => {
             isHovered = false;
             updateHighlight();
+            const activeGuard = safePolygonByLevel[level];
+            if (activeGuard) {
+              if (activeGuard.pendingAction === activateHover) {
+                activeGuard.pendingAction = isNodeWithinMenuStack(event.relatedTarget, [menu])
+                  ? () => closeMenusFromLevel(level + 1)
+                  : null;
+              }
+              return;
+            }
+            if (hasChildren && submenuTriggerStack[level + 1] === button) {
+              const submenu = menuStack[level + 1];
+              if (!submenu || isNodeWithinMenuStack(event.relatedTarget, [submenu])) {
+                return;
+              }
+              const guard: SubmenuSafePolygon = {
+                trigger: button,
+                pendingAction: isNodeWithinMenuStack(event.relatedTarget, [menu])
+                  ? () => closeMenusFromLevel(level + 1)
+                  : null,
+                stop: () => {},
+              };
+              safePolygonByLevel[level] = guard;
+              const tracker = trackSafePolygon({
+                reference: button,
+                floating: submenu,
+                side: resolveSubmenuSide(button, submenu),
+                origin: { x: event.clientX, y: event.clientY },
+                leaveEvent: {
+                  type: event.type,
+                  clientX: event.clientX,
+                  clientY: event.clientY,
+                  target: event.target,
+                  relatedTarget: event.relatedTarget,
+                },
+                hasOpenChild: () => menuStack.length > level + 2,
+                onLand() {
+                  if (safePolygonByLevel[level] === guard) {
+                    safePolygonByLevel[level] = undefined;
+                  }
+                },
+                onClose() {
+                  if (safePolygonByLevel[level] !== guard) return;
+                  safePolygonByLevel[level] = undefined;
+                  const nextAction = guard.pendingAction;
+                  if (nextAction) {
+                    nextAction();
+                  } else {
+                    closeMenusFromLevel(level + 1);
+                  }
+                },
+              });
+              if (tracker.active) {
+                guard.stop = tracker.stop;
+              } else if (safePolygonByLevel[level] === guard) {
+                safePolygonByLevel[level] = undefined;
+              }
+            }
           });
           button.addEventListener("focus", () => {
             isFocused = true;
@@ -434,39 +689,14 @@ export function showContextMenuFallback<T extends string>(
           });
 
           if (hasChildren) {
-            const openSubmenu = (focusFirstItem = false) => {
-              const rect = button.getBoundingClientRect();
-              const nextLeft = rect.right + 4;
-              const nextTop = rect.top;
-              openMenu(item.children!, nextLeft, nextTop, level + 1, button);
-              button.setAttribute("aria-expanded", "true");
-
-              const childMenu = menuStack[level + 1];
-              if (!childMenu) {
-                return;
-              }
-              const childRect = childMenu.getBoundingClientRect();
-              if (childRect.right > window.innerWidth) {
-                clampMenuPosition(childMenu, rect.left - childRect.width - 4, rect.top);
-              }
-              if (focusFirstItem) {
-                [...childMenu.querySelectorAll<HTMLButtonElement>("button")]
-                  .find((childButton) => !childButton.disabled)
-                  ?.focus();
-              }
-            };
-            button.addEventListener("mouseenter", () => {
-              openSubmenu();
-            });
             button.addEventListener("click", (event) => {
               event.preventDefault();
+              stopSafePolygonFromLevel(level);
               openSubmenu(true);
             });
           } else {
-            button.addEventListener("mouseenter", () => {
-              closeMenusFromLevel(level + 1);
-            });
             button.addEventListener("click", () => {
+              stopSafePolygonFromLevel(level);
               if (canDismissFromPointer) cleanup(item.id);
             });
           }
@@ -478,29 +708,62 @@ export function showContextMenuFallback<T extends string>(
       menu.appendChild(inner);
 
       menu.addEventListener("mouseenter", () => {
+        if (level > 0) {
+          stopSafePolygonFromLevel(level - 1);
+        }
+        const guard = safePolygonByLevel[level];
+        if (guard) {
+          guard.pendingAction = () => closeMenusFromLevel(level + 1);
+          return;
+        }
         closeMenusFromLevel(level + 1);
       });
+      // Like a native menu, take thumb Back/Forward presses instead of letting Chromium
+      // run the app router's history underneath.
+      const swallowThumbButton = (event: MouseEvent) => {
+        if (event.button === 3 || event.button === 4) event.preventDefault();
+      };
+      menu.addEventListener("mousedown", swallowThumbButton);
+      menu.addEventListener("mouseup", swallowThumbButton);
 
       document.body.appendChild(menu);
       menuStack[level] = menu;
       submenuTriggerStack[level] = parentTrigger;
 
       requestAnimationFrame(() => {
-        clampMenuPosition(menu, preferredLeft, preferredTop);
+        if (!parentTrigger) {
+          clampMenuPosition(menu, preferredLeft, preferredTop);
+          return;
+        }
+        // A fixed menu near the right edge shrinks to the space left; measure its real width.
+        menu.style.width = "max-content";
+        menu.style.maxWidth = "min(24rem, calc(100vw - 0.5rem))";
+        const { width } = menu.getBoundingClientRect();
+        const roomLeft = parentTrigger.getBoundingClientRect().left - 4;
+        const roomRight = window.innerWidth - preferredLeft;
+        const flipLeft = width > roomRight && roomLeft > roomRight;
+        clampMenuPosition(menu, flipLeft ? roomLeft - width : preferredLeft, preferredTop);
       });
     };
 
-    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("contextmenu", onContextMenu, true);
     openMenu(items, position?.x ?? 0, position?.y ?? 0, 0);
-    // Only one fallback menu can be open at a time: a new show must dismiss
-    // any prior one, or its DOM and listeners leak and close() can only ever
-    // reach the newest menu.
-    if (activeContextMenuDismiss) {
-      activeContextMenuDismiss();
-    }
     activeContextMenuDismiss = dismiss;
+    // A keyboard-opened menu starts on its first action, a pointer-opened one on the menu itself.
+    // Without a source, guess from :focus-visible, which screen reader browse mode does not set.
+    // Text fields always match :focus-visible, so they say nothing about how the menu opened.
+    const openedFromKeyboard =
+      source === "keyboard" ||
+      (previouslyFocusedElement?.matches(":focus-visible") &&
+        !previouslyFocusedElement.matches('input, textarea, select, [contenteditable="true"]'));
+    const firstAction = openedFromKeyboard
+      ? menuStack[0]?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+      : null;
+    (firstAction ?? menuStack[0])?.focus({ preventScroll: true });
+    document.addEventListener("focusin", onFocusIn);
+    window.addEventListener("blur", onWindowBlur);
 
     requestAnimationFrame(() => {
       canDismissFromPointer = true;

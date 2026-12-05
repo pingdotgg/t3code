@@ -1,0 +1,154 @@
+import JSZip from "jszip";
+import { describe, expect, it } from "vite-plus/test";
+
+import { prepareOffice } from "./officeArchive";
+
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+const V = 'xmlns:v="urn:schemas-microsoft-com:vml"';
+const R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+const relationship = (type: string, target: string) =>
+  `<Relationship Id="${type}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`;
+const paragraph = (text: string, properties = "") =>
+  `<w:p>${properties}<w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+
+async function wordFile(
+  body: string,
+  parts: Partial<Record<"styles" | "numbering" | "header" | "footer" | "footnotes", string>> = {},
+  section = "",
+  extraRels = "",
+  media: Record<string, string> = {},
+) {
+  const zip = new JSZip();
+  zip.file(
+    "[Content_Types].xml",
+    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="svg" ContentType="image/svg+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+  );
+  zip.file(
+    "_rels/.rels",
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relationship("officeDocument", "word/document.xml")}</Relationships>`,
+  );
+  zip.file(
+    "word/_rels/document.xml.rels",
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${Object.keys(
+      parts,
+    )
+      .map((part) => relationship(part, `${part}.xml`))
+      .join("")}${extraRels}</Relationships>`,
+  );
+  for (const [part, xml] of Object.entries(parts)) zip.file(`word/${part}.xml`, xml);
+  for (const [path, data] of Object.entries(media)) zip.file(path, data);
+  zip.file(
+    "word/document.xml",
+    `<w:document ${W} ${V} ${R}><w:body>${body}<w:sectPr>${section}<w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`,
+  );
+  return zip.generateAsync({ type: "arraybuffer" });
+}
+
+async function prepared(bytes: ArrayBuffer) {
+  const result = await prepareOffice(bytes, "docx");
+  const zip = await JSZip.loadAsync(result.bytes);
+  return { truncated: result.truncated, part: (path: string) => zip.file(path)?.async("string") };
+}
+
+// regression: the budgets sized for a main-thread renderer cut ordinary documents short.
+describe("Word preview limits", () => {
+  it("keeps the list and style definitions of a long document", async () => {
+    const levels = Array.from(
+      { length: 9 },
+      (_, level) =>
+        `<w:lvl w:ilvl="${level}"><w:numFmt w:val="decimal"/><w:lvlText w:val="%${level + 1}."/></w:lvl>`,
+    ).join("");
+    const numbering = `<w:numbering ${W}>${Array.from({ length: 60 }, (_, list) => `<w:abstractNum w:abstractNumId="${list}">${levels}</w:abstractNum>`).join("")}${Array.from({ length: 60 }, (_, list) => `<w:num w:numId="${list + 1}"><w:abstractNumId w:val="${list}"/></w:num>`).join("")}</w:numbering>`;
+    const styles = `<w:styles ${W}>${Array.from(
+      { length: 1_500 },
+      (_, style) =>
+        `<w:style w:type="paragraph" w:styleId="S${style}">${style % 10 ? `<w:basedOn w:val="S${style - 1}"/>` : ""}<w:pPr><w:spacing w:after="${style}"/></w:pPr><w:rPr><w:sz w:val="22"/></w:rPr></w:style>`,
+    ).join("")}</w:styles>`;
+    const result = await prepared(
+      await wordFile(
+        Array.from({ length: 6_000 }, (_, index) =>
+          paragraph(
+            `Item ${index}`,
+            `<w:pPr><w:pStyle w:val="S${index % 1_500}"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="${(index % 60) + 1}"/></w:numPr></w:pPr>`,
+          ),
+        ).join(""),
+        { styles, numbering },
+      ),
+    );
+    expect(result.truncated).toBe(false);
+    expect(await result.part("word/numbering.xml")).toBe(numbering);
+    expect(await result.part("word/styles.xml")).toBe(styles);
+    expect(await result.part("word/document.xml")).toContain("Item 5999");
+  });
+
+  const text = "x".repeat(140_000);
+  it.each([["on its own", `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`]])(
+    "stops before a paragraph too long to lay out %s",
+    async (_, long) => {
+      const result = await prepared(
+        await wordFile(paragraph("Kept") + long + paragraph("Not reached")),
+      );
+      expect(result.truncated).toBe(true);
+      const document = await result.part("word/document.xml");
+      expect(document).toContain("Kept");
+      expect(document).not.toContain("Not reached");
+    },
+  );
+});
+
+async function workbookFile(
+  target: string,
+  sheetPath: string,
+  extraRels = "",
+  targetMode = "Internal",
+  sheetData = `<row r="1"><c r="A1"><v>42</v></c></row>`,
+) {
+  const zip = new JSZip();
+  zip.file(
+    "[Content_Types].xml",
+    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>`,
+  );
+  zip.file(
+    "_rels/.rels",
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relationship("officeDocument", "xl/workbook.xml")}</Relationships>`,
+  );
+  zip.file(
+    "xl/workbook.xml",
+    `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ${R}><sheets><sheet name="Sample" sheetId="1" r:id="sheet"/></sheets></workbook>`,
+  );
+  zip.file(
+    "xl/_rels/workbook.xml.rels",
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="sheet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="${target}" TargetMode="${targetMode}"/>${extraRels}</Relationships>`,
+  );
+  zip.file(
+    sheetPath,
+    `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetData}</sheetData></worksheet>`,
+  );
+  return zip.generateAsync({ type: "arraybuffer" });
+}
+
+describe("Workbook relationship targets", () => {
+  it.each(["sheet 1.xml"])(
+    "prepares a worksheet whose ZIP name matches its target literally (%s)",
+    async (name) => {
+      const result = await prepareOffice(
+        await workbookFile(`worksheets/${name}`, `xl/worksheets/${name}`),
+        "xlsx",
+      );
+      const zip = await JSZip.loadAsync(result.bytes);
+      expect(result.truncated).toBe(false);
+      expect(await zip.file(`xl/worksheets/${name}`)?.async("string")).toContain("42");
+    },
+  );
+});
+
+describe("Case-insensitive XML size limits", () => {
+  it("rejects uppercase .XML entries exceeding 8 MiB in office archives", async () => {
+    const zip = new JSZip();
+    zip.file("ppt/slides/slide1.XML", new Uint8Array(8 * 1024 * 1024 + 1));
+    const bytes = await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
+    await expect(prepareOffice(bytes, "pptx")).rejects.toMatchObject({
+      code: "office-too-large-expanded",
+    });
+  });
+});

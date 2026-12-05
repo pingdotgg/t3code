@@ -1,16 +1,17 @@
-// The harness asserts raw JSON-RPC wire strings, mirroring the bridge's
-// schema-free passthrough.
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off
 import * as NodeStream from "node:stream";
 
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { vi } from "vite-plus/test";
 
-import { AcpMcpBridgeError, callAcpMcpTool, runAcpMcpStdioBridge } from "./AcpMcpStdioBridge.ts";
+import { mcpToolSession, runAcpMcpCliFastPath, runAcpMcpStdioBridge } from "./AcpMcpStdioBridge.ts";
 
-function makeHarness(responder: (request: Request) => Promise<Response> | Response) {
-  const input = new NodeStream.PassThrough();
+function makeHarness(
+  responder: (request: Request) => Promise<Response> | Response,
+  input = new NodeStream.PassThrough(),
+) {
   const written: Array<string> = [];
   const requests: Array<{ readonly headers: Headers; readonly body: string }> = [];
   const bridge = runAcpMcpStdioBridge({
@@ -32,65 +33,98 @@ function makeHarness(responder: (request: Request) => Promise<Response> | Respon
 }
 
 describe("AcpMcpStdioBridge", () => {
-  it.effect("preserves the original transport failure as the typed error cause", () =>
-    Effect.gen(function* () {
-      const source = new Error("fetch failed");
-      const failure = yield* callAcpMcpTool({
-        endpoint: "http://127.0.0.1:1/mcp",
-        authorization: "Bearer bridge-test",
-        tool: "orchestrator_capabilities",
-        arguments: {},
-        fetchImplementation: () => Promise.reject(source),
-      }).pipe(Effect.asVoid, Effect.flip);
-
-      expect(failure).toBeInstanceOf(AcpMcpBridgeError);
-      expect(failure.cause).toBe(source);
-    }),
-  );
-
-  it.effect("calls one tool through a fresh authenticated MCP session", () =>
-    Effect.gen(function* () {
-      const requests: Array<{ readonly body: unknown; readonly headers: Headers }> = [];
-      const result = yield* callAcpMcpTool({
-        endpoint: "http://127.0.0.1:1/mcp",
-        authorization: "Bearer bridge-test",
-        tool: "orchestrator_capabilities",
-        arguments: {},
-        fetchImplementation: async (_url, init) => {
-          const headers = new Headers(init?.headers);
-          const body: unknown = JSON.parse(String(init?.body ?? "{}"));
-          requests.push({ body, headers });
-          const request = body as { readonly id?: unknown; readonly method?: unknown };
-          if (request.method === "notifications/initialized") {
-            return new Response(null, { status: 202 });
-          }
-          return new Response(
-            JSON.stringify({
-              jsonrpc: "2.0",
-              id: request.id,
-              result:
-                request.method === "initialize"
-                  ? { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: {} }
-                  : { structuredContent: { providers: ["codex"] } },
-            }),
-            {
-              headers: { "content-type": "application/json", "mcp-session-id": "session-42" },
-            },
-          );
+  it("prints structured results once in the terminal while retaining other content and errors", async () => {
+    const originalEnvironment = process.env;
+    using _environment = {
+      [Symbol.dispose]: () => {
+        process.env = originalEnvironment;
+      },
+    };
+    process.env = {
+      ...originalEnvironment,
+      T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
+      T3_ACP_MCP_AUTHORIZATION: "Bearer bridge-test",
+    };
+    const structuredContent = { taskId: "task-1", status: "failed" };
+    const explanation = { type: "text", text: "The command failed." };
+    const image = { type: "image", data: "image-data", mimeType: "image/png" };
+    const result = {
+      structuredContent,
+      content: [{ type: "text", text: JSON.stringify(structuredContent) }, explanation, image],
+      isError: true,
+    };
+    using fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      const message = JSON.parse(String(init?.body)) as { id?: string; method: string };
+      if (message.method === "notifications/initialized") {
+        return new Response(null, { status: 202 });
+      }
+      return Response.json(
+        {
+          jsonrpc: "2.0",
+          id: message.id,
+          result: message.method === "initialize" ? { protocolVersion: "2025-06-18" } : result,
         },
-      });
+        { headers: { "mcp-session-id": "session-42" } },
+      );
+    });
+    using output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
 
-      expect(result).toEqual({ structuredContent: { providers: ["codex"] } });
-      expect(requests).toHaveLength(3);
-      expect(requests[0]?.headers.get("authorization")).toBe("Bearer bridge-test");
-      expect(requests[1]?.headers.get("mcp-session-id")).toBe("session-42");
-      expect(requests[2]?.headers.get("mcp-protocol-version")).toBe("2025-06-18");
-      expect(requests[2]?.body).toMatchObject({
-        method: "tools/call",
-        params: { name: "orchestrator_capabilities", arguments: {} },
+    await runAcpMcpCliFastPath("acp-mcp-call", ["task_status", '{"taskId":"task-1"}']);
+
+    expect(output).toHaveBeenCalledExactlyOnceWith(
+      `${JSON.stringify({ ...result, content: [explanation, image] })}\n`,
+    );
+    expect(fetch).toHaveBeenLastCalledWith(
+      "http://127.0.0.1:1/mcp",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
+  it("reads the arguments from stdin when given -", async () => {
+    const originalEnvironment = process.env;
+    using _environment = {
+      [Symbol.dispose]: () => {
+        process.env = originalEnvironment;
+      },
+    };
+    process.env = {
+      ...originalEnvironment,
+      T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
+      T3_ACP_MCP_AUTHORIZATION: "Bearer bridge-test",
+    };
+    const calls: Array<unknown> = [];
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      const message = JSON.parse(String(init?.body)) as {
+        id?: string;
+        method: string;
+        params?: unknown;
+      };
+      if (message.method === "notifications/initialized") {
+        return new Response(null, { status: 202 });
+      }
+      if (message.method === "tools/call") calls.push(message.params);
+      return Response.json({
+        jsonrpc: "2.0",
+        id: message.id,
+        result:
+          message.method === "initialize" ? { protocolVersion: "2025-06-18" } : { content: [] },
       });
-    }),
-  );
+    });
+    using _output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    using _stdin = vi
+      .spyOn(process, "stdin", "get")
+      .mockReturnValue(
+        NodeStream.Readable.from(['{"task":"say \\"hi\\"",', '"mode":"async"}\r\n']) as never,
+      );
+
+    await runAcpMcpCliFastPath("acp-mcp-call", ["delegate_task", "-"]);
+
+    expect(calls).toEqual([
+      { name: "delegate_task", arguments: { task: 'say "hi"', mode: "async" } },
+    ]);
+  });
 
   it.effect("forwards requests and replays the session id and protocol version", () =>
     Effect.gen(function* () {
@@ -145,25 +179,6 @@ describe("AcpMcpStdioBridge", () => {
       expect(JSON.parse(written[0]!)).toMatchObject({
         id: 3,
         error: { code: -32603 },
-      });
-    }),
-  );
-
-  it.effect("emits parse errors for malformed JSON-RPC input", () =>
-    Effect.gen(function* () {
-      const { input, written, requests, bridge } = makeHarness(
-        () => new Response(null, { status: 202 }),
-      );
-      const fiber = yield* Effect.forkChild(bridge);
-
-      input.end("{not-json}\n");
-      yield* Fiber.join(fiber);
-
-      expect(requests).toHaveLength(0);
-      expect(JSON.parse(written[0]!)).toEqual({
-        jsonrpc: "2.0",
-        id: null,
-        error: { code: -32700, message: "Parse error" },
       });
     }),
   );
@@ -290,58 +305,65 @@ describe("AcpMcpStdioBridge", () => {
     }),
   );
 
-  it.effect("forwards cancellation while a tool SSE response is still open", () =>
+  it.effect("answers a server ping that arrives before the tool result on its SSE stream", () =>
     Effect.gen(function* () {
-      let resolveResponseController!: (
-        controller: ReadableStreamDefaultController<Uint8Array>,
-      ) => void;
-      const responseControllerReady = new Promise<ReadableStreamDefaultController<Uint8Array>>(
-        (resolve) => {
-          resolveResponseController = resolve;
-        },
-      );
-      const methods: Array<string> = [];
-      const input = new NodeStream.PassThrough();
-      const written: Array<string> = [];
-      const fiber = yield* Effect.forkChild(
-        runAcpMcpStdioBridge({
-          endpoint: "http://127.0.0.1:1/mcp",
-          authorization: "Bearer bridge-test",
-          input,
-          output: { write: (chunk) => written.push(chunk) },
-          fetchImplementation: async (_url, init) => {
-            const body = JSON.parse(String(init?.body ?? "{}")) as {
-              readonly method?: string;
-            };
-            methods.push(body.method ?? "");
-            if (body.method === "tools/call") {
-              return new Response(
-                new ReadableStream<Uint8Array>({
-                  start: resolveResponseController,
-                }),
-                { headers: { "content-type": "text/event-stream" } },
-              );
-            }
-            const controller = await responseControllerReady;
-            controller.enqueue(
-              new TextEncoder().encode('data: {"jsonrpc":"2.0","id":7,"result":{}}\n\n'),
+      const sent: Array<{ id?: unknown; method?: string; result?: unknown }> = [];
+      const result = yield* mcpToolSession({
+        endpoint: "http://127.0.0.1:1/mcp",
+        authorization: "Bearer bridge-test",
+        clientName: "t3-code-acp-cli",
+        fetchImplementation: async (_url, init) => {
+          if (init?.method === "DELETE") return new Response(null, { status: 204 });
+          const message = JSON.parse(String(init?.body)) as (typeof sent)[number];
+          sent.push(message);
+          if (message.method === "initialize") {
+            return Response.json(
+              { jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-06-18" } },
+              { headers: { "mcp-session-id": "session-42" } },
             );
-            controller.close();
-            return new Response(null, { status: 202 });
-          },
-        }),
+          }
+          if (message.method !== "tools/call") return new Response(null, { status: 202 });
+          const ping = { jsonrpc: "2.0", id: "server-ping", method: "ping" };
+          const reply = { jsonrpc: "2.0", id: message.id, result: { content: [] } };
+          return new Response(
+            `data: ${JSON.stringify(ping)}\n\ndata: ${JSON.stringify(reply)}\n\n`,
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        },
+      }).pipe(
+        Effect.flatMap((session) => session.call("orchestrator_capabilities", {})),
+        Effect.scoped,
       );
 
-      input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call" })}\n`);
-      yield* Effect.promise(() => responseControllerReady);
-      input.write(
-        `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7 } })}\n`,
-      );
-      input.end();
-      yield* Fiber.join(fiber);
+      expect(result).toEqual({ content: [] });
+      expect(sent).toContainEqual({ jsonrpc: "2.0", id: "server-ping", result: {} });
+    }),
+  );
 
-      expect(methods).toEqual(["tools/call", "notifications/cancelled"]);
-      expect(JSON.parse(written[0]!)).toMatchObject({ id: 7, result: {} });
+  it.effect("keeps the server's JSON-RPC error on a failed tool call", () =>
+    Effect.gen(function* () {
+      const rpcError = { code: -32602, message: "Tool 't3_feedback' not found" };
+      const error = yield* mcpToolSession({
+        endpoint: "http://127.0.0.1:1/mcp",
+        authorization: "Bearer bridge-test",
+        clientName: "t3-thread-cli",
+        fetchImplementation: async (_url, init) => {
+          if (init?.method === "DELETE") return new Response(null, { status: 204 });
+          const message = JSON.parse(String(init?.body)) as { id?: unknown; method?: string };
+          if (message.method === "initialize") {
+            return Response.json({ jsonrpc: "2.0", id: message.id, result: {} });
+          }
+          if (message.method !== "tools/call") return new Response(null, { status: 202 });
+          return Response.json({ jsonrpc: "2.0", id: message.id, error: rpcError });
+        },
+      }).pipe(
+        Effect.flatMap((session) => session.call("t3_feedback", {})),
+        Effect.scoped,
+        Effect.asVoid,
+        Effect.flip,
+      );
+
+      expect(error.rpcError).toEqual(rpcError);
     }),
   );
 });

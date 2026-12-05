@@ -1,10 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { type ModelSelection, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 
-import { hasValidClaudeManifestAdapters } from "./ClaudeModelManifest.ts";
 import { resolveProviderCatalog, type ModelManifestData } from "./ModelManifest.ts";
 import {
+  BUNDLED_CLAUDE_MODEL_CATALOG,
+  type ClaudeModelCatalog,
+  claudeReportedModels,
   formatClaudeVersionUpgradeMessage,
+  getClaudeCatalogModelCapabilities,
   normalizeClaudeCatalogEffort,
   resolveClaudeCatalogApiModelId,
   resolveClaudeCatalogContextWindowTokens,
@@ -14,14 +17,9 @@ import {
   resolveClaudeModelSlug,
   resolveClaudeUpdateRequiredModels,
   scopeClaudeModelCatalog,
+  scopeClaudeUpgradeMessageToChannel,
+  withClaudeCodeModelRoutes,
 } from "./ClaudeModelCatalog.ts";
-
-/**
- * Test policy: adding or changing a real Claude model in model-manifest.json
- * must not add or update tests here. These synthetic fixtures cover resolver
- * behavior once. Add a test only when Claude adapter semantics change, such
- * as introducing a new compatibility rule or dispatch mapping type.
- */
 
 const manifest = (): ModelManifestData => ({
   version: 1,
@@ -73,7 +71,6 @@ const manifest = (): ModelManifestData => ({
 
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
 
-/** Resolves Claude's catalog the way the driver does: through its manifest catalog entry. */
 const catalogFromManifest = (data: ModelManifestData) =>
   resolveClaudeModelCatalog(resolveProviderCatalog(data, CLAUDE) ?? undefined);
 
@@ -141,6 +138,37 @@ describe("Claude model catalog", () => {
       formatClaudeVersionUpgradeMessage(catalog, "3.1.9"),
       "Claude Code v3.1.9 is too old for Claude Synthetic Next. Upgrade to v3.2.0 or newer to access it.",
     );
+    // A Homebrew cask that still ships 3.1.9 cannot deliver the upgrade the check asked for.
+    const probed = {
+      version: "3.1.9",
+      message: formatClaudeVersionUpgradeMessage(catalog, "3.1.9"),
+      versionAdvisory: { latestVersion: "3.1.9", updateCommand: "brew upgrade --cask claude-code" },
+    };
+    assert.strictEqual(
+      scopeClaudeUpgradeMessageToChannel(catalog, probed).message,
+      "Claude Code v3.1.9 is too old for Claude Synthetic Next, which needs v3.2.0 or newer, but the claude-code Homebrew cask only has v3.1.9. Switch to the claude-code@latest cask: brew uninstall --cask claude-code && brew install --cask claude-code@latest",
+    );
+    assert.strictEqual(
+      scopeClaudeUpgradeMessageToChannel(catalog, {
+        ...probed,
+        versionAdvisory: { latestVersion: "3.1.9", updateCommand: null },
+      }).message,
+      "Claude Code v3.1.9 is too old for Claude Synthetic Next, which needs v3.2.0 or newer, but the newest version this install can update to is v3.1.9. Install Claude Code another way or wait for a newer release.",
+    );
+    assert.strictEqual(
+      scopeClaudeUpgradeMessageToChannel(catalog, {
+        ...probed,
+        versionAdvisory: { ...probed.versionAdvisory, latestVersion: "3.2.0" },
+      }).message,
+      probed.message,
+    );
+    // Claude Code before 2.1.321 does not know claude-fable-5-2 and runs it with a 200K window.
+    assert.notInclude(
+      resolveClaudeModelsForVersion(BUNDLED_CLAUDE_MODEL_CATALOG, "2.1.320").map(
+        (model) => model.slug,
+      ),
+      "claude-fable-5-2",
+    );
   });
 
   it("resolves aliases and declarative adapter mappings", () => {
@@ -179,26 +207,44 @@ describe("Claude model catalog", () => {
     );
   });
 
-  it("rejects malformed adapter mappings", () => {
-    const base = manifest();
-    const malformed: ModelManifestData = {
-      ...base,
-      providers: {
-        ...base.providers,
-        claudeAgent: {
-          ...base.providers!.claudeAgent!,
-          profiles: {
-            ...base.providers!.claudeAgent!.profiles,
-            synthetic: {
-              ...base.providers!.claudeAgent!.profiles.synthetic!,
-              adapter: { claudeCode: { effortMap: { extreme: 123 } } },
-            },
-          },
-        },
+  it("counts a configured gateway alias as reported even when it resolves to a catalog model", () => {
+    const catalog = catalogFromManifest(manifest());
+    const reported = [
+      {
+        value: "gateway/current[1m]",
+        resolvedModel: "claude-synthetic-next",
+        displayName: "Current",
+        description: "",
       },
-    };
-    assert.isFalse(hasValidClaudeManifestAdapters(malformed));
+    ];
+
+    assert.deepStrictEqual(claudeReportedModels(catalog, ["GATEWAY/current"], reported), {
+      models: [],
+      hasNonCatalogModels: true,
+    });
+    assert.deepStrictEqual(claudeReportedModels(catalog, [], reported), {
+      models: [],
+      hasNonCatalogModels: false,
+    });
   });
+
+  it.each([
+    ["synthetic", "gateway/current", ["synthetic"], true],
+    ["synthetic", "gateway/current", [], false],
+    ["sonnet", "gateway/current", ["sonnet"], false],
+  ])(
+    "checks gateway inventory for %s resolving to %s with custom models %j",
+    (value, resolvedModel, customModels, hasNonCatalogModels) => {
+      const catalog =
+        value === "sonnet" ? BUNDLED_CLAUDE_MODEL_CATALOG : catalogFromManifest(manifest());
+      const reported = [{ value, resolvedModel, displayName: "", description: "" }];
+
+      assert.deepStrictEqual(claudeReportedModels(catalog, customModels, reported), {
+        models: [],
+        hasNonCatalogModels,
+      });
+    },
+  );
 
   it("appends custom models with their own descriptors and keeps bare slugs opaque", () => {
     const catalog = scopeClaudeModelCatalog(catalogFromManifest(manifest()), [
@@ -215,6 +261,7 @@ describe("Claude model catalog", () => {
               options: [
                 { id: "gentle", label: "Gentle", isDefault: true },
                 { id: "brutal", label: "Brutal" },
+                { id: "ultracode", label: "Ultracode" },
               ],
             },
           ],
@@ -222,12 +269,11 @@ describe("Claude model catalog", () => {
       },
     ]);
 
-    // The bare custom slug shadows the built-in alias, so it no longer resolves to it.
     assert.strictEqual(resolveClaudeModelSlug(catalog, "synthetic"), "synthetic");
-    assert.strictEqual(resolveClaudeCatalogEffort(catalog, "synthetic", "extreme"), undefined);
+    assert.isUndefined(resolveClaudeCatalogEffort(catalog, "synthetic", "extreme"));
+    assert.strictEqual(resolveClaudeCatalogEffort(catalog, "synthetic", "max"), "max");
+    assert.strictEqual(normalizeClaudeCatalogEffort(catalog, "max", "synthetic"), "max");
 
-    // The entry with descriptors resolves user-defined effort ids and passes
-    // them through untouched (no effortMap, no model suffix).
     assert.strictEqual(
       resolveClaudeCatalogEffort(catalog, "claude-custom-tuned", "brutal"),
       "brutal",
@@ -235,6 +281,12 @@ describe("Claude model catalog", () => {
     assert.strictEqual(
       resolveClaudeCatalogEffort(catalog, "claude-custom-tuned", "bogus"),
       "gentle",
+    );
+    assert.deepStrictEqual(
+      getClaudeCatalogModelCapabilities(catalog, "claude-custom-tuned").optionDescriptors?.map(
+        ({ id, type }) => `${id}:${type}`,
+      ),
+      ["effort:select", "ultracode:boolean"],
     );
     assert.strictEqual(
       normalizeClaudeCatalogEffort(catalog, "brutal", "claude-custom-tuned"),
@@ -252,5 +304,64 @@ describe("Claude model catalog", () => {
       resolveClaudeModelsForVersion(catalog, "3.2.0").map((model) => model.slug),
       ["claude-synthetic-next", "claude-custom-tuned"],
     );
+  });
+
+  // Rows Claude Code 2.1.310 reports from initialization for each configuration.
+  it("sends the model id Claude Code reports when it serves a catalog model under another id", () => {
+    const apiModel = (
+      catalog: ClaudeModelCatalog,
+      model: string,
+      options?: ModelSelection["options"],
+    ) =>
+      resolveClaudeCatalogApiModelId(catalog, {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model,
+        ...(options ? { options } : {}),
+      });
+
+    // Bedrock with ANTHROPIC_DEFAULT_*_MODEL and an availableModels allowlist of their ids.
+    const configuredBedrock = withClaudeCodeModelRoutes(BUNDLED_CLAUDE_MODEL_CATALOG, [
+      { value: "default", resolvedModel: "global.anthropic.claude-opus-5-5" },
+      { value: "sonnet", resolvedModel: "global.anthropic.claude-sonnet-5-5[1m]" },
+      { value: "opus", resolvedModel: "global.anthropic.claude-opus-5-5" },
+      { value: "haiku", resolvedModel: "global.anthropic.claude-haiku-5-5" },
+    ]);
+    assert.strictEqual(apiModel(configuredBedrock, "claude-haiku-5-5"), "haiku");
+    assert.strictEqual(apiModel(configuredBedrock, "haiku-5.5"), "haiku");
+    assert.strictEqual(apiModel(configuredBedrock, "claude-sonnet-5-5"), "sonnet");
+    assert.strictEqual(apiModel(configuredBedrock, "claude-opus-5-5"), "opus");
+    assert.strictEqual(apiModel(configuredBedrock, "claude-opus-5"), "claude-opus-5");
+
+    // Bedrock with no model settings: Claude Code's `haiku` is Haiku 4.5 there.
+    const defaultBedrock = withClaudeCodeModelRoutes(BUNDLED_CLAUDE_MODEL_CATALOG, [
+      {
+        value: "us.anthropic.claude-opus-4-6-v1",
+        resolvedModel: "us.anthropic.claude-opus-4-6-v1",
+      },
+      {
+        value: "us.anthropic.claude-opus-4-6-v1[1m]",
+        resolvedModel: "us.anthropic.claude-opus-4-6-v1[1m]",
+      },
+      { value: "haiku", resolvedModel: "us.anthropic.claude-haiku-4-5-20251001-v1:0" },
+    ]);
+    assert.strictEqual(
+      apiModel(defaultBedrock, "claude-opus-4-6", [{ id: "contextWindow", value: "1m" }]),
+      "us.anthropic.claude-opus-4-6-v1[1m]",
+    );
+    assert.strictEqual(
+      apiModel(defaultBedrock, "claude-opus-4-6", [{ id: "contextWindow", value: "200k" }]),
+      "us.anthropic.claude-opus-4-6-v1",
+    );
+    assert.strictEqual(apiModel(defaultBedrock, "claude-haiku-4-5"), "haiku");
+    assert.strictEqual(apiModel(defaultBedrock, "claude-haiku-5-5"), "claude-haiku-5-5");
+
+    // First-party ids already are what Claude Code runs, even when an alias points elsewhere.
+    const firstParty = withClaudeCodeModelRoutes(BUNDLED_CLAUDE_MODEL_CATALOG, [
+      { value: "default", resolvedModel: "claude-opus-5-5" },
+      { value: "opus", resolvedModel: "claude-opus-5-5" },
+      { value: "claude-fable-5-1[1m]", resolvedModel: "claude-fable-5-1[1m]" },
+      { value: "haiku", resolvedModel: "claude-haiku-4-5-20251001" },
+    ]);
+    assert.strictEqual(firstParty, BUNDLED_CLAUDE_MODEL_CATALOG);
   });
 });

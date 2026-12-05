@@ -7,6 +7,7 @@ import {
   readScheduledTaskEditor,
   scheduledTaskEditorSessionAtom,
   startScheduledTaskEditor,
+  takeScheduledTaskNewLink,
   updateScheduledTaskEditor,
 } from "./scheduled-task-editor-state";
 
@@ -35,23 +36,29 @@ describe("scheduled task voice draft", () => {
     expect(readScheduledTaskEditor(ownerKey, null)?.draft.prompt).toBe("spoken prompt");
     expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.initial).toBe(editor);
   });
+});
 
-  it("rejects an old voice target when another task opens in the same environment", () => {
-    startScheduledTaskEditor(editor);
-    const original = appAtomRegistry.get(scheduledTaskEditorSessionAtom)!;
-    startScheduledTaskEditor({ ...editor, draft: { ...editor.draft, prompt: "other task" } });
+describe("new scheduled task link", () => {
+  const editing = {
+    environmentId: EnvironmentId.make("environment"),
+    environmentLabel: "Environment",
+    draft: createDraft(null, null),
+  };
+  const newTaskLink = {
+    routes: [
+      { name: "Home" },
+      {
+        name: "SettingsSheet",
+        state: {
+          routes: [{ name: "SettingsScheduledTasks" }, { name: "SettingsScheduledTaskNew" }],
+        },
+      },
+    ],
+  };
 
-    expect(readScheduledTaskEditor(`scheduled-task:${original.id}`, editor)).toBeNull();
-    expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.prompt).toBe(
-      "other task",
-    );
-  });
-
-  it("does not restore the default prompt after the editor is discarded", () => {
-    startScheduledTaskEditor(null);
-    const session = appAtomRegistry.get(scheduledTaskEditorSessionAtom)!;
-    expect(readScheduledTaskEditor(`scheduled-task:${session.id}`, editor)).toBeNull();
-    updateScheduledTaskEditor((current) => current, editor);
-    expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current).toBeNull();
+  it("drops the last edited task so the new-task screen starts from the default", () => {
+    startScheduledTaskEditor(editing);
+    expect(takeScheduledTaskNewLink(newTaskLink)).toBe(newTaskLink);
+    expect(appAtomRegistry.get(scheduledTaskEditorSessionAtom)).toBeNull();
   });
 });

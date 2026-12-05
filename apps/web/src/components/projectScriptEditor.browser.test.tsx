@@ -1,0 +1,91 @@
+import { act, render, type Screen } from "../../test/render";
+import { EnvironmentId } from "@t3tools/contracts";
+import { StrictMode } from "react";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import { isMacPlatform } from "~/lib/utils";
+
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  readEnvironmentScope: () => true,
+  useEnvironmentScope: () => true,
+}));
+
+import {
+  EMPTY_PROJECT_SCRIPT_INPUT,
+  ProjectScriptEditorDialog,
+  type ProjectScriptEditorRequest,
+} from "./projectScriptEditor";
+
+const onSubmit = vi.fn<Parameters<typeof ProjectScriptEditorDialog>[0]["onSubmit"]>();
+const onClose = vi.fn();
+const onDelete = vi.fn();
+
+const open = (screen: Screen, nextRequest: ProjectScriptEditorRequest) =>
+  screen.rerender(
+    <StrictMode>
+      <ProjectScriptEditorDialog
+        environmentId={EnvironmentId.make("test")}
+        request={nextRequest}
+        scripts={[]}
+        onSubmit={onSubmit}
+        onClose={onClose}
+        onDelete={onDelete}
+      />
+    </StrictMode>,
+  );
+
+function setup() {
+  onSubmit.mockReset();
+  onClose.mockReset();
+  onDelete.mockReset();
+}
+
+describe("project action editor keybinding capture", () => {
+  it("captures modified shortcuts, clears on bare Backspace/Delete, ignores IME composition, and lets bare Escape close", async () => {
+    setup();
+    await using screen = await render(null);
+    await open(screen, { scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT });
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+
+    const field = page.getByLabelText("Keybinding");
+    await expect.element(field).toHaveAttribute("data-keybinding-capture", "");
+    await field.click();
+    await expect.element(field).toHaveFocus();
+
+    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${mod}>}{Backspace}{/${mod}}`);
+    await expect.element(field).toHaveValue("mod+backspace");
+    await userEvent.keyboard("{Backspace}");
+    await expect.element(field).toHaveValue("");
+
+    await userEvent.keyboard("{Alt>}{Delete}{/Alt}");
+    await expect.element(field).toHaveValue("alt+delete");
+    await userEvent.keyboard("{Delete}");
+    await expect.element(field).toHaveValue("");
+
+    await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
+    await expect.element(field).toHaveValue("shift+esc");
+    expect(onClose).not.toHaveBeenCalled();
+
+    for (const composition of [
+      { key: "a", isComposing: true },
+      { key: "a", isComposing: false, keyCode: 229 },
+    ]) {
+      const keydown = new KeyboardEvent("keydown", {
+        ...composition,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(() => {
+        field.element().dispatchEvent(keydown);
+      });
+      expect(keydown.defaultPrevented).toBe(false);
+      await expect.element(field).toHaveValue("shift+esc");
+    }
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).toHaveValue("shift+esc");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

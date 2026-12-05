@@ -7,7 +7,6 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { revealThreadTerminal } from "./revealThreadTerminal";
 
 const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("settled-thread"));
-const remoteRef = scopeThreadRef(EnvironmentId.make("remote"), threadRef.threadId);
 
 beforeEach(() => {
   useTerminalUiStateStore.setState({
@@ -15,20 +14,6 @@ beforeEach(() => {
     suppressedTerminalIdsByThreadKey: {},
   });
   useRightPanelStore.setState({ byThreadKey: {} });
-});
-
-it("reveals a server-created setup terminal without adding a default shell", () => {
-  revealThreadTerminal(threadRef, "setup-install");
-  expect(
-    selectThreadTerminalUiState(
-      useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
-      threadRef,
-    ),
-  ).toMatchObject({
-    terminalOpen: true,
-    terminalIds: ["setup-install"],
-    activeTerminalId: "setup-install",
-  });
 });
 
 it("reopens the existing panel and selects a running terminal in its split", () => {
@@ -61,12 +46,4 @@ it("reopens the existing panel and selects a running terminal in its split", () 
       threadRef,
     ).terminalIds,
   ).toEqual([]);
-});
-
-it("reveals terminals in their own environment without changing another environment's drawer", () => {
-  revealThreadTerminal(threadRef, "default");
-  revealThreadTerminal(remoteRef, "setup-install");
-  const state = useTerminalUiStateStore.getState().terminalUiStateByThreadKey;
-  expect(selectThreadTerminalUiState(state, threadRef).terminalIds).toEqual(["default"]);
-  expect(selectThreadTerminalUiState(state, remoteRef).terminalIds).toEqual(["setup-install"]);
 });

@@ -2,7 +2,6 @@ import * as Schema from "effect/Schema";
 
 const decodeString = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String));
 
-/** A lossless structural reader: edits only binding nodes, never reformats a user's KDL. */
 type Token = { value: string; start: number; end: number; quoted: boolean };
 export type KdlNode = {
   name: string;
@@ -11,10 +10,12 @@ export type KdlNode = {
   start: number;
   end: number;
   close: number | undefined;
+  kept?: string;
 };
 
 export function readKdlNodes(source: string): KdlNode[] {
   const tokens: Token[] = [];
+  const comments: Token[] = [];
   let offset = 0;
   const invalid = () =>
     new Error("Couldn't read this Niri config. Use Advanced to configure it manually.");
@@ -43,6 +44,7 @@ export function readKdlNodes(source: string): KdlNode[] {
         } else offset++;
       }
       if (depth) throw invalid();
+      comments.push({ value: source.slice(start, offset), start, end: offset, quoted: false });
       continue;
     }
     const continuation = /^\\[\t \r\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]*\n/.exec(rest);
@@ -94,8 +96,14 @@ export function readKdlNodes(source: string): KdlNode[] {
     tokens.push({ value: source.slice(start, offset), start, end: offset, quoted: false });
   }
   let cursor = 0;
+  let seenComments = 0;
   const is = (token: Token | undefined, value: string) =>
     token && !token.quoted && token.value === value;
+  const skipValue = () => {
+    if (is(tokens[cursor], "(")) while (cursor < tokens.length && !is(tokens[cursor++], ")"));
+    const value = tokens[cursor++];
+    if (!value || ["{", "}", ";", "\n", "=", "("].some((stop) => is(value, stop))) throw invalid();
+  };
   const nodes = (nested: boolean): KdlNode[] => {
     const result: KdlNode[] = [];
     while (cursor < tokens.length) {
@@ -126,6 +134,15 @@ export function readKdlNodes(source: string): KdlNode[] {
         !is(tokens[cursor], "}")
       ) {
         const token = tokens[cursor++]!;
+        if (is(token, "/-") && !is(tokens[cursor], "{")) {
+          skipValue();
+          if (is(tokens[cursor], "=")) {
+            cursor++;
+            skipValue();
+          }
+          node.end = tokens[cursor - 1]!.end;
+          continue;
+        }
         if (is(token, "{")) {
           node.children = nodes(true);
           const close = tokens[cursor++];
@@ -136,6 +153,16 @@ export function readKdlNodes(source: string): KdlNode[] {
         }
         node.header.push(token);
         node.end = token.end;
+      }
+      const terminator = tokens[cursor];
+      if (terminator?.value === ";" && !terminator.quoted) {
+        const gap: string[] = [];
+        while (seenComments < comments.length && comments[seenComments]!.end <= terminator.start) {
+          const comment = comments[seenComments++]!;
+          if (comment.start >= node.end) gap.push(comment.value);
+        }
+        node.kept = gap.join(" ");
+        node.end = terminator.end;
       }
       if (!disabled) result.push(node);
     }

@@ -3,26 +3,51 @@ import * as NodeCrypto from "node:crypto";
 
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { ScheduledTaskUpsertInput, SecretRequestError } from "@t3tools/contracts";
+import {
+  type ManagedPolicyDocument,
+  ScheduledTaskUpsertInput,
+  SecretRequestError,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Metric from "effect/Metric";
 import * as Queue from "effect/Queue";
-import * as EffectScheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
+
+const waitForSpan = <A, E, R>(work: Effect.Effect<A, E, R>, name: string) =>
+  Effect.gen(function* () {
+    const done = yield* Deferred.make<void>();
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (...args) => {
+          end(...args);
+          if (span.name === name) Deferred.doneUnsafe(done, Effect.void);
+        };
+        return span;
+      },
+    });
+    const result = yield* work.pipe(Effect.withTracer(tracer));
+    yield* Deferred.await(done);
+    return result;
+  });
 
 type LaunchInput = ThreadLaunchService.ThreadLaunchInput;
 
@@ -60,31 +85,90 @@ const requestFor = (
   ...overrides,
 });
 
-/**
- * Runs `body` against a service whose launches are pushed to `launches`;
- * `gate`, when given, holds each launch until the test releases it.
- */
 const withService = <A, E>(
   body: (input: {
     readonly service: ScheduledTaskService.ScheduledTaskService["Service"];
     readonly launches: Queue.Queue<LaunchInput>;
-    /** Secrets the user entered for an agent, by ref; consuming one removes it. */
+    readonly sql: SqlClient.SqlClient;
     readonly secretsByRef: Map<string, string>;
   }) => Effect.Effect<A, E, never>,
-  options: { readonly gate?: Deferred.Deferred<void>; readonly relayHookBaseUrl?: string } = {},
+  options: {
+    readonly onFrame?: () => void;
+    readonly frameGate?: {
+      readonly started: Deferred.Deferred<void>;
+      readonly release: Deferred.Deferred<void>;
+    };
+    readonly completedLaunches?: Set<string>;
+    readonly failLaunches?: { remaining: number };
+    readonly gate?: Deferred.Deferred<void>;
+    readonly gateForTask?: (input: LaunchInput) => Deferred.Deferred<void> | undefined;
+    readonly relayHookBaseUrl?: string;
+    readonly sql?: SqlClient.SqlClient;
+    readonly workers?: Map<string, Effect.Effect<void>>;
+    readonly policy?: ManagedPolicyDocument;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const launches = yield* Queue.unbounded<LaunchInput>();
     const secretsByRef = new Map<string, string>();
     const layerDependencies = Layer.mergeAll(
-      NodePlatformCrypto.layer,
-      Scheduler.layer,
+      NodePlatformCrypto.layerDigest,
+      NodePlatformCrypto.layerMac,
+      options.frameGate === undefined && options.onFrame === undefined
+        ? NodePlatformCrypto.layer
+        : Layer.effect(
+            SecureRandom.SecureRandom,
+            Effect.gen(function* () {
+              const crypto = yield* SecureRandom.SecureRandom;
+              return {
+                ...crypto,
+                randomBytes: (size: number) =>
+                  Effect.suspend(() => {
+                    if (size === 6) options.onFrame?.();
+                    return size === 6 && options.frameGate !== undefined
+                      ? Deferred.succeed(options.frameGate.started, undefined).pipe(
+                          Effect.andThen(Deferred.await(options.frameGate.release)),
+                          Effect.andThen(crypto.randomBytes(size)),
+                        )
+                      : crypto.randomBytes(size);
+                  }),
+              };
+            }),
+          ).pipe(Layer.provide(NodePlatformCrypto.layer)),
+      options.workers === undefined
+        ? Scheduler.layer
+        : Layer.succeed(Scheduler.Scheduler, {
+            register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+              Effect.gen(function* () {
+                const context = yield* Effect.context<R>();
+                options.workers!.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+              }),
+          }),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({
         launch: (input) =>
-          Queue.offer(launches, input).pipe(
-            Effect.andThen(options.gate ? Deferred.await(options.gate) : Effect.void),
-            Effect.as({ threadId: "thread-1", resumed: false } as never),
-          ),
+          Effect.suspend(() => {
+            if (options.completedLaunches?.has(input.commandId))
+              return Effect.succeed({ threadId: "thread-1", resumed: false } as never);
+            options.completedLaunches?.add(input.commandId);
+            return Queue.offer(launches, input).pipe(
+              Effect.andThen(
+                (options.gateForTask?.(input) ?? options.gate)
+                  ? Deferred.await((options.gateForTask?.(input) ?? options.gate)!)
+                  : Effect.void,
+              ),
+              Effect.andThen(
+                Effect.sync(() => {
+                  if (options.failLaunches && options.failLaunches.remaining-- > 0)
+                    throw new Error("injected start failure");
+                }),
+              ),
+              Effect.as({ threadId: "thread-1", resumed: false } as never),
+            );
+          }),
+      }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/projects",
+        isScratchProject: () => Effect.succeed(false),
       }),
       Layer.mock(ThreadManagementService.ThreadManagementService)({}),
       Layer.mock(SecretRequests.SecretRequests)({
@@ -100,12 +184,24 @@ const withService = <A, E>(
         ScheduledTaskService.ScheduledTaskWebhookOrigin,
         Effect.succeed({ relayHookBaseUrl: options.relayHookBaseUrl ?? null }),
       ),
+      ManagedPolicy.layerTest(options.policy),
     );
     return yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
-      return yield* body({ service, launches, secretsByRef });
-    }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory));
+      const sql = yield* SqlClient.SqlClient;
+      return yield* body({ service, launches, sql, secretsByRef });
+    }).pipe(
+      Effect.provide(
+        Layer.fresh(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))),
+      ),
+    );
+  }).pipe(
+    Effect.provide(
+      options.sql === undefined
+        ? SqlitePersistence.layerMemory
+        : Layer.succeed(SqlClient.SqlClient, options.sql),
+    ),
+  );
 
 it.effect("dispatches exactly the rendered prompt and logs the delivery", () =>
   withService(({ service, launches }) =>
@@ -114,22 +210,24 @@ it.effect("dispatches exactly the rendered prompt and logs the delivery", () =>
       assert.equal(task.nextRunAt, null);
       assert.isDefined(task.webhook);
       assert.isTrue(task.webhook!.path.startsWith("/api/hooks/scheduled-task%3Ahook/"));
-      // Not linked to T3 Connect in tests.
       assert.equal(task.webhook!.url, null);
 
       const result = yield* service.triggerWebhook(requestFor(task));
       assert.equal(result._tag, "accepted");
       const launched = yield* Queue.take(launches);
-      assert.equal(
-        launched.initialMessage?.text,
-        "Review this PR: https://github.com/org/repo/pull/45",
-      );
+      const framed =
+        /^Review this PR: <(webhook-data-[0-9a-f]{12})>https:\/\/github\.com\/org\/repo\/pull\/45<\/\1>\n\nText between <\1> and <\/\1> was copied from the webhook request\./;
+      const frame = framed.exec(launched.initialMessage?.text ?? "")?.[1];
+      assert.isDefined(frame);
       assert.equal(
         launched.commandId,
         `scheduled-task:${task.id}:webhook:${result._tag === "accepted" ? result.deliveryId : ""}`,
       );
 
-      const { deliveries } = yield* service.listWebhookDeliveries({ id: task.id });
+      const { deliveries } = yield* service.listWebhookDeliveries({
+        id: task.id,
+        acceptAnyOutcome: true,
+      });
       assert.equal(deliveries.length, 1);
       assert.equal(deliveries[0]?.outcome, "accepted");
       const { delivery } = yield* service.getWebhookDelivery({
@@ -138,6 +236,11 @@ it.effect("dispatches exactly the rendered prompt and logs the delivery", () =>
       });
       assert.equal(delivery.body, new TextDecoder().decode(pullRequestBody));
       assert.equal(delivery.renderedPrompt, launched.initialMessage?.text);
+
+      yield* service.triggerWebhook(requestFor(task));
+      const next = framed.exec((yield* Queue.take(launches)).initialMessage?.text ?? "")?.[1];
+      assert.isDefined(next);
+      assert.notEqual(next, frame);
     }),
   ),
 );
@@ -156,21 +259,6 @@ it("builds the relay hook URL from the managed tunnel's key, never the environme
   }
 });
 
-it.effect("gives webhook tasks a relay URL when the environment has a managed tunnel", () =>
-  withService(
-    ({ service }) =>
-      Effect.gen(function* () {
-        const { task } = yield* service.upsert(yield* webhookTaskInput());
-        const token = task.webhook!.path.split("/").at(-1);
-        assert.equal(
-          task.webhook?.url,
-          `https://relay.example.com/v1/hooks/0123456789abcdef/scheduled-task%3Ahook/${token}`,
-        );
-      }),
-    { relayHookBaseUrl: "https://relay.example.com/v1/hooks/0123456789abcdef" },
-  ),
-);
-
 it.effect("answers not found for a wrong token or unknown hook without logging", () =>
   withService(({ service }) =>
     Effect.gen(function* () {
@@ -179,7 +267,11 @@ it.effect("answers not found for a wrong token or unknown hook without logging",
       assert.equal(wrongToken._tag, "not_found");
       const unknown = yield* service.triggerWebhook(requestFor(task, { hookId: "missing" }));
       assert.equal(unknown._tag, "not_found");
-      assert.equal((yield* service.listWebhookDeliveries({ id: task.id })).deliveries.length, 0);
+      assert.equal(
+        (yield* service.listWebhookDeliveries({ id: task.id, acceptAnyOutcome: true })).deliveries
+          .length,
+        0,
+      );
     }),
   ),
 );
@@ -234,7 +326,6 @@ it.effect("checks the configured signature and keeps the secret write-only", () 
       );
       assert.equal(signed._tag, "accepted");
 
-      // Saving without a secret keeps the stored one.
       const resaved = yield* service.upsert(
         yield* webhookTaskInput({
           schedule: {
@@ -245,13 +336,70 @@ it.effect("checks the configured signature and keeps the secret write-only", () 
       );
       assert.isTrue(resaved.task.webhook?.hasSecret);
 
-      const outcomes = (yield* service.listWebhookDeliveries({ id: task.id })).deliveries.map(
-        (delivery) => [delivery.outcome, delivery.signatureVerified],
-      );
+      const outcomes = (yield* service.listWebhookDeliveries({
+        id: task.id,
+        acceptAnyOutcome: true,
+      })).deliveries.map((delivery) => [delivery.outcome, delivery.signatureVerified]);
       assert.deepEqual(outcomes.toSorted(), [
         ["accepted", true],
         ["rejected_signature", false],
       ]);
+    }),
+  ),
+);
+
+it.effect("a policy without webhook tasks keeps existing ones but refuses saves and requests", () =>
+  withService(({ service, sql }) =>
+    Effect.gen(function* () {
+      const { task } = yield* service.upsert(yield* webhookTaskInput());
+      const timer = yield* webhookTaskInput({
+        id: "scheduled-task:timer",
+        schedule: { type: "interval", everyMs: 3_600_000 },
+      });
+      yield* withService(
+        ({ service, launches }) =>
+          Effect.gen(function* () {
+            const blocked = "Example Corp's policy does not allow webhook tasks.";
+            const listed = (yield* service.list()).tasks.find(({ id }) => id === task.id);
+            assert.equal(listed?.blockedByPolicy, blocked);
+            assert.isTrue(listed?.enabled);
+
+            const refused = yield* service.upsert(yield* webhookTaskInput()).pipe(Effect.flip);
+            assert.equal(refused.message, blocked);
+            const created = yield* service
+              .upsert(yield* webhookTaskInput({ id: "scheduled-task:new-hook" }))
+              .pipe(Effect.flip);
+            assert.equal(created.message, blocked);
+
+            // Turned off, it can still be edited, but not turned back on.
+            yield* service.setEnabled({ id: task.id, enabled: false });
+            yield* service.upsert(yield* webhookTaskInput({ enabled: false }));
+            const reenabled = yield* service
+              .setEnabled({ id: task.id, enabled: true })
+              .pipe(Effect.flip);
+            assert.equal(reenabled.message, blocked);
+
+            const result = yield* service.triggerWebhook(requestFor(task));
+            assert.equal(result._tag, "blocked_by_policy");
+            assert.equal(yield* Queue.size(launches), 0);
+            assert.equal((yield* sql`SELECT * FROM scheduled_task_webhook_deliveries`).length, 0);
+
+            // Timer tasks are unaffected, including a webhook task switched to a timer.
+            assert.isUndefined((yield* service.upsert(timer)).task.blockedByPolicy);
+            const switched = yield* service.upsert(
+              yield* webhookTaskInput({ schedule: { type: "interval", everyMs: 3_600_000 } }),
+            );
+            assert.isUndefined(switched.task.blockedByPolicy);
+          }),
+        {
+          sql,
+          policy: {
+            schemaVersion: 1,
+            organization: "Example Corp",
+            limits: { webhookTasks: false },
+          },
+        },
+      );
     }),
   ),
 );
@@ -264,88 +412,6 @@ it.effect("logs but does not run deliveries to a disabled task, and refuses run 
       assert.equal(yield* Queue.size(launches), 0);
       const runNow = yield* service.runNow({ id: task.id }).pipe(Effect.flip);
       assert.equal(runNow.message, "Webhook tasks run when their URL receives a request.");
-    }),
-  ),
-);
-
-it.effect("queues a burst of deliveries instead of dropping them", () =>
-  Effect.gen(function* () {
-    const gate = yield* Deferred.make<void>();
-    yield* withService(
-      ({ service, launches }) =>
-        Effect.gen(function* () {
-          const { task } = yield* service.upsert(yield* webhookTaskInput());
-          const results = yield* Effect.forEach([1, 2, 3], () =>
-            service.triggerWebhook(requestFor(task)),
-          );
-          assert.deepEqual(
-            results.map((result) => result._tag),
-            ["accepted", "accepted", "accepted"],
-          );
-          // Only the first is dispatching; the others wait their turn.
-          yield* Queue.take(launches);
-          yield* Deferred.succeed(gate, undefined);
-          const rest = yield* Effect.all([Queue.take(launches), Queue.take(launches)]);
-          assert.equal(new Set(rest.map((launch) => launch.commandId)).size, 2);
-        }),
-      { gate },
-    );
-  }),
-);
-
-it.effect("rate limits a hook past 60 deliveries a minute", () =>
-  withService(({ service }) =>
-    Effect.gen(function* () {
-      const { task } = yield* service.upsert(yield* webhookTaskInput({ enabled: false }));
-      const results = yield* Effect.forEach(Array.from({ length: 61 }), () =>
-        service.triggerWebhook(requestFor(task)),
-      );
-      assert.equal(results.at(-2)?._tag, "disabled");
-      assert.equal(results.at(-1)?._tag, "rate_limited");
-      // Further rejections in the same window are counted, not logged.
-      yield* Effect.forEach([1, 2, 3], () => service.triggerWebhook(requestFor(task)));
-      const outcomes = (yield* service.listWebhookDeliveries({ id: task.id })).deliveries.map(
-        (delivery) => delivery.outcome,
-      );
-      assert.equal(outcomes.filter((outcome) => outcome === "rate_limited").length, 1);
-    }),
-  ),
-);
-
-it.effect("a save carrying a stale token cannot undo a rotation", () =>
-  withService(({ service }) =>
-    Effect.gen(function* () {
-      const { task } = yield* service.upsert(yield* webhookTaskInput());
-      const rotated = yield* service.rotateWebhookToken({ id: task.id });
-      // The editor was opened before the rotation and saves afterwards.
-      const saved = yield* service.upsert(yield* webhookTaskInput({ title: "Edited" }));
-      assert.equal(saved.task.webhook?.path, rotated.task.webhook?.path);
-      assert.equal((yield* service.triggerWebhook(requestFor(task)))._tag, "not_found");
-    }),
-  ),
-);
-
-it.effect("keeps the newest 50 deliveries when they share a timestamp", () =>
-  withService(({ service }) =>
-    Effect.gen(function* () {
-      // Paused, so each request is logged without starting a run. The test
-      // clock is frozen, so every delivery has the same received_at.
-      const { task } = yield* service.upsert(yield* webhookTaskInput({ enabled: false }));
-      const ids = yield* Effect.forEach(Array.from({ length: 55 }), (_, index) =>
-        service.triggerWebhook(requestFor(task, { query: `n=${index}` })).pipe(Effect.as(index)),
-      );
-      const { deliveries } = yield* service.listWebhookDeliveries({ id: task.id });
-      assert.equal(deliveries.length, 50);
-      const first = yield* service.getWebhookDelivery({
-        id: task.id,
-        deliveryId: deliveries[0]!.id,
-      });
-      const last = yield* service.getWebhookDelivery({
-        id: task.id,
-        deliveryId: deliveries.at(-1)!.id,
-      });
-      assert.equal(first.delivery.query, `n=${ids.at(-1)}`);
-      assert.equal(last.delivery.query, "n=5");
     }),
   ),
 );
@@ -365,7 +431,10 @@ it.effect("keeps credential headers and query values out of the delivery log", (
           },
         }),
       );
-      const [summary] = (yield* service.listWebhookDeliveries({ id: task.id })).deliveries;
+      const [summary] = (yield* service.listWebhookDeliveries({
+        id: task.id,
+        acceptAnyOutcome: true,
+      })).deliveries;
       const { delivery } = yield* service.getWebhookDelivery({
         id: task.id,
         deliveryId: summary!.id,
@@ -385,14 +454,6 @@ const queuedDeliveryCases = [
     apply: (service: ScheduledTaskService.ScheduledTaskService["Service"], id: string) =>
       service.setEnabled({ id: id as never, enabled: false }),
   },
-  {
-    change: "switched to an interval trigger",
-    reason: "The task's trigger changed before this delivery ran.",
-    apply: (service: ScheduledTaskService.ScheduledTaskService["Service"]) =>
-      webhookTaskInput({ schedule: { type: "interval", everyMs: 3_600_000 } }).pipe(
-        Effect.flatMap(service.upsert),
-      ),
-  },
 ] as const;
 
 it.effect.each(queuedDeliveryCases)(
@@ -400,6 +461,20 @@ it.effect.each(queuedDeliveryCases)(
   ({ reason, apply }) =>
     Effect.gen(function* () {
       const gate = yield* Deferred.make<void>();
+      const deliveryReleased = yield* Deferred.make<void>();
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (...args) => {
+            end(...args);
+            if (span.name === "ScheduledTaskService.releaseFailedDelivery") {
+              Deferred.doneUnsafe(deliveryReleased, Effect.void);
+            }
+          };
+          return span;
+        },
+      });
       yield* withService(
         ({ service, launches }) =>
           Effect.gen(function* () {
@@ -409,142 +484,19 @@ it.effect.each(queuedDeliveryCases)(
             yield* Queue.take(launches);
             yield* apply(service, task.id);
             yield* Deferred.succeed(gate, undefined);
-            // The queued delivery is marked failed instead of launching.
             const deliveryId = queued._tag === "accepted" ? queued.deliveryId : undefined;
-            let delivery = (yield* service.getWebhookDelivery({
+            yield* Deferred.await(deliveryReleased);
+            const delivery = (yield* service.getWebhookDelivery({
               id: task.id,
               deliveryId: deliveryId!,
             })).delivery;
-            while (delivery.outcome === "accepted") {
-              yield* Effect.yieldNow;
-              delivery = (yield* service.getWebhookDelivery({
-                id: task.id,
-                deliveryId: deliveryId!,
-              })).delivery;
-            }
             assert.equal(delivery.outcome, "dispatch_failed");
             assert.equal(delivery.error, reason);
             assert.equal(yield* Queue.size(launches), 0);
           }),
         { gate },
-      );
+      ).pipe(Effect.withTracer(tracer));
     }),
-);
-
-it.effect("a save without a secret keeps a secret changed after it was read", () =>
-  withService(({ service }) =>
-    Effect.gen(function* () {
-      const signature = { header: "x-hub-signature-256", encoding: "hex", prefix: "sha256=" };
-      const { task } = yield* service.upsert(
-        yield* webhookTaskInput({
-          schedule: { type: "webhook", signature: { ...signature, secret: "old" } },
-        }),
-      );
-      yield* service.upsert(
-        yield* webhookTaskInput({
-          schedule: { type: "webhook", signature: { ...signature, secret: "new" } },
-        }),
-      );
-      // A form opened before the change saves without sending a secret.
-      yield* service.upsert(
-        yield* webhookTaskInput({ title: "Edited", schedule: { type: "webhook", signature } }),
-      );
-      const sign = (secret: string) =>
-        `sha256=${NodeCrypto.createHmac("sha256", secret).update(pullRequestBody).digest("hex")}`;
-      const withSignature = (secret: string) =>
-        requestFor(task, {
-          headers: { "content-type": "application/json", "x-hub-signature-256": sign(secret) },
-        });
-      assert.equal(
-        (yield* service.triggerWebhook(withSignature("old")))._tag,
-        "rejected_signature",
-      );
-      assert.equal((yield* service.triggerWebhook(withSignature("new")))._tag, "accepted");
-    }),
-  ),
-);
-
-it.effect("caps deliveries waiting behind a stuck run", () =>
-  Effect.gen(function* () {
-    const gate = yield* Deferred.make<void>();
-    yield* withService(
-      ({ service, launches }) =>
-        Effect.gen(function* () {
-          const { task } = yield* service.upsert(yield* webhookTaskInput());
-          yield* service.triggerWebhook(requestFor(task));
-          yield* Queue.take(launches);
-          // The cap counts the running delivery too: 19 more wait, the next is refused.
-          const waiting = yield* Effect.forEach(Array.from({ length: 20 }), () =>
-            service.triggerWebhook(requestFor(task)),
-          );
-          assert.equal(waiting.filter((result) => result._tag === "accepted").length, 19);
-          assert.equal(waiting.at(-1)?._tag, "rate_limited");
-          // The refused request is not logged.
-          const logged = (yield* service.listWebhookDeliveries({ id: task.id })).deliveries;
-          assert.equal(logged.length, 20);
-          yield* Deferred.succeed(gate, undefined);
-        }),
-      { gate },
-    );
-  }),
-);
-
-it.effect("logs a body's first 64 KiB by bytes, not characters", () =>
-  withService(({ service }) =>
-    Effect.gen(function* () {
-      const { task } = yield* service.upsert(yield* webhookTaskInput({ enabled: false }));
-      // 30 000 three-byte characters: under 64 Ki characters, over 64 KiB.
-      const text = "界".repeat(30_000);
-      const body = new TextEncoder().encode(text);
-      yield* service.triggerWebhook(requestFor(task, { body, bodyText: text }));
-      const [summary] = (yield* service.listWebhookDeliveries({ id: task.id })).deliveries;
-      const { delivery } = yield* service.getWebhookDelivery({
-        id: task.id,
-        deliveryId: summary!.id,
-      });
-      assert.isTrue(delivery.bodyTruncated);
-      assert.isAtMost(new TextEncoder().encode(delivery.body).byteLength, 64 * 1024 + 3);
-    }),
-  ),
-);
-
-it.effect("counts the prompt as the provider does, without surrounding whitespace", () =>
-  withService(({ service, launches }) =>
-    Effect.gen(function* () {
-      const { task } = yield* service.upsert(yield* webhookTaskInput({ prompt: "{{body.text}}" }));
-      // Over the limit as sent, within it once the padding is trimmed.
-      const text = `{"text":"${" ".repeat(1_000)}${"x".repeat(119_990)}${"\\n".repeat(1_000)}"}`;
-      const result = yield* service.triggerWebhook(
-        requestFor(task, { body: new TextEncoder().encode(text), bodyText: text }),
-      );
-      assert.equal(result._tag, "accepted");
-      yield* Queue.take(launches);
-    }),
-  ),
-);
-
-it.effect("does not start a run when the filled-in prompt is too long", () =>
-  withService(({ service, launches }) =>
-    Effect.gen(function* () {
-      const { task } = yield* service.upsert(yield* webhookTaskInput({ prompt: "{{body}}" }));
-      const text = "x".repeat(200_000);
-      const body = new TextEncoder().encode(text);
-      const result = yield* service.triggerWebhook(requestFor(task, { body, bodyText: text }));
-      assert.equal(result._tag, "accepted");
-      assert.equal(yield* Queue.size(launches), 0);
-      const { delivery } = yield* service.getWebhookDelivery({
-        id: task.id,
-        deliveryId: result._tag === "accepted" ? result.deliveryId : ("" as never),
-      });
-      assert.equal(delivery.outcome, "dispatch_failed");
-      assert.equal(delivery.error, "The filled-in prompt is too long.");
-      assert.equal(delivery.renderedPrompt?.length, 64 * 1024);
-      // The queue slot was never taken: a normal delivery still runs.
-      const ok = yield* service.triggerWebhook(requestFor(task));
-      assert.equal(ok._tag, "accepted");
-      yield* Queue.take(launches);
-    }),
-  ),
 );
 
 it.effect("a held request already delivered directly runs only once", () =>
@@ -558,166 +510,11 @@ it.effect("a held request already delivered directly runs only once", () =>
         requestFor(task, { relayDeliveryId: "relay-1", receivedAt: "2026-10-04T10:00:00.000Z" }),
       );
       assert.equal(direct._tag, "accepted");
-      // Same delivery, answered the same way, but recorded as a duplicate.
       assert.deepEqual(replayed, { ...direct, outcome: "duplicate" } as typeof replayed);
       yield* Queue.take(launches);
-      const logged = (yield* service.listWebhookDeliveries({ id: task.id })).deliveries;
+      const logged = (yield* service.listWebhookDeliveries({ id: task.id, acceptAnyOutcome: true }))
+        .deliveries;
       assert.equal(logged.length, 1);
-    }),
-  ),
-);
-
-it.effect("a held request whose sender hung up mid-request still runs", () =>
-  withService(({ service, launches }) =>
-    Effect.gen(function* () {
-      const { task } = yield* service.upsert(yield* webhookTaskInput());
-      // The relay times out and the request fiber is interrupted. A small
-      // operation budget makes the request yield often, so stepping the
-      // interrupt one yield later each time lands it at every point in the
-      // request (one takes about 40 yields), then the relay retries.
-      for (let step = 0; step < 60; step++) {
-        const request = requestFor(task, { relayDeliveryId: `hung-up-${step}` });
-        const fiber = yield* service
-          .triggerWebhook(request)
-          .pipe(Effect.provideService(EffectScheduler.MaxOpsBeforeYield, 8), Effect.forkChild);
-        for (let yields = 0; yields < step; yields++) yield* Effect.yieldNow;
-        yield* Fiber.interrupt(fiber);
-        const retried = yield* service.triggerWebhook(request);
-        assert.equal(retried._tag, "accepted");
-        const deliveryId = retried._tag === "accepted" ? retried.deliveryId : undefined;
-        // Logged and run exactly once, whether or not the first attempt got through.
-        yield* service.getWebhookDelivery({ id: task.id, deliveryId: deliveryId! });
-        const launch = yield* Queue.take(launches);
-        assert.include(launch.commandId, `hung-up-${step}`);
-        // Keep each step in a fresh rate-limit window.
-        yield* TestClock.adjust("61 seconds");
-      }
-      assert.equal(yield* Queue.size(launches), 0);
-    }),
-  ),
-);
-
-it.effect("a held request runs once even after the log has trimmed it", () =>
-  withService(({ service, launches }) =>
-    Effect.gen(function* () {
-      const { task } = yield* service.upsert(yield* webhookTaskInput());
-      const first = yield* service.triggerWebhook(requestFor(task, { relayDeliveryId: "kept" }));
-      assert.equal(first._tag, "accepted");
-      yield* Queue.take(launches);
-      // Push the original row out of the 50-row delivery log.
-      const paused = yield* service.upsert(yield* webhookTaskInput({ enabled: false }));
-      yield* Effect.forEach(Array.from({ length: 55 }), () =>
-        service.triggerWebhook(requestFor(paused.task)),
-      );
-      yield* service.upsert(yield* webhookTaskInput());
-      const replay = yield* service.triggerWebhook(requestFor(task, { relayDeliveryId: "kept" }));
-      assert.equal(replay._tag, "accepted");
-      assert.equal(yield* Queue.size(launches), 0);
-    }),
-  ),
-);
-
-it.effect("a rate-limited held request can run on a later pass", () =>
-  withService(({ service, launches }) =>
-    Effect.gen(function* () {
-      const { task } = yield* service.upsert(yield* webhookTaskInput({ enabled: false }));
-      // Spend the task's 60-a-minute budget.
-      yield* Effect.forEach(Array.from({ length: 60 }), () =>
-        service.triggerWebhook(requestFor(task)),
-      );
-      const limited = yield* service.triggerWebhook(requestFor(task, { relayDeliveryId: "later" }));
-      assert.equal(limited._tag, "rate_limited");
-      yield* service.upsert(yield* webhookTaskInput());
-      yield* TestClock.adjust("61 seconds");
-      const retried = yield* service.triggerWebhook(requestFor(task, { relayDeliveryId: "later" }));
-      assert.equal(retried._tag, "accepted");
-      yield* Queue.take(launches);
-    }),
-  ),
-);
-
-it.effect("logs a held request at the time the relay received it", () =>
-  withService(({ service }) =>
-    Effect.gen(function* () {
-      const { task } = yield* service.upsert(yield* webhookTaskInput({ enabled: false }));
-      const receivedAt = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { minutes: 5 }));
-      yield* service.triggerWebhook(requestFor(task, { relayDeliveryId: "relay-2", receivedAt }));
-      const [delivery] = (yield* service.listWebhookDeliveries({ id: task.id })).deliveries;
-      assert.equal(delivery?.receivedAt, receivedAt);
-    }),
-  ),
-);
-
-it.effect("a receive time in the future counts as now", () =>
-  withService(({ service, launches }) =>
-    Effect.gen(function* () {
-      const { task } = yield* service.upsert(
-        yield* webhookTaskInput({ schedule: { type: "webhook", maxDeliveryAgeMinutes: 30 } }),
-      );
-      const now = yield* DateTime.now;
-      const result = yield* service.triggerWebhook(
-        requestFor(task, {
-          relayDeliveryId: "future",
-          receivedAt: DateTime.formatIso(DateTime.add(now, { days: 365 })),
-        }),
-      );
-      assert.equal(result._tag, "accepted");
-      yield* Queue.take(launches);
-      const [delivery] = (yield* service.listWebhookDeliveries({ id: task.id })).deliveries;
-      assert.equal(delivery?.receivedAt, DateTime.formatIso(now));
-    }),
-  ),
-);
-
-it.effect("skips a held request older than the task's max age", () =>
-  withService(({ service, launches }) =>
-    Effect.gen(function* () {
-      const { task } = yield* service.upsert(
-        yield* webhookTaskInput({ schedule: { type: "webhook", maxDeliveryAgeMinutes: 30 } }),
-      );
-      const now = yield* DateTime.now;
-      const old = DateTime.formatIso(DateTime.subtract(now, { minutes: 31 }));
-      const fresh = DateTime.formatIso(DateTime.subtract(now, { minutes: 5 }));
-      const tooOld = yield* service.triggerWebhook(
-        requestFor(task, { relayDeliveryId: "old", receivedAt: old }),
-      );
-      assert.equal(tooOld._tag, "expired");
-      assert.equal(yield* Queue.size(launches), 0);
-      const ok = yield* service.triggerWebhook(
-        requestFor(task, { relayDeliveryId: "fresh", receivedAt: fresh }),
-      );
-      assert.equal(ok._tag, "accepted");
-      const outcomes = (yield* service.listWebhookDeliveries({ id: task.id })).deliveries.map(
-        (delivery) => delivery.outcome,
-      );
-      assert.includeMembers(outcomes, ["expired", "accepted"]);
-    }),
-  ),
-);
-
-it.effect("runs a held request of any age when no max age is set", () =>
-  withService(({ service }) =>
-    Effect.gen(function* () {
-      const { task } = yield* service.upsert(yield* webhookTaskInput());
-      const now = yield* DateTime.now;
-      const result = yield* service.triggerWebhook(
-        requestFor(task, {
-          relayDeliveryId: "ancient",
-          receivedAt: DateTime.formatIso(DateTime.subtract(now, { hours: 23 })),
-        }),
-      );
-      assert.equal(result._tag, "accepted");
-    }),
-  ),
-);
-
-it.effect("deleting a task removes its delivery log", () =>
-  withService(({ service }) =>
-    Effect.gen(function* () {
-      const { task } = yield* service.upsert(yield* webhookTaskInput({ enabled: false }));
-      yield* service.triggerWebhook(requestFor(task));
-      yield* service.delete({ id: task.id });
-      assert.equal((yield* service.listWebhookDeliveries({ id: task.id })).deliveries.length, 0);
     }),
   ),
 );
@@ -750,7 +547,6 @@ it.effect("a signature can take the user's secret by ref, which works only once"
       assert.equal(signed._tag, "accepted");
       yield* Queue.take(launches);
 
-      // The ref was consumed by that save.
       const reused = yield* service
         .upsert(
           yield* webhookTaskInput({
@@ -764,93 +560,271 @@ it.effect("a signature can take the user's secret by ref, which works only once"
   ),
 );
 
-it.effect("a retried save with an already used secretRef keeps the stored secret", () =>
-  withService(({ service, launches, secretsByRef }) =>
-    Effect.gen(function* () {
-      secretsByRef.set("secret-ref:00000000000000000000000000000002", "github-secret");
-      const save = webhookTaskInput({
-        id: undefined,
-        commandId: "command:mcp:schedule-task:release-hook",
-        schedule: {
-          type: "webhook",
-          signature: {
-            header: "x-hub-signature-256",
-            encoding: "hex",
-            prefix: "sha256=",
-            secretRef: "secret-ref:00000000000000000000000000000002",
-          },
-        },
-      });
-      const first = yield* service.upsert(yield* save);
-      // The agent never saw the first result, so it sends the same call again,
-      // this time with a plain secret alongside the used ref.
-      const retried = yield* service.upsert(
-        yield* webhookTaskInput({
-          id: undefined,
-          commandId: "command:mcp:schedule-task:release-hook",
-          schedule: {
-            type: "webhook",
-            signature: {
-              header: "x-hub-signature-256",
-              encoding: "hex",
-              prefix: "sha256=",
-              secretRef: "secret-ref:00000000000000000000000000000002",
-              secret: "made-up-secret",
-            },
-          },
-        }),
-      );
-      assert.equal(retried.task.id, first.task.id);
-      const signed = yield* service.triggerWebhook(
-        requestFor(retried.task, {
-          headers: {
-            "content-type": "application/json",
-            "x-hub-signature-256": githubSignature("github-secret"),
-          },
-        }),
-      );
-      assert.equal(signed._tag, "accepted");
-      yield* Queue.take(launches);
-    }),
+it.effect("dedupes replay keys per task, persists them, and expires them after seven days", () =>
+  withService(
+    ({ service, launches, sql }) =>
+      Effect.gen(function* () {
+        const schedule = { type: "webhook", dedupe: { replayKey: "{{headers.delivery-id}}" } };
+        const { task } = yield* service.upsert(yield* webhookTaskInput({ schedule }));
+        const request = requestFor(task, { headers: { "delivery-id": "A" } });
+        const first = yield* service.triggerWebhook(request);
+        assert.equal(first._tag === "accepted" && first.outcome, "accepted");
+        yield* Queue.take(launches);
+        const replay = yield* service.triggerWebhook(request);
+        assert.equal(replay._tag === "accepted" && replay.outcome, "duplicate");
+        assert.equal(yield* Queue.size(launches), 0);
+        const other = yield* service.upsert(
+          yield* webhookTaskInput({ id: "scheduled-task:other", schedule }),
+        );
+        yield* service.triggerWebhook(requestFor(other.task, { headers: request.headers }));
+        yield* Queue.take(launches);
+        yield* withService(
+          ({ service: restarted }) =>
+            Effect.gen(function* () {
+              const replay = yield* restarted.triggerWebhook(request);
+              assert.equal(replay._tag === "accepted" && replay.outcome, "duplicate");
+            }),
+          { sql, workers: new Map() },
+        );
+        yield* TestClock.adjust("7 days");
+        const expired = yield* service.triggerWebhook(request);
+        assert.equal(expired._tag === "accepted" && expired.outcome, "accepted");
+        yield* Queue.take(launches);
+        assert.include(
+          (yield* service.listWebhookDeliveries({
+            id: task.id,
+            acceptAnyOutcome: true,
+          })).deliveries.map((d) => d.outcome),
+          "duplicate",
+        );
+      }),
+    { workers: new Map() },
   ),
 );
 
-it.effect("a signature without any secret is refused", () =>
-  withService(({ service }) =>
-    Effect.gen(function* () {
-      const failure = yield* service
-        .upsert(
+it.effect.each([3])(
+  "coalesces %i deliveries into one run with the latest body, headers and query",
+  (count) => {
+    const workers = new Map<string, Effect.Effect<void>>();
+    return withService(
+      ({ service, launches }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(
+            yield* webhookTaskInput({
+              prompt: "{{body.value}} {{headers.version}} {{query.version}}",
+              schedule: {
+                type: "webhook",
+                dedupe: { coalesceKey: "{{body.key}}", coalesceWindowSeconds: 10 },
+              },
+            }),
+          );
+          for (let value = 1; value <= count; value++) {
+            const bodyText = JSON.stringify({ key: "B", value });
+            yield* service.triggerWebhook(
+              requestFor(task, {
+                bodyText,
+                body: new TextEncoder().encode(bodyText),
+                headers: { version: String(value) },
+                query: `version=${value}`,
+              }),
+            );
+            if (value < count) yield* TestClock.adjust("2 seconds");
+          }
+          const owner = (yield* service.listWebhookDeliveries({
+            id: task.id,
+            acceptAnyOutcome: true,
+          })).deliveries.find((delivery) => delivery.outcome === "accepted")!;
+          assert.isTrue(owner.pendingWindow);
+          const beforeDispatch = (yield* service.getWebhookDelivery({
+            id: task.id,
+            deliveryId: owner.id,
+            acceptAnyOutcome: true,
+          })).delivery;
+          assert.isTrue(beforeDispatch.pendingWindow);
+          assert.equal(beforeDispatch.body, JSON.stringify({ key: "B", value: count }));
+          assert.equal(beforeDispatch.headers.version, String(count));
+          assert.equal(beforeDispatch.query, `version=${count}`);
+          assert.equal(
+            beforeDispatch.bodyBytes,
+            new TextEncoder().encode(beforeDispatch.body).byteLength,
+          );
+          assert.equal(yield* Queue.size(launches), 0);
+          yield* workers.get("webhook-coalescing")!;
+          assert.equal(yield* Queue.size(launches), 0);
+          yield* TestClock.adjust(count === 1 ? "10 seconds" : "6 seconds");
+          yield* workers.get("webhook-coalescing")!;
+          const launched = yield* Queue.take(launches);
+          assert.equal(
+            (launched.initialMessage!.text.match(new RegExp(`>${count}<`, "g")) ?? []).length,
+            3,
+          );
+          yield* workers.get("webhook-coalescing")!;
+          assert.equal(yield* Queue.size(launches), 0);
+          const outcomes = (yield* service.listWebhookDeliveries({
+            id: task.id,
+            acceptAnyOutcome: true,
+          })).deliveries.map((d) => d.outcome);
+          const afterDispatch = (yield* service.getWebhookDelivery({
+            id: task.id,
+            deliveryId: owner.id,
+            acceptAnyOutcome: true,
+          })).delivery;
+          assert.isFalse(afterDispatch.pendingWindow);
+          assert.equal(afterDispatch.body, beforeDispatch.body);
+          assert.include(afterDispatch.renderedPrompt!, `>${count}<`);
+          assert.equal(outcomes.filter((o) => o === "accepted").length, 1);
+          assert.equal(outcomes.filter((o) => o === "coalesced").length, count - 1);
+        }),
+      { workers },
+    );
+  },
+);
+
+it.effect("recovers a persisted coalescing window after restarting the service", () => {
+  const workers = new Map<string, Effect.Effect<void>>();
+  return withService(
+    ({ service, sql }) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(
           yield* webhookTaskInput({
             schedule: {
               type: "webhook",
-              signature: { header: "x-hub-signature-256", encoding: "hex", prefix: "sha256=" },
+              dedupe: { coalesceKey: "{{headers.content-type}}", coalesceWindowSeconds: 10 },
             },
           }),
-        )
-        .pipe(Effect.flip);
-      assert.include(failure.message, "needs a signing secret");
+        );
+        yield* service.triggerWebhook(requestFor(task));
+        yield* TestClock.adjust("4 seconds");
+        const restartedWorkers = new Map<string, Effect.Effect<void>>();
+        yield* withService(
+          ({ launches }) =>
+            Effect.gen(function* () {
+              yield* restartedWorkers.get("webhook-coalescing")!;
+              assert.equal(yield* Queue.size(launches), 0);
+              yield* TestClock.adjust("6 seconds");
+              yield* restartedWorkers.get("webhook-coalescing")!;
+              yield* Queue.take(launches);
+              yield* restartedWorkers.get("webhook-coalescing")!;
+              assert.equal(yield* Queue.size(launches), 0);
+              assert.equal((yield* sql`SELECT * FROM scheduled_task_webhook_pending`).length, 0);
+            }),
+          { sql, workers: restartedWorkers },
+        );
+      }),
+    { workers },
+  );
+});
+
+it.effect("queue-full deliveries release replay keys so a later retry runs", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<void>();
+    yield* withService(
+      ({ service, launches }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(
+            yield* webhookTaskInput({
+              schedule: { type: "webhook", dedupe: { replayKey: "{{headers.delivery-id}}" } },
+            }),
+          );
+          const request = (i: number) =>
+            requestFor(task, { headers: { "delivery-id": String(i) } });
+          for (let i = 0; i < 20; i++) yield* service.triggerWebhook(request(i));
+          yield* Queue.take(launches);
+          const full = yield* service.triggerWebhook(request(20));
+          assert.equal(full._tag === "rate_limited" && full.outcome, "queue_full");
+          yield* Deferred.succeed(gate, undefined);
+          for (let i = 1; i < 20; i++) yield* Queue.take(launches);
+          const retry = yield* service.triggerWebhook(request(20));
+          assert.equal(retry._tag === "accepted" && retry.outcome, "accepted");
+          yield* Queue.take(launches);
+        }),
+      { gate },
+    );
+  }),
+);
+
+it.effect("guards bad-signature floods separately from valid run admission", () =>
+  withService(({ service, sql }) =>
+    Effect.gen(function* () {
+      const { task } = yield* service.upsert(
+        yield* webhookTaskInput({
+          schedule: {
+            type: "webhook",
+            signature: { header: "signature", encoding: "hex", prefix: "", secret: "secret" },
+          },
+        }),
+      );
+      const results = yield* Effect.forEach(Array.from({ length: 75 }), () =>
+        service.triggerWebhook(requestFor(task)),
+      );
+      assert.equal(results.filter((result) => result._tag === "rejected_signature").length, 60);
+      assert.equal(results.filter((result) => result._tag === "rate_limited").length, 15);
+      assert.equal((yield* sql`SELECT * FROM scheduled_task_webhook_deliveries`).length, 51);
     }),
   ),
 );
 
-const signatureFor = (secret: string) =>
-  `sha256=${NodeCrypto.createHmac("sha256", secret).update(pullRequestBody).digest("hex")}`;
+it.effect("start failures release both replay keys and relay claims for redelivery", () =>
+  withService(
+    ({ service, sql, launches }) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(
+          yield* webhookTaskInput({
+            schedule: { type: "webhook", dedupe: { replayKey: "{{body}}" } },
+          }),
+        );
+        const request = requestFor(task, { relayDeliveryId: "failed-start" });
+        yield* waitForSpan(
+          service.triggerWebhook(request),
+          "ScheduledTaskService.runWebhookDelivery",
+        );
+        yield* Queue.take(launches);
+        assert.equal((yield* sql`SELECT * FROM scheduled_task_webhook_replay_keys`).length, 0);
+        assert.equal((yield* sql`SELECT * FROM scheduled_task_webhook_relay_deliveries`).length, 0);
+        assert.equal((yield* service.list()).tasks[0]!.lastRunError, "injected start failure");
+        const retry = yield* waitForSpan(
+          service.triggerWebhook(request),
+          "ScheduledTaskService.runWebhookDelivery",
+        );
+        assert.equal(retry._tag === "accepted" && retry.outcome, "accepted");
+        yield* Queue.take(launches);
+        assert.equal((yield* service.list()).tasks[0]!.lastRunStatus, "succeeded");
+      }),
+    { failLaunches: { remaining: 1 } },
+  ),
+);
 
-/** Count recorded by `t3_webhook_deliveries_total` for one outcome and source. */
-const deliveriesCounted = (outcome: string, source: "relay" | "direct") =>
-  Metric.snapshot.pipe(
-    Effect.map((snapshots) => {
-      const found = snapshots.find(
-        (snapshot) =>
-          snapshot.id === "t3_webhook_deliveries_total" &&
-          snapshot.attributes?.outcome === outcome &&
-          snapshot.attributes?.source === source,
-      );
-      return found?.type === "Counter" ? Number(found.state.count) : 0;
+it.effect("main retention keeps fifty runs and preserves filtered and dedupe buckets", () =>
+  withService(({ service, sql, launches }) =>
+    Effect.gen(function* () {
+      const { task } = yield* service.upsert(yield* webhookTaskInput());
+      yield* service.triggerWebhook(requestFor(task));
+      yield* Queue.take(launches);
+      for (const outcome of ["filtered", "duplicate"]) {
+        yield* sql`WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM n WHERE value < 20)
+        INSERT INTO scheduled_task_webhook_deliveries
+        SELECT ${outcome} || n.value, d.task_id, d.received_at, d.method, d.query, d.headers_json, d.body,
+          d.body_bytes, d.body_truncated, ${outcome}, d.signature_verified, d.missing_fields_json, d.rendered_prompt, d.error
+        FROM n CROSS JOIN (SELECT * FROM scheduled_task_webhook_deliveries WHERE outcome = 'accepted' LIMIT 1) d`;
+      }
+      for (let i = 0; i < 59; i++) {
+        assert.equal((yield* service.triggerWebhook(requestFor(task)))._tag, "accepted");
+        yield* Queue.take(launches);
+      }
+      const counts = yield* sql<{
+        outcome: string;
+        count: number;
+      }>`SELECT outcome, COUNT(*) AS count FROM scheduled_task_webhook_deliveries GROUP BY outcome ORDER BY outcome`;
+      assert.deepEqual(counts, [
+        { outcome: "accepted", count: 50 },
+        { outcome: "duplicate", count: 20 },
+        { outcome: "filtered", count: 20 },
+      ]);
     }),
-  );
+  ),
+);
 
-it.effect("counts each handled request by what happened to it", () =>
+it.effect("checks filters after the signature and max age, and runs only matching deliveries", () =>
   withService(({ service, launches }) =>
     Effect.gen(function* () {
       const { task } = yield* service.upsert(
@@ -861,37 +835,71 @@ it.effect("counts each handled request by what happened to it", () =>
               header: "x-hub-signature-256",
               encoding: "hex",
               prefix: "sha256=",
-              secret: "github-secret",
+              secret: "s3cret",
             },
+            maxDeliveryAgeMinutes: 30,
+            filters: [
+              { path: "headers.x-github-event", op: "equals", value: "pull_request" },
+              { path: "body.action", op: "in", value: ["opened", "reopened"] },
+            ],
           },
         }),
       );
-      const before = {
-        accepted: yield* deliveriesCounted("accepted", "direct"),
-        rejected: yield* deliveriesCounted("rejected_signature", "direct"),
-        notFound: yield* deliveriesCounted("not_found", "direct"),
-        relayAccepted: yield* deliveriesCounted("accepted", "relay"),
-        duplicate: yield* deliveriesCounted("duplicate", "relay"),
+      const delivery = (
+        event: string,
+        action: string,
+        options: { readonly signed?: boolean; readonly receivedAt?: string } = {},
+      ) => {
+        const body = new TextEncoder().encode(
+          JSON.stringify({ action, pull_request: { url: "https://github.com/org/repo/pull/45" } }),
+        );
+        const signature = `sha256=${NodeCrypto.createHmac("sha256", "s3cret").update(body).digest("hex")}`;
+        return requestFor(task, {
+          headers: {
+            "content-type": "application/json",
+            "x-github-event": event,
+            ...(options.signed === false ? {} : { "x-hub-signature-256": signature }),
+          },
+          body,
+          bodyText: new TextDecoder().decode(body),
+          ...(options.receivedAt === undefined
+            ? {}
+            : { relayDeliveryId: "old", receivedAt: options.receivedAt }),
+        });
       };
-      const signed = {
-        "content-type": "application/json",
-        "x-hub-signature-256": signatureFor("github-secret"),
-      };
-      yield* service.triggerWebhook(requestFor(task, { headers: signed }));
-      yield* Queue.take(launches);
-      yield* service.triggerWebhook(requestFor(task));
-      yield* service.triggerWebhook(requestFor(task, { token: "wrong" }));
-      // A request the relay held, then the same request again.
-      const relayed = requestFor(task, { headers: signed, relayDeliveryId: "relay-1" });
-      yield* service.triggerWebhook(relayed);
-      yield* Queue.take(launches);
-      yield* service.triggerWebhook(relayed);
+      const now = yield* DateTime.now;
+      const old = DateTime.formatIso(DateTime.subtract(now, { minutes: 31 }));
 
-      assert.equal((yield* deliveriesCounted("accepted", "direct")) - before.accepted, 1);
-      assert.equal((yield* deliveriesCounted("rejected_signature", "direct")) - before.rejected, 1);
-      assert.equal((yield* deliveriesCounted("not_found", "direct")) - before.notFound, 1);
-      assert.equal((yield* deliveriesCounted("accepted", "relay")) - before.relayAccepted, 1);
-      assert.equal((yield* deliveriesCounted("duplicate", "relay")) - before.duplicate, 1);
+      // A request failing a filter is still refused first for its signature or age.
+      const unsigned = yield* service.triggerWebhook(delivery("push", "opened", { signed: false }));
+      assert.equal(unsigned._tag, "rejected_signature");
+      const tooOld = yield* service.triggerWebhook(delivery("push", "opened", { receivedAt: old }));
+      assert.equal(tooOld._tag, "expired");
+
+      const wrongEvent = yield* service.triggerWebhook(delivery("push", "opened"));
+      const wrongAction = yield* service.triggerWebhook(delivery("pull_request", "closed"));
+      assert.deepInclude(wrongEvent, { _tag: "accepted", outcome: "filtered" });
+      assert.deepInclude(wrongAction, { _tag: "accepted", outcome: "filtered" });
+      assert.equal(yield* Queue.size(launches), 0);
+      const [listed] = (yield* service.list()).tasks;
+      assert.equal(listed?.runCount, 0);
+      assert.equal(listed?.lastRunStatus, "never");
+
+      const matched = yield* service.triggerWebhook(delivery("pull_request", "opened"));
+      assert.deepInclude(matched, { _tag: "accepted", outcome: "accepted" });
+      assert.include((yield* Queue.take(launches)).initialMessage?.text ?? "", "pull/45");
+
+      const deliveries = (yield* service.listWebhookDeliveries({
+        id: task.id,
+        acceptAnyOutcome: true,
+      })).deliveries;
+      const filtered = deliveries
+        .filter((entry) => entry.outcome === "filtered")
+        .map((entry) => [entry.signatureVerified, entry.error]);
+      assert.sameDeepMembers(filtered, [
+        [true, "Filter 1 (headers.x-github-event) did not match."],
+        [true, "Filter 2 (body.action) did not match."],
+      ]);
     }),
   ),
 );

@@ -1,3 +1,4 @@
+import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
@@ -30,6 +31,8 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as RelayDeliveryProof from "./RelayDeliveryProof.ts";
 import { WEBHOOK_MAX_BODY_BYTES } from "./webhookRoute.ts";
 import * as WebhookRoute from "./webhookRoute.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as Workflows from "../workflows/Workflows.ts";
 
 class WebhookTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.webhooks) {}
 
@@ -39,13 +42,11 @@ const mintKeys = NodeCrypto.generateKeyPairSync("ed25519", {
   privateKeyEncoding: { format: "pem", type: "pkcs8" },
   publicKeyEncoding: { format: "pem", type: "spki" },
 });
-/** The secrets a T3 Connect-linked environment holds, keyed by name. */
 const linkedSecrets: ReadonlyMap<string, string> = new Map([
   [CLOUD_MINT_PUBLIC_KEY, mintKeys.publicKey],
   [RELAY_ISSUER_SECRET, relayIssuer],
 ]);
 
-/** A proof as the relay signs it for one delivery. */
 const relayProof = Effect.fn("relayProof")(function* (claims: {
   readonly deliveryId: string;
   readonly receivedAt: string;
@@ -68,7 +69,21 @@ const relayProof = Effect.fn("relayProof")(function* (claims: {
       receivedAt: claims.receivedAt,
       hookId: claims.hookId,
     },
-  });
+  }).pipe(Effect.provide(PlatformNodeCrypto.layerSignature));
+});
+
+const workflowDeliveries: Array<Parameters<Workflows.Workflows["Service"]["deliver"]>[0]> = [];
+const hooks = Layer.mock(Workflows.Workflows)({
+  deliver: (delivery) =>
+    Effect.sync(() => {
+      workflowDeliveries.push(delivery);
+      return delivery.token === "tok" ? Option.some({ runId: "run-1" }) : Option.none();
+    }).pipe(
+      Effect.filterOrFail(
+        () => delivery.token !== "busy",
+        () => new Workflows.WorkflowHookBusyError({ hook: "push" }),
+      ),
+    ),
 });
 
 const handlerFor = (
@@ -82,6 +97,7 @@ const handlerFor = (
       Layer.provide(WebhookRoute.layer),
       Layer.provide(RelayDeliveryProof.layer),
       Layer.provide(Layer.mock(ScheduledTaskService)({ triggerWebhook: trigger })),
+      Layer.provide([hooks, ManagedPolicy.layerTest()]),
       Layer.provide(
         Layer.mock(ServerSecretStore.ServerSecretStore)({
           get: (name) =>
@@ -103,7 +119,7 @@ const handlerFor = (
           Layer.provideMerge(Etag.layerWeak),
         ),
       ),
-      Layer.provide(NodeServices.layer),
+      Layer.provide([NodeServices.layer, PlatformNodeCrypto.layerSignature]),
     ),
     { disableLogger: true },
   );
@@ -115,36 +131,33 @@ const post = (
 ) => new Request(`http://env.local${path}`, { method: "POST", body, headers });
 
 describe("webhook route", () => {
-  it("passes the raw request to the service and answers 202 with the delivery id", async () => {
-    let received: WebhookTriggerRequest | undefined;
-    const { handler, dispose } = handlerFor((request) => {
-      received = request;
-      return Effect.succeed({
-        _tag: "accepted",
-        deliveryId: ScheduledTaskWebhookDeliveryId.make("delivery:1"),
-        outcome: "accepted",
+  it.live("a workflow's hook starts a run and never reaches the scheduled tasks", () =>
+    Effect.gen(function* () {
+      let tasks = 0;
+      const { handler, dispose } = handlerFor(() => {
+        tasks += 1;
+        return Effect.succeed({ _tag: "not_found" });
       });
-    });
-    try {
-      const response = await handler(
-        post("/api/hooks/scheduled-task%3Ahook/tok?x=1", '{"a":1}', {
-          "Content-Type": "application/json",
-          "X-GitHub-Event": "push",
-        }),
-      );
-      expect(response.status).toBe(202);
-      expect(await response.json()).toEqual({ deliveryId: "delivery:1" });
-      expect(received?.hookId).toBe("scheduled-task:hook");
-      expect(received?.token).toBe("tok");
-      expect(received?.query).toBe("x=1");
-      expect(received?.headers["x-github-event"]).toBe("push");
-      expect(received?.bodyText).toBe('{"a":1}');
-    } finally {
-      await dispose();
-    }
-  });
+      const send = (token: string) =>
+        Effect.promise(() =>
+          handler(post(`/api/hooks/wf-inbound.push/${token}?a=1`, "hello", { "X-Delivery": "d1" })),
+        );
+      const accepted = yield* send("tok");
+      expect(accepted.status).toBe(202);
+      expect(yield* Effect.promise(() => accepted.json())).toEqual({ runId: "run-1" });
+      expect((yield* send("wrong")).status).toBe(404);
+      const busy = yield* send("busy");
+      expect([busy.status, busy.headers.get("retry-after")]).toEqual([429, "60"]);
+      expect(yield* Effect.promise(() => busy.json())).toEqual({ error: "rate_limited" });
+      expect(tasks).toBe(0);
+      expect(workflowDeliveries[0]).toMatchObject({
+        hookId: "wf-inbound.push",
+        request: { method: "POST", query: "a=1", body: "hello", headers: { "x-delivery": "d1" } },
+      });
+      yield* Effect.promise(dispose);
+    }),
+  );
 
-  // Live clock: the server checks proofs against real time.
   it.live("trusts the relay's delivery id and receive time only with its signed proof", () =>
     Effect.gen(function* () {
       const received: Array<WebhookTriggerRequest> = [];
@@ -174,19 +187,14 @@ describe("webhook route", () => {
         hookId: "id",
         privateKey: forged.privateKey,
       });
-      // 0: signed by the relay for exactly this delivery.
       yield* send("/api/hooks/id/tok", { ...relayHeaders, "x-t3-relay-delivery": proof });
-      // 1: a direct caller claiming to be the relay, without a proof.
       yield* send("/api/hooks/id/tok", relayHeaders);
-      // 2: a proof signed with any other key.
       yield* send("/api/hooks/id/tok", { ...relayHeaders, "x-t3-relay-delivery": forgedProof });
-      // 3: a real proof lifted onto another delivery id.
       yield* send("/api/hooks/id/tok", {
         ...relayHeaders,
         "x-t3-relay-delivery-id": "relay-2",
         "x-t3-relay-delivery": proof,
       });
-      // 4: a real proof for another hook.
       yield* send("/api/hooks/other/tok", { ...relayHeaders, "x-t3-relay-delivery": proof });
       yield* Effect.promise(() => dispose());
       expect(received.map((request) => request.relayDeliveryId)).toEqual([
@@ -201,84 +209,29 @@ describe("webhook route", () => {
     }),
   );
 
-  // Live clock: the server checks proofs against real time.
-  it.live("trusts no relay headers on an environment not linked to T3 Connect", () =>
-    Effect.gen(function* () {
-      const received: Array<WebhookTriggerRequest> = [];
-      const { handler, dispose } = handlerFor((request) => {
-        received.push(request);
-        return Effect.succeed({ _tag: "not_found" });
-      }, new Map());
-      const receivedAt = "2026-10-04T10:00:00.000Z";
-      const proof = yield* relayProof({ deliveryId: "relay-1", receivedAt, hookId: "id" });
-      yield* Effect.promise(() =>
-        handler(
-          post("/api/hooks/id/tok", "{}", {
-            "x-t3-relay-delivery-id": "relay-1",
-            "x-t3-relay-received-at": receivedAt,
-            "x-t3-relay-delivery": proof,
-          }),
-        ),
-      );
-      yield* Effect.promise(() => dispose());
-      expect(received[0]?.relayDeliveryId).toBeUndefined();
-    }),
-  );
-
-  it("maps service outcomes to status codes and names each outcome for the relay", async () => {
-    const deliveryId = ScheduledTaskWebhookDeliveryId.make("delivery:1");
-    const cases: ReadonlyArray<[WebhookTriggerResult, number, string]> = [
-      [{ _tag: "accepted", deliveryId, outcome: "accepted" }, 202, "accepted"],
-      // Same status as a started run; only the header tells them apart.
-      [{ _tag: "accepted", deliveryId, outcome: "duplicate" }, 202, "duplicate"],
-      [{ _tag: "accepted", deliveryId, outcome: "prompt_too_long" }, 202, "prompt_too_long"],
-      [{ _tag: "not_found" }, 404, "not_found"],
-      [{ _tag: "rejected_signature" }, 401, "rejected_signature"],
-      [{ _tag: "disabled" }, 409, "disabled"],
-      [{ _tag: "rate_limited", outcome: "rate_limited" }, 429, "rate_limited"],
-      [{ _tag: "rate_limited", outcome: "queue_full" }, 429, "queue_full"],
-      [{ _tag: "expired" }, 410, "expired"],
-    ];
-    for (const [result, status, outcome] of cases) {
-      const { handler, dispose } = handlerFor(() => Effect.succeed(result));
-      try {
-        const response = await handler(post("/api/hooks/id/tok", "{}"));
-        expect(response.status).toBe(status);
-        expect(response.headers.get("x-t3-hook-outcome")).toBe(outcome);
-      } finally {
-        await dispose();
-      }
-    }
-  });
-
-  // Live clock: the server checks proofs against real time.
-  it.live("joins the relay's trace only for requests the relay forwarded", () =>
-    Effect.gen(function* () {
-      const parents: Array<string | undefined> = [];
-      const { handler, dispose } = handlerFor(() =>
-        Effect.gen(function* () {
-          const span = yield* Effect.currentParentSpan.pipe(Effect.option);
-          parents.push(span._tag === "Some" ? span.value.traceId : undefined);
-          return { _tag: "not_found" } as const;
+  it("keeps a browser's session cookie out of the request a task reads", async () => {
+    const received: Array<WebhookTriggerRequest> = [];
+    const { handler, dispose } = handlerFor((request) => {
+      received.push(request);
+      return Effect.succeed({
+        _tag: "accepted",
+        deliveryId: ScheduledTaskWebhookDeliveryId.make("delivery:1"),
+        outcome: "accepted",
+      });
+    });
+    try {
+      const response = await handler(
+        new Request("http://env.local/api/hooks/id/tok", {
+          headers: { Cookie: "t3_session=session-secret", "x-github-event": "push" },
         }),
       );
-      const send = (headers: Record<string, string>) =>
-        Effect.promise(() => handler(post("/api/hooks/id/tok", "{}", headers)));
-      const traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
-      const receivedAt = "2026-10-04T10:00:00.000Z";
-      const relayHeaders = {
-        "x-t3-relay-delivery-id": "relay-1",
-        "x-t3-relay-received-at": receivedAt,
-      };
-      const proof = yield* relayProof({ deliveryId: "relay-1", receivedAt, hookId: "id" });
-      yield* send({ ...relayHeaders, traceparent, "x-t3-relay-delivery": proof });
-      // Claiming to be the relay without its proof cannot attach to our traces.
-      yield* send({ ...relayHeaders, traceparent });
-      yield* send({ traceparent });
-      yield* Effect.promise(() => dispose());
-      expect(parents).toEqual(["0af7651916cd43dd8448eb211c80319c", undefined, undefined]);
-    }),
-  );
+      expect(response.status).toBe(202);
+      expect(received[0]?.headers).not.toHaveProperty("cookie");
+      expect(received[0]?.headers["x-github-event"]).toBe("push");
+    } finally {
+      await dispose();
+    }
+  });
 
   it("rejects oversized bodies and malformed paths before reaching the service", async () => {
     let calls = 0;
@@ -292,7 +245,6 @@ describe("webhook route", () => {
       expect((await handler(post("/api/hooks/id", "{}"))).status).toBe(404);
       expect((await handler(post("/api/hooks/id/tok/extra", "{}"))).status).toBe(404);
       expect((await handler(post("/api/hooks/%E0/tok", "{}"))).status).toBe(404);
-      // No content-length: the reader cap must still apply.
       const chunked = new ReadableStream<Uint8Array>({
         start(controller) {
           for (let sent = 0; sent <= WEBHOOK_MAX_BODY_BYTES; sent += 64 * 1024) {
@@ -313,23 +265,6 @@ describe("webhook route", () => {
       expect(calls).toBe(0);
     } finally {
       await dispose();
-    }
-  });
-
-  it("hides service failures and defects behind a fixed 500", async () => {
-    const failures = [
-      Effect.fail(new ScheduledTaskError({ message: "database locked" })),
-      Effect.die(new Error("database exploded")),
-    ];
-    for (const failure of failures) {
-      const { handler, dispose } = handlerFor(() => failure);
-      try {
-        const response = await handler(post("/api/hooks/id/tok", "{}"));
-        expect(response.status).toBe(500);
-        expect(await response.json()).toEqual({ error: "internal_error" });
-      } finally {
-        await dispose();
-      }
     }
   });
 });

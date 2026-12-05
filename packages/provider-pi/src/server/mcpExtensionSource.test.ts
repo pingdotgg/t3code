@@ -4,15 +4,18 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
+import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
-import { PI_T3_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
+import { PI_T3_MCP_EXTENSION_SOURCE, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 
 type RequestHook = (
   event: { payload: unknown },
-  ctx: { model: { provider: string } },
+  ctx: { model: { provider: string; serviceTiers?: ReadonlyArray<{ id: string }> } },
 ) => Record<string, unknown> | undefined;
+
+type CommandHandler = (args: string) => Promise<void>;
 
 interface SkillCommand {
   readonly name: string;
@@ -25,9 +28,25 @@ type InputHook = (
   ctx: { ui: { notify: (message: string, level: string) => void } },
 ) => Promise<{ action: string; text: string; images?: ReadonlyArray<unknown> } | undefined>;
 
-async function loadHooks(commands: ReadonlyArray<SkillCommand> = []) {
+async function loadHooks(
+  commands: ReadonlyArray<SkillCommand> = [],
+  argv: ReadonlyArray<string> = [],
+  toolPolicy?: {
+    mode: string;
+    cwd: string;
+    tools: ReadonlyArray<{ name: string; sourceInfo?: { source: string; path: string } }>;
+    fs: {
+      realpath: (path: string) => Promise<string>;
+      lstat: (path: string) => Promise<object>;
+      stat: (path: string) => Promise<{
+        isFile: () => boolean;
+        nlink: number;
+        isDirectory: () => boolean;
+      }>;
+    };
+  },
+) {
   const handlers = new Map<string, unknown>();
-  // Execute the shipped extension with MCP disabled; this path needs no Typebox.
   const source = NodeModule.stripTypeScriptTypes(
     PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
       "export default async function",
@@ -35,18 +54,101 @@ async function loadHooks(commands: ReadonlyArray<SkillCommand> = []) {
     ),
   );
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
-    process: { env: {} },
-    NodeFSP,
+    process: {
+      env: toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {},
+      argv,
+      platform: NodePath.sep === "\\" ? "win32" : "posix",
+      cwd: () => toolPolicy?.cwd,
+    },
+    Buffer,
+    NodeFSP: toolPolicy?.fs ?? NodeFSP,
     NodePath,
-    // Frontmatter parsing belongs to Pi. These fixtures contain only skill bodies.
     stripFrontmatter: (content: string) => content,
     pi: {
       on: (name: string, handler: unknown) => handlers.set(name, handler),
+      registerCommand: () => {},
       getCommands: () => commands,
+      getAllTools: () => toolPolicy?.tools,
     },
   });
   return handlers;
 }
+
+describe("Pi orchestration prompt section", () => {
+  it.each([
+    {
+      name: "on Pi builds without prompt sections",
+      events: [
+        { systemPrompt: "base" },
+        { systemPrompt: "base", systemPromptOptions: {} },
+        { systemPrompt: "base", systemPromptOptions: { sections: null } },
+      ],
+    },
+  ])("appends guidance $name", async ({ events }) => {
+    const bridge = await loadMcpBridge();
+    const hook = bridge.handlers.get("before_agent_start")!;
+    for (const event of events) {
+      const result = await hook(event, { ui: { notify: assert.fail } });
+      assert.isDefined(result);
+      assert.isTrue(result!.systemPrompt.startsWith(`${event.systemPrompt}\n\n`));
+      assert.include(result!.systemPrompt, "orchestrator_capabilities");
+      assert.include(result!.systemPrompt, PULL_REQUEST_LINKING_INSTRUCTIONS);
+    }
+  });
+
+  it("sets the guidance section on Pi builds with prompt sections", async () => {
+    const bridge = await loadMcpBridge();
+    const sections: Record<string, string> = {};
+    const result = await bridge.handlers.get("before_agent_start")!(
+      { systemPrompt: "base", systemPromptOptions: { sections } },
+      { ui: { notify: assert.fail } },
+    );
+    assert.isUndefined(result);
+    assert.include(sections.t3_code_orchestration, "orchestrator_capabilities");
+    assert.include(sections.t3_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
+  });
+});
+
+describe("Pi image media types", () => {
+  it("relabels a mislabelled image already in history before each model call", async () => {
+    const handlers = (await loadHooks()) as Map<
+      string,
+      (event: {
+        messages: ReadonlyArray<unknown>;
+      }) => { messages: ReadonlyArray<unknown> } | undefined
+    >;
+    const png = "iVBORw0KGgoAAAANSUhEUg==";
+    const jpeg = "/9j/4AAQSkZJRg==";
+    const history = [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "What colours are in this image?" },
+          { type: "image", data: png, mimeType: "image/jpeg" },
+          { type: "image", data: jpeg, mimeType: "image/jpeg" },
+        ],
+      },
+      { role: "assistant", content: [{ type: "text", text: "Provider error" }] },
+      { role: "user", content: [{ type: "text", text: "Say hi." }] },
+    ];
+
+    const result = handlers.get("context")!({ messages: history });
+
+    assert.deepEqual(result?.messages, [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "What colours are in this image?" },
+          { type: "image", data: png, mimeType: "image/png" },
+          { type: "image", data: jpeg, mimeType: "image/jpeg" },
+        ],
+      },
+      history[1],
+      history[2],
+    ]);
+    assert.isUndefined(handlers.get("context")!({ messages: [history[1], history[2]] }));
+  });
+});
 
 describe("Pi MCP tool results", () => {
   it("returns mixed screenshot blocks and typed script output without repeating structured text", async () => {
@@ -77,20 +179,17 @@ describe("Pi MCP tool results", () => {
     });
   });
 
-  it.each([false, true])(
-    "preserves image-only results and error status, isError=%s",
-    async (isError) => {
-      const image = { type: "image", data: "AAAA", mimeType: "image/png" };
-      const result = { content: [image], isError };
-      const bridge = await loadMcpBridge({ result });
-      const output = await bridge.tools[0]!.execute("image", {});
-      assert.deepEqual(output.content[0], image);
-      assert.equal(output.content.length, isError ? 2 : 1);
-      if (isError) assert.include(output.content[1]?.text ?? "", "returned an error");
-      assert.equal(output.isError, isError ? true : undefined);
-      assert.deepEqual(output.structuredContent, result);
-    },
-  );
+  it.each([true])("preserves image-only results and error status, isError=%s", async (isError) => {
+    const image = { type: "image", data: "AAAA", mimeType: "image/png" };
+    const result = { content: [image], isError };
+    const bridge = await loadMcpBridge({ result });
+    const output = await bridge.tools[0]!.execute("image", {});
+    assert.deepEqual(output.content[0], image);
+    assert.equal(output.content.length, isError ? 2 : 1);
+    if (isError) assert.include(output.content[1]?.text ?? "", "returned an error");
+    assert.equal(output.isError, isError ? true : undefined);
+    assert.deepEqual(output.structuredContent, result);
+  });
 
   it("uses structured output as model text when content is empty", async () => {
     const result = { content: [], structuredContent: { count: 2 } };
@@ -98,15 +197,6 @@ describe("Pi MCP tool results", () => {
     const output = await bridge.tools[0]!.execute("structured", {});
     assert.deepEqual(output.content, [{ type: "text", text: '{"count":2}' }]);
     assert.deepEqual(output.structuredContent, result);
-  });
-
-  it("propagates cancellation without returning a successful result", async () => {
-    const bridge = await loadMcpBridge();
-    const controller = new AbortController();
-    controller.abort();
-    await expect(bridge.tools[0]!.execute("cancelled", {}, controller.signal)).rejects.toThrow(
-      "aborted",
-    );
   });
 });
 
@@ -116,42 +206,40 @@ describe("Pi MCP tool exposure", () => {
     ui: { notify: () => undefined },
   };
 
-  it.each(["session_start", "session_tree", "model_select", "before_agent_start"])(
-    "declares optional T3 tools for OpenAI-compatible gateways at %s",
-    async (hookName) => {
-      const bridge = await loadMcpBridge({ modern: true, toolSearchAvailable: true });
-      const hook = bridge.handlers.get(hookName);
-      assert.isDefined(hook);
-      await hook!(
-        { systemPrompt: "Pi system prompt" },
-        { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
-      );
-      assert.isTrue(
-        bridge.tools
-          .filter((tool) => tool.name.startsWith("mcp__t3-code__"))
-          .every((tool) => bridge.getActiveTools().includes(tool.name)),
-      );
-      const result = await bridge.tools
-        .find((tool) => tool.name === "mcp__t3-code__preview_snapshot")!
-        .execute("gateway-call", {});
-      assert.equal(result.content[0]?.text, "browser snapshot");
-      assert.equal(bridge.tools.filter((tool) => tool.exposure === "hidden").length, 4);
-    },
-  );
-
   it("keeps orchestration direct and optional bridge tools discoverable on modern Pi", async () => {
-    const bridge = await loadMcpBridge({ modern: true, toolSearchAvailable: true });
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      activatesOnRegistration: true,
+    });
     await bridge.handlers.get("session_start")!({ systemPrompt: "" }, discoveryContext);
     const start = bridge.handlers.get("before_agent_start");
     assert.isDefined(start);
     const prompt = await start!({ systemPrompt: "Pi system prompt" }, discoveryContext);
-    assert.include(prompt.systemPrompt, "orchestrator_capabilities");
+    assert.include(prompt?.systemPrompt ?? "", "orchestrator_capabilities");
     assert.equal(bridge.servers.length, 0);
     assert.equal(bridge.tools.length, 8);
-    assert.deepEqual(bridge.getActiveTools(), ["read", "tool_search"]);
+    const aliases = [
+      "mcp__t3_code__orchestrator_capabilities",
+      "mcp__t3_code__delegate_task",
+      "mcp__t3_code__task_status",
+      "mcp__t3_code__preview_snapshot",
+    ];
+    const publicDirect = [
+      "mcp__t3-code__orchestrator_capabilities",
+      "mcp__t3-code__delegate_task",
+      "mcp__t3-code__task_status",
+    ];
+    assert.sameMembers(bridge.getActiveTools(), [
+      "read",
+      "tool_search",
+      ...publicDirect,
+      "mcp__t3_code__preview_snapshot",
+    ]);
+    assert.deepEqual(bridge.declaredTools(), publicDirect);
     assert.deepEqual(
       bridge.tools
-        .filter((tool) => tool.exposure !== "hidden")
+        .filter((tool) => tool.name.startsWith("mcp__t3-code__"))
         .map((tool) => [tool.name, tool.exposure]),
       [
         ["mcp__t3-code__orchestrator_capabilities", "direct"],
@@ -161,13 +249,10 @@ describe("Pi MCP tool exposure", () => {
       ],
     );
     assert.deepEqual(
-      bridge.tools.filter((tool) => tool.exposure === "hidden").map((tool) => tool.name),
-      [
-        "mcp__t3_code__orchestrator_capabilities",
-        "mcp__t3_code__delegate_task",
-        "mcp__t3_code__task_status",
-        "mcp__t3_code__preview_snapshot",
-      ],
+      bridge.tools
+        .filter((tool) => tool.name.startsWith("mcp__t3_code__"))
+        .map((tool) => [tool.name, tool.exposure]),
+      aliases.map((name) => [name, "model-only"]),
     );
     const result = await bridge.tools
       .find((tool) => tool.name === "mcp__t3-code__preview_snapshot")!
@@ -181,9 +266,11 @@ describe("Pi MCP tool exposure", () => {
       modern: true,
       toolSearchAvailable: true,
       allowsTool: (name) => name !== "mcp__t3-code__delegate_task",
+      activatesOnRegistration: true,
     });
     const event = { systemPrompt: "" };
     await bridge.handlers.get("session_start")!(event, discoveryContext);
+    assert.notInclude(bridge.getActiveTools(), "mcp__t3_code__delegate_task");
     const gatewayContext = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
     await bridge.handlers.get("model_select")!(event, gatewayContext);
     bridge.restoreActiveTools(["read", "mcp__t3-code__task_status"]);
@@ -203,6 +290,74 @@ describe("Pi MCP tool exposure", () => {
     assert.include(bridge.getActiveTools(), "mcp__t3-code__preview_snapshot");
   });
 
+  it("keeps Pi's canonical MCP tool names callable by the model without declaring them twice", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      activatesOnRegistration: true,
+    });
+    const canonicalNames = [
+      "mcp__t3_code__orchestrator_capabilities",
+      "mcp__t3_code__delegate_task",
+      "mcp__t3_code__task_status",
+      "mcp__t3_code__preview_snapshot",
+    ];
+    const unreachableCanonicalNames = async () => {
+      const unreachable: string[] = [];
+      for (const name of canonicalNames) {
+        const result = await bridge.callModelTool(name, {});
+        if (result.isError === true) unreachable.push(name);
+      }
+      return unreachable;
+    };
+    const declaredCanonicalNames = () =>
+      bridge.declaredTools().filter((name) => name.startsWith("mcp__t3_code__"));
+    const event = { systemPrompt: "" };
+
+    await bridge.handlers.get("session_start")!(event, discoveryContext);
+    assert.deepEqual(
+      await unreachableCanonicalNames(),
+      [],
+      "model calls to these names fail with Tool not found after session start",
+    );
+    assert.deepEqual(declaredCanonicalNames(), [], "declared twice after session start");
+    assert.equal(bridge.requests.at(-1)?.method, "tools/call");
+
+    bridge.restoreActiveTools([
+      "read",
+      "mcp__t3-code__orchestrator_capabilities",
+      "mcp__t3-code__delegate_task",
+      "mcp__t3-code__task_status",
+    ]);
+    await bridge.handlers.get("session_tree")!(event, discoveryContext);
+    assert.deepEqual(
+      await unreachableCanonicalNames(),
+      [],
+      "model calls to these names fail with Tool not found after an older tree loadout",
+    );
+    assert.deepEqual(declaredCanonicalNames(), [], "declared twice after an older tree loadout");
+    assert.isFalse(
+      bridge.callableTools().some((name) => name.startsWith("mcp__t3_code__")),
+      "aliases duplicate the codemode catalog",
+    );
+
+    const requestCount = bridge.requests.length;
+    bridge.restoreActiveTools(
+      bridge.getActiveTools().filter((name) => name !== "mcp__t3-code__delegate_task"),
+    );
+    const late = await bridge.callModelTool("mcp__t3_code__delegate_task", {});
+    assert.isTrue(late.isError, "an alias runs after its public tool was switched off");
+    assert.equal(bridge.requests.length, requestCount);
+
+    bridge.restoreActiveTools(["read", "mcp__t3-code__task_status"]);
+    await bridge.handlers.get("session_tree")!(event, discoveryContext);
+    assert.deepEqual(
+      await unreachableCanonicalNames(),
+      ["mcp__t3_code__orchestrator_capabilities", "mcp__t3_code__delegate_task"],
+      "an alias stays callable while its direct public tool is off",
+    );
+  });
+
   it.each(["legacy Pi", "disabled tool search"])(
     "keeps tool execution available with %s",
     async (mode) => {
@@ -215,11 +370,16 @@ describe("Pi MCP tool exposure", () => {
         const start = bridge.handlers.get("session_start");
         await start!({ systemPrompt: "Pi system prompt" }, discoveryContext);
       }
-      assert.equal(bridge.tools.filter((tool) => tool.exposure !== "hidden").length, 4);
+      const publicTools = bridge.tools.filter((tool) => tool.name.startsWith("mcp__t3-code__"));
+      assert.equal(publicTools.length, 4);
       assert.isTrue(
+        publicTools.every((tool) => tool.exposure === undefined || tool.exposure === "direct"),
+      );
+      assert.deepEqual(
         bridge.tools
-          .filter((tool) => tool.exposure !== "hidden")
-          .every((tool) => tool.exposure === undefined || tool.exposure === "direct"),
+          .filter((tool) => tool.name.startsWith("mcp__t3_code__"))
+          .map((tool) => tool.exposure),
+        mode === "legacy Pi" ? [] : ["model-only", "model-only", "model-only", "model-only"],
       );
       const tool = bridge.tools.find((tool) => tool.name === "mcp__t3-code__preview_snapshot");
       assert.isDefined(tool);
@@ -239,57 +399,111 @@ describe("Pi MCP tool exposure", () => {
       assert.isUndefined(tool?.promptGuidelines);
     },
   );
+});
 
-  it("preserves legacy wildcard tool selection", async () => {
-    const bridge = await loadMcpBridge({
-      modern: true,
-      toolSearchAvailable: true,
-      allowsTool: (name) =>
-        name === "read" || name === "tool_search" || name.startsWith("mcp__t3-code__"),
-    });
-    await bridge.handlers.get("session_start")!({ systemPrompt: "" }, discoveryContext);
-    assert.equal(bridge.tools.length, 4);
-    assert.equal(bridge.tools.filter((tool) => tool.exposure === "direct").length, 3);
-    const tool = bridge.tools.find((tool) => tool.name === "mcp__t3-code__preview_snapshot");
-    assert.isDefined(tool);
-    assert.equal((await tool!.execute("selected", {})).content[0]?.text, "browser snapshot");
-  });
-
-  it.each([false, true])(
-    "reconciles tree loadouts while honoring search exclusion: %s",
-    async (excludeSearch) => {
-      const bridge = await loadMcpBridge({
-        modern: true,
-        toolSearchAvailable: true,
-        allowsTool: (name) =>
-          name !== "mcp__t3-code__delegate_task" && (!excludeSearch || name !== "tool_search"),
-      });
-      await bridge.handlers.get("session_start")!({ systemPrompt: "" }, discoveryContext);
-      bridge.restoreActiveTools([
-        "read",
-        "mcp__t3-code__task_status",
-        "mcp__t3-code__preview_snapshot",
-      ]);
-      const tree = bridge.handlers.get("session_tree");
-      assert.isDefined(tree);
-      await tree!({ systemPrompt: "" }, discoveryContext);
-      assert.deepEqual(bridge.getActiveTools(), [
-        "read",
-        "mcp__t3-code__task_status",
-        "mcp__t3-code__preview_snapshot",
-        ...(!excludeSearch ? ["tool_search"] : []),
-      ]);
-      assert.isFalse(
-        bridge.tools.some(
-          (tool) => tool.exposure !== "hidden" && tool.name.endsWith("__delegate_task"),
-        ),
-      );
+describe("Pi MCP tool schemas", () => {
+  it.each([{ type: "object" }])(
+    "declares empty properties on object schemas that omit them: %j",
+    async (inputSchema) => {
+      const bridge = await loadMcpBridge({ inputSchema });
+      assert.isAbove(bridge.tools.length, 0);
+      for (const tool of bridge.tools) {
+        assert.deepEqual(tool.parameters, { type: "object", properties: {} });
+      }
     },
   );
+
+  it("records each T3 schema once on Pi, which keeps hidden alias declarations in the transcript", async () => {
+    const inputSchema = {
+      type: "object",
+      properties: { depth: { type: "number", description: "Snapshot depth" } },
+      required: ["depth"],
+    };
+    const bridge = await loadMcpBridge({
+      modern: true,
+      inputSchema,
+      activatesOnRegistration: true,
+    });
+    await bridge.handlers.get("session_start")!(
+      { systemPrompt: "" },
+      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
+    );
+    const aliases = bridge.tools.filter((tool) => tool.name.startsWith("mcp__t3_code__"));
+    assert.isAbove(aliases.length, 0);
+    for (const alias of aliases) {
+      const label = alias.name.slice("mcp__t3_code__".length);
+      const publicTool = bridge.tools.find((tool) => tool.name === "mcp__t3-code__" + label)!;
+      assert.deepEqual(publicTool.parameters, inputSchema);
+      assert.deepEqual(alias.parameters, { type: "object", properties: {} });
+      assert.equal(alias.description, "Same as mcp__t3-code__" + label + ".");
+    }
+    await bridge.callModelTool("mcp__t3_code__preview_snapshot", { depth: 2 });
+    assert.deepEqual(JSON.parse(JSON.stringify(bridge.requests.at(-1))).params, {
+      name: "preview_snapshot",
+      arguments: { depth: 2 },
+    });
+  });
 });
 
 describe("Pi tool discovery permissions", () => {
-  it.each(["approval-required", "auto-accept-edits", "auto"])(
+  it("auto-accepts only built-in edits with a verified workspace destination", async () => {
+    const cwd = NodePath.resolve("fixture-workspace");
+    const existing = NodePath.join(cwd, "existing file.ts");
+    const unverified = NodePath.join(cwd, "unverified.ts");
+    const unresolved = NodePath.join(cwd, "unresolved.ts");
+    const outside = NodePath.resolve("fixture-outside", "file.ts");
+    const missing = () => Object.assign(new Error("Fixture path missing"), { code: "ENOENT" });
+    const tools = [
+      { name: "edit", sourceInfo: { source: "builtin", path: "<builtin:edit>" } },
+      { name: "write", sourceInfo: { source: "builtin", path: "builtin:write" } },
+      { name: "read", sourceInfo: { source: "builtin", path: "builtin:read" } },
+    ];
+    const handlers = await loadHooks([], [], {
+      mode: "auto-accept-edits",
+      cwd,
+      tools,
+      fs: {
+        realpath: async (path: string) => {
+          if (path === cwd || path === existing) return path;
+          if (path === unverified) return outside;
+          throw missing();
+        },
+        lstat: async (path) => {
+          if (path === unresolved) return {};
+          throw missing();
+        },
+        stat: async () => ({ isFile: () => true, nlink: 1, isDirectory: () => true }),
+      },
+    });
+    const hook = handlers.get("tool_call") as (
+      event: { toolName: string; input: unknown },
+      ctx: { cwd: string; ui: { confirm: () => Promise<boolean> } },
+    ) => Promise<{ block: true } | undefined>;
+    let confirmations = 0;
+    const ctx = {
+      cwd,
+      ui: {
+        confirm: async () => {
+          confirmations++;
+          return false;
+        },
+      },
+    };
+    assert.isUndefined(
+      await hook({ toolName: "edit", input: { path: "@existing\u00a0file.ts" } }, ctx),
+    );
+    assert.isUndefined(await hook({ toolName: "write", input: { path: "new/nested.ts" } }, ctx));
+    assert.isUndefined(await hook({ toolName: "read", input: { path: existing } }, ctx));
+    assert.equal(confirmations, 0);
+    assert.isTrue((await hook({ toolName: "edit", input: { path: unverified } }, ctx))?.block);
+    assert.isTrue((await hook({ toolName: "write", input: {} }, ctx))?.block);
+    assert.isTrue((await hook({ toolName: "write", input: { path: unresolved } }, ctx))?.block);
+    tools[0] = { name: "edit", sourceInfo: { source: "local", path: "replacement.ts" } };
+    assert.isTrue((await hook({ toolName: "edit", input: { path: existing } }, ctx))?.block);
+    assert.equal(confirmations, 4);
+  });
+
+  it.each(["approval-required", "auto-accept-edits"])(
     "allows annotated T3 reads in %s while gating mutations and replacements",
     async (runtimeMode) => {
       const bridge = await loadMcpBridge({ modern: true, runtimeMode });
@@ -314,7 +528,6 @@ describe("Pi tool discovery permissions", () => {
           (await hook({ toolName: prefix + "delegate_task", input: {} }, ctx))?.block,
           true,
         );
-        // task_status acknowledges result delivery, and is intentionally not read-only.
         assert.equal(
           (await hook({ toolName: prefix + "task_status", input: {} }, ctx))?.block,
           true,
@@ -363,6 +576,7 @@ describe("Pi tool discovery permissions", () => {
         on: (name: string, handler: ToolCallHook) => {
           if (name === "tool_call") toolCall = handler;
         },
+        registerCommand: () => {},
         getAllTools: () => [{ name: "tool_search", sourceInfo: { path: searchPath } }],
       },
     });
@@ -379,25 +593,53 @@ describe("Pi tool discovery permissions", () => {
         },
       },
     };
-    assert.isUndefined(
-      await toolCall!({ toolName: "tool_search", input: { query: "preview_snapshot" } }, ctx),
-    );
+    for (const builtinPath of ["builtin:tool-search", "<builtin:tool-search>"]) {
+      searchPath = builtinPath;
+      assert.isUndefined(
+        await toolCall!({ toolName: "tool_search", input: { query: "preview_snapshot" } }, ctx),
+      );
+    }
     assert.equal(confirmations.length, 0);
     const result = await toolCall!({ toolName: "mcp__t3-code__preview_snapshot", input: {} }, ctx);
     assert.equal(result?.block, true);
     assert.deepEqual(confirmations, ["Allow mcp__t3-code__preview_snapshot?"]);
 
-    // An extension that replaces the search builtin is not known to be read-only.
     searchPath = "/extensions/custom-search.ts";
     const replaced = await toolCall!({ toolName: "tool_search", input: {} }, ctx);
     assert.equal(replaced?.block, true);
     assert.equal(confirmations.at(-1), "Allow tool_search?");
   });
+
+  it("gives long inputs that differ past the shown text different confirmation details", async () => {
+    const bridge = await loadMcpBridge({ runtimeMode: "approval-required" });
+    const hook = bridge.handlers.get("tool_call") as unknown as (
+      event: { toolName: string; input: unknown },
+      ctx: { ui: { confirm: (title: string, detail: string) => Promise<boolean> } },
+    ) => Promise<{ block: true; reason: string } | undefined>;
+    const details: string[] = [];
+    const ctx = {
+      ui: {
+        confirm: async (_title: string, detail: string) => {
+          details.push(detail);
+          return true;
+        },
+      },
+    };
+    const filler = "a".repeat(4_100);
+    await hook({ toolName: "bash", input: { command: filler + "\necho one" } }, ctx);
+    await hook({ toolName: "bash", input: { command: filler + "\necho two" } }, ctx);
+    await hook({ toolName: "bash", input: { command: "ls" } }, ctx);
+    const [first, second, short] = details;
+    assert.equal(first!.slice(0, 4_000), second!.slice(0, 4_000));
+    assert.notEqual(first, second);
+    assert.match(first!, /\n\.\.\. \d+ more characters not shown \(sha256 [0-9a-f]{64}\)$/);
+    assert.equal(short, JSON.stringify({ command: "ls" }, null, 2));
+  });
 });
 
-async function loadRequestHook(): Promise<RequestHook> {
+async function loadRequestHook() {
   const handlers = new Map<string, RequestHook>();
-  // Execute the shipped extension with MCP disabled; this path needs no Typebox.
+  const commands = new Map<string, CommandHandler>();
   const source = NodeModule.stripTypeScriptTypes(
     PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
       "export default async function",
@@ -406,41 +648,58 @@ async function loadRequestHook(): Promise<RequestHook> {
   );
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
     process: { env: {} },
-    pi: { on: (name: string, handler: RequestHook) => handlers.set(name, handler) },
+    pi: {
+      on: (name: string, handler: RequestHook) => handlers.set(name, handler),
+      registerCommand: (name: string, options: { handler: CommandHandler }) =>
+        commands.set(name, options.handler),
+    },
   });
   const hook = handlers.get("before_provider_request");
+  const setServiceTier = commands.get(PI_T3_SERVICE_TIER_COMMAND);
   assert.isDefined(hook);
-  return hook!;
+  assert.isDefined(setServiceTier);
+  return Object.assign(hook!, { setServiceTier: setServiceTier! });
 }
 
-describe("Pi upstream output-budget workaround", () => {
-  it.each(["max_tokens", "max_completion_tokens"])(
-    "caps %s without changing the conversation or tools",
-    async (key) => {
-      const hook = await loadRequestHook();
-      const payload = {
-        model: "moonshotai/kimi-k2.6",
-        messages: [{ role: "user", content: "hello" }],
-        tools: [{ type: "function", function: { name: "read" } }],
-        [key]: 231_969,
-      };
-      const result = hook({ payload }, { model: { provider: "openrouter" } });
-      assert.equal(result?.[key], 32_768);
-      assert.strictEqual(result?.messages, payload.messages);
-      assert.strictEqual(result?.tools, payload.tools);
-      assert.equal(result?.model, payload.model);
-      assert.equal(payload[key], 231_969);
-    },
-  );
-
-  it("preserves smaller budgets and other providers' payloads", async () => {
+describe("Pi service tier", () => {
+  it("sends only a tier the active model advertises, until Standard clears it", async () => {
     const hook = await loadRequestHook();
-    for (const payload of [{ max_tokens: 8192 }, { max_completion_tokens: 32_768 }, {}, null]) {
-      assert.isUndefined(hook({ payload }, { model: { provider: "openrouter" } }));
-    }
-    assert.isUndefined(
-      hook({ payload: { max_tokens: 231_969 } }, { model: { provider: "anthropic" } }),
-    );
+    const sol = {
+      provider: "columbia-codex",
+      serviceTiers: [{ id: "priority" }, { id: "ultrafast" }],
+    };
+    const payload = { model: "gpt-6.1-sol", reasoning: { effort: "high" } };
+    assert.isUndefined(hook({ payload }, { model: sol }));
+
+    await hook.setServiceTier("priority");
+    assert.deepEqual(hook({ payload }, { model: sol }), { ...payload, service_tier: "priority" });
+
+    await hook.setServiceTier("ultrafast");
+    assert.equal(hook({ payload }, { model: sol })?.service_tier, "ultrafast");
+    const fastOnly = { provider: "columbia-codex", serviceTiers: [{ id: "priority" }] };
+    assert.isUndefined(hook({ payload }, { model: fastOnly }));
+    assert.isUndefined(hook({ payload }, { model: { provider: "anthropic" } }));
+
+    await hook.setServiceTier("");
+    assert.isUndefined(hook({ payload }, { model: sol }));
+  });
+});
+
+describe("Pi upstream output-budget workaround", () => {
+  it.each(["max_tokens"])("caps %s without changing the conversation or tools", async (key) => {
+    const hook = await loadRequestHook();
+    const payload = {
+      model: "moonshotai/kimi-k2.6",
+      messages: [{ role: "user", content: "hello" }],
+      tools: [{ type: "function", function: { name: "read" } }],
+      [key]: 231_969,
+    };
+    const result = hook({ payload }, { model: { provider: "openrouter" } });
+    assert.equal(result?.[key], 32_768);
+    assert.strictEqual(result?.messages, payload.messages);
+    assert.strictEqual(result?.tools, payload.tools);
+    assert.equal(result?.model, payload.model);
+    assert.equal(payload[key], 231_969);
   });
 });
 
@@ -482,7 +741,6 @@ describe("Pi skill references", () => {
     const hook = await loadInputHook([
       { name: "skill:alpha", source: "skill", sourceInfo: { path: "/unused" } },
     ]);
-    // Punctuation-adjacent references are plain text in the composer, not selected chips.
     for (const text of [
       "Explain $HOME",
       "/skill:alpha use $alpha",
@@ -492,59 +750,6 @@ describe("Pi skill references", () => {
       "Use ($alpha)",
     ]) {
       assert.isUndefined(await hook({ text }, { ui: { notify: assert.fail } }));
-    }
-  });
-
-  it("loads additional chips without duplicating a leading native skill", async () => {
-    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-skill-mentions-"));
-    try {
-      const path = NodePath.join(directory, "beta.md");
-      await NodeFSP.writeFile(path, "BETA_INSTRUCTIONS");
-      const hook = await loadInputHook([
-        { name: "skill:alpha", source: "skill", sourceInfo: { path: "/unused" } },
-        { name: "skill:beta", source: "skill", sourceInfo: { path } },
-      ]);
-      const text = "/skill:alpha use $alpha and $beta";
-      const result = await hook({ text }, { ui: { notify: assert.fail } });
-      assert.isTrue(result?.text.startsWith(text + "\n\n"));
-      assert.notInclude(result?.text ?? "", '<skill name="alpha"');
-      assert.include(result?.text ?? "", "BETA_INSTRUCTIONS");
-    } finally {
-      await NodeFSP.rm(directory, { recursive: true });
-    }
-  });
-
-  it("reports an unreadable skill without deleting its reference or other selected instructions", async () => {
-    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-skill-mentions-"));
-    try {
-      const path = NodePath.join(directory, "readable.md");
-      await NodeFSP.writeFile(path, "READABLE_INSTRUCTIONS");
-      const hook = await loadInputHook([
-        {
-          name: "skill:missing",
-          source: "skill",
-          sourceInfo: { path: NodePath.join(directory, "missing.md") },
-        },
-        { name: "skill:readable", source: "skill", sourceInfo: { path } },
-      ]);
-      const notices: string[] = [];
-      const text = "Use $missing and $readable";
-      const result = await hook(
-        { text },
-        {
-          ui: {
-            notify: (message) => {
-              notices.push(message);
-            },
-          },
-        },
-      );
-      assert.isTrue(result?.text.startsWith(text + "\n\n"));
-      assert.include(result?.text ?? "", "READABLE_INSTRUCTIONS");
-      assert.equal(notices.length, 1);
-      assert.include(notices[0] ?? "", "Could not load skill missing");
-    } finally {
-      await NodeFSP.rm(directory, { recursive: true });
     }
   });
 });

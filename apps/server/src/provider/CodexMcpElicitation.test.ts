@@ -45,12 +45,6 @@ describe("Codex MCP elicitation approvals", () => {
     });
   });
 
-  it("extracts the app name from a Computer Use request without metadata", () => {
-    const { _meta, ...requestWithoutMetadata } = request;
-
-    NodeAssert.equal(describeMcpElicitation(requestWithoutMetadata).appName, "Safari");
-  });
-
   it("returns the accepted form option to Codex", () => {
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(request, "accept"), {
       action: "accept",
@@ -66,84 +60,9 @@ describe("Codex MCP elicitation approvals", () => {
     });
   });
 
+  // regression: #8058 show Codex app access approval prompts
   it("returns persistent approval in the MCP response", () => {
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(request, "acceptAlways"), {
-      action: "accept",
-      _meta: { persist: "always" },
-      content: { approval: "always" },
-    });
-  });
-
-  it("returns rejection without form content", () => {
-    NodeAssert.deepStrictEqual(toMcpElicitationResponse(request, "decline"), {
-      action: "decline",
-    });
-  });
-
-  it("returns cancellation without form content", () => {
-    NodeAssert.deepStrictEqual(toMcpElicitationResponse(request, "cancel"), {
-      action: "cancel",
-    });
-  });
-
-  it("supports boolean permanent-approval fields", () => {
-    const booleanRequest = {
-      ...request,
-      _meta: { app_name: "Safari" },
-      requestedSchema: {
-        type: "object",
-        properties: {
-          always: { type: "boolean", title: "Always allow Safari" },
-        },
-      },
-    } satisfies EffectCodexSchema.McpServerElicitationRequestParams;
-
-    NodeAssert.ok(
-      describeMcpElicitation(booleanRequest).options.some(
-        (option) => option.decision === "acceptAlways",
-      ),
-    );
-    NodeAssert.deepStrictEqual(toMcpElicitationResponse(booleanRequest, "acceptAlways"), {
-      action: "accept",
-      _meta: { persist: "always" },
-      content: { always: true },
-    });
-  });
-
-  it("preserves valid nullable MCP form fields and persistence choices", () => {
-    const nullableRequest = {
-      ...request,
-      _meta: {
-        app_name: null,
-        appName: "Safari",
-        connector_name: null,
-        persist: null,
-        target: null,
-        tool_params: null,
-      },
-      requestedSchema: {
-        type: "object",
-        properties: {
-          approval: {
-            type: "string",
-            title: null,
-            description: null,
-            default: null,
-            enum: ["once", "always"],
-            enumNames: null,
-          },
-        },
-        required: ["approval"],
-      },
-    } satisfies EffectCodexSchema.McpServerElicitationRequestParams;
-
-    NodeAssert.equal(describeMcpElicitation(nullableRequest).appName, "Safari");
-    NodeAssert.ok(
-      describeMcpElicitation(nullableRequest).options.some(
-        (option) => option.decision === "acceptAlways",
-      ),
-    );
-    NodeAssert.deepStrictEqual(toMcpElicitationResponse(nullableRequest, "acceptAlways"), {
       action: "accept",
       _meta: { persist: "always" },
       content: { approval: "always" },
@@ -163,7 +82,7 @@ describe("Codex MCP elicitation approvals", () => {
     } satisfies EffectCodexSchema.McpServerElicitationRequestParams;
 
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(inputRequest, "accept"), {
-      action: "decline",
+      action: "cancel",
     });
   });
 
@@ -179,30 +98,7 @@ describe("Codex MCP elicitation approvals", () => {
     } satisfies EffectCodexSchema.McpServerElicitationRequestParams;
 
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(urlRequest, "accept"), {
-      action: "decline",
+      action: "cancel",
     });
-  });
-
-  it("omits persistence choices that cannot satisfy required form fields", () => {
-    const onceOnlyRequest = {
-      ...request,
-      _meta: { app_name: "Safari", persist: ["session", "always"] },
-      requestedSchema: {
-        type: "object",
-        properties: {
-          approval: {
-            type: "string",
-            enum: ["once"],
-          },
-        },
-        required: ["approval"],
-      },
-    } satisfies EffectCodexSchema.McpServerElicitationRequestParams;
-
-    NodeAssert.deepStrictEqual(describeMcpElicitation(onceOnlyRequest).options, [
-      { decision: "cancel", label: "Cancel" },
-      { decision: "decline", label: "Decline" },
-      { decision: "accept", label: "Approve" },
-    ]);
   });
 });

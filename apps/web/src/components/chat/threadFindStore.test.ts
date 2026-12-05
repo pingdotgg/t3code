@@ -1,0 +1,64 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import {
+  attachThreadFindTimeline,
+  closeThreadFind,
+  openThreadFind,
+  openThreadFindOnQuery,
+  retainThreadFindForRoute,
+  setThreadFindQuery,
+  useThreadFindStore,
+} from "./threadFindStore";
+
+const threadRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));
+const otherRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-2"));
+const threadKey = "env-1:thread-1";
+
+function setup() {
+  closeThreadFind();
+  const navigate = vi.fn();
+  const readPosition = vi.fn(() => ({ entryId: "entry-9", occurrence: 1 }));
+  return { navigate, readPosition, timeline: { threadKey, navigate, readPosition } };
+}
+
+describe("thread find store", () => {
+  it("restarts an open query from the viewport of the timeline showing the thread", () => {
+    const { navigate, readPosition, timeline } = setup();
+    const detach = attachThreadFindTimeline(timeline);
+    openThreadFind(threadKey);
+    // Opening find is manual navigation; reopening it is not.
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(useThreadFindStore.getState()).toMatchObject({ threadKey, focusRequestId: 1 });
+
+    setThreadFindQuery(threadKey, " needle ");
+    expect(readPosition).toHaveBeenLastCalledWith("needle");
+    // Opening again refocuses and restarts the search from where the viewport is.
+    openThreadFind(threadKey);
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(useThreadFindStore.getState()).toMatchObject({
+      query: " needle ",
+      focusRequestId: 2,
+      start: { entryId: "entry-9", occurrence: 1 },
+      navigationId: 2,
+      requestId: 2,
+    });
+    detach();
+  });
+
+  it("keeps find over Settings and Usage, and closes it on any other route", () => {
+    setup();
+    openThreadFindOnQuery(threadKey, { query: "x" });
+    retainThreadFindForRoute({ modalPage: false, threadRef });
+    retainThreadFindForRoute({ modalPage: true, threadRef: null });
+    expect(useThreadFindStore.getState()).toMatchObject({ threadKey, query: "x" });
+
+    retainThreadFindForRoute({ modalPage: false, threadRef: otherRef });
+    expect(useThreadFindStore.getState()).toMatchObject({ threadKey: null, query: "" });
+
+    openThreadFindOnQuery(threadKey, { query: "x" });
+    retainThreadFindForRoute({ modalPage: false, threadRef: null });
+    expect(useThreadFindStore.getState().threadKey).toBeNull();
+  });
+});

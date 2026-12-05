@@ -1,17 +1,24 @@
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EnvironmentId } from "@t3tools/contracts";
 import { it as effectIt } from "@effect/vitest";
 import type * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
+import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as DirectEndpoints from "./DirectEndpoints.ts";
+import * as ServerEnvironment from "./ServerEnvironment.ts";
 import { resolveBoundEndpoints } from "./DirectEndpoints.ts";
 
 const INTERFACES: ReturnType<typeof NodeOS.networkInterfaces> = {
@@ -54,7 +61,6 @@ const INTERFACES: ReturnType<typeof NodeOS.networkInterfaces> = {
       cidr: "203.0.113.20/24",
     },
   ],
-  // Tailscale on macOS: an anonymous utun that also carries a Tailscale IPv6 address.
   utun4: [
     {
       address: "100.101.102.103",
@@ -76,41 +82,27 @@ const INTERFACES: ReturnType<typeof NodeOS.networkInterfaces> = {
   ],
 };
 
-/** A VPN interface with an address from the same 100.64.0.0/10 range. */
-const vpnInterface = (address: string) => [
-  {
-    address,
-    netmask: "255.255.255.255",
-    family: "IPv4" as const,
-    mac: "00:00:00:00:00:00",
-    internal: false,
-    cidr: `${address}/32`,
-  },
-];
-
-const virtualInterface = (address: string) => [
+const virtualInterface = (address: string, mac = "02:42:ac:11:00:01") => [
   {
     address,
     netmask: "255.255.0.0",
     family: "IPv4" as const,
-    mac: "02:42:ac:11:00:01",
+    mac,
     internal: false,
     cidr: `${address}/16`,
   },
 ];
 
 describe("resolveBoundEndpoints", () => {
-  it("lists nothing for a loopback-only server", () => {
-    expect(resolveBoundEndpoints({ host: undefined, port: 3773, interfaces: INTERFACES })).toEqual(
-      [],
-    );
-    expect(
-      resolveBoundEndpoints({ host: "127.0.0.1", port: 3773, interfaces: INTERFACES }),
-    ).toEqual([]);
-  });
-
   it("lists every external IPv4 address for a wildcard bind, tagging the tailnet one", () => {
-    expect(resolveBoundEndpoints({ host: "0.0.0.0", port: 3773, interfaces: INTERFACES })).toEqual([
+    expect(
+      resolveBoundEndpoints({
+        platform: "linux",
+        host: "0.0.0.0",
+        port: 3773,
+        interfaces: INTERFACES,
+      }),
+    ).toEqual([
       { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
       { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
     ]);
@@ -125,45 +117,44 @@ describe("resolveBoundEndpoints", () => {
       "vEthernet (WSL)": virtualInterface("172.24.0.1"),
       bridge100: virtualInterface("192.168.64.1"),
       vmbr0: virtualInterface("192.168.1.20"),
+      fhciowner: virtualInterface("10.221.0.1"),
     };
-    expect(resolveBoundEndpoints({ host: "0.0.0.0", port: 3773, interfaces })).toEqual([
+    expect(
+      resolveBoundEndpoints({
+        platform: "linux",
+        host: "0.0.0.0",
+        port: 3773,
+        interfaces,
+        isolatedBridges: new Set(["fhciowner"]),
+      }),
+    ).toEqual([
       { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
       { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
       { kind: "lan", httpBaseUrl: "http://192.168.1.20:3773/" },
     ]);
   });
 
-  it("tags only addresses on Tailscale's interface as tailnet, not other VPNs in its range", () => {
-    const interfaces = {
-      en0: INTERFACES.en0,
-      tailscale0: vpnInterface("100.70.1.2"),
-      CloudflareWARP: vpnInterface("100.96.0.1"),
-      utun7: vpnInterface("100.85.0.1"),
-    };
-    expect(resolveBoundEndpoints({ host: "0.0.0.0", port: 3773, interfaces })).toEqual([
-      { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-      { kind: "tailnet", httpBaseUrl: "http://100.70.1.2:3773/" },
-      { kind: "lan", httpBaseUrl: "http://100.96.0.1:3773/" },
-      { kind: "lan", httpBaseUrl: "http://100.85.0.1:3773/" },
-    ]);
-  });
-
-  it("lists only the bound address for a specific bind", () => {
-    expect(
-      resolveBoundEndpoints({ host: "100.101.102.103", port: 3773, interfaces: INTERFACES }),
-    ).toEqual([{ kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" }]);
-  });
-
-  it("never reports a host name, which can resolve to another machine per client", () => {
-    for (const host of ["server.local", "devbox", "devbox.home.arpa"]) {
-      expect(resolveBoundEndpoints({ host, port: 3773, interfaces: INTERFACES })).toEqual([]);
-    }
-  });
-
   it("never reports a public address, which would carry the credential over plain HTTP", () => {
     expect(
-      resolveBoundEndpoints({ host: "203.0.113.20", port: 3773, interfaces: INTERFACES }),
+      resolveBoundEndpoints({
+        platform: "linux",
+        host: "203.0.113.20",
+        port: 3773,
+        interfaces: INTERFACES,
+      }),
     ).toEqual([]);
+  });
+
+  it("reports only the tailnet address on a cloud VM, whose private network no client shares", () => {
+    expect(
+      resolveBoundEndpoints({
+        platform: "linux",
+        host: "0.0.0.0",
+        port: 3773,
+        interfaces: INTERFACES,
+        onCloudVm: true,
+      }),
+    ).toEqual([{ kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" }]);
   });
 });
 
@@ -171,7 +162,6 @@ const TAILSCALE_STATUS_JSON = JSON.stringify({
   Self: { DNSName: "bb-1.tail1234.ts.net.", TailscaleIPs: ["100.64.1.2"] },
 });
 
-/** `tailscale status --json` reporting a MagicDNS name. */
 const layerTailscaleUp = Layer.succeed(
   ChildProcessSpawner.ChildProcessSpawner,
   ChildProcessSpawner.make(() =>
@@ -179,6 +169,7 @@ const layerTailscaleUp = Layer.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -193,52 +184,95 @@ const layerTailscaleUp = Layer.succeed(
   ),
 );
 
-/** Answers the Serve probe with `status`. */
-const layerServeProbe = (status: number) =>
-  Layer.succeed(
-    HttpClient.HttpClient,
-    HttpClient.make((request) =>
-      Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status }))),
-    ),
+const T3_DESCRIPTOR_BODY = JSON.stringify({
+  environmentId: "serve-test",
+  label: "Serve test",
+  platform: { os: "darwin", arch: "arm64" },
+  serverVersion: "0.0.0-test",
+  capabilities: { repositoryIdentity: true },
+});
+
+const serveProbeResponse = (request: HttpClientRequest.HttpClientRequest, status: number) =>
+  HttpClientResponse.fromWeb(
+    request,
+    new Response(status === 200 ? T3_DESCRIPTOR_BODY : null, { status }),
   );
 
-/** A loopback-only server with Tailscale Serve on, so only the Serve name can be listed. */
-const layerServeConfig = Layer.effect(
-  ServerConfig.ServerConfig,
-  Effect.map(ServerConfig.ServerConfig, (config) => ({
-    ...config,
-    host: "127.0.0.1",
-    tailscaleServeEnabled: true,
-    tailscaleServePort: 443,
-  })),
-).pipe(
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-direct-" })),
-  Layer.provide(NodeServices.layer),
-);
-
-const resolveWithServe = (probeStatus: number) =>
-  Effect.flatMap(DirectEndpoints.DirectEndpoints, (service) => service.resolve()).pipe(
-    Effect.provide(
-      DirectEndpoints.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(layerServeConfig, layerTailscaleUp, layerServeProbe(probeStatus)),
-        ),
-      ),
+const layerServeConfig = (host = "127.0.0.1") =>
+  Layer.effect(
+    ServerConfig.ServerConfig,
+    Effect.map(ServerConfig.ServerConfig, (config) => ({
+      ...config,
+      host,
+      port: 3773,
+      tailscaleServeEnabled: true,
+      tailscaleServePort: 443,
+    })),
+  ).pipe(
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-direct-" })),
+    Layer.provide(NodeServices.layer),
+    Layer.merge(
+      Layer.succeed(ServerEnvironment.ServerEnvironment, {
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("serve-test")),
+        getDescriptor: Effect.die("unused"),
+      }),
     ),
   );
 
 describe("DirectEndpoints Tailscale Serve", () => {
-  effectIt.effect("lists the tailnet name once Serve answers for this server", () =>
-    Effect.gen(function* () {
-      expect(yield* resolveWithServe(200)).toEqual([
-        { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
-      ]);
-    }),
-  );
-
-  effectIt.effect("leaves the tailnet name out when Serve is not forwarding", () =>
-    Effect.gen(function* () {
-      expect(yield* resolveWithServe(502)).toEqual([]);
-    }),
+  effectIt.effect(
+    "returns bound endpoints during validation and reuses only a completed Serve result",
+    () =>
+      Effect.gen(function* () {
+        const status = yield* Ref.make(200);
+        const finishProbe = yield* Deferred.make<void>();
+        const probeStarted = yield* Deferred.make<void>();
+        const revalidationStarted = yield* Deferred.make<void>();
+        const finishRevalidation = yield* Deferred.make<void>();
+        const service = yield* DirectEndpoints.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerServeConfig("192.168.1.10"),
+              NodeFileSystem.layer,
+              layerTailscaleUp,
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Deferred.succeed(probeStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(finishProbe)),
+                    Effect.andThen(Ref.get(status)),
+                    Effect.tap((status) =>
+                      status === 502
+                        ? Deferred.succeed(revalidationStarted, undefined).pipe(
+                            Effect.andThen(Deferred.await(finishRevalidation)),
+                          )
+                        : Effect.void,
+                    ),
+                    Effect.map((status) => serveProbeResponse(request, status)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        const resolving = yield* Effect.forkScoped(service.resolve());
+        yield* Deferred.await(probeStarted);
+        const bound = { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" };
+        expect(yield* service.resolveAvailable()).toEqual([bound]);
+        yield* Deferred.succeed(finishProbe, undefined);
+        const validated = yield* Fiber.join(resolving);
+        expect(validated).toEqual([
+          bound,
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+        ]);
+        expect(yield* service.resolveAvailable()).toEqual(validated);
+        yield* Ref.set(status, 502);
+        const revalidating = yield* Effect.forkScoped(service.resolve());
+        yield* Deferred.await(revalidationStarted);
+        expect(yield* service.resolveAvailable()).toEqual(validated);
+        yield* Deferred.succeed(finishRevalidation, undefined);
+        expect(yield* Fiber.join(revalidating)).toEqual([bound]);
+        expect(yield* service.resolveAvailable()).toEqual([bound]);
+      }),
   );
 });

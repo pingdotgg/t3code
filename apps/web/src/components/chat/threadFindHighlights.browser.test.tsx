@@ -1,0 +1,82 @@
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { render } from "../../../test/render";
+
+import { collectThreadFindRanges, useThreadFindHighlights } from "./threadFindHighlights";
+
+function row(html: string) {
+  const container = document.createElement("div");
+  container.innerHTML = `<div data-timeline-row-id="row"><div data-thread-find-text>${html}</div></div>`;
+  return container;
+}
+
+describe("collectThreadFindRanges", () => {
+  it("finds matches split across inline token spans, in order", () => {
+    const container = row(
+      "<pre><code><span>con</span><span>st</span> a = <span>c</span>onst; const</code></pre>",
+    );
+    const ranges = collectThreadFindRanges(container, "const");
+    expect(ranges.map((match) => [match.occurrence, match.range.toString()])).toEqual([
+      [0, "const"],
+      [1, "const"],
+      [2, "const"],
+    ]);
+  });
+
+  it("highlights the matched text after a CRLF line break in a text node", () => {
+    const container = row('<span class="whitespace-pre-wrap"></span>');
+    // React sets text directly, so the CRLF reaches the DOM as two code units.
+    container.querySelector("span")!.textContent = "first\r\nneedle";
+    expect(
+      collectThreadFindRanges(container, "needle").map((match) => match.range.toString()),
+    ).toEqual(["needle"]);
+    expect(
+      collectThreadFindRanges(container, "first needle").map((match) => match.range.toString()),
+    ).toEqual(["first\r\nneedle"]);
+  });
+});
+
+function Highlights(props: Parameters<typeof useThreadFindHighlights>[0]) {
+  useThreadFindHighlights(props);
+  return null;
+}
+
+function mountTimeline(html: string) {
+  const container = document.createElement("div");
+  container.style.cssText = "height: 200px; width: 300px; overflow: auto";
+  container.innerHTML = html;
+  document.body.append(container);
+  return { container, [Symbol.dispose]: () => container.remove() };
+}
+
+const painted = () => [...(CSS.highlights.get("t3-thread-find") ?? [])] as Range[];
+const paintedIn = (element: Element) =>
+  painted().filter((range) => element.contains(range.startContainer)).length;
+
+it("registers a row's matches only while it is near the viewport, and again after its text changes", async () => {
+  using timeline = mountTimeline(
+    `<div data-timeline-row-id="near"><div data-thread-find-text>e e e</div></div>
+     <div style="height: 5000px"></div>
+     <div data-timeline-row-id="far"><div data-thread-find-text>e e</div></div>`,
+  );
+  const [near, far] = [...timeline.container.querySelectorAll("[data-thread-find-text]")];
+  const onActiveRange = vi.fn<(range: Range | null) => void>();
+  await using _screen = await render(
+    <Highlights
+      container={timeline.container}
+      query="e"
+      activeRowId="far"
+      activeOccurrence={1}
+      onActiveRange={onActiveRange}
+    />,
+  );
+  expect([paintedIn(near!), paintedIn(far!)]).toEqual([3, 0]);
+  expect(CSS.highlights.get("t3-thread-find-active")?.size).toBe(1);
+  expect(far!.contains(onActiveRange.mock.lastCall?.[0]?.startContainer ?? null)).toBe(true);
+
+  near!.append(" e");
+  await vi.waitFor(() => expect(paintedIn(near!)).toBe(4));
+
+  timeline.container.scrollTop = timeline.container.scrollHeight;
+  await vi.waitFor(() => expect([paintedIn(near!), paintedIn(far!)]).toEqual([0, 1]));
+});

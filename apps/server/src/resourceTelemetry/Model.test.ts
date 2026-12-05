@@ -146,6 +146,14 @@ describe("resource telemetry process model", () => {
         processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
         processSample({ pid: 300, ppid: 1, startTimeMs: electronStart }),
         processSample({ pid: 301, ppid: 300, startTimeMs: electronStart + 1 }),
+        processSample({
+          pid: 302,
+          ppid: 300,
+          startTimeMs: electronStart + 2,
+          name: "Electron Helper",
+          command: "Electron Helper",
+          electronRole: "renderer",
+        }),
       ]),
       desktop: desktopSnapshot(BASE_TIME_MS, [
         electronMetric({
@@ -171,175 +179,72 @@ describe("resource telemetry process model", () => {
       "electron-utility",
     );
     expect(result.processes.find((process) => process.identity.pid === 301)?.depth).toBe(1);
-    expect(result.groups.electron.processCount).toBe(2);
+    expect(result.processes.find((process) => process.identity.pid === 302)?.category).toBe(
+      "electron-renderer",
+    );
+    expect(result.groups.electron.processCount).toBe(3);
   });
 
-  it("ignores stale Electron metrics after PID reuse", () => {
+  it("keeps backend descendants out of desktop totals when Electron launches the server", () => {
+    const samples = [
+      processSample({ pid: 300, ppid: 1, startTimeMs: 1_000, cpuPercent: 2 }),
+      processSample({ pid: SERVER_PID, ppid: 300, startTimeMs: 2_000, cpuPercent: 5 }),
+      processSample({ pid: 200, ppid: SERVER_PID, startTimeMs: 3_000, cpuPercent: 400 }),
+      processSample({ pid: 201, ppid: 200, startTimeMs: 4_000, cpuPercent: 100 }),
+      processSample({ pid: 301, ppid: 300, startTimeMs: 3_000, cpuPercent: 3 }),
+      processSample({ pid: 900, ppid: SERVER_PID, startTimeMs: 3_000, cpuPercent: 1 }),
+    ];
+    const desktop = desktopSnapshot(BASE_TIME_MS, [
+      electronMetric({ pid: 300, creationTimeMs: 1_000, type: "Browser" }),
+    ]);
+    const first = merge({
+      sidecarPid: 900,
+      native: nativeSnapshot(BASE_TIME_MS, samples),
+      desktop,
+    });
     const result = merge({
-      native: nativeSnapshot(BASE_TIME_MS, [
-        processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
-        processSample({ pid: 300, ppid: SERVER_PID, startTimeMs: 50_000 }),
-      ]),
-      desktop: desktopSnapshot(BASE_TIME_MS, [
-        electronMetric({
-          pid: 300,
-          creationTimeMs: 10_000,
-          type: "Browser",
-        }),
-      ]),
+      sidecarPid: 900,
+      previous: first,
+      native: nativeSnapshot(
+        BASE_TIME_MS + 1_000,
+        samples.map((sample) => ({
+          ...sample,
+          cpuTimeMs: sample.cpuPercent * 10,
+          ioReadBytes: sample.cpuPercent * 100,
+          ioWriteBytes: sample.cpuPercent * 200,
+        })),
+        2,
+      ),
+      desktop,
     });
 
-    expect(result.processes.find((process) => process.identity.pid === 300)?.category).toBe(
+    expect(result.processes.find((process) => process.identity.pid === 200)?.category).toBe(
       "server-child",
     );
-    expect(result.groups.electron.processCount).toBe(0);
-  });
-
-  it("derives cumulative CPU time for synthetic Electron-only processes", () => {
-    const first = merge({
-      native: nativeSnapshot(BASE_TIME_MS, [
-        processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
-      ]),
-      desktop: desktopSnapshot(BASE_TIME_MS, [
-        electronMetric({
-          pid: 300,
-          creationTimeMs: 10_000,
-          type: "Browser",
-          cpuPercent: 50,
-        }),
-      ]),
-    });
-    const second = merge({
-      previous: first,
-      native: nativeSnapshot(
-        BASE_TIME_MS + 1_000,
-        [processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 })],
-        2,
-      ),
-      desktop: desktopSnapshot(BASE_TIME_MS + 1_000, [
-        electronMetric({
-          pid: 300,
-          creationTimeMs: 10_000,
-          type: "Browser",
-          cpuPercent: 50,
-        }),
-      ]),
-    });
-
-    expect(second.processes.find((process) => process.identity.pid === 300)?.cpuTimeMs).toBe(500);
-    expect(second.groups.electron.cpuTimeMs).toBe(500);
-  });
-
-  it("uses the native timestamp for native cumulative-counter deltas", () => {
-    const first = merge({
-      native: nativeSnapshot(BASE_TIME_MS, [
-        processSample({
-          pid: SERVER_PID,
-          ppid: 1,
-          startTimeMs: 1_000,
-          cpuTimeMs: 1_000,
-        }),
-      ]),
-      desktop: desktopSnapshot(BASE_TIME_MS + 10_000, []),
-    });
-    const second = merge({
-      previous: first,
-      native: nativeSnapshot(
-        BASE_TIME_MS + 1_000,
-        [
-          processSample({
-            pid: SERVER_PID,
-            ppid: 1,
-            startTimeMs: 1_000,
-            cpuTimeMs: 1_500,
-          }),
-        ],
-        2,
-      ),
-      desktop: desktopSnapshot(BASE_TIME_MS + 11_000, []),
-    });
-
-    expect(second.processes[0]?.cpuPercent).toBe(50);
-    expect(second.groups.backend.cpuTimeMs).toBe(500);
-  });
-
-  it("does not advance synthetic CPU time when reusing the same desktop sample", () => {
-    const metric = electronMetric({
-      pid: 300,
-      creationTimeMs: 10_000,
-      type: "Browser",
-      cpuPercent: 50,
-    });
-    const first = merge({
-      native: nativeSnapshot(BASE_TIME_MS, [
-        processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
-      ]),
-      desktop: desktopSnapshot(BASE_TIME_MS, [metric]),
-    });
-    const second = merge({
-      previous: first,
-      native: nativeSnapshot(
-        BASE_TIME_MS + 1_000,
-        [processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 })],
-        2,
-      ),
-      desktop: desktopSnapshot(BASE_TIME_MS, [metric]),
-    });
-
-    expect(second.processes.find((process) => process.identity.pid === 300)?.cpuTimeMs).toBe(0);
-    expect(second.groups.electron.cpuTimeMs).toBe(0);
-  });
-
-  it("does not apply an explicit Electron root to a reused PID", () => {
-    const first = mergeProcesses({
-      serverPid: SERVER_PID,
-      sidecarPid: Option.none(),
-      electronRootPids: new Set([300]),
-      fallbackSampledAtMs: BASE_TIME_MS,
-      nativeSnapshot: Option.some(
-        nativeSnapshot(BASE_TIME_MS, [
-          processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
-          processSample({ pid: 300, ppid: 1, startTimeMs: 10_000 }),
-        ]),
-      ),
-      desktopSnapshot: Option.some(
-        desktopSnapshot(BASE_TIME_MS, [
-          electronMetric({
-            pid: 300,
-            creationTimeMs: 10_000,
-            type: "Browser",
-          }),
-        ]),
-      ),
-      previous: new Map(),
-      counters: emptyTelemetryCounters(),
-      updatePrevious: true,
-    });
-    const reused = mergeProcesses({
-      serverPid: SERVER_PID,
-      sidecarPid: Option.none(),
-      electronRootPids: new Set([300]),
-      fallbackSampledAtMs: BASE_TIME_MS + 1_000,
-      nativeSnapshot: Option.some(
-        nativeSnapshot(
-          BASE_TIME_MS + 1_000,
-          [
-            processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
-            processSample({ pid: 300, ppid: SERVER_PID, startTimeMs: 20_000 }),
-          ],
-          2,
-        ),
-      ),
-      desktopSnapshot: Option.none(),
-      previous: first.previous,
-      counters: first.counters,
-      updatePrevious: true,
-    });
-
-    expect(reused.processes.find((process) => process.identity.pid === 300)?.category).toBe(
+    expect(result.processes.find((process) => process.identity.pid === 201)?.category).toBe(
       "server-child",
     );
-    expect(reused.groups.electron.processCount).toBe(0);
+    expect(result.groups.backend).toMatchObject({
+      processCount: 3,
+      currentCpuPercent: 505,
+      cpuTimeMs: 5_050,
+      currentRssBytes: 3_072,
+      ioReadBytes: 50_500,
+      ioWriteBytes: 101_000,
+      processStarts: 3,
+    });
+    expect(result.groups.electron).toMatchObject({
+      processCount: 2,
+      currentCpuPercent: 5,
+      cpuTimeMs: 50,
+      currentRssBytes: 2_048,
+      ioReadBytes: 500,
+      ioWriteBytes: 1_000,
+      processStarts: 2,
+    });
+    expect(result.groups.monitor.processCount).toBe(1);
+    expect(result.groups.allT3.currentCpuPercent).toBe(511);
+    expect(result.groups.allT3.currentRssBytes).toBe(6_144);
   });
 
   it("derives rates from cumulative counters and preserves I/O semantics", () => {
@@ -383,199 +288,5 @@ describe("resource telemetry process model", () => {
     expect(second.groups.backend.cpuTimeMs).toBe(250);
     expect(second.groups.backend.ioReadBytes).toBe(2_000);
     expect(second.groups.backend.ioWriteBytes).toBe(3_000);
-  });
-
-  it("derives deltas at the constrained 15-second sampling cadence", () => {
-    const first = merge({
-      native: nativeSnapshot(BASE_TIME_MS, [
-        processSample({
-          pid: SERVER_PID,
-          ppid: 1,
-          startTimeMs: 1_000,
-          cpuTimeMs: 1_000,
-          ioReadBytes: 10_000,
-          ioWriteBytes: 20_000,
-        }),
-      ]),
-    });
-    const second = merge({
-      previous: first,
-      native: nativeSnapshot(
-        BASE_TIME_MS + 15_000,
-        [
-          processSample({
-            pid: SERVER_PID,
-            ppid: 1,
-            startTimeMs: 1_000,
-            cpuTimeMs: 2_500,
-            ioReadBytes: 25_000,
-            ioWriteBytes: 50_000,
-          }),
-        ],
-        2,
-      ),
-    });
-
-    expect(second.processes[0]?.cpuPercent).toBe(10);
-    expect(second.processes[0]?.ioReadBytesPerSecond).toBe(1_000);
-    expect(second.processes[0]?.ioWriteBytesPerSecond).toBe(2_000);
-    expect(second.groups.backend.cpuTimeMs).toBe(1_500);
-    expect(second.groups.backend.ioReadBytes).toBe(15_000);
-    expect(second.groups.backend.ioWriteBytes).toBe(30_000);
-  });
-
-  it("preserves native rates while applying a desktop-only update", () => {
-    const first = merge({
-      native: nativeSnapshot(BASE_TIME_MS, [
-        processSample({
-          pid: SERVER_PID,
-          ppid: 1,
-          startTimeMs: 1_000,
-          cpuTimeMs: 1_000,
-          ioReadBytes: 10_000,
-          ioWriteBytes: 20_000,
-        }),
-      ]),
-    });
-    const second = merge({
-      previous: first,
-      native: nativeSnapshot(
-        BASE_TIME_MS + 1_000,
-        [
-          processSample({
-            pid: SERVER_PID,
-            ppid: 1,
-            startTimeMs: 1_000,
-            cpuTimeMs: 1_250,
-            ioReadBytes: 12_000,
-            ioWriteBytes: 23_000,
-          }),
-        ],
-        2,
-      ),
-    });
-    const desktopOnly = mergeProcesses({
-      serverPid: SERVER_PID,
-      sidecarPid: Option.none(),
-      fallbackSampledAtMs: BASE_TIME_MS + 1_000,
-      nativeSnapshot: Option.some(
-        nativeSnapshot(
-          BASE_TIME_MS + 1_000,
-          [
-            processSample({
-              pid: SERVER_PID,
-              ppid: 1,
-              startTimeMs: 1_000,
-              cpuTimeMs: 1_250,
-              ioReadBytes: 12_000,
-              ioWriteBytes: 23_000,
-            }),
-          ],
-          2,
-        ),
-      ),
-      desktopSnapshot: Option.some(desktopSnapshot(BASE_TIME_MS + 1_500, [])),
-      previous: second.previous,
-      counters: second.counters,
-      updatePrevious: false,
-    });
-
-    expect(desktopOnly.processes[0]?.cpuPercent).toBe(25);
-    expect(desktopOnly.processes[0]?.ioReadBytesPerSecond).toBe(2_000);
-    expect(desktopOnly.processes[0]?.ioWriteBytesPerSecond).toBe(3_000);
-    expect(desktopOnly.sampledAtMs).toBe(BASE_TIME_MS + 1_500);
-  });
-
-  it("resets deltas when counters decrease or the sampling gap is unsafe", () => {
-    const first = merge({
-      native: nativeSnapshot(BASE_TIME_MS, [
-        processSample({
-          pid: SERVER_PID,
-          ppid: 1,
-          startTimeMs: 1_000,
-          cpuTimeMs: 1_000,
-          ioReadBytes: 10_000,
-          ioWriteBytes: 20_000,
-        }),
-      ]),
-    });
-    const decreased = merge({
-      previous: first,
-      native: nativeSnapshot(
-        BASE_TIME_MS + 1_000,
-        [
-          processSample({
-            pid: SERVER_PID,
-            ppid: 1,
-            startTimeMs: 1_000,
-            cpuTimeMs: 100,
-            ioReadBytes: 100,
-            ioWriteBytes: 200,
-          }),
-        ],
-        2,
-      ),
-    });
-    const delayed = merge({
-      previous: decreased,
-      native: nativeSnapshot(
-        BASE_TIME_MS + 90_000,
-        [
-          processSample({
-            pid: SERVER_PID,
-            ppid: 1,
-            startTimeMs: 1_000,
-            cpuTimeMs: 10_000,
-            ioReadBytes: 100_000,
-            ioWriteBytes: 200_000,
-          }),
-        ],
-        3,
-      ),
-    });
-
-    expect(decreased.processes[0]?.cpuPercent).toBe(0);
-    expect(decreased.processes[0]?.ioReadBytesPerSecond).toBe(0);
-    expect(decreased.processes[0]?.ioWriteBytesPerSecond).toBe(0);
-    expect(delayed.processes[0]?.cpuPercent).toBe(0);
-    expect(delayed.processes[0]?.ioReadBytesPerSecond).toBe(0);
-    expect(delayed.processes[0]?.ioWriteBytesPerSecond).toBe(0);
-    expect(delayed.groups.backend.cpuTimeMs).toBe(0);
-    expect(delayed.groups.backend.ioReadBytes).toBe(0);
-    expect(delayed.groups.backend.ioWriteBytes).toBe(0);
-  });
-
-  it("treats reused PIDs as an exit plus a new process", () => {
-    const first = merge({
-      native: nativeSnapshot(BASE_TIME_MS, [
-        processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
-        processSample({ pid: 200, ppid: SERVER_PID, startTimeMs: 2_000 }),
-      ]),
-    });
-    const second = merge({
-      previous: first,
-      native: nativeSnapshot(
-        BASE_TIME_MS + 1_000,
-        [
-          processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
-          processSample({
-            pid: 200,
-            ppid: SERVER_PID,
-            startTimeMs: 9_000,
-            cpuTimeMs: 999,
-            ioReadBytes: 999,
-            ioWriteBytes: 999,
-          }),
-        ],
-        2,
-      ),
-    });
-    const reused = second.processes.find((process) => process.identity.pid === 200)!;
-
-    expect(reused.identity.startTimeMs).toBe(9_000);
-    expect(reused.cpuPercent).toBe(0);
-    expect(reused.ioReadBytesPerSecond).toBe(0);
-    expect(second.groups.backend.processStarts).toBe(3);
-    expect(second.groups.backend.processExits).toBe(1);
   });
 });

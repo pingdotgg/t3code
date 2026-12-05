@@ -2,10 +2,10 @@ import type { PreviewStreamControl } from "@t3tools/client-runtime/preview/serve
 
 type Dialog = PreviewStreamControl["dialog"];
 
-/** Updates the native response draft when a browser control message arrives. */
 export function previewPromptText(previous: Dialog, next: Dialog, draft: string) {
   if (
     next?.type !== previous?.type ||
+    next?.authChallengeId !== previous?.authChallengeId ||
     next?.message !== previous?.message ||
     next?.defaultValue !== previous?.defaultValue
   ) {

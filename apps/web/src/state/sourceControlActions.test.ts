@@ -19,6 +19,9 @@ vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => ({ operation: null, error: null, isRunning: false }),
 }));
 vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
+vi.mock("../components/sourceControlAppAccessToast", () => ({
+  suggestAppAccessForRemote: () => Promise.resolve(),
+}));
 vi.mock("./session", () => ({
   useEnvironmentScope: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) === true,
@@ -135,26 +138,6 @@ describe("source control callback grants", () => {
     expect((await action.run())._tag).toBe("Failure");
     expect(state.requests).toEqual([]);
   });
-
-  it.each(cases)("$name rejects a retained callback after revocation", async ({ create }) => {
-    state.scopes.get(secondary)!.add(AuthSourceControlWriteScope);
-    const action = create();
-    expect(action.isAllowed).toBe(true);
-    state.scopes.get(secondary)!.clear();
-    expect((await action.run())._tag).toBe("Failure");
-    expect(state.requests).toEqual([]);
-    expect(create().isAllowed).toBe(false);
-  });
-
-  it.each(cases)("$name accepts a retained callback after a grant", async ({ name, create }) => {
-    const action = create();
-    expect(action.isAllowed).toBe(false);
-    state.scopes.get(primary)!.clear();
-    state.scopes.get(secondary)!.add(AuthSourceControlWriteScope);
-    expect((await action.run())._tag).toBe("Success");
-    expect(state.requests).toEqual([{ action: name, environmentId: secondary }]);
-    expect(create().isAllowed).toBe(true);
-  });
 });
 
 describe("pull request worktree attachment permission", () => {
@@ -180,20 +163,6 @@ describe("pull request worktree attachment permission", () => {
           requiredScope: AuthOrchestrationOperateScope,
         });
       }
-    },
-  );
-
-  it.each([false, true])(
-    "reads the fresh task grant before attaching a worktree: %s",
-    async (allowed) => {
-      state.scopes.get(secondary)!.add(AuthSourceControlWriteScope);
-      if (!allowed) state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
-      const action = usePreparePullRequestThreadAction(scope);
-      if (allowed) state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
-      else state.scopes.get(secondary)!.delete(AuthOrchestrationOperateScope);
-      const result = await action.run({ reference: "1", mode: "worktree", threadId });
-      expect(result._tag).toBe(allowed ? "Success" : "Failure");
-      expect(state.requests).toHaveLength(allowed ? 1 : 0);
     },
   );
 

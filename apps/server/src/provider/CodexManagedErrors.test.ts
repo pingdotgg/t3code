@@ -11,8 +11,8 @@ it("maps streamed failures to safe actionable messages and reconnect decisions",
     {
       message:
         "ChatGPT could not validate this connection. Check the selected account and sharing permissions.",
-      revoke: false,
       code: "subscription_sharing_v2_invalid_user",
+      usageLimit: false,
     },
   );
   assert.include(
@@ -23,7 +23,6 @@ it("maps streamed failures to safe actionable messages and reconnect decisions",
     classifyCodexManagedError("subscription_sharing_usage_limit_exceeded")!.code,
     "subscription_sharing_usage_limit_exceeded",
   );
-  assert.isFalse(classifyCodexManagedError("subscription_sharing_usage_unavailable")!.revoke);
   assert.include(
     classifyCodexManagedError("subscription_sharing_unsupported_capability")!.message,
     "feature",
@@ -32,33 +31,33 @@ it("maps streamed failures to safe actionable messages and reconnect decisions",
   assert.isUndefined(classifyCodexManagedError({ error: "unknown" }));
 });
 
-it("distinguishes unsupported tools from input items without exposing the raw response", () => {
-  const code = "subscription_sharing_unsupported_capability";
-  for (const [detail, expected] of [
-    ["tool 'namespace' is not supported", "tool namespace"],
-    ["input item 'additional_tools' is not supported", "input item"],
-  ]) {
-    const response = { error: { code, message: `${detail}; dummy-sensitive` } };
-    for (const value of [response, JSON.stringify(response)]) {
-      const failure = classifyCodexManagedError(value);
-      assert.isDefined(failure);
-      assert.include(failure!.message, expected!);
-      assert.notInclude(failure!.message, "dummy-sensitive");
-      assert.isFalse(failure!.revoke);
-    }
-  }
+it("treats only ChatGPT sharing allowance limits as usage limits", () => {
+  assert.deepInclude(
+    classifyCodexManagedError(
+      "stream disconnected before completion: The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.",
+    ),
+    { code: "subscription_sharing_usage_limit_exceeded", usageLimit: true },
+  );
+  assert.isTrue(
+    classifyCodexManagedError("subscription_sharing_workplace_individual_usage_limit_exceeded")!
+      .usageLimit,
+  );
+  assert.isFalse(classifyCodexManagedError("subscription_sharing_usage_unavailable")!.usageLimit);
+  assert.isUndefined(
+    classifyCodexManagedError("stream disconnected before completion: error decoding response"),
+  );
+  assert.isUndefined(classifyCodexManagedError("You've hit your usage limit."));
 });
 
-it("preserves credentials for the current subscriber and permission error codes", () => {
-  for (const code of [
-    "subscription_sharing_invalid_user",
-    "subscription_sharing_user_not_eligible",
-    "subscription_sharing_route_not_supported",
-    "subscription_sharing_user_unavailable",
-    "chatpass_v2_scope_not_authorized",
-    "chatpass_v2_invalid_authorization_context",
+it("reads sharing codes from structured errors and exact turn details", () => {
+  const code = "subscription_sharing_usage_limit_exceeded";
+  const response = { error: { code } };
+  for (const value of [
+    response,
+    JSON.stringify(response),
+    { message: "Provider stopped", additionalDetails: code },
+    { message: "Provider stopped", additionalDetails: JSON.stringify(response) },
   ]) {
-    assert.strictEqual(classifyCodexManagedError({ error: { code } })?.code, code);
-    assert.isFalse(classifyCodexManagedError({ error: { code } })!.revoke);
+    assert.deepInclude(classifyCodexManagedError(value), { code, usageLimit: true });
   }
 });

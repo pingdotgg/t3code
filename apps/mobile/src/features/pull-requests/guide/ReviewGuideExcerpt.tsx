@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useGT, useMessages } from "gt-react-native";
+import { useState } from "react";
 import { Pressable, View } from "react-native";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import type { PullRequestReviewGuideExcerpt } from "@t3tools/contracts";
 import { excerptRows, fileDiffRows, rowsToPatch } from "@t3tools/client-runtime/review-guide-tour";
-import { AppText as Text } from "../../../components/AppText";
-import { SymbolView } from "../../../components/AppSymbol";
+import { AppText as Text } from "../../../components/ui/AppText";
+import { SymbolView } from "../../../components/ui/AppSymbol";
 import { resolveNativeReviewDiffView } from "../../diffs/nativeReviewDiffSurface";
 import { buildNativeReviewDiffData } from "../../review/nativeReviewDiffAdapter";
 import { buildReviewParsedDiff } from "../../review/reviewModel";
@@ -26,30 +27,20 @@ export function ReviewGuideExcerpt({
   readonly loading: boolean;
   readonly onOpen: () => void;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   const { nativeReviewDiffStyle, codeWordBreak } = useAppearanceCodeSurface();
   const { themeAppearance } = useAppearancePreferences();
-  const slice = useMemo(() => {
-    try {
-      if (!file) return "";
-      return rowsToPatch(
-        excerpt.path,
-        file.prevName ?? excerpt.path,
-        excerptRows(fileDiffRows(file), excerpt),
-      );
-    } catch {
-      return "";
-    }
-  }, [file, excerpt]);
-  const data = useMemo(() => {
+  const slice = excerptPatch(file, excerpt);
+  const data = (() => {
     const parsed = buildNativeReviewDiffData(
-      buildReviewParsedDiff(slice, `guide:${excerpt.path}:${excerpt.start}`),
+      buildReviewParsedDiff(slice, `guide:${excerpt.path}:${excerpt.start}`, messages),
     );
-    // The compact header and real line numbers provide context without file/hunk chrome.
     return {
       ...parsed,
       rows: parsed.rows.filter((row) => row.kind !== "file" && row.kind !== "hunk"),
     };
-  }, [slice, excerpt.path, excerpt.start]);
+  })();
   const bridge = useNativeReviewDiffBridge({
     threadKey: null,
     sectionId: `guide:${excerpt.path}:${excerpt.start}`,
@@ -67,11 +58,13 @@ export function ReviewGuideExcerpt({
   const [NativeDiff] = useState(() => resolveNativeReviewDiffView());
   return (
     <View className="gap-3">
-      {excerpt.caption.trim() ? <PullRequestMarkdown markdown={excerpt.caption} /> : null}
+      {excerpt.caption.trim() ? (
+        <PullRequestMarkdown lineBreaks={false} markdown={excerpt.caption} />
+      ) : null}
       <View className="overflow-hidden rounded-lg border border-border-subtle">
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Open ${excerpt.path} at line ${excerpt.start} in full diff`}
+          accessibilityLabel={gt`Open ${{ path: excerpt.path }} at line ${{ line: excerpt.start }} in full diff`}
           onPress={onOpen}
           className="min-h-11 flex-row items-center gap-3 border-b border-border-subtle px-3 py-2 active:opacity-60"
         >
@@ -125,11 +118,27 @@ export function ReviewGuideExcerpt({
         ) : (
           <Text className="p-3 text-xs text-foreground-muted">
             {loading
-              ? `Loading ${excerpt.path}…`
-              : `${excerpt.path}:${excerpt.start}–${excerpt.end} is not in the loaded diff.`}
+              ? gt`Loading ${{ path: excerpt.path }}…`
+              : gt`${{ location: `${excerpt.path}:${excerpt.start}–${excerpt.end}` }} is not in the loaded diff.`}
           </Text>
         )}
       </View>
     </View>
   );
+}
+
+function excerptPatch(
+  file: FileDiffMetadata | undefined,
+  excerpt: PullRequestReviewGuideExcerpt,
+): string {
+  if (!file) return "";
+  try {
+    return rowsToPatch(
+      excerpt.path,
+      file.prevName ?? excerpt.path,
+      excerptRows(fileDiffRows(file), excerpt),
+    );
+  } catch {
+    return "";
+  }
 }

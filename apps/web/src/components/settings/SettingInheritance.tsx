@@ -1,24 +1,32 @@
+import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
 import {
   DEFAULT_SERVER_SETTINGS,
+  globalIdleCompaction,
+  IdleCompactionMode,
   PROJECT_FILE_BACKED_SETTINGS,
   type ProjectFileBackedSettingKey,
   resolveEnvironmentMachineKind,
   type ServerSettings,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
-import { CheckIcon, LayersIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
 import * as Equal from "effect/Equal";
+import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 
+import { m, type MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
 import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDetail.logic";
 import { Button, InlineButton } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import type { ProjectOverrideEntry, ScopedSettingsTarget } from "./scopedSettings";
 import { isProjectScopedSettingKey } from "./scopedSettings";
+import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface InheritanceLayer {
   readonly key: "project" | "environment" | "t3.json" | "built-in";
@@ -29,79 +37,145 @@ interface InheritanceLayer {
 }
 
 const WRITING_STYLE_LABELS: Record<string, string> = {
-  repo_conventions: "Repository conventions",
-  conventional_commits: "Conventional Commits",
-  custom: "Custom instructions",
+  repo_conventions: msg("Repository conventions"),
+  conventional_commits: msg("Conventional Commits"),
+  custom: msg("Custom instructions"),
 };
 
-/** Human labels for the values the chain can show; falls back to a type summary. */
-function formatValue(key: keyof ServerSettings, value: unknown): string {
+const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<string, string | Msg> = {
+  balanced: msg("Balanced"),
+  performance: msg("Performance"),
+  "battery-saver": msg("Battery saver"),
+  custom: msg({ context: "background activity power profile" })`Advanced`,
+};
+
+function formatValue(
+  key: keyof ServerSettings,
+  value: unknown,
+  resolve: MessageResolver = m,
+): string {
   if (value === null || value === undefined) {
     return key === "pullRequestMergeMethod"
-      ? "Last selected"
+      ? resolve(msg("Last selected"))
       : key === "sidebarAutoSettleAfterDays"
-        ? "Never"
+        ? resolve(msg("Never"))
         : key === "defaultModelSelection"
-          ? "Automatic"
+          ? resolve(msg("Automatic"))
           : key === "sourceControlWriterModelSelection"
-            ? "Text generation model"
+            ? resolve(msg("Text generation model"))
             : key === "reviewGuideModelSelection"
-              ? "Source control writer model"
+              ? resolve(msg("Source control writer model"))
               : key === "defaultThreadEnvMode" || key === "worktreeSubmodules"
-                ? "Inherit"
-                : "Not set";
+                ? resolve(msg("Inherit"))
+                : resolve(msg("Not set"));
   }
-  if (typeof value === "boolean") return value ? "On" : "Off";
+  if (typeof value === "boolean") {
+    return value
+      ? resolve(msg({ context: "setting value" })`On`)
+      : resolve(msg({ context: "setting value" })`Off`);
+  }
   if (typeof value === "number") {
     return key === "sidebarAutoSettleAfterDays"
-      ? `${value} ${value === 1 ? "day" : "days"}`
+      ? resolve(
+          msg`${plural(
+            { count: value },
+            {
+              one: part`${{ count: value }} day`,
+              other: part`${{ count: value }} days`,
+            },
+          )}`,
+        )
       : String(value);
   }
   if (typeof value === "string") {
     if (key === "defaultThreadEnvMode" && (value === "local" || value === "worktree")) {
-      return resolveEnvModeLabel(value);
+      return resolveEnvModeLabel(value, resolve);
     }
     if (key === "worktreeSubmodules" && value in WORKTREE_SUBMODULES_LABELS) {
-      return WORKTREE_SUBMODULES_LABELS[value as WorktreeSubmodules];
+      return resolve(WORKTREE_SUBMODULES_LABELS[value as WorktreeSubmodules]);
     }
     if (key === "pullRequestMergeMethod" && value in PULL_REQUEST_MERGE_METHOD_LABELS) {
-      return PULL_REQUEST_MERGE_METHOD_LABELS[
-        value as keyof typeof PULL_REQUEST_MERGE_METHOD_LABELS
-      ];
+      return resolve(
+        PULL_REQUEST_MERGE_METHOD_LABELS[value as keyof typeof PULL_REQUEST_MERGE_METHOD_LABELS],
+      );
     }
-    return value === "" ? "Empty" : value;
+    if (key === "idleCompaction" || key === "compactIdleThreads") {
+      const mode = IdleCompactionMode.literals.find((candidate) => candidate === value);
+      if (mode) return idleCompactionModeLabel(mode, resolve);
+    }
+    return value === "" ? resolve(msg("Empty")) : value;
   }
-  if (Array.isArray(value)) return `${value.length} ${value.length === 1 ? "item" : "items"}`;
+  if (Array.isArray(value)) {
+    return resolve(
+      msg`${plural(
+        { count: value.length },
+        {
+          one: part`${{ count: value.length }} item`,
+          other: part`${{ count: value.length }} items`,
+        },
+      )}`,
+    );
+  }
   if (typeof value === "object") {
+    if (key === "backgroundActivity" && "profile" in value && typeof value.profile === "string") {
+      const label = BACKGROUND_ACTIVITY_PROFILE_LABELS[value.profile];
+      return label ? resolve(label) : value.profile;
+    }
     if ("model" in value && typeof value.model === "string") return value.model;
     if ("mode" in value && typeof value.mode === "string") {
-      return WRITING_STYLE_LABELS[value.mode] ?? value.mode;
+      if (key === "worktreeCleanup") {
+        return value.mode === "off"
+          ? resolve(msg({ context: "setting value" })`Off`)
+          : resolve(msg({ context: "setting value" })`Custom`);
+      }
+      return key === "sourceControlWritingStyle"
+        ? (() => {
+            const label = WRITING_STYLE_LABELS[value.mode];
+            return label ? resolve(label) : value.mode;
+          })()
+        : value.mode;
     }
   }
-  return "Custom";
+  return resolve(msg({ context: "setting value" })`Custom`);
 }
 
-/**
- * The layers a setting resolves through for one target, top-down: the
- * project override when the target is a project, the environment's value,
- * the checkout's t3.json for file-backed keys, and the built-in default. The
- * first layer that is set wins. Same order as `resolveProjectSettings`.
- */
+function settingValueForLayer(settings: ServerSettings, key: keyof ServerSettings): unknown {
+  return key === "idleCompaction" || key === "compactIdleThreads"
+    ? globalIdleCompaction(settings)
+    : settings[key];
+}
+
+export function isEnvironmentSettingCustomized(
+  settings: ServerSettings,
+  key: keyof ServerSettings,
+): boolean {
+  return !Equal.equals(
+    settingValueForLayer(settings, key),
+    settingValueForLayer(DEFAULT_SERVER_SETTINGS, key),
+  );
+}
+
+/** Matches resolveProjectSettings order. */
 export function settingInheritanceLayers(
   target: ScopedSettingsTarget,
   environmentSettings: ServerSettings,
   key: keyof ServerSettings,
+  resolve: MessageResolver = m,
 ): readonly InheritanceLayer[] {
-  const environmentValue = environmentSettings[key];
+  const environmentValue = settingValueForLayer(environmentSettings, key);
+  const defaultValue = settingValueForLayer(DEFAULT_SERVER_SETTINGS, key);
   const source = isProjectScopedSettingKey(key) ? target.sources[key] : "environment";
-  const environmentSet = !Equal.equals(environmentValue, DEFAULT_SERVER_SETTINGS[key]);
+  const environmentSet = !Equal.equals(environmentValue, defaultValue);
   const fileBacked = isProjectFileBackedSettingKey(key);
   const layers: InheritanceLayer[] = [];
   if (target.projectId !== null && isProjectScopedSettingKey(key)) {
     layers.push({
       key: "project",
-      label: "Project",
-      value: source === "project" ? formatValue(key, target.settings[key]) : "Inherits",
+      label: resolve(msg("Project")),
+      value:
+        source === "project"
+          ? formatValue(key, target.settings[key], resolve)
+          : resolve(msg("Inherits")),
       effective: source === "project",
       set: source === "project",
     });
@@ -109,7 +183,7 @@ export function settingInheritanceLayers(
   layers.push({
     key: "environment",
     label: target.label,
-    value: environmentSet ? formatValue(key, environmentValue) : "Inherits",
+    value: environmentSet ? formatValue(key, environmentValue, resolve) : resolve(msg("Inherits")),
     effective: source === "environment" && environmentSet,
     set: environmentSet,
   });
@@ -117,20 +191,20 @@ export function settingInheritanceLayers(
     layers.push({
       key: "t3.json",
       label: "t3.json",
-      value: source === "t3.json" ? formatValue(key, target.settings[key]) : "Inherits",
+      value:
+        source === "t3.json"
+          ? formatValue(key, target.settings[key], resolve)
+          : resolve(msg("Inherits")),
       effective: source === "t3.json",
       set: source === "t3.json",
     });
   }
-  // For a file-backed key the built-in is what the resolver produced with
-  // nothing set, not the null the schema decodes to.
-  const builtIn = fileBacked
-    ? PROJECT_FILE_BACKED_SETTINGS[key].builtIn
-    : DEFAULT_SERVER_SETTINGS[key];
+  // File-backed defaults come from the resolver, not the schema's decoded null.
+  const builtIn = fileBacked ? PROJECT_FILE_BACKED_SETTINGS[key].builtIn : defaultValue;
   layers.push({
     key: "built-in",
-    label: "Default",
-    value: formatValue(key, builtIn),
+    label: resolve(msg({ context: "built-in default value" })`Default`),
+    value: formatValue(key, builtIn, resolve),
     effective: source === "environment" && !environmentSet,
     set: true,
   });
@@ -150,14 +224,8 @@ export type SettingInheritanceState =
   | "overridden"
   | "mixed";
 
-/**
- * A small indicator beside a row's title that opens a top-down view of where
- * the setting's value comes from on each selected target. It sits inline so
- * narrowing to a project does not add a caption line to every row.
- */
 export interface SettingOverridingProject extends ProjectOverrideEntry {
   readonly label: string;
-  /** Jumps the breadcrumb to this project so its override can be edited. */
   readonly open: () => void;
 }
 
@@ -173,69 +241,116 @@ export function SettingInheritance({
   state: SettingInheritanceState;
   summary: string;
   targets: readonly ScopedSettingsTarget[];
-  environments: readonly Pick<EnvironmentPresentation, "environmentId" | "serverConfig">[];
+  environments: readonly Pick<
+    EnvironmentPresentation,
+    "environmentId" | "label" | "displayUrl" | "serverConfig"
+  >[];
   keys: readonly (keyof ServerSettings)[];
-  /** At environment scope: projects whose own value hides the environment's. */
   overridingProjects?: readonly SettingOverridingProject[];
   onClearOverrides?: (entries: readonly ProjectOverrideEntry[]) => void;
 }) {
+  const messages = useMessages();
+  const gt = useGT();
+  const scopeContext = useOptionalSettingsScope();
   const key = keys[0];
   if (!key || targets.length === 0) return null;
+  const hasMultipleEnvironments = new Set(targets.map((target) => target.environmentId)).size > 1;
   const overrideSummary =
     overridingProjects.length > 0
-      ? `${summary} · ${overridingProjects.length} project ${overridingProjects.length === 1 ? "override" : "overrides"}`
+      ? gt`${{ summary }} · ${plural(
+          { count: overridingProjects.length },
+          {
+            one: part`${{ count: overridingProjects.length }} project override`,
+            other: part`${{ count: overridingProjects.length }} project overrides`,
+          },
+        )}`
       : summary;
   const chains = targets.flatMap((target) => {
     const environment = environments.find(
       (candidate) => candidate.environmentId === target.environmentId,
     );
     if (!environment?.serverConfig) return [];
+    const labels = settingsScopeEnvironmentLabels(environment, environments);
+    const path = scopeContext?.scope.members.find(
+      (member) => member.environmentId === target.environmentId && member.id === target.projectId,
+    )?.workspaceRoot;
+    const secondary = [labels.secondary, path?.split(/[\\/]/).filter(Boolean).slice(-2).join("/")]
+      .filter(Boolean)
+      .join(" · ");
+    const layers = settingInheritanceLayers(
+      target,
+      environment.serverConfig.settings,
+      key,
+      messages,
+    );
+    const winningLayer = layers.find((layer) => layer.effective);
     return [
       {
+        id: `${target.environmentId}:${target.projectId ?? ""}`,
         target,
-        environment: { ...environment, serverConfig: environment.serverConfig },
+        label: [labels.primary, secondary].filter(Boolean).join(" · "),
+        machineLabel: [labels.primary, labels.secondary].filter(Boolean).join(" · "),
+        overrides: environment.serverConfig.settings.projectSettingsOverrides,
         machine: resolveEnvironmentMachineKind(environment.serverConfig),
-        layers: settingInheritanceLayers(target, environment.serverConfig.settings, key),
+        layers,
+        winningLayer,
+        resolution: {
+          winner: winningLayer?.key,
+          layers: layers.map(({ key, value }) => [key, value]),
+          settings: keys.map((settingKey) => settingValueForLayer(target.settings, settingKey)),
+        },
       },
     ];
   });
+  const primary =
+    chains.find(
+      ({ target }) =>
+        target.environmentId === scopeContext?.target?.environmentId &&
+        target.projectId === scopeContext?.target?.projectId,
+    ) ?? chains[0];
+  const machineLabelFor = (environmentId: string) =>
+    chains.find((entry) => entry.target.environmentId === environmentId)?.machineLabel ?? "";
+  const groups: (typeof chains)[] = [];
+  for (const chain of hasMultipleEnvironments && primary
+    ? [primary, ...chains.filter((entry) => entry !== primary)]
+    : chains) {
+    const group =
+      hasMultipleEnvironments &&
+      groups.find(([first]) => first && Equal.equals(first.resolution, chain.resolution));
+    if (group) group.push(chain);
+    else groups.push([chain]);
+  }
   return (
     <Popover>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <PopoverTrigger
-              render={
-                <Button
-                  size="icon-micro"
-                  variant="ghost-muted"
-                  aria-label={`${overrideSummary}. Show where this value comes from`}
-                />
-              }
-            />
-          }
-        >
-          <LayersIcon
-            className={cn(
-              "size-3",
-              state === "overridden" && "text-primary",
-              state === "mixed" && "text-warning",
-            )}
+      <SharedTooltipTrigger
+        render={
+          <PopoverTrigger
+            render={
+              <Button
+                size="icon-micro"
+                variant="ghost-muted"
+                aria-label={gt`${{ overrideSummary }}. Show where this value comes from`}
+              />
+            }
           />
-        </TooltipTrigger>
-        <TooltipPopup side="top">{overrideSummary}</TooltipPopup>
-      </Tooltip>
+        }
+        label={overrideSummary}
+      >
+        <LayersIcon
+          className={cn(
+            "size-3",
+            state === "overridden" && "text-primary",
+            state === "mixed" && "text-warning",
+          )}
+        />
+      </SharedTooltipTrigger>
       <PopoverPopup align="start" width="md" padding="none">
         <div className="divide-y divide-border/60">
-          {chains.map(({ target, environment, machine, layers }) => (
-            <section
-              key={`${target.environmentId}:${target.projectId ?? ""}`}
-              className="px-3 py-2.5"
-            >
-              <h4 className="flex items-center gap-1.5 pb-1.5 text-xs font-medium text-muted-foreground">
-                <EnvironmentMachineIcon aria-hidden kind={machine} className="size-3.5 shrink-0" />
-                <span className="min-w-0 truncate">{target.label}</span>
-              </h4>
+          {groups.map((members) => {
+            const first = members[0];
+            if (!first) return null;
+            const { id, target, machine, layers, winningLayer } = first;
+            const chain = (
               <ol role="list" className="text-sm">
                 {layers.map((layer) => (
                   <li
@@ -251,7 +366,7 @@ export function SettingInheritance({
                         layer.effective ? "font-medium text-foreground" : "text-muted-foreground",
                       )}
                     >
-                      {layer.key === "environment" ? "Environment" : layer.label}
+                      {layer.key === "environment" ? gt`Environment` : layer.label}
                     </span>
                     <span
                       className={cn(
@@ -273,44 +388,162 @@ export function SettingInheritance({
                   </li>
                 ))}
               </ol>
-              {(() => {
-                const overriding = overridingProjects.filter(
-                  (project) => project.environmentId === target.environmentId,
-                );
-                if (overriding.length === 0) return null;
-                const overrides = environment.serverConfig.settings.projectSettingsOverrides;
-                return (
-                  <div className="mt-2 border-t border-border/60 pt-2">
+            );
+            return (
+              <section key={id} className="px-3 py-2.5">
+                {!hasMultipleEnvironments ? (
+                  <h4 className="flex items-center gap-1.5 pb-1.5 text-xs font-medium text-muted-foreground">
+                    <EnvironmentMachineIcon
+                      aria-hidden
+                      kind={machine}
+                      className="size-3.5 shrink-0"
+                    />
+                    <span className="min-w-0 truncate">{target.label}</span>
+                  </h4>
+                ) : null}
+                {hasMultipleEnvironments && groups.length > 1 ? (
+                  <Collapsible>
+                    <CollapsibleTrigger
+                      render={
+                        <Button
+                          variant="ghost"
+                          size="sm-multiline"
+                          className="w-full justify-start text-left"
+                        />
+                      }
+                    >
+                      <span className="flex w-full min-w-0 flex-col">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="min-w-0 flex-1 truncate text-sm text-foreground tabular-nums">
+                            {winningLayer?.value}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {winningLayer?.key === "environment"
+                              ? gt`Environment`
+                              : winningLayer?.label}
+                          </span>
+                          <ChevronRightIcon
+                            aria-hidden
+                            className="size-3 shrink-0 text-muted-foreground [[data-panel-open]_&]:rotate-90"
+                          />
+                        </span>
+                        <span className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground">
+                          {members.map((member) => (
+                            <span
+                              key={member.id}
+                              className="flex min-w-0 max-w-full items-center gap-1"
+                            >
+                              <EnvironmentMachineIcon
+                                aria-hidden
+                                kind={member.machine}
+                                className="size-3 shrink-0"
+                              />
+                              <span className="truncate">{member.label}</span>
+                            </span>
+                          ))}
+                        </span>
+                      </span>
+                    </CollapsibleTrigger>
+                    <CollapsiblePanel>
+                      <div className="pt-1.5">{chain}</div>
+                    </CollapsiblePanel>
+                  </Collapsible>
+                ) : (
+                  <>
+                    {chain}
+                    {hasMultipleEnvironments ? (
+                      <p className="px-2 pt-1.5 text-xs text-muted-foreground">
+                        <T>Same on all machines</T>
+                      </p>
+                    ) : null}
+                  </>
+                )}
+                {(() => {
+                  const overriding = overridingProjects.filter((project) =>
+                    members.some((member) => member.target.environmentId === project.environmentId),
+                  );
+                  if (overriding.length === 0) return null;
+                  const foldOverrides = hasMultipleEnvironments && overriding.length > 3;
+                  const header = (
                     <div className="flex items-center justify-between gap-3 px-2 text-xs text-muted-foreground">
-                      <span>Overridden by</span>
+                      {foldOverrides ? (
+                        <CollapsibleTrigger render={<InlineButton tone="muted" />}>
+                          <ChevronRightIcon
+                            aria-hidden
+                            className="size-3 [[data-panel-open]_&]:rotate-90"
+                          />
+                          <T>Overridden by</T>
+                        </CollapsibleTrigger>
+                      ) : (
+                        <span>
+                          <T>Overridden by</T>
+                        </span>
+                      )}
                       {onClearOverrides ? (
                         <InlineButton onClick={() => onClearOverrides(overriding)}>
-                          Reset {overriding.length === 1 ? "it" : "all"}
+                          {overriding.length === 1 ? gt`Reset it` : gt`Reset all`}
                         </InlineButton>
                       ) : null}
                     </div>
-                    <ul role="list" className="mt-0.5 text-sm">
+                  );
+                  const projects = (
+                    <ul
+                      role="list"
+                      className={cn("mt-0.5 text-sm", foldOverrides && "max-h-48 overflow-y-auto")}
+                    >
                       {overriding.map((project) => (
                         <li
-                          key={project.projectId}
+                          key={`${project.environmentId}:${project.projectId}`}
                           className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-2 py-1"
                         >
-                          <InlineButton className="min-w-0 justify-start" onClick={project.open}>
-                            <span className="truncate">{project.label}</span>
-                          </InlineButton>
+                          <span className="flex min-w-0 flex-col items-start">
+                            <InlineButton
+                              className="min-w-0 max-w-full justify-start"
+                              onClick={project.open}
+                            >
+                              <span className="truncate">{project.label}</span>
+                            </InlineButton>
+                            {hasMultipleEnvironments ? (
+                              <span className="max-w-full truncate text-xs text-muted-foreground">
+                                {machineLabelFor(project.environmentId)}
+                              </span>
+                            ) : null}
+                          </span>
                           <span className="max-w-32 truncate text-muted-foreground tabular-nums">
                             {isProjectScopedSettingKey(key)
-                              ? formatValue(key, overrides[project.projectId]?.[key])
+                              ? formatValue(
+                                  key,
+                                  members.find(
+                                    (member) =>
+                                      member.target.environmentId === project.environmentId,
+                                  )?.overrides[project.projectId]?.[key],
+                                  messages,
+                                )
                               : null}
                           </span>
                         </li>
                       ))}
                     </ul>
-                  </div>
-                );
-              })()}
-            </section>
-          ))}
+                  );
+                  return (
+                    <div className="mt-2 border-t border-border/60 pt-2">
+                      {foldOverrides ? (
+                        <Collapsible>
+                          {header}
+                          <CollapsiblePanel>{projects}</CollapsiblePanel>
+                        </Collapsible>
+                      ) : (
+                        <>
+                          {header}
+                          {projects}
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
+              </section>
+            );
+          })}
         </div>
       </PopoverPopup>
     </Popover>

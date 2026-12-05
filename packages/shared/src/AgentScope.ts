@@ -1,43 +1,38 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
-/**
- * Isolates long-lived agent and terminal processes from the server on Linux.
- *
- * Each wrapped command runs with a high `oom_score_adj`, so the kernel OOM
- * killer picks it before the server. Under a systemd user manager it also runs
- * in its own transient scope, so systemd-oomd (which kills whole leaf cgroups)
- * kills one agent instead of the server and every other agent.
- *
- * The server provides the real implementation. The default leaves commands
- * unchanged, which is also the behavior on macOS, Windows, and in tests.
- */
 export interface AgentScopeShape {
-  /**
-   * Wraps the command that starts an agent or terminal. `name` labels the
-   * scope unit, for example "claude" or "terminal". `env` is the environment
-   * the command will run with, used to resolve it on PATH. A command that does
-   * not resolve stays unwrapped, so a missing binary still fails at spawn.
-   */
   readonly wrap: (input: {
     readonly command: string;
     readonly args: ReadonlyArray<string>;
     readonly name: string;
     readonly threadId?: string | undefined;
     readonly env?: NodeJS.ProcessEnv | undefined;
-    /**
-     * Set for terminals, so a job the user detached (tmux, nohup) outlives a
-     * server restart. Agents leave it unset: the next server stops agents a
-     * killed server left running before it resumes their sessions.
-     */
+    /** Terminals may survive restarts; agents must remain eligible for orphan cleanup. */
     readonly survivesRestart?: boolean | undefined;
+    /**
+     * Keep a shared process running after a tool OOM when supported.
+     * Falls back to ordinary scope behavior on older systemd.
+     */
+    readonly shared?: boolean | undefined;
   }) => Effect.Effect<AgentScopeCommand>;
-  /**
-   * Whether the latest agent scope of this thread was killed because the
-   * machine or the agents slice ran out of memory. The answer holds until the
-   * thread launches its next agent, so a retried failure reads the same.
-   */
   readonly oomKilled: (threadId: string) => Effect.Effect<boolean>;
+  /**
+   * Reaps processes left after the owning agent exits, including setsid
+   * descendants outside its process group. Preserves systemd OOM diagnosis.
+   */
+  readonly stop: (unit: string) => Effect.Effect<void>;
+  /**
+   * SIGKILLs every process in the thread's own scope, which works even while
+   * the kernel throttles them. Shared scopes serve other threads and are never
+   * killed here. Succeeds with whether a scope was killed.
+   */
+  readonly kill: (threadId: string) => Effect.Effect<boolean>;
+  /**
+   * Where agents' memory can be read: the cgroup of the agents slice and of each
+   * live agent scope, with the thread that owns it. Undefined without scopes.
+   */
+  readonly controlGroups: Effect.Effect<AgentControlGroups | undefined>;
   /**
    * Forgets the thread's scope. The session manager calls it before it opens
    * a provider session, so a scope only answers for the session that launched
@@ -46,41 +41,53 @@ export interface AgentScopeShape {
   readonly clear: (threadId: string) => Effect.Effect<void>;
 }
 
+export interface AgentControlGroups {
+  /** Relative to the cgroup root, such as `/user.slice/.../app-t3code-agents.slice`. */
+  readonly slice: string;
+  readonly scopes: ReadonlyArray<{
+    readonly path: string;
+    /** Undefined for a process several threads share. */
+    readonly threadId: string | undefined;
+    /** What launched it, such as `claude` or `codex`. */
+    readonly agent: string;
+  }>;
+}
+
 export interface AgentScopeCommand {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
+  /** The systemd scope the command runs in, for `stop`. */
+  readonly unit?: string | undefined;
+  /** The POSIX shell that runs the launch script; hosts without /bin/sh resolve another. */
+  readonly shell?: string | undefined;
 }
 
 export const AgentScope = Context.Reference<AgentScopeShape>("@t3tools/shared/AgentScope", {
   defaultValue: () => ({
     wrap: ({ command, args }) => Effect.succeed({ command, args }),
     oomKilled: () => Effect.succeed(false),
+    stop: () => Effect.void,
+    kill: () => Effect.succeed(false),
+    controlGroups: Effect.undefined,
     clear: () => Effect.void,
   }),
 });
 
-/**
- * The thread an ACP runtime is spawned for. ACP runtimes are shared by several
- * provider flavors and do not take a thread id, so the ACP adapter provides it.
- */
 export const AgentScopeThreadId = Context.Reference<string | undefined>(
   "@t3tools/shared/AgentScope/ThreadId",
   { defaultValue: () => undefined },
 );
 
-/**
- * Agents get this `oom_score_adj` so the kernel kills them before the server.
- * An unprivileged process may raise its own score, never lower it.
- */
-export const AGENT_OOM_SCORE_ADJ = 800;
+// Above the user manager's default (200) so agents die before the session, but close
+// to it: jobs agents detach with `systemd-run --user` get that default, so a detached
+// job using most of memory dies before an agent does.
+export const AGENT_OOM_SCORE_ADJ = 300;
 
-/** Shell line that raises the score of the current process, ignoring failure. */
 export const RAISE_OOM_SCORE_LINE = `{ echo ${AGENT_OOM_SCORE_ADJ} >/proc/self/oom_score_adj; } 2>/dev/null`;
 
 const LAUNCH_SCRIPT = [RAISE_OOM_SCORE_LINE, 'exec "$@"'].join("\n");
 
-// systemd-run needs XDG_RUNTIME_DIR to reach the user manager. Fill it in when
-// the agent environment does not carry it; it is the same user either way.
+// systemd-run needs XDG_RUNTIME_DIR to reach this user's manager.
 const SCOPED_LAUNCH_SCRIPT = [
   RAISE_OOM_SCORE_LINE,
   ': "${XDG_RUNTIME_DIR:=$1}"',
@@ -94,27 +101,34 @@ export interface AgentSystemdScope {
   readonly slice: string;
   readonly unit: string;
   readonly runtimeDir: string;
-  /** Extra `systemd-run` options, such as `--property=OOMPolicy=stop`. */
   readonly options: ReadonlyArray<string>;
 }
 
-/**
- * Builds the Linux launch for an agent command. Every step `exec`s, so the
- * spawned PID, stdio, and signals all belong to the agent itself.
- * `systemd-run --scope` registers its own PID as the scope and then runs the
- * command, so the agent and all of its children start inside the scope.
- */
+const DEFAULT_SHELL = "/bin/sh";
+
+const quoteShell = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+/** An executable file for launchers that take a path, not a command line, such as Playwright. */
+export function agentScopeLauncherScript(launch: AgentScopeCommand): string {
+  const command = [launch.command, ...launch.args].map(quoteShell).join(" ");
+  const shell = launch.shell ?? DEFAULT_SHELL;
+  const interpreter = shell.startsWith("/") && !/[\s\0]/.test(shell) ? shell : DEFAULT_SHELL;
+  return `#!${interpreter}\nexec ${command} "$@"\n`;
+}
+
+/** Exec at every step preserves the agent PID, stdio, and signals; systemd-run places it and descendants in the scope. */
 export function agentScopeCommand(input: {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly scope?: AgentSystemdScope | undefined;
+  readonly shell?: string | undefined;
 }): AgentScopeCommand {
-  const { command, args, scope } = input;
+  const { command, args, scope, shell = DEFAULT_SHELL } = input;
   if (scope === undefined) {
-    return { command: "/bin/sh", args: ["-c", LAUNCH_SCRIPT, "t3-agent", command, ...args] };
+    return { command: shell, args: ["-c", LAUNCH_SCRIPT, "t3-agent", command, ...args], shell };
   }
   return {
-    command: "/bin/sh",
+    command: shell,
     args: [
       "-c",
       SCOPED_LAUNCH_SCRIPT,
@@ -131,5 +145,6 @@ export function agentScopeCommand(input: {
       command,
       ...args,
     ],
+    shell,
   };
 }

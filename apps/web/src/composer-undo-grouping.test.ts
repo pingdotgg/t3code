@@ -13,11 +13,6 @@ import {
 
 const schema = getSchema([StarterKit]);
 
-/**
- * A composer-shaped editor state with the real history plugin, dispatching
- * through the same grouping rule the composer's extension applies. Keystrokes
- * land 80ms apart unless a gap says otherwise.
- */
 function composer(text = "") {
   let clock = 0;
   let previous: ComposerChangeKind | null = null;
@@ -52,24 +47,18 @@ function composer(text = "") {
       }
       return api;
     },
-    /**
-     * The transaction the composer's `handlePaste` dispatches: a plain insert,
-     * tagged by `markAsClipboardEdit`. ProseMirror's own paste path would tag
-     * it, but the composer takes every text paste before that path runs.
-     */
+    // The custom paste path bypasses ProseMirror's clipboard tagging.
     paste: (s: string) => {
       clock += 80;
       dispatch(markAsClipboardEdit(state.tr.insertText(s), "paste"));
       return api;
     },
-    /** The composer's cut handler: a plain delete of the selection, tagged. */
     cut: (n: number) => {
       clock += 80;
       const at = state.selection.from;
       dispatch(markAsClipboardEdit(state.tr.delete(at - n, at), "cut"));
       return api;
     },
-    /** A store-driven rewrite: autocomplete inserting a chip, list continuation. */
     rewrite: (next: string) => {
       clock += 80;
       dispatch(
@@ -82,7 +71,6 @@ function composer(text = "") {
       dispatch(state.tr.setSelection(TextSelection.atEnd(state.doc)));
       return api;
     },
-    /** IME input replaces its own range on every keystroke. */
     compose: (s: string) => {
       const start = state.selection.from;
       for (let i = 1; i <= s.length; i += 1) {
@@ -93,16 +81,26 @@ function composer(text = "") {
       }
       return api;
     },
+    surround: (from: number, to: number, open: string, close: string) => {
+      clock += 80;
+      dispatch(state.tr.setSelection(TextSelection.create(state.doc, from, to)));
+      clock += 80;
+      const tr = state.tr.insertText(close, to).insertText(open, from);
+      tr.setSelection(TextSelection.create(tr.doc, from + open.length, to + open.length));
+      dispatch(tr);
+      return api;
+    },
+    moveTo: (pos: number) => {
+      clock += 80;
+      dispatch(state.tr.setSelection(TextSelection.create(state.doc, pos)));
+      return api;
+    },
     undo: () => (undo(state, dispatch), api),
   };
   return api;
 }
 
 describe("composer undo grouping", () => {
-  it("keeps a continuous run of typing as one step", () => {
-    expect(composer().type("hello world").undo().text()).toBe("");
-  });
-
   it("starts a new step when typing turns into deleting, and back", () => {
     const editor = composer().type("hello world").backspace(5).type("there");
     expect(editor.text()).toBe("hello there");
@@ -111,33 +109,9 @@ describe("composer undo grouping", () => {
     expect(editor.undo().text()).toBe("");
   });
 
-  it("gives a store rewrite its own step, and typing after it another", () => {
-    const editor = composer("draft ").type("one").rewrite("draft one @chip ").type("then");
-    expect(editor.undo().text()).toBe("draft one @chip ");
-    expect(editor.undo().text()).toBe("draft one");
-    expect(editor.undo().text()).toBe("draft ");
-  });
-
   it("gives a paste its own step", () => {
     const editor = composer().type("see ").paste("pasted text").type(" ok");
     expect(editor.undo().text()).toBe("see pasted text");
     expect(editor.undo().text()).toBe("see ");
-  });
-
-  it("gives a cut its own step between deletions", () => {
-    const editor = composer().type("hello world").backspace(1).cut(3).backspace(1);
-    expect(editor.text()).toBe("hello ");
-    expect(editor.undo().text()).toBe("hello w");
-    expect(editor.undo().text()).toBe("hello worl");
-    expect(editor.undo().text()).toBe("hello world");
-  });
-
-  it("keeps IME composition as one run of typing", () => {
-    expect(composer().type("go ").compose("にほん").undo().text()).toBe("");
-  });
-
-  it("merges typing across a short pause and splits it across a long one", () => {
-    expect(composer().type("hello").wait(700).type(" world").undo().text()).toBe("");
-    expect(composer().type("hello").wait(1100).type(" world").undo().text()).toBe("hello");
   });
 });

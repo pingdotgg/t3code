@@ -1,347 +1,60 @@
-import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  DEFAULT_TERMINAL_ID,
-  TerminalAttachInput,
-  TerminalClearInput,
-  TerminalCloseInput,
-  TerminalEvent,
-  TerminalError,
-  TerminalOpenInput,
-  TerminalProviderEnvironmentError,
-  TerminalResizeInput,
-  TerminalSessionSnapshot,
-  TerminalThreadInput,
-  TerminalWriteInput,
+  chunkTerminalWrite,
+  retainTerminalSnapshotHistory,
+  retainedTerminalHistory,
+  skipTerminalSnapshotContinuation,
+  TERMINAL_WRITE_MAX_LENGTH,
+  terminalSequenceStateAfter,
 } from "./terminal.ts";
-import { ProviderInstanceId } from "./providerInstance.ts";
 
-const encodeTerminalError = Schema.encodeUnknownSync(TerminalError);
-const decodeTerminalError = Schema.decodeUnknownSync(TerminalError);
-
-function decodeSync<S extends Schema.Top>(schema: S, input: unknown): Schema.Schema.Type<S> {
-  return Schema.decodeUnknownSync(schema as never)(input) as Schema.Schema.Type<S>;
-}
-
-function decodes<S extends Schema.Top>(schema: S, input: unknown): boolean {
-  try {
-    Schema.decodeUnknownSync(schema as never)(input);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-describe("TerminalProviderEnvironmentError", () => {
-  it("round-trips its required cause without exposing it in the message", () => {
-    const cause = { operation: "read-secret", detail: "secret backend unavailable" };
-    const error = new TerminalProviderEnvironmentError({
-      providerInstanceId: ProviderInstanceId.make("codex_work"),
-      cause,
+describe("terminal snapshot replay after a clipped CSI", () => {
+  it("keeps line breaks the terminal executed inside the CSI", () => {
+    const state = terminalSequenceStateAfter(0, "\u001b[3");
+    expect(skipTerminalSnapshotContinuation(state, "\r\n1mREADY")).toEqual({
+      state: 0,
+      data: "\r\nREADY",
     });
-    const encoded = encodeTerminalError(error);
-    const decoded = decodeTerminalError(encoded);
-
-    expect(decoded).toMatchObject({
-      _tag: "TerminalProviderEnvironmentError",
-      providerInstanceId: "codex_work",
-      cause,
+    expect(skipTerminalSnapshotContinuation(state, "\r\n1\u001b[mREADY")).toEqual({
+      state: 0,
+      data: "\r\n\u001b[mREADY",
     });
-    expect(decoded.message).toBe(
-      "Could not prepare the terminal environment for provider instance: codex_work",
+    expect(retainTerminalSnapshotHistory("\u001b[3\r\n1mREADY", 9)).toEqual({
+      history: "\r\nREADY",
+    });
+    expect(retainTerminalSnapshotHistory("\u001b[3\r\n1234567", 9)).toEqual({
+      history: "\r\n",
+      historySequenceState: state,
+    });
+    expect(retainTerminalSnapshotHistory("\u001b[3\r\n\u001b[31", 6)).toEqual({
+      history: "\r\n\u001b[31",
+    });
+    expect(retainTerminalSnapshotHistory("\u001b[3\r\n\u001b[3\r\n1", 8)).toEqual({
+      history: "\r\n\u001b[3\r\n1",
+    });
+  });
+});
+
+describe("retainedTerminalHistory", () => {
+  it("keeps a new escape sequence after a clipped sequence and still consumes ST", () => {
+    expect(retainedTerminalHistory("\u001b]0;title\u001b[?2004hREADY", 15)).toBe(
+      "\u001b[?2004hREADY",
     );
-    expect(decoded.message).not.toContain("secret backend unavailable");
+    expect(retainedTerminalHistory("\u001b[3\r\n1\u001b[mREADY", 11)).toBe("\r\n\u001b[mREADY");
+    expect(retainedTerminalHistory("\u001b[3\r\n1\u001b", 4)).toBe("\r\n\u001b");
+    expect(retainedTerminalHistory("\u001b]0;title\u001b\\READY", 10)).toBe("READY");
   });
 });
 
-describe("TerminalOpenInput", () => {
-  it("accepts valid open input", () => {
-    expect(
-      decodes(TerminalOpenInput, {
-        threadId: "thread-1",
-        terminalId: DEFAULT_TERMINAL_ID,
-        cwd: "/tmp/project",
-        cols: 120,
-        rows: 40,
-      }),
-    ).toBe(true);
-  });
-
-  it("accepts ultrawide terminal dimensions from xterm fit", () => {
-    expect(
-      decodes(TerminalOpenInput, {
-        threadId: "thread-1",
-        terminalId: DEFAULT_TERMINAL_ID,
-        cwd: "/tmp/project",
-        cols: 423,
-        rows: 40,
-      }),
-    ).toBe(true);
-  });
-
-  it("rejects invalid bounds", () => {
-    expect(
-      decodes(TerminalOpenInput, {
-        threadId: "thread-1",
-        terminalId: DEFAULT_TERMINAL_ID,
-        cwd: "/tmp/project",
-        cols: 10,
-        rows: 0,
-      }),
-    ).toBe(false);
-  });
-
-  it("requires terminalId — the client must always pick an id", () => {
-    expect(
-      decodes(TerminalOpenInput, {
-        threadId: "thread-1",
-        cwd: "/tmp/project",
-        cols: 100,
-        rows: 24,
-      }),
-    ).toBe(false);
-  });
-
-  it("accepts optional env overrides", () => {
-    const parsed = decodeSync(TerminalOpenInput, {
-      threadId: "thread-1",
-      terminalId: DEFAULT_TERMINAL_ID,
-      cwd: "/tmp/project",
-      worktreePath: "/tmp/project/.t3/worktrees/feature-a",
-      cols: 100,
-      rows: 24,
-      env: {
-        T3CODE_PROJECT_ROOT: "/tmp/project",
-        CUSTOM_FLAG: "1",
-      },
-      providerInstanceId: "codex_work",
-    });
-    expect(parsed.env).toMatchObject({
-      T3CODE_PROJECT_ROOT: "/tmp/project",
-      CUSTOM_FLAG: "1",
-    });
-    expect(parsed.worktreePath).toBe("/tmp/project/.t3/worktrees/feature-a");
-    expect(parsed.providerInstanceId).toBe("codex_work");
-  });
-
-  it("rejects invalid env keys", () => {
-    expect(
-      decodes(TerminalOpenInput, {
-        threadId: "thread-1",
-        cwd: "/tmp/project",
-        cols: 100,
-        rows: 24,
-        env: {
-          "bad-key": "1",
-        },
-      }),
-    ).toBe(false);
-  });
-
-  it("rejects invalid provider instance ids", () => {
-    for (const providerInstanceId of ["", "1invalid", "invalid id"]) {
-      expect(
-        decodes(TerminalOpenInput, {
-          threadId: "thread-1",
-          terminalId: DEFAULT_TERMINAL_ID,
-          cwd: "/tmp/project",
-          providerInstanceId,
-        }),
-      ).toBe(false);
-    }
-  });
-});
-
-describe("TerminalAttachInput", () => {
-  it("accepts explicit inactive-session restart intent", () => {
-    const parsed = decodeSync(TerminalAttachInput, {
-      threadId: "thread-1",
-      terminalId: DEFAULT_TERMINAL_ID,
-      cwd: "/tmp/project",
-      restartIfNotRunning: true,
-    });
-
-    expect(parsed.restartIfNotRunning).toBe(true);
-  });
-});
-
-describe("TerminalWriteInput", () => {
-  it("accepts non-empty data", () => {
-    expect(
-      decodes(TerminalWriteInput, {
-        threadId: "thread-1",
-        terminalId: DEFAULT_TERMINAL_ID,
-        data: "echo hello\n",
-      }),
-    ).toBe(true);
-  });
-
-  it("rejects empty data", () => {
-    expect(
-      decodes(TerminalWriteInput, {
-        threadId: "thread-1",
-        terminalId: DEFAULT_TERMINAL_ID,
-        data: "",
-      }),
-    ).toBe(false);
-  });
-
-  it("rejects missing terminalId", () => {
-    expect(
-      decodes(TerminalWriteInput, {
-        threadId: "thread-1",
-        data: "echo hello\n",
-      }),
-    ).toBe(false);
-  });
-});
-
-describe("TerminalThreadInput", () => {
-  it("trims thread ids", () => {
-    const parsed = decodeSync(TerminalThreadInput, { threadId: " thread-1 " });
-    expect(parsed.threadId).toBe("thread-1");
-  });
-});
-
-describe("TerminalResizeInput", () => {
-  it("accepts valid size", () => {
-    expect(
-      decodes(TerminalResizeInput, {
-        threadId: "thread-1",
-        terminalId: DEFAULT_TERMINAL_ID,
-        cols: 80,
-        rows: 24,
-      }),
-    ).toBe(true);
-  });
-
-  it("rejects missing terminalId", () => {
-    expect(
-      decodes(TerminalResizeInput, {
-        threadId: "thread-1",
-        cols: 80,
-        rows: 24,
-      }),
-    ).toBe(false);
-  });
-});
-
-describe("TerminalClearInput", () => {
-  it("requires terminalId", () => {
-    expect(decodes(TerminalClearInput, { threadId: "thread-1" })).toBe(false);
-  });
-
-  it("accepts an explicit terminalId", () => {
-    const parsed = decodeSync(TerminalClearInput, {
-      threadId: "thread-1",
-      terminalId: DEFAULT_TERMINAL_ID,
-    });
-    expect(parsed.terminalId).toBe(DEFAULT_TERMINAL_ID);
-  });
-});
-
-describe("TerminalCloseInput", () => {
-  it("accepts optional deleteHistory", () => {
-    expect(
-      decodes(TerminalCloseInput, {
-        threadId: "thread-1",
-        deleteHistory: true,
-      }),
-    ).toBe(true);
-  });
-});
-
-describe("TerminalSessionSnapshot", () => {
-  const isoTimestamp = "2026-01-01T00:00:00.000Z";
-
-  it("accepts running snapshots", () => {
-    expect(
-      decodes(TerminalSessionSnapshot, {
-        threadId: "thread-1",
-        terminalId: DEFAULT_TERMINAL_ID,
-        cwd: "/tmp/project",
-        worktreePath: null,
-        status: "running",
-        pid: 1234,
-        history: "hello\n",
-        exitCode: null,
-        exitSignal: null,
-        label: "Primary",
-        updatedAt: isoTimestamp,
-      }),
-    ).toBe(true);
-  });
-});
-
-describe("TerminalEvent", () => {
-  const isoTimestamp = "2026-01-01T00:00:00.000Z";
-
-  it("accepts output events", () => {
-    expect(
-      decodes(TerminalEvent, {
-        type: "output",
-        threadId: "thread-1",
-        terminalId: DEFAULT_TERMINAL_ID,
-        data: "line\n",
-      }),
-    ).toBe(true);
-  });
-
-  it("accepts exited events", () => {
-    expect(
-      decodes(TerminalEvent, {
-        type: "exited",
-        threadId: "thread-1",
-        terminalId: DEFAULT_TERMINAL_ID,
-        exitCode: 0,
-        exitSignal: null,
-      }),
-    ).toBe(true);
-  });
-
-  it("accepts closed events", () => {
-    expect(
-      decodes(TerminalEvent, {
-        type: "closed",
-        threadId: "thread-1",
-        terminalId: DEFAULT_TERMINAL_ID,
-      }),
-    ).toBe(true);
-  });
-
-  it("accepts activity events", () => {
-    expect(
-      decodes(TerminalEvent, {
-        type: "activity",
-        threadId: "thread-1",
-        terminalId: DEFAULT_TERMINAL_ID,
-        hasRunningSubprocess: true,
-        label: "vim",
-      }),
-    ).toBe(true);
-  });
-
-  it("accepts started events with snapshot worktree metadata", () => {
-    expect(
-      decodes(TerminalEvent, {
-        type: "started",
-        threadId: "thread-1",
-        terminalId: DEFAULT_TERMINAL_ID,
-        snapshot: {
-          threadId: "thread-1",
-          terminalId: DEFAULT_TERMINAL_ID,
-          cwd: "/tmp/project/.t3/worktrees/feature-a",
-          worktreePath: "/tmp/project/.t3/worktrees/feature-a",
-          status: "running",
-          pid: 1234,
-          history: "",
-          exitCode: null,
-          exitSignal: null,
-          label: "Primary",
-          updatedAt: isoTimestamp,
-        },
-      }),
-    ).toBe(true);
+describe("chunkTerminalWrite", () => {
+  it("splits oversized writes so every chunk fits the contract", () => {
+    const chunks = chunkTerminalWrite("y".repeat(TERMINAL_WRITE_MAX_LENGTH * 2 + 5));
+    expect(chunks.map((chunk) => chunk.length)).toEqual([
+      TERMINAL_WRITE_MAX_LENGTH,
+      TERMINAL_WRITE_MAX_LENGTH,
+      5,
+    ]);
+    expect(chunks.join("")).toHaveLength(TERMINAL_WRITE_MAX_LENGTH * 2 + 5);
   });
 });

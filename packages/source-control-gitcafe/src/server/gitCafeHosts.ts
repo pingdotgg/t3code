@@ -1,14 +1,8 @@
-/**
- * The hosts GitCafe lives on, and how a remote URL names one of its repositories. GitCafe has no
- * self-hosted installs, so the list is fixed rather than discovered.
- *
- * @module source-control-gitcafe/server/gitCafeHosts
- */
+import { decodeGitCafePath } from "../shared/definition.ts";
 
 export const GITCAFE_HOSTS = ["git.cafe", "staging.git.cafe"] as const;
 export type GitCafeHost = (typeof GITCAFE_HOSTS)[number];
 
-/** The host as GitCafe spells it, or null for any host GitCafe does not live on. */
 export function gitCafeHost(host: string): GitCafeHost | null {
   const normalized = host.trim().toLowerCase();
   return GITCAFE_HOSTS.find((candidate) => candidate === normalized) ?? null;
@@ -21,11 +15,10 @@ export function isGitCafeHost(host: string): boolean {
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const REMOTE_PATTERNS = [
   /^https?:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/iu,
-  /^ssh:\/\/[^@/]+@([^/:]+)(?::\d+)?\/(.+)$/iu,
-  /^[^@/:]+@([^/:]+):(.+)$/u,
+  /^ssh:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/iu,
+  /^(?:[^@/:]+@)?([^/:]+):\/?(.+)$/u,
 ];
 
-/** An `owner/name` repository path, without the `.git` suffix a clone URL carries. */
 export function gitCafeRepositoryPath(path: string): string | null {
   const repository = path
     .trim()
@@ -34,15 +27,16 @@ export function gitCafeRepositoryPath(path: string): string | null {
   return REPOSITORY.test(repository) ? repository : null;
 }
 
-/** The host and `owner/name` of an https or ssh remote on a GitCafe host; null for anything else. */
 export function parseGitCafeRemote(
   url: string,
 ): { readonly host: GitCafeHost; readonly repository: string } | null {
-  for (const pattern of REMOTE_PATTERNS) {
+  for (const [index, pattern] of REMOTE_PATTERNS.entries()) {
     const match = pattern.exec(url.trim());
     if (!match?.[1] || !match[2]) continue;
     const host = gitCafeHost(match[1]);
-    const repository = gitCafeRepositoryPath(match[2]);
+    // Only the HTTP(S) pattern is a URL path; SSH and SCP paths reach the server literally.
+    const path = index === 0 ? decodeGitCafePath(match[2]) : match[2];
+    const repository = path === null ? null : gitCafeRepositoryPath(path);
     return host && repository ? { host, repository } : null;
   }
   return null;

@@ -1,25 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  claimWorkspaceBasenameLookup,
-  needsWorkspaceBasenameLookup,
+  agentWorkingDirectories,
+  findAgentDirectoryMatch,
+  pickProjectLinkMatch,
   pickWorkspaceBasenameMatch,
-} from "./workspaceBasenameLookup";
-
-describe("needsWorkspaceBasenameLookup", () => {
-  it("flags bare filenames", () => {
-    expect(needsWorkspaceBasenameLookup("ChatView.tsx")).toBe(true);
-    expect(needsWorkspaceBasenameLookup("Makefile")).toBe(true);
-  });
-
-  it("leaves anything with a directory alone", () => {
-    expect(needsWorkspaceBasenameLookup("apps/web/src/components/ChatView.tsx")).toBe(false);
-    expect(needsWorkspaceBasenameLookup("apps\\web\\ChatView.tsx")).toBe(false);
-    expect(needsWorkspaceBasenameLookup(".")).toBe(false);
-    expect(needsWorkspaceBasenameLookup("..")).toBe(false);
-    expect(needsWorkspaceBasenameLookup("   ")).toBe(false);
-  });
-});
+  pickWorkspaceLinkMatch,
+} from "@t3tools/client-runtime/workspace-basename-lookup";
 
 describe("pickWorkspaceBasenameMatch", () => {
   const entries = [
@@ -32,63 +19,94 @@ describe("pickWorkspaceBasenameMatch", () => {
       "apps/web/src/components/ChatView.tsx",
     );
   });
+});
 
-  it("ignores directories", () => {
-    expect(
-      pickWorkspaceBasenameMatch("components", [
-        { path: "apps/web/src/components", kind: "directory" },
-        { path: "apps/web/src/components/components", kind: "file" },
-      ]),
-    ).toBe("apps/web/src/components/components");
-  });
+describe("chat file links an agent shortened", () => {
+  const cwd = "/home/user/acme";
+  const entries = [
+    { path: "packages/server/src/cloud/http.ts", kind: "file" as const },
+    { path: "packages/server/src/cloud", kind: "directory" as const },
+    { path: "packages/web/src/api/http.ts", kind: "file" as const },
+    { path: "packages/server/src/index.ts", kind: "file" as const },
+    { path: "packages/web/src/index.ts", kind: "file" as const },
+  ];
 
-  it("prefers the exactly-cased file over a case-only twin", () => {
-    expect(
-      pickWorkspaceBasenameMatch("foo.ts", [
-        { path: "src/Foo.ts", kind: "file" },
-        { path: "src/foo.ts", kind: "file" },
-      ]),
-    ).toBe("src/foo.ts");
-  });
-
-  it("falls back to case-insensitive when only the casing differs", () => {
-    expect(pickWorkspaceBasenameMatch("chatview.tsx", entries)).toBe(
-      "apps/web/src/components/ChatView.tsx",
+  it("opens the one file a package-relative path is the suffix of", () => {
+    expect(pickWorkspaceLinkMatch("cloud/http.ts", cwd, entries)).toBe(
+      "packages/server/src/cloud/http.ts",
+    );
+    expect(pickWorkspaceLinkMatch("acme/packages/web/src/index.ts", cwd, entries)).toBe(
+      "packages/web/src/index.ts",
     );
   });
 
-  it("returns null when the case-insensitive fallback is ambiguous", () => {
-    expect(
-      pickWorkspaceBasenameMatch("FOO.ts", [
-        { path: "src/Foo.ts", kind: "file" },
-        { path: "src/foo.ts", kind: "file" },
-      ]),
-    ).toBeNull();
-  });
-
-  it("returns null when nothing matches the name", () => {
-    expect(pickWorkspaceBasenameMatch("ChatView.tsx", [])).toBeNull();
-    expect(
-      pickWorkspaceBasenameMatch("ChatView.tsx", [
-        { path: "apps/web/src/components/ChatHeader.tsx", kind: "file" },
-      ]),
-    ).toBeNull();
+  it("opens nothing when the suffix names several files or splits a segment", () => {
+    expect(pickWorkspaceLinkMatch("src/index.ts", cwd, entries)).toBeNull();
+    expect(pickWorkspaceLinkMatch("ud/http.ts", cwd, entries)).toBeNull();
   });
 });
 
-describe("claimWorkspaceBasenameLookup", () => {
-  it("keeps only the newest claim, whatever order the lookups settle in", () => {
-    const first = claimWorkspaceBasenameLookup();
-    const second = claimWorkspaceBasenameLookup();
+describe("chat file links into another project", () => {
+  const appB = {
+    root: "/home/user/app-b",
+    entries: [{ path: "src/api/rules/categories.ts", kind: "file" as const }],
+  };
 
-    // The older lookup answering last must not reopen the panel behind the
-    // newer one.
-    expect(second()).toBe(true);
-    expect(first()).toBe(false);
+  // regression: #10553 a path the agent cited inside another registered project
+  it("resolves to the absolute path in the one project that has the file", () => {
+    expect(
+      pickProjectLinkMatch("rules/categories.ts", [
+        { root: "/home/user/app-c", entries: [] },
+        appB,
+      ]),
+    ).toBe("/home/user/app-b/src/api/rules/categories.ts");
   });
+});
 
-  it("stays valid while it is the only claim", () => {
-    const only = claimWorkspaceBasenameLookup();
-    expect(only()).toBe(true);
+// regression: #35337 a path the agent cited inside a checkout no project is rooted at
+describe("agentWorkingDirectories", () => {
+  const directories = (...commands: ReadonlyArray<string>) =>
+    agentWorkingDirectories(
+      [...commands, "the reply", "cd /work/later"].map((input, index) => ({
+        sourceThreadId: "thread",
+        sourceItemId: `item-${index}`,
+        item: { type: "command_execution", input },
+      })),
+      { sourceThreadId: "thread", sourceItemId: `item-${commands.length}` },
+    );
+
+  it("lists the folders commands above the reply changed into, the latest first", () => {
+    expect(
+      directories(
+        "cd /work/repo-c && cd /work/repo-b && git diff",
+        "git status",
+        `/bin/zsh -lc "cd '/work/my repo'; ls"`,
+        "cd -P /work/repo-a # not this; cd /work/commented",
+        'cat <<< "text"; cd /work/repo-c\npwd',
+      ),
+    ).toEqual(["/work/repo-c", "/work/repo-a", "/work/my repo", "/work/repo-b"]);
+  });
+});
+
+// regression: #35337 a bare file name the agent cited from a subfolder of an unregistered checkout
+describe("findAgentDirectoryMatch", () => {
+  const search = (found: Record<string, ReadonlyArray<string>>) => (root: string) =>
+    Promise.resolve({
+      root,
+      entries: (found[root] ?? []).map((path) => ({ path, kind: "file" as const })),
+    });
+
+  it("opens the one file of that name in the latest folder the agent worked in", async () => {
+    expect(
+      await findAgentDirectoryMatch(
+        "config.test.yaml",
+        ["/work/repo-b/server", "/work/repo-b", "/work/repo-c"],
+        search({
+          "/work/repo-b/server": ["config.test.yaml"],
+          "/work/repo-b": ["server/config.test.yaml"],
+          "/work/repo-c": ["config.test.yaml"],
+        }),
+      ),
+    ).toBe("/work/repo-b/server/config.test.yaml");
   });
 });

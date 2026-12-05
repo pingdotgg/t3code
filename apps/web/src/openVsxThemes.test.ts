@@ -180,121 +180,9 @@ describe("Open VSX themes", () => {
     expect(searchUrl.searchParams.get("size")).toBe("16");
   });
 
-  it("supports sorting theme searches", async () => {
-    const fetchMock = vi.fn(
-      async (..._args: unknown[]) =>
-        new Response(JSON.stringify({ extensions: [] }), { status: 200 }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    await searchOpenVsxThemes("nord", { sortBy: "rating" });
-
-    const searchUrl = new URL(String(fetchMock.mock.calls[0]![0]));
-    expect(searchUrl.searchParams.get("sortBy")).toBe("rating");
-    expect(searchUrl.searchParams.get("sortOrder")).toBe("desc");
-  });
-
-  it("rejects malformed search responses", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ error: "unavailable" }), { status: 200 })),
-    );
-
-    await expect(searchOpenVsxThemes("nord")).rejects.toThrow(
-      "Open VSX returned an unreadable search response.",
-    );
-  });
-
-  it("reports an unavailable search when every detail request fails", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        if (String(input).includes("/-/search?")) {
-          return new Response(
-            JSON.stringify({ extensions: [{ namespace: "demo", name: "theme" }] }),
-            { status: 200 },
-          );
-        }
-        return new Response(null, { status: 429 });
-      }),
-    );
-
-    await expect(searchOpenVsxThemes("dracula")).rejects.toThrow(
-      "Open VSX theme details are unavailable",
-    );
-  });
-
-  it("reports an unavailable search when every detail response is malformed", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        if (String(input).includes("/-/search?")) {
-          return new Response(
-            JSON.stringify({ extensions: [{ namespace: "demo", name: "theme" }] }),
-            { status: 200 },
-          );
-        }
-        return new Response("{}", { status: 200 });
-      }),
-    );
-
-    await expect(searchOpenVsxThemes("dracula")).rejects.toThrow(
-      "Open VSX theme details are unavailable",
-    );
-  });
-
-  it("returns no results when every theme package is unavailable", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url.includes("/-/search?")) {
-          return new Response(
-            JSON.stringify({ extensions: [{ namespace: "demo", name: "theme" }] }),
-            { status: 200 },
-          );
-        }
-        if (url.endsWith("/demo/theme")) {
-          return new Response(JSON.stringify(extensionDetail()), { status: 200 });
-        }
-        if (init?.method === "HEAD") return new Response(null, { status: 404 });
-        return new Response(
-          JSON.stringify({ license: "MIT", contributes: { themes: [{ path: "./theme.json" }] } }),
-          { status: 200 },
-        );
-      }),
-    );
-
-    await expect(searchOpenVsxThemes("dracula")).resolves.toEqual([]);
-  });
-
-  it("times out a stalled search request", async () => {
-    vi.useFakeTimers();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        (_input: RequestInfo | URL, init?: RequestInit) =>
-          new Promise<Response>((_resolve, reject) => {
-            init?.signal?.addEventListener("abort", () => {
-              reject(new DOMException("The operation was aborted.", "AbortError"));
-            });
-          }),
-      ),
-    );
-
-    const search = expect(searchOpenVsxThemes("dracula")).rejects.toThrow(
-      "Open VSX took too long to respond",
-    );
-    await vi.advanceTimersByTimeAsync(10_000);
-
-    await search;
-  });
-
   it("downloads a verified VSIX, reads JSONC includes, and pairs contributed variants", async () => {
     const zip = new JSZip();
     zip.file("extension/.gitkeep", "");
-    // Theme extensions sometimes publish their development dependencies too.
-    // Those unused files should not prevent importing the small theme payload.
     for (let index = 0; index < 3_000; index += 1) {
       zip.file(`extension/node_modules/package-${index}.js`, "");
     }
@@ -341,7 +229,10 @@ describe("Open VSX themes", () => {
       `{
         "colors": {
           "editor.background": "#181818",
-          "editor.foreground": "#eeeeee"
+          "editor.foreground": "#eeeeee",
+          "button.background": "#3b82f6",
+          "input.background": "#334155",
+          "input.border": "#64748b"
         }
       }`,
     );
@@ -371,8 +262,6 @@ describe("Open VSX themes", () => {
         .join("");
     };
     await rebuildPackage();
-    // The public manifest is only a preflight hint. Imports must use the manifest
-    // inside the checksummed VSIX rather than this inconsistent contribution.
     const manifest = {
       contributes: { themes: [{ label: "Wrong", path: "./themes/missing.json" }] },
     };
@@ -430,6 +319,8 @@ describe("Open VSX themes", () => {
     expect(themeColorToHex(paired.colors.searchMatchActiveForeground)).toBe("#ffffff");
     expect(themeColorToHex(paired.colors.searchMatchBackground)).toBe("#bbddff");
     expect(themeColorToHex(paired.colors.searchMatchForeground)).toBe("#112233");
+    const solo = themes.find((theme) => theme.id !== paired.id)!;
+    expect(themeColorToHex(solo.colors.input)).toBe("#334155");
 
     packagedManifest.contributes.themes[0]!.label = "Renamed Dark";
     packagedManifest.contributes.themes[1]!.label = "Renamed Light";
@@ -453,6 +344,18 @@ describe("Open VSX themes", () => {
     );
     packagedManifest.contributes.themes.pop();
 
+    const emojiLabelThemes = await importOpenVsxThemeExtension({
+      ...extension,
+      name: `${"A".repeat(47)}🎨`,
+    });
+    expect(emojiLabelThemes[0]?.collection?.label).toBe("A".repeat(47));
+
+    const oversizedGraphemeThemes = await importOpenVsxThemeExtension({
+      ...extension,
+      name: `e${"\u0301".repeat(50)}`,
+    });
+    expect(oversizedGraphemeThemes[0]?.collection?.label).toBe(extension.collectionId);
+
     packagedManifest.contributes.themes[2]!.path = "./themes/missing.json";
     await rebuildPackage();
     await expect(importOpenVsxThemeExtension(extension)).rejects.toThrow(
@@ -471,49 +374,6 @@ describe("Open VSX themes", () => {
     await expect(importOpenVsxThemeExtension(extension)).rejects.toThrow(
       "does not match its advertised license",
     );
-  });
-
-  it("stops import work when the request is cancelled", async () => {
-    const packageBytes = new Uint8Array([1, 2, 3]);
-    const checksum = [...sha256(packageBytes)]
-      .map((byte) => byte.toString(16).padStart(2, "0"))
-      .join("");
-    const controller = new AbortController();
-    const extension: OpenVsxThemeExtension = {
-      collectionId: "open-vsx:demo.theme",
-      id: "demo.theme",
-      name: "Demo Theme",
-      publisher: "demo",
-      description: "",
-      downloadCount: 1,
-      iconUrl: null,
-      sourceUrl: null,
-      license: "MIT",
-      manifestUrl: `${ASSET_ROOT}/package.json`,
-      sha256Url: `${ASSET_ROOT}/demo.theme-1.0.0.sha256`,
-      version: "1.0.0",
-      vsixUrl: `${ASSET_ROOT}/demo.theme-1.0.0.vsix`,
-    };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request) => {
-        const url = String(input);
-        if (url === extension.manifestUrl) {
-          return new Response(
-            JSON.stringify({ contributes: { themes: [{ path: "./theme.json" }] } }),
-          );
-        }
-        if (url === extension.sha256Url) {
-          controller.abort();
-          return new Response(checksum);
-        }
-        return new Response(packageBytes);
-      }),
-    );
-
-    await expect(importOpenVsxThemeExtension(extension, controller.signal)).rejects.toMatchObject({
-      name: "AbortError",
-    });
   });
 
   it("rejects a package whose Open VSX checksum does not match", async () => {

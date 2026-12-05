@@ -2,42 +2,44 @@ import {
   alternateComposerDispatchAction,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { msg, type Msg } from "gt-react-native";
+
+import { m, type MessageResolver } from "../../i18n/messages";
 
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 
 export interface ComposerSendPresentation {
   readonly label: string;
-  readonly icon: "arrow.up" | "checkmark" | "list.number" | "arrow.turn.left.up";
-  /** What a plain tap does while a turn runs, or null when the turn is idle. */
+  readonly icon:
+    | "arrow.up"
+    | "tray.and.arrow.up"
+    | "checkmark"
+    | "list.number"
+    | "arrow.turn.left.up";
   readonly action: ActiveTurnComposerAction | null;
-  /** What the long-press menu and the Command chord do instead. */
   readonly alternate: ActiveTurnComposerAction | null;
-  /** The follow-up menu is meaningless outside a running turn or during an edit. */
   readonly offersFollowUpChoice: boolean;
 }
 
-const ACTION_LABEL: Record<ActiveTurnComposerAction, string> = {
-  queue: "Queue",
-  steer: "Steer",
-  restart: "Restart",
+const ACTION_LABEL: Record<ActiveTurnComposerAction, string | Msg> = {
+  queue: msg({ context: "verb, sends the message after the current turn" })`Queue`,
+  steer: msg({ context: "verb, sends the message into the running turn" })`Steer`,
+  restart: msg({ context: "verb, restarts the turn with the message" })`Restart`,
 };
 
-/**
- * What the composer's primary button says and does. Steering is only offered
- * when the provider can actually steer the live turn, so the button never
- * promises something the server would have to silently downgrade.
- */
-export function resolveComposerSendPresentation(input: {
-  readonly editingQueuedMessage: boolean;
-  readonly running: boolean;
-  readonly canSteer: boolean;
-  readonly followUpBehavior: FollowUpBehavior;
-  /** Outbox reasons the send waits rather than leaving immediately. */
-  readonly deliveryDeferred: boolean;
-}): ComposerSendPresentation {
+export function resolveComposerSendPresentation(
+  input: {
+    readonly editingQueuedMessage: boolean;
+    readonly running: boolean;
+    readonly canSteer: boolean;
+    readonly followUpBehavior: FollowUpBehavior;
+    readonly deliveryDeferred: boolean;
+  },
+  resolve: MessageResolver = m,
+): ComposerSendPresentation {
   if (input.editingQueuedMessage) {
     return {
-      label: "Update queued message",
+      label: resolve(msg("Update queued message")),
       icon: "checkmark",
       action: null,
       alternate: null,
@@ -46,19 +48,19 @@ export function resolveComposerSendPresentation(input: {
   }
   if (!input.running) {
     return {
-      label: input.deliveryDeferred ? "Queue" : "Send",
-      icon: "arrow.up",
+      label: input.deliveryDeferred
+        ? resolve(ACTION_LABEL.queue)
+        : resolve(msg({ context: "verb, sends the message" })`Send`),
+      icon: input.deliveryDeferred ? "tray.and.arrow.up" : "arrow.up",
       action: null,
       alternate: null,
       offersFollowUpChoice: false,
     };
   }
-  // Without steering support the choice collapses: every follow-up queues, so
-  // offering a menu with one usable entry would be noise.
   const action: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
   const alternate = alternateComposerDispatchAction(action);
   return {
-    label: ACTION_LABEL[action],
+    label: resolve(ACTION_LABEL[action]),
     icon: action === "steer" ? "arrow.turn.left.up" : "list.number",
     action,
     alternate: input.canSteer ? alternate : null,

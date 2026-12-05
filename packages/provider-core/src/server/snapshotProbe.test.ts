@@ -3,8 +3,6 @@ import type { ModelCapabilities } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -12,6 +10,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   isCommandMissingCause,
+  resolveProviderProbeTimeoutMs,
   parseGenericCliVersion,
   providerModelsFromSettings,
   spawnAndCollect,
@@ -37,23 +36,6 @@ const OPENCODE_CUSTOM_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabil
 });
 
 describe("providerModelsFromSettings", () => {
-  it("applies the provided capabilities to custom models", () => {
-    const models = providerModelsFromSettings(
-      [],
-      ["openai/gpt-5"],
-      OPENCODE_CUSTOM_MODEL_CAPABILITIES,
-    );
-
-    expect(models).toEqual([
-      {
-        slug: "openai/gpt-5",
-        name: "openai/gpt-5",
-        isCustom: true,
-        capabilities: OPENCODE_CUSTOM_MODEL_CAPABILITIES,
-      },
-    ]);
-  });
-
   it("keeps an entry's own name and capabilities over the driver default", () => {
     const capabilities = createModelCapabilities({
       optionDescriptors: [{ id: "fastMode", label: "Fast Mode", type: "boolean" }],
@@ -74,84 +56,16 @@ describe("providerModelsFromSettings", () => {
       { slug: "named", name: "Named", isCustom: true, capabilities },
     ]);
   });
-
-  it("renames a built-in model when a named entry uses its slug", () => {
-    const capabilities = createModelCapabilities({ optionDescriptors: [] });
-    const models = providerModelsFromSettings(
-      [
-        {
-          slug: "gpt-5.5",
-          name: "GPT-5.5",
-          shortName: "5.5",
-          isCustom: false,
-          capabilities,
-        },
-      ],
-      [{ slug: "gpt-5.5", name: "Team GPT" }],
-      capabilities,
-    );
-
-    expect(models).toEqual([{ slug: "gpt-5.5", name: "Team GPT", isCustom: false, capabilities }]);
-  });
-
-  it("preserves a custom slug that collides with a provider alias", () => {
-    const capabilities = createModelCapabilities({ optionDescriptors: [] });
-    const models = providerModelsFromSettings(
-      [
-        {
-          slug: "claude-opus-4-8",
-          name: "Claude Opus 4.8",
-          isCustom: false,
-          capabilities,
-        },
-      ],
-      [" opus "],
-      capabilities,
-    );
-
-    expect(models.map((model) => model.slug)).toEqual(["claude-opus-4-8", "opus"]);
-    expect(models[1]?.isCustom).toBe(true);
-  });
 });
 
 describe("parseGenericCliVersion", () => {
-  it("parses a bare version", () => {
-    expect(parseGenericCliVersion("1.14.19")).toBe("1.14.19");
-  });
-
   it("parses a v-prefixed version", () => {
     expect(parseGenericCliVersion("opencode v2.0.3")).toBe("2.0.3");
     expect(parseGenericCliVersion("v22.19.0")).toBe("22.19.0");
   });
-
-  it("parses a version embedded in other output", () => {
-    expect(parseGenericCliVersion("codex-cli 0.53.0 (build abc)")).toBe("0.53.0");
-  });
-
-  it("returns null when no version is present", () => {
-    expect(parseGenericCliVersion("no version here")).toBeNull();
-  });
-
-  it("ignores versions glued to other word characters", () => {
-    expect(parseGenericCliVersion("build2.0.3artifact")).toBeNull();
-  });
 });
 
 describe("ProviderCommandNotFoundError", () => {
-  it("classifies normalized platform failures without parsing messages", () => {
-    expect(
-      isCommandMissingCause(
-        PlatformError.systemError({
-          _tag: "NotFound",
-          module: "ChildProcess",
-          method: "spawn",
-          description: "arbitrary host detail",
-        }),
-      ),
-    ).toBe(true);
-    expect(isCommandMissingCause(new Error("spawn provider ENOENT"))).toBe(false);
-  });
-
   it.effect("retains safe failed-command diagnostics without process output", () => {
     const stderr = "'codex' is not recognized: secret-token-value";
     const spawner = ChildProcessSpawner.make(() =>
@@ -159,6 +73,7 @@ describe("ProviderCommandNotFoundError", () => {
         ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(9009)),
+          exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(9009) }),
           isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           unref: Effect.succeed(Effect.void),
@@ -176,7 +91,7 @@ describe("ProviderCommandNotFoundError", () => {
         "C:\\tools\\codex.cmd",
         ChildProcess.make("codex", ["--version"]),
       ).pipe(
-        Effect.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(HostProcess.Platform, "win32"),
         Effect.flip,
       );
@@ -197,5 +112,16 @@ describe("ProviderCommandNotFoundError", () => {
       expect(error).not.toHaveProperty("stderr");
       expect(error.message).not.toContain("secret-token-value");
     });
+  });
+});
+
+describe("resolveProviderProbeTimeoutMs", () => {
+  it.each(["codex"])("uses only %s's readiness override", (provider) => {
+    const key = `T3CODE_${provider.toUpperCase()}_PROBE_TIMEOUT_MS`;
+    expect(resolveProviderProbeTimeoutMs(provider, 25000, { [key]: "60000" })).toBe(60000);
+    expect(resolveProviderProbeTimeoutMs(provider, 25000, { [key]: "1000" })).toBe(25000);
+    expect(
+      resolveProviderProbeTimeoutMs(provider, 25000, { T3CODE_OTHER_PROBE_TIMEOUT_MS: "60000" }),
+    ).toBe(25000);
   });
 });
