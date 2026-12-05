@@ -5,8 +5,10 @@ import type {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -58,6 +60,10 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
+
+const decodeTokenEmail = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.String })),
+);
 
 const WINDOWS: Record<
   string,
@@ -124,6 +130,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const caBundlePath = yield* resolveAntigravityCaBundle(
     yield* HostProcess.Platform,
@@ -136,6 +143,21 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     ".gemini",
     "antigravity-cli",
     "antigravity-oauth-token",
+  );
+
+  // Each sign-in stores its own tokens, so only the Google account merges instances' limits.
+  const accountFingerprint = fs.readFileString(usageTokenPath).pipe(
+    Effect.map((token) =>
+      Option.getOrUndefined(decodeTokenEmail(token))?.id_token_email.trim().toLowerCase(),
+    ),
+    Effect.flatMap((email) =>
+      email
+        ? digest
+            .digest(Digest.sha256, new TextEncoder().encode(`antigravity\0${email}`))
+            .pipe(Effect.map(Hex.encode))
+        : Effect.undefined,
+    ),
+    Effect.orElseSucceed(() => undefined),
   );
 
   const read = Effect.gen(function* () {
@@ -184,7 +206,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       ],
       { concurrency: "unbounded" },
     );
-    if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
+    if (Number(exitCode) === 0) {
+      const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
+      const credentialFingerprint = yield* accountFingerprint;
+      return credentialFingerprint ? { ...limits, credentialFingerprint } : limits;
+    }
     if (/please sign in/i.test(stderr.text)) {
       return makeUnavailableUsageLimits({
         checkedAt,
