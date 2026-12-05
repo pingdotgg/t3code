@@ -13,10 +13,9 @@ export function sidebarRowItemFlexClassName(token: SidebarRowToken, titleStretch
     case "spacer":
       return "min-w-0 flex-1";
     case "title":
-      // A crowded line still leaves the title a few characters. The title box hugs its text, so a
-      // right-to-left title still starts at the row's left edge and keeps its clamp ellipsis.
+      // A crowded line still leaves the title a few characters.
       return titleStretches
-        ? "min-w-12 max-w-max basis-0 grow-[100] mr-auto"
+        ? "min-w-12 basis-0 grow-[100]"
         : "min-w-12 max-w-max basis-0 grow-[100]";
     case "projectName":
       return SHARED_TEXT_CLASS_NAME;
