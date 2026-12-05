@@ -180,6 +180,7 @@ const layerDesktopClientSettings = Layer.mock(DesktopClientSettings.DesktopClien
 
 const layerElectronApp = Layer.mock(ElectronApp.ElectronApp)({
   quit: Effect.void,
+  hide: Effect.void,
 });
 
 const layerDesktopAssets = Layer.succeed(DesktopAssets.DesktopAssets, {
@@ -1895,6 +1896,52 @@ describe("DesktopWindow", () => {
         assert.equal(yield* Ref.get(createCount), 1);
         assert.equal(fakeWindow.send.mock.calls.length, 0);
         assert.equal(onReveal.mock.calls.length, 0);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("restores saved maximized state on the first activation after a quiet relaunch", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const operations: Array<string> = [];
+      fakeWindow.maximize.mockImplementation(() => {
+        operations.push("maximize");
+      });
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount,
+        mainWindow,
+        desktopSettings: {
+          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+          mainWindowMaximized: true,
+        },
+        onReveal: () => {
+          operations.push("reveal");
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        const state = yield* DesktopState.DesktopState;
+        yield* Ref.set(state.suppressInitialReveal, true);
+
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        fakeWindow.windowListeners.get("ready-to-show")?.();
+        yield* Effect.promise(() => Promise.resolve());
+
+        assert.isFalse(yield* Ref.get(state.suppressInitialReveal));
+        assert.deepEqual(operations, []);
+        assert.equal(fakeWindow.maximize.mock.calls.length, 0);
+
+        yield* desktopWindow.activate;
+        assert.deepEqual(operations, ["maximize", "reveal"]);
+        assert.equal(fakeWindow.maximize.mock.calls.length, 1);
+
+        yield* desktopWindow.activate;
+        assert.deepEqual(operations, ["maximize", "reveal", "reveal"]);
+        assert.equal(fakeWindow.maximize.mock.calls.length, 1);
       }).pipe(Effect.provide(layer));
     }),
   );

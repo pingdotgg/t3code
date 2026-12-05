@@ -418,9 +418,20 @@ export const make = Effect.gen(function* () {
   const runPromise = Effect.runPromiseWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
-  const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
-    Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
-  );
+  const pendingMainMaximizes = new WeakSet<Electron.BrowserWindow>();
+  const revealMain = Effect.fn("desktop.window.revealMain")(function* (
+    window: Electron.BrowserWindow,
+  ) {
+    const pendingReveal = pendingMainReveals.get(window);
+    if (pendingReveal !== undefined) {
+      yield* pendingReveal;
+      return;
+    }
+    if (pendingMainMaximizes.delete(window) && !window.isDestroyed()) {
+      window.maximize();
+    }
+    yield* electronWindow.reveal(window);
+  });
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
   let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
 
@@ -1063,6 +1074,9 @@ export const make = Effect.gen(function* () {
       pendingMainReveals.delete(window);
       window.webContents.setBackgroundThrottling(true);
       if (yield* Ref.getAndSet(desktopState.suppressInitialReveal, false)) {
+        if (persistedSettings.mainWindowMaximized) {
+          pendingMainMaximizes.add(window);
+        }
         if (environment.platform === "darwin") {
           yield* electronApp.hide;
         }
