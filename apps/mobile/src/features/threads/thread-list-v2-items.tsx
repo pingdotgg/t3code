@@ -84,6 +84,8 @@ import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import {
   THREAD_LIST_V2_SETTLED_PAGE_COUNT,
   threadListV2ShowMoreAccessibilityLabel,
+  type ThreadListV2ProjectFolderListItem,
+  type ThreadListV2ThreadListItem,
   resolveThreadListV2SnoozeGateExpiryMs,
   resolveThreadListV2SnoozeMenuSelection,
   resolveThreadListV2SnoozePresets,
@@ -108,6 +110,7 @@ import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import {
+  resolveSidebarRowLayout,
   resolveSidebarRowLines,
   type SidebarRowLayout,
   type SidebarRowToken,
@@ -194,6 +197,16 @@ const DONE_STATUS_LABEL: StatusLabel = {
   className: "text-adaptive-emerald-700-300",
   iconTintClassName: "accent-adaptive-emerald-700-300",
 };
+
+const FOLDER_STATUS_DOT_CLASS = {
+  approval: "bg-warning-foreground",
+  input: "bg-warning-foreground",
+  request: "bg-warning-foreground",
+  limited: "bg-warning-foreground",
+  failed: "bg-danger-foreground",
+  unread: "bg-adaptive-emerald-600-400",
+  working: "bg-adaptive-sky-600-400",
+} satisfies Record<NonNullable<ThreadListV2ProjectFolderListItem["hiddenStatus"]>, string>;
 
 // DM Sans has no tabular figures, so a ticking timer in it reflows the row every second.
 const TABULAR_DURATION_STYLE = {
@@ -504,6 +517,72 @@ export const ThreadListV2SettledShelfHeader = memo(function ThreadListV2SettledS
   props: ThreadListV2ShelfHeaderProps,
 ) {
   return <ThreadListV2ShelfHeader {...props} kind="settled" />;
+});
+
+export const ThreadListV2ProjectFolder = memo(function ThreadListV2ProjectFolder(props: {
+  readonly item: ThreadListV2ProjectFolderListItem;
+  readonly pane: "screen" | "sidebar";
+  readonly onToggle: (projectKey: string) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { count, expanded, hiddenStatus, project, projectKey, title } = props.item;
+  const sidebar = props.pane === "sidebar";
+  const tint = sidebar ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
+  const label = expanded || count === 0 ? title : gt`${{ label: title }} (${{ count }})`;
+  const statusMessage =
+    hiddenStatus === "unread"
+      ? DONE_STATUS_LABEL.label
+      : hiddenStatus === null
+        ? null
+        : STATUS_LABEL_BY_STATUS[hiddenStatus]?.label;
+  const statusLabel =
+    hiddenStatus === "working"
+      ? gt({ context: "thread status" })`Working`
+      : statusMessage
+        ? m(statusMessage)
+        : null;
+  return (
+    <Pressable
+      accessibilityLabel={statusLabel === null ? label : `${label}, ${statusLabel}`}
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      className={cn(
+        "min-h-[44px] flex-row items-center gap-2 active:opacity-60",
+        sidebar ? "px-3" : "px-5",
+      )}
+      onPress={() => props.onToggle(projectKey)}
+    >
+      <ProjectFavicon
+        environmentId={project.environmentId}
+        faviconPath={project.faviconPath}
+        open={expanded}
+        projectIcon={project.projectIcon}
+        projectTitle={project.title}
+        size={16}
+        workspaceRoot={project.workspaceRoot}
+      />
+      <Text
+        className={cn(
+          "min-w-0 flex-1 text-sm font-t3-medium",
+          sidebar ? "text-drawer-foreground" : "text-foreground",
+        )}
+        numberOfLines={1}
+      >
+        {label}
+      </Text>
+      {hiddenStatus !== null && (
+        <View
+          className={cn("size-1.5 shrink-0 rounded-full", FOLDER_STATUS_DOT_CLASS[hiddenStatus])}
+        />
+      )}
+      <SymbolView
+        name={expanded ? "chevron.down" : "chevron.right"}
+        size={10}
+        tintColorClassName={tint}
+      />
+    </Pressable>
+  );
 });
 
 export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(props: {
@@ -870,9 +949,31 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 });
 
+const FOLDER_ROW_LAYOUTS = {
+  "single-line": resolveSidebarRowLayout(
+    {},
+    {
+      top: ["title:truncate", "pullRequest", "time"],
+      middle: [],
+      bottom: [],
+      hidden: [],
+    },
+  ),
+  "two-line": resolveSidebarRowLayout(
+    {},
+    {
+      top: ["title:truncate", "time"],
+      middle: [],
+      bottom: ["environment:wide", "branch:wide", "spacer", "pullRequest", "agents"],
+      hidden: [],
+    },
+  ),
+};
+
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly thread: EnvironmentThreadShell;
   readonly variant: "card" | "slim";
+  readonly folderRow?: ThreadListV2ThreadListItem["folderRow"];
   readonly hasQueuedMessages?: boolean;
   readonly snoozed?: boolean;
   readonly pinned?: boolean;
@@ -944,6 +1045,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     thread,
     variant,
     rowLayout,
+    folderRow,
     onSelectThread,
     onOpenThreadPullRequests,
     onDeleteThread,
@@ -1045,7 +1147,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : null;
   const baseAccessibilityLabel = threadListV2RowAccessibilityLabel(
     {
-      title: thread.title,
+      title:
+        folderRow === "two-line"
+          ? [thread.title, props.environmentLabel, thread.branch].filter(Boolean).join(", ")
+          : thread.title,
       variant,
       woke: !pendingSync && showsWoke,
       statusLabel: pendingSync ? undefined : (statusLabel?.label ?? undefined),
@@ -1649,9 +1754,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
-      layout={rowLayout}
+      layout={folderRow ? FOLDER_ROW_LAYOUTS[folderRow] : rowLayout}
       error={
-        showsError
+        showsError && !folderRow
           ? {
               text: thread.runtime?.lastError ?? "",
               className: selected
@@ -1773,10 +1878,22 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         style={rowAppearance.cardStyle}
       >
         {sidebarPane ? (
-          fadedCardContent
+          folderRow ? (
+            <View className="min-h-6 justify-center pl-[18px]">{fadedCardContent}</View>
+          ) : (
+            fadedCardContent
+          )
         ) : (
           <View>
-            <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{fadedCardContent}</View>
+            <View
+              className={cn(
+                THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
+                folderRow && "pl-[18px]",
+                folderRow === "single-line" && "min-h-[44px] justify-center",
+              )}
+            >
+              {fadedCardContent}
+            </View>
             {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
               <View className="ml-5 h-px bg-border-subtle" />
             ) : null}

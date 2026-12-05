@@ -13396,5 +13396,11 @@
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
       }
     ]
-  ]
+  ],
+  "9d32746c0e493ffb": "Beta",
+  "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
+  "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
+  "6601877529f4e924": "Mapprader på två rader",
+  "56b3ec0ed2a93d48": "Visa trådar i mappar på två rader: titeln, sedan gren, pull request och agent.",
+  "2a3a1fa965c0e9b5": "Det enkla sidofältet i Labs har inget avsnitt Arbetar."
 }

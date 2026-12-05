@@ -14591,5 +14591,11 @@
         "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
       }
     ]
-  ]
+  ],
+  "9d32746c0e493ffb": "Beta",
+  "ccc1e5c173b087a2": "Nudny pasek boczny (grupuj według projektu)",
+  "305873990baf4738": "Grupuj wątki na pasku bocznym w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
+  "6601877529f4e924": "Dwuwierszowe wiersze folderów",
+  "56b3ec0ed2a93d48": "Pokazuj wątki w folderach w dwóch wierszach: tytuł, a pod nim gałąź, pull request i agent.",
+  "2a3a1fa965c0e9b5": "Nudny pasek boczny w Laboratorium nie ma sekcji Działające."
 }

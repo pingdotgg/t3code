@@ -13538,5 +13538,11 @@
         "other": ["Intentó revisar los servidores MCP ", ["count"], " veces"]
       }
     ]
-  ]
+  ],
+  "9d32746c0e493ffb": "Beta",
+  "ccc1e5c173b087a2": "Barra lateral simple (agrupar por proyecto)",
+  "305873990baf4738": "Agrupa los hilos de la barra lateral en carpetas de proyecto. Los hilos fijados quedan arriba, y Pospuestos y Resueltos quedan debajo de las carpetas.",
+  "6601877529f4e924": "Filas de carpeta en dos líneas",
+  "56b3ec0ed2a93d48": "Muestra los hilos de las carpetas en dos líneas: el título y, debajo, la rama, la pull request y el agente.",
+  "2a3a1fa965c0e9b5": "La barra lateral simple de Experimentos no tiene sección En curso."
 }
