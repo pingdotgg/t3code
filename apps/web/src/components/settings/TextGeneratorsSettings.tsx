@@ -12,7 +12,7 @@ import { AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { CheckIcon, MoreVertical, PlusIcon, ServerIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
@@ -319,6 +319,13 @@ function TextGeneratorWizard({
     ? textGeneratorDisplayName(config.value, messages)
     : messages(preset.label);
 
+  // A check still running when the wizard closes must not save what the user cancelled.
+  const closed = useRef(false);
+  const close = () => {
+    closed.current = true;
+    onClose();
+  };
+
   const connect = async () => {
     if (!canConnect || checking) return;
     const id = savedId ?? newId(preset);
@@ -326,6 +333,7 @@ function TextGeneratorWizard({
     setCheckError(null);
     // The form is disabled while this runs, so the checked config is the one saved below.
     const result = await checkTextGeneratorConfig(environmentId, id, config.value);
+    if (closed.current) return;
     setChecking(false);
     if ("error" in result) {
       setCheckError(result.error);
@@ -341,7 +349,7 @@ function TextGeneratorWizard({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) close();
       }}
     >
       <WizardPopup>
@@ -514,7 +522,7 @@ function TextGeneratorWizard({
         >
           {step === 0 ? (
             <>
-              <Button variant="outline" onClick={onClose}>
+              <Button variant="outline" onClick={close}>
                 <T>Cancel</T>
               </Button>
               <Button type="submit" form={formId} disabled={!canConnect || checking}>
@@ -524,7 +532,7 @@ function TextGeneratorWizard({
             </>
           ) : (
             // Connect's button unmounts here; without this, focus lands on the step list.
-            <Button autoFocus onClick={onClose}>
+            <Button autoFocus onClick={close}>
               <T>Done</T>
             </Button>
           )}
