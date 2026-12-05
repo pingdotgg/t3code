@@ -758,6 +758,8 @@ function PullRequestCodeTab({
   // A failed refetch keeps showing the cached page, which may predate the head it is tagged with.
   const diffFresh = !diffQuery.isPending && diffQuery.error === null;
   const latestHeadSha = detail.headSha;
+  // A tab with a stale head would move comments back; moving each once breaks the cross-tab loop.
+  const movedCommentIds = useRef(new Set<string>());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves persisted comments to a newer head once their file's loaded diff proves the lines unchanged
   useEffect(() => {
     if (commit !== null || !diffFresh || latestHeadSha === undefined) return;
@@ -766,8 +768,10 @@ function PullRequestCodeTab({
       latestHeadSha,
       fileHeadShas,
       sourceFileVersions,
-    );
-    if (moved.length > 0) moveComments(reviewKey, moved, latestHeadSha);
+    ).filter((id) => !movedCommentIds.current.has(id));
+    if (moved.length === 0) return;
+    for (const id of moved) movedCommentIds.current.add(id);
+    moveComments(reviewKey, moved, latestHeadSha);
   }, [
     commit,
     diffFresh,
@@ -777,6 +781,7 @@ function PullRequestCodeTab({
     sourceFileVersions,
     moveComments,
     reviewKey,
+    movedCommentIds,
   ]);
   const withheldResults = useAtomValue(
     withheldFileDiffsAtom(
