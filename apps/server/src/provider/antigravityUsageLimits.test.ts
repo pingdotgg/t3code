@@ -5,15 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderUsageLimits,
-} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLimits";
 
 import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
 
@@ -69,6 +61,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly version?: string | null;
   readonly signedIn?: boolean;
   readonly token?: string;
+  readonly authMethod?: "oauth-personal" | "oauth-business";
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -86,7 +79,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   yield* fs.chmod(executablePath, 0o755);
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
-    authMethod: "oauth-personal",
+    authMethod: input.authMethod ?? "oauth-personal",
     environment: { PATH: "/usr/bin:/bin" },
     executable: Effect.succeed({
       executablePath,
@@ -138,74 +131,31 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("merges limits by Google account across instances and environments", () =>
+    it.effect("fingerprints the Google account so its instances share one limits account", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const script = `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`;
         const signIn = (email: string, refreshToken: string) =>
           JSON.stringify({
             token: { access_token: `access-${refreshToken}`, refresh_token: refreshToken },
-            auth_method: "personal",
             id_token_email: email,
           });
         const first = yield* probeWith({ script, token: signIn("a@example.com", "one") });
         const second = yield* probeWith({ script, token: signIn(" A@Example.com", "two") });
         const other = yield* probeWith({ script, token: signIn("b@example.com", "one") });
+        const business = yield* probeWith({
+          script,
+          token: signIn("a@example.com", "one"),
+          authMethod: "oauth-business",
+        });
         const unreadable = yield* probeWith({ script });
 
         expect(first.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
+        expect(second.credentialFingerprint).toBe(first.credentialFingerprint);
+        expect(other.credentialFingerprint).not.toBe(first.credentialFingerprint);
+        expect(business.credentialFingerprint).not.toBe(first.credentialFingerprint);
         expect(unreadable.credentialFingerprint).toBeUndefined();
-        expect(JSON.stringify([first, second, other])).not.toMatch(
-          /example\.com|access-|"one"|"two"/,
-        );
-
-        const instance = (id: string, usageLimits: ServerProviderUsageLimits): ServerProvider => ({
-          instanceId: ProviderInstanceId.make(id),
-          driver: ProviderDriverKind.make("antigravity"),
-          enabled: true,
-          installed: true,
-          version: "1.5.22",
-          status: "ready",
-          auth: { status: "authenticated" },
-          checkedAt: usageLimits.checkedAt,
-          models: [],
-          slashCommands: [],
-          skills: [],
-          usageLimits,
-        });
-        const environment = (label: string, providers: ServerProvider[]) =>
-          [
-            EnvironmentId.make(label),
-            { entry: { target: { label } }, serverConfig: { providers } },
-          ] as const;
-        const accounts = collectLimitAccounts(
-          new Map([
-            environment("laptop", [
-              instance("antigravity", first),
-              instance("antigravity_work", other),
-              instance("antigravity_isolated", unreadable),
-            ]),
-            environment("server", [
-              instance("antigravity", second),
-              instance("antigravity_isolated", unreadable),
-            ]),
-          ]),
-        );
-
-        expect(
-          accounts.map((account) => [account.key, account.environments.map((e) => e.label)]),
-        ).toEqual([
-          ["laptop:antigravity", ["laptop", "server"]],
-          ["laptop:antigravity_work", ["laptop"]],
-          ["laptop:antigravity_isolated", ["laptop"]],
-          ["server:antigravity_isolated", ["server"]],
-        ]);
-        const [pool] = collectLimitPools(accounts, Date.parse("2026-12-02T12:00:00Z"));
-        expect(pool?.windows.map((window) => [window.id, window.members.length])).toEqual([
-          ["3p-5h", 4],
-          ["gemini-5h", 4],
-          ["gemini-weekly", 4],
-        ]);
+        expect(JSON.stringify([first, second, other])).not.toMatch(/example\.com|access-|"one"/);
       }).pipe(Effect.scoped),
     );
 

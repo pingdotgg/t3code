@@ -146,6 +146,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   );
 
   // Each sign-in stores its own tokens, so only the Google account merges instances' limits.
+  // Personal and business sign-ins of one account are not known to share a quota, so they stay apart.
   const accountFingerprint = fs.readFileString(usageTokenPath).pipe(
     Effect.map((token) =>
       Option.getOrUndefined(decodeTokenEmail(token))?.id_token_email.trim().toLowerCase(),
@@ -153,7 +154,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     Effect.flatMap((email) =>
       email
         ? digest
-            .digest(Digest.sha256, new TextEncoder().encode(`antigravity\0${email}`))
+            .digest(
+              Digest.sha256,
+              new TextEncoder().encode(`antigravity\0${input.authMethod}\0${email}`),
+            )
             .pipe(Effect.map(Hex.encode))
         : Effect.undefined,
     ),
