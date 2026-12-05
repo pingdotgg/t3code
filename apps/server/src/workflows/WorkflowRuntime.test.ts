@@ -406,6 +406,65 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+// A rescan loads a file again only when it or a helper it imports changed, so a load that fails
+// on a missing helper must count that helper as imported for its creation to be seen.
+it.live("a load that cannot find a helper counts it among the files it imports", () =>
+  Effect.gen(function* () {
+    const { at, fileSystem } = yield* setup();
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    yield* fileSystem.writeFileString(
+      at("demo.ts"),
+      'import { value } from "./helpers/value.ts";\nT3.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(value));\n',
+    );
+    const twice = `
+      import * as NodeFS from "node:fs";
+      import * as NodePath from "node:path";
+      import * as NodeServices from "@effect/platform-node/NodeServices";
+      import * as Effect from "effect/Effect";
+      import { loadDefinitions } from ${JSON.stringify(new URL("./WorkflowRuntime.ts", import.meta.url).href)};
+      const file = process.argv.at(-1);
+      const helpers = NodePath.join(NodePath.dirname(file), "helpers");
+      const program = Effect.gen(function* () {
+        const missing = new Set();
+        const failed = yield* loadDefinitions(file, 1, missing).pipe(Effect.flip);
+        NodeFS.mkdirSync(helpers);
+        NodeFS.writeFileSync(NodePath.join(helpers, "value.ts"), 'export const value = "ready";\\n');
+        const found = new Set();
+        const loaded = yield* loadDefinitions(file, 2, found);
+        return [
+          failed._tag,
+          [...missing].map((path) => NodePath.relative(NodePath.dirname(file), path)),
+          [...found].map((path) => NodePath.relative(NodePath.dirname(file), path)),
+          loaded.length,
+        ];
+      });
+      console.log(JSON.stringify(await Effect.runPromise(Effect.provide(program, NodeServices.layer))));
+    `;
+    const child = yield* spawner.spawn(
+      ChildProcess.make(process.execPath, ["--input-type=module", "--eval", twice, at("demo.ts")], {
+        cwd: import.meta.dirname,
+      }),
+    );
+    const [stdout, stderr] = yield* Effect.all(
+      [
+        child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+        child.stderr.pipe(Stream.decodeText(), Stream.mkString),
+      ],
+      { concurrency: "unbounded" },
+    );
+    assert.equal(
+      stdout.trim(),
+      JSON.stringify([
+        "WorkflowDefinitionsLoadError",
+        ["helpers/value.ts"],
+        ["helpers/value.ts"],
+        1,
+      ]),
+      stderr,
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "a reload does not wait for an agent that is still at work, and its step ends with the turn",
   () =>
