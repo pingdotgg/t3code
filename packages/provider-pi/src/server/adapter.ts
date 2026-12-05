@@ -1417,9 +1417,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
       });
 
-      const cancelPrompt = Effect.fn("PiAdapter.cancelPrompt")(function* (
+      const cancelNativePrompt = Effect.fn("PiAdapter.cancelNativePrompt")(function* (
         pending: PendingPiPrompt,
-        resolvedAt: DateTime.Utc,
       ) {
         if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
         yield* connection
@@ -1429,6 +1428,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             cancelled: true,
           })
           .pipe(Effect.ignore);
+      });
+
+      const cancelPrompt = Effect.fn("PiAdapter.cancelPrompt")(function* (
+        pending: PendingPiPrompt,
+        resolvedAt: DateTime.Utc,
+      ) {
+        yield* cancelNativePrompt(pending);
         pending.runtimeRequest = {
           ...pending.runtimeRequest,
           status: "cancelled",
@@ -3182,7 +3188,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               DateTime.toEpochMillis(answeredAt) >= pending.expiresAt
             ) {
               pendingPrompts.delete(String(requestInput.requestId));
-              yield* cancelPrompt(pending, answeredAt);
+              // T3 already saved this answer; the delivery failure reports it without erasing the card.
+              yield* cancelNativePrompt(pending);
               return yield* protocolError(
                 `Pi extension request ${requestInput.requestId} has expired`,
               );
