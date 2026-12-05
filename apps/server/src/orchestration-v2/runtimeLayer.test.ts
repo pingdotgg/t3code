@@ -13399,7 +13399,94 @@ it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (
         ["user_message", "run_interrupt_request", "run_interrupt_result"],
       );
       assert.deepEqual(interrupted.providerTurns, []);
-      assert.isFalse(yield* effectWorker.runOnce());
+      // Only the rollback-point capture remains; no provider turn starts.
+      yield* effectWorker.drain();
+      assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).providerTurns, []);
+    }),
+  );
+
+  it.effect("a first prompt stopped before provider start keeps a thread-start checkpoint", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const projectId = ProjectId.make("runtime-layer-unsent-edit-project");
+      const threadId = ThreadId.make("runtime-layer-unsent-edit-thread");
+
+      yield* projects.create({
+        commandId: CommandId.make("runtime-layer-unsent-edit-project-create"),
+        projectId,
+        title: "Unsent edit project",
+        workspaceRoot: "/tmp/runtime-layer-unsent-edit-project",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-unsent-edit-create"),
+        threadId,
+        projectId,
+        title: "Unsent edit",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-unsent-edit-message"),
+        threadId,
+        messageId: MessageId.make("runtime-layer-unsent-edit-message"),
+        text: "Stopped while the provider was starting.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      assert.equal(run.status, "starting");
+
+      yield* threadManagement.interruptThread({
+        projectId,
+        commandId: CommandId.make("runtime-layer-unsent-edit-interrupt"),
+        threadId,
+        runId: run.id,
+      });
+      yield* effectWorker.drain();
+
+      // The web offers "Edit from here" on the first prompt only when this baseline exists.
+      const { checkpoints } = yield* orchestrator.getThreadProjection(threadId);
+      const baseline = checkpoints.find(
+        (checkpoint) => checkpoint.ordinalWithinScope === 0 && checkpoint.appRunOrdinal === null,
+      );
+      assert.isDefined(baseline);
+
+      // The provider never started, so it has no conversation to rewind.
+      const rollbackThread = vi.fn(() => Effect.die("no provider conversation to roll back"));
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const sessionSpy = vi.spyOn(sessions, "open").mockReturnValue(
+        Effect.succeed({
+          rollbackThread,
+        } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
+      const rewindCommandId = CommandId.make("runtime-layer-unsent-edit-rewind");
+      yield* orchestrator.dispatch({
+        type: "checkpoint.rollback",
+        commandId: rewindCommandId,
+        threadId,
+        checkpointId: baseline.id,
+        scopeId: baseline.scopeId,
+        restoreFiles: false,
+      });
+      yield* effectWorker.drain();
+      const rewound = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(rewound.thread.rollbackFailure);
+      assert.equal(rewound.runs[0]?.status, "rolled_back");
+      assert.equal(rollbackThread.mock.calls.length, 0);
     }),
   );
 
