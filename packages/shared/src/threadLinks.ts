@@ -428,9 +428,11 @@ function maskHtmlTags(markdown: string) {
 function parsedLinkSource(markdown: string) {
   const text = maskHtmlTags(markdown);
   // Parse only when an indented line could be code, when a list could end an unclosed fence,
-  // when a footnote or link reference definition may appear, or when a label may exceed the flat scanner.
+  // when a footnote or link reference definition may appear, when an HTML comment may end a paragraph
+  // or hide code markers, or when a label may exceed the flat scanner.
   const scanCode =
     markdown.includes("]:") ||
+    markdown.includes("<!--") ||
     INDENTED_CODE_LINE.test(markdown) ||
     (text !== markdown && FENCE_LIKE_LINE.test(markdown)) ||
     (LIST_ITEM_LINE.test(markdown) && FENCE_LIKE_LINE.test(markdown));
