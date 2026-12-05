@@ -33,6 +33,20 @@ const POPUP_VARIANTS: Record<TooltipVariant, string> = {
   code: "border bg-popover not-dark:bg-clip-padding shadow-md/5 max-w-120 wrap-anywhere text-left font-mono text-[11px] leading-relaxed",
 };
 
+/** apps/web's TooltipPath: a path label that wraps at its directory separators, not mid-name. */
+export const Path = <M>(h: Html.H<M>, path: string) =>
+  h.span
+    .attr("dir", "ltr")
+    .class("whitespace-pre-wrap")
+    .children(
+      Array.from(path.matchAll(/[^\\/]*[\\/]+|[^\\/]+/gu), (segment) =>
+        h.span
+          .key(String(segment.index))
+          .class("inline-block max-w-full align-top")
+          .children(segment[0]),
+      ),
+    );
+
 /**
  * The positioner and popup, drawn only while open (or once `keep` is set), so closed tooltips
  * cost no DOM. The popup fades and scales in through `@starting-style`, and out while the

@@ -31,7 +31,7 @@ export const WithTooltip = <M>(
   tips: Tips<M>,
   options: {
     readonly id: string;
-    readonly label: string;
+    readonly label: string | View.Content<M>;
     readonly side?: "top" | "bottom" | "left" | "right" | undefined;
     readonly sideOffset?: number;
     readonly trigger: (tooltip: Tooltip.TooltipParts) => View.Content<M>;

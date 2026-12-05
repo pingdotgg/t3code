@@ -12,7 +12,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { ListDirectory } from "../../queries/ListDirectory.ts";
 import type { WorkspaceEntry } from "../../services/FilesApi.ts";
-import { LucideIcon, Menu, Spinner } from "../../ui/index.ts";
+import { LucideIcon, Menu, Spinner, Tooltip } from "../../ui/index.ts";
 import { closedTooltip, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { FileTypeIcon } from "../panel/panelIcons.ts";
 
@@ -357,7 +357,7 @@ export const FileBreadcrumbsNoDeps = Html.component({
               .children(
                 WithTooltip(h, tips, {
                   id: `crumb:${crumb.path}`,
-                  label: crumb.path || props.projectName,
+                  label: crumb.path ? Tooltip.Path(h, crumb.path) : props.projectName,
                   trigger: (tooltip) =>
                     // apps/web: a folder crumb opens that folder.
                     !current && props.canNavigateFolder === true
