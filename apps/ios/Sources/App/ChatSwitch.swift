@@ -82,6 +82,7 @@ final class ChatSwitch {
         let item = UIBarButtonItem(primaryAction: barItem.primaryAction, menu: barItem.menu)
         item.accessibilityLabel = barItem.accessibilityLabel
         item.accessibilityIdentifier = barItem.accessibilityIdentifier
+        if #available(iOS 26, *) { item.badge = barItem.badge }
         return item
     }
 

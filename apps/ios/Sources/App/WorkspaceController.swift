@@ -194,27 +194,34 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                                needsAccount: owner.environment.isCloud && owner.needsAccount)
     }
 
-    private func switchDestination(_ pane: WorkspacePair.Pane) -> ChatDestination {
+    private func updateDestination(_ pane: WorkspacePair.Pane, button: ChatSwitch?) {
         let page = pane == .main ? chat : sideChat ?? besideMachine?.chat
-        if let output = page?.navigationController?.topViewController as? TimelineToolController {
+        if let page, let output = page.navigationController?.topViewController as? TimelineToolController {
             var target = destination(pane)
+            if #available(iOS 26, *) {
+                let subtitle = page.headingSubtitle(machine: target.machine, status: target.status)
+                if output.navigationItem.subtitle != subtitle { output.navigationItem.subtitle = subtitle }
+            }
             target.title = output.title ?? target.title
-            return target
+            button?.show(target)
+        } else if let button, let tool = page?.navigationController?.topViewController as? PairedToolPage,
+                  let source = tool.tools.source {
+            var target = destination(source === chat ? .main : .second)
+            target.title = tool.tools.topViewController?.navigationItem.title ?? String(localized: "Workspace tools")
+            button.show(target)
+        } else {
+            button?.show(destination(pane))
         }
-        guard let tool = page?.navigationController?.topViewController as? PairedToolPage,
-              let source = tool.tools.source else { return destination(pane) }
-        var target = destination(source === chat ? .main : .second)
-        target.title = tool.tools.topViewController?.navigationItem.title ?? String(localized: "Workspace tools")
-        return target
     }
 
     func updatePairIndicators() {
         let root = pairedRoot
+        let folded = root.hasChatPair && !root.canShowBesideChat
+        // The main stack can keep its output open after the other pane closes.
+        root.updateDestination(.main, button: folded ? root.returnButton : nil)
         guard root.hasChatPair else { return }
-        if !root.canShowBesideChat {
-            root.secondChatButton.show(root.switchDestination(.second))
-            root.returnButton.show(root.switchDestination(.main))
-        } else if let source = root.pairedTool?.tools.source {
+        root.updateDestination(.second, button: folded ? root.secondChatButton : nil)
+        if !folded, let source = root.pairedTool?.tools.source {
             root.coveredChatButton.show(root.destination(source === root.chat ? .second : .main))
         }
         for page in [root.chat, root.sideChat ?? root.besideMachine?.chat].compactMap({ $0 }) {

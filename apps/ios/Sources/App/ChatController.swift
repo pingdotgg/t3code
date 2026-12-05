@@ -427,7 +427,6 @@ final class ChatController: UIViewController {
             detail.onRead = { [weak self] in
                 if let self { self.workspace?.reading(self) }
             }
-            if #available(iOS 26, *) { detail.navigationItem.subtitle = navigationItem.subtitle ?? environment.name }
             navigationController.pushViewController(detail, animated: true)
             workspace.updatePairIndicators()
             return true
@@ -658,15 +657,18 @@ final class ChatController: UIViewController {
         timeline.display(detail, loading: request)
     }
 
+    func headingSubtitle(machine: String?, status: String?) -> String {
+        [machine, status, project.title, thread?.branch].compactMap { $0 }.joined(separator: " · ")
+    }
+
     func updateHeading() {
         workspace?.updatePairIndicators()
         let title = thread?.title ?? String(localized: "New thread")
-        let branch = thread?.branch.map { " · " + $0 } ?? ""
         let machines = workspace?.sessions?.machines.map(\.environment) ?? []
         let host = machines.count > 1 ? MachineInbox.name(environment, among: machines) : nil
         composer.destination = host
         let status = thread?.isRunning == true ? String(localized: "Working") : nil
-        let subtitle = [host, status, project.title].compactMap { $0 }.joined(separator: " · ") + branch
+        let subtitle = headingSubtitle(machine: host, status: status)
         if detail == nil {
             empty.text = String(localized: "Loading thread…")
             empty.isHidden = thread == nil
