@@ -1,9 +1,13 @@
 // @effect-diagnostics globalTimers:off - Queues an abort as a separate task, as a UI event would be.
 import * as NodeZlib from "node:zlib";
 import * as DateTime from "effect/DateTime";
-import JSZip from "jszip";
+import type JSZipType from "jszip";
+// @ts-expect-error -- jszip does not ship declaration files for its dist subpath
+import JSZipBrowser from "jszip/dist/jszip.min.js";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { boundedZip } from "./boundedZip.ts";
+
+const JSZip = JSZipBrowser as typeof JSZipType;
 
 // Writes each name as raw bytes with no UTF-8 flag, as legacy and macOS archivers do.
 async function zipWithRawNames(entries: ReadonlyArray<readonly [number[], string]>) {
@@ -38,8 +42,8 @@ describe("boundedZip", () => {
       .file("a.txt", "hello".repeat(10_000))
       .generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
     const zip = await JSZip.loadAsync(bytes);
-    const entry = zip.files["a.txt"] as JSZip.JSZipObject & {
-      internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array> & {
+    const entry = zip.files["a.txt"] as JSZipType.JSZipObject & {
+      internalStream(type: "uint8array"): JSZipType.JSZipStreamHelper<Uint8Array> & {
         _worker: { isPaused: boolean; resume(): boolean };
       };
     };
