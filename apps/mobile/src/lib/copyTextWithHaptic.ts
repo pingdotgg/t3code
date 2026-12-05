@@ -2,8 +2,6 @@ import * as Schema from "effect/Schema";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 
-// Android's shared Binder transaction buffer is ~1 MiB and strings parcel as UTF-16 (2 bytes/unit).
-export const ANDROID_CLIPBOARD_MAX_UTF16_BYTES = 512 * 1024;
 const CLIPBOARD_VERIFY_MIN_CHARS = 16 * 1024;
 
 export class CopyTextClipboardWriteError extends Schema.TaggedError<CopyTextClipboardWriteError>()(

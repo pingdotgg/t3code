@@ -34,6 +34,10 @@ import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import {
+  ANDROID_CLIPBOARD_MAX_UTF16_BYTES,
+  FULL_FILE_TEXT_MAX_BYTES,
+} from "@t3tools/client-runtime/file-preview";
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { AudioFilePreview } from "./AudioFilePreview";
 import { EpubFilePreview } from "./EpubFilePreview";
@@ -42,11 +46,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { attachmentTextAtom, noAttachmentText } from "../../lib/attachmentDocument";
-import {
-  ANDROID_CLIPBOARD_MAX_UTF16_BYTES,
-  copyTextWithHaptic,
-  tryCopyTextWithHaptic,
-} from "../../lib/copyTextWithHaptic";
+import { copyTextWithHaptic, tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import type { MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
@@ -92,7 +92,7 @@ import {
   needsWorkspaceFileContents,
 } from "./filePath";
 import { useWorkspaceFileAssetUrlState } from "./workspaceFileAssetUrl";
-import { MOBILE_FULL_FILE_MAX_BYTES, useFullFileText } from "./useFullFileText";
+import { useFullFileText } from "./useFullFileText";
 
 function FilesBrowserHeader(props: {
   readonly projectName: string;
@@ -758,7 +758,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const fullText = useFullFileText({
     environmentId,
     resource:
-      fileData?.truncated === true && fileData.byteLength <= MOBILE_FULL_FILE_MAX_BYTES
+      fileData?.truncated === true && fileData.byteLength <= FULL_FILE_TEXT_MAX_BYTES
         ? fileAttachmentResource
         : null,
     revision: `${fileData?.byteLength ?? 0}:${fileRefreshCount}`,

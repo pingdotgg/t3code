@@ -1,4 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  ANDROID_CLIPBOARD_MAX_UTF16_BYTES,
+  FULL_FILE_TEXT_MAX_BYTES,
+  readFullFileTextResponse,
+} from "@t3tools/client-runtime/file-preview";
 import { ProjectReadFileError, type AssetResource, type ScopedThreadRef } from "@t3tools/contracts";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
@@ -12,6 +17,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 
@@ -24,7 +30,7 @@ import {
 } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { refreshAssetUrl, useAssetUrl } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -33,6 +39,7 @@ import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { alert, confirm, shareFile } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
@@ -268,6 +275,25 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   );
 }
 
+/** The whole file's text past the 1 MB RPC preview, read through its download URL. */
+async function readFullFileText(threadRef: ScopedThreadRef, absolutePath: string) {
+  const url = await refreshAssetUrl(threadRef.environmentId, {
+    _tag: "media-file",
+    threadId: threadRef.threadId,
+    path: absolutePath,
+    disposition: "attachment",
+  });
+  if (url === null) return null;
+  const controller = new AbortController();
+  const response = await fetch(url, {
+    signal: controller.signal,
+    headers: { "Cache-Control": "no-cache" },
+  });
+  return readFullFileTextResponse(response, controller.signal, FULL_FILE_TEXT_MAX_BYTES, () =>
+    controller.abort(),
+  );
+}
+
 /** A text file as highlighted source, Markdown, CSV/TSV table, or SVG vector preview. */
 function TextFile(
   props: FileProps & { readonly kind: "text" | "markdown" | "svg"; readonly line?: number },
@@ -309,6 +335,43 @@ function TextFile(
         })()
       : null;
 
+  const canReadFullText = file !== null && file.byteLength <= FULL_FILE_TEXT_MAX_BYTES;
+  const loadText = async () =>
+    file === null
+      ? null
+      : file.truncated
+        ? canReadFullText
+          ? await readFullFileText(threadRef, absolutePath).catch(() => null)
+          : file.contents
+        : file.contents;
+  const saveOrShare = async () => {
+    const text = await loadText();
+    const failed = () => alert(m(msg("Could not share file")), m(msg("Try again.")));
+    if (text === null) return failed();
+    await shareFile(new TextEncoder().encode(text), props.title).catch(failed);
+  };
+  const copyContents = async () => {
+    const text = await loadText();
+    // Android parcels the clip through a ~1 MiB Binder buffer and drops larger ones silently.
+    const fits =
+      text !== null &&
+      (Platform.OS !== "android" || text.length * 2 <= ANDROID_CLIPBOARD_MAX_UTF16_BYTES);
+    if (fits) {
+      copyText(text);
+      return;
+    }
+    if (!canReadFullText) {
+      alert(m(msg("Could not copy")), m(msg("Try again.")));
+      return;
+    }
+    const share = await confirm({
+      title: m(msg("Could not copy")),
+      message: m(msg("Try again.")),
+      confirmText: m(msg("Save or share")),
+    });
+    if (share) await saveOrShare();
+  };
+
   const menu: MenuItem[] = [
     ...(hasRenderedView
       ? [
@@ -349,11 +412,22 @@ function TextFile(
       : [
           {
             id: "copy-contents",
-            title: file.truncated ? m(msg("Copy preview")) : m(msg("Copy contents")),
+            title:
+              file.truncated && !canReadFullText ? m(msg("Copy preview")) : m(msg("Copy contents")),
             icon: "doc.on.doc",
-            onPress: () => copyText(file.contents),
+            onPress: () => void copyContents(),
           },
         ]),
+    ...(canReadFullText
+      ? [
+          {
+            id: "save",
+            title: m(msg("Save or share")),
+            icon: "square.and.arrow.up",
+            onPress: () => void saveOrShare(),
+          },
+        ]
+      : []),
   ];
   const refresh = () => appAtomRegistry.refresh(fileAtom);
 
