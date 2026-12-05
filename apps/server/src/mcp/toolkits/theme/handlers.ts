@@ -63,26 +63,15 @@ export const layer = McpToolAccess.toLayer(ThemeToolkit, {
       const set = Effect.gen(function* () {
         // The turn may have ended, or the thread's modes changed, while this waited for the lock.
         yield* check;
-        // The tool cannot carry syntax colors, so an update keeps the ones already published.
-        const syntax =
-          theme === undefined
-            ? undefined
-            : (yield* themes.current).find(({ id }) => id === themeId)?.syntax;
-        yield* themes
-          .apply(
-            syntax !== undefined && "theme" in input && input.theme !== undefined
-              ? { ...input, theme: { ...input.theme, syntax } }
-              : input,
-          )
-          .pipe(
-            Effect.catchTags({
-              EnvironmentThemeRefusedError: (error) =>
-                Effect.fail(
-                  new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
-                ),
-              EnvironmentThemeNotSelectedError: () => Effect.fail(unavailable()),
-            }),
-          );
+        yield* themes.apply(input).pipe(
+          Effect.catchTags({
+            EnvironmentThemeRefusedError: (error) =>
+              Effect.fail(
+                new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+              ),
+            EnvironmentThemeNotSelectedError: () => Effect.fail(unavailable()),
+          }),
+        );
         return {
           ...(themeId === undefined ? {} : { themeId }),
           ...(appearance === undefined ? {} : { appearance }),
