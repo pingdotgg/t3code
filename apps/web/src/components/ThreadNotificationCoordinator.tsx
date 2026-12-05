@@ -8,7 +8,7 @@ import {
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, type OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -21,17 +21,20 @@ import {
 } from "lucide-react";
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
-import { isWindowsPlatform } from "../lib/utils";
 import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import {
   hasDesktopNotifications,
   hasNotificationSound,
+  isWindowsNotificationClient,
   playNotificationSound,
   setNotificationBadge,
   threadNotificationTag,
   unlockNotificationAudio,
+  WINDOWS_THREAD_NOTIFICATION_ACTIVATE_MESSAGE,
+  WINDOWS_THREAD_NOTIFICATION_SW_PATH,
+  WINDOWS_THREAD_NOTIFICATION_TAG,
 } from "../threadNotifications";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
@@ -39,7 +42,9 @@ import {
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
+  buildDesktopThreadNotification,
   createThreadNotificationGate,
+  createWindowsThreadNotificationTracker,
   isSnoozedForNotification,
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
@@ -62,6 +67,71 @@ interface WatchedEnvironment {
   readonly gate: ReturnType<typeof createThreadNotificationGate<ThreadId>>;
 }
 
+interface WindowsNotificationAction {
+  readonly action: string;
+  readonly title: string;
+}
+
+interface WindowsNotificationOptions extends NotificationOptions {
+  readonly renotify?: boolean;
+}
+
+interface WindowsServiceWorkerNotificationOptions extends WindowsNotificationOptions {
+  readonly actions?: ReadonlyArray<WindowsNotificationAction>;
+}
+
+interface WindowsServiceWorkerNotificationTarget {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly clearGeneration: number;
+}
+
+function hasActiveServiceWorker(registration: ServiceWorkerRegistration): boolean {
+  return Boolean(registration.active && registration.active.state !== "redundant");
+}
+
+async function waitForActiveServiceWorker(
+  registration: ServiceWorkerRegistration,
+  readyPromise: Promise<ServiceWorkerRegistration> | undefined,
+): Promise<ServiceWorkerRegistration | null> {
+  if (hasActiveServiceWorker(registration)) {
+    return registration;
+  }
+  const worker = registration.installing ?? registration.waiting;
+  if (!worker) return null;
+  if (worker.state === "activated") return registration;
+  if (worker.state === "redundant") {
+    return hasActiveServiceWorker(registration) ? registration : null;
+  }
+  return await new Promise<ServiceWorkerRegistration | null>((resolve) => {
+    let settled = false;
+    const finish = (result: ServiceWorkerRegistration | null) => {
+      if (settled) return;
+      settled = true;
+      worker.removeEventListener("statechange", onStateChange);
+      resolve(result);
+    };
+    const onStateChange = () => {
+      if (worker.state === "activated") {
+        finish(registration);
+      } else if (worker.state === "redundant") {
+        finish(hasActiveServiceWorker(registration) ? registration : null);
+      }
+    };
+    worker.addEventListener("statechange", onStateChange);
+    if (readyPromise) {
+      void readyPromise.then(
+        (ready) => {
+          if (hasActiveServiceWorker(ready)) {
+            finish(ready);
+          }
+        },
+        () => undefined,
+      );
+    }
+  });
+}
+
 /**
  * Turns thread status transitions in every connected environment into sounds, in-app toasts,
  * and desktop notifications, and keeps the dock badge in step with the unread ones.
@@ -75,6 +145,121 @@ export function startThreadNotifications(
     { environmentId: EnvironmentId; threadId: ThreadId; notification: Notification }
   >();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
+  const windowsTracker = createWindowsThreadNotificationTracker();
+  let disposed = false;
+  let windowsShowGeneration = 0;
+  let windowsClearGeneration = 0;
+  let activeWindowsWebNotification: {
+    readonly notification: Notification;
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  } | null = null;
+  let windowsSwRegistration: ServiceWorkerRegistration | null = null;
+  let windowsSwRegistrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
+  let windowsSwSupportsActions = true;
+  let windowsSwTarget: WindowsServiceWorkerNotificationTarget | null = null;
+  let windowsSwOperation = Promise.resolve();
+
+  const getServiceWorkerContainer = (): ServiceWorkerContainer | null => {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null;
+    const container = navigator.serviceWorker as ServiceWorkerContainer | undefined;
+    return typeof container?.register === "function" ? container : null;
+  };
+  const isStandaloneWindowsBrowser = () =>
+    isWindowsNotificationClient() && !window.desktopBridge?.showThreadNotification;
+
+  const ensureWindowsSwRegistration = (): Promise<ServiceWorkerRegistration | null> => {
+    if (!isStandaloneWindowsBrowser() || !window.isSecureContext) {
+      return Promise.resolve(null);
+    }
+    const serviceWorker = getServiceWorkerContainer();
+    if (!serviceWorker) return Promise.resolve(null);
+    if (windowsSwRegistration) {
+      if (hasActiveServiceWorker(windowsSwRegistration)) {
+        return Promise.resolve(windowsSwRegistration);
+      }
+      windowsSwRegistration = null;
+      windowsSwRegistrationPromise = null;
+    }
+    if (windowsSwRegistrationPromise) return windowsSwRegistrationPromise;
+    const pendingRegistration = Promise.resolve()
+      .then(() => serviceWorker.register(WINDOWS_THREAD_NOTIFICATION_SW_PATH, { scope: "/" }))
+      .then((registration) => waitForActiveServiceWorker(registration, serviceWorker.ready))
+      .then((activeRegistration) => {
+        if (activeRegistration) {
+          windowsSwRegistration = activeRegistration;
+          return activeRegistration;
+        }
+        if (windowsSwRegistrationPromise === pendingRegistration) {
+          windowsSwRegistrationPromise = null;
+        }
+        return null;
+      })
+      .catch(() => {
+        if (windowsSwRegistrationPromise === pendingRegistration) {
+          windowsSwRegistrationPromise = null;
+        }
+        return null;
+      });
+    windowsSwRegistrationPromise = pendingRegistration;
+    return pendingRegistration;
+  };
+
+  const enqueueWindowsSwOperation = (operation: () => Promise<void>): void => {
+    windowsSwOperation = windowsSwOperation.then(operation).catch(() => undefined);
+  };
+
+  // Chromium reuses persistent notification IDs by tag, so an old close can affect a replacement.
+  const closeWindowsSwNotifications = async (registration: ServiceWorkerRegistration) => {
+    if (typeof registration.getNotifications !== "function") return;
+    const notifications = await registration.getNotifications({
+      tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+    });
+    for (const notification of notifications) notification.close();
+  };
+
+  const closeWindowsBrowserSwBanners = (): void => {
+    const registrationPromise = windowsSwRegistration
+      ? Promise.resolve(windowsSwRegistration)
+      : windowsSwRegistrationPromise;
+    if (!registrationPromise) return;
+    enqueueWindowsSwOperation(async () => {
+      const registration = await registrationPromise;
+      if (!registration) return;
+      if (windowsSwTarget !== null && canKeepWindowsSwNotification(windowsSwTarget)) return;
+      await closeWindowsSwNotifications(registration);
+    });
+  };
+
+  const dismissWindowsBanners = (reason: "focus" | "dismiss") => {
+    if (activeWindowsWebNotification !== null) {
+      activeWindowsWebNotification.notification.close();
+      activeWindowsWebNotification = null;
+    }
+    closeWindowsBrowserSwBanners();
+    if (isWindowsNotificationClient()) {
+      void window.desktopBridge?.dismissThreadNotification?.({ reason }).catch(() => undefined);
+    }
+  };
+
+  const isThreadHiddenOrRemoved = (environmentId: EnvironmentId, threadId: ThreadId): boolean => {
+    if (disposed || !watched.has(environmentId)) return true;
+    const key = threadKey({ environmentId, threadId });
+    if (registry.get(environmentThreadShells.hiddenThreadKeysAtom).has(key)) return true;
+    if (registry.get(environmentThreadShells.anyEnvironmentHidingAtom)) {
+      const live = new Set(registry.get(environmentThreadShells.threadRefsAtom).map(threadKey));
+      if (!live.has(key)) return true;
+    }
+    return false;
+  };
+
+  const canKeepWindowsSwNotification = (target: WindowsServiceWorkerNotificationTarget) =>
+    windowsSwTarget === target &&
+    !disposed &&
+    target.clearGeneration === windowsClearGeneration &&
+    !(document.visibilityState === "visible" && document.hasFocus()) &&
+    hasDesktopNotifications(getClientSettings().notificationMode) &&
+    !isThreadHiddenOrRemoved(target.environmentId, target.threadId);
 
   const trackNotification = (
     environmentId: EnvironmentId,
@@ -126,11 +311,187 @@ export function startThreadNotifications(
       pending.delete(tag);
     }
     if (count !== pending.size) setNotificationBadge(pending.size);
+    const pruned = windowsTracker.prune(shouldClose);
+    if (pruned.dismissBanner) dismissWindowsBanners("dismiss");
+    if (pruned.countChanged) setNotificationBadge(pruned.unreadCount);
   };
-  const clearPending = () => {
+  const clearPending = (reason: "focus" | "dismiss" = "dismiss") => {
+    windowsClearGeneration += 1;
     for (const { notification } of pending.values()) notification.close();
     pending.clear();
+    dismissWindowsBanners(reason);
+    windowsTracker.clear();
     setNotificationBadge(0);
+  };
+
+  const presentWindowsBrowserNotification = (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    title: string,
+    body: string,
+  ) => {
+    const showGeneration = ++windowsShowGeneration;
+    const clearGeneration = windowsClearGeneration;
+    const actionLabel = m(msg("Open thread"));
+    const canPresent = () =>
+      !disposed &&
+      showGeneration === windowsShowGeneration &&
+      clearGeneration === windowsClearGeneration &&
+      !(document.visibilityState === "visible" && document.hasFocus()) &&
+      hasDesktopNotifications(getClientSettings().notificationMode) &&
+      typeof Notification !== "undefined" &&
+      Notification.permission === "granted" &&
+      !isThreadHiddenOrRemoved(environmentId, threadId);
+
+    const canCountUnread = () =>
+      !disposed &&
+      clearGeneration === windowsClearGeneration &&
+      hasDesktopNotifications(getClientSettings().notificationMode) &&
+      typeof Notification !== "undefined" &&
+      Notification.permission === "granted" &&
+      !isThreadHiddenOrRemoved(environmentId, threadId);
+
+    const fallbackToWebNotification = () => {
+      windowsSwTarget = null;
+      if (windowsSwRegistration) {
+        closeWindowsBrowserSwBanners();
+      }
+      try {
+        // Electron maps a persistent toast's Close button to click, which would
+        // foreground the app on dismiss; browsers are unaffected.
+        const options: WindowsNotificationOptions = {
+          body,
+          tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+          silent: true,
+          renotify: true,
+          requireInteraction: !window.desktopBridge?.showThreadNotification,
+        };
+        const notification = new Notification(title, options);
+        activeWindowsWebNotification = { notification, environmentId, threadId };
+        notification.addEventListener("click", () => {
+          if (activeWindowsWebNotification?.notification === notification) {
+            activeWindowsWebNotification = null;
+          }
+          notification.close();
+          clearPending("dismiss");
+          window.focus();
+          void window.desktopBridge?.revealWindow().catch(() => undefined);
+          void router.navigate({
+            to: "/$environmentId/$threadId",
+            params: { environmentId, threadId },
+          });
+        });
+        notification.addEventListener("close", () => {
+          if (activeWindowsWebNotification?.notification === notification) {
+            activeWindowsWebNotification = null;
+            windowsTracker.clearBanner({ environmentId, threadId });
+          }
+        });
+        const count = windowsTracker.record(
+          { environmentId, threadId },
+          { updateBanner: showGeneration === windowsShowGeneration },
+        );
+        setNotificationBadge(count);
+      } catch {
+        // Some browsers expose Notification but reject desktop presentation.
+      }
+    };
+
+    const showViaRegistration = async (
+      registration: ServiceWorkerRegistration,
+    ): Promise<"shown" | "failed" | "aborted"> => {
+      const baseOptions: WindowsServiceWorkerNotificationOptions = {
+        body,
+        tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+        silent: true,
+        renotify: true,
+        requireInteraction: true,
+        data: {
+          environmentId,
+          threadId,
+          url: `/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`,
+        },
+      };
+      const show = (withActions: boolean) => {
+        const options: WindowsServiceWorkerNotificationOptions = withActions
+          ? { ...baseOptions, actions: [{ action: "open-thread", title: actionLabel }] }
+          : baseOptions;
+        return registration.showNotification(title, options);
+      };
+      if (windowsSwSupportsActions) {
+        try {
+          await show(true);
+          return "shown";
+        } catch (error) {
+          if (!(error instanceof TypeError)) return "failed";
+          if (!canPresent()) return "aborted";
+          try {
+            await show(false);
+            windowsSwSupportsActions = false;
+            return "shown";
+          } catch {
+            return "failed";
+          }
+        }
+      }
+      try {
+        await show(false);
+        return "shown";
+      } catch {
+        return "failed";
+      }
+    };
+
+    if (!window.isSecureContext || !getServiceWorkerContainer()) {
+      fallbackToWebNotification();
+      return;
+    }
+
+    enqueueWindowsSwOperation(async () => {
+      const registration = await ensureWindowsSwRegistration();
+      if (!canPresent()) {
+        if (showGeneration !== windowsShowGeneration && canCountUnread()) {
+          const count = windowsTracker.record({ environmentId, threadId }, { updateBanner: false });
+          setNotificationBadge(count);
+        }
+        return;
+      }
+      if (registration) {
+        if (activeWindowsWebNotification !== null) {
+          activeWindowsWebNotification.notification.close();
+          activeWindowsWebNotification = null;
+        }
+        const target = {
+          environmentId,
+          threadId,
+          clearGeneration,
+        };
+        windowsSwTarget = target;
+        const outcome = await showViaRegistration(registration);
+        if (outcome === "aborted") {
+          await closeWindowsSwNotifications(registration);
+          return;
+        }
+        if (outcome === "shown") {
+          if (!canKeepWindowsSwNotification(target)) {
+            await closeWindowsSwNotifications(registration);
+            return;
+          }
+          const count = windowsTracker.record({ environmentId, threadId });
+          setNotificationBadge(count);
+          return;
+        }
+        if (!hasActiveServiceWorker(registration) && windowsSwRegistration === registration) {
+          windowsSwRegistration = null;
+          windowsSwRegistrationPromise = null;
+        }
+        if (!canPresent()) {
+          await closeWindowsSwNotifications(registration);
+          return;
+        }
+      }
+      fallbackToWebNotification();
+    });
   };
 
   const present = (
@@ -207,18 +568,88 @@ export function startThreadNotifications(
     }
     if (
       !hasDesktopNotifications(mode) ||
-      (document.visibilityState === "visible" && document.hasFocus()) ||
-      typeof Notification === "undefined" ||
-      Notification.permission !== "granted"
+      (document.visibilityState === "visible" && document.hasFocus())
     )
       return;
+    if (isWindowsNotificationClient()) {
+      const showDesktopNotification = window.desktopBridge?.showThreadNotification;
+      if (showDesktopNotification) {
+        const showGeneration = ++windowsShowGeneration;
+        const clearGeneration = windowsClearGeneration;
+        const payload = buildDesktopThreadNotification({
+          environmentId,
+          threadId: thread.id,
+          title,
+          body: thread.title,
+          actionLabel: m(msg("Open thread")),
+        });
+        // The main process replaces the banner before its display result reaches this renderer.
+        windowsTracker.clearBanner();
+        if (activeWindowsWebNotification !== null) {
+          activeWindowsWebNotification.notification.close();
+          activeWindowsWebNotification = null;
+        }
+        void showDesktopNotification(payload)
+          .then((result) => {
+            if (result === "replaced") return;
+            if (result === "suppressed") {
+              if (
+                showGeneration === windowsShowGeneration &&
+                clearGeneration === windowsClearGeneration
+              ) {
+                clearPending("focus");
+              }
+              return;
+            }
+            if (result === "unsupported") {
+              if (
+                showGeneration === windowsShowGeneration &&
+                clearGeneration === windowsClearGeneration &&
+                !disposed &&
+                hasDesktopNotifications(getClientSettings().notificationMode) &&
+                typeof Notification !== "undefined" &&
+                Notification.permission === "granted" &&
+                !isThreadHiddenOrRemoved(environmentId, thread.id)
+              ) {
+                presentWindowsBrowserNotification(environmentId, thread.id, title, thread.title);
+              }
+              return;
+            }
+            if (result !== "shown") return;
+            if (
+              disposed ||
+              clearGeneration !== windowsClearGeneration ||
+              !hasDesktopNotifications(getClientSettings().notificationMode)
+            ) {
+              return;
+            }
+            if (isThreadHiddenOrRemoved(environmentId, thread.id)) {
+              if (showGeneration === windowsShowGeneration) {
+                void window.desktopBridge
+                  ?.dismissThreadNotification?.({ reason: "dismiss" })
+                  .catch(() => undefined);
+              }
+              return;
+            }
+            const count = windowsTracker.record(
+              { environmentId, threadId: thread.id },
+              { updateBanner: showGeneration === windowsShowGeneration },
+            );
+            setNotificationBadge(count);
+          })
+          .catch(() => undefined);
+        return;
+      }
+      if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+      presentWindowsBrowserNotification(environmentId, thread.id, title, thread.title);
+      return;
+    }
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
     try {
       const notification = new Notification(title, {
         body: thread.title,
         tag: threadNotificationTag(environmentId, thread.id),
         silent: true,
-        // Windows drops clicks after a toast moves into Notification Center.
-        requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
       });
       trackNotification(environmentId, thread.id, notification);
       notification.addEventListener("click", () => {
@@ -389,6 +820,9 @@ export function startThreadNotifications(
       pending.delete(tag);
     }
     if (count !== pending.size) setNotificationBadge(pending.size);
+    const pruned = windowsTracker.prune((key) => !activeIds.has(parseThreadKey(key).environmentId));
+    if (pruned.dismissBanner) dismissWindowsBanners("dismiss");
+    if (pruned.countChanged) setNotificationBadge(pruned.unreadCount);
   };
 
   // Listeners that only exist for some notification modes, rebuilt when the mode changes.
@@ -399,15 +833,72 @@ export function startThreadNotifications(
     if (nextMode === appliedMode) return;
     appliedMode = nextMode;
     stopModeListeners();
-    clearPending();
+    clearPending("dismiss");
     const stops: Array<() => void> = [];
     if (hasDesktopNotifications(nextMode)) {
-      const unsubscribeBadgeClear = window.desktopBridge?.onNotificationBadgeClear(clearPending);
-      window.addEventListener("focus", clearPending);
+      const onFocusClear = () => clearPending("focus");
+      const onVisibilityClear = () => {
+        if (document.visibilityState === "visible" && document.hasFocus()) {
+          clearPending("focus");
+        }
+      };
+      const unsubscribeBadgeClear = window.desktopBridge?.onNotificationBadgeClear(onFocusClear);
+      const unsubscribeActivate = isWindowsNotificationClient()
+        ? window.desktopBridge?.onThreadNotificationActivate?.(({ environmentId, threadId }) => {
+            clearPending("dismiss");
+            void router.navigate({
+              to: "/$environmentId/$threadId",
+              params: { environmentId, threadId },
+            });
+          })
+        : undefined;
+      window.addEventListener("focus", onFocusClear);
+      document.addEventListener("visibilitychange", onVisibilityClear);
+      const serviceWorker = isStandaloneWindowsBrowser() ? getServiceWorkerContainer() : null;
+      const onSwMessage = (event: MessageEvent) => {
+        if (event.origin !== "" && event.origin !== window.location.origin) return;
+        const data = event.data;
+        if (typeof data !== "object" || data === null) return;
+        const payload = data as {
+          readonly type?: unknown;
+          readonly environmentId?: unknown;
+          readonly threadId?: unknown;
+        };
+        if (
+          payload.type !== WINDOWS_THREAD_NOTIFICATION_ACTIVATE_MESSAGE ||
+          typeof payload.environmentId !== "string" ||
+          typeof payload.threadId !== "string"
+        ) {
+          return;
+        }
+        const environmentId = payload.environmentId.trim();
+        const threadId = payload.threadId.trim();
+        if (environmentId.length === 0 || threadId.length === 0) return;
+        clearPending("dismiss");
+        void router.navigate({
+          to: "/$environmentId/$threadId",
+          params: {
+            environmentId: EnvironmentId.make(environmentId),
+            threadId: ThreadId.make(threadId),
+          },
+        });
+      };
+      if (serviceWorker) {
+        if (window.isSecureContext) {
+          void ensureWindowsSwRegistration();
+          if (document.visibilityState === "visible" && document.hasFocus()) {
+            closeWindowsBrowserSwBanners();
+          }
+        }
+        serviceWorker.addEventListener("message", onSwMessage);
+      }
       stops.push(() => {
         unsubscribeBadgeClear?.();
-        window.removeEventListener("focus", clearPending);
-        clearPending();
+        unsubscribeActivate?.();
+        window.removeEventListener("focus", onFocusClear);
+        document.removeEventListener("visibilitychange", onVisibilityClear);
+        serviceWorker?.removeEventListener("message", onSwMessage);
+        clearPending("dismiss");
       });
     }
     if (hasNotificationSound(nextMode)) {
@@ -446,6 +937,7 @@ export function startThreadNotifications(
   onSettings();
 
   return () => {
+    disposed = true;
     unsubscribeSettings();
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();

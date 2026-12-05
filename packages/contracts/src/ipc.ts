@@ -3,7 +3,7 @@ import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
-import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { EnvironmentId, PortSchema, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
 import type {
   BrowserImportResult,
@@ -1123,6 +1123,35 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const DesktopThreadNotificationSchema = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  body: Schema.String.check(Schema.isMaxLength(350)),
+  actionLabel: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+});
+export type DesktopThreadNotification = typeof DesktopThreadNotificationSchema.Type;
+
+export const DesktopThreadNotificationDismissSchema = Schema.UndefinedOr(
+  Schema.Struct({
+    reason: Schema.optionalKey(Schema.Literals(["focus", "dismiss"])),
+  }),
+);
+export type DesktopThreadNotificationDismiss = typeof DesktopThreadNotificationDismissSchema.Type;
+
+export const DesktopThreadNotificationResultSchema = Schema.Literals([
+  "shown",
+  "replaced",
+  "suppressed",
+  "unsupported",
+]);
+export type DesktopThreadNotificationResult = typeof DesktopThreadNotificationResultSchema.Type;
+
+export interface DesktopThreadNotificationActivation {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1133,6 +1162,13 @@ export interface DesktopBridge {
   restartAudioService?: () => Promise<boolean>;
   setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;
+  showThreadNotification?: (
+    notification: DesktopThreadNotification,
+  ) => Promise<DesktopThreadNotificationResult>;
+  dismissThreadNotification?: (input?: DesktopThreadNotificationDismiss) => Promise<void>;
+  onThreadNotificationActivate?: (
+    listener: (target: DesktopThreadNotificationActivation) => void,
+  ) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
   /**
