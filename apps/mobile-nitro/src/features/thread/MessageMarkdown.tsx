@@ -11,7 +11,11 @@ import {
   resolveWorkspaceFilePath,
   workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
-import { hostedThreadLink, type ThreadLink } from "@t3tools/shared/threadLinks";
+import {
+  hostedThreadLink,
+  type ThreadLink,
+  threadLinkCandidates,
+} from "@t3tools/shared/threadLinks";
 import { msg } from "gt-i18n";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -151,16 +155,27 @@ function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: Thre
       return;
     }
     // A thread this app has not listed is asked for, so a deleted one does not open as a new chat.
+    // Every spelling the link allows is asked for: an id may be written percent-encoded.
+    const candidates = threadLinkCandidates(link, via.environmentId).filter(
+      (candidate) => candidate.environmentId === ref.environmentId,
+    );
     void executeAtomQuery(
       appAtomRegistry,
       orchestrationEnvironment.threadLinkMetadata({
         environmentId: ref.environmentId,
-        input: { threadIds: [ref.threadId] },
+        input: { threadIds: candidates.map((candidate) => candidate.threadId) },
       }),
       { label: "thread link target", reportFailure: false },
     ).then((result) => {
-      const found = result._tag === "Success" ? result.value[ref.threadId] : undefined;
-      if (result._tag === "Success" && found === undefined) {
+      const target =
+        result._tag === "Success"
+          ? candidates.find((candidate) => result.value[candidate.threadId] !== undefined)
+          : ref;
+      const found =
+        result._tag === "Success" && target !== undefined
+          ? result.value[target.threadId]
+          : undefined;
+      if (target === undefined) {
         void showAlert(
           m(msg("Thread not found")),
           m(
@@ -175,7 +190,7 @@ function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: Thre
         return;
       }
       // An environment that does not answer still opens the thread, which says it is offline.
-      navigation.push("Thread", { ...ref, title: found?.title ?? "", subtitle: "" });
+      navigation.push("Thread", { ...target, title: found?.title ?? "", subtitle: "" });
     });
     return;
   }
@@ -290,6 +305,8 @@ export function useThreadLinkPress(threadRef: ScopedThreadRef, directory: string
   );
 }
 
+const BARE_URL = /https?:\/\/[^\s<>()[\]"'`]+/g;
+
 const MENU_ICONS: Record<MessageLinkMenuItemId, string> = {
   "open-thread": "bubble.left",
   "copy-thread-link": "doc.on.doc",
@@ -343,7 +360,11 @@ function threadLinkMenusJson(
   workspaceRoot: string | null,
   resolve: MessageResolver,
 ): string {
-  const urls = markdownLinkUrls(markdown);
+  // Bare URLs are links too: the renderer autolinks them, minus the sentence's punctuation.
+  const urls = new Set(markdownLinkUrls(markdown));
+  if (markdown.includes("://")) {
+    for (const [bare] of markdown.matchAll(BARE_URL)) urls.add(bare.replace(/[.,;:!?]+$/, ""));
+  }
   if (urls.size === 0) return "";
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
   const menus = [];
