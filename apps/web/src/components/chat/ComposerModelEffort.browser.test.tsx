@@ -45,7 +45,7 @@ const models: ReadonlyArray<ServerProviderModel> = [
           currentValue: "medium",
           options: [
             { id: "low", label: "Low" },
-            { id: "medium", label: "Medium" },
+            { id: "medium", label: "Medium", isDefault: true },
             { id: "high", label: "High" },
           ],
         },
@@ -104,7 +104,7 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
 
   // Up and Down walk from the levels through the option rows without opening their menus.
   await userEvent.tab();
-  await expect.element(screen.getByRole("radio", { name: "Medium" })).toHaveFocus();
+  await expect.element(screen.getByRole("radio", { name: /Medium/ })).toHaveFocus();
   await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
   const speed = screen.getByRole("button", { name: "Speed: Standard" });
   await expect.element(speed).toHaveFocus();
@@ -158,10 +158,16 @@ it("changes reasoning from the quick panel before handing focus to model search"
   await expect.element(slider).toHaveFocus();
   await userEvent.keyboard("{ArrowRight}");
   await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  const reset = page.getByRole("button", { name: "Reset to default" });
+  await expect.element(reset).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+  await expect.element(reset).toBeDisabled();
 
   await page.getByRole("button", { name: "Choose model" }).click();
   await expect.element(search).toHaveFocus();
   await expect
-    .element(page.getByRole("radio", { name: "High" }))
+    .element(page.getByRole("radio", { name: /Medium/ }))
     .toHaveAttribute("aria-checked", "true");
 });

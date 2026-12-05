@@ -9,7 +9,14 @@ import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
+  RotateCcwIcon,
+  WorkflowIcon,
+  ZapIcon,
+} from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -22,6 +29,7 @@ import {
   MenuRadioItemIndicator,
   MenuTrigger,
 } from "../ui/menu";
+import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { PopoverTitle } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -314,6 +322,31 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
 
 type TraitsSelection = ReturnType<typeof useTraitsSelection>;
 
+/** The panel's bolt: Codex's Fast service tier, or Claude's Fast mode switch. */
+function quickFastToggle(traits: TraitsSelection) {
+  const { speedSelect, fastToggle } = splitSpeed(
+    traits.selectDescriptors,
+    traits.booleanDescriptors,
+  );
+  if (speedSelect) {
+    const tiers = selectableProviderOptionChoices(speedSelect);
+    const fastTier = tiers.find((tier) => tier.label === "Fast");
+    const standardTier = tiers.find((tier) => tier.label !== "Fast" && tier.label !== "Ultrafast");
+    if (!fastTier || !standardTier) return null;
+    const value = traits.selectValue(speedSelect);
+    const on = tiers.some(
+      (tier) => tier.id === value && (tier.label === "Fast" || tier.label === "Ultrafast"),
+    );
+    return {
+      on,
+      toggle: () => traits.changeSelect(speedSelect, on ? standardTier.id : fastTier.id),
+    };
+  }
+  if (!fastToggle) return null;
+  const on = fastToggle.currentValue === true;
+  return { on, toggle: () => traits.changeBoolean(fastToggle.id, !on) };
+}
+
 export function ComposerQuickReasoningControl({ input }: { readonly input: TraitsSelectionInput }) {
   const traits = useTraitsSelection(input);
   const gt = useGT();
@@ -348,6 +381,8 @@ export function ComposerQuickReasoningControl({ input }: { readonly input: Trait
     );
   }
   const label = resolveReasoningChoiceLabel(current.id, current.label, resolve);
+  const defaultChoice = choices.find((choice) => choice.isDefault) ?? null;
+  const fast = quickFastToggle(traits);
   const last = choices.length - 1;
   // Track positions: the 2rem thumb sits inside a 2.25rem track with a 0.125rem inset.
   const at = (step: number) => `calc((100% - 2.25rem) * ${step / last})`;
@@ -358,9 +393,35 @@ export function ComposerQuickReasoningControl({ input }: { readonly input: Trait
           <T>Reasoning effort</T>
         </PopoverTitle>
       </div>
-      <p aria-hidden="true" className="mb-3 text-center text-lg font-medium text-primary">
-        {label}
-      </p>
+      <div className="mb-3 grid grid-cols-[2rem_1fr_2rem] items-center">
+        {fast ? (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={gt("Fast", { $context: "response speed" })}
+            aria-pressed={fast.on}
+            onClick={fast.toggle}
+          >
+            <ZapIcon className={cn(fast.on && "fill-current text-primary")} />
+          </Button>
+        ) : (
+          <span />
+        )}
+        <p aria-hidden="true" className="text-center text-lg font-medium text-primary">
+          {label}
+        </p>
+        {defaultChoice ? (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={gt("Reset to default")}
+            disabled={defaultChoice.id === selectedId}
+            onClick={() => traits.changeSelect(descriptor, defaultChoice.id)}
+          >
+            <RotateCcwIcon />
+          </Button>
+        ) : null}
+      </div>
       <div className="relative h-9">
         <input
           data-composer-quick-effort

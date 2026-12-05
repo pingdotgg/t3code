@@ -502,7 +502,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               variant="ghost"
               className="w-full"
               aria-label={gt("Choose model")}
-              aria-description={triggerTitle}
+              aria-description={triggerLabel}
               onClick={() => openModelPickerFromQuickSettings()}
             >
               {activeEntry ? (
@@ -520,7 +520,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 <span className="text-xs text-muted-foreground">
                   <T>Model</T>
                 </span>
-                <span className="max-w-full truncate">{triggerTitle}</span>
+                <span className="max-w-full truncate">{triggerLabel}</span>
               </span>
               <ChevronRightIcon />
             </Button>
