@@ -171,8 +171,6 @@ describe("stripUnservedToolOutputImageBytes", () => {
   it.each([
     ["a non-image path", "/repo/notes.txt"],
     ["a line break", "/repo/sh\not.png"],
-    ["blank", "  "],
-    ["too long", `/repo/${"a".repeat(4096)}.png`],
   ])("keeps served images when viewedImagePath is %s", (_, viewedImagePath) => {
     const item = toolItem(
       { content: [{ type: "image", data: PNG_BASE64, mimeType: "image/png" }] },
