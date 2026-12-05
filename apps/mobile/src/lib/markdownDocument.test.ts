@@ -308,6 +308,13 @@ describe("literal tildes in native Markdown", () => {
     expect(
       (await parseNative(render("||https://example.com/x~y and 10~20"))).children?.[0]?.children,
     ).toEqual([nativeText("||https://example.com/x~y and 10~20")]);
+    expect(
+      (await parseNative(render("|| **https://example.com/a~b||** and ~10"))).children?.[0]
+        ?.children,
+    ).toEqual([
+      { type: "Spoiler", children: [nativeText(" **https://example.com/a~b")] },
+      nativeText("** and ~10"),
+    ]);
 
     // Invalid angle-email domains in tables stay prose (escaping tildes); valid ones stay links.
     for (const badHost of ["-host", "host-", "a".repeat(64)]) {
@@ -403,6 +410,24 @@ describe("literal tildes in native Markdown", () => {
     expect(
       markdownForNativeRendering("$1 **$2** a~b~c $", ENRICHED_INLINE_FILE_LINK_REGEX, true),
     ).toBe("$1 **$2** a~b~c $");
+    // A strong span popped by an earlier spoiler or math span does not discard a later dollar opener.
+    for (const [poppedSpan, expectedMath] of [
+      ["|| **x|| $a~b~c** d$", "a~b~c** d"],
+      ["$a **b$ $5** c~d~e $", "5** c~d~e "],
+    ] as const) {
+      const renderedPopped = markdownForNativeRendering(
+        poppedSpan,
+        ENRICHED_INLINE_FILE_LINK_REGEX,
+        true,
+      );
+      expect(renderedPopped).toBe(poppedSpan);
+      const poppedNodes = (await parseNative(renderedPopped, true)).children?.[0]?.children ?? [];
+      expect(
+        poppedNodes
+          .filter((node) => node.type === "LatexMathInline")
+          .map((node) => node.children?.[0]?.content),
+      ).toContain(expectedMath);
+    }
 
     // md4c scans bracket-math closers before backticks, while a code span before `\(` still wins.
     const bracketCloserInCode = "\\(a~b~c `\\)` d~e~f";

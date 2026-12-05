@@ -883,10 +883,13 @@ function analyzeNativeInlineSpans(
 ): {
   readonly dollarMathContains?: (offset: number) => boolean;
   readonly spoilers?: NativeSpoilerBounds;
+  readonly invalidatedSpans?: ReadonlySet<MarkdownNode>;
 } {
   const dollarRanges: OffsetRange[] = [];
   const spoilerPairs: Array<{ readonly openerStart: number; readonly closerStart: number }> = [];
   const openers: Array<OffsetRange & { value: string }> = [];
+  const resolvedSpanOpeners: Array<{ readonly node: MarkdownNode; readonly start: number }> = [];
+  const invalidatedSpans = new Set<MarkdownNode>();
   let spoilerOpener: number | undefined;
   const inTableRow = scope.type === "tableRow";
   const scopeEnd = scope.position?.end.offset ?? source.length;
@@ -894,11 +897,15 @@ function analyzeNativeInlineSpans(
 
   const popAfter = (spanStart: number) => {
     while (openers.length > 0 && openers.at(-1)!.start >= spanStart) openers.pop();
+    while (resolvedSpanOpeners.length > 0 && resolvedSpanOpeners.at(-1)!.start >= spanStart) {
+      invalidatedSpans.add(resolvedSpanOpeners.pop()!.node);
+    }
     if (spoilerOpener !== undefined && spoilerOpener >= spanStart) spoilerOpener = undefined;
   };
 
   const resetCell = () => {
     openers.length = 0;
+    while (resolvedSpanOpeners.length > 0) invalidatedSpans.add(resolvedSpanOpeners.pop()!.node);
     spoilerOpener = undefined;
   };
 
@@ -1001,9 +1008,13 @@ function analyzeNativeInlineSpans(
     const isResolvedSpan =
       node !== scope &&
       (node.type === "emphasis" || node.type === "strong" || node.type === "delete");
+    if (isResolvedSpan) resolvedSpanOpeners.push({ node, start: offset });
     node.children.forEach(collect);
     if (node === scope) checkCellBoundaries(scopeEnd);
-    if (isResolvedSpan) popAfter(offset);
+    if (isResolvedSpan && resolvedSpanOpeners.at(-1)?.node === node) {
+      resolvedSpanOpeners.pop();
+      popAfter(offset);
+    }
   };
   collect(scope);
 
@@ -1020,7 +1031,11 @@ function analyzeNativeInlineSpans(
     }
     if (openerEnds.size > 0) spoilers = { openerEnds, closerStarts };
   }
-  return { dollarMathContains, spoilers };
+  return {
+    dollarMathContains,
+    spoilers,
+    invalidatedSpans: invalidatedSpans.size > 0 ? invalidatedSpans : undefined,
+  };
 }
 
 const PERMISSIVE_URL_START = /(?:https?|ftp):\/\/|www\./g;
@@ -1300,6 +1315,7 @@ function rewriteLiteralTildes(
     inTableCell = false,
     hasAtomicScan = false,
     spoilers?: NativeSpoilerBounds,
+    invalidatedSpans?: ReadonlySet<MarkdownNode>,
   ) => {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
@@ -1387,6 +1403,7 @@ function rewriteLiteralTildes(
     const isInlineScope = isPhaseAScope || isLinkScope;
     let nextHasAtomicScan = hasAtomicScan;
     let nextSpoilers = isLinkScope ? undefined : spoilers;
+    let nextInvalidatedSpans = isLinkScope ? undefined : invalidatedSpans;
     let atomicRanges: OffsetRange[] | undefined;
     if (isInlineScope) {
       const slice = source.slice(start, end);
@@ -1417,11 +1434,13 @@ function rewriteLiteralTildes(
             skip = (offset) => Boolean(outside?.(offset) || insideDollar(offset));
           }
           if (inlineSpans.spoilers) nextSpoilers = inlineSpans.spoilers;
+          if (inlineSpans.invalidatedSpans) nextInvalidatedSpans = inlineSpans.invalidatedSpans;
         }
       }
     }
     const isInlineContainer =
-      node.type === "emphasis" || node.type === "strong" || node.type === "delete";
+      (node.type === "emphasis" || node.type === "strong" || node.type === "delete") &&
+      !nextInvalidatedSpans?.has(node);
     const nextInsideLink = insideLink || isLinkScope;
     const nextInBlockquote = inBlockquote || node.type === "blockquote";
     const nextInTableCell = inTableCell || node.type === "tableCell";
@@ -1438,6 +1457,7 @@ function rewriteLiteralTildes(
         nextInTableCell,
         nextHasAtomicScan,
         nextSpoilers,
+        nextInvalidatedSpans,
       ),
     );
     if (node.type === "linkReference" && node.referenceType !== "full" && edits.length > before) {
