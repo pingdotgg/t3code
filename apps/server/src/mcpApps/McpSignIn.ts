@@ -78,6 +78,11 @@ export class McpSignIn extends Context.Service<
      * After an agent saves one of the environment's servers: a grant for an address it no longer
      * has goes, and one that signs in with OAuth asks the agent's thread for a sign-in.
      */
+    readonly beforeServerSaved: (input: {
+      readonly name: string;
+      readonly previous: McpServerConfig | undefined;
+      readonly next: McpServerConfig | null;
+    }) => Effect.Effect<void, ProviderMcpSignInError>;
     readonly serverSaved: (input: {
       readonly threadId: ThreadId | undefined;
       readonly name: string;
@@ -189,7 +194,10 @@ const make = Effect.gen(function* () {
       return undefined;
     }
     const [server] = routed === candidate ? [candidate] : yield* expanded([candidate]);
-    return server === undefined ? undefined : { server, oauth: oauth.value };
+    return server?.transport.type === "http" &&
+      parseCredentialDestination(server.transport.url) !== undefined
+      ? { server, oauth: oauth.value }
+      : undefined;
   });
 
   /**
@@ -384,7 +392,12 @@ const make = Effect.gen(function* () {
 
   /** The environment's own servers, from current settings with secrets materialized. */
   const environmentServers = Effect.gen(function* () {
-    const none = { enabled: false, servers: [] as const, switchedOn: new Set<string>() };
+    const none = {
+      enabled: false,
+      servers: [] as const,
+      switchedOn: new Set<string>(),
+      summaries: new Map<string, string>(),
+    };
     if (Option.isNone(settings)) return none;
     // A failed read is reported: an empty list would look like no servers at all.
     const current = yield* settings.value.getSettings;
@@ -392,12 +405,15 @@ const make = Effect.gen(function* () {
     const switchedOn = new Set(
       resolveAgentTools(current, null).servers.map((server) => server.name),
     );
-    const servers = yield* expanded(
-      Object.entries(current.mcpServers)
-        .map(([name, config]) => ({ name, transport: config.transport }))
-        .toSorted((left, right) => left.name.localeCompare(right.name)),
+    const saved = Object.entries(current.mcpServers)
+      .map(([name, config]) => ({ name, transport: config.transport }))
+      .toSorted((left, right) => left.name.localeCompare(right.name));
+    const servers = yield* expanded(saved);
+    // Summaries come from the saved config: an expanded one can hold a variable's secret value.
+    const summaries = new Map(
+      saved.map((server) => [server.name, mcpServerTransportSummary(server.transport)] as const),
     );
-    return { enabled: current.mcpGatewayEnabled, servers, switchedOn };
+    return { enabled: current.mcpGatewayEnabled, servers, switchedOn, summaries };
   });
   const serversFor = (server: string) =>
     environmentServers.pipe(
@@ -463,7 +479,7 @@ const make = Effect.gen(function* () {
   }).pipe(Effect.withSpan("McpSignIn.serverIcons"));
 
   const gatewayServers = Effect.gen(function* () {
-    const { enabled, servers, switchedOn } = yield* environmentServers;
+    const { enabled, servers, switchedOn, summaries } = yield* environmentServers;
     const listed = yield* Effect.forEach(
       servers,
       (server) =>
@@ -493,7 +509,7 @@ const make = Effect.gen(function* () {
             holds && Option.isSome(oauth) ? yield* oauth.value.holdsToken(server) : holds;
           return {
             name: server.name,
-            summary: mcpServerTransportSummary(server.transport),
+            summary: summaries.get(server.name) ?? "",
             ...(icon === undefined ? {} : { icon }),
             ...(unavailable === undefined ? {} : { unavailable }),
             signIn:
@@ -591,6 +607,31 @@ const make = Effect.gen(function* () {
     if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.server);
   });
 
+  /**
+   * Before an agent saves a server at an address it doesn't have yet: a grant T3 holds there is
+   * left over, such as from a removal whose sign-out failed. It goes first, so a failure stops the
+   * save rather than letting the server come back already signed in.
+   */
+  const beforeServerSaved = Effect.fn("McpSignIn.beforeServerSaved")(function* (input: {
+    readonly name: string;
+    readonly previous: McpServerConfig | undefined;
+    readonly next: McpServerConfig | null;
+  }) {
+    const before = input.previous?.transport;
+    const after = input.next?.transport;
+    if (Option.isNone(oauth) || after?.type !== "http") return;
+    if (before?.type === "http" && before.url === after.url) return;
+    const [added] = yield* expanded([{ name: input.name, transport: after }]);
+    if (added === undefined || !(yield* oauth.value.holdsToken(added))) return;
+    yield* oauth.value
+      .signOut(added)
+      .pipe(
+        Effect.mapError((error) =>
+          fail(input.name, `Couldn't clear an old sign-in for this address: ${error.detail}`),
+        ),
+      );
+  });
+
   const serverSaved = Effect.fn("McpSignIn.serverSaved")(function* (input: {
     readonly threadId: ThreadId | undefined;
     readonly name: string;
@@ -616,23 +657,6 @@ const make = Effect.gen(function* () {
       }
       if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.name);
     }
-    // A grant T3 holds for an address the server only now takes is left over from before, such
-    // as a removal whose sign-out failed. It goes, rather than coming back with the server.
-    if (after?.type === "http" && (before?.type !== "http" || before.url !== after.url)) {
-      const [added] = yield* expanded([{ name: input.name, transport: after }]);
-      if (added !== undefined && (yield* oauth.value.holdsToken(added))) {
-        yield* oauth.value
-          .signOut(added)
-          .pipe(
-            Effect.mapError((error) =>
-              fail(
-                input.name,
-                `Saved, but T3 Code couldn't clear an old sign-in for this address: ${error.detail}`,
-              ),
-            ),
-          );
-      }
-    }
     if (input.threadId === undefined || after?.type !== "http" || Option.isNone(settings)) return;
     // The server this thread reaches under that name, a project's own one included: only the one
     // just saved is announced.
@@ -645,7 +669,13 @@ const make = Effect.gen(function* () {
     const candidate = gatewayCandidate(current, thread, input.name);
     if (candidate?.transport.type !== "http" || candidate.transport.url !== after.url) return;
     const [server] = yield* expanded([candidate]);
-    if (server === undefined || (yield* oauth.value.holdsToken(server))) return;
+    if (
+      server?.transport.type !== "http" ||
+      parseCredentialDestination(server.transport.url) === undefined ||
+      (yield* oauth.value.holdsToken(server))
+    ) {
+      return;
+    }
     const status = yield* oauth.value
       .status(server)
       .pipe(Effect.timeoutOption(GATEWAY_STATUS_WAIT), Effect.map(Option.getOrUndefined));
@@ -660,6 +690,7 @@ const make = Effect.gen(function* () {
     gatewaySignInStart,
     gatewaySignInComplete,
     gatewaySignOut,
+    beforeServerSaved,
     serverSaved,
   });
 });

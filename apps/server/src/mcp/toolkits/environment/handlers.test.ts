@@ -47,6 +47,7 @@ const layerEnvironment = (overrides: {
   Layer.mergeAll(
     ThreadCommandExecutor.layer,
     Layer.mock(McpSignIn.McpSignIn)({
+      beforeServerSaved: () => Effect.void,
       serverSaved: overrides.serverSaved ?? (() => Effect.void),
     }),
     Layer.succeed(McpInvocationContext.McpInvocationContext, {

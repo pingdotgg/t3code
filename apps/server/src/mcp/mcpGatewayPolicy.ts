@@ -1,7 +1,6 @@
 import type { ServerSettings, ThreadToolOverrides, ProjectId } from "@t3tools/contracts";
 
 import type { McpGatewayUpstream } from "./McpGateway.ts";
-import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 import { resolveAgentTools } from "./resolveAgentTools.ts";
 
 /** Key order can differ between a read and a copy; values can't. */
@@ -40,7 +39,8 @@ export const gatewayStillAllows = (
 
 /**
  * The server the gateway would route this thread to under current settings, for one its session
- * doesn't route yet, such as one an agent just added. Undefined when the gateway wouldn't.
+ * doesn't route yet, such as one an agent just added. Undefined when the gateway wouldn't. Its
+ * address may still hold `${NAME}` references; callers check it once they are expanded.
  */
 export const gatewayCandidate = (
   settings: ServerSettings,
@@ -51,8 +51,7 @@ export const gatewayCandidate = (
   const server = resolveAgentTools(settings, thread.projectId, thread.toolOverrides).servers.find(
     (candidate) => candidate.name === name,
   );
-  return server?.transport.type === "http" &&
-    parseCredentialDestination(server.transport.url) !== undefined
+  return server?.transport.type === "http"
     ? { name: server.name, transport: server.transport }
     : undefined;
 };

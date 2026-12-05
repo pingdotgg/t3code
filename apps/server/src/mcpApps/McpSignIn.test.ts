@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  type McpServerConfig,
   McpServerName,
   ProviderInstanceId,
   ProviderSessionId,
@@ -7,6 +8,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -249,7 +251,13 @@ it.effect("keeps a provider session another thread still works on", () =>
 );
 
 /** Settings → Tools: the environment's servers, with an OAuth double that remembers sign-ins. */
-const toolsHarness = (enabled: boolean, options: { readonly signOutFails?: boolean } = {}) => {
+const toolsHarness = (
+  enabled: boolean,
+  options: {
+    readonly signOutFails?: boolean;
+    readonly extraServers?: Readonly<Record<string, McpServerConfig>>;
+  } = {},
+) => {
   // `old` is switched off in settings but still holds T3's sign-in.
   const signedIn = new Set<string>(["old"]);
   const calls = { serverChanged: [] as Array<string>, notices: [] as Array<string> };
@@ -330,6 +338,7 @@ const toolsHarness = (enabled: boolean, options: { readonly signOutFails?: boole
             enabled: true,
             transport: { type: "http", url: "http://plain.example/mcp", headers: [] },
           },
+          ...options.extraServers,
           files: {
             enabled: true,
             transport: {
@@ -475,8 +484,31 @@ it.effect("asks an agent's thread to sign in to a server it adds, and forgets on
     // A grant left over from before is cleared when the same server is added again.
     yield* service.gatewaySignInStart({ server: McpServerName.make("logs") });
     yield* service.gatewaySignInComplete({ server: McpServerName.make("logs"), callbackUrl });
-    yield* service.serverSaved({ threadId, name: "logs", previous: undefined, next: logs });
+    yield* service.beforeServerSaved({ name: "logs", previous: undefined, next: logs });
     const readded = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
     assert.strictEqual(readded?.signIn, "signed-out");
+  }),
+);
+
+it.effect("lists a server's saved address, never one its variables expanded", () =>
+  Effect.gen(function* () {
+    const service = yield* toolsHarness(true, {
+      extraServers: {
+        keyed: {
+          enabled: true,
+          transport: {
+            type: "http",
+            url: "https://keyed.example/mcp?key=${T3_TEST_MCP_KEY}",
+            headers: [],
+          },
+        },
+      },
+    }).signIn;
+    const listed = yield* service.gatewayServers.pipe(
+      Effect.provideService(HostProcess.Environment, { T3_TEST_MCP_KEY: "key-secret" }),
+    );
+    const keyed = listed.servers.find((server) => server.name === "keyed");
+    assert.strictEqual(keyed?.summary, "https://keyed.example/mcp?key=${T3_TEST_MCP_KEY}");
+    assert.notInclude(JSON.stringify(listed), "key-secret");
   }),
 );
