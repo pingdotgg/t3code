@@ -14,6 +14,7 @@ import {
   botNotice,
   botOwed,
   botRowOwed,
+  botReplied,
   forkBotSessionTargets,
   resolveBotsSection,
   botRowAsks,
@@ -525,5 +526,45 @@ describe("forkBotSessionTargets", () => {
     const doctor = bot("Doctor", { botId: "bot-doctor" });
     const plain = bot("Plain", { botId: null });
     expect(forkBotSessionTargets([helper, doctor, live, plain])).toEqual([live, doctor]);
+  });
+});
+
+describe("replied", () => {
+  const reply = (completedAt: string) => ({
+    botReply: { runId: "run:user", messageId: "message:answer", completedAt },
+  });
+  const visited = "2026-11-23T10:05:00.000Z";
+  const answered = bot("Ops Watch", {
+    lastVisitedAt: visited,
+    ...reply("2026-11-23T11:00:00.000Z"),
+  });
+
+  it("lights when the bot answered a run the user started after their last visit", () => {
+    expect(botReplied(answered)).toBe(true);
+    expect(botRowState(answered)).toBe("replied");
+  });
+
+  it("clears on a visit after the reply, and stays quiet once settled", () => {
+    expect(botReplied({ ...answered, lastVisitedAt: "2026-11-23T12:00:00.000Z" })).toBe(false);
+    expect(botReplied({ ...answered, settledOverride: "settled" })).toBe(false);
+  });
+
+  it("stays lit when a later run another bot started lands", () => {
+    const later = {
+      ...answered,
+      latestRunAgentSent: true,
+      latestRun: { ...answered.latestRun!, completedAt: "2026-11-23T13:00:00.000Z" },
+    };
+    expect(botRowState(later)).toBe("replied");
+  });
+
+  it("ranks just below asking, above failed and asks, and wants the user", () => {
+    expect(botRowState({ ...answered, hasPendingUserInput: true })).toBe("asking");
+    expect(botRowState({ ...answered, latestRun: failedRun, botReport: report(3) })).toBe(
+      "replied",
+    );
+    const section = resolveBotsSection([answered], closed);
+    expect(section.rows.map((row) => row.thread)).toEqual([answered]);
+    expect(section.needsYouCount).toBe(1);
   });
 });

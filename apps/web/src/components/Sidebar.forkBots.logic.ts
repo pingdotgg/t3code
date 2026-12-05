@@ -14,22 +14,33 @@ export type BotThread = Parameters<typeof hasUnseenCompletion>[0] &
     | "botId"
     | "settledOverride"
     | "botReport"
+    | "botReply"
     | "latestRunAgentSent"
   >;
 
 /** The one signal a bot row's status slot shows, strongest first. */
-export type BotRowState = "asking" | "failed" | "working" | "asks" | "quiet";
+export type BotRowState = "asking" | "replied" | "failed" | "working" | "asks" | "quiet";
 
 /** A bot the user should look at: shown, counted, and docked. */
 function botWantsYou(state: BotRowState): boolean {
-  return state === "asking" || state === "failed" || state === "asks";
+  return state === "asking" || state === "replied" || state === "failed" || state === "asks";
 }
 
 /** What a bot's dot says, colored by the kind of notice rather than by the bot. */
-export type BotNotice = "asking" | "failed";
+export type BotNotice = "asking" | "replied" | "failed";
 
 export function botNotice(state: BotRowState): BotNotice | null {
-  return state === "asking" || state === "failed" ? state : null;
+  return state === "asking" || state === "replied" || state === "failed" ? state : null;
+}
+
+/** The bot answered a run the user started and they have not opened the thread since. */
+export function botReplied(
+  thread: Pick<BotThread, "botReply" | "settledOverride" | "lastVisitedAt">,
+): boolean {
+  const reply = thread.botReply;
+  if (!reply || thread.settledOverride === "settled") return false;
+  if (!thread.lastVisitedAt) return true;
+  return Date.parse(reply.completedAt) > Date.parse(thread.lastVisitedAt);
 }
 
 /** The asks a bot reported at the end of its last run. A settled helper thread has none. */
@@ -75,6 +86,7 @@ export function botRowState(thread: BotThread): BotRowState {
   ) {
     return "asking";
   }
+  if (botReplied(thread)) return "replied";
   // A run another bot started is between the two bots, so it lights nothing here.
   const ownRun = thread.latestRunAgentSent !== true;
   if (ownRun && thread.settledOverride !== "settled" && thread.latestRun?.status === "failed") {

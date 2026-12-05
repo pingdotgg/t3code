@@ -28,6 +28,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { useForkBotReplyReveal } from "./useForkBotReplyReveal"; // fork: bots
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { observeResize } from "~/lib/observeResize";
@@ -1288,6 +1289,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     contentInsetEndAdjustment,
   });
 
+  // fork: bots. An unseen reply on a bot thread opens in view, like a find match.
+  useForkBotReplyReveal({
+    threadRef: citationThreadRef,
+    rows,
+    listRef,
+    ready: findListReady && !restoringThreadPosition,
+  });
   useThreadFindNavigation({
     // Find reveals its match only after the opening restore settles; both
     // scroll the list directly, so the restore would otherwise pull it back.

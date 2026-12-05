@@ -52,7 +52,13 @@ import { AuthClientMetadataDeviceType, AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
-import { ForkBotId, ForkBotInboxAdd, ForkBotInboxMessage, ForkBotReport } from "./forkBots.ts"; // fork: bots
+import {
+  ForkBotId,
+  ForkBotInboxAdd,
+  ForkBotInboxMessage,
+  ForkBotReply,
+  ForkBotReport,
+} from "./forkBots.ts"; // fork: bots
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
 import {
@@ -622,6 +628,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   botId: Schema.optional(Schema.NullOr(Schema.String)), // fork: bots
   botReport: Schema.optional(Schema.NullOr(ForkBotReport)), // fork: bots
+  botReply: Schema.optional(Schema.NullOr(ForkBotReply)), // fork: bots
   /** fork: bots. The bot thread that owns this one and keeps following it. */
   ownerBotThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   botInbox: Schema.optional(Schema.Array(ForkBotInboxMessage)), // fork: bots
@@ -2623,6 +2630,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   botId: Schema.optional(Schema.NullOr(Schema.String)), // fork: bots
   botReport: Schema.optional(Schema.NullOr(ForkBotReport)), // fork: bots
+  botReply: Schema.optional(Schema.NullOr(ForkBotReply)), // fork: bots
   /** fork: bots. The bot thread that owns this one and keeps following it. */
   ownerBotThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3627,6 +3635,13 @@ export const OrchestrationV2Command = Schema.Union([
     status: Schema.String,
     due: Schema.Boolean,
     items: ForkBotReport.fields.items,
+  }),
+  // fork: bots. Records the reply to a run the user started on a bot thread.
+  Schema.Struct({
+    type: Schema.Literal("thread.bot.reply"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    reply: ForkBotReply,
   }),
   // fork: bots. Hands the thread to a bot thread that owns it, or clears the owner.
   Schema.Struct({

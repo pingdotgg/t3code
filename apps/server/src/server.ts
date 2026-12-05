@@ -13,6 +13,7 @@ import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQ
 import * as ForkOneShotSettleReactor from "./orchestration-v2/ForkOneShotSettleReactor.ts"; // fork: one-shot
 import * as ForkBotInboxReactor from "./orchestration-v2/ForkBotInboxReactor.ts"; // fork: bots
 import * as ForkBotHubReporter from "./orchestration-v2/ForkBotHubReporter.ts"; // fork: bots
+import * as ForkBotReplyReactor from "./orchestration-v2/ForkBotReplyReactor.ts"; // fork: bots
 import * as ForkBots from "./orchestration-v2/ForkBots.ts"; // fork: bots
 import * as ForkThreadOwners from "./mcp/forkThreadOwners.ts"; // fork: bots
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
@@ -801,6 +802,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.effectDiscard(
     ForkBotInboxReactor.ForkBotInboxReactor.pipe(Effect.flatMap((service) => service.start())),
   ).pipe(Layer.provide(ForkBotInboxReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  Layer.effectDiscard(
+    ForkBotReplyReactor.ForkBotReplyReactor.pipe(Effect.flatMap((service) => service.start())),
+  ).pipe(Layer.provide(ForkBotReplyReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
   Layer.effectDiscard(
     ForkBotHubReporter.ForkBotHubReporter.pipe(Effect.flatMap((service) => service.start())),
   ).pipe(

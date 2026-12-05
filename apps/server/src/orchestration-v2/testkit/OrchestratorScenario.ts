@@ -160,6 +160,7 @@ function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<Thread
     case "thread.bot.report": // fork: bots
     case "thread.bot.inbox": // fork: bots
     case "thread.owner.set": // fork: bots
+    case "thread.bot.reply": // fork: bots
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":

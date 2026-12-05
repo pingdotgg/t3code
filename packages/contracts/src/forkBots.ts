@@ -35,6 +35,15 @@ export const ForkBotsListResult = Schema.Struct({
 });
 export type ForkBotsListResult = typeof ForkBotsListResult.Type;
 
+/** The last reply to a run the user started on a bot thread, which stays news until they visit. */
+export const ForkBotReply = Schema.Struct({
+  runId: TrimmedNonEmptyString,
+  /** The run's last assistant message, where opening the row scrolls to. */
+  messageId: Schema.NullOr(TrimmedNonEmptyString),
+  completedAt: IsoDateTime,
+});
+export type ForkBotReply = typeof ForkBotReply.Type;
+
 /** How many inbox messages a bot thread holds, and how long each may be. */
 export const FORK_BOT_INBOX_MAX_MESSAGES = 20;
 export const FORK_BOT_INBOX_MESSAGE_MAX_LENGTH = 8_000;

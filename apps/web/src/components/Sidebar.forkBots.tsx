@@ -14,6 +14,7 @@ import {
   HistoryIcon,
   ListTodoIcon,
   NetworkIcon,
+  ReplyIcon,
 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { createElement, lazy, type ReactNode, Suspense, useState } from "react";
@@ -337,8 +338,20 @@ function SidebarBotIcon(props: {
 
 const NOTICE_DOT_CLASS = {
   asking: "bg-warning",
+  replied: "bg-primary",
   failed: "bg-error",
 } satisfies Record<BotNotice, string>;
+
+/** The bot answered a run the user started; opening the row scrolls to that answer. */
+function BotRepliedStatus() {
+  const gt = useGT();
+  return (
+    <span className="inline-flex items-center gap-1 font-medium text-primary">
+      <ReplyIcon aria-hidden className="size-3.5 shrink-0" />
+      {gt({ context: "bot status: answered the user's message" })`Replied`}
+    </span>
+  );
+}
 
 function BotFailedStatus() {
   const gt = useGT();
@@ -680,6 +693,8 @@ export function sidebarBotRow(
     status:
       collapsed && (group.working || group.notices.length > 0) ? (
         <BotGroupSignal group={group} />
+      ) : state === "replied" ? (
+        <BotRepliedStatus />
       ) : state === "failed" ? (
         <BotFailedStatus />
       ) : state === "working" ? (

@@ -239,6 +239,7 @@ export interface EnvironmentThreadShell {
   readonly activeOrderKey: string | null;
   readonly botId: string | null; // fork: bots
   readonly botReport?: import("@t3tools/contracts").ForkBotReport | null; // fork: bots
+  readonly botReply?: import("@t3tools/contracts").ForkBotReply | null; // fork: bots
   /** fork: bots. Another thread's agent sent the latest run's message. */
   readonly latestRunAgentSent?: boolean;
   readonly pullRequests: ReadonlyArray<import("@t3tools/contracts").ThreadPullRequestLink>;
@@ -413,6 +414,7 @@ export function presentThreadShell(
     activeOrderKey: thread.activeOrderKey ?? null,
     botId: thread.botId ?? null, // fork: bots
     ...(thread.botReport ? { botReport: thread.botReport } : {}), // fork: bots
+    ...(thread.botReply ? { botReply: thread.botReply } : {}), // fork: bots
     ...(thread.latestRunAgentSent ? { latestRunAgentSent: true } : {}), // fork: bots
     ...(thread.lastVisitedAt === undefined
       ? {}

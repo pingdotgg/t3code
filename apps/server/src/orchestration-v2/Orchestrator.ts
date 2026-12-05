@@ -709,6 +709,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.bot.report": // fork: bots
     case "thread.bot.inbox": // fork: bots
     case "thread.owner.set": // fork: bots
+    case "thread.bot.reply": // fork: bots
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
@@ -4672,6 +4673,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.bot.report" // fork: bots
           | "thread.bot.inbox" // fork: bots
           | "thread.owner.set" // fork: bots
+          | "thread.bot.reply" // fork: bots
           | "thread.active.reorder"
           | "thread.mark-unread"
           | "thread.metadata.update"
@@ -5496,6 +5498,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return { ...thread, botInbox: forkBotInbox(thread.botInbox, command, now) };
         case "thread.owner.set": // fork: bots
           return { ...thread, ownerBotThreadId: command.ownerBotThreadId };
+        case "thread.bot.reply": // fork: bots
+          return { ...thread, botReply: command.reply };
         case "thread.mark-unread": {
           // Retire the wake before rewinding the visit, preserving its settlement timer.
           const snoozeExpired =
@@ -6018,6 +6022,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.bot.report": // fork: bots
         case "thread.bot.inbox": // fork: bots
         case "thread.owner.set": // fork: bots
+        case "thread.bot.reply": // fork: bots
           return "thread.bot-set" as const;
         case "thread.mark-unread":
           return "thread.marked-unread" as const;
@@ -17061,6 +17066,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.bot.report": // fork: bots
       case "thread.bot.inbox": // fork: bots
       case "thread.owner.set": // fork: bots
+      case "thread.bot.reply": // fork: bots
       case "thread.mark-unread":
       case "thread.pull-request.link":
       case "thread.pull-request.unlink":
