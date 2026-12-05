@@ -165,9 +165,10 @@ const STATUS_PILL_BY_KIND: Record<
   },
   preparing: {
     label: msg({ context: "thread status, its workspace is being set up" })`Setting up`,
-    icon: "circle.dashed",
-    className: "text-adaptive-sky-600-400",
-    iconTintClassName: "accent-adaptive-sky-600-400",
+    symbol: "circle.dashed",
+    textClassName: "text-adaptive-sky-600-400",
+    tintClassName: "accent-adaptive-sky-600-400",
+    fillClassName: "bg-adaptive-sky-500-a12-a16",
   },
   working: {
     label: msg({ context: "thread status" })`Working`,
