@@ -1989,26 +1989,39 @@ const make = Effect.gen(function* () {
       (viewer) => viewer.id === opener.control.controller,
     );
     await runPromise(
-      openTab({
-        threadId: opener.threadId,
-        ...(/^https?:/i.test(url) ? { url } : {}),
-        runtime: "server",
-        ...(opener.profileId === undefined ? {} : { profileId: opener.profileId }),
-        colorScheme: opener.colorScheme,
-        ...(opener.control.agentId === null
-          ? {}
-          : { automationOwner: opener.control.agentId, reveal: false }),
-        beforePublish: (snapshot) =>
-          adoptedPages.set(tabKey(snapshot.threadId, snapshot.tabId), {
-            page: popup,
-            openerTabId: opener.tabId,
-          }),
-      }),
+      openTab(
+        {
+          threadId: opener.threadId,
+          ...(/^https?:/i.test(url) ? { url } : {}),
+          runtime: "server",
+          ...(opener.profileId === undefined ? {} : { profileId: opener.profileId }),
+          colorScheme: opener.colorScheme,
+          ...(opener.control.agentId === null
+            ? {}
+            : { automationOwner: opener.control.agentId, reveal: false }),
+          beforePublish: (snapshot) =>
+            adoptedPages.set(tabKey(snapshot.threadId, snapshot.tabId), {
+              page: popup,
+              openerTabId: opener.tabId,
+            }),
+        },
+        { reclaimIdleSlot: true, popup: true },
+      ),
     ).then(
       (tab) => {
         if (opener.control.agentId === null) controller?.push({ _tag: "popup", tabId: tab.tabId });
       },
-      async () => {
+      async (cause: unknown) => {
+        // window.open already returned a window to the page, so the opener's
+        // console is the only place an agent can learn the popup never became a tab.
+        pushBounded(opener.consoleEntries, {
+          level: "warning",
+          text: `A popup${/^https?:/i.test(url) ? ` to ${url}` : ""} was closed instead of opening as a tab: ${ServerBrowserPage.toOperationError(cause).message}`.slice(
+            0,
+            2_000,
+          ),
+          timestamp: new Date().toISOString(),
+        });
         await popup.close().catch(constVoid);
       },
     );
@@ -2059,11 +2072,8 @@ const make = Effect.gen(function* () {
     [...tabs.values()].filter((tab) => tab.control.agentId === agentSessionId).length +
       openingReservations().filter((pending) => pending.agentId === agentSessionId).length >=
     AGENT_TAB_LIMIT;
-  const atTabLimit = (agentSessionId: string) =>
-    serverAtTabLimit() || agentAtTabLimit(agentSessionId);
-
-  const assertTabCapacity = (agentSessionId: string) => {
-    if (atTabLimit(agentSessionId))
+  const assertTabCapacity = (agentSessionId: string | null) => {
+    if (serverAtTabLimit() || (agentSessionId !== null && agentAtTabLimit(agentSessionId)))
       throw new BrowserControlInterrupted({
         message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per agent session, ${SERVER_TAB_LIMIT} per server). Close one with t3_preview_close or reuse one from preview_status tabs.`,
         reason: "tabLimit",
@@ -2089,8 +2099,8 @@ const make = Effect.gen(function* () {
   // The desktop app renders every server tab, so idle desktop agent tabs would otherwise
   // hold the server's budget forever. Hidden ones give up their slots, longest idle first,
   // only when an agent needs one and has room for it.
-  const freeIdleAgentSlot = async (agentSessionId: string) => {
-    if (!serverAtTabLimit() || agentAtTabLimit(agentSessionId)) return;
+  const freeIdleAgentSlot = async () => {
+    if (!serverAtTabLimit()) return;
     const longestIdle = idleAgentTabs().sort((left, right) => left.usedAt - right.usedAt)[0];
     if (longestIdle) {
       reclaimingTabs.add(longestIdle);
@@ -2108,7 +2118,7 @@ const make = Effect.gen(function* () {
   // A Playwright launch must settle before its capacity can be released.
   const openTab = Effect.fn("ServerBrowser.openTab")(function* (
     input: Parameters<typeof manager.open>[0],
-    options: { readonly reclaimIdleSlot?: boolean } = {},
+    options: { readonly reclaimIdleSlot?: boolean; readonly popup?: boolean } = {},
   ) {
     let key: string = NodeCrypto.randomUUID();
     const reservation = { agentId: input.automationOwner ?? null };
@@ -2116,15 +2126,18 @@ const make = Effect.gen(function* () {
       Effect.tryPromise({
         try: async () => {
           if (input.automationOwner !== undefined) {
+            // The page opened a popup, not the agent, and it waits on the popup now,
+            // so only the server's budget can refuse it.
+            const agentBudget = options.popup ? null : input.automationOwner;
             while (
               options.reclaimIdleSlot &&
               serverAtTabLimit() &&
-              !agentAtTabLimit(input.automationOwner) &&
+              (agentBudget === null || !agentAtTabLimit(agentBudget)) &&
               idleAgentTabs().length > 0
             ) {
-              await freeIdleAgentSlot(input.automationOwner);
+              await freeIdleAgentSlot();
             }
-            assertTabCapacity(input.automationOwner);
+            assertTabCapacity(agentBudget);
           }
           pendingTabs.set(key, reservation);
         },

@@ -4699,8 +4699,9 @@ it.effect.each([
       }
       // The same slots must stay reserved after publication, while pages are still opening.
       const duringLaunch = yield* open().pipe(Effect.result, Effect.forkScoped);
-      const rejectedPopup = makeContext();
-      contexts[0]!.page.emit("popup", rejectedPopup.page);
+      // A page's popup is refused only by the server's budget, never the agent's.
+      const rejectedPopup = budget === "server" ? makeContext() : null;
+      if (rejectedPopup) contexts[0]!.page.emit("popup", rejectedPopup.page);
       yield* broker.invoke({ scope, tabId, operation: "status", input: {} });
       launchGate.resolve();
 
@@ -4718,7 +4719,23 @@ it.effect.each([
         yield* browser.attachViewer(viewerInput(session.tabId, false));
       expect(sessions).toHaveLength(limit);
       expect(popup.page.isClosed()).toBe(false);
-      expect(rejectedPopup.page.isClosed()).toBe(true);
+      if (rejectedPopup) {
+        expect(rejectedPopup.page.isClosed()).toBe(true);
+        const openerSnapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: {},
+        });
+        expect(openerSnapshot.consoleEntries).toContainEqual(
+          expect.objectContaining({
+            level: "warning",
+            text: expect.stringMatching(
+              /^A popup was closed instead of opening as a tab: Too many/,
+            ),
+          }),
+        );
+      }
       const status = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
         tabId,
@@ -4786,6 +4803,102 @@ it.effect("failed session and browser launches release capacity, as does closing
         input: {},
       });
       expect(status.tabs).toHaveLength(8);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a popup opens as a tab when its agent already holds all eight of its tabs", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, browser, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const open = broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+      });
+      for (let index = 1; index < 8; index++) yield* open;
+      expect(yield* open.pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
+
+      const popup = makeContext();
+      const settled = Promise.withResolvers<void>();
+      const setViewportSize = popup.page.setViewportSize;
+      popup.page.setViewportSize = vi.fn(async (size) => {
+        settled.resolve();
+        await setViewportSize(size);
+      });
+      const close = popup.page.close;
+      popup.page.close = vi.fn(async (options) => {
+        settled.resolve();
+        await close(options);
+      });
+      contexts[0]!.page.emit("popup", popup.page);
+      yield* Effect.promise(() => settled.promise);
+      expect(popup.page.isClosed()).toBe(false);
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      expect(sessions).toHaveLength(9);
+      const popupTabId = sessions.at(-1)!.tabId;
+      yield* browser.attachViewer(viewerInput(popupTabId, false));
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabs).toContainEqual(
+        expect.objectContaining({ tabId: popupTabId, openerTabId: tabId, ownedByCaller: true }),
+      );
+      // The popup still counts against the agent's own opens.
+      expect(yield* open.pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a popup on a full server takes back an idle agent tab's slot like an open does", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const now = vi.spyOn(Date, "now").mockReturnValue(0);
+      yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+      const { broker, browser, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      for (let index = 1; index < 32; index++) {
+        yield* broker.invoke<PreviewAutomationStatus>({
+          scope: asSession(`other-${Math.floor(index / 8)}`),
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        });
+      }
+
+      now.mockReturnValue(31 * 60 * 1000);
+      yield* broker.invoke({ scope, tabId, operation: "status", input: {} });
+      const popup = makeContext();
+      const settingUp = Promise.withResolvers<void>();
+      const setViewportSize = popup.page.setViewportSize;
+      popup.page.setViewportSize = vi.fn(async (size) => {
+        settingUp.resolve();
+        await setViewportSize(size);
+      });
+      const close = popup.page.close;
+      popup.page.close = vi.fn(async (options) => {
+        settingUp.resolve();
+        await close(options);
+      });
+      contexts[0]!.page.emit("popup", popup.page);
+      yield* Effect.promise(() => settingUp.promise);
+      expect(popup.page.isClosed()).toBe(false);
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      const popupTabId = sessions.at(-1)!.tabId;
+      yield* browser.attachViewer(viewerInput(popupTabId, false));
+      expect(sessions).toHaveLength(32);
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabs).toContainEqual(
+        expect.objectContaining({ tabId: popupTabId, openerTabId: tabId }),
+      );
     }),
   ).pipe(Effect.provide(layer)),
 );
