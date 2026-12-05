@@ -4275,6 +4275,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             yield* gitWithStdin(cwd, ["pack-objects", "-q", ".git/objects/pack/pack"], blob);
             blobs.push(blob.trim());
           }
+          yield* git(cwd, ["prune-packed"]);
         });
         const packCount = git(cwd, ["count-objects", "-v"]).pipe(
           Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
@@ -4295,7 +4296,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* TestClock.adjust("1 hour");
         yield* driver.statusDetailsRemote(cwd);
         assert.isAtMost(yield* packCount, 2);
-        yield* gitWithStdin(cwd, ["cat-file", "--batch-check"], blobs.join("\n"));
+        const found = yield* gitWithStdin(cwd, ["cat-file", "--batch-check"], blobs.join("\n"));
+        assert.notInclude(found, "missing");
       }),
     );
 
