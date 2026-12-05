@@ -952,6 +952,12 @@ export function decodeRevertTargetJson(
   });
 }
 
+// GitLab records approvals only as system notes; other system notes are activity noise.
+const SYSTEM_NOTE_REVIEW_STATES = new Map([
+  ["approved this merge request", "APPROVED"],
+  ["unapproved this merge request", "DISMISSED"],
+]);
+
 export function decodeNotesJson(
   raw: string,
 ): Result.Result<
@@ -967,19 +973,23 @@ export function decodeNotesJson(
     const note = decodeNoteEntry(entry);
     if (Exit.isFailure(note)) continue;
     const value = note.value;
-    if (value.system === true) continue;
     const body = value.body ?? "";
-    if (body.trim().length === 0) continue;
+    const trimmedBody = body.trim();
+    if (trimmedBody.length === 0) continue;
+    const reviewState =
+      value.system === true ? (SYSTEM_NOTE_REVIEW_STATES.get(trimmedBody) ?? null) : null;
+    if (value.system === true && reviewState === null) continue;
     const isDiffNote = value.type?.trim() === "DiffNote";
     comments.push({
       id: String(value.id),
-      kind: isDiffNote ? "review-comment" : "issue-comment",
+      kind: reviewState !== null ? "review" : isDiffNote ? "review-comment" : "issue-comment",
       author: toActor(value.author),
       body,
       createdAt: value.created_at,
       url: null,
-      path: value.position?.new_path || value.position?.old_path || null,
-      reviewState: null,
+      path:
+        reviewState !== null ? null : value.position?.new_path || value.position?.old_path || null,
+      reviewState,
     });
   }
   return Result.succeed({ comments, rawCount: decoded.success.length });
