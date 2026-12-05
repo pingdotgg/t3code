@@ -65,8 +65,21 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  // The navigation chrome is Android's. iOS takes only the text input colors from the config:
+  // Nitro UI's TextInput has no color props, and a search field's caret is the system tint.
+  // The RN app tints search with its navigation tint, so that caret has its own color.
   func setAndroidNavigationStyle(style: String) throws {
-    // Android-only preference; no-op on iOS.
+    guard let json = try? JSONSerialization.jsonObject(with: Data(style.utf8)) as? [String: Any]
+    else { return }
+    func color(_ key: String) -> UIColor? { (json[key] as? String).flatMap(cssColor) }
+    guard let text = color("inputText"), let placeholder = color("inputPlaceholder"),
+      let cursor = color("inputCursor")
+    else { return }
+    let searchCursor = color("searchCursor") ?? cursor
+    DispatchQueue.main.async {
+      TextInputTheme.colors = TextInputColors(text: text, placeholder: placeholder, cursor: cursor)
+      SearchFieldTint.color = searchCursor
+    }
   }
 
   func chromePosture() throws -> String {
@@ -524,6 +537,23 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   }
 }
 
+/// Tints search field carets with the theme, live ones included; UIKit's default is the system tint.
+enum SearchFieldTint {
+  private static let fields = NSHashTable<UISearchTextField>.weakObjects()
+
+  nonisolated(unsafe) static var color: UIColor? {
+    didSet {
+      guard let color, color != oldValue else { return }
+      for field in fields.allObjects { field.tintColor = color }
+    }
+  }
+
+  static func track(_ searchBar: UISearchBar) {
+    fields.add(searchBar.searchTextField)
+    if let color { searchBar.searchTextField.tintColor = color }
+  }
+}
+
 private func focusedTextInput() -> (UIView & UITextInput)? {
   func search(_ view: UIView) -> (UIView & UITextInput)? {
     if view.isFirstResponder, let input = view as? UIView & UITextInput { return input }
@@ -654,6 +684,7 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
       search.searchResultsUpdater = self
       search.obscuresBackgroundDuringPresentation = false
       search.searchBar.placeholder = searchPlaceholder
+      SearchFieldTint.track(search.searchBar)
       root.navigationItem.searchController = search
       root.navigationItem.hidesSearchBarWhenScrolling = false
     }
