@@ -1197,7 +1197,7 @@ export const resolveArtifact = Effect.fn("nativeClient.resolveArtifact")(functio
             ]),
         "  - Push HEAD, including its native changes, to GitHub and run this again",
         `  - Check that gh is logged in and may run ${buildWorkflow} on GitHub`,
-        `  - Or build it on a machine that may: vp run mobile:install ${platform} --prepare${abi ? ` --abi ${abi}` : ""}`,
+        `  - Or build it on a machine that may: ${app.install} ${platform} --prepare${abi ? ` --abi ${abi}` : ""}`,
       ].join("\n"),
     });
   const log = yield* BuildLog;
