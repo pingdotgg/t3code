@@ -1130,12 +1130,8 @@ describe("PullRequestSyncReactor", () => {
         const links = yield* linksFrom(fixture, reactor, [commandRan(child, input, output)]);
 
         assert.deepStrictEqual(
-          links.map((command) => command.number),
-          linked,
-        );
-        assert.deepStrictEqual(
-          links.map((command) => [command.threadId, command.source]),
-          linked.map(() => [child, "created"]),
+          links.map((command) => [command.threadId, command.number, command.source]),
+          linked.map((number) => [child, number, "created"]),
         );
       }).pipe(Effect.provide(fixture.layer));
     }),
