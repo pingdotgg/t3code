@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { fetchLatestRelease } from "./releases";
+import { fetchLatestRelease, withChannel } from "./releases";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -34,5 +34,16 @@ describe("fetchLatestRelease", () => {
     vi.stubGlobal("fetch", async () => Response.json(release));
 
     await expect(fetchLatestRelease("stable")).resolves.toEqual(release);
+  });
+});
+
+describe("withChannel", () => {
+  it("carries the nightly channel onto a localized language link", () => {
+    expect(withChannel("/fr/download", "nightly")).toBe("/fr/download?channel=nightly");
+    expect(withChannel("/download", "nightly")).toBe("/download?channel=nightly");
+  });
+
+  it("drops the channel when switching back to stable", () => {
+    expect(withChannel("/fr/download?channel=nightly", "stable")).toBe("/fr/download");
   });
 });
