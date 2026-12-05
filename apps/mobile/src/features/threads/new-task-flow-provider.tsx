@@ -358,12 +358,12 @@ export function NewTaskFlowProvider(
     routeDraftResolution.kind === "pending" || routeDraftResolution.kind === "pickProject";
   const selectedProject = routeDraftAwaitsProject
     ? null
-      : (stampedProject ??
-        projectsForEnvironment.find(
-          (project) => scopedProjectKey(project.environmentId, project.id) === selectedProjectKey,
-        ) ??
-        projectsForEnvironment[0] ??
-        null);
+    : (stampedProject ??
+      projectsForEnvironment.find(
+        (project) => scopedProjectKey(project.environmentId, project.id) === selectedProjectKey,
+      ) ??
+      projectsForEnvironment[0] ??
+      null);
 
   const linkedEnvironments = useLinkedEnvironments(selectedProject?.environmentId ?? null);
   const storedStickyModelSelection = useStickyComposerModelSelection();
