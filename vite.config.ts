@@ -19,6 +19,7 @@ const TEST_EXCLUDE = [
 const TEST_CONFIG_PACKAGES = [
   "apps/desktop",
   "apps/mobile",
+  "apps/mobile-nitro",
   "apps/server",
   "apps/web",
   "packages/client-runtime",

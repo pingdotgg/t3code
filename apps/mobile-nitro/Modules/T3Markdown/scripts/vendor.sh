@@ -11,7 +11,7 @@ destination="$module/vendor/enrm"
 stamp="$destination/.tarball"
 icons="$module/../../../mobile/assets"
 fingerprint="$(basename "$tarball") highlight math icons"
-if [[ -f "$stamp" && "$(cat "$stamp")" == "$fingerprint" ]]; then
+if [[ -f "$stamp" && -d "$module/vendor/icons/link-icons" && -d "$module/vendor/icons/file-icons" && "$(cat "$stamp")" == "$fingerprint" ]]; then
   exit 0
 fi
 rm -rf "$destination"

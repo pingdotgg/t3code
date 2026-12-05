@@ -2,7 +2,7 @@
 import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
-import { mFallback, msg, part as gtPart, plural, type M } from "gt-i18n";
+import { mFallback, msg, type M } from "gt-i18n";
 
 import {
   resolveThreadConnectionStatus,
@@ -99,7 +99,7 @@ export function relativeTime(
 
 export const threadListInboxReturns = createInboxReturnTracker();
 
-export function resolveThreadListV2ProviderStack(
+function resolveThreadListV2ProviderStack(
   thread: Pick<EnvironmentThreadShell, "providerInstanceHistory" | "modelSelection" | "runtime">,
   providers: ReadonlyArray<ThreadListProvider> | undefined,
 ): ReadonlyArray<ThreadListProvider> {
@@ -149,30 +149,6 @@ export function resolveThreadListV2SnoozePresets(
   return input.secondary === "snooze"
     ? resolveSnoozePresets(new Date(input.now), presetOptions(input.presets), resolve)
     : [];
-}
-
-export function resolveThreadListV2SnoozePresetsByEnvironment(
-  presetsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePresetSetting> | undefined>,
-  now: string,
-  resolve: M = mFallback,
-  // Keep the memo keyed to the catalog even if its resolver retains its identity.
-  _locale: string = "en",
-): ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePreset>> {
-  const bySettings = new Map<
-    ReadonlyArray<SnoozePresetSetting> | undefined,
-    ReadonlyArray<SnoozePreset>
-  >();
-  const date = new Date(now);
-  return new Map(
-    Array.from(presetsByEnvironment, ([environmentId, settings]) => {
-      let presets = bySettings.get(settings);
-      if (!presets) {
-        presets = resolveSnoozePresets(date, presetOptions(settings), resolve);
-        bySettings.set(settings, presets);
-      }
-      return [environmentId, presets];
-    }),
-  );
 }
 
 function presetOptions(presets: ReadonlyArray<SnoozePresetSetting> | undefined) {
@@ -336,7 +312,7 @@ export function threadHasUnseenCompletion(
   return completedAtMs > lastVisitedAtMs;
 }
 
-export function resolveThreadListV2WokeAt(
+function resolveThreadListV2WokeAt(
   thread: EnvironmentThreadShell,
   options: { readonly now: string },
 ): string | null {
@@ -393,53 +369,6 @@ export function resolveThreadListV2Status(
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }
   return "ready";
-}
-
-export function threadListV2ShowMoreAccessibilityLabel(
-  hiddenCount: number,
-  resolve: M = mFallback,
-): string {
-  return resolve(
-    msg`${plural(
-      { count: Math.min(hiddenCount, THREAD_LIST_V2_SETTLED_PAGE_COUNT) },
-      {
-        one: gtPart`Show ${{ count: Math.min(hiddenCount, THREAD_LIST_V2_SETTLED_PAGE_COUNT) }} more settled thread`,
-        other: gtPart`Show ${{ count: Math.min(hiddenCount, THREAD_LIST_V2_SETTLED_PAGE_COUNT) }} more settled threads`,
-      },
-    )}`,
-  );
-}
-
-export function threadListV2RowAccessibilityLabel(
-  input: {
-    readonly title: string;
-    readonly variant: "card" | "slim";
-    readonly woke: boolean;
-    readonly statusLabel: string | undefined;
-    readonly timeLabel: string;
-    readonly snoozeWakeLabel: string | undefined;
-    readonly providerNameLabel: string | null;
-    readonly hasQueuedMessages: boolean;
-    readonly regeneratingTitle: boolean;
-  },
-  resolve: M = mFallback,
-): string {
-  // Mirrors the row's meta line: a card shows Woke, else its status, else the time.
-  const meta =
-    input.variant === "slim"
-      ? (input.snoozeWakeLabel ?? input.timeLabel)
-      : input.woke
-        ? resolve(msg({ context: "thread came back from snooze" })`Woke`)
-        : (input.statusLabel ?? input.timeLabel);
-  return [
-    input.title,
-    meta,
-    input.providerNameLabel,
-    input.hasQueuedMessages ? resolve(msg("messages queued to send")) : null,
-    input.regeneratingTitle ? resolve(msg("regenerating title")) : null,
-  ]
-    .filter((part) => part !== null)
-    .join(", ");
 }
 
 /** Row status: a failure the user has already opened settles to ready, like Done. */
@@ -589,18 +518,6 @@ export type ThreadListV2ListItem<P extends ThreadListPendingTask = ThreadListPen
   | ThreadListV2WorkingShelfListItem
   | ThreadListV2SnoozedShelfListItem
   | ThreadListV2SettledShelfListItem;
-
-export function isThreadListV2ListItem<
-  P extends ThreadListPendingTask = ThreadListPendingTask,
->(value: { readonly type: string }): value is ThreadListV2ListItem<P> {
-  return (
-    value.type === "v2-thread" ||
-    value.type === "v2-pending" ||
-    value.type === "v2-working-shelf" ||
-    value.type === "v2-snoozed-shelf" ||
-    value.type === "v2-settled-shelf"
-  );
-}
 
 /** Compare rebuilt items by content so minute ticks and partition runs do not re-render every mounted row. */
 export function threadListV2ListItemsAreEqual<P extends ThreadListPendingTask>(

@@ -17,7 +17,7 @@ import { msg, plural, part } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -281,6 +281,7 @@ export function WorkflowTimeline(props: {
   const { node } = props;
   const { run } = node;
   const m = useMessages();
+  const locale = useLocale();
   const needsYou = () =>
     m(msg({ context: "workflow run status: it waits on a person" })`Needs you`);
   const asks = (beat: WorkflowBeat) =>
@@ -357,7 +358,7 @@ export function WorkflowTimeline(props: {
   };
   // The page has no ticking clock, so a step under way shows no time.
   const timeOf = (beat: WorkflowBeat) =>
-    beat.status === "running" ? null : workflowStepTime(beat.endMs - beat.startMs, m);
+    beat.status === "running" ? null : workflowStepTime(beat.endMs - beat.startMs, m, locale);
 
   const beatRow = (beat: WorkflowBeat, sub = false) => {
     const name = beat.childRun?.title ?? beat.name;
@@ -415,7 +416,7 @@ export function WorkflowTimeline(props: {
             }
             aside={null}
             verb={null}
-            time={workflowStepTime(Math.max(0, row.endMs - row.startMs), m)}
+            time={workflowStepTime(Math.max(0, row.endMs - row.startMs), m, locale)}
             onPress={() =>
               props.onOpenStep(
                 names[0] ?? "",
@@ -459,7 +460,7 @@ export function WorkflowTimeline(props: {
               name={m(msg`${{ count: row.beats.length }} in parallel`)}
               aside={null}
               verb={working ? m(msg`${{ count: running }} running`) : null}
-              time={running > 0 ? null : workflowStepTime(endMs - startMs, m)}
+              time={running > 0 ? null : workflowStepTime(endMs - startMs, m, locale)}
             />
             <View>
               {row.beats.map((beat, index) => {
