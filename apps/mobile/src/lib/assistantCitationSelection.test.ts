@@ -108,11 +108,13 @@ it("uses the web math representation around a selected passage", () => {
 });
 
 it("cites the occurrence at the native selection instead of asking which one", () => {
-  const markdown = "I added clamp next to sum and the tests pass.\n\n- Reads the manifest first";
+  // Offsets Android reports for this reply, whose heading adds a separator character natively.
+  const markdown =
+    "## Done\n\nI added clamp next to sum and the tests pass.\n\n- Reads the manifest first";
   const at = (start: number) =>
     collectMobileAssistantTextSelectors(markdown, "0:0", "the", { start });
-  expect(at(28).map((choice) => choice.index)).toEqual([0]);
-  expect(at(55).map((choice) => choice.index)).toEqual([1]);
+  expect(at(36).map((choice) => choice.index)).toEqual([0]);
+  expect(at(58).map((choice) => choice.index)).toEqual([1]);
   // Offsets restart in each block native renders as its own view, such as a code block.
   const withCode = (start: number) =>
     collectMobileAssistantTextSelectors("quote\n\n```text\nab quote\n```", "0:0", "quote", {
@@ -126,7 +128,16 @@ it("cites the occurrence at the native selection instead of asking which one", (
       start: 0,
     }),
   ).toHaveLength(2);
+  // Native draws an inline formula as one character.
+  const afterMath = collectMobileAssistantTextSelectors(
+    "For $a+b+c+d+e+f+g+h$ the result is the answer.",
+    "0:0",
+    "the",
+    { start: 20 },
+  );
+  expect(afterMath.map((choice) => choice.index)).toEqual([1]);
+  // A position that matches no occurrence offers them all.
   expect(
-    collectMobileAssistantTextSelectors("one quote two quote", "0:0", "quote", { start: 14 }),
-  ).toHaveLength(1);
+    collectMobileAssistantTextSelectors("one quote two quote", "0:0", "quote", { start: 13 }),
+  ).toHaveLength(2);
 });

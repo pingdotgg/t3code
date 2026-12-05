@@ -43,7 +43,18 @@ function renderedText(node: MarkdownNode, restoreMath: (value: string) => string
 // Native markdown restarts selection offsets at each block it renders as its own view.
 const OWN_VIEW_BLOCKS = new Set(["code", "table", "blockquote"]);
 
-function citationText(markdown: string): { text: string; viewStarts: number[] } {
+/**
+ * Offsets into `text`: where each block and each native view begins, and the formulas native draws
+ * as one character.
+ */
+interface CitationText {
+  readonly text: string;
+  readonly blockStarts: ReadonlyArray<number>;
+  readonly viewStarts: ReadonlyArray<number>;
+  readonly attachments: ReadonlyArray<{ readonly start: number; readonly end: number }>;
+}
+
+function citationText(markdown: string): CitationText {
   const formulas = markdownMathRanges(markdown);
   let marker = "\ue000t3math";
   while (markdown.includes(marker)) marker += "_";
@@ -55,34 +66,75 @@ function citationText(markdown: string): { text: string; viewStarts: number[] } 
     cursor = formula.end;
   }
   prose += markdown.slice(cursor);
-  const restoreMath = (value: string) =>
-    value.replace(new RegExp(`${marker}(\\d+)\ue001`, "g"), (_, index: string) => {
-      const formula = formulas[Number(index)]!;
-      const tex = formula.tex.trim();
-      return formula.display ? `\\[\n${tex}\n\\]` : `\\(${tex}\\)`;
-    });
+  const token = new RegExp(`${marker}(\\d+)\ue001`, "g");
   let text = "";
+  const blockStarts: number[] = [];
   const viewStarts = [0];
+  const attachments: Array<{ start: number; end: number }> = [];
   let ownView = false;
   for (const child of parseMarkdownDocument(prose).children) {
-    const block = renderedText(child, restoreMath);
-    if (!block) continue;
-    const start = text ? text.length + 1 : 0;
+    const tokenized = renderedText(child, (value) => value);
+    if (!tokenized) continue;
+    if (text) text += "\n";
+    const start = text.length;
+    blockStarts.push(start);
+    let last = 0;
+    for (const match of tokenized.matchAll(token)) {
+      const formula = formulas[Number(match[1])]!;
+      const tex = formula.tex.trim();
+      text += tokenized.slice(last, match.index);
+      const formulaStart = text.length;
+      text += formula.display ? `\\[\n${tex}\n\\]` : `\\(${tex}\\)`;
+      attachments.push({ start: formulaStart, end: text.length });
+      last = match.index + match[0].length;
+    }
+    text += tokenized.slice(last);
+    const block = text.slice(start);
     const isOwnView =
       OWN_VIEW_BLOCKS.has(child.type) ||
       (child.type === "paragraph" && block.startsWith("\\[\n") && block.endsWith("\n\\]"));
     if (start > 0 && (isOwnView || ownView)) viewStarts.push(start);
     ownView = isOwnView;
-    text = text ? `${text}\n${block}` : block;
   }
-  return { text, viewStarts };
+  return { text, blockStarts, viewStarts, attachments };
+}
+
+/**
+ * Whether native's selection start can be `position` in `text`. Formulas map exactly; native text
+ * may also hold one extra character per block (Android's starts with one), never fewer.
+ */
+function isNativeSelectionStart(segment: CitationText, position: number, nativeStart: number) {
+  if (segment.attachments.some(({ start, end }) => start < position && position < end))
+    return false;
+  const native = (offset: number) =>
+    segment.attachments.reduce(
+      (result, { start, end }) => (end <= offset ? result - (end - start - 1) : result),
+      offset,
+    );
+  const viewStart = segment.viewStarts.findLast((start) => start <= position) ?? 0;
+  const expected = native(position) - native(viewStart);
+  const boundaries = segment.blockStarts.filter(
+    (start) => start > viewStart && start <= position,
+  ).length;
+  return nativeStart >= expected && nativeStart <= expected + boundaries + 1;
+}
+
+/** Maps an offset in the whitespace-collapsed text back to `text`. */
+function rawOffset(text: string, collapsed: number): number {
+  let count = 0;
+  for (let index = 0; index < text.length; index++) {
+    if (index > 0 && /\s/.test(text[index]!) && /\s/.test(text[index - 1]!)) continue;
+    if (count === collapsed) return index;
+    count++;
+  }
+  return text.length;
 }
 
 function citationSegments(
   markdown: string,
   path = "",
   definitions = markdownReferenceDefinitions(markdown),
-): Array<{ path: string; text: string; viewStarts: number[] }> {
+): Array<CitationText & { path: string }> {
   return splitMarkdownDetails(markdown).flatMap((block, index) => {
     if (block.kind === "details")
       return citationSegments(block.body, `${path}${index}/`, definitions);
@@ -111,8 +163,8 @@ function occurrences(text: string, quote: string): number[] {
 }
 
 /**
- * `selection` is the native selection range. When the quote occurs more than once, it picks the
- * occurrence nearest to where the user selected; only an exact tie leaves the choice to the user.
+ * `selection` is the native selection range. When the quote occurs more than once and exactly one
+ * occurrence can start there, it is chosen; otherwise every occurrence is offered.
  */
 export function collectMobileAssistantTextSelectors(
   markdown: string,
@@ -146,15 +198,8 @@ export function collectMobileAssistantTextSelectors(
       : [];
   });
   if (!selection || choices.length < 2) return choices.map(({ choice }) => choice);
-  const viewStarts = segment.viewStarts.map(
-    (start) => normalize(segment.text.slice(0, start)).length,
+  const selected = choices.filter(({ localStart }) =>
+    isNativeSelectionStart(segment, rawOffset(segment.text, localStart), selection.start),
   );
-  const distances = choices.map(({ localStart }) => {
-    const viewStart = viewStarts.findLast((start) => start <= localStart) ?? 0;
-    return Math.abs(localStart - viewStart - selection.start);
-  });
-  const nearest = distances.indexOf(Math.min(...distances));
-  return distances.lastIndexOf(distances[nearest]!) === nearest
-    ? [choices[nearest]!.choice]
-    : choices.map(({ choice }) => choice);
+  return (selected.length === 1 ? selected : choices).map(({ choice }) => choice);
 }
