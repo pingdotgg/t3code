@@ -544,3 +544,26 @@ it.effect(
       }).pipe(Effect.provideService(HostProcess.Environment, { T3_TEST_SHARED_URL: url }));
     }),
 );
+
+it.effect("keeps the sign-in when a server's address is saved as the variable naming it", () =>
+  Effect.gen(function* () {
+    const url = "https://named.example/mcp";
+    const literal = { enabled: true, transport: { type: "http" as const, url, headers: [] } };
+    const service = yield* toolsHarness(true, { extraServers: { named: literal } }).signIn;
+    const name = McpServerName.make("named");
+    yield* Effect.gen(function* () {
+      yield* service.gatewaySignInStart({ server: name });
+      yield* service.gatewaySignInComplete({ server: name, callbackUrl });
+      yield* service.saveServer({
+        threadId: undefined,
+        name,
+        config: {
+          enabled: true,
+          transport: { type: "http", url: "${T3_TEST_NAMED_URL}", headers: [] },
+        },
+      });
+      const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "named");
+      assert.strictEqual(listed?.signIn, "signed-in");
+    }).pipe(Effect.provideService(HostProcess.Environment, { T3_TEST_NAMED_URL: url }));
+  }),
+);

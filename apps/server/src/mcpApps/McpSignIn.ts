@@ -656,6 +656,25 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** Whether two configs of a server reach the same address once `${NAME}` references expand. */
+  const sameAddress = Effect.fn("McpSignIn.sameAddress")(function* (
+    name: string,
+    left: McpServerTransport,
+    right: McpServerTransport,
+  ) {
+    if (left.type !== "http" || right.type !== "http") return false;
+    if (left.url === right.url) return true;
+    const [a, b] = yield* expanded([
+      { name, transport: left },
+      { name, transport: right },
+    ]);
+    return (
+      a?.transport.type === "http" &&
+      b?.transport.type === "http" &&
+      a.transport.url === b.transport.url
+    );
+  });
+
   const beforeServerSaved = Effect.fn("McpSignIn.beforeServerSaved")(function* (input: {
     readonly current: ServerSettingsValue;
     readonly name: string;
@@ -665,7 +684,7 @@ const make = Effect.gen(function* () {
     const before = input.previous?.transport;
     const after = input.next?.transport;
     if (Option.isNone(oauth) || after?.type !== "http") return;
-    if (before?.type === "http" && before.url === after.url) return;
+    if (before !== undefined && (yield* sameAddress(input.name, before, after))) return;
     // A project's own server there shares the grant, which is then in use, not left over.
     if (yield* projectUses(input.current, input.name, after)) return;
     const [added] = yield* expanded([{ name: input.name, transport: after }]);
@@ -689,7 +708,10 @@ const make = Effect.gen(function* () {
     if (Option.isNone(oauth)) return;
     const before = input.previous?.transport;
     const after = input.next?.transport;
-    if (before?.type === "http" && (after?.type !== "http" || after.url !== before.url)) {
+    if (
+      before?.type === "http" &&
+      (after === undefined || !(yield* sameAddress(input.name, before, after)))
+    ) {
       const [previous] = yield* expanded([{ name: input.name, transport: before }]);
       // A project's own server at the old address still uses the grant.
       if (previous !== undefined && !(yield* projectUses(input.current, input.name, before))) {
