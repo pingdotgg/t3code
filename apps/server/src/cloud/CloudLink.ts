@@ -483,6 +483,22 @@ export class CloudLink extends Context.Service<
       | EnvironmentAuth.ServerAuthInternalError
       | CliTokenManager.CloudCliTokenManagerError
     >;
+    readonly linkFromHostRequest: (
+      localOrigin: string,
+      request: {
+        readonly relayUrl: string;
+        readonly requestId: string;
+        readonly challenge: string;
+        readonly managedTunnelsEnabled: boolean;
+      },
+    ) => Effect.Effect<
+      void,
+      | CloudLinkBackgroundError
+      | CloudLinkAccountMismatchError
+      | CloudLinkRelayConfigInvalidError
+      | EnvironmentAuth.ServerAuthInternalError
+      | ManagedLimits.ManagedPolicyRefusedError
+    >;
     readonly registerManagedTunnelRecovery: (
       localOrigin: string,
       options?: { readonly retryRuntimeFailures?: boolean },
@@ -845,13 +861,15 @@ const make = Effect.gen(function* () {
 
   const relayClientRequest = <A>(input: {
     readonly url: string;
-    readonly token: string;
+    /** Omitted for host-request calls, which a signed proof in the body authorizes. */
+    readonly token?: string;
     readonly payload: unknown;
     readonly schema: Schema.Decoder<A>;
     readonly timeout?: Duration.Input;
   }) =>
     HttpClientRequest.post(input.url).pipe(
-      HttpClientRequest.bearerToken(input.token),
+      (request) =>
+        input.token === undefined ? request : HttpClientRequest.bearerToken(request, input.token),
       HttpClientRequest.bodyJson(input.payload),
       Effect.flatMap(httpClient.execute),
       Effect.flatMap(filterRelayResponse),
@@ -860,6 +878,80 @@ const make = Effect.gen(function* () {
       Effect.mapError(relayRequestError),
       withRelayClientTracing,
     );
+
+  /** Signs a link proof for this server's own origin, submits it, and installs the result. */
+  const linkWithChallenge = Effect.fn("environment.cloud.linkWithChallenge")(function* (input: {
+    readonly parsedOrigin: ReturnType<typeof parseManagedEndpointLocalOrigin>;
+    readonly relayUrl: string;
+    readonly challenge: string;
+    readonly managedTunnelsEnabled: boolean;
+    readonly submit: (payload: {
+      readonly proof: RelayEnvironmentLinkProof;
+    }) => Effect.Effect<
+      RelayEnvironmentLinkResponse,
+      RelayRequestError | ServerSecretStore.SecretStoreError
+    >;
+  }) {
+    const proof = yield* makeCloudLinkProof({
+      challenge: input.challenge,
+      relayIssuer: input.relayUrl,
+      endpoint: {
+        httpBaseUrl: input.parsedOrigin.httpBaseUrl,
+        wsBaseUrl: input.parsedOrigin.wsBaseUrl,
+        providerKind: input.managedTunnelsEnabled ? "cloudflare_tunnel" : "manual",
+      },
+      origin: input.parsedOrigin.origin,
+    });
+    const link = yield* input.submit({ proof });
+    yield* applyCloudRelayConfig(
+      {
+        relayUrl: input.relayUrl,
+        relayIssuer: link.relayIssuer,
+        cloudUserId: link.cloudUserId,
+        environmentCredential: link.environmentCredential,
+        cloudMintPublicKey: link.cloudMintPublicKey,
+        endpointRuntime: link.endpointRuntime,
+      },
+      { lockHeld: true, confirmedOrigin: input.parsedOrigin.origin },
+    );
+  });
+
+  /**
+   * Links with a challenge from an approved host request. The relay binds the challenge to the
+   * approving account, and applying the config refuses a different account than an existing link.
+   */
+  const linkFromHostRequest = Effect.fn("environment.cloud.linkFromHostRequest")(
+    function* (
+      localOrigin: string,
+      request: {
+        readonly relayUrl: string;
+        readonly requestId: string;
+        readonly challenge: string;
+        readonly managedTunnelsEnabled: boolean;
+      },
+    ) {
+      const parsedOrigin = yield* Effect.try({
+        try: () => parseManagedEndpointLocalOrigin(localOrigin),
+        catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
+      });
+      yield* endpointRuntime.withLinkStateLock(
+        linkWithChallenge({
+          parsedOrigin,
+          relayUrl: request.relayUrl,
+          challenge: request.challenge,
+          managedTunnelsEnabled: request.managedTunnelsEnabled,
+          submit: (payload) =>
+            relayClientRequest({
+              url: `${request.relayUrl}/v1/host-requests/${encodeURIComponent(request.requestId)}/link`,
+              payload,
+              schema: RelayEnvironmentLinkResponse,
+              timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
+            }),
+        }),
+      );
+    },
+    Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("persist-desired-link")),
+  );
 
   const reconcileDesiredCloudLinkWith = Effect.fn("environment.cloud.reconcileDesiredLinkWith")(
     function* (localOrigin: string) {
@@ -888,43 +980,25 @@ const make = Effect.gen(function* () {
         },
         schema: RelayEnvironmentLinkChallengeResponse,
       });
-      const proof = yield* makeCloudLinkProof({
+      yield* linkWithChallenge({
+        parsedOrigin,
+        relayUrl,
         challenge: challenge.challenge,
-        relayIssuer: relayUrl,
-        endpoint: {
-          httpBaseUrl: parsedOrigin.httpBaseUrl,
-          wsBaseUrl: parsedOrigin.wsBaseUrl,
-          providerKind: managedTunnelsEnabled ? "cloudflare_tunnel" : "manual",
-        },
-        origin: parsedOrigin.origin,
+        managedTunnelsEnabled,
+        submit: (payload) =>
+          relayClientRequest({
+            url: `${relayUrl}/v1/client/environment-links`,
+            token: token.accessToken,
+            payload: {
+              ...payload,
+              notificationsEnabled: true,
+              liveActivitiesEnabled: true,
+              managedTunnelsEnabled,
+            },
+            schema: RelayEnvironmentLinkResponse,
+            timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
+          }).pipe(Effect.tap(() => setCliDesiredCloudLink(true, mode).pipe(withSecrets))),
       });
-      const link = yield* relayClientRequest({
-        url: `${relayUrl}/v1/client/environment-links`,
-        token: token.accessToken,
-        payload: {
-          proof,
-          notificationsEnabled: true,
-          liveActivitiesEnabled: true,
-          managedTunnelsEnabled,
-        },
-        schema: RelayEnvironmentLinkResponse,
-        timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
-      });
-      yield* setCliDesiredCloudLink(true, mode).pipe(withSecrets);
-      yield* applyCloudRelayConfig(
-        {
-          relayUrl,
-          relayIssuer: link.relayIssuer,
-          cloudUserId: link.cloudUserId,
-          environmentCredential: link.environmentCredential,
-          cloudMintPublicKey: link.cloudMintPublicKey,
-          endpointRuntime: link.endpointRuntime,
-        },
-        {
-          lockHeld: true,
-          confirmedOrigin: parsedOrigin.origin,
-        },
-      );
       return mode;
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("persist-desired-link")),
@@ -1710,6 +1784,7 @@ const make = Effect.gen(function* () {
       answerHealthRequest: refused,
       mintCredential: refused,
       reconcileDesiredLinkIfStillDesired: notDesired,
+      linkFromHostRequest: refused,
       registerManagedTunnelRecovery: notLinked,
       recoverManagedTunnel: notStarted,
       startManagedTunnelIfOriginConfirmed: notStarted,
@@ -1727,6 +1802,7 @@ const make = Effect.gen(function* () {
     answerHealthRequest,
     mintCredential,
     reconcileDesiredLinkIfStillDesired,
+    linkFromHostRequest,
     registerManagedTunnelRecovery,
     recoverManagedTunnel,
     startManagedTunnelIfOriginConfirmed,

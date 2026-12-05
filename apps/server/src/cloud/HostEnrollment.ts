@@ -1,0 +1,357 @@
+import * as NodeOS from "node:os";
+
+import {
+  RelayHostRequestHostView,
+  RelayHostRequestStatus,
+  RelayProtectedError,
+  type RelayHostRequestReported,
+} from "@t3tools/contracts/relay";
+import {
+  hostInviteDigest,
+  hostKeyThumbprint,
+  hostRequestWords,
+  maskHostRequestAddress,
+} from "@t3tools/shared/hostRequest";
+import { normalizeRelayIssuer, RELAY_HOST_REQUEST_TYP } from "@t3tools/shared/relayJwt";
+import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { EnvironmentSigningKey } from "./environmentKeys.ts";
+
+/**
+ * T3 Connect host enrollment without an account credential on this machine. The CLI files a
+ * request; the background server polls it with proofs signed by the environment key and links
+ * once a signed-in device approves. See docs/internals/06_t3-connect.md.
+ */
+
+const HOST_REQUEST_SECRET = "cloud-host-request";
+const INVITE_PATTERN = /^t3inv_[A-Za-z0-9_-]{43}$/u;
+const ADDRESS_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
+
+/** What this machine remembers about its request. No secret: the request ID confers nothing. */
+export const LocalHostRequest = Schema.Struct({
+  requestId: Schema.String,
+  relayUrl: Schema.String,
+  environmentId: Schema.String,
+  hostKeyThumbprint: Schema.String,
+  words: Schema.Array(Schema.String),
+  maskedAddress: Schema.String,
+  managedTunnelsEnabled: Schema.Boolean,
+  status: RelayHostRequestStatus,
+  expiresAt: Schema.String,
+  updatedAt: Schema.String,
+  /** The last reason linking failed after approval, for `t3 connect request status`. */
+  lastError: Schema.NullOr(Schema.String),
+});
+export type LocalHostRequest = typeof LocalHostRequest.Type;
+const LocalHostRequestJson = Schema.fromJsonString(LocalHostRequest);
+
+export class HostEnrollmentInputError extends Schema.TaggedError<HostEnrollmentInputError>()(
+  "HostEnrollmentInputError",
+  { message: Schema.String },
+) {}
+
+/** The relay refused the call. `status` is the request's current state on a conflict. */
+export class HostEnrollmentRefusedError extends Schema.TaggedError<HostEnrollmentRefusedError>()(
+  "HostEnrollmentRefusedError",
+  {
+    code: Schema.String,
+    reason: Schema.NullOr(Schema.String),
+    status: Schema.NullOr(RelayHostRequestStatus),
+    message: Schema.String,
+  },
+) {}
+
+export class HostEnrollmentUnavailableError extends Schema.TaggedError<HostEnrollmentUnavailableError>()(
+  "HostEnrollmentUnavailableError",
+  { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
+) {}
+
+const isHostEnrollmentRefused = Schema.is(HostEnrollmentRefusedError);
+
+export const validateHostRequestAddress = (address: string) =>
+  ADDRESS_PATTERN.test(address.trim())
+    ? Effect.succeed(address.trim())
+    : Effect.fail(new HostEnrollmentInputError({ message: "Enter a valid email address." }));
+
+export const validateInviteCode = (code: string) =>
+  INVITE_PATTERN.test(code.trim())
+    ? Effect.succeed(code.trim())
+    : Effect.fail(
+        new HostEnrollmentInputError({
+          message:
+            "The setup invite is not valid. It must look like t3inv_ followed by 43 characters.",
+        }),
+      );
+
+const decodeLocal = Schema.decodeUnknownEffect(LocalHostRequestJson);
+const encodeLocal = Schema.encodeEffect(LocalHostRequestJson);
+
+export const readLocalHostRequest = Effect.gen(function* () {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const bytes = yield* secrets.get(HOST_REQUEST_SECRET);
+  if (Option.isNone(bytes)) return null;
+  // A record this version cannot read is treated as absent, so a new request can replace it.
+  return yield* decodeLocal(new TextDecoder().decode(bytes.value)).pipe(
+    Effect.orElseSucceed(() => null),
+  );
+});
+
+export const writeLocalHostRequest = Effect.fn("cloud.host_enrollment.write_local")(function* (
+  record: LocalHostRequest,
+) {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const encoded = yield* encodeLocal(record).pipe(Effect.orDie);
+  yield* secrets.set(HOST_REQUEST_SECRET, new TextEncoder().encode(encoded));
+});
+
+const signHostProof = Effect.fn("cloud.host_enrollment.sign_proof")(function* (
+  relayUrl: string,
+  claims: Readonly<Record<string, unknown>>,
+) {
+  const signingKey = yield* EnvironmentSigningKey;
+  const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
+    .getEnvironmentId;
+  const random = yield* SecureRandom.SecureRandom;
+  const now = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+  return yield* signingKey
+    .sign({
+      typ: RELAY_HOST_REQUEST_TYP,
+      payload: {
+        iss: `t3-env:${environmentId}`,
+        aud: normalizeRelayIssuer(relayUrl),
+        sub: environmentId,
+        jti: yield* random.uuidV4(),
+        iat: now,
+        exp: now + 5 * 60,
+        environmentId,
+        environmentPublicKey: signingKey.publicKey.trim(),
+        ...claims,
+      },
+    })
+    .pipe(Effect.orDie);
+});
+
+const decodeRelayError = HttpClientResponse.schemaBodyJson(RelayProtectedError);
+
+/** Posts a signed proof and decodes the host view, keeping the relay's refusal details. */
+const postHostProof = Effect.fn("cloud.host_enrollment.post")(function* (
+  url: string,
+  proof: string,
+) {
+  const http = yield* HttpClient.HttpClient;
+  const response = yield* HttpClientRequest.post(url).pipe(
+    HttpClientRequest.bodyJson({ proof }),
+    Effect.flatMap(http.execute),
+    Effect.timeout("15 seconds"),
+    withRelayClientTracing,
+    Effect.mapError(
+      (cause) =>
+        new HostEnrollmentUnavailableError({
+          message: "Could not reach T3 Connect. Check this machine's network connection.",
+          cause,
+        }),
+    ),
+  );
+  if (response.status >= 200 && response.status < 300) {
+    return yield* HttpClientResponse.schemaBodyJson(RelayHostRequestHostView)(response).pipe(
+      Effect.mapError(
+        (cause) =>
+          new HostEnrollmentUnavailableError({
+            message: "T3 Connect returned an unexpected response.",
+            cause,
+          }),
+      ),
+    );
+  }
+  const decoded = yield* decodeRelayError(response).pipe(Effect.option);
+  if (response.status >= 500 || response.status === 408 || Option.isNone(decoded)) {
+    return yield* new HostEnrollmentUnavailableError({
+      message: `T3 Connect is unavailable (HTTP ${response.status}). Retry later.`,
+    });
+  }
+  const error = decoded.value;
+  return yield* new HostEnrollmentRefusedError({
+    code: error.code,
+    reason: "reason" in error && typeof error.reason === "string" ? error.reason : null,
+    status: error._tag === "RelayHostRequestConflictError" ? error.status : null,
+    message: error.message,
+  });
+});
+
+/** What the machine says about itself. The approver sees it labeled as reported. */
+export const hostReported = Effect.fn("cloud.host_enrollment.reported")(function* (
+  version: string,
+) {
+  return {
+    hostName: NodeOS.hostname().trim().slice(0, 128) || "unknown",
+    platform: yield* HostProcess.Platform,
+    arch: yield* HostProcess.Architecture,
+    version: version.slice(0, 64),
+  } satisfies RelayHostRequestReported;
+});
+
+/**
+ * Files a request and remembers it locally. A retry with the same inputs gets the same
+ * request back from the relay, so this is safe to run again.
+ */
+export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(function* (input: {
+  readonly relayUrl: string;
+  readonly address: string;
+  readonly inviteCode: string | null;
+  readonly reported: RelayHostRequestReported;
+}) {
+  const address = yield* validateHostRequestAddress(input.address);
+  const inviteCode = input.inviteCode === null ? null : yield* validateInviteCode(input.inviteCode);
+  const signingKey = yield* EnvironmentSigningKey;
+  const thumbprint = hostKeyThumbprint(signingKey.publicKey);
+  if (thumbprint === null) return yield* Effect.die("environment signing key is not SPKI PEM");
+  const proof = yield* signHostProof(input.relayUrl, {
+    action: "create",
+    address,
+    inviteDigest: inviteCode === null ? null : hostInviteDigest(inviteCode),
+    managedTunnelsEnabled: true,
+    reported: input.reported,
+  });
+  const view = yield* postHostProof(`${input.relayUrl}/v1/host-requests`, proof);
+  const record: LocalHostRequest = {
+    requestId: view.requestId,
+    relayUrl: input.relayUrl,
+    environmentId: yield* (yield* ServerEnvironment.ServerEnvironmentIdentity).getEnvironmentId,
+    hostKeyThumbprint: thumbprint,
+    words: hostRequestWords({ requestId: view.requestId, hostKeyThumbprint: thumbprint }),
+    maskedAddress: maskHostRequestAddress(address),
+    managedTunnelsEnabled: true,
+    status: view.status,
+    expiresAt: view.expiresAt,
+    updatedAt: DateTime.formatIso(yield* DateTime.now),
+    lastError: null,
+  };
+  yield* writeLocalHostRequest(record);
+  return record;
+});
+
+export const pollHostRequest = Effect.fn("cloud.host_enrollment.poll")(function* (
+  record: LocalHostRequest,
+) {
+  const proof = yield* signHostProof(record.relayUrl, {
+    action: "poll",
+    requestId: record.requestId,
+  });
+  return yield* postHostProof(
+    `${record.relayUrl}/v1/host-requests/${encodeURIComponent(record.requestId)}/poll`,
+    proof,
+  );
+});
+
+export const cancelHostRequest = Effect.fn("cloud.host_enrollment.cancel")(function* (
+  record: LocalHostRequest,
+) {
+  const proof = yield* signHostProof(record.relayUrl, {
+    action: "cancel",
+    requestId: record.requestId,
+  });
+  return yield* postHostProof(
+    `${record.relayUrl}/v1/host-requests/${encodeURIComponent(record.requestId)}/cancel`,
+    proof,
+  );
+});
+
+/** Saves what the relay last said, so status survives restarts and a finished request stops. */
+const recordStatus = Effect.fn("cloud.host_enrollment.record_status")(function* (
+  record: LocalHostRequest,
+  update: Partial<Pick<LocalHostRequest, "status" | "expiresAt" | "lastError">>,
+) {
+  const current = yield* readLocalHostRequest;
+  // Another command replaced or cleared the request meanwhile; leave its record alone.
+  if (current === null || current.requestId !== record.requestId) return null;
+  const next = { ...current, ...update, updatedAt: DateTime.formatIso(yield* DateTime.now) };
+  yield* writeLocalHostRequest(next);
+  return next;
+});
+
+const ACTIVE: ReadonlyArray<string> = ["pending", "approved"];
+
+/** One poll. Links when the relay hands out a challenge. Returns whether to keep polling. */
+export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(function* <E, R>(
+  link: (input: {
+    readonly record: LocalHostRequest;
+    readonly challenge: string;
+  }) => Effect.Effect<void, E, R>,
+) {
+  const record = yield* readLocalHostRequest;
+  if (record === null || !ACTIVE.includes(record.status)) return false;
+  const view = yield* pollHostRequest(record).pipe(
+    Effect.catchIf(isHostEnrollmentRefused, (error) =>
+      // The relay forgot the request (pruned) or a key changed: nothing more can happen.
+      recordStatus(record, {
+        status: error.status ?? "expired",
+        lastError: error.message,
+      }).pipe(Effect.as(null)),
+    ),
+  );
+  if (view === null) return false;
+  if (view.challenge === null) {
+    yield* recordStatus(record, { status: view.status, expiresAt: view.expiresAt });
+    return ACTIVE.includes(view.status);
+  }
+  const linked = yield* Effect.exit(link({ record, challenge: view.challenge }));
+  if (linked._tag === "Success") {
+    yield* recordStatus(record, { status: "linked", lastError: null });
+    return false;
+  }
+  const error = Cause.squash(linked.cause);
+  yield* recordStatus(record, {
+    status: view.status,
+    lastError: error instanceof Error ? error.message : "Linking failed.",
+  });
+  yield* Effect.logWarning("T3 Connect host enrollment could not link yet", {
+    requestId: record.requestId,
+    cause: linked.cause,
+  });
+  return true;
+});
+
+const FAST_POLL = Duration.seconds(10);
+const SLOW_POLL = Duration.minutes(1);
+const FAST_POLL_WINDOW = Duration.minutes(30);
+
+/**
+ * Polls while a request is open. Fast at first, then once a minute, so an approval given
+ * hours later still lands within a minute. Never ends on its own: the CLI can file a new
+ * request while this server runs.
+ */
+export const runHostEnrollment = Effect.fn("cloud.host_enrollment.run")(function* <E, R>(
+  link: (input: {
+    readonly record: LocalHostRequest;
+    readonly challenge: string;
+  }) => Effect.Effect<void, E, R>,
+) {
+  let activeSince: number | null = null;
+  while (true) {
+    const keepGoing = yield* stepHostEnrollment(link).pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterrupts(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("T3 Connect host enrollment poll failed", { cause }).pipe(
+              Effect.as(true),
+            ),
+      ),
+    );
+    const now = yield* Clock.currentTimeMillis;
+    activeSince = keepGoing ? (activeSince ?? now) : null;
+    const fast = activeSince !== null && now - activeSince < Duration.toMillis(FAST_POLL_WINDOW);
+    yield* Effect.sleep(fast ? FAST_POLL : SLOW_POLL);
+  }
+});
