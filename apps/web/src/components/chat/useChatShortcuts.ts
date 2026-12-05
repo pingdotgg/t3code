@@ -161,9 +161,15 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const isBlockedByOpenLayer =
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
-      command === "terminal.toggle" ||
-      (command === "thread.stop" && event.key === "Escape");
+      command === "terminal.toggle";
     if (isBlockedByOpenLayer && document.querySelector(OPEN_LAYER) !== null) return;
+    // Escape dismisses any open layer, the narrow right panel sheet included, before it stops.
+    if (
+      command === "thread.stop" &&
+      event.key === "Escape" &&
+      document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
+    )
+      return;
     const run =
       input.commands[command] ??
       composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command] ??

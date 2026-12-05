@@ -73,7 +73,17 @@ export function transportSafeSourceControlErrorValue(value: string): string {
     safe = url.toString();
   } catch {}
 
-  return safe.slice(0, MAX_ERROR_TRANSPORT_VALUE_LENGTH);
+  if (safe.length <= MAX_ERROR_TRANSPORT_VALUE_LENGTH) {
+    return safe;
+  }
+
+  let end = MAX_ERROR_TRANSPORT_VALUE_LENGTH;
+  const before = safe.charCodeAt(end - 1);
+  const after = safe.charCodeAt(end);
+  if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) {
+    end -= 1;
+  }
+  return safe.slice(0, end);
 }
 
 export function parseSourceControlOwnerRef(

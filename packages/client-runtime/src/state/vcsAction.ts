@@ -341,6 +341,10 @@ export function consumeVcsActionProgress<E, R>(
         }
         return input.onProgress(normalized);
       }),
+      // A finished action's result stands even if the connection drops before the closing reply.
+      Effect.catchCause((cause) =>
+        terminalEvent?.kind === "action_finished" ? Effect.void : Effect.failCause(cause),
+      ),
       Effect.flatMap(() => {
         if (terminalEvent?.kind === "action_finished") {
           return Effect.succeed(terminalEvent.result);

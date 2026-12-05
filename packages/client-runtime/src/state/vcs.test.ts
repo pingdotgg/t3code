@@ -454,10 +454,13 @@ describe("cached VCS refs", () => {
         environmentId: TARGET.environmentId,
         message: "pull failed after fetching refs",
       });
+      let pickerRefreshFails = false;
       const client = {
         [WS_METHODS.vcsPull]: () => Effect.fail(expectedError),
-        [WS_METHODS.vcsRefreshStatus]: () =>
-          Ref.get(refsDigest).pipe(Effect.map((digest) => ({ refsDigest: digest }))),
+        [WS_METHODS.vcsRefreshStatus]: (input: { localOnly?: boolean }) =>
+          input.localOnly && pickerRefreshFails
+            ? Effect.fail(expectedError)
+            : Ref.get(refsDigest).pipe(Effect.map((digest) => ({ refsDigest: digest }))),
         [WS_METHODS.gitPreparePullRequestThread]: () =>
           Effect.succeed({ branch: "feature/pr", worktreePath: null }),
       } as unknown as WsRpcProtocolClient;
@@ -533,6 +536,18 @@ describe("cached VCS refs", () => {
         environmentId: TARGET.environmentId,
         input: { cwd: "/repo" },
       });
+      expect(yield* Ref.get(clears)).toBe(3);
+      expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(3);
+
+      pickerRefreshFails = true;
+      const pickerRefreshResult = yield* Effect.exit(
+        atoms.refreshLocalStatusForPicker.run(registry, {
+          environmentId: TARGET.environmentId,
+          input: { cwd: "/repo" },
+        }),
+      );
+      pickerRefreshFails = false;
+      expect(Exit.isFailure(pickerRefreshResult)).toBe(true);
       expect(yield* Ref.get(clears)).toBe(3);
       expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(3);
 

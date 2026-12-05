@@ -81,6 +81,30 @@ describe("createCodeViewScrollRestore", () => {
     expect(shrunk.scrolls).toEqual([1500]);
   });
 
+  it("keeps loading but stays where the user scrolls while the saved position is pending", () => {
+    const first = viewer(10_000);
+    mount("thread-e", first).onScroll(4000, first.instance);
+
+    const loading = viewer(700);
+    let batches = 0;
+    const restore = mount("thread-e", loading, false, () => {
+      batches += 1;
+    });
+    restore.onScroll(0, loading.instance);
+    restore.onScroll(150, loading.instance);
+    restore.onScroll(0, loading.instance);
+    restore.flush();
+    expect(batches).toBe(2);
+    loading.instance.scrollHeight = 10_000;
+    restore.update("thread-e", true, null);
+    restore.flush();
+    expect(loading.scrolls).toEqual([]);
+
+    const again = viewer(10_000);
+    mount("thread-e", again);
+    expect(again.scrolls).toEqual([]);
+  });
+
   it("forgets a position that a reveal or collapsing every file replaced", () => {
     const first = viewer(10_000);
     const restore = mount("thread-d", first);

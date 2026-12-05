@@ -1,0 +1,632 @@
+package com.margelo.nitro.app.t3uikit
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.net.Uri
+import android.text.Editable
+import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.text.style.ReplacementSpan
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.MimeTypeMap
+import android.widget.EditText
+import androidx.core.view.ViewCompat
+import com.margelo.nitro.core.Callback
+import com.margelo.nitro.core.callAndForget
+import com.margelo.nitro.renderer.AndroidHost
+import com.margelo.nitro.renderer.NativeView
+import com.margelo.nitro.renderer.ViewOperations
+import com.margelo.nitro.renderer.ViewState
+import java.io.File
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+class HybridComposerEditorView
+private constructor(
+  override val nativeState: ViewState,
+  private val editor: ComposerEditText,
+) : HybridComposerEditorViewSpec(), NativeView, ViewOperations by nativeState {
+  override var placeholder: String = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      editor.hint = value
+    }
+
+  override var textColor: String = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      parseColor(value)?.let { editor.setTextColor(it) }
+    }
+
+  override var placeholderColor: String = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      parseColor(value)?.let { editor.setHintTextColor(it) }
+    }
+
+  override var fontSize: Double = 17.0
+    set(value) {
+      if (field == value) return
+      field = value
+      editor.setTextSize(TypedValue.COMPLEX_UNIT_SP, value.toFloat())
+      editor.reapplyCurrentChips()
+    }
+
+  override var lineHeight: Double = 22.0
+  override var contentInsetVertical: Double = 0.0
+    set(value) {
+      if (field == value) return
+      field = value
+      val inset = (value * editor.resources.displayMetrics.density).toInt()
+      editor.setPadding(0, inset, 0, inset)
+    }
+
+  override var editable: Boolean = true
+    set(value) {
+      if (field == value) return
+      field = value
+      editor.isEnabled = value
+    }
+
+  override var scrollEnabled: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      editor.isVerticalScrollBarEnabled = value
+    }
+
+  override var enterBehavior: String = "newline"
+    set(value) {
+      if (field == value) return
+      field = value
+      val submitOnEnter = value == "send" || value == "submit"
+      editor.imeOptions = if (submitOnEnter) {
+        EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+      } else {
+        EditorInfo.IME_FLAG_NO_EXTRACT_UI
+      }
+    }
+
+  override var submitTitle: String = ""
+  override var alternateSubmitTitle: String = ""
+
+  override var textPasteThresholdBytes: Double = 0.0
+    set(value) {
+      field = value
+      editor.textPasteThresholdBytes = value.toInt().coerceAtLeast(0)
+    }
+
+  override var maxInputChars: Double = 0.0
+    set(value) {
+      field = value
+      editor.maxInputChars = value.toInt().coerceAtLeast(0)
+    }
+
+  private var onChange: Callback<(state: ComposerEditorState) -> Unit>? = null
+  private var onSelectionChange: Callback<(state: ComposerEditorState) -> Unit>? = null
+  private var onFocusChange: Callback<(focused: Boolean) -> Unit>? = null
+  private var onSubmit: Callback<(alternate: Boolean) -> Unit>? = null
+  private var onPasteImages: Callback<(urls: Array<String>) -> Unit>? = null
+  private var onPasteText: Callback<(text: String, state: ComposerEditorState) -> Unit>? = null
+  private var onChipPress: Callback<(source: String, start: Double, end: Double) -> Unit>? = null
+  private var onContentSizeChange: Callback<(width: Double, height: Double, viewWidth: Double) -> Unit>? = null
+  private var lastHeight = -1.0
+
+  init {
+    nativeState.bind(this)
+    editor.onTextChanged = {
+      onChange?.callAndForget(state())
+      reportContentSize()
+    }
+    editor.onSelection = { onSelectionChange?.callAndForget(state()) }
+    editor.onChipTapped = { chip ->
+      onChipPress?.callAndForget(chip.source, chip.start.toDouble(), chip.end.toDouble())
+    }
+    editor.onLargeTextPaste = { pastedText ->
+      onPasteText?.callAndForget(pastedText, state())
+    }
+    editor.onImagePaste = { urls ->
+      onPasteImages?.callAndForget(urls.toTypedArray())
+    }
+    editor.setOnFocusChangeListener { _, focused ->
+      onFocusChange?.callAndForget(focused)
+      if (focused) {
+        editor.post {
+          val input = editor.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+          input?.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
+        }
+      }
+    }
+    editor.setOnClickListener {
+      if (editable && !editor.hasFocus()) {
+        focusEditor()
+      } else if (editable) {
+        val input = editor.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        input?.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
+      }
+    }
+    editor.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> reportContentSize() }
+    editor.setOnKeyListener { _, keyCode, event ->
+      if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_ENTER) {
+        val submitOnEnter = enterBehavior == "send" || enterBehavior == "submit"
+        if (event.isCtrlPressed || event.isMetaPressed) {
+          onSubmit?.callAndForget(event.isShiftPressed)
+          return@setOnKeyListener true
+        }
+        if (submitOnEnter && !event.isShiftPressed) {
+          onSubmit?.callAndForget(false)
+          return@setOnKeyListener true
+        }
+      }
+      false
+    }
+    editor.setOnEditorActionListener { _, actionId, event ->
+      val submitOnEnter = enterBehavior == "send" || enterBehavior == "submit"
+      if (
+        actionId == EditorInfo.IME_ACTION_SEND ||
+          (submitOnEnter &&
+            event != null &&
+            event.keyCode == KeyEvent.KEYCODE_ENTER &&
+            event.action == KeyEvent.ACTION_DOWN &&
+            !event.isShiftPressed)
+      ) {
+        onSubmit?.callAndForget(false)
+        true
+      } else {
+        false
+      }
+    }
+  }
+
+  private fun state(): ComposerEditorState =
+    ComposerEditorState(
+      editor.text?.toString() ?: "",
+      editor.selectionStart.coerceAtLeast(0).toDouble(),
+      editor.selectionEnd.coerceAtLeast(0).toDouble(),
+    )
+
+  private fun reportContentSize() {
+    val layout = editor.layout ?: return
+    val density = editor.resources.displayMetrics.density
+    val height = layout.height / density.toDouble()
+    val singleLineWidth = if (layout.lineCount <= 1) layout.getLineWidth(0) / density.toDouble() else 0.0
+    if (abs(height - lastHeight) < 0.5) return
+    lastHeight = height
+    onContentSizeChange?.callAndForget(singleLineWidth, height, editor.width / density.toDouble())
+  }
+
+  override fun setDocument(state: ComposerEditorState, chips: Array<ComposerChip>) {
+    editor.applying = true
+    editor.setText(state.text)
+    editor.applyChipsToCurrentText(state.text, chips)
+    val length = state.text.length
+    editor.setSelection(
+      state.selectionStart.toInt().coerceIn(0, length),
+      state.selectionEnd.toInt().coerceIn(0, length),
+    )
+    editor.applying = false
+    reportContentSize()
+  }
+
+  override fun setChips(text: String, chips: Array<ComposerChip>) {
+    val current = editor.text?.toString() ?: ""
+    if (current != text) return
+    editor.applyChipsToCurrentText(text, chips)
+    reportContentSize()
+  }
+
+  override fun setSelection(start: Double, end: Double) {
+    val length = editor.text?.length ?: 0
+    editor.applying = true
+    editor.setSelection(start.toInt().coerceIn(0, length), end.toInt().coerceIn(0, length))
+    editor.applying = false
+  }
+
+  override fun focusEditor() {
+    editor.requestFocus()
+    val input = editor.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    input?.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
+  }
+
+  override fun blurEditor() {
+    editor.clearFocus()
+    val input = editor.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    input?.hideSoftInputFromWindow(editor.windowToken, 0)
+  }
+
+  override fun setOnChange(listener: Callback<(state: ComposerEditorState) -> Unit>?) {
+    onChange = listener
+  }
+
+  override fun setOnSelectionChange(listener: Callback<(state: ComposerEditorState) -> Unit>?) {
+    onSelectionChange = listener
+  }
+
+  override fun setOnFocusChange(listener: Callback<(focused: Boolean) -> Unit>?) {
+    onFocusChange = listener
+  }
+
+  override fun setOnSubmit(listener: Callback<(alternate: Boolean) -> Unit>?) {
+    onSubmit = listener
+  }
+
+  override fun setOnPasteImages(listener: Callback<(urls: Array<String>) -> Unit>?) {
+    onPasteImages = listener
+    editor.hasImagePasteHandler = listener != null
+  }
+
+  override fun setOnPasteText(
+    listener: Callback<(text: String, state: ComposerEditorState) -> Unit>?,
+  ) {
+    onPasteText = listener
+    editor.hasTextPasteHandler = listener != null
+  }
+
+  override fun setOnChipPress(
+    listener: Callback<(source: String, start: Double, end: Double) -> Unit>?,
+  ) {
+    onChipPress = listener
+  }
+
+  override fun setOnContentSizeChange(
+    listener: Callback<(width: Double, height: Double, viewWidth: Double) -> Unit>?,
+  ) {
+    onContentSizeChange = listener
+    lastHeight = -1.0
+    reportContentSize()
+  }
+
+  companion object : HybridComposerEditorViewSpec.Companion {
+    override fun constructor(): HybridComposerEditorView {
+      val editor = ComposerEditText(AndroidHost.context)
+      return HybridComposerEditorView(ViewState(editor), editor)
+    }
+
+    internal fun parseColor(value: String): Int? =
+      try {
+        val text = value.trim()
+        if (text.length == 9 && text.startsWith("#")) {
+          Color.parseColor("#" + text.substring(7) + text.substring(1, 7))
+        } else {
+          Color.parseColor(text)
+        }
+      } catch (_: IllegalArgumentException) {
+        null
+      }
+  }
+}
+
+internal class ComposerChipSpan(
+  val chip: ComposerChip,
+  private val density: Float,
+  private val maxWidthPx: Float,
+  private val chipColor: Int,
+) : ReplacementSpan() {
+  private val chipTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+  private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.argb(30, Color.red(chipColor), Color.green(chipColor), Color.blue(chipColor))
+  }
+  private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeWidth = 1f * density
+    color = Color.argb(72, Color.red(chipColor), Color.green(chipColor), Color.blue(chipColor))
+  }
+  private val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+  private val detailPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+  private val padH = 6f * density
+  private val cornerRadius = 6f * density
+
+  private fun configurePaints(base: Paint) {
+    labelPaint.textSize = base.textSize * 0.92f
+    labelPaint.typeface = chipTypeface
+    labelPaint.color = chipColor
+    detailPaint.textSize = base.textSize * 0.80f
+    detailPaint.typeface = chipTypeface
+    detailPaint.color = Color.argb(180, Color.red(chipColor), Color.green(chipColor), Color.blue(chipColor))
+  }
+
+  override fun getSize(
+    paint: Paint,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    fm: Paint.FontMetricsInt?,
+  ): Int {
+    configurePaints(paint)
+    val detail = if (chip.detail.isEmpty()) "" else " ${chip.detail}"
+    val detailW = if (detail.isEmpty()) 0f else detailPaint.measureText(detail)
+    val labelW = labelPaint.measureText(chip.label)
+    val total = ceil(min(maxWidthPx, labelW + detailW + padH * 2f)).toInt()
+    return total.coerceAtLeast((24f * density).roundToInt())
+  }
+
+  override fun draw(
+    canvas: Canvas,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    x: Float,
+    top: Int,
+    y: Int,
+    bottom: Int,
+    paint: Paint,
+  ) {
+    configurePaints(paint)
+    val width = getSize(paint, text, start, end, null).toFloat()
+    val metrics = labelPaint.fontMetrics
+    val pillTop = y + metrics.ascent - 2f * density
+    val pillBottom = y + metrics.descent + 2f * density
+    val rect = RectF(x, pillTop, x + width, pillBottom)
+    canvas.drawRoundRect(rect, cornerRadius, cornerRadius, bgPaint)
+    canvas.drawRoundRect(rect, cornerRadius, cornerRadius, borderPaint)
+
+    val detail = if (chip.detail.isEmpty()) "" else " ${chip.detail}"
+    val detailW = if (detail.isEmpty()) 0f else detailPaint.measureText(detail)
+    val availableLabel = (width - padH * 2f - detailW).coerceAtLeast(0f)
+    val displayLabel = TextUtils.ellipsize(
+      chip.label,
+      labelPaint,
+      availableLabel,
+      TextUtils.TruncateAt.MIDDLE,
+    ).toString()
+    val textX = x + padH
+    canvas.drawText(displayLabel, textX, y.toFloat(), labelPaint)
+    if (detail.isNotEmpty()) {
+      canvas.drawText(detail, textX + labelPaint.measureText(displayLabel), y.toFloat(), detailPaint)
+    }
+  }
+}
+
+class ComposerEditText(context: Context) : EditText(context) {
+  var applying = false
+  var textPasteThresholdBytes = 0
+  var maxInputChars = 0
+  var hasImagePasteHandler = false
+  var hasTextPasteHandler = false
+  var onTextChanged: (() -> Unit)? = null
+  var onSelection: (() -> Unit)? = null
+  var onChipTapped: ((ComposerChip) -> Unit)? = null
+  var onLargeTextPaste: ((String) -> Unit)? = null
+  var onImagePaste: ((List<String>) -> Unit)? = null
+
+  private var activeChips: Array<ComposerChip> = emptyArray()
+  private var downX = 0f
+  private var downY = 0f
+  private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+  init {
+    background = null
+    includeFontPadding = false
+    gravity = Gravity.CENTER_VERTICAL or Gravity.START
+    inputType =
+      InputType.TYPE_CLASS_TEXT or
+        InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+        InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+    setSingleLine(false)
+    setHorizontallyScrolling(false)
+
+    ViewCompat.setOnReceiveContentListener(this, arrayOf("image/*", "text/plain")) { _, payload ->
+      val clip = payload.clip
+      val imageUrls = ArrayList<String>()
+      for (i in 0 until clip.itemCount) {
+        val uri = clip.getItemAt(i).uri ?: continue
+        val mime = context.contentResolver.getType(uri) ?: ""
+        if (mime.startsWith("image/")) {
+          copyImageUriToTempFile(uri, mime)?.let { imageUrls.add(it) }
+        }
+      }
+      if (imageUrls.isNotEmpty() && hasImagePasteHandler) {
+        onImagePaste?.invoke(imageUrls)
+        return@setOnReceiveContentListener null
+      }
+      if (hasTextPasteHandler) {
+        val text = (0 until clip.itemCount)
+          .mapNotNull { clip.getItemAt(it).coerceToText(context)?.toString() }
+          .joinToString("\n")
+        if (shouldInterceptLargeTextPaste(text)) {
+          onLargeTextPaste?.invoke(text)
+          return@setOnReceiveContentListener null
+        }
+      }
+      payload
+    }
+
+    addTextChangedListener(
+      object : TextWatcher {
+        private var pendingAtomicDelete: Pair<Int, Int>? = null
+
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
+          if (applying || s !is Spanned || count <= 0 || after != 0) return
+          // Atomic backspace across a chip deletes the entire chip span at once.
+          val spans = s.getSpans(start, start + count, ComposerChipSpan::class.java)
+          val hit = spans.firstOrNull() ?: return
+          val spanStart = s.getSpanStart(hit)
+          val spanEnd = s.getSpanEnd(hit)
+          if (spanStart in 0 until spanEnd && (start > spanStart || start + count < spanEnd)) {
+            pendingAtomicDelete = spanStart to spanEnd
+          }
+        }
+
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+
+        override fun afterTextChanged(s: Editable?) {
+          if (applying) return
+          val deleteRange = pendingAtomicDelete
+          pendingAtomicDelete = null
+          if (deleteRange != null && s != null) {
+            val (a, b) = deleteRange
+            val adjustedEnd = (b - 1).coerceAtMost(s.length)
+            if (a in 0 until adjustedEnd) {
+              applying = true
+              s.delete(a, adjustedEnd)
+              applying = false
+            }
+          }
+          onTextChanged?.invoke()
+        }
+      },
+    )
+  }
+
+  fun reapplyCurrentChips() {
+    val current = text?.toString() ?: return
+    if (activeChips.isNotEmpty()) {
+      applyChipsToCurrentText(current, activeChips)
+    }
+  }
+
+  fun applyChipsToCurrentText(expectedText: String, chips: Array<ComposerChip>) {
+    activeChips = chips
+    val editable = text ?: return
+    if (editable.toString() != expectedText) return
+    val existing = editable.getSpans(0, editable.length, ComposerChipSpan::class.java)
+    val prevApplying = applying
+    applying = true
+    for (span in existing) editable.removeSpan(span)
+    val density = resources.displayMetrics.density
+    val maxWidth = (width.takeIf { it > 0 }?.toFloat() ?: (280f * density)) * 0.85f
+    val defaultColor = currentTextColor
+    for (chip in chips) {
+      val start = chip.start.toInt()
+      val end = chip.end.toInt()
+      if (start < 0 || end <= start || end > editable.length) continue
+      if (editable.substring(start, end) != chip.source) continue
+      val color = HybridComposerEditorView.parseColor(chip.color) ?: defaultColor
+      editable.setSpan(
+        ComposerChipSpan(chip, density, maxWidth, color),
+        start,
+        end,
+        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+      )
+    }
+    applying = prevApplying
+  }
+
+  override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+    super.onSelectionChanged(selStart, selEnd)
+    if (applying) return
+    val spanned = text as? Spanned
+    if (spanned != null && selStart == selEnd) {
+      val inside = spanned.getSpans(selStart, selStart, ComposerChipSpan::class.java)
+        .firstOrNull { selStart > spanned.getSpanStart(it) && selStart < spanned.getSpanEnd(it) }
+      if (inside != null) {
+        val spanStart = spanned.getSpanStart(inside)
+        val spanEnd = spanned.getSpanEnd(inside)
+        val snap = if (selStart - spanStart < spanEnd - selStart) spanStart else spanEnd
+        applying = true
+        setSelection(snap)
+        applying = false
+      }
+    }
+    onSelection?.invoke()
+  }
+
+  override fun onTouchEvent(event: MotionEvent): Boolean {
+    when (event.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        downX = event.x
+        downY = event.y
+      }
+      MotionEvent.ACTION_UP -> {
+        if (abs(event.x - downX) < touchSlop && abs(event.y - downY) < touchSlop) {
+          val hit = findChipAt(event.x, event.y)
+          if (hit != null) {
+            onChipTapped?.invoke(hit.chip)
+            return true
+          }
+        }
+      }
+    }
+    return super.onTouchEvent(event)
+  }
+
+  override fun onTextContextMenuItem(id: Int): Boolean {
+    if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {
+      val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+      val clip = cm?.primaryClip
+      if (clip != null && clip.itemCount > 0) {
+        if (hasImagePasteHandler) {
+          val urls = ArrayList<String>()
+          for (i in 0 until clip.itemCount) {
+            val uri = clip.getItemAt(i).uri ?: continue
+            val mime = context.contentResolver.getType(uri) ?: ""
+            if (mime.startsWith("image/")) {
+              copyImageUriToTempFile(uri, mime)?.let { urls.add(it) }
+            }
+          }
+          if (urls.isNotEmpty()) {
+            onImagePaste?.invoke(urls)
+            return true
+          }
+        }
+        if (hasTextPasteHandler) {
+          val pasted = clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+          if (shouldInterceptLargeTextPaste(pasted)) {
+            onLargeTextPaste?.invoke(pasted)
+            return true
+          }
+        }
+      }
+    }
+    return super.onTextContextMenuItem(id)
+  }
+
+  private fun shouldInterceptLargeTextPaste(pasted: String): Boolean {
+    if (pasted.isEmpty()) return false
+    if (textPasteThresholdBytes > 0 && pasted.toByteArray(Charsets.UTF_8).size >= textPasteThresholdBytes) {
+      return true
+    }
+    if (maxInputChars > 0) {
+      val currentLen = text?.length ?: 0
+      val selectedLen = abs(selectionEnd - selectionStart)
+      if (currentLen - selectedLen + pasted.length > maxInputChars) return true
+    }
+    return false
+  }
+
+  private fun copyImageUriToTempFile(uri: Uri, mime: String): String? {
+    return try {
+      val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
+      val dir = File(context.cacheDir, "t3code/pasted-images").apply { mkdirs() }
+      val dest = File(dir, "paste-${UUID.randomUUID()}.$ext")
+      context.contentResolver.openInputStream(uri)?.use { input ->
+        dest.outputStream().use { output -> input.copyTo(output) }
+      } ?: return null
+      Uri.fromFile(dest).toString()
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private fun findChipAt(x: Float, y: Float): ComposerChipSpan? {
+    val currentLayout = layout ?: return null
+    val spanned = text as? Spanned ?: return null
+    val adjX = x - totalPaddingLeft + scrollX
+    val adjY = y - totalPaddingTop + scrollY
+    val line = currentLayout.getLineForVertical(adjY.toInt().coerceIn(0, currentLayout.height))
+    val offset = currentLayout.getOffsetForHorizontal(line, adjX)
+    return spanned.getSpans(offset, offset, ComposerChipSpan::class.java).firstOrNull()
+      ?: if (offset > 0) spanned.getSpans(offset - 1, offset, ComposerChipSpan::class.java).firstOrNull() else null
+  }
+}

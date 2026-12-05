@@ -49,6 +49,34 @@ const bootScript = (marker: string) =>
   `console.log(${JSON.stringify(marker)});\nsetInterval(() => {}, 1000);\n`;
 
 it.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "follows a same-name nested source directory replacement",
+  async () => {
+    const { root, nextLine } = launch({
+      "src/bin.ts": `import { readFileSync } from "node:fs";
+console.log("BOOT " + readFileSync("src/nested/value", "utf8"));
+setInterval(() => {}, 1000);
+`,
+      "src/nested/value": "original",
+      "replacement/value": "replacement",
+    });
+    const at = (...parts: string[]) => NodePath.join(root, ...parts);
+    expect(await nextLine()).toBe("BOOT original");
+    NodeFS.renameSync(at("src", "nested"), at("removed"));
+    NodeFS.renameSync(at("replacement"), at("src", "nested"));
+    expect(await nextLine()).toBe("[dev] Restarting 'src/bin.ts': src/nested changed");
+    expect(await nextLine()).toBe("BOOT replacement");
+    NodeFS.writeFileSync(at("src", "nested", "value"), "edited");
+    expect(await nextLine()).toBe("[dev] Restarting 'src/bin.ts': src/nested/value changed");
+    expect(await nextLine()).toBe("BOOT edited");
+    // The moved-away tree must not count; the src/bin.ts edit shows the watcher is still live.
+    NodeFS.writeFileSync(at("removed", "value"), "stale");
+    NodeFS.appendFileSync(at("src", "bin.ts"), "\n");
+    expect(await nextLine()).toBe("[dev] Restarting 'src/bin.ts': src/bin.ts changed");
+    expect(await nextLine()).toBe("BOOT edited");
+  },
+);
+
+it.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
   "restarts when a populated directory is moved into src",
   async () => {
     const { root, nextLine } = launch({

@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
@@ -25,7 +25,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { EXACT_PHRASE_GAP } from "@t3tools/shared/paletteSearch";
+import { EXACT_PHRASE_GAP, PHRASE_WORD_ACCENTS } from "@t3tools/shared/paletteSearch";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { rebuildMessageSearch } from "./messageSearchIndex.ts";
@@ -763,9 +763,10 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       const wrapped = ThreadId.make("thread:exact-wrapped");
       const apart = ThreadId.make("thread:exact-apart");
       const apartText = `missing notes. ${"Other words. ".repeat(8)}The osprey files`;
-      // Wrapped as far apart as the matcher accepts: the index must still read it.
+      // Wrapped as far apart as the matcher accepts, with marks the index keeps: it must
+      // still read it.
       const wrappedText = ["still missing", "osprey", "files"].join(
-        `\n${" ".repeat(EXACT_PHRASE_GAP - 1)}`,
+        `${"\u0338".repeat(PHRASE_WORD_ACCENTS)}\n${" ".repeat(EXACT_PHRASE_GAP - 1)}`,
       );
       yield* createProject(project);
       yield* Effect.forEach(
@@ -1250,6 +1251,71 @@ it.effect.each([true, false])(
         search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
       assert.deepEqual(yield* threadIds("ошибка в"), [older]);
       assert.deepEqual(yield* threadIds("fermée ec"), [olderFrench]);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([true, false])(
+  "ThreadSearch reads accents stored inside words as their letters (indexed: %s)",
+  (indexed) =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:inner-accents");
+      const short = ThreadId.make("thread:inner-accent-short");
+      const resume = ThreadId.make("thread:inner-accent-resume");
+      const marks = ThreadId.make("thread:inner-accent-marks");
+      const kept = ThreadId.make("thread:inner-accent-kept");
+      const unrelated = ThreadId.make("thread:inner-accent-unrelated");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(short, project),
+          message(short, "inner-accent-short", "user", "Then a\u0301n install"),
+          thread(resume, project),
+          message(resume, "inner-accent-resume", "user", "re\u0301sume\u0301 draft"),
+          thread(marks, project),
+          message(marks, "inner-accent-marks", "user", "re\u0301\u0301\u0301\u0301sume draft"),
+          // SQLite's index keeps this mark, so search never reads through it.
+          thread(kept, project),
+          message(kept, "inner-accent-kept", "user", "a\u1ab0bc draft"),
+          thread(unrelated, project),
+          message(unrelated, "inner-accent-unrelated", "user", "re\u0301view notes"),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      if (!indexed) {
+        yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
+        yield* sql`DROP TRIGGER orchestration_v2_message_search_update`;
+        yield* sql`DROP TRIGGER orchestration_v2_message_search_delete`;
+        yield* sql`DROP TABLE orchestration_v2_message_search`;
+        // A scan reads every message, so one whose accent is all it shares with the
+        // query must not take a candidate slot from an older match.
+        const substrings = JSON.stringify(
+          ["resume", "draft"].map((token) => ({
+            token,
+            accentInsensitive: `*${token}*`,
+            accented: false,
+          })),
+        );
+        const candidates = yield* sql<{
+          readonly threadId: string;
+        }>`${ThreadSearch.messageHitsQuery(sql, {
+          match: null,
+          substrings,
+          shortSpellings: "[]",
+          hitLimit: 2000,
+          projectIds: null,
+          excludedThreadIds: "[]",
+        })}`;
+        assert.deepEqual(new Set(candidates.map((row) => row.threadId)), new Set([resume, marks]));
+      }
+      const threadIds = (query: string) =>
+        search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
+      assert.deepEqual(yield* threadIds('"an install"'), [short]);
+      assert.deepEqual(new Set(yield* threadIds('"resume draft"')), new Set([resume, marks]));
+      assert.deepEqual(yield* threadIds('"abc draft"'), []);
     }).pipe(Effect.provide(layerTest)),
 );
 
@@ -1811,6 +1877,7 @@ it.effect("starts snippets a few words before the match so one line shows it", (
     assert.equal(snippet(`needle${" ".repeat(473)}🚀 tail`, "needle"), "needle 🚀…");
     assert.equal(snippet(`match${" ".repeat(474)}🇺🇸 🇫🇷 rest`, "match"), "match 🇺🇸…");
     assert.equal(snippet(`match${" ".repeat(470)}👨‍👩‍👧 rest`, "match"), "match 👨‍👩‍👧…");
+    assert.equal(snippet(`needle${" ".repeat(473)}\r\n`, "needle"), "needle");
     // Nor before a mark or skin tone that would lose the character it belongs to.
     const thai = "ภาษาไทยเขียนต่อกันไม่เว้นวรรคระหว่างคำนะค้นหาคำนี้";
     assert.equal(snippet(thai, "ค้นหา"), "…นไม่เว้นวรรคระหว่างคำนะค้นหาคำนี้");
@@ -1833,6 +1900,38 @@ it.effect("starts snippets a few words before the match so one line shows it", (
     assert.equal(snippet(`${"word ".repeat(20)}needle`, "needle"), "…word word word word needle");
   }),
 );
+
+it("starts snippets near the match after a long run of Han text", () => {
+  const prefix = "漢".repeat(10_000);
+  assert.equal(
+    ThreadSearch.buildSearchSnippet(`${prefix}needle`, prefix.length),
+    `…${"漢".repeat(24)}needle`,
+  );
+
+  const text = `${prefix}${"🇦🇧".repeat(7)}--needle`;
+  assert.equal(
+    ThreadSearch.buildSearchSnippet(text, text.indexOf("needle")),
+    `…${"🇦🇧".repeat(5)}--needle`,
+  );
+});
+
+it("segments only nearby text for a snippet after a long run of Katakana", () => {
+  const prefix = "カ".repeat(10_000);
+  const text = `${prefix}${"🇦🇧".repeat(7)}--needle`;
+  using segment = vi.spyOn(Intl.Segmenter.prototype, "segment");
+
+  assert.equal(
+    ThreadSearch.buildSearchSnippet(text, text.indexOf("needle")),
+    `…${"🇦🇧".repeat(5)}--needle`,
+  );
+  const longestSegmentInput = Math.max(0, ...segment.mock.calls.map(([input]) => input.length));
+  assert.isAtMost(longestSegmentInput, 100);
+});
+
+it("keeps a Katakana letter with its combining voice mark at the snippet end", () => {
+  const prefix = `needle${"カ".repeat(231)}`;
+  assert.equal(ThreadSearch.buildSearchSnippet(`${prefix}カ\u3099 tail`, 0), `${prefix}…`);
+});
 
 it.effect("searches on the reader worker while the writer is busy", () =>
   Effect.gen(function* () {

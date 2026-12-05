@@ -5,6 +5,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { registerModelPickerContent } from "../modelPickerVisibility";
+import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import {
   THREAD_JUMP_HINT_SHOW_DELAY_MS,
@@ -112,6 +113,31 @@ describe("useThreadJumpHintsVisible", () => {
     await expect.element(output).toHaveTextContent("shown");
     await userEvent.keyboard(`{/${modifier}}`);
     await expect.element(output).toHaveTextContent("hidden");
+  });
+
+  it("follows the route thread's right panel while the modifier is held", async () => {
+    using stack = new DisposableStack();
+    const panels = useRightPanelStore.getState();
+    stack.defer(() => useRightPanelStore.setState(panels, true));
+    const keybindings = compileResolvedKeybindingsConfig([
+      { key: "mod+1", command: "thread.jump.1", when: "rightPanelOpen" },
+    ]);
+    const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await using screen = await render(<JumpHints keybindings={keybindings} />, { router: false });
+    using _timers = fakeTimers();
+    const output = screen.getByRole("status");
+
+    await userEvent.keyboard(`{${modifier}>}`);
+    try {
+      await act(() => vi.advanceTimersByTime(THREAD_JUMP_HINT_SHOW_DELAY_MS));
+      expect(output.element()).toHaveTextContent("hidden");
+      await act(() => panels.toggle(ROUTE_THREAD_REF, "diff"));
+      expect(output.element()).toHaveTextContent("shown");
+      await act(() => panels.close(ROUTE_THREAD_REF));
+      expect(output.element()).toHaveTextContent("hidden");
+    } finally {
+      await userEvent.keyboard(`{/${modifier}}`);
+    }
   });
 
   it("returns when the model picker closes while the modifier is still held", async () => {
