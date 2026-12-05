@@ -282,7 +282,8 @@ const PROJECT_ICON_COLORS: Record<ProjectIconColor, string> = {
 
 /** apps/mobile's projectMonogramColor: a stable hue from the project's name. */
 function projectMonogramColor(title: string): ProjectIconColor {
-  const seed = title.normalize("NFKC").trim().toLocaleLowerCase("en-US") || "project";
+  // Same mapping as en-US, but Hermes on Android routes the locale-aware call through Java (~5 ms each).
+  const seed = title.normalize("NFKC").trim().toLowerCase() || "project";
   let index = 0;
   for (const glyph of seed) {
     index = (index * 31 + (glyph.codePointAt(0) ?? 0)) % ProjectIconColor.literals.length;
@@ -381,6 +382,10 @@ export function buildAndroidChromeConfigJson(input: {
     railUnselected: rail.unselectedColor,
     actionBg: v["--color-primary"],
     actionFg: v["--color-primary-foreground"],
+    inputText: flattenThemeColor(v["--color-foreground"], screen),
+    inputPlaceholder: flattenThemeColor(v["--color-placeholder"], screen),
+    inputCursor: flattenThemeColor(v["--color-focus"], screen),
+    searchCursor: flattenThemeColor(v["--color-primary-text"], screen),
     hasConnections,
     chatsTabIndex,
   });
