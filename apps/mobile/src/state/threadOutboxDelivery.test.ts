@@ -20,6 +20,7 @@ import type { PreparedTurnAttachments } from "../lib/attachmentUpload";
 
 const harness = vi.hoisted(() => ({
   canOperate: true,
+  threadLinkMetadata: {} as Record<string, { readonly title: string; readonly projectId: null }>,
   threadState: null as unknown as import("effect/reactivity").Atom.Writable<{
     readonly data: import("effect/Option").Option<{
       readonly messages: ReadonlyArray<{ readonly id: string }>;
@@ -101,6 +102,15 @@ vi.mock("./server", async () => {
 
 vi.mock("./git", () => ({ gitEnvironment: {} }));
 
+vi.mock("./orchestration", async () => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  return {
+    orchestrationEnvironment: {
+      threadLinkMetadata: () => Atom.make(() => AsyncResult.success(harness.threadLinkMetadata)),
+    },
+  };
+});
+
 vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
   const Option = await import("effect/Option");
@@ -166,6 +176,7 @@ import {
   completeQueuedMessageDelivery,
   type DeliveryRetry,
   prepareQueuedMessageAttachments,
+  queuedMessageThreadExists,
   recoverEditedCreationAfterDelivery,
   removeAcknowledgedExistingThreadMessage,
   restoreRejectedQueuedMessage,
@@ -368,6 +379,17 @@ describe("thread outbox attachment preparation", () => {
 });
 
 describe("thread outbox drain delivery cleanup", () => {
+  it.effect("tells a thread archived elsewhere from a deleted one", () =>
+    Effect.gen(function* () {
+      const message = queuedMessage({ messageId: "archived-elsewhere", text: "Follow-up" });
+      harness.threadLinkMetadata = { [message.threadId]: { title: "Archived", projectId: null } };
+      expect(yield* queuedMessageThreadExists(message)).toBe(true);
+
+      harness.threadLinkMetadata = {};
+      expect(yield* queuedMessageThreadExists(message)).toBe(false);
+    }),
+  );
+
   it.effect(
     "drops caught-up acknowledged rows at the next delivery without subscribing to the thread",
     () =>

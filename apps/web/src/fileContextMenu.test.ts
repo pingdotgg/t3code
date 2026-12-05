@@ -42,6 +42,16 @@ const BASE_TARGET = {
 };
 
 describe("resolveFileContextMenuAbsolutePath", () => {
+  it("keeps a literal tilde folder inside the repository", () => {
+    expect(
+      resolveFileContextMenuAbsolutePath({
+        ...BASE_TARGET,
+        filePath: "~/notes.txt",
+        workspaceRoot: "/home/alex/repo",
+      }),
+    ).toBe("/home/alex/repo/~/notes.txt");
+  });
+
   it("strips the repository prefix when the repo root is nested in the workspace", () => {
     expect(
       resolveFileContextMenuAbsolutePath({

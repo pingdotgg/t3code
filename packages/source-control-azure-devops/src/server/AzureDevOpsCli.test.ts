@@ -122,7 +122,7 @@ describe("AzureDevOpsCli.layer", () => {
         ],
         cwd: "/repo",
         notFoundDetail: "Pull request not found.",
-        timeoutMs: 30_000,
+        timeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
       });
       assert.strictEqual(result.isCrossRepository, false);
     }).pipe(Effect.provide(layer)),
@@ -359,6 +359,18 @@ describe("AzureDevOpsCli.layer", () => {
         assert.strictEqual(error._tag, "AzureDevOpsPullRequestNotFoundError");
       }
       expect(mockRun).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layer)),
+  );
+
+  // az can spend 30+ seconds just loading itself when endpoint security scans every file it opens.
+  it.effect("gives a pull request list longer than a slow az start-up takes", () =>
+    Effect.gen(function* () {
+      mockRun.mockReturnValueOnce(Effect.succeed(processOutput("[]")));
+
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      yield* az.listPullRequests({ cwd: "/repo", headSelector: "feature", state: "all" });
+
+      expect(mockRun.mock.calls.at(-1)?.[0].timeoutMs).toBeGreaterThan(34_000);
     }).pipe(Effect.provide(layer)),
   );
 

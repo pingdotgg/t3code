@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { expect, it } from "vite-plus/test";
-import { gradePrContent, hasConventionalCommitPrefix } from "./grade.ts";
+import { gradeEmptyBodyPrContent, gradePrContent, hasConventionalCommitPrefix } from "./grade.ts";
 
 effectIt.live("rejects an empty case before requiring Codex or creating output", () =>
   Effect.gen(function* () {
@@ -78,4 +78,13 @@ it.each([
   { title: "Retire: legacy models", conventional: false },
 ])("detects a Conventional Commit prefix in $title", ({ title, conventional }) => {
   expect(hasConventionalCommitPrefix(title)).toBe(conventional);
+});
+
+it.each([
+  { title: "Retire legacy models", body: "", passed: true },
+  { title: "Retire legacy models", body: "  \n", passed: true },
+  { title: "Retire legacy models", body: "## Summary\n- Retire models.", passed: false },
+  { title: "Update code", body: "", passed: false },
+])("grades an empty body for $title with body $body", ({ title, body, passed }) => {
+  expect(gradeEmptyBodyPrContent({ title, body })).toBe(passed);
 });

@@ -30,6 +30,7 @@ import { previewAnnotationStyles } from "./AnnotationStyles.generated.ts";
 import { pageWorld } from "./PageWorldBridge.ts";
 import { pickElementAtPoint } from "./PickTarget.ts";
 import { installRecordingCursor } from "./RecordingCursor.ts";
+import { createSvg } from "./SvgIcon.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS } from "./RecordingInput.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
@@ -634,8 +635,24 @@ function startAnnotation(
   adjust.setAttribute("aria-expanded", "false");
   adjust.className +=
     " h-8 w-8 shrink-0 bg-muted p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground";
-  adjust.innerHTML =
-    '<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h12M7 3v4M13 8v4M9 13v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  adjust.replaceChildren(
+    createSvg(document, [
+      "svg",
+      { viewBox: "0 0 20 20", width: "15", height: "15", "aria-hidden": "true" },
+      [
+        [
+          "path",
+          {
+            d: "M4 5h12M4 10h12M4 15h12M7 3v4M13 8v4M9 13v4",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+            "stroke-linecap": "round",
+          },
+        ],
+      ],
+    ]),
+  );
   composerRow.appendChild(adjust);
 
   const comment = document.createElement("textarea");
@@ -656,8 +673,27 @@ function startAnnotation(
   let pendingVoiceSubmission: PreviewAnnotationSubmission | null = null;
   let voiceSubmissionReady = false;
   const voiceButton = createButton("", "Start voice input");
-  voiceButton.innerHTML =
-    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></svg>';
+  voiceButton.replaceChildren(
+    createSvg(document, [
+      "svg",
+      {
+        viewBox: "0 0 24 24",
+        width: "16",
+        height: "16",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "2",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+        "aria-hidden": "true",
+      },
+      [
+        ["path", { d: "M12 19v3" }],
+        ["path", { d: "M19 10v2a7 7 0 0 1-14 0v-2" }],
+        ["rect", { x: "9", y: "2", width: "6", height: "13", rx: "3" }],
+      ],
+    ]),
+  );
   voiceButton.className += " h-8 w-8 shrink-0 p-0 text-muted-foreground";
   voiceButton.hidden = true;
   voiceButton.setAttribute("aria-label", "Start voice input");
@@ -667,8 +703,24 @@ function startAnnotation(
   voiceRow.hidden = true;
   const voicePill = document.createElement("div");
   const voiceCancel = createButton("", "Cancel voice input");
-  voiceCancel.innerHTML =
-    '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+  voiceCancel.replaceChildren(
+    createSvg(document, [
+      "svg",
+      { viewBox: "0 0 24 24", width: "16", height: "16", "aria-hidden": "true" },
+      [
+        [
+          "path",
+          {
+            d: "m18 6-12 12M6 6l12 12",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "2",
+            "stroke-linecap": "round",
+          },
+        ],
+      ],
+    ]),
+  );
   voiceCancel.className += " h-7 w-7 shrink-0 rounded-full p-0";
   const voiceFinish = createButton("", "Finish voice input");
   voiceFinish.className +=
@@ -845,9 +897,33 @@ function startAnnotation(
     if (recording && state.shortcutLabel) voiceFinish.title += ` (${state.shortcutLabel})`;
     voiceFinish.setAttribute("aria-label", voiceFinish.title);
     if (phaseChanged)
-      voiceFinish.innerHTML = recording
-        ? '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m5 12 4 4L19 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-        : '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+      voiceFinish.replaceChildren(
+        createSvg(document, [
+          "svg",
+          { viewBox: "0 0 24 24", width: "16", height: "16", "aria-hidden": "true" },
+          [
+            [
+              "path",
+              recording
+                ? {
+                    d: "m5 12 4 4L19 6",
+                    fill: "none",
+                    stroke: "currentColor",
+                    "stroke-width": "2",
+                    "stroke-linecap": "round",
+                    "stroke-linejoin": "round",
+                  }
+                : {
+                    d: "M12 2a10 10 0 1 0 10 10",
+                    fill: "none",
+                    stroke: "currentColor",
+                    "stroke-width": "2",
+                    "stroke-linecap": "round",
+                  },
+            ],
+          ],
+        ]),
+      );
     if (!active) voicePill.append(voiceStatus, voiceCancel);
     else if (phaseChanged) voicePill.append(voiceCancel, voiceStatus, voiceSkip, voiceFinish);
     voicePreview.textContent = state.preview;
@@ -1154,7 +1230,11 @@ function startAnnotation(
     "display:grid;grid-template-columns:82px minmax(0,1fr);gap:8px;align-items:center";
   const dimensionLabel = document.createElement("div");
   dimensionLabel.className = "grid gap-2 font-sans text-xs font-medium text-muted-foreground";
-  dimensionLabel.innerHTML = "<span>Width</span><span>Height</span>";
+  for (const text of ["Width", "Height"]) {
+    const span = document.createElement("span");
+    span.textContent = text;
+    dimensionLabel.appendChild(span);
+  }
   const dimensionControls = document.createElement("div");
   dimensionControls.style.cssText = "position:relative;display:grid;gap:3px;padding-left:22px";
   const widthInput = createUnitInput("px", "auto");
@@ -1177,9 +1257,26 @@ function startAnnotation(
   let aspectLocked = true;
   let aspectRatio = 1;
   const refreshAspectButton = (): void => {
-    aspectLock.innerHTML = aspectLocked
-      ? '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M8 6.5 9.5 5A3.5 3.5 0 0 1 14.5 10l-1.5 1.5M12 13.5 10.5 15A3.5 3.5 0 0 1 5.5 10L7 8.5M7.5 12.5l5-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>'
-      : '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="m6 6 8 8M8 6.5 9.5 5A3.5 3.5 0 0 1 14 9M12 13.5 10.5 15A3.5 3.5 0 0 1 6 11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+    aspectLock.replaceChildren(
+      createSvg(document, [
+        "svg",
+        { viewBox: "0 0 20 20", width: "14", height: "14", "aria-hidden": "true" },
+        [
+          [
+            "path",
+            {
+              d: aspectLocked
+                ? "M8 6.5 9.5 5A3.5 3.5 0 0 1 14.5 10l-1.5 1.5M12 13.5 10.5 15A3.5 3.5 0 0 1 5.5 10L7 8.5M7.5 12.5l5-5"
+                : "m6 6 8 8M8 6.5 9.5 5A3.5 3.5 0 0 1 14 9M12 13.5 10.5 15A3.5 3.5 0 0 1 6 11",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.7",
+              "stroke-linecap": "round",
+            },
+          ],
+        ],
+      ]),
+    );
     aspectLock.setAttribute("aria-pressed", String(aspectLocked));
     aspectLock.classList.toggle("bg-primary/10", aspectLocked);
     aspectLock.classList.toggle("text-primary", aspectLocked);

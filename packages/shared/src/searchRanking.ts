@@ -4,6 +4,9 @@ export type RankedSearchResult<T> = {
   tieBreaker: string;
 };
 
+// A dot is only a prefix as "./" or "../"; ".github" and ".env" name dotfiles.
+export const PATH_QUERY_PREFIX_PATTERN = /^(?:[@/]|\.{1,2}(?=\/|$))+/;
+
 export function normalizeSearchQuery(
   input: string,
   options?: {
