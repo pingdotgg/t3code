@@ -11,6 +11,7 @@ import {
 import * as ProcessGroup from "@t3tools/provider-core/server/processGroup";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -1315,4 +1316,48 @@ effectIt.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         ),
       ),
     ),
+);
+
+effectIt.effect(
+  "starts each scheduled poll in its own trace, not the span that made the scanner",
+  () =>
+    Effect.gen(function* () {
+      const serverSpan = yield* Effect.makeSpan("server.runServerCommand");
+      const scanTraceIds: Array<string | undefined> = [];
+      const layer = PortScanner.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerForeground,
+            layerNoProc,
+            Layer.succeed(ProcessRunner.ProcessRunner, {
+              run: () =>
+                Effect.option(Effect.currentSpan).pipe(
+                  Effect.map((span) => {
+                    scanTraceIds.push(span._tag === "Some" ? span.value.traceId : undefined);
+                    return processOutput(`p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`);
+                  }),
+                ),
+            }),
+            Layer.succeed(HostProcess.Platform, "linux"),
+            FetchHttpClient.layer.pipe(
+              Layer.provide(Layer.succeed(FetchHttpClient.Fetch, globalThis.fetch)),
+            ),
+          ),
+        ),
+      );
+      const context = yield* Layer.build(layer).pipe(Effect.withParentSpan(serverSpan));
+      const scanner = Context.get(context, PortScanner.PortDiscovery);
+      yield* scanner.registerTerminalProcesses({
+        threadId: "scanner-thread",
+        terminalId: "scanner-terminal",
+        processIds: [1234],
+      });
+      yield* scanner.retain;
+      scanTraceIds.length = 0;
+
+      yield* TestClock.adjust(Duration.seconds(15));
+
+      expect(scanTraceIds.length).toBeGreaterThan(0);
+      expect(scanTraceIds).not.toContain(serverSpan.traceId);
+    }).pipe(Effect.scoped),
 );

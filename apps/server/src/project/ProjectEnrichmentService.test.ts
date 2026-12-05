@@ -388,3 +388,36 @@ it.effect("keeps a lookup's identity when another root is invalidated mid-flight
     }).pipe(Effect.provide(layer(layerMetadata)));
   }),
 );
+
+it.effect("starts each lookup in its own trace, not the span that made the service", () =>
+  Effect.gen(function* () {
+    const serverSpan = yield* Effect.makeSpan("server.runServerCommand");
+    const lookupTraceIds = yield* Ref.make<ReadonlyArray<string>>([]);
+    const recordTrace = Effect.currentSpan.pipe(
+      Effect.flatMap((span) => Ref.update(lookupTraceIds, (ids) => [...ids, span.traceId])),
+      Effect.orDie,
+    );
+    const layerMetadata = Layer.merge(
+      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        resolve: (workspaceRoot) => recordTrace.pipe(Effect.as(identity(workspaceRoot))),
+      }),
+      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+        invalidate: () => Effect.void,
+        resolvePath: () => Effect.succeed(null),
+      }),
+    );
+
+    yield* Effect.gen(function* () {
+      const service = yield* ProjectEnrichment.ProjectEnrichmentService;
+      yield* service.request("/a");
+      yield* service.request("/b");
+      yield* waitForAvailable(service, "/a", (value) => value.repositoryIdentity !== null);
+      yield* waitForAvailable(service, "/b", (value) => value.repositoryIdentity !== null);
+    }).pipe(Effect.provide(layer(layerMetadata)), Effect.withParentSpan(serverSpan));
+
+    const traceIds = yield* Ref.get(lookupTraceIds);
+    assert.lengthOf(traceIds, 2);
+    assert.notInclude(traceIds, serverSpan.traceId);
+    assert.notEqual(traceIds[0], traceIds[1]);
+  }),
+);
