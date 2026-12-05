@@ -115,6 +115,7 @@ const makeServerConfig = (
   supportsIssues = false,
   settings: Record<string, unknown> = {},
   issueStates = false,
+  scratchWorkspaceRoot?: string,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
@@ -127,6 +128,7 @@ const makeServerConfig = (
     },
     auth,
     cwd: "/workspace/render",
+    ...(scratchWorkspaceRoot !== undefined ? { scratchWorkspaceRoot } : {}),
     keybindingsConfigPath: "/workspace/.t3/keybindings.json",
     keybindings: [],
     issues: [],
@@ -452,11 +454,22 @@ let configGate: Deferred.Deferred<void> | null = null;
 const awaitConfig = Effect.suspend(() =>
   configGate === null ? Effect.void : Deferred.await(configGate),
 );
+const configSnapshot = () => ({
+  version: 1 as const,
+  type: "snapshot" as const,
+  config: serverConfig(),
+});
+let configSubscriber: Queue.Queue<ReturnType<typeof configSnapshot>> | null = null;
 const subscribeConfig = () =>
   Stream.unwrap(
     awaitConfig.pipe(
       Effect.as(
-        subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }]),
+        subscribe([configSnapshot()], (queue) => {
+          configSubscriber = queue;
+          return () => {
+            if (configSubscriber === queue) configSubscriber = null;
+          };
+        }),
       ),
     ),
   );
@@ -649,6 +662,7 @@ export function installFakeEnvironment(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
+    readonly scratchWorkspaceRoot?: string;
     readonly holdConfig?: boolean;
     readonly issueStates?: boolean;
   },
@@ -661,9 +675,13 @@ export function installFakeEnvironment(
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
       options?.settings,
       options?.issueStates,
+      options?.scratchWorkspaceRoot,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
+  if (configSubscriber !== null && configGate === null) {
+    Effect.runSync(Queue.offer(configSubscriber, configSnapshot()));
+  }
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [

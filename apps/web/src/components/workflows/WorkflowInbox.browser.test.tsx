@@ -2,6 +2,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import {
   EnvironmentId,
+  WorkflowRequestError,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunReference,
@@ -54,6 +55,10 @@ const state = vi.hoisted(() => ({
     runs: ReadonlyArray<unknown>;
     questions: ReadonlyArray<unknown>;
   },
+  /** Runs the list leaves out, as the server reads one on its own. */
+  unlisted: {} as Record<string, { run: unknown; questions: ReadonlyArray<unknown> }>,
+  /** Set when reading a run on its own fails other than with the server's answer. */
+  lookupError: null as string | null,
   commands: [] as Array<unknown>,
   fail: null as string | null,
   references: {} as Record<string, ReadonlyArray<unknown>>,
@@ -82,22 +87,29 @@ vi.mock(import("../../state/server"), async (original) => {
 });
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((request: unknown) =>
-    request === null
-      ? { data: null, error: null, isPending: false, refresh: vi.fn() }
-      : {
-          data:
-            request === state.live
-              ? state.snapshot
-              : {
-                  run: null,
-                  steps: [],
-                  references: state.references[(request as { runId?: string }).runId ?? ""] ?? [],
-                },
-          error: null,
-          isPending: false,
-          refresh: vi.fn(),
-        }) as never,
+  useEnvironmentQuery: ((request: unknown) => {
+    const answered = (data: unknown) => ({ data, error: null, isPending: false, refresh: vi.fn() });
+    if (request === null) return answered(null);
+    if (request === state.live) return answered(state.snapshot);
+    const runId = (request as { runId?: string }).runId ?? "";
+    if (state.snapshot.runs.some((listed) => (listed as { runId?: string }).runId === runId)) {
+      return answered({ run: null, steps: [], references: state.references[runId] ?? [] });
+    }
+    // A run the list leaves out is read on its own; the server has no run a stale link names.
+    const unlisted = state.unlisted[runId];
+    if (unlisted !== undefined) {
+      return answered({ ...unlisted, steps: [], references: state.references[runId] ?? [] });
+    }
+    const message = `Workflow run ${runId} was not found.`;
+    return {
+      data: null,
+      error: state.lookupError ?? message,
+      failure:
+        state.lookupError === null ? new WorkflowRequestError({ message }) : new Error("offline"),
+      isPending: false,
+      refresh: vi.fn(),
+    };
+  }) as never,
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -186,6 +198,8 @@ const selectedRow = () => document.querySelector("[role=option][aria-selected=tr
 
 /** Fresh mock state for each test, before it sets its own. */
 function setup() {
+  state.unlisted = {};
+  state.lookupError = null;
   state.commands = [];
   state.fail = null;
   state.references = {};
@@ -470,11 +484,9 @@ describe("WorkflowInbox keys after ordinary clicks", () => {
     await userEvent.keyboard("k");
     expect(selectedRow()).toContain("#101 Crash on start");
 
-    // On a button, J moves too, but a number and Enter stay the button's: nothing is answered.
+    // On a button, J moves too.
     const openRun = screen.getByRole("button", { name: /Open run/ });
     openRun.element().focus();
-    await userEvent.keyboard("1");
-    expect(screen.getByText("Answer Bug? Press", { exact: false }).query()).toBeNull();
     await userEvent.keyboard("j");
     expect(selectedRow()).toContain("PR #7 Fix the crash");
 
@@ -823,9 +835,44 @@ describe("WorkflowInbox selection", () => {
   });
 });
 
+describe("WorkflowInbox unlisted runs", () => {
+  it("keeps a linked run the list leaves out answerable after its row is picked", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash")],
+      questions: [question("a", 1)],
+    };
+    state.unlisted = { old: { run: run("old", "#9 Old"), questions: [question("old", 0)] } };
+    await using screen = await render(<QueueWithPane deepLink="old" />);
+    await expect.element(screen.getByText("old: bug or intended?")).toBeVisible();
+    // Picking its row lets go of the link; the run is still read on its own.
+    await screen.getByRole("option", { name: /#9 Old/ }).click();
+    await expect.element(screen.getByText("old: bug or intended?")).toBeVisible();
+    expect(screen.getByText("Closed elsewhere").query()).toBeNull();
+    await screen.getByRole("button", { name: /Bug/ }).click();
+    await userEvent.keyboard("{Enter}");
+    expect(state.commands).toContainEqual({ runId: "old", name: "triage", choice: "Bug" });
+  });
+});
+
 describe("WorkflowInbox stale links", () => {
   const url = "https://example.com/spec";
   const itemPane = { pane: [{ kind: "url", key: url }] } satisfies WorkflowPaneState;
+
+  it("says why a linked run could not be read, rather than that it is not here", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = { workflows: [], runs: [run("a", "#1 Crash")], questions: [] };
+    state.lookupError = "The connection to Laptop was lost.";
+    await using screen = await render(
+      <QueueWithPane scope="all" deepLink="gone" pane={itemPane} />,
+    );
+    const viewer = screen.getByRole("region", { name: "Linked item" });
+    await expect.element(viewer.getByText("The connection to Laptop was lost.")).toBeVisible();
+    expect(screen.getByText("This run is not here").query()).toBeNull();
+  });
 
   it("says a linked run is not here, even where nothing has run", async () => {
     setup();
@@ -919,5 +966,154 @@ describe("WorkflowInbox all runs", () => {
     await userEvent.keyboard("k");
     await userEvent.keyboard("l");
     await expect.element(screen.getByText("Issue view acme/widgets#101")).toBeVisible();
+  });
+});
+
+describe("WorkflowInbox long lists", () => {
+  it("keeps the list's keys after a row is clicked", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash"), run("b", "#2 Slow"), run("c", "#3 Flaky")],
+      questions: [question("a", 1), question("b", 2), question("c", 3)],
+    };
+    await using screen = await render(<QueueWithPane />);
+    const questions = screen.getByRole("listbox", { name: "Questions" });
+    await questions.getByRole("option").nth(1).click();
+    await expect.element(questions).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(selectedRow()).toContain("#3 Flaky");
+  });
+
+  it("mounts only the rows in view and keeps the one J moves to in view", async () => {
+    setup();
+    await using _ = await desktop();
+    const ids = Array.from({ length: 300 }, (_, index) => `r${index}`);
+    state.snapshot = {
+      workflows: [],
+      runs: ids.map((id, index) => run(id, `Run ${index}`)),
+      questions: ids.map((id, index) => question(id, index)),
+    };
+    await using screen = await render(<QueueWithPane />);
+    const questions = screen.getByRole("listbox", { name: "Questions" });
+    await expect.element(questions).toHaveFocus();
+    await expect.element(screen.getByText("r0: bug or intended?")).toBeVisible();
+    const options = () => questions.element().querySelectorAll("[role=option]");
+    expect(options().length).toBeLessThan(100);
+    expect(options()[0]).toHaveAttribute("aria-setsize", "300");
+
+    await userEvent.keyboard("j".repeat(120));
+    await expect.element(screen.getByText("r120: bug or intended?")).toBeVisible();
+    const picked = document.getElementById(
+      questions.element().getAttribute("aria-activedescendant")!,
+    );
+    expect(picked?.textContent).toContain("Run 120");
+    expect(picked).toHaveAttribute("aria-posinset", "121");
+    await expect.element(picked!).toBeInViewport();
+    expect(options().length).toBeLessThan(100);
+
+    // Scrolled far away, the picked row stays mounted, so the listbox still names it.
+    const scroller = questions.element().querySelector<HTMLElement>("[tabindex='-1']")!;
+    expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
+    scroller.scrollTop = 0;
+    await expect.element(screen.getByText("Run 0", { exact: true })).toBeVisible();
+    const named = document.getElementById(
+      questions.element().getAttribute("aria-activedescendant")!,
+    );
+    expect(named?.textContent).toContain("Run 120");
+  });
+
+  it("lays rows out at their own height when the interface font is larger", async () => {
+    setup();
+    await using _ = await desktop();
+    const root = document.documentElement;
+    const fontSize = root.style.fontSize;
+    root.style.fontSize = "20px";
+    try {
+      const ids = Array.from({ length: 40 }, (_, index) => `r${index}`);
+      state.snapshot = {
+        workflows: [],
+        runs: ids.map((id, index) => run(id, `Run ${index}`)),
+        questions: ids.map((id, index) => question(id, index)),
+      };
+      await using screen = await render(<QueueWithPane />);
+      await expect.element(screen.getByText("Run 0", { exact: true }).first()).toBeVisible();
+      await expect
+        .poll(() => {
+          const rows = [
+            ...screen
+              .getByRole("listbox", { name: "Questions" })
+              .element()
+              .querySelectorAll("[role=option]"),
+          ]
+            .map((row) => row.getBoundingClientRect())
+            .sort((a, b) => a.top - b.top);
+          return (
+            rows.slice(1).every((row, index) => row.top >= rows[index]!.bottom - 0.5) &&
+            rows[0]!.height === 40
+          );
+        })
+        .toBe(true);
+    } finally {
+      root.style.fontSize = fontSize;
+    }
+  });
+});
+
+describe("WorkflowInbox numbers off the list", () => {
+  it("arms a choice from a focused button and hands Enter to the list", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash"), run("b", "#2 Slow")],
+      questions: [question("a", 1), question("b", 2)],
+    };
+    await using screen = await render(<QueueWithPane />);
+    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+
+    // As after closing a run opened with a click: focus is back on Open run.
+    screen
+      .getByRole("button", { name: /Open run/ })
+      .element()
+      .focus();
+    await expect
+      .element(screen.getByText("Pick with a number, then confirm with Enter", { exact: false }))
+      .toBeVisible();
+    await userEvent.keyboard("1");
+    await expect.element(screen.getByText("Answer Bug? Press", { exact: false })).toBeVisible();
+    await expect.element(screen.getByRole("listbox", { name: "Questions" })).toHaveFocus();
+    expect(state.commands).toEqual([]);
+
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
+    expect(state.commands).toEqual([{ runId: "a", name: "triage", choice: "Bug" }]);
+  });
+
+  it("sends the armed choice, not a focused one, where the list is hidden", async () => {
+    setup();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash")],
+      questions: [question("a", 1)],
+    };
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    await browserPage.viewport(420, 800);
+    try {
+      await using screen = await render(<QueueWithPane deepLink="a" />);
+      const intended = screen.getByRole("button", { name: /Intended/ });
+      await expect.element(intended).toBeVisible();
+      intended.element().focus();
+      await userEvent.keyboard("1");
+      await expect.element(screen.getByText("Answer Bug? Press", { exact: false })).toBeVisible();
+      await userEvent.keyboard("{Enter}");
+      await expect
+        .poll(() => state.commands)
+        .toEqual([{ runId: "a", name: "triage", choice: "Bug" }]);
+    } finally {
+      await browserPage.viewport(width, height);
+    }
   });
 });

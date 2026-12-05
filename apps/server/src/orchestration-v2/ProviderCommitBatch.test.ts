@@ -96,6 +96,36 @@ it.effect("publishes preceding snapshots before a control", () =>
   }),
 );
 
+it.effect("commits each batch in its own trace, not the trace that built the coordinator", () =>
+  Effect.gen(function* () {
+    const owner = yield* Effect.makeSpan("owner");
+    const traceIds = yield* Queue.unbounded<string>();
+    const coordinator = yield* ProviderCommitBatch.make(
+      (work) =>
+        Effect.currentSpan.pipe(
+          Effect.orDie,
+          Effect.flatMap((span) => Queue.offer(traceIds, span.traceId)),
+          Effect.andThen(work),
+        ),
+      true,
+    ).pipe(Effect.withParentSpan(owner));
+    const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const consumer = yield* coordinator
+      .consume(Stream.fromQueue(input), () => Effect.void, Effect.succeed(true))
+      .pipe(Effect.forkScoped);
+    yield* Queue.offer(input, event(1));
+    const first = yield* Queue.take(traceIds);
+    yield* Queue.offer(input, event(2));
+    const second = yield* Queue.take(traceIds);
+    yield* Queue.offer(input, control);
+    yield* Fiber.join(consumer);
+
+    assert.notEqual(first, owner.traceId);
+    assert.notEqual(second, owner.traceId);
+    assert.notEqual(first, second);
+  }),
+);
+
 it.effect("publishes isolated snapshots without advancing the clock", () =>
   Effect.gen(function* () {
     const recorder = yield* recordBatches();
