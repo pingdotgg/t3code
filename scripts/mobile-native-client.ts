@@ -136,6 +136,7 @@ export const hashBundle = Effect.fn("hashBundle")(function* (root: string) {
 type FileSystemError = import("effect/PlatformError").PlatformError;
 
 const bundleId = "com.columbuslabs.halo.dev";
+const iosProjectName = "HaloDev";
 const roots = Effect.gen(function* () {
   const path = yield* Path.Path;
   const repo = yield* path.fromFileUrl(new URL("../", import.meta.url));
@@ -743,9 +744,9 @@ const build = Effect.fn("nativeClient.build")(function* (
         [
           "xcodebuild",
           "-workspace",
-          path.join(mobile, "ios/T3CodeDev.xcworkspace"),
+          path.join(mobile, `ios/${iosProjectName}.xcworkspace`),
           "-scheme",
-          "T3CodeDev",
+          iosProjectName,
           "-configuration",
           "Debug",
           "-destination",
@@ -759,7 +760,7 @@ const build = Effect.fn("nativeClient.build")(function* (
         true,
       );
       yield* command("ditto", [
-        path.join(output, "Build/Products/Debug-iphonesimulator", artifactNames.ios),
+        path.join(output, "Build/Products/Debug-iphonesimulator", `${iosProjectName}.app`),
         path.join(staging, artifactNames.ios),
       ]);
     } else {

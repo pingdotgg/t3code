@@ -23,20 +23,23 @@ it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", 
 });
 
 it.each([
-  [undefined, "com.columbuslabs.halo"],
-  ["development", "com.columbuslabs.halo.dev"],
-  ["preview", "com.columbuslabs.halo.preview"],
-  ["production", "com.columbuslabs.halo"],
-])("keeps the iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
+  [undefined, "com.columbuslabs.halo", "halo"],
+  ["development", "com.columbuslabs.halo.dev", "halo-dev"],
+  ["preview", "com.columbuslabs.halo.preview", "halo-preview"],
+  ["production", "com.columbuslabs.halo", "halo"],
+])("sets Halo's native identity for APP_VARIANT=%j", async (value, identifier, scheme) => {
   const config = await loadConfig(value);
   expect(config.ios?.bundleIdentifier).toBe(identifier);
   expect(config.android?.package).toBe(identifier);
-  // app.t3.codes only lists the official app, so its copied thread links never open Halo.
+  expect(config.scheme).toBe(scheme);
+
   const host = new URL(DEFAULT_HOSTED_APP_URL).host;
-  expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);
-  expect(config.android?.intentFilters?.[0]?.data).toEqual([
-    { scheme: "https", host, pathPrefix: "/threads/" },
-  ]);
+  expect(config.ios?.associatedDomains).toContain("applinks:clerk.t3.codes");
+  expect(config.ios?.associatedDomains).toContain("webcredentials:clerk.t3.codes");
+  expect(config.ios?.associatedDomains).not.toContain(`applinks:${host}`);
+  expect(config.android?.intentFilters?.flatMap((filter) => filter.data) ?? []).not.toContainEqual(
+    expect.objectContaining({ host }),
+  );
 });
 
 it("never pulls upstream OTA updates into Halo", async () => {

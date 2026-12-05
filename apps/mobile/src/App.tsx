@@ -56,7 +56,11 @@ import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
-import { shouldHandleAppLink, restoreDraftLinkState } from "./lib/appLinking";
+import {
+  shouldHandleAppLink,
+  restoreDraftLinkState,
+  withoutReviewRepositoryTarget,
+} from "./lib/appLinking";
 import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
 import {
@@ -128,6 +132,7 @@ const linkingConfig = {
 function getAppStateFromPath(path: string, options: Parameters<typeof getStateFromPath>[1]) {
   return pipe(
     getStateFromPath(path, options),
+    withoutReviewRepositoryTarget,
     (state) => restoreDraftLinkState(state, path),
     (state) => restoreSettingsLinkState(state, settingsLinkPage()),
     takeThreadPromptLink,
@@ -141,6 +146,9 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
+    // WidgetKit delivers URLs to the containing app, independent of its registered scheme.
+    "halo://",
+    // Keep routing URLs from widget timelines and activities rendered before the rename.
     "t3code://",
     "t3code-dev://",
     "t3code-preview://",

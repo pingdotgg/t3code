@@ -8,14 +8,16 @@ import { AsyncResult } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { selectThreadModel } from "../../state/thread-model-selection";
-import { describeModelPresetEffort, resolveModelPreset } from "../../lib/modelPresets";
-import { ModelPresetRail } from "./ModelPresetRail";
 import {
-  modelSupportsPresetRuntime,
+  describeModelPresetEffort,
   presetSelectionKey,
-  suggestedModelPresets,
-} from "./model-preset-switcher";
+  resolveModelPreset,
+} from "../../lib/modelPresets";
+import { ModelPresetRail } from "./ModelPresetRail";
+import { modelSupportsPresetRuntime, suggestedModelPresets } from "./model-preset-switcher";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { dispatchHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
 import {
   AuthOrchestrationOperateScope,
@@ -615,7 +617,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: props.environmentId,
       threadTitle: props.selectedThread.title,
-      projectTitle: props.environmentLabel ?? "T3 Code",
+      projectTitle: props.environmentLabel ?? "Halo",
     });
   };
 
@@ -654,6 +656,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       )
     : undefined;
   const showPresetRail = props.modelSwitcherOpen && !props.hidden;
+  const underPresetRail = {
+    pointerEvents: showPresetRail ? ("none" as const) : ("auto" as const),
+    accessibilityElementsHidden: showPresetRail,
+    importantForAccessibility: showPresetRail
+      ? ("no-hide-descendants" as const)
+      : ("auto" as const),
+  };
   const presetCatalog =
     showPresetRail && props.connectionState === "connected"
       ? buildModelOptions(
@@ -664,17 +673,31 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         )
       : [];
   const runtimeMode = props.selectedThread.runtimeMode;
+  const currentPresetOption = presetCatalog.find(
+    (option) =>
+      option.selection.instanceId === currentModelSelection.instanceId &&
+      option.selection.model === currentModelSelection.model,
+  );
+  const modelSelectionKey = showPresetRail
+    ? presetSelectionKey(currentModelSelection, currentPresetOption, props.reportedModelSelection)
+    : null;
   const presets =
     showPresetRail && AsyncResult.isSuccess(modelPreferences)
       ? savedPresets?.length
         ? savedPresets
-        : suggestedModelPresets(props.environmentId, currentModelSelection, presetCatalog)
+        : suggestedModelPresets(
+            props.environmentId,
+            currentModelSelection,
+            presetCatalog.filter((option) => modelSupportsPresetRuntime(option, runtimeMode)),
+          )
       : [];
   const canApplyPreset = props.canOperateThread && !isSubmissionLocked && !props.redirectsApproval;
   const stops = presets.map((preset) => {
     const option = resolveModelPreset(preset, presetCatalog);
     return {
       id: preset.id,
+      matchesCurrent:
+        presetSelectionKey(preset.selection, option ?? currentPresetOption) === modelSelectionKey,
       label: preset.label?.trim() || option?.shortName || option?.label || preset.selection.model,
       effort: option ? describeModelPresetEffort(option, preset.selection) : "",
       accentColor: option?.providerBadge?.accentColor,
@@ -682,10 +705,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         canApplyPreset && option !== null && modelSupportsPresetRuntime(option, runtimeMode),
     };
   });
-  const modelSelectionKey = showPresetRail ? presetSelectionKey(currentModelSelection) : null;
-  const currentPresetIndex = presets.findIndex(
-    (preset) => presetSelectionKey(preset.selection) === modelSelectionKey,
-  );
+  const currentPresetIndex = stops.findIndex((stop) => stop.matchesCurrent);
   const applyModelPreset = (id: string) => {
     const preset = presets.find((candidate) => candidate.id === id);
     const option = preset && resolveModelPreset(preset, presetCatalog);
@@ -698,7 +718,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     )
       return;
     props.onModelSwitcherOpenChange(false);
-    if (modelSelectionKey === presetSelectionKey(preset.selection)) return;
+    if (modelSelectionsEqual(currentModelSelection, preset.selection)) return;
     if (props.isDraft) {
       props.onSelectDraftModelPreset?.(preset.selection);
     } else {
@@ -857,7 +877,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         className="relative w-full self-center"
         style={{ maxWidth: props.contentMaxWidth }}
       >
-        {props.draftControls}
+        {props.draftControls ? <View {...underPresetRail}>{props.draftControls}</View> : null}
         {showPresetRail ? (
           <ComposerPopoverAnchor>
             <ModelPresetRail
@@ -870,7 +890,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               stops={stops}
               currentEffort={
                 currentModelOption
-                  ? describeModelPresetEffort(currentModelOption, currentModelSelection)
+                  ? describeModelPresetEffort(
+                      currentModelOption,
+                      currentModelSelection,
+                      props.reportedModelSelection,
+                    )
                   : ""
               }
               initialIndex={currentPresetIndex}
@@ -893,34 +917,38 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           </ComposerPopoverAnchor>
         ) : null}
 
-        {selectedProviderStatus?.compatibilityAdvisory?.message &&
-        (selectedProviderStatus.compatibilityAdvisory.status === "unsupported" ||
-          selectedProviderStatus.compatibilityAdvisory.status === "broken") ? (
-          <Text
-            accessibilityRole={
-              selectedProviderStatus.compatibilityAdvisory.status === "broken" ? "alert" : undefined
-            }
-            accessibilityLiveRegion={
-              selectedProviderStatus.compatibilityAdvisory.status === "broken"
-                ? "assertive"
-                : "polite"
-            }
-            className={
-              selectedProviderStatus.compatibilityAdvisory.status === "broken"
-                ? "bg-danger px-3 py-2 text-xs text-danger-foreground"
-                : "px-3 py-2 text-xs text-foreground"
-            }
-          >
-            {selectedProviderStatus.compatibilityAdvisory.message}
-          </Text>
-        ) : null}
-        {modelUnavailable ? (
-          <Button
-            label={gt("Model unavailable. Open model settings.")}
-            tone="text"
-            onPress={openSettings}
-          />
-        ) : null}
+        <View {...underPresetRail}>
+          {selectedProviderStatus?.compatibilityAdvisory?.message &&
+          (selectedProviderStatus.compatibilityAdvisory.status === "unsupported" ||
+            selectedProviderStatus.compatibilityAdvisory.status === "broken") ? (
+            <Text
+              accessibilityRole={
+                selectedProviderStatus.compatibilityAdvisory.status === "broken"
+                  ? "alert"
+                  : undefined
+              }
+              accessibilityLiveRegion={
+                selectedProviderStatus.compatibilityAdvisory.status === "broken"
+                  ? "assertive"
+                  : "polite"
+              }
+              className={
+                selectedProviderStatus.compatibilityAdvisory.status === "broken"
+                  ? "bg-danger px-3 py-2 text-xs text-danger-foreground"
+                  : "px-3 py-2 text-xs text-foreground"
+              }
+            >
+              {selectedProviderStatus.compatibilityAdvisory.message}
+            </Text>
+          ) : null}
+          {modelUnavailable ? (
+            <Button
+              label={gt("Model unavailable. Open model settings.")}
+              tone="text"
+              onPress={openSettings}
+            />
+          ) : null}
+        </View>
 
         <ComposerSurface
           accessibilityHidden={showPresetRail}
@@ -989,6 +1017,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               ></Animated.View>
               {/* TalkBack orders siblings by position; outside this row the editor reads after Send. */}
               <Animated.View
+                collapsable={false}
+                nativeID={
+                  Platform.OS === "android" && showPresetRail
+                    ? "model-preset-rail-composer"
+                    : undefined
+                }
                 style={[
                   compactEditor.editorStyle,
                   // iOS destroys a view under display: none; the editor would lose its focus and caret.
@@ -1113,18 +1147,25 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   placeholder={props.placeholder}
                   onFocus={handleFocus}
                   onBlur={handleBlur}
-                  onSubmit={(alternate) =>
+                  enterBehavior={showPresetRail ? "send" : undefined}
+                  onSubmit={(alternate) => {
+                    if (showPresetRail) {
+                      dispatchHardwareKeyboardCommand("modelPresetConfirm");
+                      return;
+                    }
                     void handleSend(
                       alternate && sendPresentation.alternate !== null
                         ? sendPresentation.alternate
                         : undefined,
-                    )
-                  }
-                  submitTitle={sendPresentation.label}
+                    );
+                  }}
+                  submitTitle={showPresetRail ? gt("Select") : sendPresentation.label}
                   alternateSubmitTitle={
-                    sendPresentation.alternate === null
-                      ? sendPresentation.label
-                      : FOLLOW_UP_ACTION_LABEL[sendPresentation.alternate]
+                    showPresetRail
+                      ? gt("Select")
+                      : sendPresentation.alternate === null
+                        ? sendPresentation.label
+                        : FOLLOW_UP_ACTION_LABEL[sendPresentation.alternate]
                   }
                   {...compactEditor.editorProps}
                   textStyle={{
@@ -1302,19 +1343,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               </ComposerToolbarRow>
             </ComposerDictationToolbar>
           </Animated.View>
-          {showPresetRail ? (
-            <Pressable
-              accessible={false}
-              className="absolute inset-0"
-              onPress={() => props.onModelSwitcherOpenChange(false)}
-            />
-          ) : null}
         </ComposerSurface>
 
         {props.connectionState === "connected" && operateDenied ? (
-          <Text className="pt-2 text-xs text-foreground-muted">
-            <T>This connection cannot control this task. You can still edit your draft.</T>
-          </Text>
+          <View {...underPresetRail}>
+            <Text className="pt-2 text-xs text-foreground-muted">
+              <T>This connection cannot control this task. You can still edit your draft.</T>
+            </Text>
+          </View>
+        ) : null}
+        {showPresetRail ? (
+          <Pressable
+            accessible={false}
+            focusable={false}
+            importantForAccessibility="no-hide-descendants"
+            className="absolute inset-0"
+            onPress={() => props.onModelSwitcherOpenChange(false)}
+          />
         ) : null}
       </Animated.View>
 

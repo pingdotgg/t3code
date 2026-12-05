@@ -123,7 +123,8 @@ import {
   threadRouteOpensDraft,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
-import { resolveThreadChangeSummary } from "./thread-changes-summary";
+import { resolveThreadChangeSummary, threadHasWorkingTreeChanges } from "./thread-changes-summary";
+import { useTrackedThreadWorktreeChanges } from "./use-tracked-thread-worktree-changes";
 import { resumeThread } from "./resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -398,7 +399,7 @@ function ThreadRouteContent(
   );
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
-  const { selectedThreadCwd } = useSelectedThreadWorktree();
+  const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
   const composer = useThreadComposerState({ startSideChat });
   const gitState = useSelectedThreadGitState();
@@ -573,15 +574,30 @@ function ThreadRouteContent(
         })
       : null,
   );
+  const canReviewChanges = routeConnectionState === "connected" && canReadThreadFiles;
+  const rootStatus = gitStatus.error === null && !gitStatus.isPending ? gitStatus.data : null;
+  const tracksRepositories = (selectedThreadProject?.trackedFolders?.length ?? 0) > 0;
+  const checkTrackedRepositories =
+    canReviewChanges &&
+    tracksRepositories &&
+    rootStatus !== null &&
+    !threadHasWorkingTreeChanges(rootStatus);
+  const trackedWorktree = useTrackedThreadWorktreeChanges({
+    environmentId: selectedThread?.environmentId ?? null,
+    projectId: checkTrackedRepositories ? (selectedThreadProject?.id ?? null) : null,
+    threadCwd: selectedThreadCwd,
+    worktreePath: selectedThreadWorktreePath,
+    repositoryRoot: rootStatus?.workingTree.rootPath,
+  });
   const checkpoints = selectedThreadDetail?.checkpoints;
   const checkpointScopes = selectedThreadDetail?.checkpointScopes;
-  const changeSummary =
-    routeConnectionState === "connected" && canReadThreadFiles
-      ? resolveThreadChangeSummary(
-          gitStatus.error === null && !gitStatus.isPending ? gitStatus.data : null,
-          checkpoints && checkpointScopes ? { checkpoints, checkpointScopes } : null,
-        )
-      : null;
+  const changeSummary = canReviewChanges
+    ? resolveThreadChangeSummary(
+        rootStatus,
+        checkpoints && checkpointScopes ? { checkpoints, checkpointScopes } : null,
+        trackedWorktree,
+      )
+    : null;
   const { sessions: knownTerminalSessions } = useKnownTerminalSessions({
     environmentId: selectedThread?.environmentId ?? null,
     threadId: selectedThread?.id ?? null,
@@ -846,7 +862,7 @@ function ThreadRouteContent(
         ? () => void handleMergeBack()
         : undefined,
     currentBranch: selectedThread?.branch ?? null,
-    tracksRepositories: (selectedThreadProject?.trackedFolders?.length ?? 0) > 0,
+    tracksRepositories,
     gitStatus: gitStatus.data,
     gitOperationLabel: gitState.gitOperationLabel,
     canOpenTerminal:

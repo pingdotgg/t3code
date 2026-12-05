@@ -12,7 +12,7 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
   return (
     !route.includes("expo-development-client") &&
     !route.includes("://expo-sharing") &&
-    !/^t3code(-dev|-preview)?:\/*$/.test(url) &&
+    !/^(?:halo|t3code)(?:-dev|-preview)?:\/*$/i.test(route) &&
     (cloudConfigured || !CLOUD_ONLY_LINK_PATH.test(route))
   );
 }
@@ -54,6 +54,16 @@ type LinkRoute = LinkState["routes"][number];
 
 function isLinkState(value: unknown): value is LinkState {
   return typeof value === "object" && value !== null && Array.isArray((value as LinkState).routes);
+}
+
+/** Review selects a tracked repository by CWD only through in-app navigation. */
+export function withoutReviewRepositoryTarget(state: LinkState | undefined): LinkState | undefined {
+  return updateLinkedRoute(state, ["ThreadReview"], (route) => {
+    const source = route.params as Readonly<Record<string, unknown>> | undefined;
+    if (!source || !Object.hasOwn(source, "repositoryCwd")) return route;
+    const { repositoryCwd: _repositoryCwd, ...params } = source;
+    return { ...route, params };
+  });
 }
 
 /** The first route named one of `names`, at any nesting depth of a parsed link. */

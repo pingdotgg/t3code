@@ -24,6 +24,7 @@ export function ThreadBrowserFloat(props: {
   readonly threadId: ThreadId;
   /** Whether the environment serves browser tabs. */
   readonly enabled: boolean;
+  readonly hidden: boolean;
   readonly top: number;
   readonly onOpen: (tabId: string) => void;
 }) {
@@ -71,6 +72,7 @@ export function ThreadBrowserFloat(props: {
       threadId={props.threadId}
       tab={tab}
       live={foreground}
+      hidden={props.hidden}
       top={props.top}
       onOpen={open}
       onClose={close}
@@ -83,6 +85,7 @@ function FloatingBrowserPlayer(props: {
   readonly threadId: ThreadId;
   readonly tab: PreviewSessionSnapshot;
   readonly live: boolean;
+  readonly hidden: boolean;
   readonly top: number;
   readonly onOpen: () => void;
   readonly onClose: () => void;
@@ -102,7 +105,16 @@ function FloatingBrowserPlayer(props: {
       entering={PLAYER_ENTERING}
       exiting={PLAYER_EXITING}
       className="absolute right-3 z-30 overflow-hidden rounded-2xl border border-border shadow-md shadow-black/20"
-      style={{ top: props.top, width, height, backgroundColor: background }}
+      style={{
+        top: props.top,
+        width,
+        height,
+        backgroundColor: background,
+        display: props.hidden ? "none" : "flex",
+      }}
+      accessibilityElementsHidden={props.hidden}
+      importantForAccessibility={props.hidden ? "no-hide-descendants" : "auto"}
+      pointerEvents={props.hidden ? "none" : "auto"}
     >
       <Pressable
         accessibilityRole="button"

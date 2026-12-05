@@ -7,6 +7,7 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -247,7 +248,8 @@ export function SettingsModelSwitcherRouteScreen() {
                         />
                       ) : null}
                     </View>
-                    <ListRow
+                    <ListActionRow
+                      tone="danger"
                       label={gt("Remove {name}", {
                         name: preset.label || option?.label || preset.selection.model,
                       })}

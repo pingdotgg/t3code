@@ -516,6 +516,7 @@ function ThreadDetailBody(
     navigation.navigate("ThreadReview", {
       environmentId: props.environmentId,
       threadId: props.selectedThread.id,
+      ...(changeSummary.repositoryCwd ? { repositoryCwd: changeSummary.repositoryCwd } : {}),
     });
   };
   const childThreadInputs = useChildThreadInputs({
@@ -1536,6 +1537,7 @@ function ThreadDetailBody(
           style={{ flex: 1 }}
           accessibilityElementsHidden={showModelSwitcher}
           importantForAccessibility={showModelSwitcher ? "no-hide-descendants" : "auto"}
+          pointerEvents={showModelSwitcher ? "none" : "auto"}
           onTouchStart={handleFeedTouchStart}
           onTouchMove={handleFeedTouchMove}
           onTouchEnd={handleFeedTouchEnd}
@@ -1631,6 +1633,7 @@ function ThreadDetailBody(
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}
           enabled={serverBrowserEnabled}
+          hidden={showModelSwitcher}
           top={navigationHeaderHeight + 8}
           onOpen={openBrowserPreview}
         />
@@ -1696,8 +1699,18 @@ function ThreadDetailBody(
               {/* No paddingTop here: the overlay's measured height becomes the
                 list's bottom inset, so any padding above the pill/composer
                 pushes the resting content floor up by the same amount. */}
-              <View onLayout={handleComposerOverlayLayout} className="w-full">
-                <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
+              <View
+                onLayout={handleComposerOverlayLayout}
+                className="w-full"
+                pointerEvents={showModelSwitcher ? "box-none" : "auto"}
+              >
+                <View
+                  className="w-full self-center"
+                  style={{ maxWidth: contentMaxWidth, opacity: showModelSwitcher ? 0 : undefined }}
+                  accessibilityElementsHidden={showModelSwitcher}
+                  importantForAccessibility={showModelSwitcher ? "no-hide-descendants" : "auto"}
+                  pointerEvents={showModelSwitcher ? "none" : "auto"}
+                >
                   <FloatingWorkingControl
                     colorScheme={isDarkMode ? "dark" : "light"}
                     status={floatingStatus}
@@ -1905,7 +1918,10 @@ function ThreadDetailBody(
                   </ComposerPanels>
                 </View>
 
-                <View style={composerSlotHidden ? { display: "none" } : undefined}>
+                <View
+                  style={composerSlotHidden ? { display: "none" } : undefined}
+                  pointerEvents={showModelSwitcher ? "box-none" : "auto"}
+                >
                   {isProviderSubagent ? (
                     <View
                       className="self-center px-3 pt-1.5"

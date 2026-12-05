@@ -1329,6 +1329,7 @@ type ThreadSettingsPickerStackParams = {
 
 type ThreadSettingsPickerPresentation = {
   readonly onClose: () => void;
+  readonly section?: "runtime" | undefined;
 };
 
 const ThreadSettingsPickerStack = createNativeStackNavigator<ThreadSettingsPickerStackParams>();
@@ -1453,15 +1454,19 @@ function ThreadSettingsModelsScreen() {
 function ThreadSettingsChoiceScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
   const route = useRoute<RouteProp<ThreadSettingsPickerStackParams, "ThreadSettingsChoice">>();
+  const presentation = useThreadSettingsPickerPresentation();
+  const runtimeOnly = presentation.section === "runtime";
+  const dismissChoice = runtimeOnly ? presentation.onClose : () => navigation.goBack();
 
   return (
     <>
-      <AppBar title={route.params.title} onBack={() => navigation.goBack()} hideBottomBorder />
+      <AppBar
+        title={route.params.title}
+        {...(runtimeOnly ? { onClose: dismissChoice } : { onBack: dismissChoice })}
+        hideBottomBorder
+      />
       <ScreenContent>
-        <ThreadSettingsChoiceContent
-          submenu={route.params}
-          onSelected={() => navigation.goBack()}
-        />
+        <ThreadSettingsChoiceContent submenu={route.params} onSelected={dismissChoice} />
       </ScreenContent>
     </>
   );
@@ -1470,14 +1475,12 @@ function ThreadSettingsChoiceScreen() {
 function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) {
   const screenOptions = useSheetStackOptions();
   const gt = useGT();
-  const presentation = {
-    onClose: props.onClose,
-  };
+  const runtimeOnly = props.section === "runtime";
 
   return (
-    <ThreadSettingsPickerPresentationContext.Provider value={presentation}>
+    <ThreadSettingsPickerPresentationContext.Provider value={props}>
       <ThreadSettingsPickerStack.Navigator
-        initialRouteName="ThreadSettingsModels"
+        initialRouteName={runtimeOnly ? "ThreadSettingsChoice" : "ThreadSettingsModels"}
         screenOptions={screenOptions}
       >
         <ThreadSettingsPickerStack.Screen
@@ -1488,7 +1491,18 @@ function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) 
         <ThreadSettingsPickerStack.Screen
           name="ThreadSettingsChoice"
           component={ThreadSettingsChoiceScreen}
-          options={({ route }) => ({ title: route.params.title })}
+          {...(runtimeOnly
+            ? {
+                initialParams: {
+                  kind: "runtime",
+                  title: gt("Runtime", { $context: "agent permission mode setting" }),
+                } as const,
+              }
+            : {})}
+          options={({ route }) => ({
+            title: route.params.title,
+            ...(runtimeOnly ? { headerBackVisible: false } : {}),
+          })}
         />
       </ThreadSettingsPickerStack.Navigator>
     </ThreadSettingsPickerPresentationContext.Provider>
@@ -1496,28 +1510,11 @@ function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) 
 }
 
 export function ThreadSettingsPickerScreen(
-  props: ThreadSettingsSessionProps & {
-    readonly onClose: () => void;
-    readonly section?: "runtime";
-  },
+  props: ThreadSettingsSessionProps & ThreadSettingsPickerPresentation,
 ) {
-  const gt = useGT();
   return (
     <ThreadSettingsSessionProvider {...props}>
-      {props.section === "runtime" ? (
-        <>
-          <AppBar
-            title={gt("Runtime", { $context: "agent permission mode setting" })}
-            onClose={props.onClose}
-            hideBottomBorder
-          />
-          <ScreenContent>
-            <ThreadSettingsChoiceContent submenu={{ kind: "runtime" }} onSelected={props.onClose} />
-          </ScreenContent>
-        </>
-      ) : (
-        <ThreadSettingsPickerNavigator onClose={props.onClose} />
-      )}
+      <ThreadSettingsPickerNavigator onClose={props.onClose} section={props.section} />
     </ThreadSettingsSessionProvider>
   );
 }
@@ -1608,7 +1605,7 @@ export function ExistingThreadSettingsRouteScreen({
   );
 }
 
-/** RNS owns nested sheet dismissal; Reasoning and Runtime remain ordinary pushes. */
+/** RNS owns sheet dismissal. Options opened from the model picker push within the sheet. */
 export function NewTaskThreadSettingsRouteScreen({
   route,
 }: StaticScreenProps<{ readonly section?: "runtime" } | undefined>) {

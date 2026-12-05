@@ -17,6 +17,7 @@ const RAIL_KEYBOARD_COMMANDS = [
   "paletteNext",
   "palettePrevious",
   "paletteDismiss",
+  "modelPresetConfirm",
   "back",
 ] as const;
 
@@ -55,7 +56,9 @@ export function ModelPresetRail(props: {
   };
   const updateStop = (x: number) => {
     "worklet";
-    const next = presetStopForPosition(x - TRACK_PADDING, width.get(), count, THUMB_SIZE);
+    const trackWidth = width.get();
+    if (trackWidth <= 0) return;
+    const next = presetStopForPosition(x - TRACK_PADDING, trackWidth, count, THUMB_SIZE);
     if (next !== index.get()) {
       index.set(next);
       runOnJS(preview)(next);
@@ -69,7 +72,7 @@ export function ModelPresetRail(props: {
     onDeactivate: (event) => {
       if (event.canceled) {
         runOnJS(onDismiss)();
-      } else {
+      } else if (width.get() > 0) {
         updateStop(event.x);
         runOnJS(applyStop)(index.get());
       }
@@ -87,14 +90,11 @@ export function ModelPresetRail(props: {
   });
   const fillStyle = useAnimatedStyle(() => {
     const selected = index.get();
-    return {
-      width:
-        selected < 0
-          ? 0
-          : count <= 1
-            ? (width.get() + THUMB_SIZE) / 2
-            : THUMB_SIZE + (selected * Math.max(0, width.get() - THUMB_SIZE)) / (count - 1),
-    };
+    const trackWidth = width.get();
+    if (selected < 0 || trackWidth <= 0) return { width: 0 };
+    const thumbWidth = Math.min(THUMB_SIZE, trackWidth);
+    const travel = trackWidth - thumbWidth;
+    return { width: thumbWidth + (count <= 1 ? travel / 2 : (selected * travel) / (count - 1)) };
   });
   const step = (delta: number) => {
     const next = Math.max(0, Math.min(count - 1, previewIndex + delta));
@@ -106,6 +106,8 @@ export function ModelPresetRail(props: {
     if (command === "paletteNext" || command === "palettePrevious") {
       if (count === 0) return false;
       step(command === "paletteNext" ? 1 : -1);
+    } else if (command === "modelPresetConfirm") {
+      applyStop(previewIndex);
     } else {
       onDismiss();
     }
@@ -223,7 +225,7 @@ export function ModelPresetRail(props: {
           <Pressable
             accessibilityRole="button"
             className="min-h-11 justify-center rounded-full px-2 active:opacity-65"
-            onPress={() => props.onApply(previewStop.id)}
+            onPress={() => applyStop(previewIndex)}
           >
             <Text textRole="footnote" className="font-t3-bold text-foreground">
               {gt("Select")}

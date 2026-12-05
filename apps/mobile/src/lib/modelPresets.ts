@@ -1,4 +1,5 @@
 import { EnvironmentId, ModelSelection } from "@t3tools/contracts";
+import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import * as Schema from "effect/Schema";
 import type { ModelOption } from "./modelOptions";
 import { resolveProviderOptionDescriptors } from "./providerOptions";
@@ -53,23 +54,20 @@ function reasoningDescriptor(option: ModelOption, selection: ModelSelection) {
   );
 }
 
-export function resolveModelPreset(
-  preset: ModelPreset,
-  options: ReadonlyArray<ModelOption>,
-): ModelOption | null {
-  const option = options.find(
-    (candidate) =>
-      candidate.selection.instanceId === preset.selection.instanceId &&
-      candidate.selection.model === preset.selection.model &&
-      !candidate.isUnavailable,
+function matchesModel(option: ModelOption, selection: ModelSelection): boolean {
+  return (
+    option.selection.instanceId === selection.instanceId &&
+    option.selection.model === selection.model
   );
-  if (!option) return null;
+}
+
+function validPresetDescriptors(option: ModelOption, selection: ModelSelection) {
   const descriptors = resolveProviderOptionDescriptors({
     capabilities: option.capabilities,
-    selections: preset.selection.options,
+    selections: selection.options,
   });
   const seen = new Set<string>();
-  for (const saved of preset.selection.options ?? []) {
+  for (const saved of selection.options ?? []) {
     const descriptor = descriptors.find((candidate) => candidate.id === saved.id);
     if (
       seen.has(saved.id) ||
@@ -83,34 +81,72 @@ export function resolveModelPreset(
       return null;
     seen.add(saved.id);
   }
-  return option;
+  return descriptors;
+}
+
+export function resolveModelPreset(
+  preset: ModelPreset,
+  options: ReadonlyArray<ModelOption>,
+): ModelOption | null {
+  const option = options.find(
+    (candidate) => !candidate.isUnavailable && matchesModel(candidate, preset.selection),
+  );
+  return option && validPresetDescriptors(option, preset.selection) ? option : null;
+}
+
+export function presetSelectionKey(
+  selection: ModelSelection,
+  option?: ModelOption | null,
+  reportedSelection?: ModelSelection | null,
+): string {
+  const descriptors =
+    option && matchesModel(option, selection) ? validPresetDescriptors(option, selection) : null;
+  const options = descriptors
+    ? descriptors.flatMap((descriptor) => {
+        const value = getProviderOptionCurrentValue(descriptor, selection, reportedSelection);
+        return value === undefined ? [] : [{ id: descriptor.id, value }];
+      })
+    : [...(selection.options ?? [])];
+  return JSON.stringify([
+    selection.instanceId,
+    selection.model,
+    options
+      .sort((left, right) => left.id.localeCompare(right.id))
+      .map(({ id, value }) => [id, value]),
+  ]);
 }
 
 export function modelPresetEffortChoices(
   option: ModelOption,
+  selection = option.selection,
 ): ReadonlyArray<{ readonly label: string; readonly selection: ModelSelection }> {
-  const descriptor = reasoningDescriptor(option, option.selection);
-  if (!descriptor || descriptor.type !== "select" || descriptor.options.length === 0) {
-    return [{ label: "", selection: option.selection }];
+  const descriptor = reasoningDescriptor(option, selection);
+  if (!descriptor || descriptor.type !== "select") {
+    return [{ label: "", selection }];
   }
-  return descriptor.options
-    .filter((choice) => !descriptor.promptInjectedValues?.includes(choice.id))
-    .map((choice) => ({
-      label: choice.label,
-      selection: {
-        ...option.selection,
-        options: [
-          ...(option.selection.options ?? []).filter((item) => item.id !== descriptor.id),
-          { id: descriptor.id, value: choice.id },
-        ],
-      },
-    }));
+  const choices = descriptor.options.filter(
+    (choice) => !descriptor.promptInjectedValues?.includes(choice.id),
+  );
+  if (choices.length === 0) return [{ label: "", selection }];
+  return choices.map((choice) => ({
+    label: choice.label,
+    selection: {
+      ...selection,
+      options: [
+        ...(selection.options ?? []).filter((item) => item.id !== descriptor.id),
+        { id: descriptor.id, value: choice.id },
+      ],
+    },
+  }));
 }
 
-export function describeModelPresetEffort(option: ModelOption, selection: ModelSelection): string {
+export function describeModelPresetEffort(
+  option: ModelOption,
+  selection: ModelSelection,
+  reportedSelection?: ModelSelection | null,
+): string {
   const descriptor = reasoningDescriptor(option, selection);
   if (!descriptor || descriptor.type !== "select") return "";
-  const selected =
-    selection.options?.find((item) => item.id === descriptor.id)?.value ?? descriptor.currentValue;
+  const selected = getProviderOptionCurrentValue(descriptor, selection, reportedSelection);
   return descriptor.options.find((choice) => choice.id === selected)?.label ?? "";
 }

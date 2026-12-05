@@ -11,7 +11,10 @@ import {
 } from "@t3tools/contracts";
 import { makeUnsafe } from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
-import { resolveThreadChangeSummary } from "./thread-changes-summary";
+import {
+  findDirtyTrackedThreadWorktree,
+  resolveThreadChangeSummary,
+} from "./thread-changes-summary";
 
 function checkpoint(
   turn: number,
@@ -45,10 +48,14 @@ describe("thread changes pill summary", () => {
       },
     };
     expect(
-      resolveThreadChangeSummary(git, {
-        checkpoints: [checkpoint(2, { count: 10, additions: 20, deletions: 0 })],
-        checkpointScopes: [],
-      }),
+      resolveThreadChangeSummary(
+        git,
+        {
+          checkpoints: [checkpoint(2, { count: 10, additions: 20, deletions: 0 })],
+          checkpointScopes: [],
+        },
+        { cwd: "/workspace/api", status: git },
+      ),
     ).toEqual({
       sectionId: "git:working-tree",
       kind: "working-tree",
@@ -56,6 +63,83 @@ describe("thread changes pill summary", () => {
       additions: 3,
       deletions: 5,
     });
+  });
+
+  it.each([true, false])(
+    "prefers a dirty tracked repository to turn history (root isRepo: %s)",
+    (isRepo) => {
+      const root = { isRepo, workingTree: { files: [], insertions: 0, deletions: 0 } };
+      const api = {
+        cwd: "/workspace/api",
+        status: {
+          isRepo: true,
+          workingTree: {
+            files: [{ path: "app.ts", insertions: 4, deletions: 2 }],
+            insertions: 4,
+            deletions: 2,
+          },
+        },
+      };
+      expect(
+        resolveThreadChangeSummary(
+          root,
+          {
+            checkpoints: [checkpoint(1, { count: 10, additions: 20, deletions: 0 })],
+            checkpointScopes: [],
+          },
+          api,
+        ),
+      ).toEqual({
+        sectionId: "git:working-tree:/workspace/api",
+        kind: "working-tree",
+        repositoryCwd: "/workspace/api",
+        count: 1,
+        additions: 4,
+        deletions: 2,
+      });
+    },
+  );
+
+  it("skips the root and checks no further repositories after choosing a live destination", () => {
+    const dirty = {
+      isRepo: true,
+      workingTree: {
+        rootPath: "/workspace",
+        files: [{ path: "app.ts", insertions: 4, deletions: 2 }],
+        insertions: 4,
+        deletions: 2,
+      },
+    };
+    const paths = ["/workspace", "/workspace-alias", "/workspace/api", "/workspace/web"];
+    const checked: string[] = [];
+    expect(
+      findDirtyTrackedThreadWorktree(
+        paths.map((cwd) => ({ cwd })),
+        "/workspace",
+        "/workspace",
+        (cwd) => {
+          checked.push(cwd);
+          return cwd === "/workspace-alias"
+            ? dirty
+            : { ...dirty, workingTree: { ...dirty.workingTree, rootPath: cwd } };
+        },
+      ),
+    ).toMatchObject({ cwd: "/workspace/api" });
+    expect(checked).toEqual(["/workspace-alias", "/workspace/api"]);
+  });
+
+  it("waits for tracked repository status before falling back to history", () => {
+    const git = { isRepo: true, workingTree: { files: [], insertions: 0, deletions: 0 } };
+    expect(
+      resolveThreadChangeSummary(
+        git,
+        {
+          checkpoints: [checkpoint(1, { count: 3, additions: 8, deletions: 0 })],
+          checkpointScopes: [],
+        },
+        "pending",
+      ),
+    ).toBeNull();
   });
 
   it("uses recorded totals for the latest changed turn when the worktree is clean", () => {

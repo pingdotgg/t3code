@@ -87,6 +87,16 @@ describe("model presets", () => {
     expect(modelPresetEffortChoices({ ...option, capabilities: null })).toEqual([
       { label: "", selection },
     ]);
+    const descriptor = option.capabilities?.optionDescriptors?.[0];
+    if (descriptor?.type !== "select") throw new Error("Expected an effort descriptor");
+    expect(
+      modelPresetEffortChoices({
+        ...option,
+        capabilities: {
+          optionDescriptors: [{ ...descriptor, promptInjectedValues: ["low", "high"] }],
+        },
+      }),
+    ).toEqual([{ label: "", selection }]);
   });
 
   it("decodes valid presets, deduplicates IDs and caps each environment independently", () => {

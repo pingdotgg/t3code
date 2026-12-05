@@ -7,7 +7,7 @@ import {
   requiresDefaultBranchConfirmation,
 } from "@t3tools/client-runtime/state/vcs";
 import type { ThreadRepositorySection } from "@t3tools/client-runtime/state/thread-repositories";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AuthFilesystemReadScope, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../../lib/changeRequestTerm";
 import {
@@ -32,6 +32,7 @@ import { InspectorSheetContext } from "../../layout/workspace-inspector-sheet";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { filesystemEnvironment } from "../../../state/filesystem";
 import { useEnvironmentQuery } from "../../../state/query";
+import { useEnvironmentScope } from "../../../state/session";
 import {
   gitRepositoryRouteParams,
   gitRepositoryTargetFromRoute,
@@ -114,6 +115,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const gitState = useSelectedThreadGitState(repository);
   const gitActions = useSelectedThreadGitActions(repository);
   const { canWriteSourceControl, canChangeThreadBranch } = gitActions;
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
 
   const gitStatus = useEnvironmentQuery(
     selectedThread !== null && selectedThreadCwd !== null
@@ -130,7 +132,10 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const trackedRepositoryCount = isRepo || repository !== undefined ? 0 : projectRepositoryCount;
   // A worktree thread reaches tracked repositories only through its own task folder.
   const taskFolderQuery = useEnvironmentQuery(
-    selectedThread !== null && selectedThreadWorktreePath !== null && projectRepositoryCount > 0
+    canReadFiles &&
+      selectedThread !== null &&
+      selectedThreadWorktreePath !== null &&
+      projectRepositoryCount > 0
       ? filesystemEnvironment.taskFolder({
           environmentId: selectedThread.environmentId,
           input: { worktreePath: selectedThreadWorktreePath },
@@ -411,7 +416,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
                     ? gt("Inspect turn diffs")
                     : gt("Inspect changes, uncommitted edits, and turn diffs")
                 }
-                disabled={busy || !(isRepo || trackedRepositoryCount > 0)}
+                disabled={!canReadFiles || busy || !(isRepo || trackedRepositoryCount > 0)}
                 onPress={() => {
                   const params = { environmentId, threadId };
                   if (presentation === "sheet") {

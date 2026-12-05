@@ -1,6 +1,7 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
+  AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   EnvironmentId,
@@ -52,10 +53,11 @@ export function ThreadWorkspaceRouteScreen({
     },
     messages,
   ).canReadFiles;
+  const canReadGit = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canReadTerminal = useEnvironmentScope(environmentId, AuthTerminalReadScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const gitStatus = useEnvironmentQuery(
-    selectedThread !== null && selectedThreadCwd !== null
+    canReadGit && selectedThread !== null && selectedThreadCwd !== null
       ? vcsEnvironment.status({ environmentId, input: { cwd: selectedThreadCwd } })
       : null,
   );
@@ -124,7 +126,7 @@ export function ThreadWorkspaceRouteScreen({
             <ListRow
               label={gt("Source control")}
               icon="point.topleft.down.curvedto.point.bottomright.up"
-              disabled={!canOpenWorkspace}
+              disabled={!connected || !hasWorkspace || !canReadGit}
               onPress={() => navigation.navigate("GitOverview", target)}
             />
             <ListRow

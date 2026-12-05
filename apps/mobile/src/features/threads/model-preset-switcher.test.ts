@@ -1,9 +1,9 @@
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import type { ModelOption } from "../../lib/modelOptions";
+import { presetSelectionKey } from "../../lib/modelPresets";
 import {
   modelSupportsPresetRuntime,
-  presetSelectionKey,
   presetStopForPosition,
   suggestedModelPresets,
 } from "./model-preset-switcher";
@@ -47,6 +47,88 @@ describe("model preset switcher", () => {
     expect(presets.slice(0, 2).map(({ selection }) => selection)).toEqual([
       current.selection,
       secondProvider.selection,
+    ]);
+  });
+
+  it("recognizes implicit defaults without erasing distinct choices or provider instances", () => {
+    const base = model("codex", "model");
+    const option: ModelOption = {
+      ...base,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "effort",
+            type: "select",
+            role: "reasoning",
+            label: "Effort",
+            options: [
+              { id: "low", label: "Low" },
+              { id: "medium", label: "Medium", isDefault: true },
+              { id: "high", label: "High" },
+            ],
+          },
+          { id: "fastMode", type: "boolean", label: "Fast", currentValue: true },
+        ],
+      },
+    };
+    const { selection } = option;
+    const defaults = {
+      ...selection,
+      options: [
+        { id: "fastMode", value: false },
+        { id: "effort", value: "medium" },
+      ],
+    };
+    expect(presetSelectionKey(defaults, option)).toBe(presetSelectionKey(selection, option));
+    expect(
+      presetSelectionKey({ ...defaults, options: [{ id: "fastMode", value: true }] }, option),
+    ).not.toBe(presetSelectionKey(selection, option));
+    expect(
+      presetSelectionKey({ ...defaults, options: [{ id: "effort", value: "high" }] }, option),
+    ).not.toBe(presetSelectionKey(selection, option));
+
+    const reported = { ...selection, options: [{ id: "effort", value: "high" }] };
+    expect(presetSelectionKey(selection, option, reported)).toBe(
+      presetSelectionKey(reported, option),
+    );
+    expect(presetSelectionKey(selection, option, reported)).not.toBe(
+      presetSelectionKey(defaults, option),
+    );
+    expect(presetSelectionKey(defaults)).not.toBe(presetSelectionKey(selection));
+
+    const extraInstance = model("codex-work", "model");
+    const presets = suggestedModelPresets(EnvironmentId.make("mac"), defaults, [
+      option,
+      { ...option, ...extraInstance, providerDriver: "codex" },
+    ]);
+    expect(presets.map(({ selection }) => selection)).toEqual([
+      defaults,
+      {
+        ...selection,
+        options: [
+          { id: "fastMode", value: false },
+          { id: "effort", value: "low" },
+        ],
+      },
+      extraInstance.selection,
+      {
+        ...selection,
+        options: [
+          { id: "fastMode", value: false },
+          { id: "effort", value: "high" },
+        ],
+      },
+    ]);
+
+    const stale = { ...selection, options: [{ id: "removed", value: true }] };
+    expect(
+      suggestedModelPresets(EnvironmentId.make("mac"), stale, [option]).map(
+        ({ selection }) => selection,
+      ),
+    ).toEqual([
+      { ...selection, options: [{ id: "effort", value: "low" }] },
+      selection,
+      { ...selection, options: [{ id: "effort", value: "high" }] },
     ]);
   });
 
