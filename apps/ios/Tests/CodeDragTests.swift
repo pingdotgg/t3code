@@ -17,10 +17,10 @@ final class CodeDragTests: XCTestCase {
     func testHandleDragsCurrentSourceAndKeepsItAfterReuse() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        let root = UIViewController()
+        let root = AppearanceObserver()
         window.rootViewController = root
-        window.isHidden = false
         defer { window.isHidden = true }
+        await root.waitForAppearance(in: self) { window.isHidden = false }
         let cell = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
         root.view.addSubview(cell)
         let view = MarkdownTextView()
