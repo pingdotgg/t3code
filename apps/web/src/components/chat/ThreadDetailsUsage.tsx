@@ -65,7 +65,7 @@ export interface ThreadDetailsUsageInput {
   readonly contextWindow: ContextWindowSnapshot | null;
 }
 
-/** Provider limits grouped by provider as plain numbers with tints for low or fast-burning windows. */
+/** Provider limits grouped by provider as plain numbers, colored for low or fast-burning windows. */
 export function ThreadDetailsUsage({
   environmentId,
   providerInstanceId,
@@ -523,22 +523,19 @@ function LimitTile({
             <Link
               to="/usage"
               aria-label={ariaLabel}
-              className={cn(
-                "relative flex h-7 w-full min-w-0 items-center justify-between gap-1 rounded-row px-1.5 text-meta outline-none transition-shadow focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring",
-                tone === "error"
-                  ? "bg-error-tint text-error-foreground hover:brightness-95 dark:hover:brightness-110"
-                  : tone === "warning"
-                    ? "bg-warning-tint text-warning-foreground hover:brightness-95 dark:hover:brightness-110"
-                    : "hover:surface-ghost-hover",
-              )}
+              className="relative flex h-7 w-full min-w-0 items-center justify-between gap-1 rounded-row px-1.5 text-meta outline-none transition-shadow hover:surface-ghost-hover focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring"
             />
           }
         >
-          <span className={cn("truncate", tone === null && "text-foreground")}>{displayLabel}</span>
+          <span className="truncate text-foreground">{displayLabel}</span>
           <span
             className={cn(
               "inline-flex shrink-0 items-center gap-0.5 tabular-nums",
-              tone === null && "text-strong-foreground",
+              tone === "error"
+                ? "text-error-foreground"
+                : tone === "warning"
+                  ? "text-warning-foreground"
+                  : "text-strong-foreground",
             )}
           >
             {runsOutBeforeReset ? <TrendingUpIcon className="size-3 shrink-0" aria-hidden /> : null}

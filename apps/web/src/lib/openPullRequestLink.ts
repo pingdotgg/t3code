@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
@@ -142,13 +143,17 @@ function useOpenChangeRequestLinkWithOpenLink(
     const primaryEnvironmentId = readPrimaryEnvironmentId();
     const ignoreWhitespace = settings.diffIgnoreWhitespace;
     const browserLinkTarget = settings.browserLinkTarget;
-    const resolvedThreadRef = targetThreadRef ?? threadRef;
+    const clickedThreadRef = targetThreadRef ?? threadRef;
+    const resolvedThreadRef = clickedThreadRef ? rightPanelHostRef(clickedThreadRef) : undefined;
     const resolvedPanelRef = panelRef ?? resolvedThreadRef;
     const openPullRequest = () => {
       const target = pullRequestLinkPanelTarget({
         url: targetUrl,
-        environmentId: resolvedThreadRef?.environmentId ?? targetEnvironmentId,
-        projectId: commitThread?.projectId,
+        environmentId: clickedThreadRef?.environmentId ?? targetEnvironmentId,
+        projectId:
+          (clickedThreadRef && clickedThreadRef !== resolvedThreadRef
+            ? readThreadShell(clickedThreadRef)?.projectId
+            : undefined) ?? commitThread?.projectId,
         primaryEnvironmentId,
         lendHostProject: resolvedPanelRef !== undefined,
       });
@@ -214,6 +219,7 @@ function useOpenChangeRequestLinkWithOpenLink(
     if (
       parsedCommit !== null &&
       commitThread &&
+      clickedThreadRef &&
       resolvedThreadRef &&
       commitProject?.environmentId === resolvedThreadRef.environmentId &&
       identity &&
@@ -223,6 +229,7 @@ function useOpenChangeRequestLinkWithOpenLink(
       const commit = parsedCommit.link;
       event.preventDefault();
       event.stopPropagation();
+      const hostKey = scopedThreadKey(resolvedThreadRef);
       const userActionRevision = useRightPanelStore.getState().markUserAction(resolvedThreadRef);
       const isLatestOpen = takeLatestDeferredLinkOpen();
       // Leaving the thread cancels the open for good, so returning before the lookup ends cannot revive it.
@@ -248,6 +255,7 @@ function useOpenChangeRequestLinkWithOpenLink(
           if (
             leftThread ||
             !isLatestOpen() ||
+            scopedThreadKey(rightPanelHostRef(clickedThreadRef)) !== hostKey ||
             useRightPanelStore.getState().getUserActionRevision(resolvedThreadRef) !==
               userActionRevision ||
             selectThreadDiffPanelSelection(

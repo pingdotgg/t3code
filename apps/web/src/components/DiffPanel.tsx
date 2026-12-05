@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 
 import * as Schema from "effect/Schema";
-import { type MouseEvent, useEffect, useRef, useState } from "react";
+import { memo, type MouseEvent, useEffect, useRef, useState } from "react";
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "./diffs/useCodeViewScrollRestore";
 import { useFilesystemReadAccess } from "~/state/filesystem";
@@ -170,7 +170,9 @@ const DIFF_FILE_TREE_STORAGE_KEY = "t3code.diffFileTreeOpen";
 
 const EMPTY_COLLAPSED_DIFF_FILE_KEYS: ReadonlySet<string> = new Set();
 
-function DiffFileCollapseToggle({
+// The diff view calls its header slots again for every file whenever the panel renders;
+// memo keeps a file's header from rendering again while its own props are unchanged.
+const DiffFileCollapseToggle = memo(function DiffFileCollapseToggle({
   filePath,
   fileKey,
   collapsed,
@@ -223,9 +225,9 @@ function DiffFileCollapseToggle({
       )}
     </SharedTooltipTrigger>
   );
-}
+});
 
-function DiffFileHeaderSuffix({
+const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
   filePath,
   workspaceRoot,
   hasStat,
@@ -250,7 +252,7 @@ function DiffFileHeaderSuffix({
       ) : null}
     </>
   );
-}
+});
 
 interface DiffPanelProps {
   mode?: DiffPanelMode;

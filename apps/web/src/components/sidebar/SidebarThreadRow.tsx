@@ -1037,7 +1037,6 @@ type SidebarThreadRowProps = {
   onUnsettle: (threadRef: ScopedThreadRef) => void;
   onSnooze: (threadRef: ScopedThreadRef, preset: Pick<SnoozePreset, "snoozedUntil">) => void;
   onUnsnooze: (threadRef: ScopedThreadRef) => void;
-  onPin: (threadRef: ScopedThreadRef) => void;
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
@@ -1134,7 +1133,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onThreadOpen,
     onUnsettle,
     onUnsnooze,
-    onPin,
     onUnpin,
     onOpenPrLink: openPrLink,
     readOpensPullRequestsInRightPanel,
@@ -1369,11 +1367,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     event.preventDefault();
     event.stopPropagation();
     onUnsnooze(threadRef);
-  };
-  const handlePinClick = (event: ReactMouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    onPin(threadRef);
   };
   const handleUnpinClick = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -1690,26 +1683,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       <PinIcon aria-label={gt`Pinned`} role="img" className="size-3 shrink-0 text-dim-foreground" />
     )
   ) : null;
-
-  const pinButton =
-    !props.isPinned && props.pinningSupported && canOperateThread && !sortable?.isDragging ? (
-      <SharedTooltipTrigger
-        holdPositionOnExit
-        render={
-          <InlineButton
-            tone="ghost-dim"
-            aria-label={gt`Pin thread`}
-            onClick={handlePinClick}
-            // sr-only, not hidden: a display:none button drops out of the Tab order
-            // once the pointer leaves, so keyboard users could never reach it.
-            className="sr-only focus-visible:not-sr-only group-any-hover/sidebar-row:not-sr-only group-focus-visible/sidebar-row:not-sr-only"
-          />
-        }
-        label={<T>Pin thread</T>}
-      >
-        <PinIcon aria-hidden className="size-3 shrink-0" />
-      </SharedTooltipTrigger>
-    ) : null;
 
   const hostPressureIcon = (
     <SidebarThreadHostPressureIcon environmentId={thread.environmentId} threadId={thread.id} />
@@ -2231,7 +2204,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {/* Left of the status slot, the pin would slide when hover swaps the
                   label for the wider row controls. */}
               {pinIndicator}
-              {pinButton}
               {hostPressureIcon}
               {renderLine(topTokens.slice(leadingTopTokens))}
             </div>

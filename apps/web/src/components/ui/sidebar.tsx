@@ -806,6 +806,9 @@ function SidebarRail({
   );
 }
 
+// One main landmark per window: a page's inset inside a pane's is a plain section.
+const SidebarInsetNestedContext = React.createContext(false);
+
 /**
  * `pane` draws the single inset pane. `split` keeps the same insets but draws
  * nothing, for a layout whose panes each draw their own pane with gaps.
@@ -813,10 +816,12 @@ function SidebarRail({
 function SidebarInset({
   className,
   variant = "pane",
+  children,
   ...props
 }: React.ComponentProps<"main"> & { variant?: "pane" | "split" }) {
+  const Element = React.use(SidebarInsetNestedContext) ? "section" : "main";
   return (
-    <main
+    <Element
       className={cn(
         "relative flex min-w-0 w-full flex-1 flex-col",
         variant === "pane" && "bg-background surface-grain",
@@ -830,7 +835,9 @@ function SidebarInset({
       )}
       data-slot="sidebar-inset"
       {...props}
-    />
+    >
+      <SidebarInsetNestedContext value>{children}</SidebarInsetNestedContext>
+    </Element>
   );
 }
 

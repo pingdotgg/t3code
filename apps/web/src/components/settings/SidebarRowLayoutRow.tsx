@@ -780,7 +780,6 @@ function SampleRow(props: {
       onUnsettle={noop}
       onSnooze={noop}
       onUnsnooze={noop}
-      onPin={noop}
       onUnpin={noop}
       onAcknowledgeWoke={noop}
     />
