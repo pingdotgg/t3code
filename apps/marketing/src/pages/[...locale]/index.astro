@@ -426,7 +426,8 @@ const mobileEndorsementRows = [
       return assets.find((a) => a.name.endsWith("-arm64.dmg"))?.browser_download_url ?? null;
     }
     if (platform.os === "linux") {
-      return assets.find((a) => a.name.endsWith("-x86_64.AppImage"))?.browser_download_url ?? null;
+      const suffix = platform.arch === "arm64" ? "-arm64.AppImage" : "-x86_64.AppImage";
+      return assets.find((a) => a.name.endsWith(suffix))?.browser_download_url ?? null;
     }
     return null;
   }

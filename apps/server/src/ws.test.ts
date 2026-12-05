@@ -1191,6 +1191,7 @@ it.effect.each([
   "cached",
   "omit-keybindings",
   "expired-editors",
+  "expired-targets",
   "direct-pending",
   "direct-cached",
   "direct-failed",
@@ -1251,12 +1252,17 @@ it.effect.each([
           resolveTargets: () =>
             Deferred.succeed(remoteDiscoveryStarted, undefined).pipe(
               Effect.andThen(
-                discovery === "cached" || direct
+                discovery === "cached" || direct || discovery === "expired-targets"
                   ? Effect.void
                   : Deferred.await(finishRemoteDiscovery),
               ),
-              Effect.as(targets),
+              Effect.as(discovery === "expired-targets" ? [] : targets),
             ),
+          resolveSettledTargets: () =>
+            (discovery === "cached" || direct
+              ? Effect.void
+              : Deferred.await(finishRemoteDiscovery)
+            ).pipe(Effect.as(targets)),
         }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
           resolveAvailable: () => Effect.succeed(discovery === "direct-cached" ? endpoints : bound),
@@ -1402,7 +1408,7 @@ it.effect.each([
       }
       assert.isEmpty(expectedSettings);
       assert.isEmpty(expectedKeybindings);
-      if (discovery === "pending") {
+      if (discovery === "pending" || discovery === "expired-targets") {
         yield* Deferred.await(remoteDiscoveryStarted);
         yield* Deferred.succeed(finishRemoteDiscovery, undefined);
         const resolved = yield* Queue.take(responses);
@@ -1667,6 +1673,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       }),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
         resolveTargets: () => Effect.succeed([]),
+        resolveSettledTargets: () => Effect.succeed([]),
       }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({
         resolve: () => Effect.succeed([]),
@@ -1860,6 +1867,11 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     assert.isBelow(JSON.stringify(light.config.providers).length, 1024);
     yield* server.write(0, { _tag: "Ack", requestId: lightRequest });
 
+    // A probe that only restamps checkedAt sends nothing: the next push is the 00:10 one below.
+    yield* Queue.offer(providerChanges, [{ ...heavy, checkedAt: "2026-10-25T00:01:00.000Z" }]);
+    yield* Queue.take(pulled);
+    yield* TestClock.adjust("1 second");
+
     // A health check sends the provider without the lists the client already holds.
     yield* Queue.offer(providerChanges, [{ ...heavy, checkedAt: "2026-10-25T00:10:00.000Z" }]);
     yield* Queue.take(pulled);
@@ -1876,6 +1888,17 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       ]),
       [["2026-10-25T00:10:00.000Z", digest, undefined, undefined, undefined]],
     );
+    yield* server.write(0, { _tag: "Ack", requestId: lightRequest });
+
+    // A backward checkedAt change is emitted immediately instead of being suppressed.
+    yield* Queue.offer(providerChanges, [{ ...heavy, checkedAt: "2026-10-25T00:09:00.000Z" }]);
+    yield* Queue.take(pulled);
+    yield* TestClock.adjust("1 second");
+    const backward = (yield* Queue.take(responses)) as ServerConfigStreamEvent;
+    if (backward.type !== "providerStatusDeltas") {
+      return yield* Effect.die("Expected provider deltas");
+    }
+    assert.equal(backward.payload.providers[0]?.checkedAt, "2026-10-25T00:09:00.000Z");
     yield* server.write(0, { _tag: "Ack", requestId: lightRequest });
 
     // A changed description changes the digest, so the client loads the lists again.
@@ -1934,6 +1957,61 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     });
     assert.lengthOf(loaded.providers[0]?.workspaceSnapshots ?? [], 1);
     yield* server.write(0, { _tag: "Interrupt", requestId: lightRequest, interruptors: [] });
+
+    // A client that never reads keybindings and takes capability profiles gets neither the
+    // keybindings nor the repeated option descriptors; an older client's snapshot is unchanged.
+    const effort = {
+      id: "effort",
+      label: "Effort",
+      type: "select" as const,
+      options: [{ id: "low", label: "Low" }],
+    };
+    const withModels: ServerProvider = {
+      ...provider,
+      models: ["a", "b", "c"].map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: { optionDescriptors: [effort] },
+      })),
+    };
+    registryProviders = [withModels];
+    const snapshotWith = (id: string, payload: object) =>
+      Effect.gen(function* () {
+        const requestId = RpcMessage.RequestId(id);
+        yield* server.write(0, {
+          _tag: "Request",
+          id: requestId,
+          tag: WS_METHODS.subscribeServerConfig,
+          payload,
+          headers: Headers.empty,
+        });
+        const event = (yield* Queue.take(responses)) as ServerConfigStreamEvent;
+        if (event.type !== "snapshot" && event.type !== "compactSnapshot") {
+          return yield* Effect.die("Missing snapshot");
+        }
+        yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+        return event;
+      });
+    const legacy = yield* snapshotWith("legacy-config", { workspaceSnapshotsOnDemand: true });
+    const slim = yield* snapshotWith("slim-config", {
+      workspaceSnapshotsOnDemand: true,
+      omitKeybindings: true,
+      modelCapabilityProfiles: true,
+    });
+    assert.equal(legacy.type, "snapshot");
+    assert.isAbove(legacy.config.keybindings.length, 0);
+    assert.deepEqual(
+      legacy.config.providers[0]?.models.map((model) => model.capabilities),
+      [0, 1, 2].map(() => ({ optionDescriptors: [effort] })),
+    );
+    if (slim.type !== "compactSnapshot") return yield* Effect.die("Expected a compact snapshot");
+    assert.deepEqual([slim.config.keybindings, slim.config.issues], [[], []]);
+    assert.deepEqual(slim.config.modelCapabilityProfiles, { p0: [effort] });
+    assert.deepEqual(
+      slim.config.providers[0]?.models.map((model) => model.capabilities),
+      [0, 1, 2].map(() => ({ optionProfileId: "p0" })),
+    );
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
