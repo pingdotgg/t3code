@@ -24,6 +24,7 @@ import {
   type AcpRegistryUrlAuthAction,
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
+  isUnconfiguredDefaultInstanceEnabled,
   type ProjectId,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
@@ -146,11 +147,8 @@ function providerInstanceName(instance: ProviderInstanceConfig): string {
   );
 }
 
-async function confirmProviderInstanceRemoval(
-  question: string,
-  consequence = "",
-): Promise<boolean> {
-  const message = `${question}\n${resolveNow(msg("Its saved settings, including any custom binary path, will be removed."))}${consequence}`;
+async function confirmProviderInstanceRemoval(question: string): Promise<boolean> {
+  const message = `${question}\n${resolveNow(msg("Its saved settings, including any custom binary path, will be removed."))}`;
   const confirmed = await settlePromise(() =>
     ensureLocalApi().dialogs.confirm(message, { variant: "destructive" }),
   );
@@ -770,19 +768,14 @@ export function EnvironmentProviderSettings({
     const explicitInstance = settings.providerInstances?.[defaultInstanceId];
     const isDirty = explicitInstance !== undefined;
     const hasDefaultSlot = providerSettings.hasDefaultInstance || explicitInstance !== undefined;
-    if (
-      hasDefaultSlot &&
-      (driver === "codex" ||
-        driver === "claudeAgent" ||
-        isDirty ||
-        resolveProviderInstanceEnabled(explicitInstance ?? { driver }) ||
-        defaultInstanceId === targetInstanceId)
-    ) {
+    // Default-off slots only appear once added, so they delete like any other added instance.
+    const isAlwaysShown = isUnconfiguredDefaultInstanceEnabled(defaultInstanceId);
+    if (hasDefaultSlot && (isAlwaysShown || isDirty || defaultInstanceId === targetInstanceId)) {
       rows.push({
         instanceId: defaultInstanceId,
         explicitInstance,
         driver,
-        isDefault: true,
+        isDefault: isAlwaysShown || !isDirty,
         isDirty,
       });
     }
@@ -933,12 +926,8 @@ export function EnvironmentProviderSettings({
   const resetDefaultInstance = useStableCallback(async (driverKind: ProviderDriverKind) => {
     const instanceId = defaultInstanceIdForDriver(driverKind);
     const instance = settings.providerInstances?.[instanceId] ?? { driver: driverKind };
-    const turnsOff =
-      resolveProviderInstanceEnabled(instance) &&
-      !resolveProviderInstanceEnabled({ driver: driverKind });
     const confirmed = await confirmProviderInstanceRemoval(
       gt`Reset the ${{ provider: providerInstanceName(instance) }} provider to its defaults?`,
-      turnsOff ? ` ${gt`It will also be turned off.`}` : "",
     );
     if (!confirmed) return;
     const result = await persistProviderInstance({ operation: "remove", instanceId });

@@ -293,7 +293,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("drops a removed custom instance's per-project overrides only", () =>
+  it.effect("drops per-project overrides for removed custom and default-off instances", () =>
     Effect.sync(() => {
       const gone = ProviderInstanceId.make("codex_work");
       const kept = ProviderInstanceId.make("codex_home");
@@ -311,6 +311,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         { operation: "remove", instanceId: gone },
       );
       assert.deepEqual(next.projectSettingsOverrides[project]?.providerInstances, {
+        [kept]: { enabled: false },
+      });
+
+      const defaultOff = ProviderInstanceId.make("antigravity");
+      const removedDefaultOff = ServerSettingsModule.applyProviderInstanceMutation(
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [defaultOff]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+          },
+          projectSettingsOverrides: {
+            [project]: {
+              providerInstances: { [defaultOff]: { enabled: true }, [kept]: { enabled: false } },
+            },
+          },
+        },
+        { operation: "remove", instanceId: defaultOff },
+      );
+      assert.deepEqual(removedDefaultOff.projectSettingsOverrides[project]?.providerInstances, {
         [kept]: { enabled: false },
       });
 

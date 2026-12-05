@@ -544,7 +544,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
     );
   });
 
-  it("warns that resetting an enabled default-off provider turns it off", async () => {
+  it("deletes a configured default-off provider instead of offering reset", async () => {
     await setup();
     const antigravityId = ProviderInstanceId.make("antigravity");
     const antigravity = ProviderDriverKind.make("antigravity");
@@ -560,15 +560,28 @@ describe("EnvironmentProviderSettings instance removal", () => {
     };
     await setProviders([{ ...provider(), instanceId: antigravityId, driver: antigravity }]);
     await using _screen = await render(panel({ targetInstanceId: antigravityId }));
-    await userEvent.click(page.getByRole("button", { name: /^Reset .* provider settings/ }));
+    await expect
+      .element(page.getByRole("button", { name: /^Reset .* provider settings/ }))
+      .not.toBeInTheDocument();
+    const remove = page.getByRole("button", { name: `Delete instance ${antigravityId}` });
+    await userEvent.click(remove);
 
     expect(state.confirm).toHaveBeenCalledWith(
-      expect.stringContaining("It will also be turned off."),
+      expect.stringContaining("Remove the Antigravity provider instance?"),
       {
         variant: "destructive",
       },
     );
     expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+
+    state.confirm.mockResolvedValue(true);
+    await userEvent.click(remove);
+    await vi.waitFor(() =>
+      expect(state.mutateProviderInstance).toHaveBeenCalledWith({
+        operation: "remove",
+        instanceId: antigravityId,
+      }),
+    );
   });
 
   it("deletes a custom instance only once the user confirms", async () => {
