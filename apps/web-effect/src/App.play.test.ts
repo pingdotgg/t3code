@@ -409,6 +409,24 @@ it.effect("switching the language translates the sidebar and command palette", (
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+it.effect("Usage percentages follow the app language", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* play.expect(HtmlLocator.role("button", { name: "Pull requests" })).toExist();
+    yield* router.push(AppRoute.Usage());
+    yield* play.click(HtmlLocator.role("button", { name: "Cost" }));
+    yield* play.expect(Locator.text("$4.82")).toExist();
+    yield* play.expect(Locator.text("64.7%")).toExist();
+
+    yield* loadLocale("de");
+    const settings = yield* SettingsCoreApi.SettingsCoreApi;
+    yield* settings.updateClientSettings({ language: "de" });
+    yield* play.expect(Locator.text("64,7\u00a0%")).toExist();
+    yield* play.expect(Locator.text("64.7%")).toBeAbsent();
+  }).pipe(Effect.provide(answeringServerLayer)),
+);
+
 it.effect("lists installed themes in Change theme and picks a one-appearance theme's half", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

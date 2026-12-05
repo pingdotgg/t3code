@@ -83,6 +83,7 @@ export const ShareBar = <M>(
     readonly label: string;
     readonly segments: ReadonlyArray<ShareSegment>;
     readonly format: (value: number) => string;
+    readonly locale: string | undefined;
     /** apps/web's SpeedPremium aside, as a formatted amount. */
     readonly premium?: string | undefined;
   },
@@ -90,7 +91,7 @@ export const ShareBar = <M>(
   const visible = options.segments.filter((segment) => segment.value > 0);
   const total = visible.reduce((sum, segment) => sum + segment.value, 0);
   if (total <= 0) return null;
-  const share = (value: number) => formatPercent(value / total);
+  const share = (value: number) => formatPercent(value / total, undefined, options.locale);
   return h.div.class("flex min-w-0 flex-col gap-2.5").children(
     h.div
       .class("flex items-baseline justify-between gap-3")
@@ -243,7 +244,7 @@ export const UsageOverview = (h: H, options: UsageOverviewOptions) => {
                 ? Tooltip.Trigger(h, {
                     key: "unpriced",
                     label: m(
-                      msg`API estimate excludes ${{ share: formatPercent(data.costQuality.unpricedShare) }} unpriced records.`,
+                      msg`API estimate excludes ${{ share: formatPercent(data.costQuality.unpricedShare, undefined, locale) }} unpriced records.`,
                     ),
                     render: (trigger) =>
                       trigger(h.button)
@@ -327,10 +328,10 @@ export const UsageOverview = (h: H, options: UsageOverviewOptions) => {
                   .children(
                     metric === "cost"
                       ? m(
-                          msg`${{ share: formatPercent(share) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0) }} ${plural({ n: Math.round(totals?.totalTokens ?? 0) }, { one: "token", other: "tokens" })}`,
+                          msg`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0) }} ${plural({ n: Math.round(totals?.totalTokens ?? 0) }, { one: "token", other: "tokens" })}`,
                         )
                       : m(
-                          msg`${{ share: formatPercent(share) }} of tokens · ${{ cost: usd(totals?.costUsd ?? 0) }}`,
+                          msg`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: usd(totals?.costUsd ?? 0) }}`,
                         ),
                   ),
               );
@@ -395,17 +396,20 @@ export const UsageOverview = (h: H, options: UsageOverviewOptions) => {
                     label: m(msg("Tokens by type")),
                     segments: tokenTypeSegments(data),
                     format: formatTokens,
+                    locale,
                   })
                 : ShareBar(h, m, {
                     label: m(msg("Cost by type")),
                     segments: costTypeSegments(data.categoryCost),
                     format: usd,
+                    locale,
                   }),
               metric === "cost" && data.speedCost.fast + data.speedCost.ultrafast > 0
                 ? ShareBar(h, m, {
                     label: m(msg("Cost by speed")),
                     segments: speedCostSegments(data.speedCost),
                     format: usd,
+                    locale,
                     premium: usd(data.speedCost.premium),
                   })
                 : null,
@@ -428,7 +432,7 @@ export const UsageOverview = (h: H, options: UsageOverviewOptions) => {
           ),
         ),
         options.breakdown === "model"
-          ? ModelTable(h, { m, usd, models, peak, metric, loadingProviders })
+          ? ModelTable(h, { m, locale, usd, models, peak, metric, loadingProviders })
           : TimeTable(h, {
               m,
               usd,
@@ -450,6 +454,7 @@ const ModelTable = (
   h: H,
   options: {
     readonly m: Messages;
+    readonly locale: string | undefined;
     readonly usd: (value: number) => string;
     readonly models: MergedUsage["models"];
     readonly peak: number;
@@ -457,7 +462,7 @@ const ModelTable = (
     readonly loadingProviders: ReadonlySet<UsageProviderKind>;
   },
 ) => {
-  const { m } = options;
+  const { m, locale } = options;
   return h.table.class("w-full text-sm").children(
     h.thead.children(
       h.tr
@@ -523,7 +528,7 @@ const ModelTable = (
                   ),
                 h.td
                   .class("hidden py-2.5 pl-6 sm:table-cell", rowFigures)
-                  .children(share === null ? "" : formatPercent(share)),
+                  .children(share === null ? "" : formatPercent(share, undefined, locale)),
                 h.td
                   .class("py-2.5 pr-2 pl-6", rowFigures)
                   .children(formatTokens(entry.totalTokens)),

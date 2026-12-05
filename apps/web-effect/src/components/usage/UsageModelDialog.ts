@@ -50,7 +50,9 @@ export const UsageModelDialog = (
     { label: m(msg("Cost")), value: costUnknown ? m(msg("Unpriced")) : usd(model.costUsd) },
     { label: m(msg("Tokens")), value: formatTokens(model.totalTokens) },
     perMillion === null ? null : { label: m(msg("Per 1M tokens")), value: usd(perMillion) },
-    hitRate === null ? null : { label: m(msg("Cache hit")), value: formatPercent(hitRate) },
+    hitRate === null
+      ? null
+      : { label: m(msg("Cache hit")), value: formatPercent(hitRate, undefined, locale) },
   ].filter((stat) => stat !== null);
   return Dialog.Root(h, {
     key: "model",
@@ -72,7 +74,7 @@ export const UsageModelDialog = (
               presentation.label,
               costUnknown
                 ? ""
-                : ` · ${m(msg`${{ share: formatPercent(model.costShare) }} of cost`)}`,
+                : ` · ${m(msg`${{ share: formatPercent(model.costShare, undefined, locale) }} of cost`)}`,
             ),
           ),
           Dialog.Panel(h).children(
@@ -112,17 +114,20 @@ export const UsageModelDialog = (
                       label: m(msg("Cost by type")),
                       segments: costTypeSegments(usage.categoryCost),
                       format: usd,
+                      locale,
                     }),
                 ShareBar(h, m, {
                   label: m(msg("Tokens by type")),
                   segments: tokenTypeSegments(model.tokens),
                   format: formatTokens,
+                  locale,
                 }),
                 usage.speedCost.fast + usage.speedCost.ultrafast > 0
                   ? ShareBar(h, m, {
                       label: m(msg("Cost by speed")),
                       segments: speedCostSegments(usage.speedCost),
                       format: usd,
+                      locale,
                       premium: usd(usage.speedCost.premium),
                     })
                   : null,
