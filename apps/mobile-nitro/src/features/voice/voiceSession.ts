@@ -347,14 +347,16 @@ export const globalVoiceSession = new GlobalVoiceSession();
 // and probed again on foreground because a language model can install while the app is away.
 let localSpeechAvailable = false;
 let localSpeechProbed = false;
+let localSpeechProbeGeneration = 0;
 const localSpeechListeners = new Set<() => void>();
 
 function probeLocalSpeech(): void {
+  const generation = ++localSpeechProbeGeneration;
   void Promise.resolve()
     .then(() => getNativeVoice().hasOnDeviceSpeech())
     .catch(() => false)
     .then((available) => {
-      if (available === localSpeechAvailable) return;
+      if (generation !== localSpeechProbeGeneration || available === localSpeechAvailable) return;
       localSpeechAvailable = available;
       for (const listener of localSpeechListeners) listener();
     });
@@ -364,9 +366,13 @@ let stopLocalSpeechAppState: (() => void) | null = null;
 
 function subscribeLocalSpeech(listener: () => void): () => void {
   localSpeechListeners.add(listener);
-  stopLocalSpeechAppState ??= onAppStateChange((state) => {
-    if (state === "active") probeLocalSpeech();
-  });
+  if (stopLocalSpeechAppState === null) {
+    // Nothing watched the foreground while no one was subscribed.
+    if (localSpeechProbed) probeLocalSpeech();
+    stopLocalSpeechAppState = onAppStateChange((state) => {
+      if (state === "active") probeLocalSpeech();
+    });
+  }
   return () => {
     localSpeechListeners.delete(listener);
     if (localSpeechListeners.size > 0) return;

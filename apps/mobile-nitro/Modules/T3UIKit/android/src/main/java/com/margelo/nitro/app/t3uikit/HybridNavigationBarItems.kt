@@ -140,6 +140,7 @@ private constructor(
   private var onStatusTitlePressed: Callback<() -> Unit>? = null
   private var configuredToolbar: Toolbar? = null
   private var lastSignature: String? = null
+  private var buttonMenu: ListPopupWindow? = null
   private var lastTitleSignature: String? = null
   private var wasShown = false
 
@@ -280,7 +281,11 @@ private constructor(
             alpha = if (row?.disabled == true) 0.5f else 1f
             addView(
               TextView(context).apply {
-                text = row?.title ?: action.title
+                text = when {
+                  row == null -> action.title
+                  row.on -> "\u2713  ${row.title}"
+                  else -> row.title
+                }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, if (row == null) 13f else 16f)
                 setTextColor(if (row == null) secondary else primary)
                 maxLines = 1
@@ -310,6 +315,8 @@ private constructor(
       popup.dismiss()
       onActionSelected?.callAndForget(row.id.removePrefix(action.id + ":"))
     }
+    popup.setOnDismissListener { if (buttonMenu === popup) buttonMenu = null }
+    buttonMenu = popup
     popup.show()
   }
 
@@ -535,6 +542,7 @@ private constructor(
   }
 
   private fun clearToolbar() {
+    buttonMenu?.dismiss()
     val toolbar = configuredToolbar ?: return
     configuredToolbar = null
     lastSignature = null
@@ -638,6 +646,8 @@ private constructor(
     }
     if (signature == lastSignature) return
     lastSignature = signature
+    // An open button menu shows the rows it opened with; a row could then run a newer action.
+    buttonMenu?.dismiss()
 
     val menu = toolbar.menu
     menu.clear()

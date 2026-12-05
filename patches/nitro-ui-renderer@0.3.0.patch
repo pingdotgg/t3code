@@ -3056,10 +3056,10 @@ index 9bc7e81f45086005f5f9b4debdb17df793918b17..43b97637dcf026fd66ec8d152fe85ca1
  
    return (
 diff --git a/src/components/Text.tsx b/src/components/Text.tsx
-index 804ed48e348a8f1a6ecf36c00bce35de7413a949..4b3c08d397c846f016598d524353ca52fe6f07d1 100644
+index 804ed48e348a8f1a6ecf36c00bce35de7413a949..21c7aa44e823e0062d24899cb76007402b1bcffd 100644
 --- a/src/components/Text.tsx
 +++ b/src/components/Text.tsx
-@@ -18,9 +18,62 @@ export type TextProps = Omit<SharedViewProps, "children"> &
+@@ -18,9 +18,65 @@ export type TextProps = Omit<SharedViewProps, "children"> &
      font?: FontAsset;
    };
  
@@ -3106,7 +3106,10 @@ index 804ed48e348a8f1a6ecf36c00bce35de7413a949..4b3c08d397c846f016598d524353ca52
 +  }
 +  defaultFonts = fonts;
 +  for (const label of liveDefaultLabels()) {
-+    if (!explicitFonts.has(label)) label.font = defaultFontFor(label.fontWeight);
++    if (explicitFonts.has(label)) continue;
++    label.font = defaultFontFor(label.fontWeight);
++    // Outside a React commit nothing else applies the new face; the next commit lays it out.
++    label.afterUpdate();
 +  }
 +}
 +
@@ -3123,7 +3126,7 @@ index 804ed48e348a8f1a6ecf36c00bce35de7413a949..4b3c08d397c846f016598d524353ca52
    {
      ...viewPropsSetters,
      text: (view, newText) => {
-@@ -35,8 +88,15 @@ export const Text = registerView(
+@@ -35,8 +91,15 @@ export const Text = registerView(
      },
      color(view, value) { view.color = value === undefined ? 0x000000ff : processColor(value); },
      fontSize(view, value) { view.fontSize = value ?? 17; },

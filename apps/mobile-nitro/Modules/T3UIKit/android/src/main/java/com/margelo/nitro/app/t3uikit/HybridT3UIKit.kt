@@ -238,7 +238,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         }
       }
       dialog.setOnDismissListener {
-        (contentView.parent as? ViewGroup)?.removeView(contentView)
+        // A stale sheet can dismiss after a newer one has taken the content.
+        if (contentView.parent === host) host.removeView(contentView)
         if (activeSheet === dialog) activeSheet = null
         onDismiss.callAndForget()
       }

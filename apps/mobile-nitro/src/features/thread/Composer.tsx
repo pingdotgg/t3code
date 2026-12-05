@@ -1346,7 +1346,10 @@ export function Composer(props: {
                         // A slot too narrow for a word wraps whatever is typed (it is unlaid-out,
                         // or squeezed by the controls), so its height says nothing about the draft.
                         const measurable = viewWidth >= MIN_MEASURABLE_WIDTH;
-                        const multiline = measurable && height > LINE_HEIGHT * 1.5;
+                        // A draft's own line breaks need the room whatever the slot measures.
+                        const multiline =
+                          (measurable && height > LINE_HEIGHT * 1.5) ||
+                          draftRef.current.includes("\n");
                         // A draft that fits the inline slot again collapses; measuring against
                         // that slot keeps the wider row from bouncing it back and forth.
                         const next = size.expanded

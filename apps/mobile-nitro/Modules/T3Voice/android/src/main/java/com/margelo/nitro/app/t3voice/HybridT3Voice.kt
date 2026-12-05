@@ -45,6 +45,7 @@ import kotlin.coroutines.resumeWithException
 import kotlin.math.log10
 import kotlin.math.sqrt
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 class HybridT3Voice : HybridT3VoiceSpec() {
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -289,6 +290,11 @@ class HybridT3Voice : HybridT3VoiceSpec() {
       putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
       putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
     }
+    // A speech service that fails to bind answers neither callback, so the probe has a deadline.
+    withTimeoutOrNull(HAS_SPEECH_TIMEOUT_MS) { probeOnDeviceSpeech(intent) } ?: false
+  }
+
+  private suspend fun probeOnDeviceSpeech(intent: Intent): Boolean =
     suspendCancellableCoroutine { cont ->
       mainHandler.post {
         val recognizer = runCatching {
@@ -298,6 +304,7 @@ class HybridT3Voice : HybridT3VoiceSpec() {
           if (cont.isActive) cont.resume(false)
           return@post
         }
+        cont.invokeOnCancellation { mainHandler.post { runCatching { recognizer.destroy() } } }
 
         fun finish(result: Boolean) {
           mainHandler.post { runCatching { recognizer.destroy() } }
@@ -319,7 +326,6 @@ class HybridT3Voice : HybridT3VoiceSpec() {
         )
       }
     }
-  }
 
   override fun preferredLocales(): Array<String> {
     val locales = LocaleList.getDefault()
@@ -602,6 +608,7 @@ class HybridT3Voice : HybridT3VoiceSpec() {
 
   companion object : HybridT3VoiceSpec.Companion {
     private const val SAMPLE_RATE = 16_000
+    private const val HAS_SPEECH_TIMEOUT_MS = 3_000L
     private const val BYTES_PER_SECOND = SAMPLE_RATE * 2
     private const val MAX_PCM_BYTES = BYTES_PER_SECOND * 301
     private val permissionSeq = AtomicInteger(0)
