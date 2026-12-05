@@ -593,6 +593,25 @@ describe("bounded binary previews", () => {
     expect(refresh).toHaveBeenCalledTimes(2);
   });
 
+  it("previews a draft SVG from a data URL, like archive images", async () => {
+    const file = new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'], {
+      type: "image/svg+xml",
+    });
+    await using screen = await render(
+      <AttachmentFilePreview
+        name="logo.svg"
+        mimeType="image/svg+xml"
+        sizeBytes={file.size}
+        file={file}
+      />,
+    );
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("img")?.getAttribute("src")).toMatch(
+        /^data:image\/svg\+xml;base64,/,
+      ),
+    );
+  });
+
   it("reads a small ZIP64 archive and rejects understated directory counts", async () => {
     const zip = new JSZip().file("readme.txt", "hello");
     const bytes = await zip.generateAsync({ type: "uint8array" });
