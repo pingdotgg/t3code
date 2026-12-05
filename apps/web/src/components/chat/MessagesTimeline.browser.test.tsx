@@ -3164,6 +3164,7 @@ describe("MessagesTimeline attachments", () => {
   });
 
   it("shows a viewed image once when its Read output holds the same image", async () => {
+    setup();
     stubbedAsset.url =
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
     environmentQuery.error = null;
