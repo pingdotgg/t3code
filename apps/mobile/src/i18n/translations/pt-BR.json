@@ -1,4 +1,6 @@
 {
+  "20bcb51b72f81d18": "Carregar mesmo assim",
+  "ff043b6f11a3c75e": "Este arquivo é grande demais para a prévia.",
   "1cddd78588e82fc5": "Chats",
   "b6bcd5a674924f68": "Pull requests",
   "fa6d4078ba835d1f": "Issues",
@@ -468,11 +470,6 @@
   "af8f2a96e9672196": [["error"], " Salve o ZIP para abri-lo em outro app."],
   "7fcd2323ff2d0db8": "Ele pode estar incompleto ou danificado. Salve o ZIP para abri-lo em outro app.",
   "c93f1b3dfbe58a92": "Grande demais para navegar aqui",
-  "c1d2d725cc63205d": [
-    "A navegação funciona até ",
-    ["size"],
-    ". Salve o ZIP para abri-lo em outro app."
-  ],
   "b401dc3c2f7e61bb": "Não foi possível baixar este ZIP",
   "8c18fd07bd45995d": "Verifique a conexão com este ambiente e tente novamente.",
   "da7046455e7d4ecb": "Abrindo ZIP...",
@@ -600,11 +597,11 @@
   "51bc0e376d49308f": "1 hora",
   "e1196451c6b504c9": "Amanhã",
   "c153f5c952ec25fd": [["count"], " máquinas precisam de atenção"],
-  "3525064e6cf55976": ["A memória está deixando os agentes lentos em ", ["count"], " máquinas"],
+  "dbf65348c52b51c2": [["count"], " máquinas estão com pouca memória"],
   "a7bebb258ce00a08": [["count"], " máquinas estão quase sem espaço em disco"],
   "363c45212a7c270b": [["count"], " máquinas estão sobrecarregadas"],
-  "847ec2ad5b53f900": "A memória está deixando os agentes lentos",
-  "4da3405f90f44f9a": ["A memória está deixando os agentes lentos em ", ["name"]],
+  "a5f1381358ff85c4": "Pouca memória",
+  "17cd422cc04c96ad": [["name"], " está com pouca memória"],
   "73c1c19ec2b2398d": "Quase sem espaço em disco",
   "ac73cf5a2fe2e009": [["name"], " está quase sem espaço em disco"],
   "d931ea4a823c5243": "Máquina sobrecarregada",
@@ -3702,10 +3699,10 @@
   "5ba1a795e4ccbb92": "Não foi possível mover a thread.",
   "f3ea92a83471df49": "A thread é movida com a conversa e o código, incluindo commits que você não enviou e alterações não commitadas. Esta cópia passa a ser somente leitura.",
   "1c0a01f61338cfd9": "Esta máquina não tem máquinas vinculadas. Vincule uma em Configurações no desktop ou na web.",
-  "d2332b6459392f0d": [
+  "0470729a34dd357e": [
     "Usando ",
     ["usage"],
-    " enquanto a memória deixa os agentes lentos. Pará-lo ajuda os demais."
+    " enquanto esta máquina está com pouca memória. Pará-lo ajuda os demais."
   ],
   "1b5ae1eb8c0df5a5": [
     "Usando ",
