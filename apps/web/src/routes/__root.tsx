@@ -63,7 +63,7 @@ import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/serv
 import { readProject } from "../state/entities";
 
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
-import { isChunkLoadError, reloadForChunkLoadError } from "../lib/chunkReloadGuard";
+import { isChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 
 export const Route = createRootRoute({
@@ -270,7 +270,7 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
         <Button
           size="sm"
           onClick={() =>
-            isChunkLoadError(error) ? reloadForChunkLoadError() : void router.invalidate()
+            isChunkLoadError(error) ? window.location.reload() : void router.invalidate()
           }
         >
           <T>Try again</T>

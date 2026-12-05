@@ -10,7 +10,6 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
 import { m } from "./i18n/messages";
-import { onBeforeChunkReload } from "./lib/chunkReloadGuard";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import {
@@ -452,162 +451,6 @@ export function pullRequestSurface(target: {
     ...(typeof target.url === "string" ? { url: target.url } : {}),
     ...(target.detailTab === undefined ? {} : { detailTab: target.detailTab }),
   };
-}
-
-const PENDING_PULL_REQUEST_REVEALS_KEY = "t3code:pending-pr-reveals";
-
-type StashedPullRequestSurface = PullRequestSurface & { readonly revealUrl: string };
-
-const VALID_PULL_REQUEST_DETAIL_TABS = new Set<PullRequestDetailTab>([
-  "summary",
-  "guide",
-  "timeline",
-  "code",
-]);
-
-function getLocalStorage(): Storage | undefined {
-  if (typeof window === "undefined") return undefined;
-  try {
-    return window.localStorage;
-  } catch {
-    return undefined;
-  }
-}
-
-function getSessionStorage(): Storage | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const storage = window.sessionStorage;
-    return typeof storage?.getItem === "function" &&
-      typeof storage?.setItem === "function" &&
-      typeof storage?.removeItem === "function"
-      ? storage
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function clearPendingPullRequestReveals(): void {
-  try {
-    getSessionStorage()?.removeItem(PENDING_PULL_REQUEST_REVEALS_KEY);
-  } catch {
-    // Blocked storage has no stash to clear.
-  }
-}
-
-function parseStashedPullRequestSurface(value: unknown): StashedPullRequestSurface | null {
-  if (!value || typeof value !== "object") return null;
-  const candidate = value as Record<string, unknown>;
-  if (
-    candidate.kind !== "pull-request" ||
-    typeof candidate.projectId !== "string" ||
-    candidate.projectId.length === 0 ||
-    typeof candidate.repository !== "string" ||
-    candidate.repository.length === 0 ||
-    typeof candidate.number !== "number" ||
-    !Number.isSafeInteger(candidate.number) ||
-    candidate.number <= 0 ||
-    typeof candidate.revealUrl !== "string" ||
-    candidate.revealUrl.length === 0
-  ) {
-    return null;
-  }
-  const detailTab =
-    typeof candidate.detailTab === "string" &&
-    VALID_PULL_REQUEST_DETAIL_TABS.has(candidate.detailTab as PullRequestDetailTab)
-      ? (candidate.detailTab as PullRequestDetailTab)
-      : undefined;
-  try {
-    return {
-      ...pullRequestSurface({
-        ...(typeof candidate.environmentId === "string"
-          ? { environmentId: candidate.environmentId }
-          : {}),
-        projectId: candidate.projectId,
-        ...(typeof candidate.host === "string" ? { host: candidate.host } : {}),
-        repository: candidate.repository,
-        number: candidate.number,
-        ...(typeof candidate.url === "string" ? { url: candidate.url } : {}),
-        ...(detailTab === undefined ? {} : { detailTab }),
-      }),
-      revealUrl: candidate.revealUrl,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function readPendingPullRequestReveals(): Map<string, StashedPullRequestSurface> | null {
-  try {
-    const storage = getSessionStorage();
-    if (!storage) return null;
-    const raw = storage.getItem(PENDING_PULL_REQUEST_REVEALS_KEY);
-    if (raw === null) return null;
-    storage.removeItem(PENDING_PULL_REQUEST_REVEALS_KEY);
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return null;
-    const result = new Map<string, StashedPullRequestSurface>();
-    for (const [threadKey, rawSurface] of Object.entries(parsed as Record<string, unknown>)) {
-      if (isPullRequestsPanelKey(threadKey) || parseScopedThreadKey(threadKey) === null) continue;
-      const surface = parseStashedPullRequestSurface(rawSurface);
-      if (surface !== null) result.set(threadKey, surface);
-    }
-    return result.size > 0 ? result : null;
-  } catch {
-    return null;
-  }
-}
-
-function stashPendingPullRequestReveals(byThreadKey: Record<string, ThreadRightPanelState>): void {
-  const pending: Record<string, StashedPullRequestSurface> = {};
-  for (const [threadKey, threadState] of Object.entries(byThreadKey)) {
-    if (isPullRequestsPanelKey(threadKey) || !threadState.isOpen) continue;
-    const active = threadState.surfaces.find(
-      (surface) => surface.id === threadState.activeSurfaceId,
-    );
-    if (active?.kind === "pull-request" && active.revealUrl !== undefined) {
-      pending[threadKey] = { ...active, revealUrl: active.revealUrl };
-    }
-  }
-  try {
-    const storage = getSessionStorage();
-    if (!storage) return;
-    if (Object.keys(pending).length === 0) {
-      storage.removeItem(PENDING_PULL_REQUEST_REVEALS_KEY);
-    } else {
-      storage.setItem(PENDING_PULL_REQUEST_REVEALS_KEY, JSON.stringify(pending));
-    }
-  } catch {
-    // Blocked storage cannot preserve the one-shot reveal across reload.
-  }
-}
-
-function restorePendingPullRequestReveals(state: RightPanelStoreState): RightPanelStoreState {
-  const pending = readPendingPullRequestReveals();
-  if (!pending) return state;
-  const byThreadKey: Record<string, ThreadRightPanelState> = { ...state.byThreadKey };
-  for (const [threadKey, surface] of pending) {
-    const threadState = Object.hasOwn(byThreadKey, threadKey)
-      ? byThreadKey[threadKey]!
-      : EMPTY_THREAD_STATE;
-    const existing = threadState.surfaces.find((entry) => entry.id === surface.id);
-    if (existing?.kind === "pull-request") {
-      byThreadKey[threadKey] = {
-        ...threadState,
-        isOpen: true,
-        activeSurfaceId: surface.id,
-        surfaces: threadState.surfaces.map((entry) =>
-          entry.id === surface.id && entry.kind === "pull-request"
-            ? { ...entry, revealUrl: surface.revealUrl }
-            : entry,
-        ),
-      };
-    } else {
-      byThreadKey[threadKey] = upsertSurface(threadState, surface, true);
-    }
-  }
-  return { ...state, byThreadKey };
 }
 
 /** A pending link belongs to the click that made it, not to a reload or a reopen. */
@@ -1685,7 +1528,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
     {
       name: RIGHT_PANEL_STORAGE_KEY,
       version: RIGHT_PANEL_STORAGE_VERSION,
-      storage: createJSONStorage(() => resolveStorage(getLocalStorage())),
+      storage: createJSONStorage(() =>
+        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
+      ),
       partialize: (state) => ({
         byThreadKey: Object.fromEntries(
           Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
@@ -1712,14 +1557,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       }),
       migrate: migratePersistedRightPanelState,
-      merge: (persistedState, currentState) =>
-        restorePendingPullRequestReveals({
-          ...currentState,
-          ...(persistedState as Partial<RightPanelStoreState> | undefined),
-        }),
       onRehydrateStorage: () => (state) => {
-        // Consume any leftover one-shot reveal stash even when hydration skipped merge (e.g. corrupt storage).
-        clearPendingPullRequestReveals();
         for (const thread of Object.values(state?.byThreadKey ?? {})) {
           for (const surface of thread.surfaces) {
             if (surface.kind === "file") {
@@ -1731,10 +1569,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
     },
   ),
 );
-
-onBeforeChunkReload(() => {
-  stashPendingPullRequestReveals(useRightPanelStore.getState().byThreadKey);
-});
 
 useRightPanelStore.subscribe((next, previous) => {
   if (next.closeRevisionByThreadKey === previous.closeRevisionByThreadKey) return;

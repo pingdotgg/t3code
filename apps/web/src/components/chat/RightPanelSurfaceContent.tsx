@@ -255,7 +255,7 @@ export function RightPanelSurfaceContent(props: {
         <Suspense
           fallback={
             <div className="h-full overflow-hidden p-2">
-              <PullRequestListGhost rows={4} label={gt`Loading linked items`} />
+              <PullRequestListGhost rows={4} />
             </div>
           }
         >
