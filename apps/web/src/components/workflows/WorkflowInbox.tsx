@@ -703,6 +703,7 @@ export function WorkflowInbox({
     // Kept as Needs you lists it, whichever scope it was answered in.
     const listed = open.find((candidate) => candidate.key === question.key) ?? row;
     setAnswered((current) => setIn(current, question.key, { row: listed, choice: choice.value }));
+    setReasons((current) => setIn(current, question.key, undefined));
     // Needs you is worked through, so it moves on; All runs stays on the run, which goes on.
     if (!allRuns) advance(question.key, picksAtAnswer);
   };
@@ -1376,7 +1377,9 @@ export function WorkflowInbox({
               viewer={viewer}
               narrow={!wide}
               onBack={() => setReading(false)}
-              onReason={(value) => setReasons((current) => setIn(current, ask.key, value))}
+              onReason={(value) =>
+                setReasons((current) => setIn(current, ask.key, value === "" ? undefined : value))
+              }
               onArm={(choice) => setArmed(choice === null ? null : { key: ask.key, choice })}
               onSubmit={(choice) => void submit(selected, choice)}
               onOpenRun={(opener) => (runLayer ? closeRun() : openRunDetail(opener))}
