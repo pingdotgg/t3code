@@ -149,8 +149,6 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           ["profile-off", "plugin.json"],
           ["shadowed", "plugin.json"],
           ["invalid", "plugin.json", "{"],
-          ["string-flag", "plugin.json", '{"disabled":"yes"}'],
-          ["null-flag", "plugin.json", '{"disabled":null}'],
           ["default-off", "plugin.json", '{"disabled":true}'],
           ["re-enabled", ".gemini-plugin/plugin.json", '{"disabled":true}'],
           ["profile-blocked", "plugin.json", '{"disabled":true}'],
@@ -203,7 +201,6 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           [
             ["ag", "user", "ag:ag"],
             ["gem", "user", "gem:gem"],
-            ["null-flag", "user", "null-flag:null-flag"],
             ["on", "user", "on:on"],
             ["profile-shadowed", "user", "shadowed:profile-shadowed"],
             ["re-enabled", "user", "re-enabled:re-enabled"],

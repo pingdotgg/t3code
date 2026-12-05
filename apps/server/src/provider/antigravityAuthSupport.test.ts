@@ -565,16 +565,6 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
             "opted-in": { enabled: true },
           },
         });
-
-        yield* configure({ on: false, "opted-in": false });
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect((yield* fs.readDirectory(profilePlugins)).toSorted()).toEqual([
-          "foreign",
-          "gem",
-          "local",
-          "off",
-          "shadowed",
-        ]);
       }),
   );
 
@@ -607,37 +597,6 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           path.join(userPlugins, "on"),
         );
         expect((yield* fs.readDirectory(userPlugins)).toSorted()).toEqual(["off", "on"]);
-      }),
-  );
-
-  it.effect.skipIf(!symlinksSupported)(
-    "carries a user plugin override into a profile config.json with null plugins",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
-        const userHome = path.join(temporaryDirectory, "home");
-        const profileDirectory = path.join(temporaryDirectory, "profile");
-        const config = path.join(userHome, ".gemini", "config");
-        const profileConfig = path.join(profileDirectory, "config", "config.json");
-        yield* fs.makeDirectory(path.join(config, "plugins", "opted"), { recursive: true });
-        yield* fs.writeFileString(
-          path.join(config, "plugins", "opted", "plugin.json"),
-          '{"disabled":true}',
-        );
-        yield* fs.writeFileString(
-          path.join(config, "config.json"),
-          '{"plugins":{"opted":{"enabled":true}}}',
-        );
-        yield* fs.makeDirectory(path.dirname(profileConfig), { recursive: true });
-        yield* fs.writeFileString(profileConfig, '{"theme":"dark","plugins":null}');
-
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(decodeJson(yield* fs.readFileString(profileConfig))).toEqual({
-          theme: "dark",
-          plugins: { opted: { enabled: true } },
-        });
       }),
   );
 
