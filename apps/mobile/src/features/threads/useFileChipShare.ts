@@ -9,7 +9,8 @@ import { useEffect, useRef } from "react";
 
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { assetEnvironment } from "../../state/assets";
-import { usePreparedConnection } from "../../state/session";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentSession, usePreparedConnection } from "../../state/session";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { fileChipShareSource, type FileChipTarget } from "./fileChipMenu";
 
@@ -41,8 +42,14 @@ export function useFileChipShare(
         { signal: request.signal },
       );
       if (request.signal.aborted) return;
+      // A route can change while the query runs; resolve against the connection now current.
+      const current = appAtomRegistry.get(
+        environmentSession.preparedConnectionValueAtom(environmentId),
+      );
       const url =
-        result._tag === "Success" ? resolveAssetUrl(httpBaseUrl, result.value.relativeUrl) : null;
+        result._tag === "Success" && Option.isSome(current)
+          ? resolveAssetUrl(current.value.httpBaseUrl, result.value.relativeUrl)
+          : null;
       if (url === null) throw new Error(gt`The file could not be loaded. Reconnect and try again.`);
       await downloadAndShareAttachment({
         url,
