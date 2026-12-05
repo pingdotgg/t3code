@@ -2806,6 +2806,139 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // regression: #46559 a request from a background child's own later turn was neither shown nor cancelled
+  it.effect.each(["form", "permission"] as const)(
+    "shows a %s a background child asks in a turn it starts after its call completed",
+    (kind) =>
+      Effect.gen(function* () {
+        const form = { ...colorForm, sessionID: CHILD };
+        const permission = { ...shellAsk.data, sessionID: CHILD };
+        const { runtime, thread } = yield* resumed([
+          ...launchedAndRunning,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+          event("session.execution.succeeded", { sessionID: CHILD }),
+          childReport("msg_report", "CHILD_OK"),
+          // A background shell's completion note starts a new turn in the child.
+          event("session.execution.started", { sessionID: CHILD }),
+          kind === "form" ? event("form.created", { form }) : event("permission.asked", permission),
+        ]);
+        const shown = yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "runtime_request.updated" ||
+              (event.type === "turn_item.updated" &&
+                (event.turnItem.type === "user_input_request" ||
+                  event.turnItem.type === "approval_request")),
+          ),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn(withLineage(thread));
+        const [itemEvent, requestEvent] = yield* Fiber.join(shown);
+        assert(requestEvent?.type === "runtime_request.updated");
+        assert.equal(
+          requestEvent.runtimeRequest.nativeRequestRef?.nativeId,
+          kind === "form" ? form.id : permission.id,
+        );
+        // The subagent's own pane is read-only, and no run is left to carry the request.
+        assert.equal(requestEvent.threadId, threadId);
+        assert.equal(requestEvent.runtimeRequest.providerTurnId, null);
+        // A runless item would sort before every run, so it joins the thread's latest run.
+        assert(itemEvent?.type === "turn_item.updated");
+        assert.isTrue(itemEvent.sessionScoped);
+        assert.isNotNull(itemEvent.turnItem.runId);
+      }),
+  );
+
+  it.effect("shows a form a nested background subagent asks after both calls completed", () =>
+    Effect.gen(function* () {
+      const form = { ...colorForm, sessionID: DEEP };
+      const { runtime, thread } = yield* resumed([
+        ...launchedAndRunning,
+        event("session.tool.input.started", { ...toolOf(CHILD, "call-deep"), name: "subagent" }),
+        event("session.tool.called", {
+          ...toolOf(CHILD, "call-deep"),
+          name: "subagent",
+          input: { description: "Deep", prompt: "sleep", background: true },
+          executed: false,
+        }),
+        event("session.created", { ...childCreated(DEEP), parentID: CHILD, title: "Deep" }),
+        event("session.tool.progress", {
+          ...toolOf(CHILD, "call-deep"),
+          metadata: { sessionID: DEEP, status: "running" },
+        }),
+        event("session.execution.started", { sessionID: DEEP }),
+        event("session.execution.succeeded", { sessionID: CHILD }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+        childReport("msg_report", "CHILD_OK"),
+        event("session.execution.succeeded", { sessionID: DEEP }),
+        event("session.inbox.enqueued", {
+          inboxID: "msg_deep_report",
+          sessionID: CHILD,
+          item: {
+            type: "synthetic",
+            payload: {
+              text: `<subagent sessionID="${DEEP}" state="completed" description="Deep">\nDEEP_OK\n</subagent>`,
+              description: "Deep",
+              metadata: { source: "subagent", childID: DEEP, agent: "General", state: "completed" },
+            },
+            delivery: "steer",
+          },
+        }),
+        // The grandchild starts a turn of its own while the child sits idle.
+        event("session.execution.started", { sessionID: DEEP }),
+        event("form.created", { form }),
+      ]);
+      const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(withLineage(thread));
+      assert.equal((yield* Fiber.join(requested))?.nativeRequestRef?.nativeId, form.id);
+    }),
+  );
+
+  it.effect(
+    "shows the root thread a form a background grandchild asks after its call completed",
+    () =>
+      Effect.gen(function* () {
+        const form = { ...colorForm, sessionID: DEEP };
+        const { runtime, thread } = yield* resumed([
+          ...nestedLaunch,
+          event("session.execution.succeeded", { sessionID: DEEP }),
+          deepReport("completed"),
+          // The grandchild of a foreground child starts a turn of its own.
+          event("session.execution.started", { sessionID: DEEP }),
+          event("form.created", { form }),
+        ]);
+        const requested = yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "runtime_request.updated"),
+          Stream.runHead,
+          Effect.map(Option.getOrUndefined),
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn(withLineage(thread));
+        const requestEvent = yield* Fiber.join(requested);
+        assert(requestEvent?.type === "runtime_request.updated");
+        assert.equal(requestEvent.runtimeRequest.nativeRequestRef?.nativeId, form.id);
+        assert.equal(requestEvent.threadId, threadId);
+      }),
+  );
+
+  it.effect("shows a form a finished background child asks after a stream gap hid its start", () =>
+    Effect.gen(function* () {
+      const form = { ...colorForm, sessionID: CHILD };
+      const { runtime, thread } = yield* resumed([
+        ...launchedAndRunning,
+        event("session.execution.succeeded", { sessionID: SESSION }),
+        event("session.execution.succeeded", { sessionID: CHILD }),
+        childReport("msg_report", "CHILD_OK"),
+        event("form.created", { form }),
+      ]);
+      const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(withLineage(thread));
+      assert.equal((yield* Fiber.join(requested))?.nativeRequestRef?.nativeId, form.id);
+    }),
+  );
+
   it.effect("keeps a background child's question open past its parent's turn end", () =>
     Effect.gen(function* () {
       const form = { ...colorForm, sessionID: CHILD };
