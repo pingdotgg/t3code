@@ -87,6 +87,7 @@ function PdfDocument(props: {
   documentKey: string;
   threadRef: ScopedThreadRef | undefined;
   actions?: ReactNode;
+  onRetry?: (() => void) | undefined;
 }) {
   const [view, setView] = useState<PdfViewState>({ page: 0, offset: 0, zoom: null, left: 0 });
   return (
@@ -99,6 +100,7 @@ function PdfDocument(props: {
       onViewChange={setView}
       threadRef={props.threadRef}
       actions={props.actions}
+      onRetry={props.onRetry}
     />
   );
 }
@@ -112,6 +114,7 @@ function PdfDocumentRevision(props: {
   onViewChange: (view: PdfViewState) => void;
   threadRef: ScopedThreadRef | undefined;
   actions?: ReactNode;
+  onRetry?: (() => void) | undefined;
 }) {
   const [src] = useState(props.src);
   const openLink = useOpenLink(props.threadRef);
@@ -141,6 +144,7 @@ function PdfDocumentRevision(props: {
           void openLink(url, { event }).catch((cause: unknown) => console.error(cause));
         }}
         actions={props.actions}
+        onRetry={props.onRetry}
       />
     </Suspense>
   );
@@ -162,6 +166,8 @@ export function BrowserDocumentFrame(props: {
   readonly documentId?: string | undefined;
   /** Toolbar actions for the in-app PDF viewer; Chromium's own viewer brings its own. */
   readonly pdfActions?: ReactNode;
+  /** Replaces the in-app PDF viewer's reload on retry, so the owner can renew an expired URL. */
+  readonly onPdfRetry?: (() => void) | undefined;
 }) {
   const key = props.documentKey ?? props.src;
   return props.pdf ? (
@@ -172,6 +178,7 @@ export function BrowserDocumentFrame(props: {
       title={props.title}
       threadRef={props.threadRef}
       actions={props.pdfActions}
+      onRetry={props.onPdfRetry}
     />
   ) : props.htmlRender ? (
     <HtmlRenderDocument
