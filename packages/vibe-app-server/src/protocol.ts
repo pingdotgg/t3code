@@ -1,6 +1,7 @@
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -65,7 +66,7 @@ export interface VibeAppServerProtocolOptions {
   readonly onNotification?: (
     notification: JsonRpcNotification,
   ) => Effect.Effect<void, VibeError.VibeAppServerError>;
-  readonly terminationError?: Effect.Effect<VibeError.VibeAppServerError>;
+  readonly terminationError?: () => VibeError.VibeAppServerError | undefined;
 }
 
 export interface VibeAppServerProtocol {
@@ -83,17 +84,56 @@ export interface VibeAppServerProtocol {
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const isRequestError = Schema.is(VibeError.VibeAppServerRequestError);
 
-export const parseJsonRpcLine = (line: string): JsonRpcMessage | undefined => {
+const rpcVersion = Schema.Literal("2.0");
+const rpcId = Schema.Union([Schema.Number, Schema.String]);
+const isRpcId = Schema.is(rpcId);
+const decodeRpcMessage = Schema.decodeUnknownOption(
+  Schema.Union([
+    Schema.Struct({
+      jsonrpc: rpcVersion,
+      method: Schema.String,
+      id: rpcId,
+      params: Schema.optionalKey(Schema.Unknown),
+    }),
+    Schema.Struct({
+      jsonrpc: rpcVersion,
+      method: Schema.String,
+      id: Schema.optionalKey(Schema.Never),
+      params: Schema.optionalKey(Schema.Unknown),
+    }),
+    Schema.Struct({
+      jsonrpc: rpcVersion,
+      id: rpcId,
+      result: Schema.Unknown,
+      error: Schema.optionalKey(Schema.Never),
+    }),
+    Schema.Struct({
+      jsonrpc: rpcVersion,
+      id: rpcId,
+      result: Schema.optionalKey(Schema.Never),
+      error: Schema.Struct({
+        code: Schema.Union([Schema.Number, Schema.String]),
+        message: Schema.String,
+        data: Schema.optionalKey(Schema.Unknown),
+      }),
+    }),
+  ]),
+);
+
+function parseLine(line: string): Record<string, unknown> | undefined {
   const trimmed = line.trim();
   if (trimmed.length === 0) return undefined;
   try {
     const parsed: unknown = JSON.parse(trimmed);
-    if (typeof parsed !== "object" || parsed === null) return undefined;
-    return parsed as JsonRpcMessage;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+    return parsed as Record<string, unknown>;
   } catch {
     return undefined;
   }
-};
+}
+
+export const parseJsonRpcLine = (line: string): JsonRpcMessage | undefined =>
+  Option.getOrUndefined(decodeRpcMessage(parseLine(line)));
 
 export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/protocol.make")(
   function* (
@@ -101,7 +141,7 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
   ): Effect.fn.Return<VibeAppServerProtocol, never, Scope.Scope> {
     const pending = new Map<
       string | number,
-      Deferred.Deferred<unknown, VibeError.VibeAppServerRequestError>
+      Deferred.Deferred<unknown, VibeError.VibeAppServerError>
     >();
     const outgoing = yield* Queue.unbounded<string>();
     const termination = yield* Deferred.make<never, VibeError.VibeAppServerError>();
@@ -205,27 +245,37 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
             remainder = "";
             start = newline + 1;
             if (line.trim().length === 0) continue;
-            const message = parseJsonRpcLine(line);
-            if (message !== undefined) {
-              yield* Effect.catchCause(dispatch(message), (cause) =>
-                Effect.logWarning("vibe-app-server dispatch failed", { cause }),
+            const raw = parseLine(line);
+            if (!raw) continue;
+            const message = decodeRpcMessage(raw);
+            if (Option.isSome(message)) {
+              yield* Effect.catchCause(
+                Effect.suspend(() => dispatch(message.value)),
+                () => Effect.logWarning("vibe-app-server dispatch failed"),
               );
+            } else if (isRpcId(raw["id"]) && !Object.hasOwn(raw, "method")) {
+              const deferred = pending.get(raw["id"]);
+              if (deferred) {
+                yield* Deferred.fail(
+                  deferred,
+                  new VibeError.VibeAppServerProtocolError({ detail: "Invalid JSON-RPC response" }),
+                );
+              }
             }
           }
         }),
       ),
       Effect.onExit((exit) =>
-        options.terminationError !== undefined
-          ? Effect.flatMap(options.terminationError, failTermination)
-          : failTermination(
-              new VibeError.VibeAppServerProtocolError({
-                detail:
-                  exit._tag === "Failure"
-                    ? "vibe-app-server stdio failed"
-                    : "vibe-app-server stdio ended",
-                ...(exit._tag === "Failure" ? { cause: exit.cause } : {}),
-              }),
-            ),
+        failTermination(
+          options.terminationError?.() ??
+            new VibeError.VibeAppServerProtocolError({
+              detail:
+                exit._tag === "Failure"
+                  ? "vibe-app-server stdio failed"
+                  : "vibe-app-server stdio ended",
+              ...(exit._tag === "Failure" ? { cause: exit.cause } : {}),
+            }),
+        ),
       ),
       Effect.forkScoped,
     );
@@ -250,7 +300,7 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
       params?: unknown,
     ) {
       const id = nextId++;
-      const deferred = yield* Deferred.make<unknown, VibeError.VibeAppServerRequestError>();
+      const deferred = yield* Deferred.make<unknown, VibeError.VibeAppServerError>();
       // Race the response against termination so a dead server cannot suspend callers forever.
       return yield* Effect.gen(function* () {
         pending.set(id, deferred);
@@ -275,7 +325,7 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
             ),
           ),
           (error) =>
-            error.method.length === 0
+            isRequestError(error) && error.method.length === 0
               ? new VibeError.VibeAppServerRequestError({
                   method,
                   code: error.code,

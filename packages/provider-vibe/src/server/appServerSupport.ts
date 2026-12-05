@@ -120,6 +120,15 @@ export class VibeSignInRequiredError extends Schema.TaggedError<VibeSignInRequir
   }
 }
 
+export class VibeFullAccessUnavailableError extends Schema.TaggedError<VibeFullAccessUnavailableError>()(
+  "VibeFullAccessUnavailableError",
+  {},
+) {
+  override get message(): string {
+    return "Vibe kept its approval prompts enabled. Choose another permission mode to continue.";
+  }
+}
+
 export class VibeModelUnavailableError extends Schema.TaggedError<VibeModelUnavailableError>()(
   "VibeModelUnavailableError",
   {
@@ -205,7 +214,7 @@ export function resolveVibeModelId(model: string | null | undefined): string {
 
 /**
  * Maps T3's runtime policy to Vibe's agent (permission mode). `full-access`
- * additionally sets `autoApprove`, which bypasses tool permissions entirely.
+ * requests `autoApprove`. Vibe's managed configuration can keep approvals enabled.
  */
 export function vibeAgentForRuntimeMode(
   runtimeMode: RuntimeMode,

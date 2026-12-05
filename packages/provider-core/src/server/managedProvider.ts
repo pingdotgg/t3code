@@ -355,7 +355,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               probedSnapshot.auth.workspaceId !== previous.workspaceId);
           const usageLimits = switchedAccount
             ? probedSnapshot.usageLimits
-            : probedSnapshot.usageLimits === undefined &&
+            : probedSnapshot.auth.status !== "unauthenticated" &&
+                (probedSnapshot.usageLimits === undefined ||
+                  probedSnapshot.usageLimits.unavailable?.reason === "unsupported") &&
                 state.snapshot.usageLimits !== usageBeforeProbe
               ? state.snapshot.usageLimits
               : resolveUsageLimitsAfterProbe({

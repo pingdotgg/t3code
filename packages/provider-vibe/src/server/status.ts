@@ -5,6 +5,7 @@ import {
   type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import { DEFAULT_VIBE_LOCAL_MODEL_ID, type VibeSettings } from "../settings.ts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -77,7 +78,7 @@ function authFromAccount(account: AccountView): ServerProviderAuth {
       return {
         status: "authenticated",
         type: "vibe",
-        label: account.plan?.title ?? account.plan?.name ?? "Vibe",
+        label: account.plan?.title?.trim() || account.plan?.name?.trim() || "Vibe",
       };
     case "missing_key":
     case "unauthorized":
@@ -268,7 +269,10 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
       Option.getOrElse(option, () => fallback("Vibe app server timed out while probing.")),
     ),
     Effect.catchCause((cause) =>
-      Effect.logWarning("Vibe app server probe failed", { cause }).pipe(
+      Effect.logWarning("Vibe app server probe failed").pipe(
+        Effect.annotateLogs({
+          failure: Option.getOrUndefined(Cause.findErrorOption(cause))?._tag ?? "unexpected",
+        }),
         Effect.map(() => fallback("Vibe app server probe failed.")),
       ),
     ),

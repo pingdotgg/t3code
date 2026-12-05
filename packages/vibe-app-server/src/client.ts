@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -281,7 +282,7 @@ const decode =
 
 export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make")(function* (
   stdio: Stdio.Stdio,
-  terminationError?: Effect.Effect<VibeError.VibeAppServerError>,
+  terminationError?: () => VibeError.VibeAppServerError | undefined,
 ): Effect.fn.Return<VibeAppServerClient["Service"], never, Scope.Scope> {
   let unknownRequestHandler: ServerRequestHandler | undefined;
   let unknownNotificationHandler: ServerNotificationHandler | undefined;
@@ -452,7 +453,8 @@ const makeChildProcessClient = Effect.fn(
       ),
     stderr: () => Sink.drain,
   });
-  const terminationError = handle.exitCode.pipe(
+  let terminationError: VibeError.VibeAppServerError | undefined;
+  yield* handle.exitCode.pipe(
     Effect.map(
       (code): VibeError.VibeAppServerError =>
         new VibeError.VibeAppServerTerminatedError({ exitCode: Number(code) }),
@@ -460,14 +462,20 @@ const makeChildProcessClient = Effect.fn(
     Effect.catchCause((cause): Effect.Effect<VibeError.VibeAppServerError> =>
       Effect.succeed(new VibeError.VibeAppServerTerminatedError({ exitCode: null, cause })),
     ),
+    Effect.tap((error) =>
+      Effect.sync(() => {
+        terminationError = error;
+      }),
+    ),
+    Effect.forkScoped,
   );
-  return yield* make(stdio, terminationError);
+  return yield* make(stdio, () => terminationError);
 });
 
 /** In-memory stdio pair for tests: feed server output via `input`, read client writes via `output`. */
 export const makeInMemoryStdio = Effect.fn("@t3tools/vibe-app-server/makeInMemoryStdio")(
   function* () {
-    const input = yield* Queue.unbounded<Uint8Array>();
+    const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
     const output = yield* Queue.unbounded<string>();
     const decoder = new TextDecoder();
     const stdio = Stdio.make({

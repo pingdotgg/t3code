@@ -78,6 +78,7 @@ describe("resolveUsageLimitsAfterProbe", () => {
   it("uses read order for windows while taking metadata from the successful probe", () => {
     const live = {
       checkedAt: "2026-09-03T12:00:05.000Z",
+      credentialFingerprint: "live-account",
       windows: [
         { ...session, usedPercent: 95 },
         { ...weekly, usedPercent: 70 },
@@ -96,6 +97,7 @@ describe("resolveUsageLimitsAfterProbe", () => {
       ...probed,
       checkedAt: live.checkedAt,
       windows: live.windows,
+      credentialFingerprint: live.credentialFingerprint,
     });
 
     const sameTime = { ...probed, checkedAt: live.checkedAt };

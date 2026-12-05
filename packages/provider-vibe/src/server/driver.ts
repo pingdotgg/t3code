@@ -253,7 +253,17 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       displayName,
       accentColor,
       enabled,
-      snapshot,
+      snapshot: {
+        ...snapshot,
+        refreshUsage: Effect.gen(function* () {
+          yield* snapshot.refreshUsage!;
+          const sample = yield* Ref.get(account);
+          if (sample?.auth.status !== "unauthenticated") return;
+          if ((yield* snapshot.getSnapshot).auth.status !== "unauthenticated") {
+            yield* snapshot.refresh;
+          }
+        }),
+      },
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

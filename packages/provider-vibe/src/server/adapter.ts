@@ -56,6 +56,7 @@ import {
   stripT3PromptInstructions,
   vibeMcpServers,
   VIBE_PROVIDER,
+  VibeFullAccessUnavailableError,
   VibeSignInRequiredError,
   buildVibeSpawnInput,
   resolveVibeModelId,
@@ -929,9 +930,17 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       client: VibeClient,
       method: string,
       params: unknown,
+      fileToolCwd: string | undefined,
     ) {
       // Advertised client tools get matching handlers: serve file read/write from the session checkout.
       if (method === "clientTool/readTextFile" || method === "clientTool/writeTextFile") {
+        if (fileToolCwd === undefined) {
+          return yield* new VibeAppServerError.VibeAppServerRequestError({
+            method,
+            code: "conflict",
+            detail: "No attached Vibe checkout.",
+          });
+        }
         if (state.planMode && method === "clientTool/writeTextFile") {
           return yield* new VibeAppServerError.VibeAppServerRequestError({
             method,
@@ -956,8 +965,8 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             detail: "path is outside the workspace",
           });
         const root = yield* fileSystem
-          .realPath(cwd)
-          .pipe(Effect.orElseSucceed(() => path.resolve(cwd)));
+          .realPath(fileToolCwd)
+          .pipe(Effect.orElseSucceed(() => path.resolve(fileToolCwd)));
         const absolute = path.resolve(root, filePath);
         const isInside = (candidate: string) => {
           const relative = path.relative(root, candidate);
@@ -1106,6 +1115,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         closing: false,
         attachedSessionId: undefined as string | undefined,
         unreconciledSessionId: undefined as string | undefined,
+        fileToolCwd: undefined as string | undefined,
         planMode: undefined as boolean | undefined,
       };
       const acceptsEvents = () =>
@@ -1122,7 +1132,14 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       );
       yield* client.handleUnknownServerRequest((method, params) =>
         Effect.suspend(() => {
-          if (acceptsEvents()) return onServerRequest(client, method, params);
+          if (acceptsEvents()) {
+            return onServerRequest(
+              client,
+              method,
+              params,
+              state.adoptingThread === undefined ? connection.fileToolCwd : undefined,
+            );
+          }
           if (method === "callback/call")
             return Effect.succeed<unknown>(refuseVibeCallback(params));
           return Effect.fail(
@@ -1327,6 +1344,15 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       );
       attached.attachedSessionId = undefined;
       const nativeThreadId = started.state.session.id;
+      if (agent.autoApprove) {
+        const effectiveRuntime = yield* attached.client
+          .request("runtime/read", { sessionId: nativeThreadId })
+          .pipe(Effect.timeoutOption("2 seconds"), Effect.orElseSucceed(Option.none));
+        const runtime = asRecord(asRecord(Option.getOrUndefined(effectiveRuntime))?.["runtime"]);
+        if (runtime?.["bypassToolPermissions"] === false) {
+          return yield* protocolError(new VibeFullAccessUnavailableError());
+        }
+      }
       const sameNativeSession = nativeThreadId === sessionIdOf();
       // A same-session resume can settle the tracked turn while its history is unavailable.
       attached.unreconciledSessionId = nativeId && sameNativeSession ? nativeThreadId : undefined;
@@ -1430,6 +1456,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         }
       }
       attached.attachedSessionId = nativeThreadId;
+      attached.fileToolCwd = started.state.session.cwd ?? threadCwd;
       attached.unreconciledSessionId = undefined;
       state.adoptingThread = undefined;
       if (options.onSessionAttached !== undefined) {
@@ -1782,7 +1809,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             }),
           ),
         );
-      });
+      }, turnInputLock.withPermits(1));
 
     const buildThreadSnapshot = Effect.fn("VibeAdapterV2.buildThreadSnapshot")(function* (
       providerThread: OrchestrationV2ProviderThread,

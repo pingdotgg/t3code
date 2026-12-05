@@ -147,6 +147,7 @@ function curatedCauseMessages(cause: unknown): {
         case "CursorModelUnavailableError":
         case "VibeModelUnavailableError":
         case "VibeSignInRequiredError":
+        case "VibeFullAccessUnavailableError":
         case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":

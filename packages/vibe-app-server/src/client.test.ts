@@ -32,6 +32,7 @@ describe("parseJsonRpcLine", () => {
     ).toBe(true);
     expect(parse("not json")).toBeUndefined();
     expect(parse("")).toBeUndefined();
+    expect(parse('{"jsonrpc":"2.0","id":9}')).toBeUndefined();
   });
 });
 
@@ -42,7 +43,7 @@ const flushQueues = () =>
   });
 
 const encoder = new TextEncoder();
-const serverLine = (input: Queue.Queue<Uint8Array>, payload: unknown) =>
+const serverLine = (input: Queue.Enqueue<Uint8Array>, payload: unknown) =>
   Queue.offer(input, encoder.encode(`${JSON.stringify(payload)}\n`));
 
 /** Fake vibe-app-server: answers initialize/account/read, fails session/stop, notifies on anything else. */
@@ -50,7 +51,7 @@ const seenRequests: Array<{ method: string; params: unknown }> = [];
 
 const fakeServer = (
   output: Queue.Queue<string>,
-  input: Queue.Queue<Uint8Array>,
+  input: Queue.Enqueue<Uint8Array>,
 ): Effect.Effect<never> =>
   Effect.forever(
     Effect.gen(function* () {
@@ -95,6 +96,12 @@ const fakeServer = (
               items: [{ id: "s1", tokenUsage: { inputTokens: 120, cachedInputTokens: 90 } }],
             },
           });
+        case "session/history/list":
+          return yield* serverLine(input, {
+            jsonrpc: "2.0",
+            id: message.id,
+            result: { items: [{ id: "entry-1" }], nextCursor: "c2" },
+          });
         default:
           yield* serverLine(input, {
             jsonrpc: "2.0",
@@ -107,6 +114,36 @@ const fakeServer = (
   );
 
 describe("VibeAppServerClient over in-memory stdio", () => {
+  it.effect("rejects a malformed reply and releases pending requests when stdout closes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { stdio, input, output } = yield* VibeClient.makeInMemoryStdio();
+        const client = yield* VibeClient.make(stdio, () => undefined);
+        const malformed = yield* Effect.forkScoped(Effect.result(client.request("malformed")));
+        const first = VibeProtocol.parseJsonRpcLine(yield* Queue.take(output));
+        if (!first || !VibeProtocol.isJsonRpcRequest(first)) throw new Error("Missing request");
+        yield* serverLine(input, { jsonrpc: "2.0", id: first.id, error: null });
+        expect(yield* Fiber.join(malformed)).toMatchObject({
+          failure: { _tag: "VibeAppServerProtocolError" },
+        });
+
+        const healthy = yield* Effect.forkScoped(client.request("healthy"));
+        const second = VibeProtocol.parseJsonRpcLine(yield* Queue.take(output));
+        if (!second || !VibeProtocol.isJsonRpcRequest(second)) throw new Error("Missing request");
+        yield* serverLine(input, { jsonrpc: "2.0", id: second.id, result: { ok: true } });
+        expect(yield* Fiber.join(healthy)).toEqual({ ok: true });
+
+        const pending = yield* Effect.forkScoped(Effect.result(client.request("pending")));
+        yield* Queue.take(output);
+        yield* Queue.end(input);
+        expect(yield* Fiber.join(pending)).toMatchObject({ failure: { code: "terminated" } });
+        expect(yield* Effect.flip(client.awaitTermination)).toMatchObject({
+          detail: "vibe-app-server stdio ended",
+        });
+      }),
+    ),
+  );
+
   it.effect("round-trips typed requests, dispatches notifications, maps errors", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -146,9 +183,12 @@ describe("VibeAppServerClient over in-memory stdio", () => {
         expect(notifications.some((n) => n.method === "turn/started")).toBe(true);
 
         // Pagination goes under `page`, and callback answers nest `{ callbackId, output }` in `result`.
-        yield* client
-          .sessionHistoryList({ sessionId: "s1", limit: 5, cursor: "c1" })
-          .pipe(Effect.ignore);
+        const history = yield* client.sessionHistoryList({
+          sessionId: "s1",
+          limit: 5,
+          cursor: "c1",
+        });
+        expect(history).toEqual({ items: [{ id: "entry-1" }], nextCursor: "c2" });
         yield* client
           .callbackResult({ sessionId: "s1", callbackId: "cb1", result: { outcome: "approved" } })
           .pipe(Effect.ignore);

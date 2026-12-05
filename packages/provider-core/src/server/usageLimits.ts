@@ -127,7 +127,15 @@ export function resolveUsageLimitsAfterProbe(input: {
     !probed.unavailable &&
     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
   ) {
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    const { credentialFingerprint: _probedFingerprint, ...metadata } = probed;
+    return {
+      ...metadata,
+      checkedAt: published.checkedAt,
+      windows: published.windows,
+      ...(published.credentialFingerprint === undefined
+        ? {}
+        : { credentialFingerprint: published.credentialFingerprint }),
+    };
   }
   return probed;
 }
