@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -54,4 +55,52 @@ it("waits for the first connection instead of saying no environment is connected
   await expect.element(screen.getByText("No environment connected")).not.toBeInTheDocument();
   await releaseConfig();
   await expect.element(screen.getByText("No workflow runs yet")).toBeVisible();
+});
+
+it("gives a narrow pane on a wide window only the open run", async () => {
+  await page.viewport(1400, 900);
+  const run = {
+    runId: "ship",
+    workflow: "release",
+    version: 1,
+    title: "Release 1.2",
+    status: "running" as const,
+    detail: null,
+    result: null,
+    pauses: 0,
+    retired: false,
+    resumesAt: null,
+    parentRunId: null,
+    parentStep: null,
+    startedAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:05.000Z",
+    endedAt: null,
+  };
+  using _environment = installFakeEnvironment([], { settings: { workflowsEnabled: true } });
+  using _runs = answerRpc(WS_METHODS.workflowsSubscribe, () =>
+    Stream.make({
+      workflows: [{ name: "release", version: 1, triggers: [] }],
+      runs: [run, { ...run, runId: "nightly", title: "Nightly sync" }],
+      questions: [],
+    }),
+  );
+  using _detail = answerRpc(WS_METHODS.workflowsGet, () =>
+    Effect.succeed({ run, steps: [], references: [] }),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/workflows"] }));
+  await router.navigate({ to: "/workflows", search: { run: "ship" } });
+  const container = document.createElement("div");
+  container.style.width = "460px";
+  container.style.height = "900px";
+  container.style.display = "flex";
+  await using screen = await render(<AppRoot router={router} />, { container, router: false });
+
+  await expect.element(screen.getByRole("heading", { name: "Release 1.2" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("region", { name: "Workflow runs" }))
+    .not.toBeInTheDocument();
 });
