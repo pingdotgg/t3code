@@ -4,7 +4,7 @@ import type { UsageModelPriceOverride } from "@t3tools/contracts";
 export const USAGE_PRICE_FIELDS = [
   {
     key: "inputCostPerMillionTokens",
-    label: msg("Input", { $context: "input tokens" }),
+    label: msg({ context: "input tokens" })`Input`,
     optional: false,
   },
   { key: "outputCostPerMillionTokens", label: msg("Output"), optional: false },

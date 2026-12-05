@@ -62,6 +62,35 @@ it.each([
 // The chat's syntax in the shapes agents and review bots write it, and raw HTML, with the HTML
 // remark and the chat's plugins rendered for it before Words replaced them.
 const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
+  ["<a x><a></a>/tmp/a.ts", '<p dir="ltr"><a></a><a></a><a href="/tmp/a.ts">/tmp/a.ts</a></p>'],
+  [
+    '<a href="https://example.com">see <a> /tmp/a.ts',
+    '<p dir="ltr"><a href="https://example.com">see &#x3C;a> /tmp/a.ts</a></p>',
+  ],
+  [
+    '<a href="https://example.com/outer">outer <a><a href="https://example.com/inner">inner</a> /tmp/a.ts',
+    '<p dir="ltr"><a href="https://example.com/outer">outer &#x3C;a></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
+  ],
+  [
+    '<a href="https://example.com/outer">outer <a><a><a href="https://example.com/inner">inner</a> /tmp/a.ts',
+    '<p dir="ltr"><a href="https://example.com/outer">outer &#x3C;a>&#x3C;a></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
+  ],
+  [
+    '<a href="https://example.com/outer">outer <b><a><a href="https://example.com/inner">inner</a></b> /tmp/a.ts',
+    '<p dir="ltr"><a href="https://example.com/outer">outer <b>&#x3C;a></b></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
+  ],
+  [
+    '<a href="https://example.com/outer">outer <b><a></b><a><a href="https://example.com/inner">inner</a> /tmp/a.ts',
+    '<p dir="ltr"><a href="https://example.com/outer">outer <b>&#x3C;a></b>&#x3C;a></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
+  ],
+  [
+    '<a href="https://example.com/outer">outer <svg><a href="https://example.com/svg">svg</a></svg><a href="https://example.com/inner">inner</a> /tmp/a.ts',
+    '<p dir="ltr"><a href="https://example.com/outer">outer <a href="https://example.com/svg">svg</a></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
+  ],
+  [
+    '<a>x <a href="https://example.com/outer">outer <a><a href="https://example.com/inner">inner</a> /tmp/a.ts',
+    '<p dir="ltr">&#x3C;a>x <a href="https://example.com/outer">outer &#x3C;a></a><a href="https://example.com/inner">inner</a> <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
+  ],
   [
     '<ol start="3">\n<li><a href="https://example.com/a">Alpha</a>\n<li><a href="https://example.com/b">Beta</a>\n</ol>',
     '<ol start="3" dir="ltr">\n<li><a href="https://example.com/a">Alpha</a>\n</li><li><a href="https://example.com/b">Beta</a>\n</li></ol>',
@@ -256,6 +285,13 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown)).toContain('<a href="https://example.com/local">the guide</a>');
   });
 
+  it("handles CR-only and CRLF line endings for list item indented code and looseness", () => {
+    expect(wordsHtml("-\r       code")).toBe(wordsHtml("-\n       code"));
+    expect(wordsHtml("-\r       code")).toContain("<pre><code>");
+    expect(wordsHtml("-      a\r\r-      b")).toBe(wordsHtml("-      a\n\n-      b"));
+    expect(wordsHtml("-      a\r\n-      b")).toBe(wordsHtml("-      a\n-      b"));
+  });
+
   it("breaks soft lines as remark-breaks did", () => {
     const markdown = "one\ntwo **three\nfour**\n\n- item\n  next\n  - sub\n\n```\nkept\nlines\n```";
     expect(wordsHtml(markdown, { breaks: true })).toBe(
@@ -400,6 +436,21 @@ describe("wordsHast", () => {
     );
   });
 
+  it.each(["tfoot", "tbody"])(
+    "keeps an explicit %s outside implicit table row groups",
+    (section) => {
+      const first = "<tr><td>One</td></tr>";
+      const explicit = `<${section}><tr><td>Total</td></tr></${section}>`;
+      const last = "<tr><td>Two</td></tr>";
+      expect(wordsHtml(`<table>${first}${explicit}</table>`)).toBe(
+        `<table dir="ltr"><tbody>${first}</tbody>${explicit}</table>`,
+      );
+      expect(wordsHtml(`<table>${first}\n${last}${explicit}${last}</table>`)).toBe(
+        `<table dir="ltr"><tbody>${first}\n${last}</tbody>${explicit}<tbody>${last}</tbody></table>`,
+      );
+    },
+  );
+
   it("flattens a preview to one line of text and math, within its length", () => {
     const preview = { fallback: "Thinking", maxLength: 24 };
     const options = { math: true, extensions: { preview } };
@@ -457,6 +508,20 @@ describe("wordsHast", () => {
     expect(html.match(/<svg /g)).toHaveLength(2);
     expect(html).toContain('aria-label="x^2 \\text{ for } n"');
     expect(html).toContain('style="white-space:pre"> for </text>');
+  });
+
+  it("lays out inline math left to right inside a right-to-left paragraph", () => {
+    const hast = wordsHast("הקבועים הם $e$, $i$ ו-$\\pi$.", { ...ASSISTANT, math: true });
+    const paragraph = hast.children[0] as Element;
+    expect(paragraph.properties.dir).toBe("rtl");
+    const directions: Array<unknown> = [];
+    const visit = (node: Element, ltr: boolean) => {
+      const own = ltr || node.properties.dir === "ltr";
+      if (node.tagName === "svg") return void directions.push(own);
+      for (const child of node.children) if (child.type === "element") visit(child, own);
+    };
+    for (const child of paragraph.children) if (child.type === "element") visit(child, false);
+    expect(directions).toEqual([true, true, true]);
   });
 
   it("keeps control bytes, blank lines, unclosed blocks, shell vars, and table dollars intact in math", () => {
@@ -522,6 +587,18 @@ describe("wordsHast", () => {
     expect(wordsHtml('<a href="https://x.dev/?q=1&copy=2&amp;b">x</a>')).toContain(
       'href="https://x.dev/?q=1&#x26;copy=2&#x26;b"',
     );
+    const fold = (attributes: string) =>
+      wordsHast(
+        `<details ${attributes}>\n<summary>Example</summary>\nHidden\n</details>`,
+        ASSISTANT,
+      ).children[0];
+    const closed = fold("data-label=hello\u00a0open");
+    expect(closed).toMatchObject({ tagName: "details" });
+    expect(closed).not.toHaveProperty("properties.open");
+    expect(fold('data-label=hello\u00a0world\tOPEN="false"')).toMatchObject({
+      tagName: "details",
+      properties: { open: true },
+    });
   });
 
   it("treats only Words' own directives as directives", () => {
@@ -570,7 +647,11 @@ describe("wordsHast", () => {
     ],
     [
       ':codex-followup[read :codex-file-citation[a]{path="a.ts"}] end',
-      ":codex-followup[read [a.ts](<a.ts>)] end",
+      ':codex-followup[read :codex-file-citation[a]{path="a.ts"}] end',
+    ],
+    [
+      ':codex-followup[read :codex-file-citation[a]{path="a.ts"}]{prompt="   "} end',
+      ':codex-followup[read :codex-file-citation[a]{path="a.ts"}]{prompt="   "} end',
     ],
     [
       "Before :codex-followup[[Guide](https://example.com/a]b)]{prompt=go} after",
@@ -587,6 +668,7 @@ describe("wordsHast", () => {
 
   it.each([
     ["# Title\n[a]: https://x.dev", ["[a]: <https://x.dev>"]],
+    ["See [^note].\n\n[^note]: https://x.dev", []],
     ["\uFEFF[docs]: https://example.com/guide", ["[docs]: <https://example.com/guide>"]],
     ["intro\n\n\uFEFF[docs]: https://example.com/guide", []],
     ['> [a]:\n> https://x.dev "The\n> guide"', ['[a]: <https://x.dev> "The guide"']],

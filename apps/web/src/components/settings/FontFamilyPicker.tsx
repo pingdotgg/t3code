@@ -146,10 +146,8 @@ export function FontFamilyPicker({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt('"{font}" isn\'t monospace', { font: value }),
-          description: gt(
-            "Code and terminal need a fixed-width font, so the current font was kept.",
-          ),
+          title: gt`"${{ font: value }}" isn't monospace`,
+          description: gt`Code and terminal need a fixed-width font, so the current font was kept.`,
         }),
       );
       return;
@@ -169,7 +167,7 @@ export function FontFamilyPicker({
           <span className="flex shrink-0 items-center gap-1.5">
             {isDefault ? (
               <span className="text-3xs text-muted-foreground/60">
-                {gt("default", { $context: "marks the default font" })}
+                {gt({ context: "marks the default font" })`default`}
               </span>
             ) : null}
             {item === selectedValue ? (
@@ -205,7 +203,7 @@ export function FontFamilyPicker({
       </ComboboxTrigger>
       <ComboboxPopup align="end" className="flex w-72 flex-col">
         <ComboboxSearchInput
-          placeholder={gt("Search fonts…")}
+          placeholder={gt`Search fonts…`}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />

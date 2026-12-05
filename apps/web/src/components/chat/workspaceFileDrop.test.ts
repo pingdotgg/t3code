@@ -33,7 +33,7 @@ describe("splitTransferredFiles", () => {
           },
         ],
       }),
-    ).toEqual({ files: [emptyFile, image], folders: [folder] });
+    ).toEqual({ files: [emptyFile, image], folders: [folder], unreadyImages: 0 });
   });
 
   it("ignores clipboard file items that cannot provide a file", () => {
@@ -46,8 +46,14 @@ describe("splitTransferredFiles", () => {
             getAsFile: () => null,
             webkitGetAsEntry: () => ({ isDirectory: true }),
           },
+          {
+            kind: "file",
+            type: "image/png",
+            getAsFile: () => null,
+            webkitGetAsEntry: () => null,
+          },
         ],
       }),
-    ).toEqual({ files: [], folders: [] });
+    ).toEqual({ files: [], folders: [], unreadyImages: 1 });
   });
 });

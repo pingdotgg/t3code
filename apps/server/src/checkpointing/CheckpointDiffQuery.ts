@@ -283,8 +283,16 @@ export const make = Effect.gen(function* () {
         ),
         Effect.withSpan("checkpoint.turnDiff.lookupContext"),
       );
-      const completedRunIds = new Set(
-        projection.runs.filter((run) => run.status === "completed").map((run) => run.id),
+      // Stopped runs capture a checkpoint too (RunExecutionService), so they are turns with a diff.
+      const turnRunIds = new Set(
+        projection.runs
+          .filter(
+            (run) =>
+              run.status === "completed" ||
+              run.status === "interrupted" ||
+              run.status === "cancelled",
+          )
+          .map((run) => run.id),
       );
       const hasRepositories = projection.checkpointScopes.some(
         (scope) => typeof scope.repositoryPath === "string",
@@ -296,7 +304,7 @@ export const make = Effect.gen(function* () {
           (checkpoint.status === "ready" || checkpoint.status === "missing") &&
           checkpoint.appRunOrdinal !== null &&
           checkpoint.runId !== null &&
-          completedRunIds.has(checkpoint.runId),
+          turnRunIds.has(checkpoint.runId),
       );
       const readyCheckpoints = turnCheckpoints.filter(
         (checkpoint) => checkpoint.status === "ready",
