@@ -1,0 +1,15 @@
+{
+  "name": "halo-push",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-11-15",
+  "workers_dev": true,
+  "observability": { "enabled": false },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "halo-push-receipts",
+      "database_id": "<D1 database ID>",
+      "migrations_dir": "migrations",
+    },
+  ],
+}
