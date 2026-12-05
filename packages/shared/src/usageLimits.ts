@@ -214,6 +214,13 @@ export function collectExternalUsageLinks(
   return [...links.values()];
 }
 
+export function usageAccountEmailInitials(email: string): string {
+  const [local = "", domain = ""] = email.split("@");
+  const localInitial = local[Symbol.iterator]().next().value ?? "";
+  const domainInitial = domain[Symbol.iterator]().next().value ?? "";
+  return `${localInitial}${domainInitial}`.toUpperCase();
+}
+
 function accountKey(
   driver: ServerProvider["driver"],
   email: string | undefined,

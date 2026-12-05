@@ -11,6 +11,7 @@ import {
   paceRemainingPercent,
   remainingPercent,
   type ResetCreditChoice,
+  usageAccountEmailInitials,
 } from "@t3tools/shared/usageLimits";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
@@ -49,8 +50,7 @@ import {
 } from "@t3tools/shared/usageLimitsCopy";
 
 function accountInitials(email: string): string {
-  const [local = "", domain = ""] = email.split("@");
-  return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase() || "?";
+  return usageAccountEmailInitials(email) || "?";
 }
 
 function accountHue(email: string): number {

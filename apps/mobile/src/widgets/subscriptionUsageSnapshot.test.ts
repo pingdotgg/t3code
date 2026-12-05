@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   buildSubscriptionUsageSnapshot,
   createWidgetRefresher,
+  subscriptionUsageTimeline,
   WIDGET_REFRESH_INTERVAL,
 } from "./subscriptionUsageSnapshot";
 
@@ -63,6 +64,26 @@ describe("subscription widget snapshots", () => {
     });
     expect(snapshot.url).toBe(deepLink);
     expect(JSON.stringify(snapshot)).not.toContain("private@example.com");
+  });
+  it("keeps supplementary Unicode initials whole in widget account names", () => {
+    const observation = "2026-12-01T12:00:00.000Z";
+    const snapshot = buildSubscriptionUsageSnapshot(
+      presentations([
+        provider({
+          displayName: "𐐨@example.com",
+          auth: { status: "unknown" },
+          usageLimits: {
+            checkedAt: observation,
+            windows: [{ id: "primary", kind: "session", label: "5 hours", usedPercent: 40 }],
+          },
+        }),
+      ]),
+      deepLink,
+    );
+    const [entry] = subscriptionUsageTimeline(snapshot, Date.parse(observation));
+    for (const props of [snapshot, entry?.props]) {
+      expect(props?.providers[0]?.windows[0]?.accounts?.[0]?.name).toBe("𐐀E");
+    }
   });
   it("splits a pooled window by account without exposing emails", () => {
     const claude = (id: string, overrides: Partial<ServerProvider>) =>
