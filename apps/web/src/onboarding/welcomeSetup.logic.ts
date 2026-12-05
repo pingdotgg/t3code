@@ -221,6 +221,8 @@ export function signInPageToOpen(
   if (!isAuthRunning(state)) return null;
   const interaction = state.interaction;
   if (interaction?.type === "browser") return interaction.requiresConsent ? null : interaction.url;
-  if (interaction != null) return null;
-  return state.phase === "waiting" ? state.authorizationUrl : undefined;
+  if (interaction?.type === "deviceCode" || interaction?.type === "terminal") return null;
+  // A form can come with a page to read its code from, as Antigravity's does.
+  if (state.phase === "waiting" && state.authorizationUrl) return state.authorizationUrl;
+  return interaction != null || state.phase === "waiting" ? null : undefined;
 }

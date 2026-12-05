@@ -55,6 +55,8 @@ type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSetti
 const QUIET = { reportFailure: false, reportDefect: false } as const;
 // Stands in for a flow that a method switch is replacing, so its cancel does not end the wait.
 const SWITCHING = "switching";
+// How long Set up waits for the agent's status to show a finished step before it stops.
+const STEP_SETTLE_TIMEOUT_MS = 45_000;
 
 // Rows share one icon column, so names, checkboxes, and steps line up down the page.
 export function RowIcon({ children }: { readonly children: ReactNode }) {
@@ -225,7 +227,7 @@ export function useWelcomeSetup({
   // Turns the agent on and installs it. True when it needs a sign-in next.
   const prepare = async (instanceId: ProviderInstanceId, signal: AbortSignal) => {
     let snapshot = await waitFor(instanceId, ({ step }) => step !== "wait", signal);
-    // Each pass takes one step; a step the status does not move past ends the run.
+    // Each pass takes one step; a step the status does not move past in time ends the run.
     for (let pass = 0; snapshot !== null && pass < 4; pass += 1) {
       const { provider, step } = snapshot;
       switch (step) {
@@ -245,14 +247,12 @@ export function useWelcomeSetup({
         default:
           return false;
       }
-      const checkedAt = provider.checkedAt;
+      // The first status after a step can still be the old one, so wait for the step to change.
       snapshot = await waitFor(
         instanceId,
-        (next) =>
-          next.step !== "wait" && (next.step !== step || next.provider.checkedAt !== checkedAt),
-        signal,
+        (next) => next.step !== "wait" && next.step !== step,
+        AbortSignal.any([signal, AbortSignal.timeout(STEP_SETTLE_TIMEOUT_MS)]),
       );
-      if (snapshot?.step === step) return false;
     }
     return false;
   };
@@ -456,7 +456,10 @@ export function SetupAgentRow({
     ) : row.kind === "waitingForSignIn" ? null : row.kind === "broken" ? (
       settingsLink(gt({ context: "verb, updates an agent CLI" })`Update`)
     ) : row.kind === "failed" ? (
-      setUpButton(gt`Retry`)
+      // A failed sign-in shows its reason and Retry in the panel under the row.
+      showPanel ? null : (
+        setUpButton(gt`Retry`)
+      )
     ) : step === "done" ? (
       settingsLink(gt`Details`)
     ) : (
@@ -519,9 +522,10 @@ function SetupRowDetail({
     case "attention":
       return row.message;
     case "failed":
-      return (
-        row.message ?? (row.step === "install" ? gt`Could not install.` : gt`Could not sign in.`)
-      );
+      // The panel under the row gives a failed sign-in's reason, so the row only names it.
+      return row.step === "signIn"
+        ? gt`Could not sign in.`
+        : (row.message ?? gt`Could not install.`);
   }
 }
 

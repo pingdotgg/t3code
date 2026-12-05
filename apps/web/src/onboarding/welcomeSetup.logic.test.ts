@@ -237,6 +237,23 @@ describe("signInPageToOpen", () => {
     expect(signInPageToOpen(auth({ phase: "starting" }), "flow-1")).toBe(undefined);
     expect(signInPageToOpen(auth({ phase: "failed" }), "flow-1")).toBe(null);
   });
+
+  it("opens the page a code form reads its code from", () => {
+    const form = (authorizationUrl: string | null) =>
+      auth({
+        phase: "waiting",
+        authorizationUrl,
+        interaction: {
+          type: "credentials",
+          id: "i",
+          fields: [{ name: "code", label: "Code from the Antigravity page", secret: false }],
+        },
+      });
+    expect(signInPageToOpen(form("https://accounts.google.com/o/oauth2"), "flow-1")).toBe(
+      "https://accounts.google.com/o/oauth2",
+    );
+    expect(signInPageToOpen(form(null), "flow-1")).toBe(null);
+  });
 });
 
 describe("createWelcomeSetupQueue", () => {
