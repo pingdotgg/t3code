@@ -186,7 +186,6 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
           deviceState: deviceStateLoaded ? deviceState : null,
         });
       }
-      useRightPanelStore.getState().setMaximized(activeThreadRef, false);
       useRightPanelStore.getState().close(activeThreadRef);
     }
   };
