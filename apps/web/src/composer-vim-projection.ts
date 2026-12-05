@@ -9,6 +9,15 @@ export interface ComposerVimProjection {
   readonly lineStarts: ReadonlyArray<number>;
   /** The ProseMirror position before each character, plus the end of the last line. */
   readonly positions: ReadonlyArray<number>;
+  /** Line-start offsets that begin a new ProseMirror block (not a code newline or hard break). */
+  readonly blockBreaks: ReadonlySet<number>;
+}
+
+export function isPairedLowSurrogate(text: string, offset: number): boolean {
+  if (offset <= 0 || offset >= text.length) return false;
+  const high = text.charCodeAt(offset - 1);
+  const low = text.charCodeAt(offset);
+  return high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff;
 }
 
 // Each distinct atom gets one UTF-16 code unit so registers can carry it as text. Lone low
@@ -39,6 +48,8 @@ function atomCharacter(node: ProseMirrorNode): string {
     const oldestKey = characterByAtom.keys().next().value!;
     character = characterByAtom.get(oldestKey)!;
     characterByAtom.delete(oldestKey);
+    // Invalidate cached projections so no document keeps a recycled code pointing at another atom.
+    projections = new WeakMap();
   }
   characterByAtom.set(key, character);
   atomByCharacter.set(character, node);
@@ -105,18 +116,20 @@ export function composerVimInlineContent(
   return Fragment.from(nodes);
 }
 
-const projections = new WeakMap<ProseMirrorNode, ComposerVimProjection>();
+let projections = new WeakMap<ProseMirrorNode, ComposerVimProjection>();
 
 export function projectComposerVimDocument(doc: ProseMirrorNode): ComposerVimProjection {
   const cached = projections.get(doc);
   if (cached) return cached;
   let text = "";
   const positions: number[] = [];
+  const blockBreaks = new Set<number>();
   let lineEnd: number | null = null;
   const startLine = () => {
     if (lineEnd === null) return;
     text += "\n";
     positions.push(lineEnd);
+    blockBreaks.add(text.length);
   };
   doc.descendants((node, position) => {
     if (node.isTextblock) {
@@ -148,7 +161,7 @@ export function projectComposerVimDocument(doc: ProseMirrorNode): ComposerVimPro
   for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
     lineStarts.push(index + 1);
   }
-  const projection = { text, lineStarts, positions };
+  const projection = { text, lineStarts, positions, blockBreaks };
   projections.set(doc, projection);
   return projection;
 }

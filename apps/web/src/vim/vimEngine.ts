@@ -134,9 +134,11 @@ class Marker {
     host.marks[this.id] = this;
   }
   clear() {
+    this.offset = null;
     delete this.host.marks[this.id];
   }
   find() {
+    this.host.buffer.flush?.();
     return this.offset === null ? null : this.host.posFromIndex(this.offset);
   }
   update(map: VimChangeMap) {
@@ -339,6 +341,7 @@ export class VimHost {
     return { row, index: this.indexFromPos(new Pos(row, 0)) };
   }
   getLineNumber(handle: { index: number }) {
+    this.buffer.flush?.();
     const changes = this.$lineHandleChanges;
     if (!changes) return null;
     let offset: number | null = handle.index;
@@ -440,6 +443,7 @@ export class VimHost {
   }
 
   setBookmark(cursor: VimPosition, options?: { insertLeft?: boolean }) {
+    this.buffer.flush?.();
     return new Marker(this, this.indexFromPos(cursor), options?.insertLeft ? 1 : -1);
   }
   getLastEditEnd() {
@@ -477,8 +481,10 @@ export class VimHost {
       const { text } = host.buffer;
       let found: typeof last = null;
       let previousEnd = -1;
+      let steps = 0;
       pattern.lastIndex = 0;
       for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+        if (++steps > 10_000) break;
         const to = match.index + match[0].length;
         if (to > endAt || match.index >= endAt) break;
         // An empty match right where the previous one ended is that match's end, not another.
@@ -583,6 +589,7 @@ export class VimHost {
     if (y != null) this.buffer.scroller.scrollTop = y;
   }
   scrollIntoView(pos?: VimPosition, margin = 0) {
+    if (this.curOp) return;
     const scroller = this.buffer.scroller;
     const coords = this.buffer.coordsAt(pos ? this.indexFromPos(pos) : this.buffer.selection.head);
     if (!coords) return;
@@ -603,12 +610,20 @@ export class VimHost {
   operation<T>(fn: () => T): T {
     this.curOp ??= { $d: 0 };
     this.curOp.$d = (this.curOp.$d ?? 0) + 1;
+    if (this.curOp.$d === 1) this.buffer.beginOperation?.();
+    let failed = false;
     try {
       return fn();
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
       if (this.curOp) {
         this.curOp.$d -= 1;
-        if (!this.curOp.$d) this.onBeforeEndOperation();
+        if (!this.curOp.$d) {
+          this.buffer.endOperation?.(failed);
+          this.onBeforeEndOperation();
+        }
       }
     }
   }
@@ -730,6 +745,9 @@ export class VimHost {
   static findEnclosingTag() {
     return undefined;
   }
+  static encodeClipboard(text: string) {
+    return clipboardCodec.encode(text);
+  }
   static writeClipboard(text: string) {
     void navigator.clipboard?.writeText(clipboardCodec.encode(text)).catch(() => {});
   }
@@ -738,6 +756,12 @@ export class VimHost {
       (text) => clipboardCodec.decode(text),
       () => "",
     );
+  }
+  static takeRichRegister(text: string) {
+    return richRegisterCodec.take(text);
+  }
+  static mergeRichRegister(existing: unknown, incoming: unknown, linewise: boolean) {
+    return richRegisterCodec.merge(existing, incoming, linewise);
   }
 }
 
@@ -793,6 +817,18 @@ const commands = {
   save: undefined,
 };
 VimHost.commands = commands;
+
+export interface VimRichRegisterCodec {
+  take(text: string): unknown;
+  merge(existing: unknown, incoming: unknown, linewise: boolean): unknown;
+}
+let richRegisterCodec: VimRichRegisterCodec = {
+  take: () => undefined,
+  merge: () => undefined,
+};
+export function setVimRichRegisterCodec(codec: VimRichRegisterCodec) {
+  richRegisterCodec = codec;
+}
 
 /** Turns register text into what other apps should paste, and back. */
 export interface VimClipboardCodec {
@@ -890,7 +926,12 @@ function openDialog(
         event.preventDefault();
         const value = input.value;
         if (options.closeOnEnter !== false) close();
-        callback?.(value);
+        if (callback) {
+          host.operation(() => {
+            if (host.curOp) host.curOp.isVimOp = true;
+            callback(value);
+          });
+        }
         return;
       }
       if (event.key === "Escape") {
@@ -901,7 +942,10 @@ function openDialog(
     if (options.closeOnBlur !== false) {
       input.addEventListener("blur", () => {
         queueMicrotask(() => {
-          if (document.activeElement !== input) close(undefined, false);
+          if (document.activeElement !== input) {
+            close(undefined, false);
+            signal(host, "vim-dialog-blur");
+          }
         });
       });
     }
@@ -946,8 +990,13 @@ export function attachVimHost(host: VimHost) {
 }
 
 export function detachVimHost(host: VimHost) {
+  const globalState = (Vim as any).getVimGlobalState_?.();
+  if (globalState?.macroModeState?.isRecording) {
+    globalState.macroModeState.exitMacroRecordMode();
+  }
   vimState(host);
   Vim.leaveVimMode(host as any);
+  host.destroy();
 }
 
 export function clearVimSearch(host: VimHost) {
@@ -956,12 +1005,56 @@ export function clearVimSearch(host: VimHost) {
   vim.searchState_?.setOverlay(null);
 }
 
+export function clearVimInputState(host: VimHost) {
+  const vim = vimState(host);
+  (Vim as any).clearInputState(host);
+  vim.status = "";
+}
+
+export function hasPendingVimInsertKeys(host: VimHost): boolean {
+  const vim = vimState(host);
+  return vim.insertMode && vim.inputState.keyBuffer.length > 0;
+}
+
+export function resetVimDraftState(host: VimHost) {
+  const globalState = (Vim as any).getVimGlobalState_?.();
+  if (globalState?.macroModeState?.isRecording) {
+    globalState.macroModeState.exitMacroRecordMode();
+  }
+  const vim = vimState(host) as Record<string, any>;
+  if (vim.marks) {
+    for (const key of Object.keys(vim.marks)) {
+      vim.marks[key]?.clear?.();
+      delete vim.marks[key];
+    }
+  }
+  if (vim.lastSelection) {
+    vim.lastSelection.anchorMark?.clear?.();
+    vim.lastSelection.headMark?.clear?.();
+    vim.lastSelection = undefined;
+  }
+  if (vim.insertEnd) {
+    vim.insertEnd.clear?.();
+    vim.insertEnd = undefined;
+  }
+  for (const id in host.marks) host.marks[id]!.clear();
+  clearVimSearch(host);
+  clearVimInputState(host);
+}
+
 export function enterVimInsertMode(host: VimHost) {
   const vim = vimState(host);
   if (vim.visualMode) Vim.exitVisualMode(host as any);
   (Vim as any).clearInputState(host);
   vim.status = "";
-  if (vim.insertMode) return;
+  if (vim.insertMode) {
+    if (host.state.overwrite) {
+      host.toggleOverwrite(false);
+      host.setOption("keyMap", "vim-insert");
+      host.signal("vim-mode-change", { mode: "insert" });
+    }
+    return;
+  }
   (Vim as any).enterInsertMode(host);
 }
 

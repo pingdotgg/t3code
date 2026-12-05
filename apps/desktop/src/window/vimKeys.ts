@@ -1,15 +1,20 @@
-// A composer in vim normal or visual mode takes Ctrl keys that the Linux and Windows menu
+// A focused composer with vim keys active takes Ctrl keys that the Linux and Windows menu
 // would otherwise run first, such as Ctrl+R (redo, not reload). Keyed by webContents id.
-const contentsWithVimKeys = new Set<number>();
+const claimedKeysByContents = new Map<number, ReadonlySet<string>>();
 
-export function setVimKeysActive(contentsId: number, active: boolean): void {
-  if (active) contentsWithVimKeys.add(contentsId);
-  else contentsWithVimKeys.delete(contentsId);
+export function setVimClaimedKeys(contentsId: number, keys: ReadonlyArray<string>): void {
+  if (keys.length === 0) {
+    claimedKeysByContents.delete(contentsId);
+    return;
+  }
+  const normalized = new Set<string>();
+  for (const key of keys) {
+    if (key.length === 1) normalized.add(key.toLowerCase());
+  }
+  if (normalized.size === 0) claimedKeysByContents.delete(contentsId);
+  else claimedKeysByContents.set(contentsId, normalized);
 }
 
-export function isVimKeysActive(contentsId: number): boolean {
-  return contentsWithVimKeys.has(contentsId);
+export function isVimMenuKeyClaimed(contentsId: number, key: string): boolean {
+  return claimedKeysByContents.get(contentsId)?.has(key) ?? false;
 }
-
-/** Ctrl keys a vim editor uses that collide with menu accelerators off macOS. */
-export const VIM_MENU_KEYS = new Set(["r", "a", "x", "y"]);

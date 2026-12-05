@@ -26,6 +26,10 @@ export interface VimBuffer {
   setSearchHighlight(query: RegExp | null): void;
   /** Shows the engine's prompt or message, or clears it with null. */
   showPanel(panel: HTMLElement | null): void;
+  /** Optional operation batching hooks so bulk commands (e.g. `:%s`) commit in one transaction. */
+  beginOperation?(): void;
+  flush?(): void;
+  endOperation?(failed?: boolean): void;
 }
 
 export type VimMode = "insert" | "normal" | "visual" | "visual line" | "visual block" | "replace";
