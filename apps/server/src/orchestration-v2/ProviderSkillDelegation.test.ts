@@ -9,12 +9,15 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { serializeComposerDelegatedSkillMention } from "@t3tools/shared/composerTrigger";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { expect, vi } from "vite-plus/test";
 
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerConfig from "../config.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { delegateSelectedSkills } from "./ProviderSkillDelegation.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -37,7 +40,7 @@ const input = {
     interactionMode: "plan",
   },
   run: { id: RunId.make("run"), rootNodeId: NodeId.make("root") },
-  message: { text, createdBy: "user", creationSource: "web" },
+  message: { text, attachments: [], createdBy: "user", creationSource: "web" },
   text,
 } as const;
 
@@ -81,6 +84,8 @@ it.effect.each(["claudeAgent", "antigravity"] as const)(
         ],
       } satisfies ServerProvider;
       const layer = Layer.mergeAll(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-skill-delegation-" }),
+        IdAllocator.layer,
         Layer.mock(ProjectService.ProjectService)({ workspaceScanDirectory: Effect.succeed }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           refreshWorkspaceSnapshot: () => Effect.succeed([provider]),
@@ -90,7 +95,7 @@ it.effect.each(["claudeAgent", "antigravity"] as const)(
           hasReceipt: () => Effect.succeed(dispatch.mock.calls.length > 0),
           dispatch,
         }),
-      );
+      ).pipe(Layer.provideMerge(NodeServices.layer));
 
       const parent = yield* delegateSelectedSkills(input).pipe(Effect.provide(layer));
       yield* delegateSelectedSkills(input).pipe(Effect.provide(layer));

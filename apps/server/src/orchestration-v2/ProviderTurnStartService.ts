@@ -297,6 +297,9 @@ export const layer: Layer.Layer<
       | ProviderRegistry.ProviderRegistry
       | ThreadManagementService.ThreadManagementService
       | ProjectService.ProjectService
+      | IdAllocator.IdAllocatorV2
+      | FileSystem.FileSystem
+      | ServerConfig.ServerConfig
     >();
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;

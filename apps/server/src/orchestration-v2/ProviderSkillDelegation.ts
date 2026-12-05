@@ -2,6 +2,7 @@ import {
   CommandId,
   ProviderInstanceId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
 } from "@t3tools/contracts";
 import {
@@ -19,6 +20,7 @@ import * as Schema from "effect/Schema";
 import { resolveRuntimeMode } from "../mcp/delegatedTaskModes.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { dispatchDelegatedTask } from "./ThreadMessageIntake.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 class ProviderSkillDelegationError extends Schema.TaggedError<ProviderSkillDelegationError>()(
@@ -33,7 +35,8 @@ export const delegateSelectedSkills = Effect.fn("ProviderSkillDelegation.delegat
       "id" | "projectId" | "worktreePath" | "runtimeMode" | "interactionMode"
     >;
     readonly run: Pick<OrchestrationV2Run, "id" | "rootNodeId">;
-    readonly message: Parameters<typeof selectedSkillMentions>[0];
+    readonly message: Parameters<typeof selectedSkillMentions>[0] &
+      Pick<OrchestrationV2ConversationMessage, "attachments">;
     readonly text: string;
   }) {
     const mentions = selectedSkillMentions(input.message);
@@ -120,7 +123,7 @@ export const delegateSelectedSkills = Effect.fn("ProviderSkillDelegation.delegat
       }),
     );
     for (const request of requests) {
-      if (request !== undefined) yield* threads.dispatch(request);
+      if (request !== undefined) yield* dispatchDelegatedTask(request, input.message.attachments);
     }
     const text = Array.from(matchComposerDelegatedSkillMentions(input.text)).reduceRight(
       (text, mention) => text.slice(0, mention.start) + mention.name + text.slice(mention.end),
