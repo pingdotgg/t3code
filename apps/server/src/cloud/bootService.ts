@@ -863,7 +863,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const workingDirectory = yield* HostProcess.WorkingDirectory;
   const isInside = (parent: string, child: string) => {
     const relative = path.relative(parent, child);
-    return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+    return (
+      relative === "" ||
+      (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+    );
   };
   const isHomeOrAbove = (directory: string) => homeDir !== "" && isInside(directory, homeDir);
   // The nearest enclosing repository below home, else the directory itself.

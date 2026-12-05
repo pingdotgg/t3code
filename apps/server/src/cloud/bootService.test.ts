@@ -1843,9 +1843,14 @@ process.disconnect();
       yield* fs.symlink(project, linked);
       const { service } = yield* makeHarness(
         "darwin",
-        ["/opt/homebrew/bin", `${project}/bin`, `${linked}/bin`, `${root}/tools`, "/usr/bin"].join(
-          ":",
-        ),
+        [
+          "/opt/homebrew/bin",
+          `${project}/bin`,
+          `${project}/..tools`,
+          `${linked}/bin`,
+          `${root}/tools`,
+          "/usr/bin",
+        ].join(":"),
         undefined,
         undefined,
         undefined,
