@@ -89,7 +89,7 @@ const sessionReply = (overrides: Partial<JarvisCard> = {}) =>
     id: "card-session",
     kind: "reply",
     title: "Answer for remote config bundle",
-    source: "sezzle-mobile · remote config bundle",
+    source: "example-mobile · remote config bundle",
     options: [
       { label: "Retry on next foreground", description: null, suggested: true },
       { label: "Wait for next start", description: null, suggested: false },
@@ -140,7 +140,7 @@ describe("JarvisProposalCard", () => {
     await using screen = await renderCard(sessionReply());
     const card = screen.getByRole("region", { name: "Session waiting" });
     await expect.element(card).toBeVisible();
-    await expect.element(card.getByText("sezzle-mobile · remote config bundle")).toBeVisible();
+    await expect.element(card.getByText("example-mobile · remote config bundle")).toBeVisible();
     await expect.element(card.getByText("Answer for remote config bundle")).toBeVisible();
     await expect.element(card.getByText("Claude Code")).toBeVisible();
     await expect.element(card.getByText("work:2.1")).toBeVisible();
@@ -325,7 +325,7 @@ describe("JarvisProposalCard", () => {
     await screen.getByRole("button", { name: "Wait for next start", exact: true }).click();
     await screen.getByRole("button", { name: "Ask Jarvis for this answer" }).click();
     expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
-      'About "Answer for remote config bundle" (sezzle-mobile · remote config bundle):\nAnswer "Wait for next start" instead.',
+      'About "Answer for remote config bundle" (example-mobile · remote config bundle):\nAnswer "Wait for next start" instead.',
     );
     expect(testState.runAction).not.toHaveBeenCalled();
   });
@@ -357,7 +357,7 @@ describe("JarvisProposalCard", () => {
     await screen.getByRole("button", { name: "Wait for next start", exact: true }).click();
     await screen.getByRole("button", { name: "Ask Jarvis for this answer" }).click();
     expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
-      'About "Answer for remote config bundle" (sezzle-mobile · remote config bundle):\nAnswer "Wait for next start" instead.\n\nHalf a thought',
+      'About "Answer for remote config bundle" (example-mobile · remote config bundle):\nAnswer "Wait for next start" instead.\n\nHalf a thought',
     );
   });
 
