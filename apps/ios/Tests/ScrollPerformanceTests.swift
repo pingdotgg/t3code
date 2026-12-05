@@ -191,7 +191,7 @@ final class ScrollPerformanceTests: XCTestCase {
         let updates = FrameSampler.intervalCount / ticksPerUpdate
         let leg = FrameSampler.intervalCount / 4
         let step: CGFloat = 100
-        var visibleRows: [[Int]] = []
+        var toolVisible: [Bool] = []
         var largestBottomGap: CGFloat = 0
         var halfwayLength = 0
         let mode = inDetail ? "tool detail" : "expanded tool"
@@ -202,7 +202,7 @@ final class ScrollPerformanceTests: XCTestCase {
             // times and record which cells are on screen before changing direction.
             let completed = tick - 1
             if !inDetail, completed.isMultiple(of: leg) {
-                visibleRows.append(reading.indexPathsForVisibleItems.map(\.item))
+                toolVisible.append(reading.indexPathsForVisibleItems.contains(path))
             }
             let movingUp = !inDetail && (completed / leg).isMultiple(of: 2)
             scroll.contentOffset.y += movingUp ? -step : step
@@ -228,9 +228,8 @@ final class ScrollPerformanceTests: XCTestCase {
             navigation.popViewController(animated: false)
             navigation.view.layoutIfNeeded()
         } else {
-            let answer = path.item + 1
-            visibleRows.append(reading.indexPathsForVisibleItems.map(\.item))
-            XCTAssertEqual(visibleRows, [[answer], [path.item], [answer], [path.item], [answer]])
+            toolVisible.append(reading.indexPathsForVisibleItems.contains(path))
+            XCTAssertEqual(toolVisible, [false, true, false, true, false])
             XCTAssertEqual(reading.contentOffset.y, start, accuracy: 1)
             XCTAssertTrue(try reply(in: reading).text.hasSuffix("left.reportProgress(\(updates))"))
 

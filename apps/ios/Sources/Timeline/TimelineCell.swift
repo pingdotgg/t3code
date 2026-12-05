@@ -86,9 +86,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         body.selectedRange = NSRange(location: 0, length: 0)
         if text?.hasAccessories == true {
             body.updateAccessories([:])
-            body.isHidden = true
-            text = nil
-            item = nil
+            setNeedsLayout()
         }
         if !files.isEmpty {
             updateFiles([])
@@ -97,7 +95,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     }
 
     func configure(header: TimelineRow.Header?, item: TimelineItem?, text: TimelineText?, metrics: TimelineMetrics,
-                   followsEnd: Bool, userExpansion: Bool?) {
+                   waitForFormatting: Bool, userExpansion: Bool?) {
         guard self.item !== item || self.text !== text || self.metrics != metrics || self.header != header || self.userExpansion != userExpansion else { return }
         let fontChanged = self.metrics.category != metrics.category || self.metrics.sizes != metrics.sizes
         let previewsChanged = self.metrics.previews != metrics.previews
@@ -144,14 +142,14 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
             showMatch(nil)
             let selection = self.item?.id == item?.id && previewTop == nil ? body.selectedRange : NSRange(location: 0, length: 0)
             previewTop = nil
-            if let text, self.text?.metrics == text.metrics, let prefix = text.unchangedPrefix, self.text?.revision == prefix.revision,
-               body.textStorage.length >= prefix.length {
-                let removed = NSRange(location: prefix.length, length: body.textStorage.length - prefix.length)
-                let added = NSRange(location: prefix.length, length: text.string.length - prefix.length)
+            if let text, let old = self.text, let length = text.unchangedLength(since: old),
+               body.textStorage.length >= length {
+                let removed = NSRange(location: length, length: body.textStorage.length - length)
+                let added = NSRange(location: length, length: text.string.length - length)
                 body.textStorage.replaceCharacters(in: removed, with: text.string.attributedSubstring(from: added))
             } else if let text {
                 body.attributedText = text.string
-            } else if item?.kind == .assistant, followsEnd || item?.isStreaming == true {
+            } else if item?.kind == .assistant, waitForFormatting || item?.isStreaming == true {
                 // Wait for the first formatted chunk instead of flashing raw Markdown.
                 body.text = ""
             } else {

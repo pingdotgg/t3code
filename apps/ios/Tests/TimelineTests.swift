@@ -69,7 +69,7 @@ final class TimelineTests: XCTestCase {
         let title = "Read /workspace/ios/Sources/Timeline/TimelineViewController.swift"
         let cell = TimelineCell(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
         cell.configure(header: .init(title: title, icon: "terminal", disclosure: false), item: nil, text: nil,
-                       metrics: TimelineMetrics(width: 320, category: .large), followsEnd: false, userExpansion: nil)
+                       metrics: TimelineMetrics(width: 320, category: .large), waitForFormatting: false, userExpansion: nil)
         let button = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UIButton }.first)
         XCTAssertEqual(button.configuration?.titleLineBreakMode, .byTruncatingMiddle)
         XCTAssertEqual(button.accessibilityLabel, title)
@@ -488,11 +488,13 @@ final class TimelineTests: XCTestCase {
             TimelineText(item: TimelineItem(id: "reply", kind: .assistant, text: text), metrics: metrics, previous: live)
         }
         XCTAssertTrue(finish("First.\n\nSecond").string === live.string)
-        XCTAssertEqual(finish("First.\n\nSecond paragraph").unchangedPrefix?.length, live.string.length)
+        XCTAssertEqual(finish("First.\n\nSecond paragraph").unchangedLength(since: live), live.string.length)
         let restyled = finish("First.\n\n**Second**")
         XCTAssertEqual(restyled.string.string, live.string.string)
         XCTAssertFalse(restyled.string === live.string)
-        XCTAssertEqual(restyled.unchangedPrefix?.length, "First.".utf16.count)
+        let next = TimelineText(item: TimelineItem(id: "reply", kind: .assistant, text: "First.\n\n**Second** paragraph"),
+                                metrics: metrics, previous: restyled)
+        XCTAssertEqual(next.unchangedLength(since: live), "First.".utf16.count)
     }
 
     @MainActor

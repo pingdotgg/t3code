@@ -155,6 +155,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         list.contentInsetAdjustmentBehavior = .never
         list.automaticallyAdjustsScrollIndicatorInsets = false
         list.register(TimelineCell.self, forCellWithReuseIdentifier: "message")
+        list.register(TimelineCell.self, forCellWithReuseIdentifier: "tool")
+        list.register(TimelineCell.self, forCellWithReuseIdentifier: "stream")
         list.dataSource = self
         list.delegate = self
         list.translatesAutoresizingMaskIntoConstraints = false
@@ -770,7 +772,18 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { rows.count }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
-        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "message", for: indexPath) as! TimelineCell
+        // Keep TextKit's layout when scrolling back and forth between a long
+        // command and its reply. A collapsed step can expand in the same cell.
+        let row = rows[indexPath.item]
+        let reuse: String
+        if row.range.count == 1, items[row.range.lowerBound].kind == .tool {
+            reuse = "tool"
+        } else if row.body(in: items)?.isStreaming == true {
+            reuse = "stream"
+        } else {
+            reuse = "message"
+        }
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: reuse, for: indexPath) as! TimelineCell
         configure(cell, at: indexPath.item)
         return cell
     }
@@ -798,7 +811,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             header?.enabled = onOpenSender != nil
             cell.openSender = { [weak self] in self?.onOpenSender?(source) }
         }
-        cell.configure(header: header, item: item, text: text, metrics: metrics, followsEnd: followsEnd,
+        cell.configure(header: header, item: item, text: text, metrics: metrics, waitForFormatting: followsEnd || restoring != nil,
                        userExpansion: row.userExpansion(in: items, metrics: metrics, text: text))
         if text == nil || text?.hasAccessories == true { updateViewport(cell, at: index) }
         cell.showMatch(item?.id == match?.id ? match?.range : nil)

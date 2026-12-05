@@ -47,7 +47,14 @@ final class TimelineText {
     private let accessories: [AccessoryLine]
     var hasAccessories: Bool { !accessories.isEmpty }
     let size: CGSize
-    let unchangedPrefix: (revision: UInt64, length: Int)?
+    // A cell can scroll out and come back several updates later. Keep just
+    // the common lengths, so TextKit can reuse its layout across missed updates.
+    private let prefixes: [(revision: UInt64, length: Int)]
+
+    func unchangedLength(since old: TimelineText) -> Int? {
+        guard metrics == old.metrics else { return nil }
+        return prefixes.first { $0.revision == old.revision }?.length
+    }
     private let liveLayout: TextMeasurement?
 
     // Keep only geometry for a return fold. Never pin a second formatted
@@ -87,7 +94,7 @@ final class TimelineText {
             if previous.metrics == metrics {
                 size = previous.size
                 accessories = previous.accessories
-                unchangedPrefix = nil
+                prefixes = previous.extendingPrefixes(to: string.length)
                 liveLayout = item.isStreaming ? reusable : nil
                 return
             }
@@ -95,13 +102,17 @@ final class TimelineText {
             string = rendered
         }
         if let previous, previous.metrics == metrics, let length = Self.stablePrefix(previous.string, string) {
-            unchangedPrefix = (previous.revision, length)
+            prefixes = previous.extendingPrefixes(to: length)
         } else {
-            unchangedPrefix = nil
+            prefixes = []
         }
         let layout = reusable ?? TextMeasurement(width: width)
-        (size, accessories) = layout.measure(string, previous: previous?.string, prefix: unchangedPrefix?.length)
+        (size, accessories) = layout.measure(string, previous: previous?.string, prefix: prefixes.first?.length)
         liveLayout = item.isStreaming ? layout : nil
+    }
+
+    private func extendingPrefixes(to length: Int) -> [(revision: UInt64, length: Int)] {
+        [(revision, length)] + prefixes.prefix(15).map { ($0.revision, min(length, $0.length)) }
     }
 
     // TextKit gives us the lines in reading order. A jump into a long reply

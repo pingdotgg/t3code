@@ -56,7 +56,7 @@ final class ReadingSettingsTests: XCTestCase {
             let live = TimelineText(item: item, metrics: metrics, previous: previous)
             let settled = ChatMarkdown.render(source, width: metrics.width, interactive: true, sizes: sizes)
             XCTAssertEqual(live.string, settled)
-            XCTAssertNil(live.unchangedPrefix)
+            if let previous { XCTAssertNil(live.unchangedLength(since: previous)) }
             XCTAssertEqual(live.size, TimelineText(item: item, metrics: metrics).size)
             let code = sizes.code ?? sizes.text * 0.88
             for (word, size) in [("Intro", sizes.text), ("inline", code), ("let value", code)] {
