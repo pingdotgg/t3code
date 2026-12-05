@@ -443,7 +443,10 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       if (/^(?:volta-shim|mise|aqua-proxy)(?:\.exe)?$/iu.test(path.basename(realExecutablePath)))
         return "launcher";
       if (platform === "win32") {
-        if (path.extname(realExecutablePath).toLowerCase() !== ".exe") return "launcher";
+        const executableExtension = path.extname(realExecutablePath).toLowerCase();
+        // cmd.exe re-parses a batch shim's %*, which breaks the quoted -c overrides managed launches pass.
+        if (executableExtension === ".cmd" || executableExtension === ".bat") return null;
+        if (executableExtension !== ".exe") return "launcher";
         for (const extension of [".bunx", ".shim"]) {
           const marker = yield* fs
             .stat(realExecutablePath.slice(0, -4) + extension)
