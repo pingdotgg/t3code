@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
   extractInlineCodeSpans,
+  inlineCodeWrittenPaths,
   extractMarkdownLinkHrefs,
   resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
@@ -110,6 +111,16 @@ describe("parseMarkdownFileLink", () => {
       line: 42,
       endLine: 64,
     });
+  });
+});
+
+describe("inlineCodeWrittenPaths", () => {
+  it("keeps inline-code paths under a folder, except a Markdown link's destination", () => {
+    expect([
+      ...inlineCodeWrittenPaths(
+        "`avatars/u1.webp`, `lib.rs`, `C:\\repo\\a.ts`, `docs/stack.md` and [stack](docs/stack.md).",
+      ),
+    ]).toEqual(["avatars/u1.webp", "C:\\repo\\a.ts"]);
   });
 });
 

@@ -5,6 +5,7 @@ import {
   extractMarkdownLinkHrefs,
   INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFilePathCandidate,
+  inlineCodeWrittenPaths,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
@@ -146,7 +147,8 @@ const fileLinksByColor = new Map<string, (markdown: string) => string>();
 
 /**
  * The document's file links as pills of their file name and icon, like apps/mobile's
- * useEnrichedLinkVariants: the per-document `linksJson` of the native view. Source control host
+ * useEnrichedLinkVariants: the per-document `linksJson` of the native view. An inline-code path
+ * under a folder keeps the text it was written with. Source control host
  * links are style-wide variants (markdownStyle.ts), so they need nothing here.
  */
 export function markdownLinksJson(markdown: string, fileColor: string): string {
@@ -154,6 +156,7 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
   if (compute === undefined) {
     compute = cached((text) => {
       const entries = [];
+      const writtenPaths = inlineCodeWrittenPaths(text);
       for (const url of linkUrls(text)) {
         const href = normalizeMarkdownLinkDestination(url);
         const target =
@@ -163,7 +166,10 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
           url,
           color: fileColor,
           icon: `file-icons/pierre_${resolveMarkdownFileIcon(target.path)}.png`,
-          pill: { label: fileLinkLabel(target, new Map()), ...PILL },
+          // Without a pill the link keeps its own text and wraps, where a pill is one line.
+          ...(writtenPaths.has(url)
+            ? {}
+            : { pill: { label: fileLinkLabel(target, new Map()), ...PILL } }),
         });
       }
       return entries.length === 0 ? "" : JSON.stringify(entries);

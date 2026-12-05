@@ -684,6 +684,22 @@ export function extractInlineCodeSpans(text: string): string[] {
 }
 
 /**
+ * Inline-code spans that name something under a folder and are not also a Markdown link's
+ * destination. A client that cannot ask whether the file exists shows these as written: a
+ * file-name label would drop the folder of a path that may not be in the workspace at all.
+ */
+export function inlineCodeWrittenPaths(markdown: string): ReadonlySet<string> {
+  const paths = new Set<string>();
+  for (const span of extractInlineCodeSpans(markdown)) {
+    if (span.includes("/") || span.includes("\\")) paths.add(span);
+  }
+  if (paths.size > 0 && markdown.includes("](")) {
+    for (const href of extractMarkdownLinkHrefs(markdown)) paths.delete(href);
+  }
+  return paths;
+}
+
+/**
  * Visits text and code lines. Blockquotes and list items are tracked line by line as
  * CommonMark nests them, because a fence closes only at its own container's indentation and ends
  * with that container. A full parse would be exact but costs about 100x this scan, which runs on

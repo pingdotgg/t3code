@@ -740,6 +740,15 @@ private constructor(
                 end,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
               )
+            } else if (variant != null) {
+              sb.append(codeText)
+              val end = sb.length
+              sb.setSpan(
+                MarkdownLinkSpan(variant.url, variant.color ?: style.linkColor, style.linkUnderline),
+                start,
+                end,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+              )
             } else {
               sb.append(' ').append(codeText).append(' ')
               val end = sb.length
