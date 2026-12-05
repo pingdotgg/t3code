@@ -1,0 +1,231 @@
+import { assert, it } from "@effect/vitest";
+import {
+  McpServerName,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
+import * as McpGateway from "../mcp/McpGateway.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as McpSignIn from "./McpSignIn.ts";
+
+const threadId = ThreadId.make("thread-a");
+const providerThreadId = ProviderThreadId.make("provider-thread-a");
+const providerSessionId = ProviderSessionId.make("provider-session-a");
+const claude = ProviderInstanceId.make("claudeAgent");
+const input = { threadId, providerThreadId, server: McpServerName.make("logs") };
+
+const harness = (options: {
+  readonly enabled: boolean;
+  /** T3's discovery finds no OAuth sign-in for the server. */
+  readonly t3CantSignIn?: boolean;
+  /** T3 refused where the server sends its sign-in. */
+  readonly untrusted?: boolean;
+  /** Settings no longer have the server the route was recorded for. */
+  readonly removed?: boolean;
+  /** The thread's session already reaches the server through the gateway. */
+  readonly routed?: boolean;
+  /** The provider can't connect a server again in its live session. */
+  readonly noReconnect?: boolean;
+  readonly busy?: boolean;
+  /** Another thread still works on the shared provider session. */
+  readonly othersWorking?: boolean;
+}) => {
+  const calls = {
+    t3Completed: [] as Array<string>,
+    native: [] as Array<string>,
+    released: 0,
+    reconnected: [] as Array<string>,
+  };
+  const layer = McpSignIn.layer.pipe(
+    Layer.provide(
+      Layer.mock(McpGateway.McpGateway)({
+        routes: () => Effect.succeed(options.routed === true),
+        signInTarget: (_thread, providerInstanceId, name) =>
+          Effect.succeed(
+            name === "logs" && providerInstanceId === claude
+              ? {
+                  name: McpServerName.make("logs"),
+                  transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
+                }
+              : undefined,
+          ),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(McpClientOAuth.McpClientOAuth)({
+        start: (server) =>
+          options.t3CantSignIn || options.untrusted
+            ? Effect.fail(
+                new McpClientOAuth.McpClientOAuthError({
+                  server: server.name,
+                  detail: options.untrusted
+                    ? "logs sends its sign-in to a server it doesn't trust."
+                    : "logs doesn't offer an OAuth sign-in.",
+                  ...(options.untrusted ? { untrusted: true } : {}),
+                }),
+              )
+            : Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
+        complete: (_server, callbackUrl) =>
+          Effect.sync(() => void calls.t3Completed.push(callbackUrl)),
+      }),
+    ),
+    Layer.provide(
+      ServerSettings.ServerSettingsService.layerTest({
+        mcpGatewayEnabled: options.enabled,
+        mcpServers: options.removed
+          ? {}
+          : {
+              logs: {
+                enabled: true,
+                transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
+              },
+            },
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        getThreadShell: () =>
+          Effect.succeed({ projectId: null, toolOverrides: undefined } as never),
+        getThreadRecords: () =>
+          Effect.succeed({ runtimeRequests: [], providerThreads: [] } as never),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        getThreadRecords: () =>
+          Effect.succeed({
+            providerThreads: [
+              { id: providerThreadId, providerSessionId, providerInstanceId: claude },
+            ],
+          } as never),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+        get: () =>
+          Effect.succeedSome({
+            mcpSignIn: {
+              start: () =>
+                Effect.sync(() => {
+                  calls.native.push("start");
+                  return { authorizationUrl: "https://agent.example/authorize" };
+                }),
+              complete: () => Effect.sync(() => void calls.native.push("complete")),
+              ...(options.noReconnect
+                ? {}
+                : {
+                    reconnect: ({ server }: { server: string }) =>
+                      Effect.sync(() => void calls.reconnected.push(server)),
+                  }),
+            },
+          } as never),
+        isLive: () => Effect.succeed(true),
+        otherWorkingThreads: () =>
+          Effect.succeed(options.othersWorking ? [ThreadId.make("thread-b")] : []),
+        releaseUnlessBusy: (release) =>
+          Effect.gen(function* () {
+            if (options.busy === true || (yield* release.keepIf ?? Effect.succeed(false))) {
+              return false;
+            }
+            calls.released += 1;
+            return true;
+          }),
+      }),
+    ),
+  );
+  return { calls, signIn: McpSignIn.McpSignIn.pipe(Effect.provide(layer)) };
+};
+
+const callbackUrl = "http://127.0.0.1:4000/callback?code=c";
+
+it.effect("signs a gateway server in through T3, then reopens the idle agent through it", () =>
+  Effect.gen(function* () {
+    const { calls, signIn } = harness({ enabled: true });
+    const service = yield* signIn;
+    const started = yield* service.start(input);
+    assert.strictEqual(started.authorizationUrl, "https://logs.example/authorize");
+    yield* service.complete({ ...input, callbackUrl });
+    assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+    assert.deepStrictEqual(calls.native, []);
+    assert.strictEqual(calls.released, 1);
+  }),
+);
+
+it.effect("keeps the agent's own sign-in when Labs is off or T3 can't sign the server in", () =>
+  Effect.gen(function* () {
+    for (const options of [{ enabled: false }, { enabled: true, t3CantSignIn: true }]) {
+      const { calls, signIn } = harness(options);
+      const service = yield* signIn;
+      const started = yield* service.start(input);
+      assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
+      yield* service.complete({ ...input, callbackUrl });
+      assert.deepStrictEqual(calls.native, ["start", "complete"]);
+      assert.deepStrictEqual(calls.t3Completed, []);
+      assert.strictEqual(calls.released, 0);
+    }
+  }),
+);
+
+it.effect("finishes a sign-in only with the owner that started it", () =>
+  Effect.gen(function* () {
+    // Without a T3 start, a pasted address goes to the agent, never to T3's OAuth.
+    const unstarted = harness({ enabled: true });
+    yield* (yield* unstarted.signIn).complete({ ...input, callbackUrl });
+    assert.deepStrictEqual(unstarted.calls.t3Completed, []);
+    assert.deepStrictEqual(unstarted.calls.native, ["complete"]);
+  }),
+);
+
+it.effect("never falls back to the agent when T3 refused to trust the sign-in server", () =>
+  Effect.gen(function* () {
+    const { calls, signIn } = harness({ enabled: true, untrusted: true });
+    const error = yield* Effect.flip((yield* signIn).start(input));
+    assert.include(error.detail, "doesn't trust");
+    assert.deepStrictEqual(calls.native, []);
+  }),
+);
+
+it.effect("checks the server against current settings, and spares a session already routed", () =>
+  Effect.gen(function* () {
+    // Removed since the route was recorded: T3 no longer signs it in; the agent's own card does.
+    const removed = harness({ enabled: true, removed: true });
+    const started = yield* (yield* removed.signIn).start(input);
+    assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
+
+    // A lost grant on a routed server: the same live session connects it again.
+    const routed = harness({ enabled: true, routed: true });
+    const service = yield* routed.signIn;
+    yield* service.start(input);
+    yield* service.complete({ ...input, callbackUrl });
+    assert.deepStrictEqual(routed.calls.t3Completed, [callbackUrl]);
+    assert.deepStrictEqual(routed.calls.reconnected, ["logs"]);
+    assert.strictEqual(routed.calls.released, 0);
+
+    // A provider that can't reconnect in place reopens the session instead.
+    const reopening = harness({ enabled: true, routed: true, noReconnect: true });
+    const other = yield* reopening.signIn;
+    yield* other.start(input);
+    yield* other.complete({ ...input, callbackUrl });
+    assert.strictEqual(reopening.calls.released, 1);
+  }),
+);
+
+it.effect("keeps a provider session another thread still works on", () =>
+  Effect.gen(function* () {
+    const { calls, signIn } = harness({ enabled: true, othersWorking: true });
+    const service = yield* signIn;
+    yield* service.start(input);
+    yield* service.complete({ ...input, callbackUrl });
+    assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+    assert.strictEqual(calls.released, 0);
+  }),
+);
