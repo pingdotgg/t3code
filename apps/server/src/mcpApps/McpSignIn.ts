@@ -552,7 +552,7 @@ const make = Effect.gen(function* () {
     const status = yield* oauth.value
       .status(server)
       .pipe(Effect.timeoutOption(GATEWAY_STATUS_WAIT), Effect.map(Option.getOrUndefined));
-    if (status === "signedOut") yield* announceSignIn(input.threadId, input.name);
+    if (status === "signedOut") yield* announceSignIn(input.threadId, input.name, true);
   });
 
   return McpSignIn.of({

@@ -13,9 +13,8 @@ import { useMcpSignInDialog } from "./McpSignInDialog";
 import { WorkLogRow } from "./WorkLog";
 
 /**
- * An MCP server an agent needs signed in, as a card with the server's icon and address. Once
- * signed in it settles into a quiet row. The agent keeps the credential, or T3 does when the Labs
- * MCP gateway serves the server.
+ * The sign-in that finishes a server an agent just added for the user: a card with the server's
+ * icon and address, settling into a quiet row once T3 holds the sign-in.
  */
 export function McpSignInCard({
   environmentId,

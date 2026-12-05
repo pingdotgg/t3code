@@ -261,7 +261,8 @@ const toolsHarness = (enabled: boolean, options: { readonly signOutFails?: boole
             Effect.sync(() => {
               for (const event of input.events) {
                 if (event.type === "turn-item.updated" && event.payload.type === "system_notice") {
-                  calls.notices.push(event.payload.mcpSignIn?.server ?? "");
+                  const signIn = event.payload.mcpSignIn;
+                  calls.notices.push(`${signIn?.server}${signIn?.requested ? " (requested)" : ""}`);
                 }
               }
               return [] as never;
@@ -460,7 +461,7 @@ it.effect("asks an agent's thread to sign in to a server it adds, and forgets on
         transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
       },
     });
-    assert.deepStrictEqual(calls.notices, ["logs"]);
+    assert.deepStrictEqual(calls.notices, ["logs (requested)"]);
 
     yield* service.gatewaySignInStart({ server: McpServerName.make("logs") });
     yield* service.gatewaySignInComplete({ server: McpServerName.make("logs"), callbackUrl });

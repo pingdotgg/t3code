@@ -14,11 +14,12 @@ export const makeAnnounceSignIn = (deps: {
 }) => {
   const { projections, eventSink, ids } = deps;
   /**
-   * Shows the thread a Sign in card for a server T3 holds no usable grant for. The agent's
-   * own client never sees the upstream, so only T3 can ask; once per run.
+   * Shows the thread a Sign in notice for a server T3 holds no usable grant for. The agent's
+   * own client never sees the upstream, so only T3 can ask; once per run. `requested` marks
+   * the sign-in that finishes a server an agent just added for the user.
    */
   return Effect.fn("McpGateway.announceSignIn")(
-    function* (threadId: ThreadId, server: string) {
+    function* (threadId: ThreadId, server: string, requested?: boolean) {
       const records = yield* projections.getThreadRecords(threadId, ["runs"]);
       const run = records.runs.findLast(
         (candidate) =>
@@ -27,7 +28,8 @@ export const makeAnnounceSignIn = (deps: {
       );
       if (run === undefined) return;
       const now = yield* DateTime.now;
-      const commandId = CommandId.make(`command:mcp-gateway:sign-in:${run.id}:${server}`);
+      const kind = requested ? "requested-sign-in" : "sign-in";
+      const commandId = CommandId.make(`command:mcp-gateway:${kind}:${run.id}:${server}`);
       yield* eventSink.write({
         events: [
           {
@@ -41,7 +43,7 @@ export const makeAnnounceSignIn = (deps: {
             payload: {
               id: ids.derive.runSignalTurnItem({
                 runId: run.id,
-                signal: `mcp-gateway-sign-in:${server}`,
+                signal: `mcp-gateway-${kind}:${server}`,
               }),
               threadId,
               runId: run.id,
@@ -53,19 +55,21 @@ export const makeAnnounceSignIn = (deps: {
               // EventSink allocates the real position.
               ordinal: 0,
               status: "completed",
-              title: `MCP server ${server} needs a sign-in`,
+              title: requested ? `Sign in to ${server}` : `MCP server ${server} needs a sign-in`,
               startedAt: now,
               completedAt: now,
               updatedAt: now,
               type: "system_notice",
-              message: `Sign in to ${server} in T3 Code for the agent to use it.`,
-              mcpSignIn: { server },
+              message: requested
+                ? `Sign in to ${server} to finish setting it up.`
+                : `Sign in to ${server} in T3 Code for the agent to use it.`,
+              mcpSignIn: requested ? { server, requested: true } : { server },
             },
           },
         ],
       });
     },
-    (effect, threadId, server) =>
+    (effect, threadId: ThreadId, server: string, _requested?: boolean) =>
       effect.pipe(
         Effect.catch((cause) =>
           Effect.logWarning("mcp-gateway.sign-in-notice-failed", {
