@@ -34,7 +34,8 @@ final class ScrollPerformanceTests: XCTestCase {
         let list = try XCTUnwrap(timeline.scrollView as? UICollectionView)
         timeline.scrollViewWillBeginDragging(list)
         let start = list.contentOffset.y
-        await sampleFrames("display link", scene: scene) { frame in
+        await sampleFrames("display link", scene: scene) { tick in
+            let frame = tick - 1
             list.contentOffset.y -= 36
             if frame.isMultiple(of: 24) {
                 items.append(TimelineItem(id: "step\(frame)", kind: .tool, title: "Read file", text: "Done"))
@@ -80,15 +81,16 @@ final class ScrollPerformanceTests: XCTestCase {
         let initial = bodies.map { $0.textStorage.length }
         var expected = left.scrollView.contentOffset.y
         left.scrollViewWillBeginDragging(left.scrollView)
+        var halfway: [Int] = []
         await sampleFrames("two streaming code panes", scene: scene) { frame in
-            guard frame > 0 else { return }
             expected -= 36
             left.scrollView.contentOffset.y -= 36
             if frame.isMultiple(of: 6) { publish(frame) }
             if frame == FrameSampler.intervalCount / 2 {
-                for (body, length) in zip(bodies, initial) { XCTAssertGreaterThan(body.textStorage.length, length) }
+                halfway = bodies.map { $0.textStorage.length }
             }
         }
+        for (length, start) in zip(halfway, initial) { XCTAssertGreaterThan(length, start) }
         await drain(left)
         await drain(right)
         XCTAssertEqual(left.scrollView.contentOffset.y, expected, accuracy: 1)
@@ -102,6 +104,16 @@ final class ScrollPerformanceTests: XCTestCase {
 
     @MainActor
     func testScrollExpandedToolWhileBothLongThreadsStreamCode() async throws {
+        try await scrollTool(inDetail: false)
+    }
+
+    @MainActor
+    func testScrollToolDetailWhileBothLongThreadsStreamCode() async throws {
+        try await scrollTool(inDetail: true)
+    }
+
+    @MainActor
+    private func scrollTool(inDetail: Bool) async throws {
         let key = "chat.toolVisibility"
         let old = UserDefaults.standard.string(forKey: key)
         UserDefaults.standard.set(ToolVisibility.showAll.rawValue, forKey: key)
@@ -110,13 +122,16 @@ final class ScrollPerformanceTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true }
         let left = TimelineViewController(), right = TimelineViewController()
-        mount([left, right], in: window, size: CGSize(width: 866, height: 460))
+        let navigation = UINavigationController(rootViewController: left)
+        mount([navigation, right], in: window, size: CGSize(width: 866, height: 460))
         let reading = try XCTUnwrap(left.scrollView as? UICollectionView)
         let following = try XCTUnwrap(right.scrollView as? UICollectionView)
 
         let history = Self.history(turns: 1_000)
         let lines = (0..<1_500).map { "Passed ReportTests.testExport\($0) (0.003 seconds)" }
-        let tool = TimelineItem(id: "tests", kind: .tool, title: "Run report tests", text: lines.joined(separator: "\n"))
+        let log = lines.joined(separator: "\n")
+        let tool = TimelineItem(id: "tests", kind: .tool, title: "Run report tests", text: inDetail ? "swift test" : log,
+                                raw: inDetail ? ["type": "command_execution", "outputOmitted": true] : [:])
         let code = (0..<300).map { "    reports.append(Report(id: \($0)))" }
         let prefix = "Here is the catalog.\n\n~~~swift\n" + code.joined(separator: "\n")
         let order = UUID()
@@ -128,65 +143,116 @@ final class ScrollPerformanceTests: XCTestCase {
             items[items.count - 1] = TimelineItem(id: last.id, kind: .assistant, text: text, isStreaming: true)
             pane.display(items, order: order)
         }
-        func reply(in list: UICollectionView) throws -> UITextView {
-            let path = IndexPath(item: list.numberOfItems(inSection: 0) - 1, section: 0)
+        func body(in list: UICollectionView, at path: IndexPath) throws -> UITextView {
             let cell = try XCTUnwrap(list.cellForItem(at: path))
-            return try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UITextView }.first)
+            let text = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UITextView }.first)
+            XCTAssertNotNil(text.window)
+            XCTAssertFalse(text.isHidden)
+            return text
+        }
+        func reply(in list: UICollectionView) throws -> UITextView {
+            try body(in: list, at: IndexPath(item: list.numberOfItems(inSection: 0) - 1, section: 0))
         }
         left.display(leftItems, order: order)
         right.display(rightItems, order: order)
         await drain(left)
-        left.jumpToMessage(tool.id)
-        await drain(left)
         await drain(right)
         let path = IndexPath(item: reading.numberOfItems(inSection: 0) - 2, section: 0)
-        let collapsed = try XCTUnwrap(reading.cellForItem(at: path) as? TimelineCell)
-        collapsed.activate?()
-        await drain(left)
-        let frame = try XCTUnwrap(reading.layoutAttributesForItem(at: path)).frame
-        // Read across the tool/reply boundary so both code blocks stay close enough to render.
-        left.scrollViewWillBeginDragging(reading)
-        reading.contentOffset.y = frame.maxY - reading.bounds.height / 2
-        await drain(left)
-        let cell = try XCTUnwrap(reading.cellForItem(at: path))
-        let output = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UITextView }.first)
-        XCTAssertEqual(output.textStorage.length, tool.text.utf16.count)
+        let scroll: UIScrollView
+        if inDetail {
+            let detail = TimelineToolController(item: tool) { _ in ["output": .string(log)] }
+            let text = try XCTUnwrap(detail.view as? UITextView)
+            let length = log.utf16.count
+            let loaded = expectation(forNotification: NSTextStorage.didProcessEditingNotification, object: text.textStorage) {
+                (($0.object as? NSTextStorage)?.length ?? 0) >= length
+            }
+            navigation.pushViewController(detail, animated: false)
+            await fulfillment(of: [loaded], timeout: 5)
+            navigation.view.layoutIfNeeded()
+            XCTAssertTrue(text.text.hasSuffix(log))
+            XCTAssertNotNil(text.window)
+            scroll = text
+        } else {
+            left.jumpToMessage(tool.id)
+            await drain(left)
+            try XCTUnwrap(reading.cellForItem(at: path) as? TimelineCell).activate?()
+            await drain(left)
+            let frame = try XCTUnwrap(reading.layoutAttributesForItem(at: path)).frame
+            left.scrollViewWillBeginDragging(reading)
+            reading.contentOffset.y = frame.maxY + 1_500
+            await drain(left)
+            scroll = reading
+        }
+
         let tail = try reply(in: following)
-        let start = reading.contentOffset.y
+        let initialLength = tail.textStorage.length
+        let start = scroll.contentOffset.y
         let ticksPerUpdate = 6
         let updates = FrameSampler.intervalCount / ticksPerUpdate
-        let halfway = FrameSampler.intervalCount / 2
-        var previous = NSNotFound
-        let name = "scroll expanded tool (\(history.count) history items per pane, \(lines.count) output lines, " +
-            "\(tool.text.utf8.count) bytes, \(code.count) initial Swift lines and \(updates) updates per pane)"
+        let leg = FrameSampler.intervalCount / 4
+        let step: CGFloat = 100
+        var visibleRows: [[Int]] = []
+        var largestBottomGap: CGFloat = 0
+        var halfwayLength = 0
+        let mode = inDetail ? "tool detail" : "expanded tool"
+        let name = "scroll \(mode) (\(history.count) history items per pane, \(lines.count) output lines, " +
+            "\(log.utf8.count) bytes, \(code.count) initial Swift lines and \(updates) updates per pane, \(Int(step)) pt/tick)"
         await sampleFrames(name, scene: scene) { tick in
-            if tick > 0 { reading.contentOffset.y += tick <= halfway ? -8 : 8 }
-            if tick > 0, tick.isMultiple(of: ticksPerUpdate) {
+            // The detail moves down continuously. Inline, cross the boundary four
+            // times and record which cells are on screen before changing direction.
+            let completed = tick - 1
+            if !inDetail, completed.isMultiple(of: leg) {
+                visibleRows.append(reading.indexPathsForVisibleItems.map(\.item))
+            }
+            let movingUp = !inDetail && (completed / leg).isMultiple(of: 2)
+            scroll.contentOffset.y += movingUp ? -step : step
+            if tick.isMultiple(of: ticksPerUpdate) {
+                largestBottomGap = max(largestBottomGap, abs(following.contentOffset.y + following.bounds.height
+                    - following.contentSize.height - following.adjustedContentInset.bottom))
                 publish(tick / ticksPerUpdate, to: left, items: &leftItems)
                 publish(tick / ticksPerUpdate, to: right, items: &rightItems)
             }
-            guard tick.isMultiple(of: 30) else { return }
-            XCTAssertEqual(reading.contentOffset.y, start - CGFloat(min(tick, 2 * halfway - tick) * 8), accuracy: 1)
-            XCTAssertTrue(reading.cellForItem(at: path) === cell)
-            XCTAssertFalse(output.isHidden)
-            let (_, visible) = self.viewport(of: output, in: reading)
-            XCTAssertTrue(output.textStorage.mutableString.substring(with: visible).contains("Passed ReportTests.testExport"))
-            if tick <= halfway { XCTAssertLessThan(visible.location, previous) }
-            else { XCTAssertGreaterThan(visible.location, previous) }
-            previous = visible.location
-            XCTAssertEqual(following.contentOffset.y + following.bounds.height,
-                           following.contentSize.height + following.adjustedContentInset.bottom, accuracy: 1)
-            let (_, range) = self.viewport(of: tail, in: following)
-            let text = tail.textStorage.mutableString.substring(with: range)
-            XCTAssertNotNil(tail.window)
-            XCTAssertFalse(tail.isHidden)
-            XCTAssertTrue(text.contains("reports.append(") || text.contains("right.reportProgress("))
+            if tick == FrameSampler.intervalCount / 2 { halfwayLength = tail.textStorage.length }
         }
         await drain(left)
         await drain(right)
-        XCTAssertEqual(reading.contentOffset.y, start, accuracy: 1)
-        XCTAssertTrue(try reply(in: reading).text.hasSuffix("left.reportProgress(\(updates))"))
-        left.scrollToBottom(animated: false)
+        XCTAssertGreaterThan(halfwayLength, initialLength)
+        XCTAssertLessThanOrEqual(largestBottomGap, 1)
+        if inDetail {
+            let text = try XCTUnwrap(scroll as? UITextView)
+            XCTAssertGreaterThan(text.contentOffset.y - start, 30 * text.bounds.height)
+            let middle = try XCTUnwrap(text.closestPosition(to: CGPoint(x: text.bounds.midX, y: text.bounds.midY)))
+            let offset = text.offset(from: text.beginningOfDocument, to: middle)
+            let line = text.textStorage.mutableString.lineRange(for: NSRange(location: offset, length: 0))
+            XCTAssertTrue(text.textStorage.mutableString.substring(with: line).contains("Passed ReportTests.testExport"))
+            navigation.popViewController(animated: false)
+            navigation.view.layoutIfNeeded()
+        } else {
+            let answer = path.item + 1
+            visibleRows.append(reading.indexPathsForVisibleItems.map(\.item))
+            XCTAssertEqual(visibleRows, [[answer], [path.item], [answer], [path.item], [answer]])
+            XCTAssertEqual(reading.contentOffset.y, start, accuracy: 1)
+            XCTAssertTrue(try reply(in: reading).text.hasSuffix("left.reportProgress(\(updates))"))
+
+            // Glyph queries force layout. Check the visible lines after timing.
+            let boundary = try XCTUnwrap(reading.layoutAttributesForItem(at: path)).frame.maxY
+            let near = reading.bounds.height / 2
+            var positions: [Int] = []
+            var first: UITextView?
+            for distance in [near, 3_000, near] {
+                reading.contentOffset.y = boundary - distance
+                await drain(left)
+                let output = try body(in: reading, at: path)
+                if let first { XCTAssertTrue(output === first) } else { first = output }
+                XCTAssertEqual(output.textStorage.length, log.utf16.count)
+                let (_, visible) = viewport(of: output, in: reading)
+                XCTAssertTrue(output.textStorage.mutableString.substring(with: visible).contains("Passed ReportTests.testExport"))
+                positions.append(visible.location)
+            }
+            XCTAssertLessThan(positions[1], positions[0])
+            XCTAssertEqual(positions[2], positions[0])
+            left.scrollToBottom(animated: false)
+        }
         await drain(left)
         for (name, list) in [("left", reading), ("right", following)] {
             XCTAssertEqual(list.contentOffset.y + list.bounds.height,
@@ -201,10 +267,7 @@ final class ScrollPerformanceTests: XCTestCase {
     private func sampleFrames(_ name: String, scene: UIWindowScene, update: @escaping (Int) -> Void) async {
         let count = FrameSampler.intervalCount
         let finished = expectation(description: name)
-        let sampler = FrameSampler { frame in
-            update(frame)
-            if frame == count { finished.fulfill() }
-        }
+        let sampler = FrameSampler(update: update, finished: finished)
         let link = CADisplayLink(target: sampler, selector: #selector(FrameSampler.tick))
         let rate = Float(scene.screen.maximumFramesPerSecond)
         link.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, rate), maximum: rate, preferred: rate)
@@ -215,17 +278,24 @@ final class ScrollPerformanceTests: XCTestCase {
         guard sampler.intervals.count == count else { return }
         let display = sampler.intervals.map { $0.display }.sorted()
         let callbacks = sampler.intervals.map { $0.callbacks }.sorted()
+        let updates = sampler.intervals.map { $0.update }.sorted()
         let middle = (count - 1) / 2
-        func report(_ label: String, _ values: [Double]) -> String {
-            let slow = values.count { $0 > values[middle] * 1.5 }
-            return String(format: "Timeline \(name) (\(count) \(label)) ms p50 %.3f p95 %.3f max %.3f, \(slow) above 1.5× median",
-                          values[middle], values[(count * 95 - 1) / 100], values[count - 1])
+        let budget = display[middle]
+        let slow = budget * 1.5
+        func report(_ label: String, _ values: [Double], above limit: Double) -> String {
+            let total = values.count { $0 > limit }
+            return String(format: "Timeline \(name) (\(count) \(label)) ms p50 %.3f p95 %.3f p99 %.3f max %.3f, \(total) above %.3f ms",
+                          values[middle], values[(count * 95 - 1) / 100], values[(count * 99 - 1) / 100], values[count - 1], limit)
         }
-        var summary = report("display-link intervals", display) + "\n" + report("callback intervals", callbacks)
-        for (frame, interval) in sampler.intervals.enumerated() {
-            guard interval.display > display[middle] * 1.5 || interval.callbacks > callbacks[middle] * 1.5 else { continue }
-            summary += String(format: "\nTimeline frames \(frame) to \(frame + 1) ms display %.3f, callback starts %.3f, synchronous update \(frame) %.3f",
-                              interval.display, interval.callbacks, interval.update)
+        var summary = report("display-link intervals", display, above: slow)
+        summary += "\n" + report("callback intervals", callbacks, above: slow)
+        summary += "\n" + report("synchronous updates", updates, above: budget)
+        let epoch = Date().timeIntervalSince1970 - CACurrentMediaTime()
+        for (index, interval) in sampler.intervals.enumerated() {
+            guard interval.display > slow || interval.callbacks > slow || interval.update > budget else { continue }
+            let frame = index + 1
+            summary += String(format: "\nTimeline frames \(frame) to \(frame + 1) ms display %.3f, callback starts %.3f, synchronous update \(frame) %.3f, callback start unix %.6f media %.6f",
+                              interval.display, interval.callbacks, interval.update, epoch + interval.start, interval.start)
         }
         print(summary)
         let attachment = XCTAttachment(string: summary)
@@ -239,26 +309,35 @@ final class ScrollPerformanceTests: XCTestCase {
     private final class FrameSampler: NSObject {
         static let intervalCount = 180
         private let update: (Int) -> Void
+        private let finished: XCTestExpectation
         private var last: (timestamp: CFTimeInterval, start: CFTimeInterval, update: CFTimeInterval)?
-        var intervals: [(display: Double, callbacks: Double, update: Double)] = []
+        var intervals: [(start: Double, display: Double, callbacks: Double, update: Double)] = []
 
-        init(update: @escaping (Int) -> Void) { self.update = update }
+        init(update: @escaping (Int) -> Void, finished: XCTestExpectation) {
+            self.update = update
+            self.finished = finished
+        }
 
         @objc func tick(_ link: CADisplayLink) {
             let start = CACurrentMediaTime()
             let timestamp = link.timestamp
             if let last {
-                intervals.append(((timestamp - last.timestamp) * 1000, (start - last.start) * 1000, last.update * 1000))
+                intervals.append((last.start, (timestamp - last.timestamp) * 1000, (start - last.start) * 1000, last.update * 1000))
+            }
+            // The last callback closes the interval for the final update.
+            if intervals.count == Self.intervalCount {
+                link.invalidate()
+                finished.fulfill()
+                return
             }
             let beforeUpdate = CACurrentMediaTime()
-            update(intervals.count)
+            update(intervals.count + 1)
             last = (timestamp, start, CACurrentMediaTime() - beforeUpdate)
-            if intervals.count == Self.intervalCount { link.invalidate() }
         }
     }
 
     @MainActor
-    private func mount(_ panes: [TimelineViewController], in window: UIWindow, size: CGSize) {
+    private func mount(_ panes: [UIViewController], in window: UIWindow, size: CGSize) {
         let host = UIViewController()
         window.rootViewController = host
         window.isHidden = false

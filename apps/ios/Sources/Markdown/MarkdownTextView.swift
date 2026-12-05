@@ -123,19 +123,24 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
     func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: UIDragSession) -> [UIDragItem] {
         guard let block = code(for: interaction.view) else { return [] }
         let item = UIDragItem(itemProvider: NSItemProvider(object: block.source as NSString))
-        let text = String(block.source.prefix(512)).trimmingCharacters(in: .newlines)
-        let excerpt = ChatCode.highlight(text, language: block.language, font: .monospacedSystemFont(ofSize: 15, weight: .regular))
+        let prefix = block.source.prefix(512)
+        let text = prefix.trimmingCharacters(in: .newlines) + (prefix.endIndex == block.source.endIndex ? "" : "…")
+        let font = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+        let excerpt = ChatCode.highlight(text, language: block.language, font: font)
         item.previewProvider = {
             let label = UILabel()
             label.attributedText = excerpt
-            label.numberOfLines = 7
+            let limit = CGSize(width: 280, height: 160)
+            label.numberOfLines = Int(limit.height / font.lineHeight)
             label.lineBreakMode = .byTruncatingTail
-            let limit = CGSize(width: 280, height: 140)
             let size = label.sizeThatFits(limit)
             label.frame = CGRect(x: 12, y: 10, width: min(size.width, limit.width), height: min(size.height, limit.height)).integral
             let view = UIView(frame: label.frame.insetBy(dx: -12, dy: -10))
             view.overrideUserInterfaceStyle = .dark
             view.backgroundColor = UIColor(white: 0.105, alpha: 1)
+            view.layer.cornerRadius = 10
+            view.layer.borderWidth = 1
+            view.layer.borderColor = UIColor(white: 0.34, alpha: 1).cgColor
             view.addSubview(label)
             let parameters = UIDragPreviewParameters()
             parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: 10)
@@ -148,10 +153,14 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                          session: UIDragSession) -> UITargetedDragPreview? {
         guard let handle = interaction.view, let window = handle.window, let preview = item.previewProvider?() else { return nil }
         let frame = handle.convert(handle.bounds, to: window)
-        let bounds = window.safeAreaLayoutGuide.layoutFrame
+        // Leave room for UIKit to enlarge the preview during the lift.
+        let bounds = window.safeAreaLayoutGuide.layoutFrame.insetBy(dx: 16, dy: 16)
         let size = preview.view.bounds.size
-        let x = min(max(frame.midX, bounds.minX + size.width / 2), bounds.maxX - size.width / 2)
-        let y = frame.minY - size.height >= bounds.minY ? frame.minY - size.height / 2 : frame.maxY + size.height / 2
+        let x = bounds.width < size.width ? bounds.midX :
+            min(max(frame.midX, bounds.minX + size.width / 2), bounds.maxX - size.width / 2)
+        let above = frame.minY - size.height / 2
+        let below = frame.maxY + size.height / 2
+        let y = above - size.height / 2 >= bounds.minY ? above : min(below, bounds.maxY - size.height / 2)
         let target = UIDragPreviewTarget(container: window, center: CGPoint(x: x, y: y))
         return UITargetedDragPreview(view: preview.view, parameters: preview.parameters, target: target)
     }
@@ -191,15 +200,17 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
 
 private final class MarkdownLayoutManager: NSLayoutManager {
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
-        // TextKit can draw a slice of a block. Use its actual first and last lines
-        // so that tile boundaries never get rounded corners.
-        if let storage = textStorage, let container = textContainers.first {
-            let visible = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
-            let all = NSRange(location: 0, length: storage.length)
-            storage.enumerateAttribute(.chatCodeSurface, in: visible) { value, range, _ in
+        if glyphsToShow.length > 0, let storage = textStorage, let container = textContainers.first {
+            // Include one character on each neighboring line. Its line rect keeps
+            // rounded corners outside the tile without scanning the whole block.
+            var first = NSRange(), last = NSRange()
+            _ = lineFragmentRect(forGlyphAt: glyphsToShow.location, effectiveRange: &first)
+            _ = lineFragmentRect(forGlyphAt: NSMaxRange(glyphsToShow) - 1, effectiveRange: &last)
+            let lines = characterRange(forGlyphRange: NSUnionRange(first, last), actualGlyphRange: nil)
+            let lower = max(0, lines.location - 1)
+            let upper = min(storage.length, NSMaxRange(lines) + 1)
+            storage.enumerateAttribute(.chatCodeSurface, in: NSRange(location: lower, length: upper - lower)) { value, block, _ in
                 guard value != nil else { return }
-                var block = NSRange()
-                _ = storage.attribute(.chatCodeSurface, at: range.location, longestEffectiveRange: &block, in: all)
                 let glyphs = self.glyphRange(forCharacterRange: block, actualCharacterRange: nil)
                 guard glyphs.length > 0 else { return }
                 let top = self.lineFragmentUsedRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
