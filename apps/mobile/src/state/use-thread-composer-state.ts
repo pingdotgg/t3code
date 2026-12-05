@@ -1037,7 +1037,7 @@ export function useThreadComposerState(input: {
     onPickDraftFiles,
     onNativePasteImages,
     onNativePasteText,
-    onAttachPreviewImage,
+    onAttachPreviewFile,
   } = useComposerAttachmentActions({
     draftKey: selectedThreadShell ? activeComposerDraftKey(selectedThreadShell) : null,
     serverConfig: selectedEnvironmentRuntime?.serverConfig,
@@ -1098,12 +1098,12 @@ export function useThreadComposerState(input: {
     onPickDraftMedia,
     onPickDraftFiles,
     onNativePasteImages,
-    onAttachPreviewImage: async (loadImage: Parameters<typeof onAttachPreviewImage>[0]) => {
+    onAttachPreviewFile: async (loadFile: Parameters<typeof onAttachPreviewFile>[0]) => {
       if (selectedThreadKey !== null && isQueuedRunEditSaving(selectedThreadKey)) {
         Dialog.alert(m(msg("Could not attach photo or video")), m(msg("Try again.")));
         return;
       }
-      await onAttachPreviewImage(loadImage);
+      await onAttachPreviewFile(loadFile);
     },
     onNativePasteText,
     onRemoveDraftImage,

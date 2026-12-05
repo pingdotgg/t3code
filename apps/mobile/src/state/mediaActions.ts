@@ -1,7 +1,7 @@
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
-import type { AttachPreviewImage, MediaActionsSource } from "../lib/mediaActionsSource";
+import type { AttachPreviewFile, MediaActionsSource } from "../lib/mediaActionsSource";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT } from "gt-react-native";
 import { m } from "../i18n/messages";
@@ -50,8 +50,8 @@ export function useMediaActions(
   source: MediaActionsSource | undefined,
   onOpenFile?: () => void,
   options?: {
-    readonly getSaveImageSignal: () => AbortSignal;
-    readonly onAttachImage?: AttachPreviewImage | undefined;
+    readonly getSaveImageSignal?: () => AbortSignal;
+    readonly onAttachFile?: AttachPreviewFile | undefined;
   },
 ) {
   const navigation = useNavigation();
@@ -74,7 +74,7 @@ export function useMediaActions(
   );
   const libraryKind = source ? mediaLibraryKind(source.mimeType) : null;
   const controller = useRef<AbortController | null>(null);
-  const [busy, setBusy] = useState<"share" | "save-to-library" | "attach-image" | null>(null);
+  const [busy, setBusy] = useState<"share" | "save-to-library" | "attach-file" | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels page-owned work and stops updating busy state on unmount
   useEffect(() => () => controller.current?.abort(), []);
 
@@ -87,15 +87,19 @@ export function useMediaActions(
     controller.current = request;
     setBusy(kind);
     const signal =
-      kind === "save-to-library" && options ? options.getSaveImageSignal() : request.signal;
+      kind === "save-to-library" && options?.getSaveImageSignal
+        ? options.getSaveImageSignal()
+        : request.signal;
     return task(source, signal)
       .catch((error: unknown) => {
         if (!signal.aborted) {
           Dialog.alert(
             kind === "share"
               ? m(msg("Could not share file"))
-              : kind === "attach-image"
-                ? m(msg("Could not attach photo or video"))
+              : kind === "attach-file"
+                ? /^(image|video)\//.test(source?.mimeType ?? "")
+                  ? m(msg("Could not attach photo or video"))
+                  : m(msg("Could not attach file"))
                 : libraryKind === "video"
                   ? m(msg("Could not save video"))
                   : m(msg("Could not save image")),
@@ -177,23 +181,23 @@ export function useMediaActions(
     });
 
   const reference = source?.reference;
-  const onAttachImage = options?.onAttachImage;
+  const onAttachFile = options?.onAttachFile;
   const relativePath = reference?.kind === "file" ? reference.relativePath : undefined;
   const threadId = source && "threadId" in source ? source.threadId : undefined;
   const actions: { id: MediaMenuActionId; title: string; run: () => void; disabled?: boolean }[] =
     source
       ? [
-          ...(onAttachImage
+          ...(onAttachFile
             ? [
                 {
                   id: "add-to-chat" as const,
                   title: gt`Add to chat`,
                   disabled: busy !== null || !canReadMedia,
                   run: () =>
-                    run("attach-image", (source) =>
-                      onAttachImage(async (signal) => {
+                    run("attach-file", (source) =>
+                      onAttachFile(async (signal) => {
                         const file = await localMediaFile(source, signal, true);
-                        return file && { ...file, name: source.name };
+                        return file && { ...file, name: source.name, mimeType: source.mimeType };
                       }),
                     ),
                 },

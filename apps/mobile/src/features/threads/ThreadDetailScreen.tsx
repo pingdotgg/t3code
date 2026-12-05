@@ -147,7 +147,7 @@ import {
   insertComposerDraftText,
 } from "../../state/use-composer-drafts";
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
-import type { AttachPreviewImage } from "../../lib/mediaActionsSource";
+import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
@@ -312,7 +312,7 @@ export interface ThreadDetailScreenProps {
   readonly onPickDraftMedia: () => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
-  readonly onAttachPreviewImage?: AttachPreviewImage;
+  readonly onAttachPreviewFile?: AttachPreviewFile;
   readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<void>;
   readonly onRemoveDraftImage: (imageId: string) => void;
   readonly onStopThread: () => void;
@@ -1637,13 +1637,13 @@ function ThreadDetailBody(
                   onIsAtEndChange={setIsAtEnd}
                   skills={selectedProviderSkills}
                   onCiteAssistantText={canCiteAssistantText ? handleCiteAssistantText : undefined}
-                  onAttachPreviewImage={
+                  onAttachPreviewFile={
                     props.canOperateThread &&
                     !isProviderSubagent &&
                     !composerSlotHidden &&
                     !props.isSavingQueuedEdit &&
                     props.composerDraftKey !== null
-                      ? props.onAttachPreviewImage
+                      ? props.onAttachPreviewFile
                       : undefined
                   }
                   onUseArtifactTemplate={handleUseArtifactTemplate}
