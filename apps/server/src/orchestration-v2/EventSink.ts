@@ -243,6 +243,8 @@ export interface EventSinkV2Shape {
     readonly commandType: string;
     readonly acceptedAt: DateTime.Utc;
     readonly event: UnsequencedProjectEvent;
+    /** Runs before a new command commits, outside the transaction; a failure commits nothing. */
+    readonly beforeCommit?: Effect.Effect<void, unknown>;
   }) => Effect.Effect<
     { readonly receipt: CommandReceiptStore.ProjectCommandReceiptV2; readonly committed: boolean },
     EventSinkV2Error
@@ -936,44 +938,67 @@ const layerBase: Layer.Layer<
       );
     });
 
+    const usedByThreadCommand = (commandId: CommandId) =>
+      Effect.fail(`Command ${commandId} was already used by a thread command.` as const);
     const existingProjectReceipt = (commandId: CommandId) =>
       commandReceipts.getProjectByCommandId(commandId).pipe(
         Effect.flatMap(
           Option.match({
-            onNone: () =>
-              Effect.fail(`Command ${commandId} was already used by a thread command.` as const),
+            onNone: () => usedByThreadCommand(commandId),
             onSome: Effect.succeed,
           }),
         ),
       );
 
+    const commitProjectEvent = Effect.fnUntraced(function* (
+      input: Parameters<EventSinkV2Shape["commitProjectCommand"]>[0],
+    ) {
+      const result = yield* commitThenPublish(
+        [],
+        Effect.gen(function* () {
+          const reserved: CommandReceiptStore.ProjectCommandReceiptV2 = {
+            commandId: input.commandId,
+            projectId: input.projectId,
+            commandType: input.commandType,
+            acceptedAt: input.acceptedAt,
+            resultSequence: 0,
+            status: "accepted",
+            error: null,
+          };
+          if (!(yield* commandReceipts.insertIfAbsent(reserved))) {
+            return { receipt: yield* existingProjectReceipt(input.commandId), event: undefined };
+          }
+          const event = yield* eventStore.appendProjectEvent(input.event);
+          yield* projectStore.apply(event);
+          const receipt = { ...reserved, resultSequence: event.sequence };
+          yield* commandReceipts.upsert(receipt);
+          return { receipt, event };
+        }),
+        (result) =>
+          result.event === undefined ? Effect.void : eventStore.publishCommitted([result.event]),
+      );
+      return { receipt: result.receipt, committed: result.event !== undefined };
+    });
+
+    // Project locks don't serialize one command id sent for two projects, so without this both
+    // could run beforeCommit and the one that loses the receipt would still have written.
+    const beforeCommitLane = yield* Semaphore.make(1);
+
     const commitProjectCommandEffect = Effect.fn("orchestrationV2.EventSink.commitProjectCommand")(
       function* (input: Parameters<EventSinkV2Shape["commitProjectCommand"]>[0]) {
-        const result = yield* commitThenPublish(
-          [],
+        const { beforeCommit } = input;
+        if (beforeCommit === undefined) return yield* commitProjectEvent(input);
+        return yield* beforeCommitLane.withPermit(
           Effect.gen(function* () {
-            const reserved: CommandReceiptStore.ProjectCommandReceiptV2 = {
-              commandId: input.commandId,
-              projectId: input.projectId,
-              commandType: input.commandType,
-              acceptedAt: input.acceptedAt,
-              resultSequence: 0,
-              status: "accepted",
-              error: null,
-            };
-            if (!(yield* commandReceipts.insertIfAbsent(reserved))) {
-              return { receipt: yield* existingProjectReceipt(input.commandId), event: undefined };
+            const existing = yield* commandReceipts.getProjectByCommandId(input.commandId);
+            if (Option.isSome(existing)) return { receipt: existing.value, committed: false };
+            if (Option.isSome(yield* commandReceipts.getByCommandId(input.commandId))) {
+              return yield* usedByThreadCommand(input.commandId);
             }
-            const event = yield* eventStore.appendProjectEvent(input.event);
-            yield* projectStore.apply(event);
-            const receipt = { ...reserved, resultSequence: event.sequence };
-            yield* commandReceipts.upsert(receipt);
-            return { receipt, event };
+            yield* beforeCommit;
+            return yield* commitProjectEvent(input);
           }),
-          (result) =>
-            result.event === undefined ? Effect.void : eventStore.publishCommitted([result.event]),
         );
-        return { receipt: result.receipt, committed: result.event !== undefined };
       },
     );
 

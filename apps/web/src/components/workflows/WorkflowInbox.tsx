@@ -905,20 +905,27 @@ export function WorkflowInbox({
     refocusUnderLinked.current = null;
     if (target.isConnected) target.focus({ preventScroll: true });
   });
-  // The list mounts only the rows in view, so the picked one is scrolled to by its index. Only as
-  // the pick changes: an update that reorders the list must not pull it back while it is browsed.
+  // Before LegendList loads, a scroll can move the rendered rows without moving the DOM scroller.
+  const listLoaded = useRef(false);
   const scrolledTo = useRef<string | null>(null);
   const listHidden = !wide && reading && (selected !== null || namedMissing || shownTab !== null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the virtualized list's DOM scroller to keep the picked row in view
-  useEffect(() => {
+  const scrollToPick = () => {
     const key = current?.key ?? null;
     // Hidden, the list has no size to scroll in: it scrolls once it shows again.
-    if (key === scrolledTo.current || list.current === null || listHidden) return;
+    if (!listLoaded.current || key === scrolledTo.current || list.current === null || listHidden) {
+      return;
+    }
     scrolledTo.current = key;
     if (currentIndex >= 0) {
       void list.current.scrollIndexIntoView({ index: currentIndex, animated: false });
     }
-  });
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the DOM scroller only when the picked row changes
+  useEffect(scrollToPick);
+  const handleListLoad = () => {
+    listLoaded.current = true;
+    scrollToPick();
+  };
   // The list is where the keys work, so it takes focus when it appears and nothing else has it.
   // Once per list: a ref is called again on rerenders, some while focus is in passage.
   const claimedListbox = useRef<HTMLDivElement | null>(null);
@@ -926,6 +933,8 @@ export function WorkflowInbox({
     listbox.current = element;
     if (element === null || claimedListbox.current === element) return;
     claimedListbox.current = element;
+    listLoaded.current = false;
+    scrolledTo.current = null;
     const active = document.activeElement;
     const idle =
       active === document.body ||
@@ -1252,8 +1261,8 @@ export function WorkflowInbox({
               <InboxList
                 listRef={list}
                 rows={queue}
-                initialIndex={currentIndex}
                 pinnedIndex={currentIndex}
+                onLoad={handleListLoad}
                 renderRow={(row, index, nowMs) => {
                   const askKey = row.ask?.key ?? "";
                   return (
@@ -1413,15 +1422,15 @@ function ItemGlyph({ item }: { readonly item: WorkflowInboxRow["item"] }) {
 function InboxList({
   listRef,
   rows,
-  initialIndex,
   pinnedIndex,
+  onLoad,
   renderRow,
 }: {
   readonly listRef: React.RefObject<LegendListRef | null>;
   readonly rows: ReadonlyArray<WorkflowInboxRow>;
-  readonly initialIndex: number;
   /** Kept mounted while scrolled away, so `aria-activedescendant` always names a row. */
   readonly pinnedIndex: number;
+  readonly onLoad: () => void;
   /** Rows in view render again whenever this changes, so it closes over all they read. */
   readonly renderRow: (row: WorkflowInboxRow, index: number, nowMs: number) => ReactNode;
 }) {
@@ -1434,6 +1443,7 @@ function InboxList({
       renderItem={({ item, index }) => renderRow(item, index, nowMs)}
       extraData={{ renderRow, nowMs }}
       {...(pinnedIndex >= 0 ? { alwaysRender: { indices: [pinnedIndex] } } : {})}
+      onLoad={onLoad}
       // The listbox around it is the Tab stop; Chromium would make this scroller one too. A click
       // on a row still focuses the scroller, so focus moves on to the listbox, where the keys work.
       tabIndex={-1}
@@ -1443,7 +1453,6 @@ function InboxList({
       }}
       // Measured, not fixed: the row is 2rem, which the interface font size setting scales.
       estimatedItemSize={32}
-      {...(initialIndex > 0 ? { initialScrollIndex: initialIndex } : {})}
       // Legend counts style padding (not class padding) in its size and row positions.
       style={{ paddingTop: 4, paddingBottom: 4 }}
       className="min-h-0 flex-1 overflow-x-hidden overscroll-y-contain"
