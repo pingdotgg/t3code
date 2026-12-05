@@ -5506,6 +5506,9 @@ function isClaudeConversationNotFoundResult(message: SDKMessage): boolean {
   );
 }
 
+const CLAUDE_USAGE_LIMIT_MESSAGE =
+  "Claude usage limit reached. Send the message again once the limit resets.";
+
 // A session-task lifecycle result: it can precede a wake's real turn and ends no turn.
 function isClaudeEmptyTaskNotificationSuccess(message: SDKMessage): boolean {
   return (
@@ -13480,9 +13483,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const failureHint = permissionDenied
               ? message.result
               : (context.authenticationFailureMessage ??
-                (usageLimited
-                  ? "Claude usage limit reached. Send the message again once the limit resets."
-                  : rewrittenVersionError));
+                (usageLimited ? CLAUDE_USAGE_LIMIT_MESSAGE : rewrittenVersionError));
             // Usage-limited /compact reports success; fail it so queued messages wait for the limit to clear.
             const limitedCompaction =
               usageLimited && message.subtype === "success" && message.local_command === "compact"
@@ -13509,8 +13510,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : limitedWakeResetAt !== null
                   ? makeProviderFailure({
                       class: "usage_limit",
-                      message:
-                        "Claude usage limit reached. Send the message again once the limit resets.",
+                      message: CLAUDE_USAGE_LIMIT_MESSAGE,
                       code: "usage_limit_wake",
                       retryable: true,
                       resetAt: limitedWakeResetAt,
