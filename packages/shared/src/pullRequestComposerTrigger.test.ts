@@ -7,6 +7,7 @@ import {
   narrowPullRequestMentions,
   narrowPullRequestReferences,
   pullRequestCompletionKey,
+  pullRequestCompletions,
 } from "./pullRequestComposerTrigger.ts";
 
 const GITLAB = { mentions: true, referenceSigils: ["#", "!"] } as const;
@@ -99,6 +100,17 @@ describe("pullRequestCompletionKey", () => {
     const prefix = `${"界".repeat(98)}𠀀`;
     expect(pullRequestCompletionKey({ sigil: "!", query: `${prefix}界` })).toBe(`!${prefix}`);
   });
+
+  it("composes accents before the 100-unit cap so both spellings send the same search", () => {
+    const prefix = "a".repeat(99);
+    const key = `#${prefix}\u00e9`;
+    expect(pullRequestCompletionKey({ sigil: "#", query: `${prefix}\u00e9` })).toBe(key);
+    expect(pullRequestCompletionKey({ sigil: "#", query: `${prefix}e\u0301` })).toBe(key);
+  });
+
+  it("sends a query within the cap as typed", () => {
+    expect(pullRequestCompletionKey({ sigil: "@", query: "e\u0301" })).toBe("@e\u0301");
+  });
 });
 
 describe("debouncedPullRequestCompletionSearch", () => {
@@ -141,5 +153,61 @@ describe("narrowPullRequestReferences", () => {
     expect(narrowed("#", "12")).toEqual(["#12", "#3", "#120"]);
     expect(narrowed("!", "CRASH")).toEqual(["!12"]);
     expect(narrowed("#", "")).toEqual(["#12", "#3", "#120"]);
+  });
+});
+
+describe("pullRequestCompletions", () => {
+  it("treats medial, final and capital sigma as the same letter", () => {
+    const options = {
+      authors: [{ login: "alex", name: "Νίκος", avatarUrl: null }],
+      references: [
+        { reference: "!23", kind: "change-request", number: 23, title: "ΟΣΑ", state: "open" },
+      ],
+    } as const;
+    const tokens = (text: string) =>
+      pullRequestCompletions(
+        detectPullRequestComposerTrigger(text, text.length, GITLAB),
+        options,
+        5,
+      ).map((completion) => completion.token);
+    expect(tokens("@Σ")).toEqual(["@alex"]);
+    expect(tokens("!ος")).toEqual(["!23"]);
+  });
+
+  it("matches precomposed and decomposed accents alike, but not unaccented letters", () => {
+    const options = {
+      authors: [{ login: "contributor", name: "Jos\u00e9", avatarUrl: null }],
+      references: [
+        { reference: "#7", kind: "issue", number: 7, title: "Caf\u00e9 fix", state: "open" },
+      ],
+    } as const;
+    const tokens = (text: string) =>
+      pullRequestCompletions(
+        detectPullRequestComposerTrigger(text, text.length, GITLAB),
+        options,
+        5,
+      ).map((completion) => completion.token);
+    expect(tokens("@Jos\u00e9")).toEqual(["@contributor"]);
+    expect(tokens("@Jose\u0301")).toEqual(["@contributor"]);
+    expect(tokens("#Caf\u00e9")).toEqual(["#7"]);
+    expect(tokens("#Cafe\u0301")).toEqual(["#7"]);
+    expect(tokens("@Jose")).toEqual([]);
+  });
+
+  it("matches dotted capital I with a plain lowercase i", () => {
+    const options = {
+      authors: [{ login: "iyilmaz", name: "İsmail Yılmaz", avatarUrl: null }],
+      references: [
+        { reference: "#12", kind: "issue", number: 12, title: "istanbul fix", state: "open" },
+      ],
+    } as const;
+    const tokens = (text: string) =>
+      pullRequestCompletions(
+        detectPullRequestComposerTrigger(text, text.length, GITLAB),
+        options,
+        5,
+      ).map((completion) => completion.token);
+    expect(tokens("@ism")).toEqual(["@iyilmaz"]);
+    expect(tokens("#İst")).toEqual(["#12"]);
   });
 });

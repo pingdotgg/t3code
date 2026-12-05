@@ -15,11 +15,14 @@ import { describe, expect, it } from "vite-plus/test";
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { threadKey } from "./entities.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { isThreadWorking } from "./threadInbox.ts";
+import { filterVisibleThreadListThreads } from "./threadList.ts";
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
+  movedThreadCopyKeys,
   resolveListedAncestorThreadRef,
 } from "./threadShell.ts";
 
@@ -113,6 +116,25 @@ describe("v2 thread shell lists", () => {
         registry.get(threads.threadShellAtom({ ...ref, environmentId: remoteEnvironmentId })),
       ).toBe(other);
     }
+    dispose();
+    registry.dispose();
+  });
+
+  it("drops an open thread's point reads once its environment is removed", () => {
+    const { registry, threads, catalogValueAtom } = makeHarness();
+    const ref = { environmentId, threadId: v2ThreadShell.id };
+    const reads = Atom.make((get) => ({
+      shell: get(threads.threadShellAtom(ref)),
+      quiet: get(threads.quietThreadShellAtom(ref)),
+      listed: get(threads.threadShellsAtom).some((thread) => thread.id === ref.threadId),
+    }));
+    const dispose = registry.mount(reads);
+    expect(registry.get(reads).quiet).not.toBeNull();
+
+    // The open thread screen keeps the snapshot subscribed after the catalog drops the entry.
+    registry.set(catalogValueAtom, { isReady: true, entries: new Map() });
+
+    expect(registry.get(reads)).toEqual({ shell: null, quiet: null, listed: false });
     dispose();
     registry.dispose();
   });
@@ -771,6 +793,32 @@ describe("v2 thread shell lists", () => {
   });
 });
 
+describe("movedThreadCopyKeys", () => {
+  it("hides a moved thread's copy only where its continuation is listed too", () => {
+    const box = EnvironmentId.make("environment-box");
+    const elsewhere = EnvironmentId.make("environment-elsewhere");
+    const departed = (id: string, to: EnvironmentId, threadId: string) => ({
+      environmentId,
+      id: ThreadId.make(id),
+      handoff: {
+        state: "departed" as const,
+        handoffId: id,
+        environmentId: to,
+        label: "Box",
+        threadId: ThreadId.make(threadId),
+      },
+    });
+    const keys = movedThreadCopyKeys([
+      departed("thread-followed", box, "thread-there"),
+      departed("thread-out-of-reach", elsewhere, "thread-unlisted"),
+      { environmentId: box, id: ThreadId.make("thread-there"), handoff: null },
+    ]);
+    expect([...keys]).toEqual([
+      threadKey({ environmentId, threadId: ThreadId.make("thread-followed") }),
+    ]);
+  });
+});
+
 describe("resolveListedAncestorThreadRef", () => {
   type Thread = Parameters<typeof resolveListedAncestorThreadRef>[1][number];
   const otherEnvironmentId = EnvironmentId.make("environment-other");
@@ -834,5 +882,53 @@ describe("resolveListedAncestorThreadRef", () => {
     expect(rowOf(task.id, environmentId, [parent, task])).toEqual(
       ref(remoteEnvironmentId, parent.id),
     );
+  });
+});
+
+describe("filterVisibleThreadListThreads", () => {
+  it("lists a moved thread once, where it continues", () => {
+    const here = EnvironmentId.make("environment-here");
+    const there = EnvironmentId.make("environment-there");
+    const thread = (envId: EnvironmentId, id: string) => ({
+      environmentId: envId,
+      id: ThreadId.make(id),
+      projectId: "project",
+      archivedAt: null,
+      lineage: {
+        rootThreadId: ThreadId.make(id),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+    });
+    const visible = filterVisibleThreadListThreads([
+      {
+        ...thread(here, "thread-left-behind"),
+        handoff: {
+          state: "departed" as const,
+          environmentId: there,
+          handoffId: "handoff-1",
+          label: "There",
+          threadId: ThreadId.make("thread-continues"),
+        },
+      },
+      thread(there, "thread-continues"),
+    ]);
+    expect(visible.map((entry) => entry.id)).toEqual(["thread-continues"]);
+
+    // An archived continuation is not listed, so the copy left behind still is.
+    const left = {
+      ...thread(here, "thread-left"),
+      handoff: {
+        state: "departed" as const,
+        environmentId: there,
+        handoffId: "handoff-2",
+        label: "There",
+        threadId: ThreadId.make("thread-archived-there"),
+      },
+    };
+    const archived = { ...thread(there, "thread-archived-there"), archivedAt: "2026-01-01" };
+    expect(filterVisibleThreadListThreads([left, archived]).map((entry) => entry.id)).toEqual([
+      "thread-left",
+    ]);
   });
 });

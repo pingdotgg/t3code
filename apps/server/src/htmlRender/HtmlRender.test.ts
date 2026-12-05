@@ -14,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import * as NodeDgram from "node:dgram";
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
@@ -21,6 +22,7 @@ import * as NodeURL from "node:url";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "./HtmlRender.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import { HtmlRenderBrowserError } from "./headlessChrome.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
@@ -34,6 +36,7 @@ const layerHtmlRender = (
   ),
 ) =>
   HtmlRender.layer.pipe(
+    Layer.provideMerge(ThreadViewers.layer),
     Layer.provide(
       Layer.succeed(
         PreviewBrowser.PreviewBrowser,
@@ -62,11 +65,19 @@ describe("HtmlRender", () => {
       const htmlRender = yield* HtmlRender.HtmlRender;
       const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-images-" });
       const png = path.join(directory, "shot.png");
+      const ampersandPng = path.join(directory, "a&b.png");
+      const copyPng = path.join(directory, "a&copy.png");
+      const literalEntityPng = path.join(directory, "a&amp;b.png");
       const svg = path.join(directory, "logo.svg");
       const encodedPng = path.join(directory, "sh%6Ft.png");
       const literalPercent = path.join(directory, "100%25.png");
+      const ampersandPngBytes = new Uint8Array([...PNG_BYTES, 0x01]);
       const commented = `<!-- 📸\r\n<img src="/t3-missing/shot.png"> -->`;
+      const quotedInText = `<p>Saved as "${png}"; delete '/t3-missing/old.png' first.</p>`;
       yield* fileSystem.writeFile(png, PNG_BYTES);
+      yield* fileSystem.writeFile(ampersandPng, ampersandPngBytes);
+      yield* fileSystem.writeFile(copyPng, PNG_BYTES);
+      yield* fileSystem.writeFile(literalEntityPng, PNG_BYTES);
       yield* fileSystem.writeFile(literalPercent, PNG_BYTES);
       yield* fileSystem.writeFileString(svg, "<svg/>");
       const kept = [
@@ -79,23 +90,39 @@ describe("HtmlRender", () => {
       const prepared = yield* htmlRender.prepare(
         [
           "<!doctype html><html><head><title>Shots</title></head><body>",
-          `${commented}<img src="${png}"><img src="${encodedPng}"><img src="${svg}#svgView(viewBox(0,0,64,64))"><div style="background:url(${svg})"></div><div style="background:url(${svg}#mark)"></div>`,
+          `${commented}<img src="${path.join(directory, "sh&#111;t.png")}"><img src="${encodedPng}"><img src="${svg}#svgView(viewBox(0,0,64,64))"><div style="background:url(${svg})"></div><div style="background:url(${svg}#mark)"></div>`,
+          `<img src="${literalEntityPng}"><div style="background:url(${literalEntityPng})"></div>`,
+          `<img alt="literal ampersand" src="${path.join(directory, "a&amp;copy.png")}">`,
+          `<style>.shot{background:url(${literalEntityPng})}</style>`,
+          `${quotedInText}<style data-base=/assets/>.hero{background:url(${png})}</style>`,
+          `<textarea style="background:url(${png})">Notes</textarea>`,
+          `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><img alt="after svg" src="${png}">`,
           `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
-          `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}'];</script>`,
+          `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}', '${literalEntityPng}'];</script>`,
           ...kept.map((src) => `<img src="${src}">`),
           "</body></html>",
         ].join(""),
       );
 
       const pngUri = `data:image/png;base64,${Base64.encode(PNG_BYTES)}`;
+      const ampersandPngUri = `data:image/png;base64,${Base64.encode(ampersandPngBytes)}`;
       const svgUri = `data:image/svg+xml;base64,${Base64.encode("<svg/>")}`;
       expect(prepared).toContain(`${commented}<img src="${pngUri}"><img src="${pngUri}">`);
+      expect(prepared).toContain(`<img src="${ampersandPngUri}">`);
+      expect(prepared).toContain(`<img alt="literal ampersand" src="${pngUri}">`);
       expect(prepared).toContain(`<img src="${svgUri}#svgView(viewBox(0,0,64,64))">`);
       expect(prepared).toContain(`<!--><img src="${pngUri}"><!-- note --!><img src="${pngUri}">`);
       expect(prepared).toContain(`url(${svgUri})`);
       expect(prepared).toContain(`url(${svgUri}#mark)`);
-      expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`, '${pngUri}']`);
-      expect(prepared).not.toContain(directory);
+      expect(prepared).toContain(`<div style="background:url(${ampersandPngUri})"></div>`);
+      expect(prepared).toContain(`<style>.shot{background:url(${pngUri})}</style>`);
+      expect(prepared).toContain(
+        `${quotedInText}<style data-base=/assets/>.hero{background:url(${pngUri})}</style>`,
+      );
+      expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`, '${pngUri}', '${pngUri}']`);
+      expect(prepared).toContain(`<textarea style="background:url(${pngUri})">Notes</textarea>`);
+      expect(prepared).toContain(`<img alt="after svg" src="${pngUri}">`);
+      expect(prepared.replace(quotedInText, "")).not.toContain(directory);
       for (const src of kept) expect(prepared).toContain(`<img src="${src}">`);
       expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="t3-theme">'));
       expect(prepared.indexOf('<style id="t3-theme">')).toBeLessThan(prepared.indexOf("<title>"));
@@ -152,6 +179,20 @@ describe("HtmlRender", () => {
       );
       yield* htmlRender.prepare(`<style>${"1".repeat(200_000)}vx</style>`);
       yield* htmlRender.prepare(`<style>p::after{content:"\\"100vh\\""}</style><p>Unit: </p>`);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("rejects viewport height units after abruptly closed or bang-closed comments", () =>
+    Effect.gen(function* () {
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      for (const page of [
+        "<!--><style>body{height:100vh}</style>",
+        "<!---><style>body{height:100vh}</style>",
+        '<!-- note --!><div style="height:100vh">hi</div>',
+      ]) {
+        const error = yield* htmlRender.prepare(page).pipe(Effect.flip);
+        expect(error).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -472,7 +513,7 @@ describe("HtmlRender", () => {
           expect(error.message).toBe(
             "Headless Chrome could not render the page: the browser could not be started.",
           );
-          expect(error).toMatchObject({ cause: { code: "ENOTDIR" } });
+          expect(error).toMatchObject({ cause: { cause: { code: "ENOTDIR" } } });
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
       );
     },
@@ -615,6 +656,46 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
             text: appearance === "light" ? "false rgb(24, 24, 27)" : "true rgb(250, 250, 250)",
           });
         }
+      }).pipe(Effect.provide(layerHtmlRender(executable)));
+    }),
+  );
+
+  it.live("uses the viewing client's palette for a preview of its thread", (ctx) =>
+    Effect.gen(function* () {
+      const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
+      if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
+      yield* Effect.gen(function* () {
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const viewers = yield* ThreadViewers.ThreadViewers;
+        const threadId = ThreadId.make("themed-thread");
+        const ready = yield* Deferred.make<void>();
+        const viewer = yield* viewers
+          .watchPreviewTheme(threadId, {
+            appearance: "light",
+            colors: { "--background": "#f5e8fe", "--chart-1": "#98329b" },
+          })
+          .pipe(
+            Stream.runForEach(() => Deferred.succeed(ready, undefined)),
+            Effect.forkChild,
+          );
+        yield* Deferred.await(ready);
+
+        const html = [
+          "<p>Palette preview</p>",
+          "<script>const root = getComputedStyle(document.documentElement);",
+          'console.log(root.getPropertyValue("--background").trim(),',
+          'root.getPropertyValue("--chart-1").trim(),',
+          'matchMedia("(prefers-color-scheme: light)").matches);</script>',
+        ].join("");
+        const matchesViewer = { level: "log", text: "#f5e8fe #98329b true" };
+        const preview = yield* htmlRender.preview({ threadId, html });
+        expect(preview.consoleMessages).toContainEqual(matchesViewer);
+        const override = yield* htmlRender.preview({ threadId, html, appearance: "dark" });
+        expect(override.consoleMessages).not.toContainEqual(matchesViewer);
+        expect(override.consoleMessages[0]?.text.endsWith(" false")).toBe(true);
+        expect(viewers.previewTheme(ThreadId.make("other-thread"))).toBeUndefined();
+        yield* Fiber.interrupt(viewer);
+        expect(viewers.previewTheme(threadId)).toBeUndefined();
       }).pipe(Effect.provide(layerHtmlRender(executable)));
     }),
   );

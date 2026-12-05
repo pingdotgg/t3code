@@ -106,6 +106,51 @@ describe("renderTablePng", () => {
     expect(pixels.hasInk(new DOMRect(done.left, done.top, 20, done.height))).toBe(false);
   });
 
+  it("keeps wrapped RTL and mixed-direction words inside their cells", async () => {
+    using mounted = mountTable(
+      `<tr><td id="rtl" dir="rtl" style="width: 60px; overflow-wrap: anywhere">العربيةالمتقدمةللاختبار</td><td id="gap-rtl" style="padding-left: 60px">done</td></tr>` +
+        `<tr><td id="mixed" style="width: 70px; overflow-wrap: anywhere">12345مستقبلمتصل</td><td id="gap-mixed" style="padding-left: 60px">done</td></tr>` +
+        `<tr><td id="punct">مرحبا-123</td><td></td></tr>`,
+    );
+    const { table } = mounted;
+    const pixels = await readPng(await renderTablePng(table), table);
+
+    for (const id of ["rtl", "mixed"]) {
+      const rects = textRects(document.getElementById(id)!);
+      expect(rects.length).toBeGreaterThan(1);
+      for (const rect of rects) {
+        expect(pixels.hasInk(new DOMRect(rect.left, rect.top, rect.width / 2, rect.height))).toBe(
+          true,
+        );
+      }
+      const gap = document.getElementById(`gap-${id}`)!.getBoundingClientRect();
+      expect(pixels.hasInk(new DOMRect(gap.left + 2, gap.top, 48, gap.height))).toBe(false);
+    }
+
+    // Soft-wrapped Arabic prefix keeps its joining width instead of overflowing past its rect.
+    const mixedLine1 = textRects(document.getElementById("mixed")!).filter(
+      (rect, _, all) => Math.abs(rect.top - all[0]!.top) < 1,
+    );
+    expect(mixedLine1.length).toBe(2);
+    const wrappedEnd = mixedLine1.reduce((right, rect) =>
+      rect.right > right.right ? rect : right,
+    );
+    expect(
+      pixels.hasInk(new DOMRect(wrappedEnd.right + 1, wrappedEnd.top, 10, wrappedEnd.height)),
+    ).toBe(false);
+
+    // Split RTL run with trailing neutral punctuation keeps `-` on the left where layout placed it.
+    const punctNode = document.getElementById("punct")!.firstChild!;
+    const dashRange = document.createRange();
+    dashRange.setStart(punctNode, 5);
+    dashRange.setEnd(punctNode, 6);
+    const dash = dashRange.getBoundingClientRect();
+    expect(pixels.hasInk(new DOMRect(dash.left, dash.top, dash.width, dash.height * 0.4))).toBe(
+      false,
+    );
+    expect(pixels.hasInk(dash)).toBe(true);
+  });
+
   it("cuts an overflowing chip with an ellipsis inside the chip", async () => {
     using mounted = mountTable(
       `<tr><td><span id="chip" style="display: inline-block; max-width: 80px; overflow-x: clip; text-overflow: ellipsis; white-space: nowrap">a-very-long-file-name.tsx</span></td><td style="padding-left: 60px">x</td></tr>`,
@@ -186,5 +231,28 @@ describe("renderTablePng", () => {
     const { table } = mounted;
     const pixels = await readPng(await renderTablePng(table), table);
     expect(pixels.hasInk(document.getElementById("cell")!.getBoundingClientRect())).toBe(false);
+  });
+
+  it("draws checked, unchecked, fieldset-disabled, and light-accent checkboxes", async () => {
+    using mounted = mountTable(
+      `<tr><td><input id="done" type="checkbox" checked disabled></td><td><input id="todo" type="checkbox" disabled></td><td><fieldset disabled style="border: 0; padding: 0; margin: 0"><input id="grouped" type="checkbox" checked></fieldset></td><td><input id="light" type="checkbox" checked style="accent-color: white"></td></tr>`,
+    );
+    const { table } = mounted;
+    const pixels = await readPng(await renderTablePng(table), table);
+    const rect = (id: string) => document.getElementById(id)!.getBoundingClientRect();
+    const fill = (box: DOMRect) =>
+      pixels.at(box.left + box.width * 0.5, box.top + box.height * 0.25);
+    const done = rect("done");
+    const todo = rect("todo");
+    const light = rect("light");
+    expect(pixels.hasInk(done)).toBe(true);
+    expect(pixels.hasInk(todo)).toBe(true);
+    expect(fill(done)).not.toEqual(fill(todo));
+    expect(fill(rect("grouped"))).toEqual(fill(done));
+    expect(fill(light)).toEqual([255, 255, 255]);
+    const mark = [0.3, 0.4, 0.5, 0.6, 0.7].map(
+      (u) => pixels.at(light.left + light.width * u, light.top + light.height * 0.5)[0]!,
+    );
+    expect(Math.min(...mark)).toBeLessThan(128);
   });
 });
