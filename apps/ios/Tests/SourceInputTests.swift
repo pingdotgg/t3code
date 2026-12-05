@@ -35,6 +35,15 @@ final class SourceInputTests: XCTestCase {
         editor.layoutIfNeeded()
         XCTAssertTrue(editor.bounds.contains(caret()))
 
+        // UIKit can apply a final scroll offset after the cover has finished resizing.
+        editor.revealInsertionOnLayout()
+        editor.frame.size = CGSize(width: 678, height: 134)
+        editor.layoutIfNeeded()
+        editor.contentOffset.y -= 24
+        editor.layoutIfNeeded()
+        XCTAssertTrue(editor.bounds.contains(caret()))
+
+        editor.beginReadingScroll()
         editor.contentOffset.y = 450
         editor.layoutIfNeeded()
         editor.rememberReadingPosition()

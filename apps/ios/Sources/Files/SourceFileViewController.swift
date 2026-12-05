@@ -644,6 +644,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { text.beginReadingScroll() }
 
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        text.beginReadingScroll()
+        return true
+    }
+
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { text.finishAutomaticScroll() }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {

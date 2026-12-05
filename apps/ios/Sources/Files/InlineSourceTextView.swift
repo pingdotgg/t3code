@@ -14,7 +14,7 @@ final class InlineSourceTextView: UITextView {
     private weak var keys: SourceKeys?
     private var lastSize = CGSize.zero
     private var caretWasVisible = false
-    private var revealCaret = false
+    private var followedInsertion: NSRange?
     private var reading: SourcePosition?
 
     init() {
@@ -48,7 +48,7 @@ final class InlineSourceTextView: UITextView {
 
     func revealInsertionOnLayout() {
         reading = nil
-        revealCaret = true
+        followedInsertion = selectedRange
         setNeedsLayout()
     }
 
@@ -64,10 +64,13 @@ final class InlineSourceTextView: UITextView {
         showAnchor(reading)
     }
 
-    func beginReadingScroll() { reading = nil }
+    func beginReadingScroll() {
+        followedInsertion = nil
+        reading = nil
+    }
 
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
-        reading = nil
+        beginReadingScroll()
         return super.accessibilityScroll(direction)
     }
 
@@ -94,6 +97,7 @@ final class InlineSourceTextView: UITextView {
         let range = saved.selection
         guard valid(range.location), (0...(source.length - range.location)).contains(range.length),
               valid(NSMaxRange(range)), valid(saved.anchor), saved.distance.isFinite else { return }
+        beginReadingScroll()
         selectedRange = range
         layoutIfNeeded()
         showAnchor(saved)
@@ -164,21 +168,31 @@ final class InlineSourceTextView: UITextView {
 
     // The coding keys can shorten the editor after UIKit scrolls to the caret.
     private func keepPosition() {
-        guard isEditable, isFirstResponder, bounds.height > 0, let caret = insertion else {
+        guard isEditable, isFirstResponder, bounds.height > 0, var caret = insertion else {
             caretWasVisible = false
             return
         }
         if reading?.selection != selectedRange { reading = nil }
         let resized = lastSize != bounds.size
-        let follow = revealCaret || (resized && caretWasVisible)
-        revealCaret = false
+        // A display change can adjust the offset again after the last resize.
+        // Follow the insertion until the user scrolls or moves the selection.
+        if followedInsertion != selectedRange { followedInsertion = nil }
+        let follow = followedInsertion != nil || (resized && caretWasVisible)
         lastSize = bounds.size
         if resized, let reading {
             showAnchor(reading)
         } else if follow, !isDragging, !isDecelerating,
                   caret.minY < bounds.minY || caret.maxY > bounds.maxY {
+            // After rewrapping, distant line positions can still be estimates.
+            if !bounds.insetBy(dx: 0, dy: -bounds.height).intersects(caret),
+               let layout = textLayoutManager, let content = layout.textContentManager,
+               let location = content.location(content.documentRange.location, offsetBy: selectedRange.location) {
+                layout.textViewportLayoutController.relocateViewport(to: location)
+                caret = insertion ?? caret
+            }
             let y = caret.minY < bounds.minY ? caret.minY - 6 : caret.maxY + 6 - bounds.height
-            contentOffset.y = max(0, min(y, contentSize.height - bounds.height))
+            let target = max(0, min(y, contentSize.height - bounds.height))
+            if abs(contentOffset.y - target) > 0.5 { contentOffset.y = target }
         }
         caretWasVisible = bounds.intersects(caret)
     }

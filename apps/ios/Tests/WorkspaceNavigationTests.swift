@@ -22,6 +22,10 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
         let portrait = WorkspaceGeometry(size: CGSize(width: 744, height: 890), insets: .zero,
                                          hinge: true, division: nil)
         XCTAssertTrue(portrait.overlay)
+        let cover = WorkspaceGeometry(size: CGSize(width: 678, height: 466), insets: .zero,
+                                      hinge: true, division: nil)
+        XCTAssertTrue(cover.overlay)
+        XCTAssertFalse(cover.supportsInspectorColumn)
         let landscape = WorkspaceGeometry(size: CGSize(width: 930, height: 744),
             insets: UIEdgeInsets(top: 0, left: 54, bottom: 0, right: 0), hinge: true,
             division: CGRect(x: 462, y: 0, width: 6, height: 744))
