@@ -75,7 +75,6 @@ describe("chat canvas model", () => {
           preview: {
             ...preview,
             position: { x: direction === "rtl" ? 20 : 760, y: 150 },
-            lastInteraction: "drag",
           },
           detailsCardInlineOpen: true,
         });
