@@ -3793,16 +3793,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         const toCodexInput = Effect.fn("CodexAdapterV2.toCodexInput")(function* (
           turnInput: Pick<
-            | ProviderAdapter.ProviderAdapterV2TurnInput
-            | ProviderAdapter.ProviderAdapterV2SteerInput,
-            "message"
+            ProviderAdapter.ProviderAdapterV2TurnInput,
+            "message" | "inlineContextLength"
           >,
         ) {
           const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
-          const prompt = turnInput.message.text;
+          const contextLength = turnInput.inlineContextLength ?? 0;
+          const prompt = turnInput.message.text.slice(contextLength);
           const mentions = new Map<string, string>();
           let cursor = 0;
-          let promptText = "";
+          // Codex also recognizes raw plugin links, so escape the scheme in quoted history.
+          let promptText = turnInput.message.text
+            .slice(0, contextLength)
+            .replace(/(\[@[\w:-]+\]\s*\(\s*plugin):\/\//g, "$1&#58;//");
           for (const mention of matchComposerPluginMentions(prompt)) {
             promptText += prompt.slice(cursor, mention.start) + "@" + mention.name;
             cursor = mention.end;
