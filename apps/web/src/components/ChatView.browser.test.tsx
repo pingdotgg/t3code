@@ -858,6 +858,75 @@ it("keeps thread navigation available while editing and locates inline attachmen
   expect(editor.element().textContent).toContain("Look here");
 });
 
+it("auto-indents lettered lists in normal and expanded views and switches numbering on Tab", async () => {
+  const thread = threadWithHistory("expanded-lists", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await page.viewport(1280, 800);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("a. First{Shift>}{Enter}{/Shift}Second");
+  await vi.waitFor(() => {
+    const items = Array.from(editor.element().querySelectorAll<HTMLLIElement>("ol[type='a'] > li"));
+    expect(items.map((item) => item.dataset.marker)).toEqual(["a.", "b."]);
+    expect(items.map((item) => item.textContent)).toEqual(["First", "Second"]);
+  });
+
+  await page.getByRole("button", { name: "Edit prompt in full screen" }).click();
+  const panel = page.getByRole("dialog", { name: "Edit prompt" });
+  await expect.element(panel).toBeVisible();
+  await expect.element(editor).toHaveFocus();
+
+  await userEvent.keyboard("{Enter}{Enter}{Enter}A) Alpha{Enter}Beta{Tab}");
+  await vi.waitFor(() => {
+    const nested = editor
+      .element()
+      .querySelector<HTMLLIElement>("ol[type='A'] > li > ol > li[data-marker='1)']");
+    expect(nested?.textContent).toBe("Beta");
+  });
+
+  await userEvent.keyboard("{Enter}{Enter}{Enter}1. One{Enter}{Tab}Sub{Enter}{Tab}Detail");
+  await expect.element(editor).toHaveFocus();
+  await vi.waitFor(() => {
+    const root = editor.element();
+    expect(
+      root.querySelector("ol > li[data-marker='1.'] > ol[type='a'] > li[data-marker='a.']"),
+    ).not.toBeNull();
+    const leaf = root.querySelector<HTMLLIElement>(
+      "ol > li[data-marker='1.'] > ol[type='a'] > li[data-marker='a.'] > ol[type='i'] > li[data-marker='i.']",
+    );
+    expect(leaf?.textContent).toBe("Detail");
+  });
+
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await expect.element(editor).toHaveFocus();
+  await vi.waitFor(() => {
+    const outdented = editor
+      .element()
+      .querySelector<HTMLLIElement>(
+        "ol > li[data-marker='1.'] > ol[type='a'] > li[data-marker='b.']",
+      );
+    expect(outdented?.textContent).toBe("Detail");
+  });
+
+  await userEvent.keyboard("{Enter}{Enter}{Enter}- Bullet{Enter}{Tab}Nested");
+  await expect.element(editor).toHaveFocus();
+  await vi.waitFor(() => {
+    const nestedBullet = editor.element().querySelector<HTMLLIElement>("ul > li > ul > li");
+    expect(nestedBullet?.textContent).toBe("Nested");
+  });
+});
+
 it("a file picked after the phone composer collapses still attaches", async () => {
   const thread = threadWithHistory("thread-40993", 1);
   using _environment = installFakeEnvironment([thread]);

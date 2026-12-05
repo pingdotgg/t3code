@@ -507,6 +507,17 @@ describe("composer rich text document model", () => {
     "- item one\n```ts\ncode\n```\n- item two",
     "-no space stays literal",
     "1.no space stays literal",
+    "a.no space stays literal",
+    "Mr. Smith",
+    "Dr. House",
+    "No. thanks",
+    "a. first\nb. second",
+    "a) paren\nb) paren",
+    "A. upper\nB. upper",
+    "h. eight\ni. nine\nj. ten",
+    "i. one\nii. two\niii. three\niv. four\nv. five\nvi. six",
+    "1. top\n   a. sub\n      i. detail\n         1. leaf\n2. next",
+    "1. numeric\na. alpha",
     "10. ten\n11. eleven",
   ])("round-trips the list %s through a real ProseMirror document", (value) => {
     expect(roundTrip(value).value).toBe(value);

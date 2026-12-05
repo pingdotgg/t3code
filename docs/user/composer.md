@@ -20,8 +20,8 @@ Select **Send** when you are ready. To keep editing in the chat, close the edito
 The composer renders Markdown live as you type and reveals raw markers when your cursor enters styled text. The agent receives the exact Markdown you typed.
 
 - Disable live styling, list continuation and nesting, and wrapping of selected text in **Settings → Chat → Rich text composer**.
-- Standard Markdown triggers (`- `, `1. `, `- [ ] `, `> `, `# `, `---`, and ` ``` ` + Enter) create lists, quotes, headings, rules, and code blocks.
-- In lists/quotes, `Shift+Enter` continues (or exits on an empty line), and `Tab` / `Shift+Tab` indents or outdents.
+- Standard Markdown triggers (`- `, `1. `, `a. `, `- [ ] `, `> `, `# `, `---`, and ` ``` ` + Enter) create lists, quotes, headings, rules, and code blocks.
+- In lists/quotes, `Shift+Enter` (or `Enter` in the expanded editor) continues (or exits on an empty line), and `Tab` / `Shift+Tab` indents or outdents while switching ordered numbering levels (`1.` → `a.` → `i.`).
 - In code blocks, `Enter` keeps indentation, `Tab` / `Shift+Tab` indents selected lines, and closing ` ``` ` + Enter (or two blank lines) exits the block.
 
 ## Attach files

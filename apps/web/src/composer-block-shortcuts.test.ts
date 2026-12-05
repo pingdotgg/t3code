@@ -172,6 +172,8 @@ describe("composer list normalization", () => {
     ["- a\nb\n- c", "- "],
     ["* a\nb", "* "],
     ["1. a\nb", "2. "],
+    ["a. one\nb", "b. "],
+    ["h. eight\nb", "i. "],
     ["- [ ] a\nb", "- [ ] "],
   ])("joins the converted line into the neighbouring list in %j", (value, marker) => {
     const editor = createEditor(value);
@@ -184,10 +186,13 @@ describe("composer list normalization", () => {
     expectViewMatchesMarkdown(editor);
   });
 
-  it("keeps a converted line apart from a list with another marker", () => {
-    const editor = createEditor("* a\nb");
+  it.each([
+    ["* a\nb", "- "],
+    ["1. a\nb", "a. "],
+  ])("keeps a converted line apart from a list with another marker in %j", (value, marker) => {
+    const editor = createEditor(value);
     editor.view.dispatch(
-      editor.state.tr.insertText("- ", editor.state.doc.firstChild!.nodeSize + 1),
+      editor.state.tr.insertText(marker, editor.state.doc.firstChild!.nodeSize + 1),
     );
     expect(editor.state.doc.childCount).toBe(2);
     expectViewMatchesMarkdown(editor);
@@ -204,26 +209,33 @@ describe("composer list normalization", () => {
     },
   );
 
-  it.each(["- ", "* ", "+ ", "3) ", "4. ", "- [ ] ", "- [x] "])(
+  it.each(["- ", "* ", "+ ", "3) ", "4. ", "a. ", "b) ", "A. ", "i. ", "ii. ", "- [ ] ", "- [x] "])(
     "converts %j inserted in front of existing text",
     (marker) => {
       const editor = createEditor("existing text");
       editor.view.dispatch(editor.state.tr.insertText(marker, 1));
       const list = editor.state.doc.firstChild!;
       expect(list.type.name).toBe(
-        marker.includes("[") ? "taskList" : /^\d/.test(marker) ? "orderedList" : "bulletList",
+        marker.includes("[")
+          ? "taskList"
+          : /^[\da-zA-Z]/.test(marker)
+            ? "orderedList"
+            : "bulletList",
       );
       expect(list.firstChild?.textContent).toBe("existing text");
       expect(serializeEditorDoc(editor.state.doc).value).toBe(`${marker}existing text`);
     },
   );
 
-  it.each(["a - b", "-x", "-"])("leaves %j as a paragraph", (text) => {
-    const editor = createEditor("");
-    editor.view.dispatch(editor.state.tr.insertText(text));
-    expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
-    expect(editor.state.doc.textContent).toBe(text);
-  });
+  it.each(["a - b", "-x", "-", "Mr. Smith", "No. thanks", "a.text"])(
+    "leaves %j as a paragraph",
+    (text) => {
+      const editor = createEditor("");
+      editor.view.dispatch(editor.state.tr.insertText(text));
+      expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
+      expect(editor.state.doc.textContent).toBe(text);
+    },
+  );
 
   it("undoes the insertion and conversion together and can redo them", () => {
     const editor = createEditor("existing text");

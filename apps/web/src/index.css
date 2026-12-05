@@ -1995,8 +1995,24 @@ code {
   font-variant-numeric: tabular-nums;
 }
 
-/* The composer shows the marker the source has, `3)` or a nested `7.`, not the
-   browser counter. Browsers without ::marker content fall back to `start`. */
+/* The composer shows the marker the source has, `3)` or a nested `a.`, not the
+   browser counter. Browsers without ::marker content fall back to `type` and `start`. */
+.composer-tiptap ol[type="a"] {
+  list-style-type: lower-alpha;
+}
+
+.composer-tiptap ol[type="A"] {
+  list-style-type: upper-alpha;
+}
+
+.composer-tiptap ol[type="i"] {
+  list-style-type: lower-roman;
+}
+
+.composer-tiptap ol[type="I"] {
+  list-style-type: upper-roman;
+}
+
 .composer-tiptap ol > li[data-marker]::marker {
   content: attr(data-marker) " ";
 }
@@ -2048,6 +2064,18 @@ code {
 }
 
 :is(.chat-markdown, .composer-tiptap) ul ul ul {
+  list-style-type: square;
+}
+
+:is(.chat-markdown, .composer-tiptap) ul ul ul ul {
+  list-style-type: disc;
+}
+
+:is(.chat-markdown, .composer-tiptap) ul ul ul ul ul {
+  list-style-type: circle;
+}
+
+:is(.chat-markdown, .composer-tiptap) ul ul ul ul ul ul {
   list-style-type: square;
 }
 

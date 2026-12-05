@@ -104,9 +104,14 @@ describe("Enter in a list item", () => {
   it.each([
     ["* [x] done", "* [x] done\n* [ ] "],
     ["1. [x] done", "1. [x] done\n2. [ ] "],
+    ["a. first", "a. first\nb. "],
+    ["A) first", "A) first\nB) "],
+    ["h. eight\ni. nine", "h. eight\ni. nine\nj. "],
+    ["i. first", "i. first\nii. "],
+    ["1. parent\n   a. child\n   b. ", "1. parent\n   a. child\n2. "],
     ["* [ ] ", ""],
     ["1. [x] a\n2. [ ] ", "1. [x] a\n"],
-  ])("continues or leaves the task list from %j", (value, expected) => {
+  ])("continues or leaves the list from %j", (value, expected) => {
     using editor = makeEditor(value);
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
     expect(splitOrLiftListItem(editor, () => true)).toBe(true);

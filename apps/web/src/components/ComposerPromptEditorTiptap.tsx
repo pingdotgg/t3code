@@ -89,6 +89,7 @@ import {
   collectComposerPromptInlineTokens,
   selectionTouchesMentionBoundary,
 } from "~/composer-editor-mentions";
+import { ORDERED_LIST_INPUT_RULE_REGEX } from "~/composer-list-continuation";
 import {
   buildDocJson,
   ComposerBlockExtensions,
@@ -105,6 +106,7 @@ import {
   flatToMarkdown,
   flatToPm,
   markdownToFlat,
+  orderedListAttrsForMarker,
   pmToFlat,
   serializeEditorDoc,
   serializedMarkdownOffset,
@@ -689,12 +691,16 @@ function listMarkerInputRule(find: RegExp, listType: "bulletList" | "orderedList
       // Nested lists would serialize flat, so accept only top-level paragraphs.
       const $from = state.doc.resolve(range.from);
       if ($from.parent.type.name !== "paragraph" || $from.depth !== 1) return null;
+      const orderedAttrs =
+        listType === "orderedList"
+          ? orderedListAttrsForMarker(marker, [
+              $from.node(0).maybeChild($from.index(0) - 1),
+              $from.node(0).maybeChild($from.index(0) + 1),
+            ])
+          : {};
       const command = chain()
         .deleteRange(range)
-        .wrapInList(
-          listType,
-          listType === "orderedList" ? { start: Number.parseInt(marker, 10) || 1 } : {},
-        )
+        .wrapInList(listType, orderedAttrs)
         .updateAttributes("listItem", { marker, space });
       (carried ? command.insertContent(carried) : command).run();
       return undefined;
@@ -1033,7 +1039,7 @@ function createComposerExtensions(richText: boolean) {
                             "bulletList",
                           ),
                         ]
-                      : [listMarkerInputRule(/^(?<marker>\d+[.)])(?<space>\s)$/, "orderedList")];
+                      : [listMarkerInputRule(ORDERED_LIST_INPUT_RULE_REGEX, "orderedList")];
                   },
                 }),
           ),
