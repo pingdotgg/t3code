@@ -1944,4 +1944,87 @@ describe("AssetAccess", () => {
       }),
     ),
   );
+
+  it.effect(
+    "revalidates file-preview CSS dependencies by content hash through the signed asset route",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const clock = yield* Clock.Clock;
+          const shared = yield* Layer.build(
+            Layer.mergeAll(
+              layerTest,
+              Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+              Layer.succeed(Clock.Clock, clock),
+            ),
+          );
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const workspaceRoot = yield* fs.makeTempDirectoryScoped({
+            prefix: "t3-asset-preview-dep-",
+          });
+          const htmlPath = path.join(workspaceRoot, "report.html");
+          const cssPath = path.join(workspaceRoot, "report.css");
+          const firstModified = DateTime.toDateUtc(DateTime.makeUnsafe("2026-02-01T00:00:00.000Z"));
+          yield* fs.writeFileString(
+            htmlPath,
+            '<!doctype html><link rel="stylesheet" href="report.css"><h1>Report</h1>',
+          );
+          yield* fs.writeFileString(cssPath, "body{color:red}");
+          yield* fs.utimes(cssPath, firstModified, firstModified);
+
+          const issued = yield* issueAssetUrl({
+            resource: {
+              _tag: "workspace-file",
+              threadId: ThreadId.make("thread-preview-dep"),
+              path: "report.html",
+            },
+            workspaceRoot,
+          }).pipe(Effect.provide(shared));
+
+          const { handler, dispose } = HttpRouter.toWebHandler(
+            layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
+            { disableLogger: true },
+          );
+          yield* Effect.addFinalizer(() => Effect.promise(dispose));
+
+          const cssUrl = new URL("report.css", `http://localhost${issued.relativeUrl}`).toString();
+          const initial = yield* Effect.promise(() => handler(new Request(cssUrl)));
+          expect(initial.status).toBe(200);
+          expect(initial.headers.get("content-type")).toBe("text/css");
+          expect(initial.headers.get("cache-control")).toBe("private, no-cache");
+          expect(initial.headers.get("last-modified")).toBeNull();
+          const etagV1 = initial.headers.get("etag");
+          expect(etagV1).toMatch(/^W\/"fp-[0-9a-f]{32}"$/);
+          expect(yield* Effect.promise(() => initial.text())).toBe("body{color:red}");
+
+          const unchanged = yield* Effect.promise(() =>
+            handler(new Request(cssUrl, { headers: { "if-none-match": etagV1! } })),
+          );
+          expect(unchanged.status).toBe(304);
+          expect(unchanged.headers.get("etag")).toBe(etagV1);
+
+          yield* fs.writeFileString(cssPath, "body{color:tan}");
+          yield* fs.utimes(cssPath, firstModified, firstModified);
+
+          const updatedByEtag = yield* Effect.promise(() =>
+            handler(new Request(cssUrl, { headers: { "if-none-match": etagV1! } })),
+          );
+          expect(updatedByEtag.status).toBe(200);
+          expect(updatedByEtag.headers.get("etag")).not.toBe(etagV1);
+          expect(updatedByEtag.headers.get("last-modified")).toBeNull();
+          expect(yield* Effect.promise(() => updatedByEtag.text())).toBe("body{color:tan}");
+
+          const updatedByMtime = yield* Effect.promise(() =>
+            handler(
+              new Request(cssUrl, {
+                headers: { "if-modified-since": firstModified.toUTCString() },
+              }),
+            ),
+          );
+          expect(updatedByMtime.status).toBe(200);
+          expect(yield* Effect.promise(() => updatedByMtime.text())).toBe("body{color:tan}");
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

@@ -9,6 +9,7 @@ import {
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
   injectMcpAppThemeBootstrap,
+  MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
@@ -182,6 +183,50 @@ function assetByteRange(header: string, size: bigint) {
   };
 }
 
+const FILE_PREVIEW_ETAG_MAX_BYTES = MCP_APP_MAX_HTML_BYTES;
+
+const readBoundedFile = Effect.fn("readBoundedFile")(function* (filePath: string, limit: number) {
+  const fs = yield* FileSystem.FileSystem;
+  const info = yield* fs.stat(filePath);
+  if (info.size > BigInt(limit)) return null;
+  const chunks = yield* Stream.runCollect(fs.stream(filePath, { bytesToRead: limit + 1 }));
+  const size = chunks.reduce((total, chunk) => total + chunk.byteLength, 0);
+  if (size > limit) return null;
+  const bytes = new Uint8Array(size);
+  let position = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, position);
+    position += chunk.byteLength;
+  }
+  return bytes;
+});
+
+const filePreviewHashedResponse = Effect.fn("filePreviewHashedResponse")(function* (
+  body: Uint8Array,
+  headers: Record<string, string>,
+  method: "GET" | "HEAD",
+  ifNoneMatch: string | undefined,
+  options?: { readonly acceptRanges?: boolean },
+) {
+  const digest = yield* Digest.Digest;
+  const hash = yield* digest.digestHex(Digest.sha256, body);
+  const etag = `W/"fp-${hash.slice(0, 32)}"`;
+  headers.ETag = etag;
+  if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+    return HttpServerResponse.empty({
+      status: 304,
+      headers: { ...headers, Vary: "Accept-Encoding" },
+    });
+  }
+  if (options?.acceptRanges) {
+    headers["Accept-Ranges"] = "bytes";
+  }
+  headers["Content-Length"] = String(body.byteLength);
+  return method === "HEAD"
+    ? HttpServerResponse.empty({ status: 200, headers })
+    : HttpServerResponse.uint8Array(body, { headers });
+});
+
 export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   asset: {
     readonly path: string;
@@ -203,7 +248,8 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   },
 ) {
   const headers = assetResponseHeaders(asset.path, asset);
-  if (asset.renderIntent === "file-preview") {
+  const isFilePreview = asset.renderIntent === "file-preview";
+  if (isFilePreview) {
     // The signed URL stays the same while the workspace file changes, so a reload must revalidate.
     headers["Cache-Control"] = "private, no-cache";
   }
@@ -234,9 +280,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       : HttpServerResponse.uint8Array(body, { headers });
   }
   const isFilePreviewHtml =
-    asset.renderIntent === "file-preview" &&
-    !asset.download &&
-    headers["Content-Type"] === "text/html; charset=utf-8";
+    isFilePreview && !asset.download && headers["Content-Type"] === "text/html; charset=utf-8";
   if (isFilePreviewHtml) {
     const bytes = yield* readMcpAppHtml(asset.path);
     // A page too large to buffer falls through and is served as is, without scroll restoration.
@@ -245,20 +289,12 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       const body = new Uint8Array(bytes.byteLength + script.byteLength);
       body.set(bytes);
       body.set(script, bytes.byteLength);
-      const digest = yield* Digest.Digest;
-      const hash = yield* digest.digestHex(Digest.sha256, body);
-      const etag = `W/"fp-${hash.slice(0, 32)}"`;
-      headers.ETag = etag;
-      if (matchesIfNoneMatch(conditionalHeaders?.ifNoneMatch, etag)) {
-        return HttpServerResponse.empty({
-          status: 304,
-          headers: { ...headers, Vary: "Accept-Encoding" },
-        });
-      }
-      headers["Content-Length"] = String(body.byteLength);
-      return method === "HEAD"
-        ? HttpServerResponse.empty({ status: 200, headers })
-        : HttpServerResponse.uint8Array(body, { headers });
+      return yield* filePreviewHashedResponse(
+        body,
+        headers,
+        method,
+        conditionalHeaders?.ifNoneMatch,
+      );
     }
   }
   if (
@@ -282,8 +318,23 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     // Without file identity, validators cannot guarantee byte equality; attachments must also expire with their URL.
     headers["Cache-Control"] = "private, no-store";
   }
+  const hasRangeRequest = method === "GET" && Boolean(rangeHeader) && ifRangeHeader === undefined;
+  const isAudioOrVideo = isMedia || /^(?:audio|video)\//i.test(headers["Content-Type"] ?? "");
+  if (isFilePreview && !isFilePreviewHtml && !mediaFile && !isAudioOrVideo && !hasRangeRequest) {
+    // Workspace dependencies share a signed URL across edits; hash bounded bytes instead of relying on size/mtime.
+    const bytes = yield* readBoundedFile(asset.path, FILE_PREVIEW_ETAG_MAX_BYTES);
+    if (bytes !== null) {
+      return yield* filePreviewHashedResponse(
+        bytes,
+        headers,
+        method,
+        conditionalHeaders?.ifNoneMatch,
+        { acceptRanges: true },
+      );
+    }
+  }
   let fileInfo: FileSystem.File.Info | undefined;
-  if (!isMedia && !isFilePreviewHtml) {
+  if (!isMedia && !isFilePreview) {
     if (mediaInfo) {
       headers["Last-Modified"] = mediaInfo.mtime.toUTCString();
       headers.ETag = weakFileEtag(mediaInfo.size, mediaInfo.mtimeMs);
