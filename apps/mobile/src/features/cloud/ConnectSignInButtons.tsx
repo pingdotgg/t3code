@@ -1,5 +1,9 @@
 import { isClerkAPIResponseError, useClerk, useSSO } from "@clerk/expo";
-import { readClerkLastAuthenticationStrategy } from "@t3tools/client-runtime/relay";
+import { useSignInWithApple } from "@clerk/expo/apple";
+import {
+  readClerkLastAuthenticationStrategy,
+  readClerkSignUpId,
+} from "@t3tools/client-runtime/relay";
 import * as Application from "expo-application";
 import { T, useGT } from "gt-react-native";
 import { useRef, useState, type ReactNode } from "react";
@@ -19,7 +23,13 @@ import {
   resolveConnectSignInProviders,
 } from "./connectSignIn";
 
-type SsoResult = Awaited<ReturnType<ReturnType<typeof useSSO>["startSSOFlow"]>>;
+type StartSSOFlow = ReturnType<typeof useSSO>["startSSOFlow"];
+type StartAppleFlow = ReturnType<typeof useSignInWithApple>["startAppleAuthenticationFlow"];
+/** What either flow leaves behind: the session it made, or the sign-up Clerk prepared. */
+type ProviderFlowResult = Pick<
+  Awaited<ReturnType<StartSSOFlow>>,
+  "createdSessionId" | "setActive" | "signUp"
+>;
 
 type SignInState =
   | { readonly kind: "idle"; readonly error: string | null }
@@ -34,7 +44,7 @@ type SignInState =
 
 /**
  * The sign-in step: what to sign in with, then one button per provider, each opening the system
- * sign-in sheet in one tap. Email, passkeys and second factors go to the full sign-in screen
+ * sign-in sheet in one tap. Email, passkeys and second factors go to Clerk's sign-in screen
  * through `onOpenFullSignIn`.
  */
 export function ConnectSignInButtons(props: {
@@ -46,10 +56,12 @@ export function ConnectSignInButtons(props: {
   const gt = useGT();
   const clerk = useClerk();
   const { startSSOFlow } = useSSO();
+  const { startAppleAuthenticationFlow } = useSignInWithApple();
   const [state, setState] = useState<SignInState>({ kind: "idle", error: null });
   // The sign-up Clerk prepared for an identity with no account, kept to finish it on request.
-  const pendingSignUp = useRef<SsoResult | null>(null);
+  const pendingSignUp = useRef<ProviderFlowResult | null>(null);
   const fallbackError = gt`Sign-in did not finish. Try again.`;
+  const appleUnavailableError = gt`Could not sign in with Apple. Check that this phone is signed in to an Apple Account in Settings, then try again.`;
 
   const lastUsedStrategy = readClerkLastAuthenticationStrategy(clerk);
   const providers = resolveConnectSignInProviders({
@@ -64,7 +76,12 @@ export function ConnectSignInButtons(props: {
     setState({ kind: "pending", provider });
     // This screen shows the computers itself, so the separate setup sheet must not also open.
     beginPhoneSetupAuth();
-    const attempt = await attemptProviderSignIn(startSSOFlow, provider);
+    const attempt = await attemptProviderSignIn({
+      provider,
+      startSSOFlow,
+      startAppleAuthenticationFlow,
+      previousSignUpId: readClerkSignUpId(clerk),
+    });
     if (attempt.kind !== "signed-in") endPhoneSetupAuth();
     if (attempt.kind === "no-account") {
       pendingSignUp.current = attempt.result;
@@ -79,7 +96,12 @@ export function ConnectSignInButtons(props: {
     }
     setState({
       kind: "idle",
-      error: attempt.kind === "failed" ? (attempt.message ?? fallbackError) : null,
+      error:
+        attempt.kind === "failed"
+          ? (attempt.message ?? fallbackError)
+          : attempt.kind === "apple-unavailable"
+            ? appleUnavailableError
+            : null,
     });
     if (attempt.kind === "needs-full-sign-in") props.onOpenFullSignIn();
   };
@@ -146,10 +168,13 @@ export function ConnectSignInButtons(props: {
   }
 
   // The method this phone used last leads, else the first provider: one button stands out.
-  const emailLeads = lastUsedStrategy !== null && lastUsedStrategy.startsWith("email_");
+  // Clerk's sign-in screen takes the email and offers a saved passkey as it opens.
+  const emailLeads =
+    lastUsedStrategy !== null &&
+    (lastUsedStrategy.startsWith("email_") || lastUsedStrategy === "passkey");
   const emailButton = (
     <SignInMethodButton
-      label={gt`Continue with email`}
+      label={gt`Continue with email or passkey`}
       icon={
         <SymbolView
           name="envelope"
@@ -265,6 +290,8 @@ function SignInMethodButton(props: {
       </View>
       <Text
         numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.8}
         className={cn("text-base font-t3-medium", prominent ? "text-screen" : "text-foreground")}
       >
         {props.label}
@@ -290,25 +317,65 @@ function SignInError({ message }: { readonly message: string }) {
 }
 
 type SignInAttempt =
-  | { readonly kind: "signed-in" | "cancelled" | "needs-full-sign-in" }
-  | { readonly kind: "no-account"; readonly email: string | null; readonly result: SsoResult }
+  | { readonly kind: "signed-in" | "cancelled" | "needs-full-sign-in" | "apple-unavailable" }
+  | {
+      readonly kind: "no-account";
+      readonly email: string | null;
+      readonly result: ProviderFlowResult;
+    }
   | { readonly kind: "failed"; readonly message: string | null };
 
-// The two attempts live outside the component: React Compiler skips a component whose
-// try/catch holds a conditional.
-async function attemptProviderSignIn(
-  startSSOFlow: ReturnType<typeof useSSO>["startSSOFlow"],
-  provider: ConnectSignInProvider,
-): Promise<SignInAttempt> {
+/**
+ * Apple signs in with the system sheet (Face ID, no web page), like Clerk's own sign-in view.
+ * Returns null when the sheet cannot run, as on a phone with no Apple Account or a build
+ * without the Apple entitlement.
+ */
+async function startNativeAppleFlow(
+  startAppleAuthenticationFlow: StartAppleFlow,
+  previousSignUpId: string | null,
+): Promise<{ readonly result: ProviderFlowResult; readonly finished: boolean } | null> {
   try {
-    const result = await startSSOFlow({
-      strategy: provider.strategy,
-      redirectUrl: connectSignInRedirectUrl(Application.applicationId ?? ""),
-    });
+    const result = await startAppleAuthenticationFlow();
+    // A closed sheet returns the client's earlier sign-up untouched, which may be from another
+    // provider. Only a session or a new sign-up means Apple returned.
+    const finished =
+      result.createdSessionId !== null ||
+      (result.signUp?.id != null && result.signUp.id !== previousSignUpId);
+    return { result, finished };
+  } catch (error) {
+    if (isClerkAPIResponseError(error)) throw error;
+    return null;
+  }
+}
+
+// The attempts live outside the component: React Compiler skips a component whose
+// try/catch holds a conditional.
+async function attemptProviderSignIn(input: {
+  readonly provider: ConnectSignInProvider;
+  readonly startSSOFlow: StartSSOFlow;
+  readonly startAppleAuthenticationFlow: StartAppleFlow;
+  readonly previousSignUpId: string | null;
+}): Promise<SignInAttempt> {
+  const { provider } = input;
+  try {
+    const flow =
+      provider.strategy === "oauth_apple"
+        ? await startNativeAppleFlow(input.startAppleAuthenticationFlow, input.previousSignUpId)
+        : await startWebFlow(input.startSSOFlow, provider);
+    if (flow === null) return { kind: "apple-unavailable" };
+    const { result, finished } = flow;
+    const signUp = result.signUp;
     const outcome = resolveConnectSignInOutcome({
       createdSessionId: result.createdSessionId,
-      authSessionResultType: result.authSessionResult?.type ?? null,
-      signUp: result.signUp,
+      finished,
+      signUp: signUp
+        ? {
+            status: signUp.status,
+            missingFields: signUp.missingFields,
+            emailAddress: signUp.emailAddress,
+            externalAccountStatus: signUp.verifications.externalAccount.status,
+          }
+        : null,
     });
     if (outcome.kind === "signed-in") await result.setActive?.({ session: outcome.sessionId });
     return outcome.kind === "no-account" ? { ...outcome, result } : { kind: outcome.kind };
@@ -317,10 +384,18 @@ async function attemptProviderSignIn(
   }
 }
 
+async function startWebFlow(startSSOFlow: StartSSOFlow, provider: ConnectSignInProvider) {
+  const result = await startSSOFlow({
+    strategy: provider.strategy,
+    redirectUrl: connectSignInRedirectUrl(Application.applicationId ?? ""),
+  });
+  return { result, finished: result.authSessionResult?.type === "success" };
+}
+
 /** Finishes the sign-up Clerk prepared, which only waits for the terms to be accepted. */
 async function attemptAccountCreation(
-  pending: SsoResult,
-): Promise<Exclude<SignInAttempt, { readonly kind: "no-account" }>> {
+  pending: ProviderFlowResult,
+): Promise<Exclude<SignInAttempt, { readonly kind: "no-account" | "apple-unavailable" }>> {
   try {
     const signUp = await pending.signUp?.update({ legalAccepted: true });
     if (!signUp?.createdSessionId) return { kind: "needs-full-sign-in" };

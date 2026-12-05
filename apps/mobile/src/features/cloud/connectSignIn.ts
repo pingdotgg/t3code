@@ -71,24 +71,28 @@ export type ConnectSignInOutcome =
   /** A second factor or a missing field: the full sign-in screen handles it. */
   | { readonly kind: "needs-full-sign-in" };
 
-/** Reads what a finished Clerk SSO attempt means for the sign-in buttons. */
+/** Reads what a Clerk sign-in attempt with a provider means for the sign-in buttons. */
 export function resolveConnectSignInOutcome(result: {
   readonly createdSessionId: string | null;
-  readonly authSessionResultType: string | null;
+  /** False when the person closed the provider's sheet before it returned. */
+  readonly finished: boolean;
   readonly signUp:
     | {
         readonly status: string | null;
         readonly missingFields: ReadonlyArray<string>;
         readonly emailAddress: string | null;
+        /** "transferable" means the identity already has an account, so this is not a sign-up. */
+        readonly externalAccountStatus: string | null;
       }
     | null
     | undefined;
 }): ConnectSignInOutcome {
   if (result.createdSessionId) return { kind: "signed-in", sessionId: result.createdSessionId };
-  if (result.authSessionResultType !== "success") return { kind: "cancelled" };
+  if (!result.finished) return { kind: "cancelled" };
   const signUp = result.signUp;
   if (
     signUp?.status === "missing_requirements" &&
+    signUp.externalAccountStatus !== "transferable" &&
     signUp.missingFields.every((field) => field === "legal_accepted")
   ) {
     return { kind: "no-account", email: signUp.emailAddress };

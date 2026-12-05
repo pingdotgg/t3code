@@ -60,48 +60,43 @@ it("uses the callback Clerk registers for the native app", () => {
 });
 
 it("tells a missing account apart from a cancelled or unfinished sign-in", () => {
-  const signUp = { status: null, missingFields: [], emailAddress: null };
+  const signUp = {
+    status: null,
+    missingFields: [],
+    emailAddress: null,
+    externalAccountStatus: null,
+  };
+  const newAccount = {
+    status: "missing_requirements",
+    missingFields: ["legal_accepted"],
+    emailAddress: "theo@example.com",
+    externalAccountStatus: "verified",
+  };
   expect(
-    resolveConnectSignInOutcome({
-      createdSessionId: "sess_1",
-      authSessionResultType: "success",
-      signUp,
-    }),
+    resolveConnectSignInOutcome({ createdSessionId: "sess_1", finished: true, signUp }),
   ).toEqual({ kind: "signed-in", sessionId: "sess_1" });
   expect(
-    resolveConnectSignInOutcome({
-      createdSessionId: null,
-      authSessionResultType: "cancel",
-      signUp,
-    }),
+    resolveConnectSignInOutcome({ createdSessionId: null, finished: false, signUp: newAccount }),
   ).toEqual({ kind: "cancelled" });
   expect(
-    resolveConnectSignInOutcome({
-      createdSessionId: null,
-      authSessionResultType: "success",
-      signUp: {
-        status: "missing_requirements",
-        missingFields: ["legal_accepted"],
-        emailAddress: "theo@example.com",
-      },
-    }),
+    resolveConnectSignInOutcome({ createdSessionId: null, finished: true, signUp: newAccount }),
   ).toEqual({ kind: "no-account", email: "theo@example.com" });
+  // The identity has an account that still needs a step, such as a second factor.
   expect(
     resolveConnectSignInOutcome({
       createdSessionId: null,
-      authSessionResultType: "success",
-      signUp: {
-        status: "missing_requirements",
-        missingFields: ["legal_accepted", "username"],
-        emailAddress: null,
-      },
+      finished: true,
+      signUp: { ...newAccount, externalAccountStatus: "transferable" },
     }),
   ).toEqual({ kind: "needs-full-sign-in" });
   expect(
     resolveConnectSignInOutcome({
       createdSessionId: null,
-      authSessionResultType: "success",
-      signUp,
+      finished: true,
+      signUp: { ...newAccount, missingFields: ["legal_accepted", "username"] },
     }),
   ).toEqual({ kind: "needs-full-sign-in" });
+  expect(resolveConnectSignInOutcome({ createdSessionId: null, finished: true, signUp })).toEqual({
+    kind: "needs-full-sign-in",
+  });
 });
