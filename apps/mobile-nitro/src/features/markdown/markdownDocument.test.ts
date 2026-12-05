@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   extractInlineMarkdownImageUrls,
+  markdownForNativeView,
   markdownLinksJson,
   markdownParts,
   markdownWithMultilineFileLinks,
@@ -196,4 +197,8 @@ describe("markdownLinksJson", () => {
       "notes.md · L10",
     ]);
   });
+});
+
+it("keeps single tildes as text for the native GitHub dialect", () => {
+  expect(markdownForNativeView("1~3月，4~9月 ~~old~~")).toBe("1\\~3月，4\\~9月 ~~old~~");
 });

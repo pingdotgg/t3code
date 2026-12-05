@@ -603,6 +603,10 @@
       "types": "./src/proposedPlanText.ts",
       "import": "./src/proposedPlanText.ts"
     },
+    "./markdownSingleTildes": {
+      "types": "./src/markdownSingleTildes.ts",
+      "import": "./src/markdownSingleTildes.ts"
+    },
     "./markdownWindowsPaths": {
       "types": "./src/markdownWindowsPaths.ts",
       "import": "./src/markdownWindowsPaths.ts"

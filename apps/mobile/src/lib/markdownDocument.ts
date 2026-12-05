@@ -2,6 +2,7 @@ import type { Root, RootContent } from "mdast";
 import { unified, type Processor } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import { markdownWithLiteralSingleTildes } from "@t3tools/shared/markdownSingleTildes";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
 import {
   isBareLink,
@@ -657,7 +658,9 @@ export function markdownWithNativeAutolinks(markdown: string): string {
 }
 
 export function markdownForNativeParsing(markdown: string): string {
-  return markdownWithImageParagraphs(markdownWithNativeAutolinks(normalizedMarkdown(markdown)));
+  return markdownWithLiteralSingleTildes(
+    markdownWithImageParagraphs(markdownWithNativeAutolinks(normalizedMarkdown(markdown))),
+  );
 }
 
 export function parseMarkdownDocument(markdown: string): Root {

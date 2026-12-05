@@ -26,3 +26,7 @@ describe("bare URLs next to CJK text", () => {
     },
   );
 });
+
+it("keeps single tildes as text for the native GitHub dialect", () => {
+  expect(render("1~3月，4~9月 ~~old~~")).toBe("1\\~3月，4\\~9月 ~~old~~");
+});

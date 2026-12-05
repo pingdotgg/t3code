@@ -1,5 +1,6 @@
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
+import { markdownWithLiteralSingleTildes } from "@t3tools/shared/markdownSingleTildes";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
@@ -127,6 +128,11 @@ export const markdownWithMultilineFileLinks = cached((markdown: string): string 
   }
   return cursor === 0 ? markdown : out + markdown.slice(cursor);
 });
+
+/** The Markdown T3MarkdownView parses. */
+export const markdownForNativeView = cached((markdown: string): string =>
+  markdownWithLiteralSingleTildes(markdownWithMultilineFileLinks(markdown)),
+);
 
 /** Destinations and inline code spans the renderer links, as it will see their URLs. */
 function linkUrls(markdown: string): ReadonlySet<string> {
