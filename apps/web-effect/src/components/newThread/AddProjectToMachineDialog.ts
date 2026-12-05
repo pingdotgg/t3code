@@ -63,6 +63,15 @@ const COPYABLE_FILE_MAX_BYTES = 1024 * 1024;
 const COPIED_FILES_MAX_COUNT = 200;
 const DEFAULT_COPIED_FILE_NAME = /^(?:\.env(?:\..+)?|\.envrc|\.dev\.vars)$/;
 
+/**
+ * A complete read decodes a leading UTF-8 BOM away; it is the only way the text can come out
+ * exactly 3 bytes shorter than the bytes read, since decoding is strict.
+ */
+export const withDecodedBom = (read: { readonly contents: string; readonly byteLength: number }) =>
+  read.byteLength - new TextEncoder().encode(read.contents).length === 3
+    ? `\uFEFF${read.contents}`
+    : read.contents;
+
 /** Env files are the ignored files people almost always want on a new machine. */
 const isDefaultCopiedFile = (path: string) =>
   DEFAULT_COPIED_FILE_NAME.test(path.split("/").at(-1) ?? path);
@@ -195,7 +204,7 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
                     onSuccess: (file): CopiedFileRead =>
                       file.truncated
                         ? { relativePath, contents: null, error: msg("Too large to copy.") }
-                        : { relativePath, contents: file.contents, error: null },
+                        : { relativePath, contents: withDecodedBom(file), error: null },
                     onFailure: (error): CopiedFileRead => ({
                       relativePath,
                       contents: null,
