@@ -42,6 +42,7 @@ import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
@@ -495,19 +496,45 @@ const LegacyProviderSettings = Schema.Struct({
 const LegacyProviderSettingsJson = fromLenientJson(LegacyProviderSettings);
 const decodeLegacyProviderSettingsJsonExit = Schema.decodeUnknownExit(LegacyProviderSettingsJson);
 
-const OWN_SETTINGS_KEYS: ReadonlySet<string> = new Set([
-  ...Object.keys(PersistedServerSettings.fields),
-  ...Object.keys(LegacyProviderSettings.fields),
-]);
+const OWN_SETTINGS_FIELDS = [
+  ...PersistedServerSettings.ast.propertySignatures,
+  ...LegacyProviderSettings.ast.propertySignatures,
+];
 
-/** In place the upstream app shares this file, so keys only it knows survive L3's writes. */
-const keepUpstreamSettingsKeys = (json: string, stored: unknown) => {
-  if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return json;
-  const upstream = Object.entries(stored).filter(([key]) => !OWN_SETTINGS_KEYS.has(key));
-  if (upstream.length === 0) return json;
-  const own: object = JSON.parse(json);
-  return JSON.stringify({ ...Object.fromEntries(upstream), ...own }, null, 2);
-};
+const isJsonObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * L3's value for each field its schema knows, the stored value for each it does not, through
+ * every plain struct. A known field L3 omits stays omitted, keeping only its unknown fields.
+ */
+function keepUnknownFields(
+  own: unknown,
+  stored: unknown,
+  fields: ReadonlyArray<SchemaAST.PropertySignature>,
+): unknown {
+  if (!isJsonObject(stored) || (own !== undefined && !isJsonObject(own))) return own;
+  const known = new Map(fields.map((field) => [field.name, field.type]));
+  const merged: Record<string, unknown> = {
+    ...Object.fromEntries(Object.entries(stored).filter(([key]) => !known.has(key))),
+    ...own,
+  };
+  for (const [key, type] of known) {
+    if (typeof key !== "string" || !SchemaAST.isObjects(type) || type.indexSignatures.length > 0) {
+      continue;
+    }
+    const value = keepUnknownFields(own?.[key], stored[key], type.propertySignatures);
+    if (value === undefined) delete merged[key];
+    else merged[key] = value;
+  }
+  return own === undefined && Object.keys(merged).length === 0 ? undefined : merged;
+}
+
+/** In place the upstream app shares this file, so fields only it knows survive L3's writes. */
+const keepUpstreamSettingsKeys = (json: string, stored: unknown) =>
+  isJsonObject(stored)
+    ? JSON.stringify(keepUnknownFields(JSON.parse(json), stored, OWN_SETTINGS_FIELDS), null, 2)
+    : json;
 
 /**
  * An MCP server written the way other agents' configs and server docs write one, as
