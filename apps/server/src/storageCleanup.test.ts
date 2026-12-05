@@ -875,6 +875,7 @@ it.live.each([
   ["a mirror and its checkout", "removed"],
   ["a commit pushed only into the mirror", "kept"],
   ["a commit only the checkout's reflog holds", "kept"],
+  ["an edited file in the checkout", "kept"],
   ["a mirror and its checkout Git does not ignore", "kept"],
 ] as const)("with nested SwiftPM clones: %s is %s", ([kind, outcome]) =>
   runCleanupTest(
@@ -924,8 +925,12 @@ it.live.each([
         yield* command(checkout, ["reset", "--hard", unpublished]);
         yield* command(checkout, ["reset", "--hard", "v1"]);
       }
+      if (kind.includes("edited")) {
+        yield* fs.writeFileString(`${checkout}/tracked.txt`, "irreplaceable work\n");
+      }
       // Cleanup must not run what a repository an agent can write names in its config.
-      for (const key of ["core.fsmonitor", "core.alternateRefsCommand"]) {
+      yield* fs.writeFileString(`${checkout}/.git/info/attributes`, "* filter=planted\n");
+      for (const key of ["core.fsmonitor", "core.alternateRefsCommand", "filter.planted.clean"]) {
         yield* command(checkout, ["config", key, `touch ${home}/ran; true`]);
       }
       const report = yield* service.runNow;

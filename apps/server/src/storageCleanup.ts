@@ -412,10 +412,10 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
-  // SwiftPM and Xcode clone each dependency into the ignored build folder from a cache they keep
-  // outside the project. Such a clone holds no history of its own when that cache has every
-  // commit its refs and reflogs name. Git's own files are read directly and only `ls-remote` is
-  // run on the clone: any other command would run what its config names.
+  // SwiftPM and Xcode clone each dependency into the ignored build folder from a cache outside
+  // the project. A clone holds no work when the cache has every commit its refs and reflogs name
+  // and its files match its HEAD. Only `ls-remote` runs on the clone, since any other command
+  // would run what its config names; files are compared through the cache's repository instead.
   const regenerableClone = Effect.fn("storageCleanup.regenerableClone")(
     function* (root: string, clone: NestedClone) {
       const source =
@@ -454,7 +454,6 @@ const make = Effect.gen(function* () {
         }
       }
       for (const commit of commits) if (/^0+$/u.test(commit)) commits.delete(commit);
-      if (commits.size === 0) return true;
       const found = yield* git.execute({
         operation: "StorageCleanup.nestedRepositoryCommits",
         cwd: root,
@@ -463,15 +462,36 @@ const make = Effect.gen(function* () {
         maxOutputBytes: NESTED_CLONE_OUTPUT_BYTES,
       });
       const lines = found.stdout.split("\n").filter(Boolean);
-      return (
-        !found.stdoutTruncated &&
-        lines.length === commits.size &&
-        lines.every((line) => !line.endsWith(" missing"))
-      );
+      if (
+        found.stdoutTruncated ||
+        lines.length !== commits.size ||
+        lines.some((line) => line.endsWith(" missing"))
+      )
+        return false;
+      if (clone.gitDir === clone.path) return true;
+      const head = /^([0-9a-f]+)\tHEAD$/mu.exec(refs.stdout)?.[1];
+      if (head === undefined) return false;
+      const inCheckout = (args: ReadonlyArray<string>) =>
+        git.execute({
+          operation: "StorageCleanup.nestedRepositoryFiles",
+          cwd: root,
+          args: [`--git-dir=${cached}`, `--work-tree=${clone.path}`, ...args],
+          env: { GIT_INDEX_FILE: path.join(clone.gitDir, "index") },
+          maxOutputBytes: 64 * 1024,
+        });
+      yield* inCheckout(["diff-index", "--cached", "--quiet", head, "--"]);
+      const changed = yield* inCheckout([
+        "ls-files",
+        "--others",
+        "--modified",
+        "--deleted",
+        "--exclude-standard",
+      ]);
+      return changed.stdout === "" && !changed.stdoutTruncated;
     },
     Effect.orElseSucceed(() => false),
   );
-  /** Whether a clone that `measureWorktree` accepted has since gained history. */
+  /** Whether a clone that `measureWorktree` accepted has since gained work. */
   const clonesChanged = (root: string, clones: ReadonlyArray<NestedClone>) =>
     Effect.forEach(clones, (clone) => regenerableClone(root, clone), { concurrency: 8 }).pipe(
       Effect.map((regenerable) => regenerable.includes(false)),
