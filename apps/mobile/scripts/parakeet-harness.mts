@@ -13,12 +13,12 @@ const moduleRoot = NodeURL.fileURLToPath(
 );
 const podspec = JSON.parse(
   NodeFS.readFileSync(NodePath.join(moduleRoot, "ios/vendor/FluidAudio.podspec.json"), "utf8"),
-) as { version: string; source: { git: string; tag: string }; source_files: string[] };
+) as { version: string; source: { git: string; commit: string }; source_files: string[] };
 const env = process.env;
 const cache =
   env.PARAKEET_HARNESS_CACHE ??
   NodePath.join(NodeOS.homedir(), "Library/Caches/mtalk-parakeet-harness");
-const checkout = NodePath.join(cache, `FluidAudio-${podspec.version}`);
+const checkout = NodePath.join(cache, `FluidAudio-${podspec.source.commit.slice(0, 12)}`);
 const build = NodePath.join(cache, "build");
 const models = NodePath.join(cache, "models");
 
@@ -27,18 +27,13 @@ function run(command: string, args: string[], options: NodeChildProcess.ExecFile
 }
 
 if (!NodeFS.existsSync(checkout)) {
-  run("git", [
-    "-c",
-    "advice.detachedHead=false",
-    "clone",
-    "--quiet",
-    "--depth",
-    "1",
-    "--branch",
-    podspec.source.tag,
-    podspec.source.git,
-    checkout,
-  ]);
+  // The podspec pins a commit (v0.15.8), so a moved tag can't change what is built.
+  const git = (...args: string[]) =>
+    run("git", ["-c", "advice.detachedHead=false", "-C", checkout, ...args]);
+  NodeFS.mkdirSync(checkout, { recursive: true });
+  git("init", "--quiet");
+  git("fetch", "--quiet", "--depth", "1", podspec.source.git, podspec.source.commit);
+  git("checkout", "--quiet", "FETCH_HEAD");
 }
 
 const sources = podspec.source_files.flatMap((pattern) =>

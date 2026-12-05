@@ -6,7 +6,10 @@
   "license": { "type": "Apache-2.0", "file": "LICENSE" },
   "authors": { "FluidInference": "info@fluidinference.com" },
   "platforms": { "ios": "17.0" },
-  "source": { "git": "https://github.com/FluidInference/FluidAudio.git", "tag": "v0.15.8" },
+  "source": {
+    "git": "https://github.com/FluidInference/FluidAudio.git",
+    "commit": "87a39dfe4068fef0f1c69bfe704b2b3ef4fbc5bc"
+  },
   "swift_versions": ["6.0"],
   "source_files": [
     "Sources/FluidAudio/ASR/Parakeet/**/*.swift",
