@@ -145,6 +145,8 @@ const DESKTOP_PAINT_CAPTURE = {
 const REVEAL_VIEWER_WAIT_MS = 1000;
 // A desktop panel's shown report waits on the renderer's layout, which a busy machine can push past a second.
 const REVEAL_DESKTOP_SHOWN_WAIT_MS = 3000;
+const NOT_VISIBLE_REASON =
+  "No client has this tab on screen: the user is not looking at this thread, or its browser panel shows something else. The tab stays in this thread's browser panel. If the user should see it, tell them to open it there; opening it again will not show it.";
 
 const sleepUntil = (deadline: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())));
@@ -2371,6 +2373,11 @@ const make = Effect.gen(function* () {
     return Promise.race([read, deadline]).finally(() => clearTimeout(timer));
   };
 
+  const statusUrlOf = (tab: ServerTab, loadError = loadErrorOf(tab)): string | null => {
+    const url = ServerBrowserPage.withoutDataPayload(tab.page.url());
+    return loadError?.url ?? (url === "about:blank" ? null : url);
+  };
+
   const statusWithTitle = async (
     tab: ServerTab | undefined,
     agentSessionId?: string,
@@ -2386,9 +2393,8 @@ const make = Effect.gen(function* () {
         ...profileStatus(),
       };
     }
-    const url = ServerBrowserPage.withoutDataPayload(tab.page.url());
     const loadError = loadErrorOf(tab);
-    const statusUrl = loadError?.url ?? (url === "about:blank" ? null : url);
+    const statusUrl = statusUrlOf(tab, loadError);
     const [viewport, title] = await Promise.all([
       // A late measurement still lands in desktopViewport for the next status.
       tab.desktop
@@ -2401,9 +2407,11 @@ const make = Effect.gen(function* () {
             () => "",
           ).then((title) => title || null),
     ]);
+    const visible = isVisible(tab);
     return {
       available: true,
-      visible: isVisible(tab),
+      visible,
+      ...(visible ? {} : { notVisibleReason: NOT_VISIBLE_REASON }),
       tabId: tab.tabId,
       url: statusUrl,
       title,
@@ -2424,11 +2432,7 @@ const make = Effect.gen(function* () {
         .filter((candidate) => candidate.threadId === tab.threadId)
         .map((candidate) => ({
           tabId: candidate.tabId,
-          url:
-            candidate.page.url() === "about:blank"
-              ? null
-              : (loadErrorOf(candidate)?.url ??
-                ServerBrowserPage.withoutDataPayload(candidate.page.url())),
+          url: statusUrlOf(candidate),
           ...(candidate.openerTabId === undefined ? {} : { openerTabId: candidate.openerTabId }),
           owner: tabOwner(candidate),
           ownedByCaller: candidate.control.agentId === agentSessionId,

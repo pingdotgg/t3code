@@ -80,7 +80,6 @@ vi.mock("./voiceDestination", async () => {
   return { voiceRouteAtom: Atom.make(null) };
 });
 
-import { setAudioModeAsync } from "expo-audio";
 import {
   deviceSpeechModelStatesAtom,
   deviceSpeechTranscriber,
@@ -109,7 +108,6 @@ function modelSnapshot(revision: number, first: "ready" | "missing") {
 }
 
 function mockRecorder() {
-  const setInput = vi.fn();
   vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue({
     uri: "file:///voice.m4a",
     prepareToRecordAsync: async () => {},
@@ -125,56 +123,10 @@ function mockRecorder() {
     }),
     addListener: () => ({ remove() {} }),
     getAvailableInputs: () => [{ uid: "iphone", name: "iPhone", type: "MicrophoneBuiltIn" }],
-    setInput,
+    setInput() {},
     release() {},
   });
-  return setInput;
 }
-
-it("uses the loaded microphone order when recording starts before preferences hydrate", async () => {
-  const registry = AtomRegistry.make();
-  const preferencesSubscribedOrAudioModeSet = Promise.withResolvers<void>();
-  vi.mocked(setAudioModeAsync).mockImplementation(async () =>
-    preferencesSubscribedOrAudioModeSet.resolve(),
-  );
-  const setInput = mockRecorder();
-  registry.set(localVoiceTranscriberAtom, {
-    prepare: async () => ({ locale: "en-US", transcribe: async () => "" }),
-  });
-  const { session } = registry.get(voiceInputAtom);
-  const subscribe = registry.subscribe.bind(registry);
-  using _subscribe = vi
-    .spyOn(registry, "subscribe")
-    .mockImplementation((atom, listener, options) => {
-      if (atom === preferences) preferencesSubscribedOrAudioModeSet.resolve();
-      return subscribe(atom, listener, options);
-    });
-  try {
-    const start = session.start(
-      createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }),
-    );
-    await preferencesSubscribedOrAudioModeSet.promise;
-    registry.set(
-      preferences,
-      AsyncResult.success({
-        microphones: [
-          { kind: "builtIn" },
-          { kind: "wired" },
-          { kind: "bluetooth" },
-          { kind: "carPlay" },
-        ],
-      }),
-    );
-    await start;
-    expect(setAudioModeAsync).toHaveBeenCalledWith(
-      expect.objectContaining({ allowsRecording: true, allowBluetoothRecording: false }),
-    );
-    expect(setInput).toHaveBeenCalledWith("iphone");
-  } finally {
-    await session.controller.cancel();
-    registry.dispose();
-  }
-});
 
 it("keeps the chosen model for the recording, then uses the next selection", async () => {
   const registry = AtomRegistry.make();

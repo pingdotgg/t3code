@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
+import { formatBytes } from "@t3tools/shared/formatBytes";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { useGT } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
-import { formatBytes } from "../../lib/formatBytes";
 import {
   deviceSpeechCatalog,
   deviceSpeechModelActions,
