@@ -7,13 +7,34 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
+import { EMPTY_TERMINAL_OUTPUT } from "@t3tools/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 vi.mock(import("./CommandOutputPanel"), () => ({
   useCommandOutputStreaming: () => true,
   CommandOutputPanel: () => <div>Command output stream</div>,
 }));
+const commandOutput = (text: string) =>
+  Atom.make(
+    AsyncResult.success<CommandOutputView, never>({
+      output: { ...EMPTY_TERMINAL_OUTPUT, text },
+      running: true,
+    }),
+  );
+let commandOutputAtom = commandOutput("");
+vi.mock(import("../../state/orchestration"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    orchestrationEnvironment: {
+      ...actual.orchestrationEnvironment,
+      v2: { ...actual.orchestrationEnvironment.v2, commandOutput: () => commandOutputAtom },
+    },
+  };
+});
 
 import { render } from "../../../test/render";
 import { backgroundWorkNowItem } from "./ThreadActivityBanners";
@@ -252,4 +273,13 @@ it("offers Details for a task the line already shows only when the line is cut o
   await screen.rerender(view(160));
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   await expect.element(page.getByRole("dialog").getByText("sleep 600 && echo done")).toBeVisible();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+
+  // Once the command prints, Details shows its output even when the line fits.
+  commandOutputAtom = commandOutput("ready\n");
+  await screen.rerender(view(600));
+  commandOutputAtom = commandOutput("");
+  await screen.rerender(view(601));
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  await expect.element(page.getByText("Command output stream")).toBeVisible();
 });

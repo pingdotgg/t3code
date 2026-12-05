@@ -4,15 +4,19 @@ import {
   type OrchestrationV2RemoteTaskChild,
   type ScopedThreadRef,
   type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
+import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentQuery } from "../../state/query";
 import { Button, InlineButton } from "../ui/button";
 import {
   Dialog,
@@ -97,8 +101,6 @@ export function BackgroundWorkDetails(props: {
     const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
     const remoteChild =
       task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined;
-    // Live output is not counted: the line cannot know it exists without subscribing to it, and
-    // clients subscribe only while output is on screen. The command's timeline row streams it too.
     const addsToLine =
       (describedApart && description !== props.lineLabel) ||
       (!!command && command.trim() !== props.lineLabel) ||
@@ -115,7 +117,28 @@ export function BackgroundWorkDetails(props: {
       addsToLine,
     };
   });
-  const repeatsLine = sections.length === 1 && !sections[0]?.addsToLine;
+  const [only] = sections.length === 1 ? sections : [];
+  const [outputSeenFor, setOutputSeenFor] = useState<TurnItemId | null>(null);
+  // Only the output says whether a running command has printed anything, so watch it until the
+  // first text arrives, then stop. A silent command sends nothing after the first frame.
+  const probedItemId =
+    only && !only.addsToLine && only.outputItemId !== outputSeenFor ? only.outputItemId : undefined;
+  const probe = useEnvironmentQuery<CommandOutputView, unknown>(
+    only && probedItemId
+      ? orchestrationEnvironment.v2.commandOutput({
+          environmentId: props.environmentId,
+          input: {
+            threadId: only.task.sourceThreadId ?? only.item?.threadId ?? props.threadId,
+            itemId: probedItemId,
+          },
+        })
+      : null,
+  );
+  if (probedItemId && probe.data && probe.data.output.text.length > 0) {
+    setOutputSeenFor(probedItemId);
+  }
+  const repeatsLine =
+    !!only && !only.addsToLine && (!only.outputItemId || only.outputItemId !== outputSeenFor);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger
