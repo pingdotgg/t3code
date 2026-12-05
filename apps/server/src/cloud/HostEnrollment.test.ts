@@ -14,6 +14,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {
+  CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
@@ -180,13 +181,26 @@ it.effect("keeps retrying when linking fails after approval or during recovery r
     assert.isTrue(yield* HostEnrollment.stepHostEnrollment(failing));
     assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "approved");
 
-    // Once all required local secrets are present, completion is recognized.
+    // Once core secrets are present, publish-only completion is recognized, while managed
+    // completion also requires both runtime config and confirmed connector startup.
     yield* secrets.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("t3env_ok"));
     yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, new TextEncoder().encode("mint-pk"));
     assert.isTrue(yield* HostEnrollment.hasCompletedLocalCloudLink(false));
     assert.isFalse(yield* HostEnrollment.hasCompletedLocalCloudLink(true));
     yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, new TextEncoder().encode("{}"));
+    assert.isFalse(yield* HostEnrollment.hasCompletedLocalCloudLink(true));
+    yield* secrets.set(CLOUD_ENDPOINT_CONFIRMED_ORIGIN, new TextEncoder().encode("{}"));
     assert.isTrue(yield* HostEnrollment.hasCompletedLocalCloudLink(true));
+
+    // Even when locally completed, a relay view still offering a recovery challenge keeps
+    // `localUpdateForRelayView` at `approved` so CLI status never short-circuits recovery.
+    assert.strictEqual(
+      HostEnrollment.localUpdateForRelayView(
+        { status: "linked", expiresAt: "2026-12-12T00:00:00.000Z", challenge: "c" },
+        true,
+      ).status,
+      "approved",
+    );
 
     assert.isFalse(yield* HostEnrollment.stepHostEnrollment(() => Effect.void));
     assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "linked");

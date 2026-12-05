@@ -124,7 +124,14 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
     Console.log(flags.json ? formatResultJson(record) : text);
 
   // An already linked machine keeps its link. Unlinking first is an explicit choice.
-  if (yield* HostEnrollment.hasCompletedLocalCloudLink(false)) {
+  // While an active managed request is still finishing setup, require confirmed connector startup
+  // before treating the machine as already linked (completed publish-only links still exit early).
+  const existingRequest = yield* HostEnrollment.readLocalHostRequest;
+  const activeManagedRequest =
+    existingRequest !== null &&
+    HostEnrollment.isActiveHostRequestStatus(existingRequest.status) &&
+    existingRequest.managedTunnelsEnabled;
+  if (yield* HostEnrollment.hasCompletedLocalCloudLink(activeManagedRequest)) {
     return yield* Console.log(flags.json ? ALREADY_LINKED_JSON : ALREADY_LINKED);
   }
 

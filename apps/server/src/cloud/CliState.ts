@@ -14,7 +14,6 @@ import {
   RELAY_ISSUER_SECRET,
   RELAY_URL_SECRET,
 } from "./config.ts";
-import { removeLocalHostRequest } from "./HostEnrollment.ts";
 
 export const CLOUD_CLI_DESIRED_LINK_SECRET = "cloud-cli-desired-link";
 
@@ -89,7 +88,6 @@ export const clearPersistedCloudLink = Effect.gen(function* () {
       secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
       secrets.remove(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
       secrets.remove(CLOUD_LINK_REVOKED),
-      removeLocalHostRequest(),
     ],
     { concurrency: "unbounded" },
   );

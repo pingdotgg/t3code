@@ -29,6 +29,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {
+  CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_HOST_REQUEST_SECRET,
   CLOUD_LINK_REVOKED,
@@ -95,31 +96,40 @@ export const isActiveHostRequestStatus = (status: RelayHostRequestStatus): boole
 
 /**
  * True only after `CloudLink.applyRelayConfig` has persisted every secret needed for a usable
- * link (including managed tunnel runtime config when requested), never after partial writes.
+ * link, including confirmed managed-tunnel startup (`CLOUD_ENDPOINT_CONFIRMED_ORIGIN`) when
+ * `requireManagedTunnelConfirmed` is true.
  */
 export const hasCompletedLocalCloudLink = Effect.fn("cloud.host_enrollment.has_completed_link")(
-  function* (requireManagedTunnelConfig: boolean) {
+  function* (requireManagedTunnelConfirmed: boolean) {
     const secrets = yield* ServerSecretStore.ServerSecretStore;
-    const [linkedUser, credential, mintKey, revoked, runtimeConfig] = yield* Effect.all([
-      secrets.get(CLOUD_LINKED_USER_ID),
-      secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-      secrets.get(CLOUD_MINT_PUBLIC_KEY),
-      secrets.get(CLOUD_LINK_REVOKED),
-      requireManagedTunnelConfig ? secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG) : Effect.succeedNone,
-    ]);
+    const [linkedUser, credential, mintKey, revoked, runtimeConfig, confirmedOrigin] =
+      yield* Effect.all([
+        secrets.get(CLOUD_LINKED_USER_ID),
+        secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+        secrets.get(CLOUD_MINT_PUBLIC_KEY),
+        secrets.get(CLOUD_LINK_REVOKED),
+        requireManagedTunnelConfirmed
+          ? secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)
+          : Effect.succeedNone,
+        requireManagedTunnelConfirmed
+          ? secrets.get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN)
+          : Effect.succeedNone,
+      ]);
     return (
       Option.isSome(linkedUser) &&
       Option.isSome(credential) &&
       Option.isSome(mintKey) &&
       Option.isNone(revoked) &&
-      (!requireManagedTunnelConfig || Option.isSome(runtimeConfig))
+      (!requireManagedTunnelConfirmed ||
+        (Option.isSome(runtimeConfig) && Option.isSome(confirmedOrigin)))
     );
   },
 );
 
 /**
- * Maps a relay view to the local record update. Local state never becomes `linked` unless
- * completed local config is installed on this host.
+ * Maps a relay view to the local record update. While the relay still offers a recovery challenge,
+ * local state stays active so the background enrollment worker finalizes `linked` only after
+ * connector setup succeeds; without a challenge, `linked` requires completed local config.
  */
 export const localUpdateForRelayView = (
   view: Pick<RelayHostRequestHostView, "status" | "expiresAt" | "challenge">,
@@ -130,8 +140,8 @@ export const localUpdateForRelayView = (
   readonly lastError?: string | null;
 } => {
   if (view.status === "linked") {
-    if (completedLocally) return { status: "linked", expiresAt: view.expiresAt, lastError: null };
     if (view.challenge !== null) return { status: "approved", expiresAt: view.expiresAt };
+    if (completedLocally) return { status: "linked", expiresAt: view.expiresAt, lastError: null };
     return {
       status: "expired",
       expiresAt: view.expiresAt,
@@ -259,50 +269,58 @@ const signHostProof = Effect.fn("cloud.host_enrollment.sign_proof")(function* (
 
 const decodeRelayError = HttpClientResponse.schemaBodyJson(RelayProtectedError);
 
-/** Posts a signed proof and decodes the host view, keeping the relay's refusal details. */
-const postHostProof = Effect.fn("cloud.host_enrollment.post")(function* (
-  url: string,
-  proof: string,
-) {
-  const http = yield* HttpClient.HttpClient;
-  const response = yield* HttpClientRequest.post(url).pipe(
-    HttpClientRequest.bodyJson({ proof }),
-    Effect.flatMap(http.execute),
-    Effect.timeout("15 seconds"),
-    withRelayClientTracing,
-    Effect.mapError(
-      (cause) =>
-        new HostEnrollmentUnavailableError({
-          message: "Could not reach T3 Connect. Check this machine's network connection.",
-          cause,
-        }),
-    ),
-  );
-  if (response.status >= 200 && response.status < 300) {
-    return yield* HttpClientResponse.schemaBodyJson(RelayHostRequestHostView)(response).pipe(
+/** Posts a signed proof and decodes the host view, bounding both headers and body decoding. */
+const postHostProof = Effect.fn("cloud.host_enrollment.post")(
+  function* (url: string, proof: string) {
+    const http = yield* HttpClient.HttpClient;
+    const response = yield* HttpClientRequest.post(url).pipe(
+      HttpClientRequest.bodyJson({ proof }),
+      Effect.flatMap(http.execute),
+      withRelayClientTracing,
       Effect.mapError(
         (cause) =>
           new HostEnrollmentUnavailableError({
-            message: "T3 Connect returned an unexpected response.",
+            message: "Could not reach T3 Connect. Check this machine's network connection.",
             cause,
           }),
       ),
     );
-  }
-  const decoded = yield* decodeRelayError(response).pipe(Effect.option);
-  if (response.status >= 500 || response.status === 408 || Option.isNone(decoded)) {
-    return yield* new HostEnrollmentUnavailableError({
-      message: `T3 Connect is unavailable (HTTP ${response.status}). Retry later.`,
+    if (response.status >= 200 && response.status < 300) {
+      return yield* HttpClientResponse.schemaBodyJson(RelayHostRequestHostView)(response).pipe(
+        Effect.mapError(
+          (cause) =>
+            new HostEnrollmentUnavailableError({
+              message: "T3 Connect returned an unexpected response.",
+              cause,
+            }),
+        ),
+      );
+    }
+    const decoded = yield* decodeRelayError(response).pipe(Effect.option);
+    if (response.status >= 500 || response.status === 408 || Option.isNone(decoded)) {
+      return yield* new HostEnrollmentUnavailableError({
+        message: `T3 Connect is unavailable (HTTP ${response.status}). Retry later.`,
+      });
+    }
+    const error = decoded.value;
+    return yield* new HostEnrollmentRefusedError({
+      code: error.code,
+      reason: "reason" in error && typeof error.reason === "string" ? error.reason : null,
+      status: error._tag === "RelayHostRequestConflictError" ? error.status : null,
+      message: error.message,
     });
-  }
-  const error = decoded.value;
-  return yield* new HostEnrollmentRefusedError({
-    code: error.code,
-    reason: "reason" in error && typeof error.reason === "string" ? error.reason : null,
-    status: error._tag === "RelayHostRequestConflictError" ? error.status : null,
-    message: error.message,
-  });
-});
+  },
+  Effect.timeout("15 seconds"),
+  Effect.catchTags({
+    TimeoutError: (cause) =>
+      Effect.fail(
+        new HostEnrollmentUnavailableError({
+          message: "Could not reach T3 Connect. Check this machine's network connection.",
+          cause,
+        }),
+      ),
+  }),
+);
 
 /** What the machine says about itself. The approver sees it labeled as reported. */
 export const hostReported = Effect.fn("cloud.host_enrollment.reported")(function* (
