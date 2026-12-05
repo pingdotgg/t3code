@@ -60,7 +60,9 @@ it.each([
   search.matches = search.matches.slice(0, lines).map((match) => ({ ...match, path: "a.ts" }));
   search.truncated = truncated;
   try {
-    await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
+    await using _screen = await render(
+      <ProjectContentSearchDialog onOpenChange={vi.fn()} escapeLabel="Close" />,
+    );
     expect(page.getByText(/results? in/).element().textContent).toBe(status);
   } finally {
     Object.assign(search, previous);
@@ -124,7 +126,7 @@ it("does not scroll the results when the pointer lands on a partly hidden row", 
   try {
     await using screen = await render(
       <div className="flex h-105 flex-col overflow-hidden" data-testid="search-host">
-        <ProjectContentSearchDialog onOpenChange={vi.fn()} />
+        <ProjectContentSearchDialog onOpenChange={vi.fn()} escapeLabel="Close" />
       </div>,
     );
 
