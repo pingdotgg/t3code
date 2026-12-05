@@ -38,12 +38,16 @@ describe("resolvePastedPath", () => {
     ["Finder, an apostrophe", "", "/Users/me/Bob\\'s\\ Stuff", "/Users/me/Bob's Stuff"],
     ["Explorer, a drive", "", '"C:\\Users\\me\\My Code"', "C:\\Users\\me\\My Code"],
     ["after a prefilled folder", "~/", "~/'/Users/me/My Code'", "/Users/me/My Code"],
+    ["leading whitespace", "", "  /tmp/My\\ Repo", "/tmp/My Repo"],
+    ["leading whitespace, after a prefilled folder", "~/", "~/  /tmp/my-repo", "/tmp/my-repo"],
+    ["leading whitespace, Windows drive", "", "  C:\\work\\my-repo", "C:\\work\\my-repo"],
   ])("reads the path copied from %s", (_source, previous, next, expected) => {
     expect(resolvePastedPath(previous, next)).toBe(expected);
   });
 
   it.each([
     ["typing a separator", "/Users/me", "/Users/me/"],
+    ["typing a leading space", "/tmp/repo", " /tmp/repo"],
     ["deleting", "/Users/me/", "/Users/me"],
     ["Windows separators", "", "C:\\Users\\me\\code"],
   ])("keeps %s", (_case, previous, next) => {
