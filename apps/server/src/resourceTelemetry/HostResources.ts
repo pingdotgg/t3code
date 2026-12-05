@@ -322,9 +322,9 @@ export function heaviestAgents(
 
 const CGROUP_ROOT = "/sys/fs/cgroup";
 const MAX_REPORTED_DISKS = 32;
-// Node's default libuv threadpool has 4 workers; bound uncancelable native FS probes to at most 2
-// total and reserve 1 slot for primary T3 storage so optional mount probes never starve pressure checks or `/proc` I/O.
-const MAX_IN_FLIGHT_FS_PROBES = 2;
+// Node's default libuv threadpool has 4 workers; cap uncancelable native FS probes at 2 primary
+// (for baseDir + worktreesDir) + 1 optional so stalled mounts never starve pressure checks or `/proc` I/O.
+const MAX_IN_FLIGHT_PRIMARY_PROBES = 2;
 const MAX_IN_FLIGHT_OPTIONAL_PROBES = 1;
 
 export interface DiscoveredMount {
@@ -740,11 +740,11 @@ const make = Effect.fn("makeHostResources")(function* () {
     } satisfies CpuReading;
   });
 
-  // libuv cannot cancel started `statfs`/`realpath` calls; share one in-flight worker budget across both
-  // while reserving capacity so stalled optional mount probes cannot starve primary T3 storage checks.
+  // libuv cannot cancel started `statfs`/`realpath` calls; keep separate bounded budgets for primary
+  // T3 storage (2) and optional discovery (1) so total probes stay below libuv's 4-worker default.
   const pendingStatfs = new Set<string>();
   const pendingRealPath = new Set<string>();
-  let inFlightFsProbes = 0;
+  let inFlightPrimaryProbes = 0;
   let inFlightOptionalProbes = 0;
 
   const readDiskSpace = (directory: string, options?: { readonly optional?: boolean }) => {
@@ -753,21 +753,22 @@ const make = Effect.fn("makeHostResources")(function* () {
       if (
         pendingStatfs.has(directory) ||
         pendingRealPath.has(directory) ||
-        inFlightFsProbes >= MAX_IN_FLIGHT_FS_PROBES ||
-        (optional && inFlightOptionalProbes >= MAX_IN_FLIGHT_OPTIONAL_PROBES)
+        (optional
+          ? inFlightOptionalProbes >= MAX_IN_FLIGHT_OPTIONAL_PROBES
+          : inFlightPrimaryProbes >= MAX_IN_FLIGHT_PRIMARY_PROBES)
       ) {
         return Promise.resolve(null);
       }
       pendingStatfs.add(directory);
-      inFlightFsProbes++;
       if (optional) inFlightOptionalProbes++;
+      else inFlightPrimaryProbes++;
       // An unreadable volume is reported as unknown, not as an error.
       return NodeFSP.statfs(directory)
         .catch(() => null)
         .finally(() => {
           pendingStatfs.delete(directory);
-          inFlightFsProbes--;
           if (optional) inFlightOptionalProbes--;
+          else inFlightPrimaryProbes--;
         });
     }).pipe(
       // A hung network mount must not hold the sample.
@@ -808,7 +809,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   const diskSpace = Effect.gen(function* () {
     const previous = (yield* Ref.get(levels)).disk;
     const volumes = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
-      concurrency: MAX_IN_FLIGHT_FS_PROBES,
+      concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
     });
     return pickWorstDiskSpace(previous, volumes);
   });
@@ -820,13 +821,11 @@ const make = Effect.fn("makeHostResources")(function* () {
       if (
         pendingRealPath.has(directory) ||
         pendingStatfs.has(directory) ||
-        inFlightOptionalProbes >= MAX_IN_FLIGHT_OPTIONAL_PROBES ||
-        inFlightFsProbes >= MAX_IN_FLIGHT_FS_PROBES
+        inFlightOptionalProbes >= MAX_IN_FLIGHT_OPTIONAL_PROBES
       ) {
         return Promise.resolve({ status: "skipped" });
       }
       pendingRealPath.add(directory);
-      inFlightFsProbes++;
       inFlightOptionalProbes++;
       return NodeFSP.realpath(directory)
         .then(
@@ -835,7 +834,6 @@ const make = Effect.fn("makeHostResources")(function* () {
         )
         .finally(() => {
           pendingRealPath.delete(directory);
-          inFlightFsProbes--;
           inFlightOptionalProbes--;
         });
     }).pipe(Effect.timeoutOption("500 millis"));
@@ -909,7 +907,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       ...discovered.filter((entry) => !entry.isT3Storage),
     ].slice(0, MAX_REPORTED_DISKS);
     const primaryStats = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
-      concurrency: MAX_IN_FLIGHT_FS_PROBES,
+      concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
     });
     const statsByPath = new Map(t3DiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]));
     const optionalMounts = mounts

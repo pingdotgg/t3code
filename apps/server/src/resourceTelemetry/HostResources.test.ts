@@ -395,36 +395,34 @@ describe("HostResources.layer", () => {
     ),
   );
 
-  it.effect(
-    "keeps primary T3 disk pressure readable even when optional discovered mounts stall",
-    () =>
-      Effect.gen(function* () {
-        setup();
-        // Severe disk pressure on T3's volume while two optional discovered mounts hang.
-        host.disk = { bavail: 3 * 1024 * 1024 * 2, blocks: 1024 * 1024 * 1024, bsize: 512 };
-        host.hungStatfsPaths = new Set(["/mnt/stalled-1", "/mnt/stalled-2"]);
-        const hostResources = yield* HostResources.HostResources;
-        const sampleFiber = yield* Effect.forkChild(hostResources.read);
-        yield* TestClock.adjust("2 seconds");
-        const snapshot = yield* Fiber.join(sampleFiber);
-        expect(snapshot.diskFreeBytes).toBe(3 * GiB);
-        // Only one optional mount probe was allowed to stall; primary pressure checks keep working.
-        const pressure = yield* hostResources.readPressure;
-        expect(pressure).toMatchObject({ disk: "severe", diskFreeBytes: 3 * GiB });
-      }).pipe(
-        Effect.provide(
-          linuxHost({
-            ...unlimitedCgroup,
-            "/proc/self/mountinfo": [
-              [
-                "48 1 252:0 / / rw,relatime - ext4 /dev/mapper/vg-root rw",
-                "50 48 259:1 / /mnt/stalled-1 rw,relatime - ext4 /dev/nvme1n1p1 rw",
-                "51 48 259:2 / /mnt/stalled-2 rw,relatime - ext4 /dev/nvme2n1p1 rw",
-              ].join("\n"),
-            ],
-          }),
-        ),
+  it.effect("keeps both T3 disk paths readable even when optional discovered mounts stall", () =>
+    Effect.gen(function* () {
+      setup();
+      // baseDir is roomy while worktreesDir is severely low, and two optional discovered mounts hang.
+      host.worktreesDisk = { bavail: 4 * 1024 * 1024, blocks: 2048 * 1024 * 1024, bsize: 512 };
+      host.hungStatfsPaths = new Set(["/mnt/stalled-1", "/mnt/stalled-2"]);
+      const hostResources = yield* HostResources.HostResources;
+      const sampleFiber = yield* Effect.forkChild(hostResources.read);
+      yield* TestClock.adjust("2 seconds");
+      const snapshot = yield* Fiber.join(sampleFiber);
+      expect(snapshot.diskFreeBytes).toBe(2 * GiB);
+      // Both primary T3 paths keep their own slots, so worktreesDir's severe pressure is never skipped.
+      const pressure = yield* hostResources.readPressure;
+      expect(pressure).toMatchObject({ disk: "severe", diskFreeBytes: 2 * GiB });
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          "/proc/self/mountinfo": [
+            [
+              "48 1 252:0 / / rw,relatime - ext4 /dev/mapper/vg-root rw",
+              "50 48 259:1 / /mnt/stalled-1 rw,relatime - ext4 /dev/nvme1n1p1 rw",
+              "51 48 259:2 / /mnt/stalled-2 rw,relatime - ext4 /dev/nvme2n1p1 rw",
+            ].join("\n"),
+          ],
+        }),
       ),
+    ),
   );
 
   it.effect("runs Windows PowerShell by absolute system path when discovering fixed drives", () =>
