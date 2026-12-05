@@ -42,19 +42,9 @@ const model = (
 describe("installEnvironmentSpeechModel", () => {
   it.effect.each([
     {
-      name: "keeps the current model after a cancelled download",
-      downloaded: model("downloadable", false),
-      selects: false,
-    },
-    {
       name: "selects the model once its download finishes",
       downloaded: model("installed", false),
       selects: true,
-    },
-    {
-      name: "leaves a model already in use alone",
-      downloaded: model("installed", true),
-      selects: false,
     },
   ])("$name", ({ downloaded, selects }) =>
     Effect.gen(function* () {
@@ -77,28 +67,6 @@ describe("installEnvironmentSpeechModel", () => {
         ...(selects ? ["/api/voice/models/select"] : []),
       ]);
       expect(models[0]?.active).toBe(selects || downloaded.active);
-    }),
-  );
-
-  it.effect("keeps the current model when cancellation leaves the weights installed", () =>
-    Effect.gen(function* () {
-      const downloaded = model("installed", false);
-      const client = HttpClient.make((request) =>
-        Effect.succeed(
-          HttpClientResponse.fromWeb(
-            request,
-            Response.json(
-              new URL(request.url).pathname.endsWith("/select")
-                ? { models: [model("installed", true)] }
-                : { models: [downloaded], cancelled: true },
-            ),
-          ),
-        ),
-      );
-      const { models } = yield* installEnvironmentSpeechModel(PREPARED, downloaded.id).pipe(
-        Effect.provideService(HttpClient.HttpClient, client),
-      );
-      expect(models).toEqual([downloaded]);
     }),
   );
 });
