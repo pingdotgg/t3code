@@ -16,6 +16,7 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { stopChildProcessesBeforeExit, stopZygotesBeforeExit } from "./DesktopExitChildren.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
+import * as DesktopUpdateQuitWatchdog from "./DesktopUpdateQuitWatchdog.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
@@ -139,6 +140,20 @@ const exitIfShutdownStalled = Effect.fn("desktop.lifecycle.exitIfShutdownStalled
   const electronApp = yield* ElectronApp.ElectronApp;
   yield* electronApp.exit(0);
 });
+
+const armUpdateQuitWatchdog = Effect.gen(function* () {
+  const arm = yield* DesktopUpdateQuitWatchdog.Arm;
+  const graceMs = DesktopUpdateQuitWatchdog.GRACE_MS;
+  if (yield* Effect.sync(() => arm(graceMs))) {
+    yield* logLifecycleInfo("update quit watchdog launch requested", { graceMs });
+  } else {
+    yield* logLifecycleError("update quit watchdog unavailable: no process creation time");
+  }
+}).pipe(
+  Effect.catchCause((cause) =>
+    logLifecycleError("failed to launch update quit watchdog", { cause }),
+  ),
+);
 
 function handleBeforeQuit(
   event: Electron.Event,
@@ -272,13 +287,15 @@ export const make = DesktopLifecycle.of({
       // and windows could still be open when the process exits (visible on
       // macOS). Destroy them inline.
       Effect.runSyncWith(context)(
-        electronWindow.destroyAll.pipe(
-          Effect.andThen(logLifecycleInfo("allowing updater-controlled quit")),
-          Effect.catchCause((cause) =>
-            logLifecycleError("failed to destroy windows before updater quit", { cause }),
-          ),
-          Effect.withSpan("desktop.lifecycle.beforeQuitForUpdate"),
-        ),
+        Effect.gen(function* () {
+          yield* electronWindow.destroyAll.pipe(
+            Effect.andThen(logLifecycleInfo("allowing updater-controlled quit")),
+            Effect.catchCause((cause) =>
+              logLifecycleError("failed to destroy windows before updater quit", { cause }),
+            ),
+          );
+          if (environment.platform === "win32") yield* armUpdateQuitWatchdog;
+        }).pipe(Effect.withSpan("desktop.lifecycle.beforeQuitForUpdate")),
       );
     });
     yield* electronApp.on("before-quit", (event: Electron.Event) => {
