@@ -26,7 +26,8 @@ import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { readProjects, readThreadShell } from "../state/entities";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { environmentPresentations } from "../state/presentation";
-import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { localEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { readLastUsedNonSandboxEnvironmentId, readSandboxEnvironmentIds } from "../state/sandbox";
 import { readEnvironmentScope } from "../state/session";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
@@ -83,6 +84,9 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         ? drafts.getDraftThread(target.threadRef)
         : drafts.getDraftSession(target.draftId)
       : null;
+    const rawLocalEnvironmentId = appAtomRegistry.get(localEnvironmentIdAtom);
+    const localEnvironmentId =
+      typeof rawLocalEnvironmentId === "string" ? rawLocalEnvironmentId : null;
     return {
       activeDraftThread,
       activeThread: activeThread ?? undefined,
@@ -92,6 +96,11 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         lastUsedProjectKey,
         appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
         selectProjectGroupingSettings(getClientSettings()),
+        {
+          localEnvironmentId,
+          sandboxEnvironmentIds: readSandboxEnvironmentIds(localEnvironmentId),
+          lastUsedNonSandboxEnvironmentId: readLastUsedNonSandboxEnvironmentId(),
+        },
       ),
       handleNewThread,
     };

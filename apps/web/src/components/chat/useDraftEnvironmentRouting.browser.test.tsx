@@ -187,6 +187,7 @@ function setup() {
       isPrimary: environmentId === a,
       machine: "desktop",
     })),
+    sandboxEnvironmentIds: new Set(),
     environmentById: new Map(
       [a, b].map((id): [EnvironmentId, EnvironmentPresentation] => [
         id,

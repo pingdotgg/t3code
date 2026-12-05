@@ -32,11 +32,33 @@ export function hasPendingSandboxProviderProbe(provider: ServerProvider): boolea
   );
 }
 
-export function areSandboxProvidersSettled(providers: ReadonlyArray<ServerProvider>): boolean {
+export function areSandboxProvidersSettled(
+  providers: ReadonlyArray<ServerProvider>,
+  preferred?: {
+    readonly preferredSelection?: ModelSelection;
+    readonly preferredDriver?: ProviderDriverKind;
+  },
+): boolean {
+  if (providers.length === 0) return false;
+  if (preferred && (preferred.preferredSelection || preferred.preferredDriver)) {
+    const matchesPreferred = (provider: ServerProvider) =>
+      (preferred.preferredSelection !== undefined &&
+        provider.instanceId === preferred.preferredSelection.instanceId) ||
+      (preferred.preferredDriver !== undefined && provider.driver === preferred.preferredDriver);
+    if (
+      providers.some(
+        (provider) =>
+          matchesPreferred(provider) &&
+          ((provider.enabled && provider.status === "ready" && provider.models.length > 0) ||
+            providerNeedsSignInBeforeSend(provider)),
+      )
+    ) {
+      return true;
+    }
+  }
   return (
-    providers.length > 0 &&
-    (providers.some((p) => p.enabled && p.status === "ready" && p.models.length > 0) ||
-      !providers.some(hasPendingSandboxProviderProbe))
+    providers.some((p) => p.enabled && p.status === "ready" && p.models.length > 0) ||
+    !providers.some(hasPendingSandboxProviderProbe)
   );
 }
 

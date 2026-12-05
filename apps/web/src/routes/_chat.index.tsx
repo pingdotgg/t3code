@@ -21,6 +21,7 @@ import {
   useVisibleThreadShells,
 } from "../state/entities";
 import { useEnvironments } from "../state/environments";
+import { useSandboxEnvironmentIds } from "../state/sandbox";
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
@@ -44,13 +45,15 @@ function IndexDraftLanding() {
   const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
   const startedAttemptRef = useRef<number | null>(null);
   const [startState, setStartState] = useState({ failed: false, retryRequest: 0 });
+  const sandboxEnvironmentIds = useSandboxEnvironmentIds();
 
+  const liveProjects = projects.filter((project) => project.archivedAt == null);
+  const nonSandboxProjects = liveProjects.filter(
+    (project) => !sandboxEnvironmentIds.has(project.environmentId),
+  );
+  const candidateProjects = nonSandboxProjects.length > 0 ? nonSandboxProjects : liveProjects;
   const mostRecentProject =
-    sortScopedProjectsForSidebar(
-      projects.filter((project) => project.archivedAt == null),
-      threads,
-      "updated_at",
-    )[0] ?? null;
+    sortScopedProjectsForSidebar(candidateProjects, threads, "updated_at")[0] ?? null;
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index

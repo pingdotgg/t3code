@@ -97,6 +97,7 @@ import {
   DraftId,
 } from "../../composerDraftStore";
 import type { SandboxComposerSendPayload } from "./useSandboxDispatch";
+import { isSandboxEnvironmentId } from "../../state/sandbox";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import {
   collectInlineContextIds,
@@ -1808,7 +1809,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 branch: activeThreadBranch,
                 startFromOrigin,
               }),
-              preserveEnvironment: true,
+              preserveEnvironment: !isSandboxEnvironmentId(activeProject.environmentId),
             }),
           );
         } catch (error) {

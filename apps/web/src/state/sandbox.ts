@@ -21,6 +21,8 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   type EnvironmentId,
+  type ModelSelection,
+  type ProviderDriverKind,
   type SandboxConnectionInfo,
   type SandboxEnsureEvent,
   type SandboxEnsureInput,
@@ -33,8 +35,10 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Atom, type AtomRegistry } from "effect/reactivity";
+import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react";
 
+import { repoMatchesSandbox } from "../components/BranchToolbarSandboxSelector.logic";
 import { areSandboxProvidersSettled } from "../components/chat/useSandboxDispatch.logic";
 import { environmentCatalog } from "../connection/catalog";
 import { connectPairing, connectSshEnvironment } from "../connection/onboarding";
@@ -45,7 +49,13 @@ import { newProjectId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProjects, waitForProject } from "./entities";
 import { readEnvironmentProviders } from "./environments";
+import { localEnvironmentIdAtom } from "./primaryEnvironment";
 import { projectEnvironment } from "./projects";
+import {
+  collectSandboxEnvironmentIds,
+  LAST_USED_NON_SANDBOX_ENVIRONMENT_STORAGE_KEY,
+  SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY,
+} from "./sandbox.logic";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
 import { waitForAtomValue } from "./waitForAtomValue";
@@ -70,6 +80,142 @@ const sandboxStatusRevisionAtom = Atom.family((_environmentId: EnvironmentId) =>
 );
 
 const pendingForceRefreshEnvironments = new Set<EnvironmentId>();
+
+function readStorageObject(): Storage | null {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      return window.localStorage;
+    }
+    if (typeof localStorage !== "undefined") {
+      return localStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function readPersistedSandboxIdsFromStorage(): ReadonlySet<EnvironmentId> {
+  const storage = readStorageObject();
+  if (!storage) return new Set();
+  try {
+    const raw = storage.getItem(SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(
+      parsed.filter(
+        (entry): entry is EnvironmentId => typeof entry === "string" && entry.length > 0,
+      ),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function writePersistedSandboxIdsToStorage(ids: ReadonlySet<EnvironmentId>): void {
+  const storage = readStorageObject();
+  if (!storage) return;
+  try {
+    storage.setItem(SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY, JSON.stringify([...ids]));
+  } catch {
+    // Ignore storage quota or security errors in restricted environments.
+  }
+}
+
+const persistedSandboxIdsAtom = Atom.make<ReadonlySet<EnvironmentId>>(
+  readPersistedSandboxIdsFromStorage(),
+).pipe(Atom.keepAlive, Atom.withLabel("sandbox:persisted-environment-ids"));
+
+function readLocalEnvironmentIdSafe(override?: EnvironmentId | null): EnvironmentId | null {
+  if (override !== undefined) return override;
+  const raw = appAtomRegistry.get(localEnvironmentIdAtom);
+  return typeof raw === "string" ? (raw as EnvironmentId) : null;
+}
+
+function recordSandboxEnvironmentIds(environmentIds: Iterable<EnvironmentId>): void {
+  const localEnvId = readLocalEnvironmentIdSafe();
+  const current = appAtomRegistry.get(persistedSandboxIdsAtom);
+  let next: Set<EnvironmentId> | null = null;
+  for (const id of environmentIds) {
+    if (!id || id === localEnvId || current.has(id)) continue;
+    next ??= new Set(current);
+    next.add(id);
+  }
+  if (!next) return;
+  appAtomRegistry.set(persistedSandboxIdsAtom, next);
+  writePersistedSandboxIdsToStorage(next);
+}
+
+export function recordSandboxEnvironmentId(environmentId: EnvironmentId): void {
+  recordSandboxEnvironmentIds([environmentId]);
+}
+
+export function readSandboxEnvironmentIds(
+  localEnvironmentIdOverride?: EnvironmentId | null,
+): ReadonlySet<EnvironmentId> {
+  const catalogEntries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
+  const persistedSandboxIds = appAtomRegistry.get(persistedSandboxIdsAtom);
+  const localEnvironmentId = readLocalEnvironmentIdSafe(localEnvironmentIdOverride);
+  return collectSandboxEnvironmentIds({
+    catalogEntries,
+    persistedSandboxIds,
+    localEnvironmentId,
+  });
+}
+
+export function isSandboxEnvironmentId(
+  environmentId: EnvironmentId,
+  localEnvironmentIdOverride?: EnvironmentId | null,
+): boolean {
+  return readSandboxEnvironmentIds(localEnvironmentIdOverride).has(environmentId);
+}
+
+export function useSandboxEnvironmentIds(
+  localEnvironmentIdOverride?: EnvironmentId | null,
+): ReadonlySet<EnvironmentId> {
+  const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
+  const persistedSandboxIds = useAtomValue(persistedSandboxIdsAtom);
+  const atomLocalEnvId = useAtomValue(localEnvironmentIdAtom);
+  const localEnvironmentId =
+    localEnvironmentIdOverride !== undefined
+      ? localEnvironmentIdOverride
+      : typeof atomLocalEnvId === "string"
+        ? (atomLocalEnvId as EnvironmentId)
+        : null;
+  return collectSandboxEnvironmentIds({
+    catalogEntries,
+    persistedSandboxIds,
+    localEnvironmentId,
+  });
+}
+
+export function readLastUsedNonSandboxEnvironmentId(): EnvironmentId | null {
+  const storage = readStorageObject();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(LAST_USED_NON_SANDBOX_ENVIRONMENT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    return typeof parsed === "string" && parsed.length > 0 ? (parsed as EnvironmentId) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function recordLastUsedNonSandboxEnvironmentId(environmentId: EnvironmentId): void {
+  if (!environmentId) return;
+  const localEnvId = readLocalEnvironmentIdSafe();
+  if (localEnvId !== null && environmentId === localEnvId) return;
+  if (isSandboxEnvironmentId(environmentId, localEnvId)) return;
+  const storage = readStorageObject();
+  if (!storage) return;
+  try {
+    storage.setItem(LAST_USED_NON_SANDBOX_ENVIRONMENT_STORAGE_KEY, JSON.stringify(environmentId));
+  } catch {
+    // Ignore storage quota or security errors in restricted environments.
+  }
+}
 
 function bumpSandboxStatusRevision(
   registry: AtomRegistry.AtomRegistry,
@@ -104,6 +250,21 @@ export const sandboxEnvironment = {
             forceRefresh ? { ...input, refresh: true } : input,
           );
         }),
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
+            const matchedIds: EnvironmentId[] = [];
+            for (const sandbox of result.sandboxes) {
+              const matched = matchSandboxConnectedEnvironment(sandbox, entries);
+              if (matched !== null) {
+                matchedIds.push(matched);
+              }
+            }
+            if (matchedIds.length > 0) {
+              recordSandboxEnvironmentIds(matchedIds);
+            }
+          }),
+        ),
       ),
   }),
   sleep: createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -274,10 +435,15 @@ export function matchSandboxConnectedEnvironment(
   for (const [environmentId, entry] of entries) {
     if (!entry.enabled || entry.unsupportedReason !== undefined) continue;
     if (entry.target._tag === "PrimaryConnectionTarget") continue;
-    if (entry.target.label === sandbox.name) {
+    const expectedPairedLabel = `sbx ${sandbox.name}`;
+    if (entry.target.label === sandbox.name || entry.target.label === expectedPairedLabel) {
       return environmentId;
     }
-    if (Option.isSome(entry.profile) && entry.profile.value.label === sandbox.name) {
+    if (
+      Option.isSome(entry.profile) &&
+      (entry.profile.value.label === sandbox.name ||
+        entry.profile.value.label === expectedPairedLabel)
+    ) {
       return environmentId;
     }
   }
@@ -386,6 +552,10 @@ async function linkSandboxProjectToSourceProject(input: {
 export async function waitForSandboxProvidersSettled(
   environmentId: EnvironmentId,
   signal?: AbortSignal,
+  preferred?: {
+    readonly preferredSelection?: ModelSelection;
+    readonly preferredDriver?: ProviderDriverKind;
+  },
 ): Promise<ReadonlyArray<ServerProvider>> {
   const providersAtom = Atom.make(
     (get) => get(serverEnvironment.configValueAtom(environmentId))?.providers ?? [],
@@ -395,7 +565,7 @@ export async function waitForSandboxProvidersSettled(
     waitForAtomValue({
       registry: appAtomRegistry,
       atom: providersAtom,
-      predicate: areSandboxProvidersSettled,
+      predicate: (providers) => areSandboxProvidersSettled(providers, preferred),
       timeoutMs: SANDBOX_PROVIDER_SETTLE_TIMEOUT_MS,
     }),
     signal,
@@ -408,6 +578,84 @@ export interface PreparedSandboxWorkspace {
   readonly project: EnvironmentProject;
   readonly sandboxName: string;
   readonly sandboxWorkdir: string;
+}
+
+export async function tryReuseConnectedSandboxWorkspace(input: {
+  readonly sandboxName: string;
+  readonly sshHost?: string | null;
+  readonly sourceEnvironmentId?: EnvironmentId | null;
+  readonly sourceProject?: EnvironmentProject | null;
+  readonly repoUrl?: string | undefined;
+  readonly signal?: AbortSignal;
+}): Promise<PreparedSandboxWorkspace | null> {
+  const catalogEntries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
+  const sshHost = input.sshHost === undefined ? `sbx-${input.sandboxName}` : input.sshHost;
+  const environmentId = matchSandboxConnectedEnvironment(
+    { name: input.sandboxName, sshHost },
+    catalogEntries,
+  );
+  if (environmentId === null) return null;
+
+  const isLive =
+    appAtomRegistry.get(environmentShell.statusAtom(environmentId)) === "live" &&
+    Option.isSome(appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)).snapshot) &&
+    appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)) !== null;
+  if (!isLive) return null;
+
+  recordSandboxEnvironmentId(environmentId);
+
+  const liveProjects = readProjects().filter(
+    (project) =>
+      project.environmentId === environmentId && project.archivedAt == null && !project.isScratch,
+  );
+  if (liveProjects.length === 0) return null;
+
+  const groupingSettings = selectProjectGroupingSettings(getClientSettings());
+  const sourceLogicalKey = input.sourceProject
+    ? deriveLogicalProjectKeyFromSettings(input.sourceProject, groupingSettings)
+    : null;
+  const targetRepoUrl =
+    input.repoUrl ??
+    input.sourceProject?.repositoryIdentity?.origin?.remoteUrl ??
+    input.sourceProject?.repositoryIdentity?.locator.remoteUrl ??
+    input.sourceProject?.repositoryIdentity?.webUrl;
+
+  const matchedProject =
+    (sourceLogicalKey
+      ? liveProjects.find(
+          (candidate) =>
+            deriveLogicalProjectKeyFromSettings(candidate, groupingSettings) === sourceLogicalKey,
+        )
+      : undefined) ??
+    (targetRepoUrl
+      ? liveProjects.find((candidate) => {
+          const candidateRepo =
+            candidate.repositoryIdentity?.origin?.remoteUrl ??
+            candidate.repositoryIdentity?.locator.remoteUrl ??
+            candidate.repositoryIdentity?.webUrl;
+          return repoMatchesSandbox(candidateRepo, targetRepoUrl);
+        })
+      : undefined) ??
+    liveProjects.find((candidate) => candidate.workspaceRoot.startsWith("/work")) ??
+    liveProjects[0];
+
+  if (!matchedProject) return null;
+
+  await raceWithAbort(
+    linkSandboxProjectToSourceProject({
+      sourceProject: input.sourceProject,
+      environmentId,
+      workspaceRoot: matchedProject.workspaceRoot,
+    }),
+    input.signal,
+  );
+
+  return {
+    environmentId,
+    project: matchedProject,
+    sandboxName: input.sandboxName,
+    sandboxWorkdir: matchedProject.workspaceRoot,
+  };
 }
 
 export async function connectAndPrepareSandboxEnvironment(
@@ -465,6 +713,7 @@ export async function connectAndPrepareSandboxEnvironment(
     }
   }
 
+  recordSandboxEnvironmentId(environmentId);
   throwIfAborted(signal);
 
   const readyAtom = Atom.make((get) => {

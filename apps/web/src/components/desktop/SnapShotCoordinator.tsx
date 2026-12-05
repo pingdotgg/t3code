@@ -3,6 +3,7 @@ import {
   type DesktopBridge,
   type DesktopPendingSnapShot,
   type DesktopSnapShotEvent,
+  type EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ScopedThreadRef,
@@ -28,6 +29,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { getClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { readThreadShell } from "../../state/entities";
+import { isSandboxEnvironmentId, recordLastUsedNonSandboxEnvironmentId } from "../../state/sandbox";
 import { resolveThreadActionProjectRef } from "../../lib/chatThreadActions";
 import {
   beginSnapShotAnimation,
@@ -249,19 +251,26 @@ export function SnapShotCoordinator() {
     lastUsedProjectKeySchema,
   );
   const currentProject = activeThread ?? activeDraftThread;
+  const currentEnvironmentId = currentProject?.environmentId ?? null;
   const currentProjectKey = currentProject
     ? scopedProjectKey({
         environmentId: currentProject.environmentId,
         projectId: currentProject.projectId,
       })
     : null;
-  const rememberProject = useEffectEvent((projectKey: string) => {
+  const rememberProject = useEffectEvent((projectKey: string, environmentId: EnvironmentId) => {
+    if (isSandboxEnvironmentId(environmentId)) {
+      return;
+    }
+    recordLastUsedNonSandboxEnvironmentId(environmentId);
     if (projectKey !== lastUsedProjectKey) setLastUsedProjectKey(projectKey);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist route changes without overwriting project choices from other tabs.
   useEffect(() => {
-    if (currentProjectKey) rememberProject(currentProjectKey);
-  }, [currentProjectKey]);
+    if (currentProjectKey && currentEnvironmentId) {
+      rememberProject(currentProjectKey, currentEnvironmentId);
+    }
+  }, [currentEnvironmentId, currentProjectKey]);
   const captureSound = useClientSettings((settings) =>
     settings.snapShotPlaySound ? settings.snapShotSound : null,
   );

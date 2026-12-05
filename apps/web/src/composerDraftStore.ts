@@ -622,6 +622,7 @@ interface ComposerDraftStoreState {
       environmentSelection?: "auto" | "manual";
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
+      sandboxTarget?: DraftSandboxTarget | null;
     },
   ) => void;
   setProjectDraftThreadId: (
@@ -640,6 +641,7 @@ interface ComposerDraftStoreState {
       environmentSelection?: "auto" | "manual";
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
+      sandboxTarget?: DraftSandboxTarget | null;
     },
   ) => void;
   setDraftThreadContext: (
@@ -1769,6 +1771,7 @@ function createDraftThreadState(
     environmentSelection?: "auto" | "manual";
     loadBalancedEnvironmentId?: EnvironmentId | null;
     checkoutPullRequest?: DraftCheckoutPullRequest | null;
+    sandboxTarget?: DraftSandboxTarget | null;
   },
 ): DraftThreadState {
   const projectChanged =
@@ -1798,6 +1801,12 @@ function createDraftThreadState(
     options?.checkoutPullRequest,
     projectChanged,
   );
+  const sandboxTarget =
+    options?.sandboxTarget === undefined
+      ? projectChanged
+        ? undefined
+        : existingThread?.sandboxTarget
+      : normalizeDraftSandboxTarget(options.sandboxTarget ?? undefined);
   return {
     threadId,
     environmentId: projectRef.environmentId,
@@ -1829,9 +1838,7 @@ function createDraftThreadState(
     ...(!projectChanged && existingThread?.worktreeRepositories !== undefined
       ? { worktreeRepositories: existingThread.worktreeRepositories }
       : {}),
-    ...(!projectChanged && existingThread?.sandboxTarget !== undefined
-      ? { sandboxTarget: existingThread.sandboxTarget }
-      : {}),
+    ...(sandboxTarget ? { sandboxTarget } : {}),
     promotedTo: null,
   };
 }

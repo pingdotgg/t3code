@@ -48,7 +48,13 @@ import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
-import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { localEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import {
+  readLastUsedNonSandboxEnvironmentId,
+  readSandboxEnvironmentIds,
+  useSandboxEnvironmentIds,
+} from "../state/sandbox";
+import { resolvePreferredNewThreadProjectRef } from "../state/sandbox.logic";
 import { environmentServerConfigsAtom } from "../state/server";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
@@ -99,41 +105,35 @@ export function useNewThreadHandler() {
 
 export type NewThreadHandler = ReturnType<typeof createNewThreadHandler>;
 
+function readLocalEnvironmentIdFromRegistry(): EnvironmentId | null {
+  const rawLocal = appAtomRegistry.get(localEnvironmentIdAtom);
+  if (typeof rawLocal === "string") {
+    return rawLocal as EnvironmentId;
+  }
+  const rawPrimary = appAtomRegistry.get(primaryEnvironmentIdAtom);
+  return typeof rawPrimary === "string" ? (rawPrimary as EnvironmentId) : null;
+}
+
 export function preferPrimaryEnvironmentProjectRef(input: {
   readonly projectRef: ScopedProjectRef;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly sandboxEnvironmentIds?: ReadonlySet<EnvironmentId>;
+  readonly lastUsedNonSandboxEnvironmentId?: EnvironmentId | null;
   readonly groupingSettings: ProjectGroupingSettings;
   readonly preserveEnvironment?: boolean | undefined;
 }): ScopedProjectRef {
-  if (
-    input.preserveEnvironment === true ||
-    input.primaryEnvironmentId === null ||
-    input.projectRef.environmentId === input.primaryEnvironmentId
-  ) {
-    return input.projectRef;
-  }
-  const requested = input.projects.find(
-    (candidate) =>
-      candidate.environmentId === input.projectRef.environmentId &&
-      candidate.id === input.projectRef.projectId,
-  );
-  if (!requested || requested.isScratch) {
-    return input.projectRef;
-  }
-  const logicalKey = deriveLogicalProjectKeyFromSettings(requested, input.groupingSettings);
-  const primaryCandidates = input.projects.filter(
-    (candidate) =>
-      candidate.archivedAt == null &&
-      candidate.environmentId === input.primaryEnvironmentId &&
-      deriveLogicalProjectKeyFromSettings(candidate, input.groupingSettings) === logicalKey,
-  );
-  const primaryProject = primaryCandidates[0]
-    ? resolveGroupDefaultProject(primaryCandidates[0], primaryCandidates, input.groupingSettings)
-    : null;
-  return primaryProject
-    ? scopeProjectRef(primaryProject.environmentId, primaryProject.id)
-    : input.projectRef;
+  return resolvePreferredNewThreadProjectRef({
+    projectRef: input.projectRef,
+    projects: input.projects,
+    localEnvironmentId: input.primaryEnvironmentId,
+    ...(input.sandboxEnvironmentIds ? { sandboxEnvironmentIds: input.sandboxEnvironmentIds } : {}),
+    ...(input.lastUsedNonSandboxEnvironmentId !== undefined
+      ? { lastUsedNonSandboxEnvironmentId: input.lastUsedNonSandboxEnvironmentId }
+      : {}),
+    groupingSettings: input.groupingSettings,
+    preserveEnvironment: input.preserveEnvironment,
+  });
 }
 
 export function createNewThreadHandler(router: AnyRouter) {
@@ -157,16 +157,23 @@ export function createNewThreadHandler(router: AnyRouter) {
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
     const projectGroupingSettings = selectProjectGroupingSettings(getClientSettings());
-    const rawPrimaryId = appAtomRegistry.get(primaryEnvironmentIdAtom);
-    const primaryEnvironmentId =
-      typeof rawPrimaryId === "string" ? (rawPrimaryId as EnvironmentId) : null;
+    const localEnvironmentId = readLocalEnvironmentIdFromRegistry();
+    const sandboxEnvironmentIds = readSandboxEnvironmentIds(localEnvironmentId);
+    const lastUsedNonSandboxEnvironmentId = readLastUsedNonSandboxEnvironmentId();
     const targetProjectRef = preferPrimaryEnvironmentProjectRef({
       projectRef,
       projects,
-      primaryEnvironmentId,
+      primaryEnvironmentId: localEnvironmentId,
+      sandboxEnvironmentIds,
+      lastUsedNonSandboxEnvironmentId,
       groupingSettings: projectGroupingSettings,
       preserveEnvironment: options?.preserveEnvironment,
     });
+    const normalizedOptions =
+      options && targetProjectRef.environmentId !== projectRef.environmentId && options.worktreePath
+        ? { ...options, worktreePath: null }
+        : options;
+    const shouldResetSandboxTarget = options?.preserveEnvironment !== true;
     // Read at call time; status pushes replace the config map and would recreate every sidebar handler.
     const environmentServerConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
     const targetServerSettings =
@@ -315,10 +322,10 @@ export function createNewThreadHandler(router: AnyRouter) {
     const logicalProjectKey = project
       ? deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings)
       : scopedProjectKey(targetProjectRef);
-    const hasBranchOption = options?.branch !== undefined;
-    const hasWorktreePathOption = options?.worktreePath !== undefined;
-    const hasEnvModeOption = options?.envMode !== undefined;
-    const hasStartFromOriginOption = options?.startFromOrigin !== undefined;
+    const hasBranchOption = normalizedOptions?.branch !== undefined;
+    const hasWorktreePathOption = normalizedOptions?.worktreePath !== undefined;
+    const hasEnvModeOption = normalizedOptions?.envMode !== undefined;
+    const hasStartFromOriginOption = normalizedOptions?.startFromOrigin !== undefined;
     const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey);
     const storedDraftThreadRef = storedDraftThread
       ? scopeThreadRef(storedDraftThread.environmentId, storedDraftThread.threadId)
@@ -352,12 +359,19 @@ export function createNewThreadHandler(router: AnyRouter) {
           emptyStoredDraftThread.environmentId !== targetProjectRef.environmentId ||
           (emptyStoredDraftThread.projectId !== undefined &&
             emptyStoredDraftThread.projectId !== targetProjectRef.projectId);
+        const hasActiveSandboxTarget =
+          (emptyStoredDraftThread.sandboxTarget?.mode ?? "local") !== "local";
+        const sandboxTargetChanged = shouldResetSandboxTarget && hasActiveSandboxTarget;
+        const staleLoadBalancedSandbox = Boolean(
+          emptyStoredDraftThread.loadBalancedEnvironmentId &&
+          sandboxEnvironmentIds.has(emptyStoredDraftThread.loadBalancedEnvironmentId),
+        );
         const hasExplicitWorkspaceOption =
           hasBranchOption || hasWorktreePathOption || hasEnvModeOption || hasStartFromOriginOption;
         let workspaceContext: NewThreadWorkspaceOptions | null = null;
         let applyProjectFile: ((draftId: DraftId) => void) | null = null;
         if (hasExplicitWorkspaceOption) {
-          workspaceContext = pickExplicitWorkspaceOptions(options);
+          workspaceContext = pickExplicitWorkspaceOptions(normalizedOptions);
         } else if (!isDraftAlreadyOpen || targetEnvironmentChanged) {
           const defaultEnvMode = resolveDefaultEnvMode();
           applyProjectFile = defaultEnvMode.applyProjectFile;
@@ -369,7 +383,12 @@ export function createNewThreadHandler(router: AnyRouter) {
             workspaceExplicit: false,
           };
         }
-        if (workspaceContext || targetEnvironmentChanged) {
+        if (
+          workspaceContext ||
+          targetEnvironmentChanged ||
+          sandboxTargetChanged ||
+          staleLoadBalancedSandbox
+        ) {
           setDraftThreadContext(emptyStoredDraftThread.draftId, {
             ...(targetEnvironmentChanged ? { projectRef: targetProjectRef } : {}),
             ...workspaceContext,
@@ -377,6 +396,10 @@ export function createNewThreadHandler(router: AnyRouter) {
               ? { runtimeMode: defaultRuntimeMode }
               : {}),
             ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
+            ...(shouldResetSandboxTarget ? { sandboxTarget: null } : {}),
+            ...(targetEnvironmentChanged || staleLoadBalancedSandbox
+              ? { loadBalancedEnvironmentId: null }
+              : {}),
           });
         }
         if (
@@ -406,6 +429,10 @@ export function createNewThreadHandler(router: AnyRouter) {
               ? { runtimeMode: defaultRuntimeMode }
               : {}),
             ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
+            ...(shouldResetSandboxTarget ? { sandboxTarget: null } : {}),
+            ...(targetEnvironmentChanged || staleLoadBalancedSandbox
+              ? { loadBalancedEnvironmentId: null }
+              : {}),
           },
         );
         const opened = {
@@ -437,13 +464,26 @@ export function createNewThreadHandler(router: AnyRouter) {
       latestActiveDraftThread.promotedTo == null &&
       !composerDraftHasUserContent(getComposerDraft(currentRouteTarget.draftId))
     ) {
+      const activeTargetEnvironmentChanged =
+        latestActiveDraftThread.environmentId !== targetProjectRef.environmentId ||
+        (latestActiveDraftThread.projectId !== undefined &&
+          latestActiveDraftThread.projectId !== targetProjectRef.projectId);
+      const activeSandboxTargetChanged =
+        shouldResetSandboxTarget &&
+        (latestActiveDraftThread.sandboxTarget?.mode ?? "local") !== "local";
       if (
         hasBranchOption ||
         hasWorktreePathOption ||
         hasEnvModeOption ||
-        hasStartFromOriginOption
+        hasStartFromOriginOption ||
+        activeTargetEnvironmentChanged ||
+        activeSandboxTargetChanged
       ) {
-        setDraftThreadContext(currentRouteTarget.draftId, pickExplicitWorkspaceOptions(options));
+        setDraftThreadContext(currentRouteTarget.draftId, {
+          ...(activeTargetEnvironmentChanged ? { projectRef: targetProjectRef } : {}),
+          ...pickExplicitWorkspaceOptions(normalizedOptions),
+          ...(shouldResetSandboxTarget ? { sandboxTarget: null } : {}),
+        });
       }
       setLogicalProjectDraftThreadId(
         logicalProjectKey,
@@ -454,7 +494,8 @@ export function createNewThreadHandler(router: AnyRouter) {
           createdAt: latestActiveDraftThread.createdAt,
           runtimeMode: latestActiveDraftThread.runtimeMode,
           interactionMode: latestActiveDraftThread.interactionMode,
-          ...pickExplicitWorkspaceOptions(options),
+          ...pickExplicitWorkspaceOptions(normalizedOptions),
+          ...(shouldResetSandboxTarget ? { sandboxTarget: null } : {}),
         },
       );
       seedPrompt(currentRouteTarget.draftId);
@@ -468,20 +509,23 @@ export function createNewThreadHandler(router: AnyRouter) {
     const threadId = newThreadId();
     const createdAt = new Date().toISOString();
     return (async () => {
-      const defaultEnvMode = options?.envMode === undefined ? resolveDefaultEnvMode() : null;
-      const initialEnvMode = options?.envMode ?? defaultEnvMode?.envMode ?? "local";
+      const defaultEnvMode =
+        normalizedOptions?.envMode === undefined ? resolveDefaultEnvMode() : null;
+      const initialEnvMode = normalizedOptions?.envMode ?? defaultEnvMode?.envMode ?? "local";
       setLogicalProjectDraftThreadId(logicalProjectKey, targetProjectRef, draftId, {
         threadId,
         createdAt,
-        branch: options?.branch ?? null,
-        worktreePath: options?.worktreePath ?? null,
+        branch: normalizedOptions?.branch ?? null,
+        worktreePath: normalizedOptions?.worktreePath ?? null,
         envMode: initialEnvMode,
-        startFromOrigin: options?.startFromOrigin ?? startFromOriginFor(initialEnvMode),
-        ...(options?.envMode !== undefined || options?.startFromOrigin !== undefined
+        startFromOrigin: normalizedOptions?.startFromOrigin ?? startFromOriginFor(initialEnvMode),
+        ...(normalizedOptions?.envMode !== undefined ||
+        normalizedOptions?.startFromOrigin !== undefined
           ? { workspaceExplicit: true }
           : {}),
         runtimeMode: defaultRuntimeMode,
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
+        ...(shouldResetSandboxTarget ? { sandboxTarget: null } : {}),
       });
       applyStickyState(draftId);
       const modelSelectionOverride = resolveModelSelectionOverride(draftId);
@@ -506,17 +550,52 @@ export function resolveDefaultProjectRef(
   lastUsedProjectKey: string | null,
   fallbackReady = true,
   groupingSettings?: ProjectGroupingSettings,
+  environmentPreferences?: {
+    readonly localEnvironmentId?: EnvironmentId | null;
+    readonly sandboxEnvironmentIds?: ReadonlySet<EnvironmentId>;
+    readonly lastUsedNonSandboxEnvironmentId?: EnvironmentId | null;
+  },
 ): ScopedProjectRef | null {
+  const sandboxIds = environmentPreferences?.sandboxEnvironmentIds;
+  const localEnvironmentId = environmentPreferences?.localEnvironmentId ?? null;
+  const lastUsedNonSandboxEnvironmentId =
+    environmentPreferences?.lastUsedNonSandboxEnvironmentId ?? null;
+  const effectiveGroupingSettings: ProjectGroupingSettings = groupingSettings ?? {
+    sidebarProjectGroupingMode: "repository",
+    sidebarProjectGroupingOverrides: {},
+  };
+
   const lastUsed = projects.find(
     (project) =>
       project.archivedAt == null &&
       scopedProjectKey(scopeProjectRef(project.environmentId, project.id)) === lastUsedProjectKey,
   );
-  if (lastUsed) return scopeProjectRef(lastUsed.environmentId, lastUsed.id);
+  if (lastUsed) {
+    const lastUsedRef = scopeProjectRef(lastUsed.environmentId, lastUsed.id);
+    if (!sandboxIds?.has(lastUsed.environmentId)) {
+      return lastUsedRef;
+    }
+    const redirected = resolvePreferredNewThreadProjectRef({
+      projectRef: lastUsedRef,
+      projects,
+      localEnvironmentId,
+      sandboxEnvironmentIds: sandboxIds,
+      lastUsedNonSandboxEnvironmentId,
+      groupingSettings: effectiveGroupingSettings,
+    });
+    if (!sandboxIds.has(redirected.environmentId)) {
+      return redirected;
+    }
+  }
   if (!fallbackReady) return null;
   const liveProjects = projects.filter((project) => project.archivedAt == null);
+  const nonSandboxLiveProjects = sandboxIds
+    ? liveProjects.filter((project) => !sandboxIds.has(project.environmentId))
+    : liveProjects;
+  const candidateProjects =
+    nonSandboxLiveProjects.length > 0 ? nonSandboxLiveProjects : liveProjects;
   const [firstProject] = orderItemsByPreferredIds({
-    items: liveProjects,
+    items: candidateProjects,
     preferredIds: projectOrder,
     getId: getProjectOrderKey,
     getPreferenceIds: (project) => [
@@ -526,9 +605,20 @@ export function resolveDefaultProjectRef(
   });
   if (!firstProject) return null;
   const defaultProject = groupingSettings
-    ? resolveGroupDefaultProject(firstProject, liveProjects, groupingSettings)
+    ? resolveGroupDefaultProject(firstProject, candidateProjects, groupingSettings)
     : firstProject;
-  return scopeProjectRef(defaultProject.environmentId, defaultProject.id);
+  const candidateRef = scopeProjectRef(defaultProject.environmentId, defaultProject.id);
+  if (localEnvironmentId === null && !sandboxIds) {
+    return candidateRef;
+  }
+  return resolvePreferredNewThreadProjectRef({
+    projectRef: candidateRef,
+    projects,
+    localEnvironmentId,
+    ...(sandboxIds ? { sandboxEnvironmentIds: sandboxIds } : {}),
+    ...(lastUsedNonSandboxEnvironmentId !== null ? { lastUsedNonSandboxEnvironmentId } : {}),
+    groupingSettings: effectiveGroupingSettings,
+  });
 }
 
 export function useHandleNewThread() {
@@ -556,12 +646,21 @@ export function useHandleNewThread() {
   const projects = useProjects();
   const handleNewThread = useNewThreadHandler();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const rawLocalEnvId = useAtomValue(localEnvironmentIdAtom);
+  const localEnvironmentId = typeof rawLocalEnvId === "string" ? rawLocalEnvId : null;
+  const sandboxEnvironmentIds = useSandboxEnvironmentIds(localEnvironmentId);
+  const lastUsedNonSandboxEnvironmentId = readLastUsedNonSandboxEnvironmentId();
   const defaultProjectRef = resolveDefaultProjectRef(
     projects,
     projectOrder,
     lastUsedProjectKey,
     defaultProjectFallbackReady,
     groupingSettings,
+    {
+      localEnvironmentId,
+      sandboxEnvironmentIds,
+      lastUsedNonSandboxEnvironmentId,
+    },
   );
 
   return {

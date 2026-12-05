@@ -388,13 +388,14 @@ import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { providerNeedsSignInBeforeSend } from "./chat/providerSignIn.logic";
 import {
-  ProviderSignInDialog,
   providerSignInBannerItem,
+  ProviderSignInDialog,
   type ProviderSignInRequest,
 } from "./chat/ProviderSignInDialog";
 import { waitForEnvironmentProviderSignIn } from "./chat/waitForProviderSignIn";
 import { sandboxSetupBannerItem } from "./chat/SandboxSetupBanner";
 import { useSandboxDispatch } from "./chat/useSandboxDispatch";
+import { useSandboxEnvironmentIds } from "../state/sandbox";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
@@ -1459,8 +1460,13 @@ export default function ChatView(props: ChatViewProps) {
     activeProject,
     activeProjectIsScratch && draftId !== null,
   );
+  const sandboxEnvironmentIds = useSandboxEnvironmentIds(primaryEnvironment?.environmentId ?? null);
+  const nonSandboxLogicalEnvironments = logicalProjectEnvironments.filter(
+    (environment) => !sandboxEnvironmentIds.has(environment.environmentId),
+  );
   const hasMultipleEnvironments = logicalProjectEnvironments.length > 1;
-  const canAutoBalanceEnvironments = hasMultipleEnvironments && !activeProjectIsScratch;
+  const canAutoBalanceEnvironments =
+    nonSandboxLogicalEnvironments.length > 1 && !activeProjectIsScratch;
   const activeEnvironmentOption =
     logicalProjectEnvironments.find(
       (environment) => environment.environmentId === activeThread?.environmentId,
@@ -2163,6 +2169,7 @@ export default function ChatView(props: ChatViewProps) {
     envLocked,
     automaticEnvironment,
     logicalProjectEnvironments,
+    sandboxEnvironmentIds,
     environmentById,
     providersByEnvironment,
     loadBalancingSettings,

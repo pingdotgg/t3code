@@ -80,6 +80,53 @@ describe("useSandboxDispatch.logic", () => {
         makeProvider({ driver: codexDriver, displayName: "Codex", status: "ready" }),
       ]),
     ).toBe(true);
+    expect(
+      areSandboxProvidersSettled(
+        [
+          makeProvider({
+            driver: claudeDriver,
+            displayName: "Claude",
+            status: "warning",
+            auth: { status: "unauthenticated" },
+            models: [],
+            setup: { canAuthenticate: true, canInstall: true },
+          }),
+          makeProvider({
+            driver: codexDriver,
+            displayName: "Codex",
+            installed: false,
+            status: "warning",
+            message: "Codex provider status has not been checked in this session yet.",
+          }),
+        ],
+        {
+          preferredSelection: createModelSelection(claudeInstanceId, "claude-opus-4-5"),
+          preferredDriver: claudeDriver,
+        },
+      ),
+    ).toBe(true);
+    expect(
+      areSandboxProvidersSettled(
+        [
+          makeProvider({
+            driver: claudeDriver,
+            displayName: "Claude",
+            status: "ready",
+          }),
+          makeProvider({
+            driver: codexDriver,
+            displayName: "Codex",
+            installed: false,
+            status: "warning",
+            message: "Codex provider status has not been checked in this session yet.",
+          }),
+        ],
+        {
+          preferredSelection: createModelSelection(claudeInstanceId, "default-model"),
+          preferredDriver: claudeDriver,
+        },
+      ),
+    ).toBe(true);
   });
 
   it("keeps exact driver and model selection when a ready provider supports it", () => {
