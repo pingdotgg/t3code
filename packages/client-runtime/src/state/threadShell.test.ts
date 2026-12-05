@@ -791,6 +791,48 @@ describe("v2 thread shell lists", () => {
       harness.registry.dispose();
     }
   });
+
+  it("keeps the navigation list through streaming ticks and follows the run's end", () => {
+    const harness = makeHarness();
+    const runId = RunId.make("streaming-navigation-run");
+    const running: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      latestRunId: runId,
+      activeRunId: runId,
+      status: "running",
+      itemCount: 1,
+      visibleItemCount: 1,
+    };
+    const idle = { ...v2ThreadShell, id: ThreadId.make("idle-thread") };
+    const setThreads = (thread: OrchestrationV2ThreadShell, sequence: number) =>
+      harness.registry.set(harness.snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: sequence,
+        threads: [idle, thread],
+      });
+    const at = (seconds: number) => DateTime.add(v2Now, { seconds });
+    setThreads(running, 1);
+    const listAtom = harness.threads.navigationThreadShellsAtom;
+    const dispose = harness.registry.mount(listAtom);
+    try {
+      const first = harness.registry.get(listAtom);
+      expect(first).toHaveLength(2);
+      setThreads({ ...running, updatedAt: at(1), itemCount: 4, visibleItemCount: 3 }, 2);
+      expect(harness.registry.get(listAtom)).toBe(first);
+
+      setThreads({ ...running, updatedAt: at(2), title: "Renamed" }, 3);
+      const renamed = harness.registry.get(listAtom);
+      expect(renamed).not.toBe(first);
+      expect(renamed[0]).toBe(first[0]);
+      expect(renamed[1]?.title).toBe("Renamed");
+
+      setThreads({ ...running, activeRunId: null, status: "completed", updatedAt: at(3) }, 4);
+      expect(harness.registry.get(listAtom)[1]?.updatedAt).toBe(DateTime.formatIso(at(3)));
+    } finally {
+      dispose();
+      harness.registry.dispose();
+    }
+  });
 });
 
 describe("movedThreadCopyKeys", () => {
