@@ -1,10 +1,44 @@
 import AudioToolbox
 import ExpoModulesCore
 import Foundation
+import UIKit
 
 public class T3VoiceTranscriptionModule: Module {
   public func definition() -> ModuleDefinition {
     Name("T3VoiceTranscription")
+
+    Events("onParakeetState")
+
+    OnCreate {
+      ParakeetHost.attach(self)
+    }
+
+    OnDestroy {
+      ParakeetHost.detach(self)
+    }
+
+    Function("getParakeetState") { ParakeetHost.payload(ParakeetHost.engine.snapshot) }
+
+    AsyncFunction("downloadParakeet") { () async throws in
+      try await ParakeetHost.run { try await ParakeetHost.engine.download() }
+    }
+
+    AsyncFunction("cancelParakeetDownload") { () async in
+      await ParakeetHost.engine.cancelDownload()
+    }
+
+    AsyncFunction("removeParakeet") { () async in
+      await ParakeetHost.engine.remove()
+    }
+
+    AsyncFunction("prepareParakeet") { () async throws in
+      try await ParakeetHost.run { try await ParakeetHost.engine.prepare() }
+    }
+
+    AsyncFunction("transcribeWithParakeet") { (uri: URL) async throws -> String in
+      guard uri.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
+      return try await ParakeetHost.run { try await ParakeetHost.engine.transcribe(uri) }
+    }
 
     Function("isAppleSpeechAvailable") {
       if #available(iOS 26, *) { return AppleSpeechEngine.isAvailable }
@@ -60,4 +94,82 @@ public class T3VoiceTranscriptionModule: Module {
 
 private func check(_ status: OSStatus) throws {
   guard status == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+}
+
+/// One engine per process: the model stays loaded across module reloads.
+private enum ParakeetHost {
+  static let engine = ParakeetEngine { snapshot in
+    let modules = lock.withLock { attached.compactMap(\.module) }
+    for module in modules { module.sendEvent("onParakeetState", payload(snapshot)) }
+  }
+
+  private final class Weak {
+    weak var module: T3VoiceTranscriptionModule?
+    init(_ module: T3VoiceTranscriptionModule) { self.module = module }
+  }
+
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var attached: [Weak] = []
+  nonisolated(unsafe) private static var observers: [NSObjectProtocol] = []
+
+  static func attach(_ module: T3VoiceTranscriptionModule) {
+    lock.withLock {
+      attached = attached.filter { $0.module != nil } + [Weak(module)]
+      guard observers.isEmpty else { return }
+      let center = NotificationCenter.default
+      // Downloads only run in the foreground; the model is unloaded once no transcription needs it.
+      observers = [
+        center.addObserver(
+          forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil
+        ) { _ in
+          Task {
+            await engine.interruptDownload()
+            await engine.unload()
+          }
+        },
+        center.addObserver(
+          forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil
+        ) { _ in Task { await engine.unload() } },
+      ]
+    }
+  }
+
+  static func detach(_ module: T3VoiceTranscriptionModule) {
+    lock.withLock { attached = attached.filter { $0.module != nil && $0.module !== module } }
+  }
+
+  static func payload(_ snapshot: ParakeetEngine.Snapshot) -> [String: Any] {
+    var payload: [String: Any] = [
+      "status": snapshot.status.rawValue, "computeUnits": engine.policy.rawValue,
+    ]
+    if let progress = snapshot.progress { payload["progress"] = progress }
+    return payload
+  }
+
+  static func run<T>(_ operation: () async throws -> T) async throws -> T {
+    do {
+      return try await operation()
+    } catch let failure as ParakeetEngine.Failure {
+      throw ParakeetError(failure)
+    }
+  }
+}
+
+private struct ParakeetError: CodedError {
+  let code: String
+  let description: String
+
+  init(_ failure: ParakeetEngine.Failure) {
+    switch failure {
+    case .unsupportedDevice: code = "ERR_PARAKEET_UNSUPPORTED"
+    case .notDownloaded: code = "ERR_PARAKEET_NOT_DOWNLOADED"
+    case .damaged: code = "ERR_PARAKEET_DAMAGED"
+    case .insufficientStorage: code = "ERR_PARAKEET_STORAGE"
+    case .downloadFailed: code = "ERR_PARAKEET_DOWNLOAD_FAILED"
+    case .interrupted: code = "ERR_PARAKEET_INTERRUPTED"
+    case .cancelled: code = "ERR_PARAKEET_CANCELLED"
+    case .noSpeech: code = "ERR_PARAKEET_NO_SPEECH"
+    }
+    description = "Parakeet: \(failure)"
+  }
 }

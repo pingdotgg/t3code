@@ -442,6 +442,10 @@ const config: ExpoConfig = {
           extraPods: [
             { name: "GoogleUtilities", modular_headers: true },
             { name: "RecaptchaInterop", modular_headers: true },
+            {
+              name: "FluidAudio",
+              podspec: "../modules/t3-voice-transcription/ios/vendor/FluidAudio.podspec.json",
+            },
           ],
         },
       },

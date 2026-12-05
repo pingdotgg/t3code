@@ -1,0 +1,30 @@
+{
+  "name": "FluidAudio",
+  "version": "0.15.8",
+  "summary": "Parakeet speech recognition with Core ML, trimmed to what mTalk's on-device dictation loads.",
+  "homepage": "https://github.com/FluidInference/FluidAudio",
+  "license": { "type": "Apache-2.0", "file": "LICENSE" },
+  "authors": { "FluidInference": "info@fluidinference.com" },
+  "platforms": { "ios": "17.0" },
+  "source": { "git": "https://github.com/FluidInference/FluidAudio.git", "tag": "v0.15.8" },
+  "swift_versions": ["6.0"],
+  "source_files": [
+    "Sources/FluidAudio/ASR/Parakeet/**/*.swift",
+    "Sources/FluidAudio/ASR/Shared/*.swift",
+    "Sources/FluidAudio/Shared/**/*.swift",
+    "Sources/FluidAudio/ModelNames.swift",
+    "Sources/FluidAudio/ModelRegistry.swift",
+    "Sources/FluidAudio/ASR/Canary/CanaryConfig.swift",
+    "Sources/FluidAudio/Diarizer/Core/DiarizerTypes.swift",
+    "Sources/FluidAudio/Diarizer/Sortformer/SortformerTypes.swift",
+    "Sources/FluidAudio/TTS/Chatterbox/Nano/ChatterboxNanoConstants.swift",
+    "Sources/FluidAudio/TTS/Inflect/InflectConstants.swift",
+    "Sources/FluidAudio/TTS/Inflect/InflectVariant.swift",
+    "Sources/FluidAudio/TTS/PocketTTS/PocketTtsComputeUnits.swift",
+    "Sources/FluidAudio/TTS/PocketTTS/PocketTtsConstants.swift",
+    "Sources/MachTaskSelfWrapper/**/*.{c,h}"
+  ],
+  "public_header_files": "Sources/MachTaskSelfWrapper/include/MachTaskSelf.h",
+  "frameworks": ["CoreML", "AVFoundation", "Accelerate"],
+  "pod_target_xcconfig": { "DEFINES_MODULE": "YES" }
+}
