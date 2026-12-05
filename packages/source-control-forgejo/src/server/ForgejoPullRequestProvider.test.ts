@@ -1,6 +1,8 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as ForgejoCli from "./ForgejoCli.ts";
@@ -325,5 +327,52 @@ it.effect("lists organization labels after repository labels, tolerating a perso
       ],
       truncated: false,
     });
+  }),
+);
+
+it.effect("retries a merge Forgejo refuses while it is still computing mergeability", () =>
+  Effect.gen(function* () {
+    const merges: Array<string> = [];
+    const provider = yield* ForgejoPullRequestProvider.make.pipe(
+      Effect.provide(
+        Layer.mock(ForgejoCli.ForgejoCli)({
+          api: (input) => {
+            if (input.method === "POST") {
+              merges.push(input.path);
+              // Forgejo's answer while a pull request's status is still "checking".
+              return merges.length === 1
+                ? Effect.fail(
+                    new ForgejoCli.ForgejoCliError({
+                      command: "fj",
+                      cwd: "/forgejo",
+                      httpStatus: 405,
+                      detail:
+                        'Forgejo API request failed (HTTP 405): {"message":"Please try again later"}',
+                    }),
+                  )
+                : Effect.succeed(TestSourceControlHost.processOutput(""));
+            }
+            return Effect.succeed(
+              TestSourceControlHost.processOutput(
+                JSON.stringify(
+                  input.path === "repos/maria/project"
+                    ? { full_name: "maria/project", permissions: { push: true, admin: true } }
+                    : {},
+                ),
+              ),
+            );
+          },
+        }),
+      ),
+    );
+    const fiber = yield* Effect.forkChild(
+      provider.runAction({ ...fastForwardOnly, action: "merge", mergeMethod: "merge" }),
+    );
+    yield* TestClock.adjust("1 minute");
+    yield* Fiber.join(fiber);
+    assert.deepStrictEqual(merges, [
+      "repos/maria/project/pulls/3/merge",
+      "repos/maria/project/pulls/3/merge",
+    ]);
   }),
 );

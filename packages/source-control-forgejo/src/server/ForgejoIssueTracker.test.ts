@@ -375,6 +375,23 @@ describe("ForgejoIssueTracker", () => {
     }),
   );
 
+  it.effect("moves an issue when an agent names the state in lowercase", () =>
+    Effect.gen(function* () {
+      const writes: unknown[] = [];
+      const api = yield* tracker((input) => {
+        writes.push([input.method, input.path, input.body]);
+        return { stdout: "{}" };
+      });
+      const target = { cwd: "/w", host: "forgejo.test:3000", scope: "acme/web", key: "42" };
+      yield* api.setState!({ ...target, state: "closed" });
+      yield* api.setState!({ ...target, state: "open" });
+      expect(writes).toEqual([
+        ["PATCH", "repos/acme/web/issues/42", { state: "closed" }],
+        ["PATCH", "repos/acme/web/issues/42", { state: "open" }],
+      ]);
+    }),
+  );
+
   it.effect("lists issues by page and leaves pull requests out of the rows", () =>
     Effect.gen(function* () {
       const paths: string[] = [];
