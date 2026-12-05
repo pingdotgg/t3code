@@ -361,12 +361,12 @@ internal class EarlyWebSocket(
     if (this.owner != null || isFinished) return null
     this.owner = owner
     timeout?.cancel(false)
-    // Requests not sent by now are JavaScript's to send.
-    frames = emptyList()
     owner.adoptEarly(isOpened, buffered.toList())
     buffered.clear()
     bufferedBytes = 0
-    Claim(isOpened, sentFrames.toList())
+    // JavaScript often claims before the socket opens. The requests still go out the moment it
+    // does, ahead of anything JavaScript sends, so they count as sent either way.
+    Claim(isOpened, sentFrames + frames)
   }
 
   private fun expire() {

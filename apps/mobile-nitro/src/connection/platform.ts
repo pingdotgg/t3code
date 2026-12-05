@@ -26,7 +26,6 @@ import {
   onAppStateChange,
   onNetworkPathChange,
 } from "../platform/deviceSignals.ts";
-import { markPerf } from "../platform/startupTrace.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { resolveNitroApplicationActiveWakeup } from "./appStateWakeups.ts";
 import * as EnvironmentCache from "./cache.ts";
@@ -89,24 +88,22 @@ const applicationActiveChanges = Stream.callback<
     Effect.gen(function* () {
       const nowMs = yield* Clock.currentTimeMillis;
       let backgroundedAtMs = currentAppState() === "background" ? nowMs : null;
+      let launchedAtMs: number | null = nowMs;
       return onAppStateChange((state) => {
         if (state === "background") {
           backgroundedAtMs = Date.now();
-          markPerf("app:background");
           return;
         }
         if (state !== "active") return;
-        markPerf("app:active");
         const wakeup = resolveNitroApplicationActiveWakeup({
           nativeBackgroundDurationMs: lastBackgroundDurationMs(),
           fallbackBackgroundedAtMs: backgroundedAtMs,
           nowMs: Date.now(),
+          launchedAtMs,
         });
         backgroundedAtMs = null;
-        if (wakeup !== null) {
-          markPerf(`wakeup:${wakeup}`);
-          Queue.offerUnsafe(queue, wakeup);
-        }
+        launchedAtMs = null;
+        if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
       });
     }),
     (stop) => Effect.sync(stop),

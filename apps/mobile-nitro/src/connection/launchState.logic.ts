@@ -408,7 +408,10 @@ export function makeLaunchState(backend: LaunchStateBackend) {
           removed = true;
         }
       }
-      if (removed) changed();
+      if (!removed) return;
+      // At once: the app may be closed right after an environment is removed.
+      dirty = true;
+      flush();
     },
     flush(): void {
       flush();

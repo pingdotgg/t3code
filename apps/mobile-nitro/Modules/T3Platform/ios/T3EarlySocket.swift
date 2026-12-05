@@ -62,12 +62,12 @@ final class T3EarlyWebSocket: NSObject, URLSessionWebSocketDelegate, @unchecked 
       self.owner = owner
       timeout?.cancel()
       timeout = nil
-      // Requests not sent by now are JavaScript's to send.
-      frames = []
       owner.adoptEarly(opened: isOpened, messages: buffered)
       buffered = []
       bufferedBytes = 0
-      return Claim(opened: isOpened, sentFrames: sentFrames)
+      // JavaScript often claims before the socket opens. The requests still go out the moment
+      // it does, ahead of anything JavaScript sends, so they count as sent either way.
+      return Claim(opened: isOpened, sentFrames: sentFrames + frames)
     }
   }
 

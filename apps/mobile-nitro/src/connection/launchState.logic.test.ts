@@ -168,11 +168,13 @@ describe("makeLaunchState", () => {
     expect(state.cursor(environmentId)).toEqual(cursor);
 
     state.setRegistered(new Set());
+    // Written without waiting for the pause that batches cursor updates.
+    expect(JSON.parse(writes.at(-1)!)).toEqual({ version: 1, environments: {} });
+
     state.updateCursor(environmentId, () => ({ shellSequence: 43, origin }));
     run();
-
     expect(state.cursor(environmentId)).toBeUndefined();
-    expect(JSON.parse(writes.at(-1)!)).toEqual({ version: 1, environments: {} });
+    expect(writes).toHaveLength(1);
   });
 
   it("starts empty from a document it cannot read", () => {
