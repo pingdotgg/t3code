@@ -5273,6 +5273,20 @@
       }
     ]
   ],
+  "2dc8a5c87ee3d916": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Umgebungsidentität gelesen",
+        "declined": "Lesen der Umgebungsidentität abgelehnt",
+        "failed": "Umgebungsidentität konnte nicht gelesen werden",
+        "inProgress": "Umgebungsidentität wird gelesen",
+        "other": "Umgebungsidentität wird gelesen",
+        "stopped": "Lesen der Umgebungsidentität abgebrochen"
+      }
+    ]
+  ],
   "b586099637c674fd": [
     [
       "status",
@@ -5794,6 +5808,7 @@
   "509b376752a0aaac": "Vorschau-Tabs auflisten",
   "289a225a6b746ff3": "Vorschau-Tab schließen",
   "71eba0368e8e3de1": "Umgebungseinstellungen lesen",
+  "7fa3ec6d5ac4c102": "Umgebungsidentität lesen",
   "4feb18d51be76d7b": "Verknüpfte Umgebungen auflisten",
   "5c45e4a749201072": "Verknüpfung einer Umgebung anfragen",
   "a8522353343a1b62": "Verknüpfte Umgebung entfernen",

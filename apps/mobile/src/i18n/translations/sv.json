@@ -9427,6 +9427,20 @@
       }
     ]
   ],
+  "2dc8a5c87ee3d916": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Läste miljöns identitet",
+        "declined": "Avböjde att läsa miljöns identitet",
+        "failed": "Kunde inte läsa miljöns identitet",
+        "inProgress": "Läser miljöns identitet",
+        "other": "Läser miljöns identitet",
+        "stopped": "Slutade läsa miljöns identitet"
+      }
+    ]
+  ],
   "b586099637c674fd": [
     [
       "status",
@@ -9929,6 +9943,7 @@
   "509b376752a0aaac": "Lista förhandsvisningsflikar",
   "289a225a6b746ff3": "Stäng en förhandsvisningsflik",
   "71eba0368e8e3de1": "Läs miljöinställningar",
+  "7fa3ec6d5ac4c102": "Läs miljöns identitet",
   "4feb18d51be76d7b": "Lista länkade miljöer",
   "5c45e4a749201072": "Be om att länka en miljö",
   "a8522353343a1b62": "Glöm en länkad miljö",

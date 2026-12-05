@@ -1,15 +1,11 @@
 import {
-  BackgroundActivityProfile,
-  BackgroundActivityProfileSelection,
   ExecutionEnvironmentDescriptor,
   HostPressureLevel,
   McpServerName,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ProjectId,
-  ServerSettings,
   SecretRef,
-  ServerSettingsPatch,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -23,18 +19,6 @@ import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
-const PreferenceFields = {
-  defaultThreadEnvMode: ServerSettings.fields.defaultThreadEnvMode,
-  newWorktreesStartFromOrigin: ServerSettings.fields.newWorktreesStartFromOrigin,
-  enableProviderUpdateChecks: ServerSettings.fields.enableProviderUpdateChecks,
-  backgroundActivity: Schema.Struct({ profile: BackgroundActivityProfileSelection }),
-  sourceControlWritingStyle: Schema.Struct({
-    mode: Schema.String,
-    followChangeRequestTemplates: Schema.Boolean,
-    customInstructions: Schema.String,
-    truncated: Schema.Boolean,
-  }),
-};
 const shared = {
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
@@ -47,6 +31,13 @@ const shared = {
     HostResources.HostResources,
   ],
 };
+const SettingEntry = Schema.Struct({
+  key: Schema.String,
+  access: Schema.Literals(["write", "user", "read"]),
+  changed: Schema.Boolean,
+  locked: Schema.optionalKey(Schema.Boolean),
+  value: Schema.optionalKey(Schema.Json),
+});
 const Machine = Schema.Struct({
   pressure: Schema.Struct({
     memory: HostPressureLevel,
@@ -66,33 +57,45 @@ const Machine = Schema.Struct({
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,
   description:
-    "Read this server's identity, preferences and current machine load. To pick the least loaded machine, read each linked environment and compare `machine`. Providers and models: `orchestrator_capabilities`.",
+    "Read this server's identity and current machine load. To pick the least loaded machine, read each linked environment and compare `machine`. Settings: `t3_settings_read`. Providers and models: `orchestrator_capabilities`.",
   parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
   success: Schema.Struct({
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
     label: Schema.String,
     serverVersion: Schema.String,
     platform: ExecutionEnvironmentDescriptor.fields.platform,
-    preferences: Schema.Struct(PreferenceFields),
     /** Absent from older servers. */
     machine: Schema.optionalKey(Machine),
   }),
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
-const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
+const SettingsReadTool = Tool.make("t3_settings_read", {
   ...shared,
   description:
-    "Update environment-wide preferences. Live full-access or default caller thread only. Omitted fields are unchanged; `customInstructions: ''` clears it.",
+    "List environment settings, or read `keys` with values and the JSON Schema `t3_settings_update` accepts. `access`: write = you may change it; user = only the user can; read = read-only.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    defaultThreadEnvMode: ServerSettingsPatch.fields.defaultThreadEnvMode,
-    newWorktreesStartFromOrigin: ServerSettingsPatch.fields.newWorktreesStartFromOrigin,
-    enableProviderUpdateChecks: ServerSettingsPatch.fields.enableProviderUpdateChecks,
-    backgroundActivity: Schema.optionalKey(Schema.Struct({ profile: BackgroundActivityProfile })),
-    sourceControlWritingStyle: ServerSettingsPatch.fields.sourceControlWritingStyle,
+    keys: Schema.optional(Schema.Array(Schema.String).check(Schema.isMaxLength(100))),
   }),
-  success: Schema.Struct(PreferenceFields),
+  success: Schema.Struct({
+    settings: Schema.Array(SettingEntry),
+    schema: Schema.optionalKey(Schema.Json),
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const SettingsUpdateTool = Tool.make("t3_settings_update", {
+  ...shared,
+  description:
+    "Change environment settings whose access is write. Live full-access or default caller thread only. Omitted keys stay. For an object or array, send its whole new value.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    settings: Schema.Record(Schema.String, Schema.Json).annotate({
+      description: "Key to new value, shaped as `t3_settings_read` returns in `schema`.",
+    }),
+  }),
+  success: Schema.Struct({ settings: Schema.Array(SettingEntry) }),
 }).annotate(Tool.Destructive, true);
 // A secret is never a plain value: settings.json holds plain values as written.
 const McpValueRead = Schema.Union([Schema.String, Schema.Struct({ stored: Schema.Boolean })]);
@@ -150,7 +153,8 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
 }).annotate(Tool.Destructive, true);
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
-  EnvironmentPreferencesTool,
+  SettingsReadTool,
+  SettingsUpdateTool,
   McpServersReadTool,
   McpServerUpdateTool,
 );
