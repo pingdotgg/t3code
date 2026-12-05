@@ -34,15 +34,45 @@ const layerHost = Layer.mergeAll(
   Layer.succeed(HostProcess.Environment, {}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
+it.effect("doctor leaves missing and existing data directories and uploads alone", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-dry-run-" });
+    const platform = yield* HostProcess.Platform;
+    const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-startup-" });
+    const missingBaseDir = path.join(rootDir, "missing");
+    const runCommand = (targetDir: string, extraArgs: ReadonlyArray<string> = []) =>
+      Command.runWith(doctorCommand, { version: "0.0.0" })([
+        "--base-dir",
+        targetDir,
+        ...extraArgs,
+      ]).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({
+              env: {
+                T3CODE_PORT: "3773",
+                T3CODE_TRACE_FILE: path.join(targetDir, "trace", "trace.ndjson"),
+              },
+            }),
+          ),
+        ),
+      );
+
+    for (const extraArgs of [[], ["--fix"]] as const) {
+      const missingError = yield* runCommand(missingBaseDir, extraArgs).pipe(Effect.flip);
+      assert.strictEqual(missingError._tag, "DatabaseMissingError");
+      assert.isFalse(yield* fs.exists(missingBaseDir));
+    }
+
+    const baseDir = path.join(rootDir, "existing");
     const stateDir = path.join(baseDir, "userdata");
     const attachmentsDir = path.join(stateDir, "attachments");
     const upload = path.join(attachmentsDir, "upload.part");
     yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+    if (platform !== "win32") {
+      yield* fs.chmod(stateDir, 0o755);
+    }
     yield* fs.writeFileString(upload, "partial upload");
     yield* fs.utimes(upload, 0, 0);
     yield* TestClock.setTime(2 * 60 * 60 * 1_000);
@@ -51,23 +81,8 @@ it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
       Effect.provide(NodeSqliteClient.layer({ filename: path.join(stateDir, "statev2.sqlite") })),
     );
 
-    yield* Command.runWith(doctorCommand, { version: "0.0.0" })([
-      "--base-dir",
-      baseDir,
-      "--fix",
-      "--dry-run",
-    ]).pipe(
-      Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({
-            env: {
-              T3CODE_PORT: "3773",
-              T3CODE_TRACE_FILE: path.join(baseDir, "trace", "trace.ndjson"),
-            },
-          }),
-        ),
-      ),
-    );
+    yield* runCommand(baseDir);
+    yield* runCommand(baseDir, ["--fix", "--dry-run"]);
 
     assert.isTrue(yield* fs.exists(upload));
     assert.deepEqual(yield* fs.readDirectory(baseDir), ["userdata"]);
@@ -75,6 +90,9 @@ it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
       "attachments",
       "statev2.sqlite",
     ]);
+    if (platform !== "win32") {
+      assert.strictEqual((yield* fs.stat(stateDir)).mode & 0o777, 0o755);
+    }
   }).pipe(Effect.provide(Layer.mergeAll(layerHost, NetService.layer))),
 );
 
