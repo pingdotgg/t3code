@@ -603,3 +603,34 @@ it("/side sends the draft's attachments and context, and keeps them when it does
     ]),
   );
 });
+
+it("choosing /side from the slash menu opens a side chat right away", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("side-from-menu", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+  await userEvent.click(editor);
+  await insertText("/sid");
+  await expect.element(page.getByText("/side", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("thread.fork"),
+  );
+  await expect.element(page.getByRole("button", { name: "Side chat", exact: true })).toBeVisible();
+  expect(editor.element().textContent).not.toContain("/side");
+});
