@@ -295,6 +295,7 @@
 "Copy All" = "Копировать всё";
 "Copy as Markdown" = "Копировать как Markdown";
 "Drag code" = "Перетащить код";
+"Copy checkout path" = "Копировать путь к рабочей копии";
 "Copy code" = "Копировать код";
 "Copy command" = "Копировать команду";
 "Copy guest link" = "Скопировать гостевую ссылку";
@@ -343,7 +344,7 @@
 "Could not upload %@." = "Не удалось отправить %@.";
 "Couldn’t complete this request" = "Не удалось выполнить запрос";
 "Couldn’t confirm rewind" = "Не удалось подтвердить откат";
-"Couldn’t keep a local copy. Save or copy your edits before leaving." = "Не удалось сохранить локальную копию. Перед выходом сохраните или скопируйте свои правки.";
+"Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "Не удалось сохранить локальную копию. Перед выходом скопируйте правки или выберите „Сохранить в «Файлы»“.";
 "Couldn’t load changes" = "Не удалось загрузить изменения";
 "Couldn’t load file" = "Не удалось загрузить файл";
 "Couldn’t load files" = "Не удалось загрузить файлы";
@@ -964,10 +965,12 @@
 "Reopen" = "Переоткрыть";
 "Reopen discussion" = "Возобновить обсуждение";
 "Reopen it to see the latest version." = "Откройте снова, чтобы увидеть последнюю версию.";
+"Repair" = "Исправить";
 "Repeated requests" = "Повторные запросы";
 "Replace" = "Заменить";
 "Replace guest link" = "Заменить гостевую ссылку";
 "Replace guest link?" = "Заменить гостевую ссылку?";
+"Replace the server file with your draft?" = "Заменить файл на сервере вашим черновиком?";
 "Replace the webhook?" = "Заменить вебхук?";
 "Replace with server version" = "Заменить версией с сервера";
 "Reply" = "Ответить";
@@ -1074,7 +1077,9 @@
 "Save not confirmed. Tap Save to check the file and try again." = "Не удалось подтвердить сохранение. Нажмите «Сохранить», чтобы проверить файл и повторить попытку.";
 "Save or share" = "Сохранить или поделиться";
 "Save original HTML to Files" = "Сохранить исходный HTML в «Файлы»";
+"Save original to Files" = "Сохранить оригинал в «Файлы»";
 "Save plan to workspace" = "Сохранить план в рабочую область";
+"Save to Files" = "Сохранить в «Файлы»";
 "Save to workspace…" = "Сохранить в рабочую область…";
 "Saved %@" = "Сохранено %@";
 "Saved address" = "Сохранённый адрес";
@@ -1304,6 +1309,7 @@
 "The server did not confirm the rewind. Check the chat before you try again." = "Сервер не подтвердил откат. Проверьте чат перед повторной попыткой.";
 "The server did not return a triage prompt." = "Сервер не вернул инструкции для диагностики.";
 "The server did not send a valid T3 Code response." = "Сервер не вернул корректный ответ T3 Code.";
+"The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft." = "Файл на сервере содержит недопустимые последовательности UTF-8. В режиме просмотра нечитаемые байты обозначены символом �. Команда «Исправить» заменит весь файл вашим черновиком.";
 "The server interrupted the request." = "Сервер прервал запрос.";
 "The server rejected this connection. Reconnect with T3 Connect or use a new pairing code." = "Сервер отклонил подключение. Подключитесь снова через T3 Connect или используйте новый код сопряжения.";
 "The server returned a partial diff." = "Сервер вернул только часть изменений.";
@@ -1368,6 +1374,7 @@
 "This removes T3 Connect sessions and their drafts from this device." = "Сеансы T3 Connect и их черновики будут удалены с этого устройства.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Аккаунт исчезнет из списка выбора модели на %@. Папка останется на сервере, а сеанс входа сохранится.";
 "This removes the unfinished checkout on the host." = "При отмене неполная рабочая копия на хосте будет удалена.";
+"This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Этот сервер не может открыть файл как текст. Чтобы сохранить копию черновика, выберите „Сохранить в «Файлы»“.";
 "This server is no longer available to your account. Refresh the list and try again." = "Этот сервер больше не доступен для вашей учётной записи. Обновите список и попробуйте ещё раз.";
 "This server is offline. Start T3 Code on the host and try again." = "Сервер не в сети. Запустите T3 Code на хосте и попробуйте ещё раз.";
 "This shared item could not be read." = "Не удалось прочитать переданный объект.";

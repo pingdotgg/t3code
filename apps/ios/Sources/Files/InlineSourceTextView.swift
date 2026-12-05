@@ -173,16 +173,62 @@ final class InlineSourceTextView: UITextView {
     }
 
     nonisolated static func lines(in source: String) -> [Int] {
-        let value = source as NSString
-        var result = [0]
+        scanLines(source as NSString, collect: true) { _, _ in }
+    }
+
+    private nonisolated static func scanLines(_ value: NSString, collect: Bool, visit: (Int, Int) -> Void) -> [Int] {
+        var result = collect ? [0] : []
         var start = 0
         while start < value.length {
             var end = 0, contentEnd = 0
             value.getLineStart(nil, end: &end, contentsEnd: &contentEnd, for: NSRange(location: start, length: 0))
-            if end > contentEnd { result.append(end) }
+            visit(start, contentEnd)
+            if collect, end > contentEnd { result.append(end) }
             start = end
         }
         return result
+    }
+
+    nonisolated static func styleSource(_ source: String, language: String, font: UIFont, indexed: Bool)
+        -> sending (NSAttributedString, [Int]?)
+    {
+        let styled = ChatCode.highlight(source, language: language, font: font)
+        let value = source as NSString
+        let column = ("0" as NSString).size(withAttributes: [.font: font]).width
+        let tabColumns = 4, maxIndent = 8
+        let styles = (0...maxIndent).map { indent in
+            let style = NSMutableParagraphStyle()
+            style.tabStops = []
+            style.defaultTabInterval = CGFloat(tabColumns) * column
+            // Leave room for code in a narrow pane at accessibility sizes.
+            style.headIndent = min(88, CGFloat(indent + 2) * column)
+            return style
+        }
+        var run = 0, indent = 0
+        func finishRun(at end: Int) {
+            guard end > run else { return }
+            styled.addAttribute(.paragraphStyle, value: styles[indent], range: NSRange(run..<end))
+        }
+
+        styled.beginEditing()
+        let starts = scanLines(value, collect: !indexed) { start, end in
+            var columns = 0
+            prefix: for i in start..<end {
+                switch value.character(at: i) {
+                case 32: columns += 1
+                case 9: columns = min(maxIndent, columns + tabColumns - columns % tabColumns)
+                default: break prefix
+                }
+                if columns == maxIndent { break }
+            }
+            guard columns != indent else { return }
+            finishRun(at: start)
+            run = start
+            indent = columns
+        }
+        finishRun(at: value.length)
+        styled.endEditing()
+        return (styled, indexed ? nil : starts)
     }
 
     @objc private func sourceChanged() {

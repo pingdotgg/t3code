@@ -115,7 +115,8 @@ actor FileEdits {
     }
 
     func save(_ draft: Draft?, for key: Key) async throws {
-        guard !Task.isCancelled, let file = url(key) else { return }
+        try Task.checkCancellation()
+        guard let file = url(key) else { throw WorkspaceError.unavailable }
         guard var draft else {
             try delete(file)
             recent[key.machine]?.removeAll { $0.file == key.file }

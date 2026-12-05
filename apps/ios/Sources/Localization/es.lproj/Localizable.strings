@@ -295,6 +295,7 @@
 "Copy All" = "Copiar todo";
 "Copy as Markdown" = "Copiar como Markdown";
 "Drag code" = "Arrastrar código";
+"Copy checkout path" = "Copiar ruta del checkout";
 "Copy code" = "Copiar código";
 "Copy command" = "Copiar comando";
 "Copy guest link" = "Copiar enlace de invitado";
@@ -343,7 +344,7 @@
 "Could not upload %@." = "No se pudo subir %@.";
 "Couldn’t complete this request" = "No se pudo completar la solicitud";
 "Couldn’t confirm rewind" = "No se pudo confirmar la reversión";
-"Couldn’t keep a local copy. Save or copy your edits before leaving." = "No se pudo guardar una copia local. Guarda o copia tus cambios antes de salir.";
+"Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "No se pudo guardar una copia local. Antes de salir, copia tus cambios o usa «Guardar en Archivos».";
 "Couldn’t load changes" = "No se pudieron cargar los cambios";
 "Couldn’t load file" = "No se pudo cargar el archivo";
 "Couldn’t load files" = "No se pudieron cargar los archivos";
@@ -964,10 +965,12 @@
 "Reopen" = "Reabrir";
 "Reopen discussion" = "Reabrir debate";
 "Reopen it to see the latest version." = "Vuelve a abrirla para ver la última versión.";
+"Repair" = "Reparar";
 "Repeated requests" = "Solicitudes repetidas";
 "Replace" = "Reemplazar";
 "Replace guest link" = "Sustituir enlace de invitado";
 "Replace guest link?" = "¿Sustituir el enlace de invitado?";
+"Replace the server file with your draft?" = "¿Reemplazar el archivo del servidor por tu borrador?";
 "Replace the webhook?" = "¿Sustituir el webhook?";
 "Replace with server version" = "Reemplazar por la versión del servidor";
 "Reply" = "Responder";
@@ -1074,7 +1077,9 @@
 "Save not confirmed. Tap Save to check the file and try again." = "No se pudo confirmar el guardado. Toca «Guardar» para comprobar el archivo y volver a intentarlo.";
 "Save or share" = "Guardar o compartir";
 "Save original HTML to Files" = "Guardar HTML original en Archivos";
+"Save original to Files" = "Guardar el original en Archivos";
 "Save plan to workspace" = "Guardar el plan en el espacio de trabajo";
+"Save to Files" = "Guardar en Archivos";
 "Save to workspace…" = "Guardar en el espacio de trabajo…";
 "Saved %@" = "Se guardó %@";
 "Saved address" = "Dirección guardada";
@@ -1304,6 +1309,7 @@
 "The server did not confirm the rewind. Check the chat before you try again." = "El servidor no confirmó la reversión. Revisa el chat antes de volver a intentarlo.";
 "The server did not return a triage prompt." = "El servidor no devolvió instrucciones para el diagnóstico.";
 "The server did not send a valid T3 Code response." = "El servidor no envió una respuesta válida de T3 Code.";
+"The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft." = "El archivo del servidor contiene secuencias UTF-8 no válidas. En esta vista previa, � indica los bytes que no se pueden leer. «Reparar» reemplaza todo el archivo por tu borrador.";
 "The server interrupted the request." = "El servidor interrumpió la solicitud.";
 "The server rejected this connection. Reconnect with T3 Connect or use a new pairing code." = "El servidor rechazó la conexión. Vuelve a conectarte con T3 Connect o usa un nuevo código de emparejamiento.";
 "The server returned a partial diff." = "El servidor devolvió un diff parcial.";
@@ -1368,6 +1374,7 @@
 "This removes T3 Connect sessions and their drafts from this device." = "Se quitarán de este dispositivo las sesiones de T3 Connect y sus borradores.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Se quitará la cuenta del selector de modelos de %@. La carpeta y su sesión se conservarán en el servidor.";
 "This removes the unfinished checkout on the host." = "Se eliminará el checkout incompleto del host.";
+"This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Este servidor no puede abrir el archivo como texto. Usa «Guardar en Archivos» para conservar una copia de tu borrador.";
 "This server is no longer available to your account. Refresh the list and try again." = "Tu cuenta ya no tiene acceso a este servidor. Actualiza la lista y vuelve a intentarlo.";
 "This server is offline. Start T3 Code on the host and try again." = "El servidor está sin conexión. Inicia T3 Code en el host y vuelve a intentarlo.";
 "This shared item could not be read." = "No se pudo leer este elemento compartido.";

@@ -37,7 +37,11 @@ The editor keeps a protected copy as you type. After an interruption, tap **Resu
 
 If the host file changed, **Save** opens a comparison in the same pane. For each change, keep your draft, take the host version, or preview both together. **Keep both** is unavailable when it could duplicate shared lines in a large change or when one side is empty. **Apply** updates your local draft. Review it and tap **Save** to write the file. You can also open **Compare with server** from the filename menu.
 
+Before writing to the host, the app saves a protected copy of the exact draft on your phone. If that fails, the host file stays unchanged. Tap the filename and choose **Save to Files** to export the draft, even when you are offline.
+
 The app reads the file before saving. If the connection drops during a save, tap **Save** again. When the host already has the exact draft, the app clears the recovery copy without another write.
+
+If a write stops in the middle of a UTF-8 character, **Save** opens a repair preview on an updated host. The preview shows unreadable bytes as �. Use **Save original to Files** to keep the exact host bytes. Check the machine and path, then choose **Repair** and confirm **Replace** to write your entire draft. The host checks that the bytes still match the preview. Repair is limited to complete workspace files up to 1 MiB without NUL bytes. For other files or older hosts, export the draft and inspect the host file separately.
 
 This server checks the file hash and orders saves to the same resolved path. It checks the path and file again before writing. It writes in place to preserve links and file permissions. Before it reports success, it syncs the file and checks the saved bytes and path. An interruption can leave a partial file. If that happens, keep the phone draft and compare it with the server copy. Another program can still change the file during a save. Older servers can overwrite changes after the phone checks the file.
 

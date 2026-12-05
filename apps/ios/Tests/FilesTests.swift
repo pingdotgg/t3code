@@ -104,12 +104,40 @@ final class FilesTests: XCTestCase {
         try await edits.save(draft, for: studio)
         try await edits.save(draft, for: laptop)
         try await edits.remove(environment: "studio")
-        try await edits.save(draft, for: studio)
+        do {
+            try await edits.save(draft, for: studio)
+            XCTFail("Save must stop before a host write if the local draft was rejected")
+        } catch WorkspaceError.unavailable {}
         let fresh = FileEdits.Key(environment: "studio", cwd: "/project", path: "main.swift")
         let removed = try await edits.read(fresh)
         let retained = try await edits.read(laptop)
         XCTAssertNil(removed)
         XCTAssertEqual(retained?.text, "")
+    }
+
+    func testRepairUsesTheOriginalBytesEvenWhenThePreviewMatchesTheDraft() throws {
+        let bytes = Data([0xef, 0xbb, 0xbf, 65, 0xf0, 66])
+        var response: JSON = [
+            "contents": "", "byteLength": 6, "truncated": false, "readOnly": true,
+            "invalidUtf8Base64": .string(bytes.base64EncodedString()),
+        ]
+        XCTAssertThrowsError(try WorkspaceDocument(response)) { XCTAssertTrue($0 is DamagedFile) }
+        let damage = try DamagedFile(response)
+        XCTAssertEqual(damage.bytes, bytes)
+        XCTAssertEqual(damage.preview, "A�B")
+        let draft = FileEdits.Draft(original: "before", text: "A�B")
+        let payload = damage.replacement(draft, cwd: "/repo", path: "file")
+        XCTAssertEqual(payload["contents"], .null)
+        XCTAssertEqual(payload["repair"]["contents"].string, draft.text)
+        XCTAssertEqual(payload["repair"]["expectedBytesSha256"],
+                       "24a291c9ebab9ed3b11c62b575c9383a8d1a5522efac5a6affcdb58c7b3d491b")
+        response["truncated"] = true
+        XCTAssertThrowsError(try DamagedFile(response))
+        response["truncated"] = false
+        for invalid in [Data([0, 0xff, 1, 2, 3, 4]), Data("intact".utf8), Data([0xff])] {
+            response["invalidUtf8Base64"] = .string(invalid.base64EncodedString())
+            XCTAssertThrowsError(try DamagedFile(response))
+        }
     }
 
     func testSearchLineJumpUsesTextKitOffsets() throws {

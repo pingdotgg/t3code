@@ -295,6 +295,7 @@
 "Copy All" = "Kopiera allt";
 "Copy as Markdown" = "Kopiera som Markdown";
 "Drag code" = "Dra kod";
+"Copy checkout path" = "Kopiera sökvägen till utcheckningen";
 "Copy code" = "Kopiera kod";
 "Copy command" = "Kopiera kommando";
 "Copy guest link" = "Kopiera gästlänk";
@@ -343,7 +344,7 @@
 "Could not upload %@." = "Kunde inte ladda upp %@.";
 "Couldn’t complete this request" = "Kunde inte slutföra begäran";
 "Couldn’t confirm rewind" = "Kunde inte bekräfta återställningen";
-"Couldn’t keep a local copy. Save or copy your edits before leaving." = "Det gick inte att spara en lokal kopia. Spara eller kopiera dina ändringar innan du stänger redigeraren.";
+"Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "Det gick inte att spara en lokal kopia. Kopiera dina ändringar eller välj ”Spara i Filer” innan du stänger redigeraren.";
 "Couldn’t load changes" = "Kunde inte läsa in ändringarna";
 "Couldn’t load file" = "Kunde inte läsa in filen";
 "Couldn’t load files" = "Kunde inte läsa in filerna";
@@ -964,10 +965,12 @@
 "Reopen" = "Öppna igen";
 "Reopen discussion" = "Öppna diskussionen igen";
 "Reopen it to see the latest version." = "Öppna den igen för att se den senaste versionen.";
+"Repair" = "Reparera";
 "Repeated requests" = "Upprepade anrop";
 "Replace" = "Ersätt";
 "Replace guest link" = "Ersätt gästlänk";
 "Replace guest link?" = "Ersätta gästlänken?";
+"Replace the server file with your draft?" = "Ersätta filen på servern med ditt utkast?";
 "Replace the webhook?" = "Ersätta webhooken?";
 "Replace with server version" = "Ersätt med serverversionen";
 "Reply" = "Svara";
@@ -1074,7 +1077,9 @@
 "Save not confirmed. Tap Save to check the file and try again." = "Det gick inte att bekräfta att filen sparades. Tryck på ”Spara” för att kontrollera filen och försöka igen.";
 "Save or share" = "Spara eller dela";
 "Save original HTML to Files" = "Spara ursprunglig HTML i Filer";
+"Save original to Files" = "Spara originalet i Filer";
 "Save plan to workspace" = "Spara planen i arbetsytan";
+"Save to Files" = "Spara i Filer";
 "Save to workspace…" = "Spara i arbetsytan…";
 "Saved %@" = "Sparade %@";
 "Saved address" = "Sparad adress";
@@ -1304,6 +1309,7 @@
 "The server did not confirm the rewind. Check the chat before you try again." = "Servern bekräftade inte återställningen. Kontrollera chatten innan du försöker igen.";
 "The server did not return a triage prompt." = "Servern skickade inga instruktioner för felsökning.";
 "The server did not send a valid T3 Code response." = "Servern skickade inget giltigt svar för T3 Code.";
+"The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft." = "Filen på servern innehåller ogiltiga UTF-8-sekvenser. I förhandsvisningen visas oläsbara byte som �. ”Reparera” ersätter hela filen med ditt utkast.";
 "The server interrupted the request." = "Servern avbröt begäran.";
 "The server rejected this connection. Reconnect with T3 Connect or use a new pairing code." = "Servern nekade anslutningen. Anslut igen med T3 Connect eller använd en ny parkopplingskod.";
 "The server returned a partial diff." = "Servern skickade bara en del av ändringarna.";
@@ -1368,6 +1374,7 @@
 "This removes T3 Connect sessions and their drafts from this device." = "Sessioner i T3 Connect och tillhörande utkast tas bort från den här enheten.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Kontot tas bort från modellväljaren på %@. Mappen och inloggningen finns kvar på servern.";
 "This removes the unfinished checkout on the host." = "Den ofullständiga arbetskopian på värddatorn tas bort.";
+"This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Den här servern kan inte öppna filen som text. Välj ”Spara i Filer” för att behålla en kopia av ditt utkast.";
 "This server is no longer available to your account. Refresh the list and try again." = "Ditt konto har inte längre åtkomst till servern. Uppdatera listan och försök igen.";
 "This server is offline. Start T3 Code on the host and try again." = "Servern är offline. Starta T3 Code på värddatorn och försök igen.";
 "This shared item could not be read." = "Det gick inte att läsa det delade objektet.";

@@ -161,7 +161,7 @@ final class InlineEditorTests: XCTestCase {
         XCTAssertTrue(text.becomeFirstResponder())
         text.restore(saved)
         text.preservingReadingPosition {
-            text.applyCodeStyle(ChatCode.highlight(source, language: "swift", font: font))
+            text.applyCodeStyle(InlineSourceTextView.styleSource(source, language: "swift", font: font, indexed: true).0)
             text.showLines(starts, font: font)
         }
         text.restore(saved)
@@ -199,6 +199,42 @@ final class InlineEditorTests: XCTestCase {
     }
 
     @MainActor
+    func testWrappedSourceFollowsIndentAndLeavesBlankLinesAtTheMargin() async throws {
+        let text = InlineSourceTextView()
+        text.frame = CGRect(x: 0, y: 0, width: 240, height: 320)
+        try await text.show(in: self)
+        let words = String(repeating: "abc ", count: 10)
+        let source = " \t\(words)\r\n\n\(words)\n" + String(repeating: " ", count: 64) + "b"
+        for category in [UIContentSizeCategory.large, .extraExtraExtraLarge] {
+            let font = ReadingSizes().codeFont(for: category)
+            let (styled, starts) = await WorkspaceDocument.format(
+                source, markdown: false, indexed: false, language: "swift", font: font,
+                sizes: ReadingSizes(), category: category, width: text.bounds.width)
+            let lines = try XCTUnwrap(starts)
+            guard lines.count == 4 else { return XCTFail("Expected four source lines, including the blank line") }
+            text.attributedText = styled
+            text.showLines(lines, font: font)
+            text.layoutIfNeeded()
+            func caret(_ offset: Int) throws -> CGRect {
+                text.caretRect(for: try XCTUnwrap(text.position(from: text.beginningOfDocument, offset: offset)))
+            }
+            for start in [2, lines[2]] {
+                let code = try caret(start)
+                let offsets = start..<(start + words.utf16.count)
+                let wrapped = try XCTUnwrap(offsets.first { try caret($0).minY > code.midY })
+                let column = try caret(start + 1).minX - code.minX
+                // At a soft break UIKit can place the boundary caret on the preceding row.
+                XCTAssertEqual(try caret(wrapped).minX - code.minX, 2 * column, accuracy: column + 1)
+            }
+            XCTAssertEqual(try caret(lines[1]).minX, try caret(0).minX, accuracy: 1)
+            let deep = try XCTUnwrap(styled.attribute(.paragraphStyle, at: lines[3], effectiveRange: nil) as? NSParagraphStyle)
+            XCTAssertLessThan(deep.headIndent, text.bounds.width / 2)
+            let all = try XCTUnwrap(text.textRange(from: text.beginningOfDocument, to: text.endOfDocument))
+            XCTAssertTrue(try XCTUnwrap(text.text(in: all)).utf8.elementsEqual(source.utf8))
+        }
+    }
+
+    @MainActor
     func testColoringKeepsSelectionAndUndoAcrossWrappedUnicodeLines() async throws {
         let text = InlineSourceTextView()
         text.frame = CGRect(x: 0, y: 0, width: 240, height: 320)
@@ -211,9 +247,9 @@ final class InlineEditorTests: XCTestCase {
         text.insertText("42")
         let selection = text.selectedRange
         let font = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
-        let starts = InlineSourceTextView.lines(in: text.text)
+        let (styled, starts) = InlineSourceTextView.styleSource(text.text, language: "swift", font: font, indexed: false)
         XCTAssertEqual(starts, [0, (original as NSString).range(of: "let").location, text.textStorage.length])
-        text.applyCodeStyle(ChatCode.highlight(text.text, language: "swift", font: font))
+        text.applyCodeStyle(styled)
         text.showLines(starts, font: font)
         text.layoutIfNeeded()
         XCTAssertEqual(text.selectedRange, selection)
@@ -222,7 +258,7 @@ final class InlineEditorTests: XCTestCase {
         XCTAssertTrue(undo.canUndo)
         undo.undo()
         XCTAssertEqual(text.text, original)
-        text.applyCodeStyle(ChatCode.highlight(text.text, language: "swift", font: font))
+        text.applyCodeStyle(InlineSourceTextView.styleSource(text.text, language: "swift", font: font, indexed: true).0)
         undo.redo()
         XCTAssertEqual(text.text, original.replacingOccurrences(of: "1", with: "42"))
     }

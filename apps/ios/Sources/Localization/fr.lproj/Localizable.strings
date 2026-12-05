@@ -295,6 +295,7 @@
 "Copy All" = "Tout copier";
 "Copy as Markdown" = "Copier en Markdown";
 "Drag code" = "Faire glisser le code";
+"Copy checkout path" = "Copier le chemin du checkout";
 "Copy code" = "Copier le code";
 "Copy command" = "Copier la commande";
 "Copy guest link" = "Copier le lien invité";
@@ -343,7 +344,7 @@
 "Could not upload %@." = "Impossible d’envoyer %@.";
 "Couldn’t complete this request" = "Impossible de terminer cette demande";
 "Couldn’t confirm rewind" = "Retour en arrière non confirmé";
-"Couldn’t keep a local copy. Save or copy your edits before leaving." = "Impossible de conserver une copie locale. Enregistrez ou copiez vos modifications avant de quitter l’éditeur.";
+"Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "Impossible de conserver une copie locale. Avant de quitter l’éditeur, copiez vos modifications ou utilisez « Enregistrer dans Fichiers ».";
 "Couldn’t load changes" = "Impossible de charger les modifications";
 "Couldn’t load file" = "Impossible de charger le fichier";
 "Couldn’t load files" = "Impossible de charger les fichiers";
@@ -964,10 +965,12 @@
 "Reopen" = "Rouvrir";
 "Reopen discussion" = "Rouvrir la discussion";
 "Reopen it to see the latest version." = "Rouvrez la tâche pour voir la dernière version.";
+"Repair" = "Réparer";
 "Repeated requests" = "Requêtes répétées";
 "Replace" = "Remplacer";
 "Replace guest link" = "Remplacer le lien invité";
 "Replace guest link?" = "Remplacer le lien invité ?";
+"Replace the server file with your draft?" = "Remplacer le fichier sur le serveur par votre brouillon ?";
 "Replace the webhook?" = "Remplacer le webhook ?";
 "Replace with server version" = "Remplacer par la version du serveur";
 "Reply" = "Répondre";
@@ -1074,7 +1077,9 @@
 "Save not confirmed. Tap Save to check the file and try again." = "L’enregistrement n’a pas été confirmé. Touchez « Enregistrer » pour vérifier le fichier et réessayer.";
 "Save or share" = "Enregistrer ou partager";
 "Save original HTML to Files" = "Enregistrer le HTML d’origine dans Fichiers";
+"Save original to Files" = "Enregistrer l’original dans Fichiers";
 "Save plan to workspace" = "Enregistrer le plan dans l’espace de travail";
+"Save to Files" = "Enregistrer dans Fichiers";
 "Save to workspace…" = "Enregistrer dans l’espace de travail…";
 "Saved %@" = "%@ enregistré";
 "Saved address" = "Adresse enregistrée";
@@ -1304,6 +1309,7 @@
 "The server did not confirm the rewind. Check the chat before you try again." = "Le serveur n’a pas confirmé le retour en arrière. Vérifiez la discussion avant de réessayer.";
 "The server did not return a triage prompt." = "Le serveur n’a fourni aucune consigne de diagnostic.";
 "The server did not send a valid T3 Code response." = "Le serveur n’a pas envoyé de réponse T3 Code valide.";
+"The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft." = "Le fichier sur le serveur contient des séquences UTF-8 non valides. Dans cet aperçu, le symbole � représente les octets illisibles. « Réparer » remplace tout le fichier par votre brouillon.";
 "The server interrupted the request." = "Le serveur a interrompu la requête.";
 "The server rejected this connection. Reconnect with T3 Connect or use a new pairing code." = "Le serveur a refusé la connexion. Reconnectez-vous avec T3 Connect ou utilisez un nouveau code d’appairage.";
 "The server returned a partial diff." = "Le serveur a renvoyé un diff partiel.";
@@ -1368,6 +1374,7 @@
 "This removes T3 Connect sessions and their drafts from this device." = "Les sessions T3 Connect et leurs brouillons seront supprimés de cet appareil.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Le compte sera retiré du sélecteur de modèles sur %@. Le dossier et sa session seront conservés sur le serveur.";
 "This removes the unfinished checkout on the host." = "La copie de travail incomplète sera supprimée de l’hôte.";
+"This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Ce serveur ne peut pas ouvrir le fichier en mode texte. Utilisez « Enregistrer dans Fichiers » pour conserver une copie de votre brouillon.";
 "This server is no longer available to your account. Refresh the list and try again." = "Votre compte n’a plus accès à ce serveur. Actualisez la liste et réessayez.";
 "This server is offline. Start T3 Code on the host and try again." = "Ce serveur est hors ligne. Lancez T3 Code sur l’hôte et réessayez.";
 "This shared item could not be read." = "Impossible de lire cet élément partagé.";

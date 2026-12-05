@@ -8,6 +8,7 @@ struct WorkspaceDocument {
     var canFormat: Bool { text.utf8.count <= Self.formattingLimit }
 
     init(_ json: JSON) throws {
+        if json["invalidUtf8Base64"] != .null { throw try DamagedFile(json) }
         guard let text = json["contents"].string else { throw CocoaError(.fileReadCorruptFile) }
         self.text = text
         truncated = json["truncated"].bool != false
@@ -50,6 +51,12 @@ struct WorkspaceDocument {
         if let rpc = error as? RPCError, rpc.detail == .null, rpc.message == String(localized: "Reconnecting…") {
             return retry
         }
+        if let rpc = error as? RPCError, rpc.detail["cwd"].string != nil {
+            if rpc.detail["failure"] == "binary_file" {
+                return String(localized: "This server can’t open the file as text. Use Save to Files to keep a copy of your draft.")
+            }
+            return attemptedWrite ? retry : String(localized: "Couldn’t open as text")
+        }
         return attemptedWrite ? retry + " " + error.localizedDescription : error.localizedDescription
     }
 
@@ -63,7 +70,7 @@ struct WorkspaceDocument {
         if markdown {
             return (ChatMarkdown.render(text, category: category, width: width, sizes: sizes), [])
         }
-        return (ChatCode.highlight(text, language: language, font: font), indexed ? nil : InlineSourceTextView.lines(in: text))
+        return InlineSourceTextView.styleSource(text, language: language, font: font, indexed: indexed)
     }
 }
 
@@ -75,8 +82,10 @@ enum FileEditConflict {
 }
 
 extension WorkspaceFiles {
-    func read(_ path: String) async throws -> WorkspaceDocument {
-        let result = try await rpc.call("projects.readFile", ["cwd": .string(cwd), "relativePath": .string(path)])
+    func read(_ path: String, forDraft: Bool = false) async throws -> WorkspaceDocument {
+        var input: JSON = ["cwd": .string(cwd), "relativePath": .string(path)]
+        if forDraft { input["includeInvalidUtf8"] = true }
+        let result = try await rpc.call("projects.readFile", input)
         return try WorkspaceDocument(result)
     }
 }
@@ -281,14 +290,18 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                             image: UIImage(systemName: "doc.on.doc")) { [path] _ in
             UIPasteboard.general.string = path
         }
-        var items = [copy] + actions
+        let checkout = files.cwd
+        let copyRoot = UIAction(title: String(localized: "Copy checkout path"), subtitle: checkout,
+                                image: UIImage(systemName: "folder")) { _ in UIPasteboard.general.string = checkout }
+        var items = [copy] + actions + [copyRoot]
         if let close = navigationItem.leftBarButtonItem, close.isHidden, let action = close.primaryAction {
             items.insert(action, at: 0)
         }
         let machine: String
         if #available(iOS 26, *) { machine = navigationItem.subtitle ?? files.environment.name }
         else { machine = files.environment.name }
-        return UIMenu(title: "\(machine) · \(files.cwd)", children: items)
+        let folder = checkout.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? checkout
+        return UIMenu(title: "\(machine) · \(folder)", children: items)
     }
 
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
@@ -432,10 +445,17 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func checkRecovery(_ recovered: FileEdits.Draft) {
         request = Task { [weak self, files, path] in
-            let latest = try? await files.read(path)
+            let latest: WorkspaceDocument
+            do { latest = try await files.read(path, forDraft: true) }
+            catch {
+                guard let self, !Task.isCancelled else { return }
+                request = nil
+                if error is DamagedFile, !saving { showConflict() }
+                return
+            }
             guard let self, !Task.isCancelled else { return }
             request = nil
-            guard let latest, let current = edit, !saving else { return }
+            guard let current = edit, !saving else { return }
             document = latest
             if latest.contains(current), stillEditing(recovered) {
                 finish(latest)
@@ -511,6 +531,14 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private func editActions() -> [UIMenuElement] {
         guard edit != nil else { return [] }
         var actions: [UIMenuElement] = []
+        actions.append(UIAction(title: String(localized: "Find"), image: UIImage(systemName: "magnifyingglass")) {
+            [weak self] _ in self?.text.findInteraction?.presentFindNavigator(showingReplace: false)
+        })
+        if canEditDraft {
+            actions.append(UIAction(title: String(localized: "Replace"), image: UIImage(systemName: "arrow.left.arrow.right")) {
+                [weak self] _ in self?.text.findInteraction?.presentFindNavigator(showingReplace: true)
+            })
+        }
         if let undo = text.undoManager, canEditDraft {
             actions.append(UIAction(title: undo.undoMenuItemTitle, image: UIImage(systemName: "arrow.uturn.backward"),
                                     attributes: undo.canUndo ? [] : .disabled) { [weak undo] _ in undo?.undo() })
@@ -522,14 +550,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 [weak self] _ in self?.copyAll()
             })
         }
-        actions.append(UIAction(title: String(localized: "Find"), image: UIImage(systemName: "magnifyingglass")) {
-            [weak self] _ in self?.text.findInteraction?.presentFindNavigator(showingReplace: false)
+        actions.append(UIAction(title: String(localized: "Save to Files"), image: UIImage(systemName: "square.and.arrow.down")) {
+            [weak self] _ in
+            guard let self, let edit else { return }
+            let name = (path as NSString).lastPathComponent
+            performAction { try await OutputActions(self).save([(name, Data(edit.text.utf8))]) }
         })
-        if canEditDraft {
-            actions.append(UIAction(title: String(localized: "Replace"), image: UIImage(systemName: "arrow.left.arrow.right")) {
-                [weak self] _ in self?.text.findInteraction?.presentFindNavigator(showingReplace: true)
-            })
-        }
         actions.append(UIAction(title: String(localized: "Compare with server"), image: UIImage(systemName: "plusminus")) {
             [weak self] _ in self?.compare()
         })
@@ -572,11 +598,13 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         request = nil
         Task {
             do {
-                let latest = try await files.read(path)
+                let latest = try await files.read(path, forDraft: true)
                 guard stillEditing(draft) else { return }
                 review(draft, against: latest)
+            } catch let damage as DamagedFile {
+                if stillEditing(draft) { reviewDamage(damage, draft: draft) }
             } catch {
-                if stillEditing(draft) { showError(error.localizedDescription) }
+                if stillEditing(draft) { showSaveError(error, attemptedWrite: false) }
             }
         }
     }
@@ -593,10 +621,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if changed { showConflict() }
         configureEditorButtons()
         guard navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
-        let page = FileComparisonViewController(path: path, server: latest.text, draft: draft.text,
-                                                canResolve: canEditDraft && changed) { [weak self] page, merged in
+        let merge = FileComparisonViewController.Mode.merge { [weak self] page, merged in
             self?.apply(merged, to: draft, against: latest, from: page)
         }
+        let page = FileComparisonViewController(path: path, server: latest.text, draft: draft.text,
+                                                mode: canEditDraft && changed ? merge : .inspect)
         navigationController?.pushViewController(page, animated: true)
     }
 
@@ -709,12 +738,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 localFailure = false
             } catch {
                 guard !Task.isCancelled else { return }
-                if !localFailure {
-                    localFailure = true
-                    showNotice(String(localized: "Couldn’t save"))
-                    showCopyAlert(String(localized: "Couldn’t keep a local copy. Save or copy your edits before leaving."),
-                                  fallback: window?.rootViewController)
-                }
+                if !localFailure { localCopyFailed(fallback: window?.rootViewController) }
             }
             writing = nil
         }
@@ -741,7 +765,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             await writing?.value
             guard edit != nil, !saving, writing == nil else { return }
             guard !localFailure else {
-                showCopyAlert(String(localized: "Couldn’t keep a local copy. Save or copy your edits before leaving."))
+                showCopyAlert(String(localized: "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving."))
                 return
             }
             leaveEditor()
@@ -792,43 +816,115 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
     }
 
+    private func reviewDamage(_ damage: DamagedFile, draft: FileEdits.Draft) {
+        document = nil
+        showConflict()
+        configureEditorButtons()
+        guard canEditDraft, navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
+        let page = FileComparisonViewController(path: path, server: damage.preview, draft: draft.text,
+                                                mode: .repair(damage) { [weak self] page in
+            self?.confirmRepair(damage, draft: draft, from: page)
+        })
+        navigationController?.pushViewController(page, animated: true)
+    }
+
+    private func confirmRepair(_ damage: DamagedFile, draft: FileEdits.Draft, from page: UIViewController) {
+        let machine: String
+        if #available(iOS 26, *) { machine = navigationItem.subtitle ?? files.environment.name }
+        else { machine = files.environment.name }
+        let alert = UIAlertController(title: String(localized: "Replace the server file with your draft?"),
+                                      message: "\(machine)\n\(files.cwd)\n\(path)", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Replace"), style: .destructive) { [weak self, weak page] _ in
+            guard let self, let page, navigationController?.topViewController === page,
+                  stillEditing(draft), canEditDraft else { return }
+            navigationController?.popViewController(animated: false)
+            saveDraft(repair: damage)
+        })
+        page.present(alert, animated: true)
+    }
+
     @objc private func save() {
         guard !saving, canEditDraft else { return }
         text.unmarkText()
-        guard let edit, changed else { return }
+        saveDraft()
+    }
+
+    private func saveDraft(repair: DamagedFile? = nil) {
+        guard var draft = edit, changed else { return }
         request?.cancel()
         request = nil
-        persist(immediate: true)
+        writing?.cancel()
+        draft.position = restoredPosition ?? text.sourcePosition ?? draft.position
         saving = true
         updateControls()
-        Task {
-            await writing?.value
+        // The host writes in place. Keep these exact bytes before risking a partial write.
+        writing = Task {
             do {
-                let latest = try await files.read(path)
-                switch latest.save(edit, cwd: files.cwd, path: path) {
-                case .current:
-                    finish(latest)
-                case .review:
-                    saving = false
-                    review(edit, against: latest)
-                case .write(let payload):
-                    do {
-                        _ = try await files.rpc.call("projects.writeFile", payload)
-                    } catch {
-                        document = nil
-                        if FileEditConflict.matches(error) { throw error }
-                        showError(WorkspaceDocument.saveFailure(error, attemptedWrite: true))
-                        return
-                    }
-                    finish(try WorkspaceDocument(["contents": .string(edit.text), "truncated": false]))
-                }
+                try await FileEdits.shared.save(draft, for: editKey)
+                localFailure = false
             } catch {
+                writing = nil
                 saving = false
                 updateControls()
-                if FileEditConflict.matches(error) { compare() }
-                else { showError(WorkspaceDocument.saveFailure(error, attemptedWrite: false)) }
+                localCopyFailed(fallback: editorWindow?.rootViewController)
+                return
             }
+            writing = nil
+            await send(draft, repair: repair)
         }
+    }
+
+    private func send(_ draft: FileEdits.Draft, repair: DamagedFile?) async {
+        var attemptedWrite = false
+        do {
+            let payload: JSON
+            if let repair {
+                payload = repair.replacement(draft, cwd: files.cwd, path: path)
+            } else {
+                let latest = try await files.read(path, forDraft: true)
+                switch latest.save(draft, cwd: files.cwd, path: path) {
+                case .current:
+                    finish(latest)
+                    return
+                case .review:
+                    saving = false
+                    review(draft, against: latest)
+                    return
+                case .write(let write):
+                    payload = write
+                }
+            }
+            attemptedWrite = true
+            _ = try await files.rpc.call("projects.writeFile", payload)
+            finish(try WorkspaceDocument(["contents": .string(draft.text), "truncated": false]))
+        } catch let damage as DamagedFile {
+            saving = false
+            reviewDamage(damage, draft: draft)
+        } catch {
+            if attemptedWrite { document = nil }
+            saving = false
+            updateControls()
+            if FileEditConflict.matches(error) { compare() }
+            else { showSaveError(error, attemptedWrite: attemptedWrite) }
+        }
+    }
+
+    private func showSaveError(_ error: Error, attemptedWrite: Bool) {
+        let message = WorkspaceDocument.saveFailure(error, attemptedWrite: attemptedWrite)
+        guard let rpc = error as? RPCError, rpc.detail["cwd"].string != nil else { showError(message); return }
+        showNotice(message, action: UIAction(title: String(localized: "Details"), image: UIImage(systemName: "info.circle")) {
+            [weak self] _ in
+            self?.hideNotice()
+            self?.reportFailure(error)
+        })
+    }
+
+    private func localCopyFailed(fallback: UIViewController?) {
+        localFailure = true
+        showNotice(String(localized: "Couldn’t save"))
+        showCopyAlert(String(localized: "Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving."),
+                      fallback: fallback)
     }
 
     private func hideNotice() {

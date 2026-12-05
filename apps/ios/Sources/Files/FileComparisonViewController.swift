@@ -4,14 +4,19 @@ final class FileComparisonViewController: UITableViewController {
     private typealias Choice = FileComparison.Choice
 
     private enum Row: Sendable, Equatable {
-        case instructions, result
+        case instructions, damage, original, result
         case choice(Choice)
         case line(Int, Choice?, FileComparison.Line, String)
     }
 
     private let path: String
-    private let canResolve: Bool
-    private let onApply: (FileComparisonViewController, String) -> Void
+    enum Mode {
+        case inspect
+        case merge((FileComparisonViewController, String) -> Void)
+        case repair(DamagedFile, (FileComparisonViewController) -> Void)
+    }
+    private let mode: Mode
+    private var canResolve: Bool { if case .merge = mode { return true }; return false }
     private var comparison = FileComparison(server: "", draft: "")
     private var sections: [[Row]] = []
     private var choices: [Choice?] = []
@@ -21,11 +26,9 @@ final class FileComparisonViewController: UITableViewController {
     private lazy var action = UIBarButtonItem(title: nil, style: .done, target: self, action: #selector(advance))
     private lazy var codeFont = currentFont()
 
-    init(path: String, server: String, draft: String, canResolve: Bool,
-         onApply: @escaping (FileComparisonViewController, String) -> Void) {
+    init(path: String, server: String, draft: String, mode: Mode) {
         self.path = path
-        self.canResolve = canResolve
-        self.onApply = onApply
+        self.mode = mode
         super.init(style: .plain)
         title = (path as NSString).lastPathComponent
         navigationItem.largeTitleDisplayMode = .never
@@ -38,12 +41,18 @@ final class FileComparisonViewController: UITableViewController {
             }
             return UIMenu(title: path, children: items)
         }
+        let canResolve = self.canResolve
         task = Task { [weak self] in
             let (diff, sections) = await Self.review(server: server, draft: draft, canResolve: canResolve)
             guard let self, !Task.isCancelled else { return }
             comparison = diff
             self.sections = sections
-            choices = Array(repeating: nil, count: sections.count)
+            if case .repair = mode {
+                // A real replacement character in the draft can match the lossy preview.
+                if self.sections.isEmpty { self.sections = [[]] }
+                self.sections[0].insert(contentsOf: [.damage, .original], at: 0)
+            }
+            choices = Array(repeating: nil, count: self.sections.count)
             task = nil
             if isViewLoaded { display() }
         }
@@ -122,7 +131,10 @@ final class FileComparisonViewController: UITableViewController {
 
     private func display() {
         contentUnavailableConfiguration = nil
-        if comparison.changes.isEmpty {
+        if case .repair = mode {
+            action.title = String(localized: "Repair")
+            navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [action], representativeItem: nil)
+        } else if comparison.changes.isEmpty {
             var empty = UIContentUnavailableConfiguration.empty()
             empty.text = String(localized: "No changes")
             contentUnavailableConfiguration = empty
@@ -151,6 +163,8 @@ final class FileComparisonViewController: UITableViewController {
     }
 
     @objc private func advance() {
+        if case .repair(_, let confirm) = mode { confirm(self); return }
+        guard case .merge(let onApply) = mode else { return }
         if let index = choices.firstIndex(of: nil) {
             tableView.scrollToRow(at: IndexPath(row: 0, section: index), at: .top, animated: !UIAccessibility.isReduceMotionEnabled)
             return
@@ -238,6 +252,18 @@ final class FileComparisonViewController: UITableViewController {
                 cell.selectionStyle = .default
                 cell.accessibilityTraits = selected == choice ? [.button, .selected] : .button
             }
+        } else if case .damage = row {
+            content.image = UIImage(systemName: "exclamationmark.triangle")
+            content.imageProperties.tintColor = .systemOrange
+            content.text = String(localized: "The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft.")
+        } else if case .original = row {
+            content.image = UIImage(systemName: "square.and.arrow.down")
+            content.text = String(localized: "Save original to Files")
+            content.textProperties.color = .systemBlue
+            content.directionalLayoutMargins.top = 12
+            content.directionalLayoutMargins.bottom = 12
+            cell.selectionStyle = .default
+            cell.accessibilityTraits = .button
         } else if case .result = row {
             content.text = String(localized: "Result")
             content.textProperties.font = .preferredFont(forTextStyle: .headline)
@@ -250,12 +276,19 @@ final class FileComparisonViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
+        if case .original = sections[indexPath.section][indexPath.row] { return indexPath }
         guard canResolve, case .choice = sections[indexPath.section][indexPath.row] else { return nil }
         return indexPath
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let index = indexPath.section
+        if case .original = sections[index][indexPath.row], case .repair(let damage, _) = mode {
+            tableView.deselectRow(at: indexPath, animated: true)
+            let name = (path as NSString).lastPathComponent + ".original"
+            performAction { try await OutputActions(self).save([(name, damage.bytes)]) }
+            return
+        }
         guard canResolve, task == nil, case .choice(let choice) = sections[index][indexPath.row] else { return }
         tableView.deselectRow(at: indexPath, animated: false)
         guard choices[index] != choice else { return }

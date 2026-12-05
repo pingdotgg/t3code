@@ -75,5 +75,9 @@ final class FileComparisonTests: XCTestCase {
         XCTAssertTrue(WorkspaceDocument.saveFailure(certificate, attemptedWrite: true).contains(certificate.message))
         let denied = RPCError("Permission denied", detail: ["_tag": "ProjectWriteFileError"])
         XCTAssertTrue(WorkspaceDocument.saveFailure(denied, attemptedWrite: true).contains(denied.message))
+        let failed = RPCError("Failed to write main.swift in /private/checkout", detail: [
+            "_tag": "ProjectWriteFileError", "failure": "operation_failed", "cwd": "/private/checkout",
+        ])
+        XCTAssertEqual(WorkspaceDocument.saveFailure(failed, attemptedWrite: true), retry)
     }
 }

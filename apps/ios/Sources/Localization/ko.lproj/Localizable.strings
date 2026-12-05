@@ -295,6 +295,7 @@
 "Copy All" = "모두 복사";
 "Copy as Markdown" = "Markdown으로 복사";
 "Drag code" = "코드 드래그";
+"Copy checkout path" = "체크아웃 경로 복사";
 "Copy code" = "코드 복사";
 "Copy command" = "명령 복사";
 "Copy guest link" = "게스트 링크 복사";
@@ -343,7 +344,7 @@
 "Could not upload %@." = "%@을(를) 업로드할 수 없습니다.";
 "Couldn’t complete this request" = "요청을 완료할 수 없습니다";
 "Couldn’t confirm rewind" = "되돌리기를 확인할 수 없습니다";
-"Couldn’t keep a local copy. Save or copy your edits before leaving." = "기기에 사본을 저장할 수 없습니다. 나가기 전에 수정 내용을 저장하거나 복사하세요.";
+"Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "기기에 사본을 저장할 수 없습니다. 나가기 전에 수정 내용을 복사하거나 ‘파일 앱에 저장’을 선택하세요.";
 "Couldn’t load changes" = "변경 사항을 불러올 수 없습니다";
 "Couldn’t load file" = "파일을 불러올 수 없습니다";
 "Couldn’t load files" = "파일을 불러올 수 없습니다";
@@ -964,10 +965,12 @@
 "Reopen" = "다시 열기";
 "Reopen discussion" = "토론 다시 열기";
 "Reopen it to see the latest version." = "최신 버전을 보려면 다시 여세요.";
+"Repair" = "복구";
 "Repeated requests" = "반복 요청";
 "Replace" = "바꾸기";
 "Replace guest link" = "게스트 링크 교체";
 "Replace guest link?" = "게스트 링크를 교체할까요?";
+"Replace the server file with your draft?" = "서버 파일을 초안으로 바꿀까요?";
 "Replace the webhook?" = "웹훅을 교체할까요?";
 "Replace with server version" = "서버 버전으로 교체";
 "Reply" = "답글";
@@ -1074,7 +1077,9 @@
 "Save not confirmed. Tap Save to check the file and try again." = "저장 여부를 확인하지 못했습니다. ‘저장’을 탭해 파일을 확인하고 다시 시도하세요.";
 "Save or share" = "저장 또는 공유";
 "Save original HTML to Files" = "원본 HTML을 파일 앱에 저장";
+"Save original to Files" = "원본을 파일 앱에 저장";
 "Save plan to workspace" = "계획을 작업 영역에 저장";
+"Save to Files" = "파일 앱에 저장";
 "Save to workspace…" = "작업 영역에 저장…";
 "Saved %@" = "%@ 저장됨";
 "Saved address" = "저장된 주소";
@@ -1304,6 +1309,7 @@
 "The server did not confirm the rewind. Check the chat before you try again." = "서버가 되돌리기를 확인하지 않았습니다. 다시 시도하기 전에 채팅을 확인하세요.";
 "The server did not return a triage prompt." = "서버가 진단용 프롬프트를 반환하지 않았습니다.";
 "The server did not send a valid T3 Code response." = "서버에서 유효한 T3 Code 응답을 보내지 않았습니다.";
+"The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft." = "서버 파일에 유효하지 않은 UTF-8 바이트가 있습니다. 미리보기에서는 읽을 수 없는 바이트를 � 기호로 표시합니다. ‘복구’를 선택하면 파일 전체가 초안으로 바뀝니다.";
 "The server interrupted the request." = "서버에서 요청을 중단했습니다.";
 "The server rejected this connection. Reconnect with T3 Connect or use a new pairing code." = "서버에서 연결을 거부했습니다. T3 Connect로 다시 연결하거나 새 페어링 코드를 사용하세요.";
 "The server returned a partial diff." = "서버가 diff 일부만 반환했습니다.";
@@ -1368,6 +1374,7 @@
 "This removes T3 Connect sessions and their drafts from this device." = "이 기기에서 T3 Connect 세션과 초안을 삭제합니다.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "%@의 모델 선택 목록에서 계정을 제거합니다. 서버의 폴더와 로그인 상태는 유지됩니다.";
 "This removes the unfinished checkout on the host." = "호스트에서 완료되지 않은 체크아웃을 삭제합니다.";
+"This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "이 서버에서는 파일을 텍스트로 열 수 없습니다. 초안의 사본을 보관하려면 ‘파일 앱에 저장’을 선택하세요.";
 "This server is no longer available to your account. Refresh the list and try again." = "이 계정에서 더 이상 이 서버를 사용할 수 없습니다. 목록을 새로 고친 후 다시 시도하세요.";
 "This server is offline. Start T3 Code on the host and try again." = "서버가 오프라인입니다. 호스트에서 T3 Code를 시작한 후 다시 시도하세요.";
 "This shared item could not be read." = "이 공유 항목을 읽을 수 없습니다.";

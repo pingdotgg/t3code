@@ -295,6 +295,7 @@
 "Copy All" = "全部复制";
 "Copy as Markdown" = "复制为 Markdown";
 "Drag code" = "拖动代码";
+"Copy checkout path" = "复制工作副本路径";
 "Copy code" = "复制代码";
 "Copy command" = "复制命令";
 "Copy guest link" = "复制访客链接";
@@ -343,7 +344,7 @@
 "Could not upload %@." = "无法上传 %@。";
 "Couldn’t complete this request" = "无法完成请求";
 "Couldn’t confirm rewind" = "无法确认回退";
-"Couldn’t keep a local copy. Save or copy your edits before leaving." = "无法在本机保存副本。离开前，请保存或复制你的修改。";
+"Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "无法在本机保存副本。离开前，请复制你的修改或选择「保存到“文件”」。";
 "Couldn’t load changes" = "无法加载更改";
 "Couldn’t load file" = "无法加载文件";
 "Couldn’t load files" = "无法加载文件";
@@ -964,10 +965,12 @@
 "Reopen" = "重新打开";
 "Reopen discussion" = "重新打开讨论";
 "Reopen it to see the latest version." = "请重新打开以查看最新版本。";
+"Repair" = "修复";
 "Repeated requests" = "重复请求";
 "Replace" = "替换";
 "Replace guest link" = "替换访客链接";
 "Replace guest link?" = "替换访客链接？";
+"Replace the server file with your draft?" = "用你的草稿替换服务器上的文件？";
 "Replace the webhook?" = "替换 Webhook？";
 "Replace with server version" = "替换为服务器版本";
 "Reply" = "回复";
@@ -1074,7 +1077,9 @@
 "Save not confirmed. Tap Save to check the file and try again." = "无法确认是否已保存。请点按“保存”以检查文件并重试。";
 "Save or share" = "保存或分享";
 "Save original HTML to Files" = "将原始 HTML 保存到“文件”";
+"Save original to Files" = "将原文件保存到“文件”";
 "Save plan to workspace" = "将计划保存到工作区";
+"Save to Files" = "保存到“文件”";
 "Save to workspace…" = "保存到工作区…";
 "Saved %@" = "已保存 %@";
 "Saved address" = "已保存的地址";
@@ -1304,6 +1309,7 @@
 "The server did not confirm the rewind. Check the chat before you try again." = "服务器未确认回退。请先检查聊天，再重试。";
 "The server did not return a triage prompt." = "服务器未返回诊断提示词。";
 "The server did not send a valid T3 Code response." = "服务器未返回有效的 T3 Code 响应。";
+"The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft." = "服务器上的文件包含无效的 UTF-8 字节序列。预览中用 � 表示无法读取的字节。点按“修复”会用你的草稿替换整个文件。";
 "The server interrupted the request." = "服务器中断了请求。";
 "The server rejected this connection. Reconnect with T3 Connect or use a new pairing code." = "服务器拒绝了连接。请通过 T3 Connect 重新连接，或使用新的配对码。";
 "The server returned a partial diff." = "服务器仅返回了部分差异。";
@@ -1368,6 +1374,7 @@
 "This removes T3 Connect sessions and their drafts from this device." = "这会移除此设备上的 T3 Connect 会话及其草稿。";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "此操作会从 %@ 的模型选择器中移除该账户。服务器上会保留该文件夹及其登录状态。";
 "This removes the unfinished checkout on the host." = "这会删除主机上未完成的工作副本。";
+"This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "此服务器无法以文本形式打开该文件。请选择「保存到“文件”」以保留草稿副本。";
 "This server is no longer available to your account. Refresh the list and try again." = "你的账号已无法访问此服务器。请刷新列表后重试。";
 "This server is offline. Start T3 Code on the host and try again." = "此服务器已离线。请在主机上启动 T3 Code 后重试。";
 "This shared item could not be read." = "无法读取此共享项目。";

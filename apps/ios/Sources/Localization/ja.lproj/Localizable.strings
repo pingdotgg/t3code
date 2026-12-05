@@ -295,6 +295,7 @@
 "Copy All" = "すべてコピー";
 "Copy as Markdown" = "Markdown としてコピー";
 "Drag code" = "コードをドラッグ";
+"Copy checkout path" = "チェックアウトのパスをコピー";
 "Copy code" = "コードをコピー";
 "Copy command" = "コマンドをコピー";
 "Copy guest link" = "ゲストリンクをコピー";
@@ -343,7 +344,7 @@
 "Could not upload %@." = "%@ をアップロードできませんでした。";
 "Couldn’t complete this request" = "リクエストを完了できませんでした";
 "Couldn’t confirm rewind" = "巻き戻しを確認できませんでした";
-"Couldn’t keep a local copy. Save or copy your edits before leaving." = "ローカルにコピーを保存できませんでした。エディタを閉じる前に、編集内容を保存するかコピーしてください。";
+"Couldn’t keep a local copy. Copy your edits or use Save to Files before leaving." = "ローカルにコピーを保存できませんでした。エディタを閉じる前に、編集内容をコピーするか、『「ファイル」に保存』を選んでください。";
 "Couldn’t load changes" = "変更を読み込めませんでした";
 "Couldn’t load file" = "ファイルを読み込めませんでした";
 "Couldn’t load files" = "ファイルを読み込めませんでした";
@@ -964,10 +965,12 @@
 "Reopen" = "再オープン";
 "Reopen discussion" = "議論を再開";
 "Reopen it to see the latest version." = "開き直して最新版を確認してください。";
+"Repair" = "修復";
 "Repeated requests" = "重複リクエスト";
 "Replace" = "置き換え";
 "Replace guest link" = "ゲストリンクを置換";
 "Replace guest link?" = "ゲストリンクを置き換えますか？";
+"Replace the server file with your draft?" = "サーバー上のファイルを下書きで置き換えますか？";
 "Replace the webhook?" = "Webhook を置き換えますか？";
 "Replace with server version" = "サーバーの内容に置き換える";
 "Reply" = "返信";
@@ -1074,7 +1077,9 @@
 "Save not confirmed. Tap Save to check the file and try again." = "保存を確認できませんでした。「保存」をタップすると、ファイルを確認してから再度保存を試みます。";
 "Save or share" = "保存または共有";
 "Save original HTML to Files" = "元の HTML を「ファイル」に保存";
+"Save original to Files" = "元のファイルを「ファイル」に保存";
 "Save plan to workspace" = "プランをワークスペースに保存";
+"Save to Files" = "「ファイル」に保存";
 "Save to workspace…" = "ワークスペースに保存…";
 "Saved %@" = "%@ を保存しました";
 "Saved address" = "保存済みのアドレス";
@@ -1304,6 +1309,7 @@
 "The server did not confirm the rewind. Check the chat before you try again." = "サーバーから巻き戻しの確認がありません。再試行する前にチャットを確認してください。";
 "The server did not return a triage prompt." = "サーバーから調査用のプロンプトが返されませんでした。";
 "The server did not send a valid T3 Code response." = "サーバーから有効な T3 Code の応答がありませんでした。";
+"The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft." = "サーバー上のファイルに不正な UTF-8 バイト列が含まれています。このプレビューでは、読み取れないバイトを � で表示します。「修復」を選ぶと、ファイル全体が下書きで置き換わります。";
 "The server interrupted the request." = "サーバーがリクエストを中断しました。";
 "The server rejected this connection. Reconnect with T3 Connect or use a new pairing code." = "サーバーが接続を拒否しました。T3 Connect で再接続するか、新しいペアリングコードを使ってください。";
 "The server returned a partial diff." = "サーバーは差分の一部のみ返しました。";
@@ -1368,6 +1374,7 @@
 "This removes T3 Connect sessions and their drafts from this device." = "このデバイスから T3 Connect のセッションと下書きを削除します。";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "%@ のモデル選択画面からアカウントを削除します。サーバー上のフォルダーとサインイン状態は維持されます。";
 "This removes the unfinished checkout on the host." = "ホスト上の未完了のチェックアウトを削除します。";
+"This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "このサーバーではファイルをテキストとして開けません。下書きのコピーを残すには、『「ファイル」に保存』を選んでください。";
 "This server is no longer available to your account. Refresh the list and try again." = "このアカウントではこのサーバーを利用できません。リストを更新して再試行してください。";
 "This server is offline. Start T3 Code on the host and try again." = "このサーバーはオフラインです。ホストで T3 Code を起動して再試行してください。";
 "This shared item could not be read." = "この共有項目を読み取れませんでした。";
