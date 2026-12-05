@@ -260,9 +260,10 @@ const writeDefaultTheme = Effect.fn(function* (input: {
       Effect.mapError((cause) => new ThemeSettingsWriteError({ settingsPath, cause })),
     );
   }).pipe(
-    withSettingsFileLock(
-      settingsPath,
-      (cause) => new ThemeSettingsBusyError({ settingsPath, cause }),
+    withSettingsFileLock(settingsPath, (cause, heldElsewhere) =>
+      heldElsewhere
+        ? new ThemeSettingsBusyError({ settingsPath, cause })
+        : new ThemeSettingsWriteError({ settingsPath, cause }),
     ),
   );
 });

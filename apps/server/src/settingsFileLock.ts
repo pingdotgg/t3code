@@ -21,14 +21,14 @@ class SettingsLockError extends Schema.TaggedError<SettingsLockError>()("Setting
  * see `t3` CLI commands, so without this a save from one replaces the other's.
  */
 export const withSettingsFileLock =
-  <E2>(settingsPath: string, onLockFailure: (cause: unknown) => E2) =>
+  <E2>(settingsPath: string, onLockFailure: (cause: unknown, heldElsewhere: boolean) => E2) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       yield* fs
         .makeDirectory(path.dirname(settingsPath), { recursive: true })
-        .pipe(Effect.mapError(onLockFailure));
+        .pipe(Effect.mapError((cause) => onLockFailure(cause, false)));
       const acquire = Effect.tryPromise({
         try: () =>
           lock(settingsPath, {
@@ -45,7 +45,7 @@ export const withSettingsFileLock =
           schedule: Schedule.spaced("50 millis"),
           times: (STALE_MS * 1.5) / 50,
         }),
-        Effect.mapError((error) => onLockFailure(error.cause)),
+        Effect.mapError((error) => onLockFailure(error.cause, error.heldElsewhere)),
       );
       return yield* Effect.acquireUseRelease(
         acquire,
