@@ -51,6 +51,7 @@ import {
 import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import {
   applyServerConfigProjection,
+  expandServerConfigStreamEvent,
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
@@ -149,6 +150,7 @@ export interface RpcSessionOptions {
   readonly providerCatalogsOnDemand?: boolean;
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
+  readonly modelCapabilityProfiles?: boolean;
   readonly pingInterval?: Duration.Input;
   readonly onInitialConfig?: () => void;
 }
@@ -280,6 +282,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     ...(options.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
     ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
     ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
+    ...(options.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
   };
   // Config state merges the snapshots it fetches back in, so no subscriber needs them broadcast.
   const onDemandSnapshots = (input: ServerConfigSubscriptionInput) => ({
@@ -606,7 +609,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const consumeConfigEvent = Effect.fnUntraced(function* (
       rawEvent: ServerConfigStreamEvent,
     ): Effect.fn.Return<boolean> {
-      let event: ServerConfigStreamEvent = rawEvent;
+      let event = expandServerConfigStreamEvent(rawEvent);
       if (rawEvent.type === "snapshot-unchanged") {
         const cachedConfig = yield* resolveCachedConfigForDigest(rawEvent.configDigest);
         if (cachedConfig === undefined) {

@@ -23,6 +23,7 @@ export const MOBILE_RPC_SESSION_OPTIONS = {
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,
   providerStatusDeltas: true,
+  modelCapabilityProfiles: true,
 } as const;
 
 interface ParsedOriginFields {

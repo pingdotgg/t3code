@@ -1,6 +1,8 @@
 import { worstHostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
 import {
   applyServerProviderDeltas,
+  expandCompactServerConfig,
+  expandProviderModelCapabilities,
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts/server";
@@ -101,6 +103,41 @@ function withHeldProviderCatalogs(
         : { loadedCatalogDigest: held.loadedCatalogDigest }),
     };
   });
+}
+
+/** Puts model option descriptors a server sent once, as profiles, back on each model. */
+export function expandServerConfigStreamEvent(
+  event: ServerConfigStreamEvent,
+): ServerConfigStreamEvent {
+  switch (event.type) {
+    case "compactSnapshot":
+      return {
+        version: 1,
+        type: "snapshot",
+        config: expandCompactServerConfig(event.config),
+        ...(event.configDigest === undefined ? {} : { configDigest: event.configDigest }),
+      };
+    case "providerStatuses": {
+      const { providers, modelCapabilityProfiles: profiles } = event.payload;
+      return profiles === undefined
+        ? event
+        : {
+            ...event,
+            payload: { providers: expandProviderModelCapabilities(providers, profiles) },
+          };
+    }
+    case "providerStatusDeltas": {
+      const { providers, modelCapabilityProfiles: profiles } = event.payload;
+      return profiles === undefined
+        ? event
+        : {
+            ...event,
+            payload: { providers: expandProviderModelCapabilities(providers, profiles) },
+          };
+    }
+    default:
+      return event;
+  }
 }
 
 export function applyServerConfigProjection(
@@ -226,5 +263,8 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
+    // Callers expand it into a `snapshot` first.
+    case "compactSnapshot":
+      return current;
   }
 }

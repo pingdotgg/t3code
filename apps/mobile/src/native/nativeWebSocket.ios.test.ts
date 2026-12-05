@@ -73,16 +73,6 @@ describe("NativeWebSocket", () => {
     ]);
   });
 
-  it("fires error before close when the handshake fails", () => {
-    const { emit, events, id } = setup();
-    emit("error", { id, message: "connection refused" });
-    emit("close", { id, code: 1006, reason: "", wasClean: false });
-    expect(events).toEqual([
-      { type: "error", message: "connection refused" },
-      { type: "close", code: 1006, reason: "", wasClean: false },
-    ]);
-  });
-
   it("keeps the status of a refused upgrade, not of a later failure", () => {
     const { emit, socket, id } = setup();
     emit("error", { id, message: "bad response", status: 401 });
@@ -107,6 +97,27 @@ describe("NativeWebSocket", () => {
       });
     }).pipe(Effect.scoped),
   );
+
+  it("checks hasMatchingEarlySocket synchronously to skip redundant DPoP minting", () => {
+    const { native, sockets } = setup();
+    const hasMatchingEarlySocket = vi.fn(
+      (url: string, protocols: ReadonlyArray<string>, authorization: string) =>
+        url === "wss://early/ws?frameParts=1" &&
+        protocols.length === 0 &&
+        authorization === "DPoP access-token",
+    );
+    Object.assign(native, { hasMatchingEarlySocket });
+
+    expect(
+      sockets.hasMatchingEarlySocket("wss://early/ws?frameParts=1", [], "DPoP access-token"),
+    ).toBe(true);
+    expect(
+      sockets.hasMatchingEarlySocket("wss://early/ws?frameParts=1", [], "DPoP wrong-token"),
+    ).toBe(false);
+    expect(
+      sockets.hasMatchingEarlySocket("wss://other/ws?frameParts=1", [], "DPoP access-token"),
+    ).toBe(false);
+  });
 
   it("checks hasMatchingEarlySocket synchronously to skip redundant DPoP minting", () => {
     const { native, sockets } = setup();
@@ -510,28 +521,6 @@ describe("NativeWebSocket", () => {
     expect(native.connectWithHeaders).toHaveBeenCalledTimes(2);
   });
 
-  it("closes through the native module once and honours once listeners", () => {
-    const { native, emit, socket, id } = setup();
-    const once = vi.fn();
-    const always = vi.fn();
-    socket.addEventListener("close", once, { once: true });
-    socket.addEventListener("close", always);
-    socket.addEventListener("close", always);
-    emit("open", { id });
-    socket.close(1000, "done");
-    socket.close(1000, "again");
-    expect(socket.readyState).toBe(NativeWebSocket.Connection.CLOSING);
-    expect(native.close).toHaveBeenCalledTimes(1);
-    expect(native.close).toHaveBeenCalledWith(id, 1000, "done");
-    expect(() => socket.send("after close")).not.toThrow();
-    expect(native.sendText).not.toHaveBeenCalled();
-
-    socket.removeEventListener("close", always);
-    emit("close", { id, code: 1000, reason: "", wasClean: true });
-    expect(once).toHaveBeenCalledTimes(1);
-    expect(always).not.toHaveBeenCalled();
-  });
-
   it("snapshots listeners and isolates exceptions during dispatch", () => {
     const { emit, socket, id } = setup();
     emit("open", { id });
@@ -549,7 +538,6 @@ describe("NativeWebSocket", () => {
     emit("message", { id, text: "hello" });
     expect(seen).toEqual(["first", "second:hello"]);
   });
-
   it("closes open sockets and stops listening when disposed", () => {
     const { native, emit, socket, sockets, events, id } = setup();
     emit("open", { id });

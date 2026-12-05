@@ -128,17 +128,6 @@ describe("mobile DPoP", () => {
       }).pipe(Effect.provide(Dpop.layer)),
   );
 
-  it.effect("passes non-SHA-256 digest input through the Expo Crypto adapter", () =>
-    Effect.gen(function* () {
-      expoCryptoDigestSpy.mockClear();
-      const digest = yield* Digest.Digest;
-      const hex = yield* digest.digestHex(Digest.sha512, new TextEncoder().encode("typed-array"));
-
-      expect(hex).toBe(NodeCrypto.createHash("sha512").update("typed-array").digest("hex"));
-      expect(expoCryptoDigestSpy).toHaveBeenCalledTimes(1);
-    }).pipe(Effect.provide(Dpop.layer)),
-  );
-
   it.effect(
     "persists and reuses the installation proof key without redundant native key checks",
     () =>

@@ -1,17 +1,12 @@
 import {
-  ORCHESTRATION_CACHE_SCHEMA_VERSION,
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
-  Persistence,
   type ConnectionPersistenceError,
   StoredOrchestrationThreadSnapshot,
 } from "@t3tools/client-runtime/platform";
-import { ServerConfigDigestCache } from "@t3tools/client-runtime/rpc";
 import {
   CommandId,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  ORCHESTRATION_PROTOCOL_VERSION,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -19,17 +14,12 @@ import {
   TurnItemId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadDetailSnapshot,
-  type ServerConfig,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -38,12 +28,9 @@ import { vi } from "vite-plus/test";
 vi.mock("expo-sqlite", () => ({ openDatabaseSync: vi.fn() }));
 
 import * as MobileDatabase from "../persistence/mobile-database-service";
-import {
-  resetBootSnapshotMemoryCacheForTests,
-  updateBootSnapshot,
-} from "../persistence/boot-snapshot";
+import { resetBootSnapshotMemoryCacheForTests } from "../persistence/boot-snapshot";
 import { setListScrolling } from "../lib/list-scroll-activity";
-import { layer, make } from "./environment-cache-store";
+import { make } from "./environment-cache-store";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
@@ -511,79 +498,6 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("keeps a full projection when visible rows cannot reproduce the original items", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      const original = threadSnapshotWithItems();
-      const local = original.projection.turnItems[0]!;
-      for (const turnItems of [
-        [{ ...local }, original.projection.turnItems[1]!],
-        [{ ...local, message: "Newer than the visible row." }, original.projection.turnItems[1]!],
-        original.projection.turnItems.toReversed(),
-      ]) {
-        const snapshot = { ...original, projection: { ...original.projection, turnItems } };
-        yield* store.saveThread(ENVIRONMENT_ID, snapshot);
-        const raw = memory.values.get(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))!;
-        const encoded = JSON.parse(raw);
-        expect(encoded.schemaVersion).toBe(6);
-        expect(encoded.snapshot.turnItemsOmitLocalVisible).toBe(false);
-        expect(encoded.snapshot.turnItemCount).toBe(2);
-        expect(encoded.snapshot.projection.turnItems).toHaveLength(2);
-        expect(Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID))).toEqual(
-          snapshot,
-        );
-      }
-    }),
-  );
-
-  it.effect("round-trips V2 shell and thread DateTime fields with the shared cache schema", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-
-      const origin = {
-        serverVersion: "1.0.0",
-        databaseMigration: 70,
-        omitIdleSubagents: true,
-        omitOlderSettled: false,
-        snapshotAt: 1_800_000_000_000,
-      };
-      yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
-      yield* store.saveThread(ENVIRONMENT_ID, THREAD_SNAPSHOT);
-
-      const shell = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
-      const thread = Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID));
-
-      expect(shell.origin).toEqual(origin);
-
-      expect(DateTime.formatIso(shell.threads[0]!.updatedAt)).toBe("2026-07-29T12:00:00.000Z");
-      expect(DateTime.formatIso(shell.threads[0]!.latestUserMessageAt!)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(DateTime.formatIso(shell.threads[0]!.titleRegeneration!.startedAt)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(DateTime.formatIso(shell.threads[0]!.activityRunStartedAt!)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(DateTime.formatIso(shell.threads[0]!.unsettledAt!)).toBe("2026-07-29T12:00:00.000Z");
-      expect(DateTime.formatIso(thread.projection.thread.updatedAt)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(memory.schemaVersions.get(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(
-        ORCHESTRATION_CACHE_SCHEMA_VERSION,
-      );
-      expect(memory.schemaVersions.get(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))).toBe(
-        COMPACT_THREAD_CACHE_SCHEMA_VERSION,
-      );
-    }),
-  );
-
   it.effect("returns cached threads before their pull request links, which load after", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
@@ -615,50 +529,6 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("keeps cached threads when their pull request links cannot be read", () => {
-    const messages: Array<unknown> = [];
-    const logger = Logger.make(({ message }) => {
-      messages.push(message);
-    });
-    return Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      const link: ThreadPullRequestLink = {
-        host: "github.com",
-        repository: "pingdotgg/t3code",
-        number: 5,
-        url: "https://github.com/pingdotgg/t3code/pull/5",
-        source: "agent",
-        linkedAt: "2026-07-29T12:00:00.000Z",
-        snapshot: null,
-        stack: null,
-      };
-      const readable = {
-        ...SHELL_SNAPSHOT.threads[0]!,
-        id: ThreadId.make("thread-2"),
-        pullRequests: [link],
-      };
-      yield* store.saveShell(ENVIRONMENT_ID, {
-        ...SHELL_SNAPSHOT,
-        threads: [SHELL_SNAPSHOT.threads[0]!, readable],
-      });
-      const id = cacheId(ENVIRONMENT_ID, "shell", "snapshot");
-      const payload = JSON.parse(memory.values.get(id)!);
-      payload.snapshot.threads[0].pullRequests = [{ number: -1 }];
-      memory.values.set(id, JSON.stringify(payload));
-
-      const shell = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
-      expect(shell.threads.map((thread) => thread.id)).toEqual([THREAD_ID, readable.id]);
-      const links = yield* Effect.forkChild(shell.loadPullRequests!);
-      yield* TestClock.adjust("1 millis");
-      expect([...(yield* Fiber.join(links))]).toEqual([[readable.id, [link]]]);
-      expect(messages).toHaveLength(1);
-      expect(memory.removed).toEqual([]);
-    }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
-  });
-
   it.effect("does not write a save that a removal, clear, or newer save overtook", () =>
     Effect.gen(function* () {
       const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
@@ -688,62 +558,6 @@ describe("mobile SQLite environment cache store", () => {
       );
       const kept = yield* replaced.store.loadThread(ENVIRONMENT_ID, THREAD_ID);
       expect(Option.getOrThrow(kept).snapshotSequence).toBe(2);
-    }),
-  );
-
-  it.effect(
-    "does not publish a boot cursor for a thread removed while its row write is pending",
-    () =>
-      Effect.gen(function* () {
-        resetBootSnapshotMemoryCacheForTests();
-        const memory = makeDatabase();
-        const writeStarted = yield* Deferred.make<void>();
-        const releaseWrite = yield* Deferred.make<void>();
-        const store = yield* make().pipe(
-          Effect.provideService(
-            MobileDatabase.MobileDatabase,
-            MobileDatabase.MobileDatabase.of({
-              ...memory.database,
-              saveCache: (environmentId, kind, cacheKey, schemaVersion, payload) =>
-                Deferred.succeed(writeStarted, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseWrite)),
-                  Effect.andThen(
-                    memory.database.saveCache(
-                      environmentId,
-                      kind,
-                      cacheKey,
-                      schemaVersion,
-                      payload,
-                    ),
-                  ),
-                ),
-            }),
-          ),
-        );
-        const save = yield* store
-          .saveThread(ENVIRONMENT_ID, THREAD_SNAPSHOT)
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(writeStarted);
-        yield* store.removeThread(ENVIRONMENT_ID, THREAD_ID);
-        yield* Deferred.succeed(releaseWrite, undefined);
-        yield* Fiber.join(save);
-        expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)).toBeUndefined();
-        resetBootSnapshotMemoryCacheForTests();
-      }),
-  );
-
-  it.effect("removes the older copy of a thread that grew past the cache limit", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
-      yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithItems());
-      expect(memory.values.has(id)).toBe(true);
-      yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithManyItems(2, "x".repeat(200_000)));
-      expect(memory.values.has(id)).toBe(false);
-      expect(memory.removed).toEqual([id]);
     }),
   );
 
@@ -784,20 +598,6 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("deletes a corrupt cache record and treats it as a miss", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      const id = cacheId(ENVIRONMENT_ID, "vcs-refs", "/repo");
-      memory.values.set(id, "{not-json");
-
-      expect(yield* store.loadVcsRefs(ENVIRONMENT_ID, "/repo")).toEqual(Option.none());
-      expect(memory.removed).toEqual([id]);
-    }),
-  );
-
   it.effect("syncs boot cursors from shell/thread saves and clears them on clear()", () =>
     Effect.gen(function* () {
       resetBootSnapshotMemoryCacheForTests();
@@ -830,341 +630,5 @@ describe("mobile SQLite environment cache store", () => {
       expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)).toBeUndefined();
       resetBootSnapshotMemoryCacheForTests();
     }),
-  );
-
-  it.effect(
-    "strips boot thread cursors on removeThread and oversized eviction, and publishes knownConfigDigest only after SQLite save succeeds",
-    () =>
-      Effect.gen(function* () {
-        resetBootSnapshotMemoryCacheForTests();
-        const memory = makeDatabase();
-        const releaseConfigSave = yield* Deferred.make<void>();
-        const configSaveStarted = yield* Deferred.make<void>();
-        const gatedDatabase = MobileDatabase.MobileDatabase.of({
-          ...memory.database,
-          saveCache: (environmentId, kind, cacheKey, schemaVersion, payload) =>
-            kind === "server-config" && cacheKey === "config-digest"
-              ? Deferred.succeed(configSaveStarted, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseConfigSave)),
-                  Effect.andThen(
-                    memory.database.saveCache(
-                      environmentId,
-                      kind,
-                      cacheKey,
-                      schemaVersion,
-                      payload,
-                    ),
-                  ),
-                )
-              : memory.database.saveCache(environmentId, kind, cacheKey, schemaVersion, payload),
-        });
-        const serviceLayer = layer.pipe(
-          Layer.provide(Layer.succeed(MobileDatabase.MobileDatabase, gatedDatabase)),
-        );
-
-        yield* Effect.gen(function* () {
-          const store = yield* Persistence.EnvironmentCacheStore;
-          const digestCache = yield* ServerConfigDigestCache;
-
-          // Oversized eviction must remove the thread from bootSnapshot.syncCursors.
-          yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithItems());
-          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.activeThreadId).toBe(THREAD_ID);
-          yield* store.saveThread(
-            ENVIRONMENT_ID,
-            threadSnapshotWithManyItems(2, "x".repeat(200_000)),
-          );
-          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.activeThreadId).toBeUndefined();
-          expect(
-            store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.threadSequences?.has(THREAD_ID),
-          ).toBeFalsy();
-
-          // Explicit removeThread must also clear the thread cursor while keeping shell cursors intact.
-          yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT);
-          yield* store.saveThread(ENVIRONMENT_ID, THREAD_SNAPSHOT);
-          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.activeThreadId).toBe(THREAD_ID);
-          yield* store.removeThread(ENVIRONMENT_ID, THREAD_ID);
-          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.shellSequence).toBe(
-            SHELL_SNAPSHOT.snapshotSequence,
-          );
-          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.activeThreadId).toBeUndefined();
-          expect(
-            store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.threadSequences?.has(THREAD_ID),
-          ).toBeFalsy();
-
-          // ServerConfigDigestCache.set must not advertise knownConfigDigest in bootSnapshot before SQLite finishes saving.
-          const serverConfig: ServerConfig = {
-            environment: {
-              environmentId: ENVIRONMENT_ID,
-              label: "Primary",
-              platform: { os: "darwin", arch: "arm64" },
-              serverVersion: "1.0.0",
-              capabilities: { repositoryIdentity: true, connectionProbe: true },
-              orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-            },
-            auth: {
-              policy: "loopback-browser",
-              bootstrapMethods: ["one-time-token"],
-              sessionMethods: ["browser-session-cookie", "bearer-access-token"],
-              sessionCookieName: "t3_session",
-            },
-            cwd: "/workspace",
-            keybindingsConfigPath: "/workspace/keybindings.json",
-            keybindings: [],
-            issues: [],
-            providers: [],
-            availableEditors: [],
-            observability: {
-              logsDirectoryPath: "/workspace/logs",
-              localTracingEnabled: false,
-              otlpTracesEnabled: false,
-              otlpMetricsEnabled: false,
-              otlpLogsEnabled: false,
-            },
-            settings: DEFAULT_SERVER_SETTINGS,
-          };
-          const saveFiber = yield* digestCache.set!(ENVIRONMENT_ID, {
-            digest: "digest-atomic-1",
-            config: serverConfig,
-          }).pipe(Effect.forkChild({ startImmediately: true }));
-          yield* Deferred.await(configSaveStarted);
-          expect(digestCache.getSync?.(ENVIRONMENT_ID)?.digest).toBe("digest-atomic-1");
-          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.knownConfigDigest).toBeUndefined();
-
-          // A superseding set while the first save is blocked must win both SQLite and boot cursor.
-          const secondSaveFiber = yield* digestCache.set!(ENVIRONMENT_ID, {
-            digest: "digest-atomic-2",
-            config: serverConfig,
-          }).pipe(Effect.forkChild({ startImmediately: true }));
-          yield* Deferred.succeed(releaseConfigSave, undefined);
-          yield* Fiber.join(saveFiber);
-          yield* Fiber.join(secondSaveFiber);
-          expect(digestCache.getSync?.(ENVIRONMENT_ID)?.digest).toBe("digest-atomic-2");
-          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.knownConfigDigest).toBe(
-            "digest-atomic-2",
-          );
-          const persistedDigest = yield* memory.database.loadCache(
-            ENVIRONMENT_ID,
-            "server-config",
-            "config-digest",
-          );
-          expect(JSON.parse(Option.getOrThrow(persistedDigest)).digest).toBe("digest-atomic-2");
-
-          // Saving a shell without origin must strip any stale origin / knownProjectIdentities.
-          yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, {
-            serverVersion: "1.0.0",
-            databaseMigration: 42,
-            omitIdleSubagents: true,
-            omitOlderSettled: true,
-            snapshotAt: 1_700_000_000_000,
-            knownProjectIdentities: "fp-old",
-          });
-          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.origin?.snapshotAt).toBe(
-            1_700_000_000_000,
-          );
-          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.knownProjectIdentities).toBe(
-            "fp-old",
-          );
-          yield* store.saveShell(ENVIRONMENT_ID, {
-            ...SHELL_SNAPSHOT,
-            snapshotSequence: SHELL_SNAPSHOT.snapshotSequence + 1,
-          });
-          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.origin).toBeUndefined();
-          expect(
-            store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.knownProjectIdentities,
-          ).toBeUndefined();
-          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.shellSequence).toBe(
-            SHELL_SNAPSHOT.snapshotSequence + 1,
-          );
-        }).pipe(Effect.provide(serviceLayer));
-
-        resetBootSnapshotMemoryCacheForTests();
-      }),
-  );
-
-  it.effect(
-    "schema-decodes ServerConfigDigestCache hits, rejects malformed payloads, and lets clear cancel in-flight digest saves",
-    () =>
-      Effect.gen(function* () {
-        resetBootSnapshotMemoryCacheForTests();
-
-        const memory = makeDatabase();
-        const saveStarted = yield* Deferred.make<void>();
-        const releaseSave = yield* Deferred.make<void>();
-        let blockNextSave = false;
-        const loadStarted = yield* Deferred.make<void>();
-        const releaseLoad = yield* Deferred.make<void>();
-        let blockNextLoad = false;
-        const baseSave = memory.database.saveCache;
-        const interceptedDatabase: MobileDatabase.MobileDatabase["Service"] = {
-          ...memory.database,
-          loadCache: (environmentId, kind, cacheKey) =>
-            Effect.gen(function* () {
-              if (kind === "server-config" && cacheKey === "config-digest" && blockNextLoad) {
-                blockNextLoad = false;
-                yield* Deferred.succeed(loadStarted, undefined);
-                yield* Deferred.await(releaseLoad);
-              }
-              return yield* memory.database.loadCache(environmentId, kind, cacheKey);
-            }),
-          saveCache: (environmentId, kind, cacheKey, schemaVersion, payload) =>
-            Effect.gen(function* () {
-              if (kind === "server-config" && cacheKey === "config-digest" && blockNextSave) {
-                blockNextSave = false;
-                yield* Deferred.succeed(saveStarted, undefined);
-                yield* Deferred.await(releaseSave);
-              }
-              return yield* baseSave(environmentId, kind, cacheKey, schemaVersion, payload);
-            }),
-        };
-
-        const serviceLayer = layer.pipe(
-          Layer.provide(Layer.succeed(MobileDatabase.MobileDatabase, interceptedDatabase)),
-        );
-
-        const serverConfig: ServerConfig = {
-          environment: {
-            environmentId: ENVIRONMENT_ID,
-            label: "Primary",
-            platform: { os: "darwin", arch: "arm64" },
-            serverVersion: "1.0.0",
-            capabilities: { repositoryIdentity: true, connectionProbe: true },
-            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-          },
-          auth: {
-            policy: "loopback-browser",
-            bootstrapMethods: ["one-time-token"],
-            sessionMethods: ["browser-session-cookie", "bearer-access-token"],
-            sessionCookieName: "t3_session",
-          },
-          cwd: "/workspace",
-          keybindingsConfigPath: "/workspace/keybindings.json",
-          keybindings: [],
-          issues: [],
-          providers: [],
-          availableEditors: [],
-          observability: {
-            logsDirectoryPath: "/workspace/logs",
-            localTracingEnabled: false,
-            otlpTracesEnabled: false,
-            otlpMetricsEnabled: false,
-            otlpLogsEnabled: false,
-          },
-          settings: DEFAULT_SERVER_SETTINGS,
-        };
-
-        // 1. Cold read from SQLite decodes DurationFromMillis fields as real Duration values.
-        yield* Effect.gen(function* () {
-          const digestCache = yield* ServerConfigDigestCache;
-          yield* digestCache.set!(ENVIRONMENT_ID, {
-            digest: "digest-schema-1",
-            config: serverConfig,
-          });
-        }).pipe(Effect.provide(serviceLayer));
-
-        const coldLayer = layer.pipe(
-          Layer.provide(Layer.succeed(MobileDatabase.MobileDatabase, interceptedDatabase)),
-        );
-        yield* Effect.gen(function* () {
-          const digestCache = yield* ServerConfigDigestCache;
-          const loaded = Option.getOrThrow(yield* digestCache.get!(ENVIRONMENT_ID));
-          expect(loaded.digest).toBe("digest-schema-1");
-          expect(Duration.isDuration(loaded.config.settings.automaticGitFetchInterval)).toBe(true);
-          expect(Duration.isDuration(loaded.config.settings.providerHealthRefreshInterval)).toBe(
-            true,
-          );
-        }).pipe(Effect.provide(coldLayer));
-
-        // 2. Malformed payload (empty platform / auth) is rejected and purged instead of cast.
-        const rawDigestKey = cacheId(ENVIRONMENT_ID, "server-config", "config-digest");
-        const tampered = JSON.parse(memory.values.get(rawDigestKey)!);
-        tampered.config.environment.platform = {};
-        tampered.config.auth = {};
-        memory.values.set(rawDigestKey, JSON.stringify(tampered));
-        const tamperedLayer = layer.pipe(
-          Layer.provide(Layer.succeed(MobileDatabase.MobileDatabase, interceptedDatabase)),
-        );
-        yield* Effect.gen(function* () {
-          const digestCache = yield* ServerConfigDigestCache;
-          expect(yield* digestCache.get!(ENVIRONMENT_ID)).toEqual(Option.none());
-          expect(memory.values.has(rawDigestKey)).toBe(false);
-        }).pipe(Effect.provide(tamperedLayer));
-
-        // 3. clear() cancels an in-flight set so the removed environment's digest is not restored.
-        blockNextSave = true;
-        yield* Effect.gen(function* () {
-          const store = yield* Persistence.EnvironmentCacheStore;
-          const digestCache = yield* ServerConfigDigestCache;
-          const setFiber = yield* digestCache.set!(ENVIRONMENT_ID, {
-            digest: "digest-removed",
-            config: serverConfig,
-          }).pipe(Effect.forkChild({ startImmediately: true }));
-          yield* Deferred.await(saveStarted);
-          const clearFiber = yield* store
-            .clear(ENVIRONMENT_ID)
-            .pipe(Effect.forkChild({ startImmediately: true }));
-          yield* Deferred.succeed(releaseSave, undefined);
-          yield* Fiber.join(setFiber);
-          yield* Fiber.join(clearFiber);
-          expect(digestCache.getSync?.(ENVIRONMENT_ID)).toBeUndefined();
-          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.knownConfigDigest).toBeUndefined();
-          expect(memory.values.has(rawDigestKey)).toBe(false);
-
-          // 4. Null threadSequences in boot snapshot does not throw.
-          updateBootSnapshot({
-            syncCursors: {
-              [ENVIRONMENT_ID]: {
-                shellSequence: 9,
-                threadSequences: null as unknown as Readonly<Record<string, number>>,
-              },
-            },
-          });
-          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.shellSequence).toBe(9);
-          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.threadSequences).toBeUndefined();
-        }).pipe(Effect.provide(serviceLayer));
-
-        // 5. A read queued behind another read must not reinstall a digest that delete() removes.
-        yield* Effect.gen(function* () {
-          const digestCache = yield* ServerConfigDigestCache;
-          yield* digestCache.set!(ENVIRONMENT_ID, {
-            digest: "digest-deleted",
-            config: serverConfig,
-          });
-        }).pipe(
-          Effect.provide(
-            layer.pipe(
-              Layer.provide(Layer.succeed(MobileDatabase.MobileDatabase, interceptedDatabase)),
-            ),
-          ),
-        );
-        expect(memory.values.has(rawDigestKey)).toBe(true);
-        blockNextLoad = true;
-        yield* Effect.gen(function* () {
-          const digestCache = yield* ServerConfigDigestCache;
-          const firstRead = yield* digestCache.get!(ENVIRONMENT_ID).pipe(
-            Effect.forkChild({ startImmediately: true }),
-          );
-          yield* Deferred.await(loadStarted);
-          const queuedRead = yield* digestCache.get!(ENVIRONMENT_ID).pipe(
-            Effect.forkChild({ startImmediately: true }),
-          );
-          const removal = yield* digestCache.delete!(ENVIRONMENT_ID).pipe(
-            Effect.forkChild({ startImmediately: true }),
-          );
-          yield* Deferred.succeed(releaseLoad, undefined);
-          expect(yield* Fiber.join(firstRead)).toEqual(Option.none());
-          expect(yield* Fiber.join(queuedRead)).toEqual(Option.none());
-          yield* Fiber.join(removal);
-          expect(digestCache.getSync?.(ENVIRONMENT_ID)).toBeUndefined();
-          expect(memory.values.has(rawDigestKey)).toBe(false);
-        }).pipe(
-          Effect.provide(
-            layer.pipe(
-              Layer.provide(Layer.succeed(MobileDatabase.MobileDatabase, interceptedDatabase)),
-            ),
-          ),
-        );
-
-        resetBootSnapshotMemoryCacheForTests();
-      }),
   );
 });

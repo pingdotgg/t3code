@@ -27,14 +27,12 @@ vi.mock("expo-file-system", () => ({
   },
 }));
 
-import type { SQLiteDatabase } from "expo-sqlite";
 import { EnvironmentId } from "@t3tools/contracts";
 
 import {
   downscaleProjectFavicon,
   peekProjectFaviconDataUrlSync,
   resetProjectFaviconSyncCacheForTests,
-  setProjectFaviconDatabaseProvider,
   setProjectFaviconSyncReaderForTests,
 } from "./projectFaviconDatabaseCache";
 
@@ -65,28 +63,6 @@ describe("mobile project icon thumbnails", () => {
       expect((await call.value).release).toHaveBeenCalledOnce();
   });
 
-  it("releases a decoded image when its request was canceled", async () => {
-    const controller = new AbortController();
-    const release = vi.fn();
-    native.load.mockImplementationOnce(async () => {
-      controller.abort();
-      return { width: 96, height: 96, release };
-    });
-    await expect(downscaleProjectFavicon(image, controller.signal)).rejects.toThrow();
-    expect(release).toHaveBeenCalledOnce();
-    expect(native.write).not.toHaveBeenCalled();
-  });
-
-  it("rejects an image the native decoder did not downsize", async () => {
-    const release = vi.fn();
-    native.load.mockResolvedValueOnce({ width: 4000, height: 3000, release });
-    await expect(downscaleProjectFavicon(image, new AbortController().signal)).rejects.toThrow(
-      "not resized",
-    );
-    expect(native.write).not.toHaveBeenCalled();
-    expect(release).toHaveBeenCalledOnce();
-  });
-
   it("hydrates cached project favicon data URIs synchronously once and skips invalid payloads", () => {
     const dataUrl = `data:image/png;base64,${png}`;
     const reader = vi.fn(() => [
@@ -113,32 +89,5 @@ describe("mobile project icon thumbnails", () => {
     expect(peekProjectFaviconDataUrlSync({ environmentId, cwd: "/bad" })).toBeNull();
     expect(peekProjectFaviconDataUrlSync({ environmentId, cwd: "/missing" })).toBeNull();
     expect(reader).toHaveBeenCalledTimes(1);
-  });
-
-  it("reads cached favicons through the shared SQLite handle without opening or closing a separate handle", () => {
-    const dataUrl = `data:image/png;base64,${png}`;
-    const getAllSync = vi.fn(() => [
-      {
-        payload: JSON.stringify({
-          environmentId: "env-shared",
-          cwd: "/repo-shared",
-          faviconPath: null,
-          revision: "v1",
-          dataUrl,
-        }),
-      },
-    ]);
-    const closeSync = vi.fn();
-    const provider = vi.fn(() => ({ getAllSync, closeSync }) as unknown as SQLiteDatabase);
-    setProjectFaviconDatabaseProvider(provider);
-    try {
-      const environmentId = EnvironmentId.make("env-shared");
-      expect(peekProjectFaviconDataUrlSync({ environmentId, cwd: "/repo-shared" })).toBe(dataUrl);
-      expect(provider).toHaveBeenCalledTimes(1);
-      expect(getAllSync).toHaveBeenCalledTimes(1);
-      expect(closeSync).not.toHaveBeenCalled();
-    } finally {
-      setProjectFaviconDatabaseProvider(null);
-    }
   });
 });

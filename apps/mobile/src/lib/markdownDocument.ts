@@ -48,6 +48,15 @@ const nativeTransformCache = createBoundedLruCache<string>(MAX_MARKDOWN_CACHE_EN
 const nativeRenderingCache = createBoundedLruCache<string>(MAX_MARKDOWN_CACHE_ENTRIES);
 const textDirectionCache = createBoundedLruCache<string>(MAX_MARKDOWN_CACHE_ENTRIES);
 
+// A message usually reaches native unchanged by the HTML pass, so the file link pass after it
+// would parse the same text again (~20 ms for a long reply on Android). These passes only read
+// the tree; parseMarkdownDocument hands its tree out, so it parses its own.
+let lastParse: { readonly markdown: string; readonly root: Root } | null = null;
+function parse(markdown: string): Root {
+  if (lastParse?.markdown !== markdown) lastParse = { markdown, root: parser.parse(markdown) };
+  return lastParse.root;
+}
+
 interface MarkdownEdit {
   readonly start: number;
   readonly end: number;
@@ -472,7 +481,7 @@ export function markdownWithHtml(markdown: string): string {
       edits.push({ start, end, content });
     }
   };
-  visit(parser.parse(markdown), false, false);
+  visit(parse(markdown), false, false);
   const result = applyMarkdownEdits(markdown, edits);
   if (cacheable) htmlTransformCache.set(markdown, result);
   return result;
@@ -496,7 +505,7 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
     if (!("children" in node)) return;
     for (const child of node.children) visit(child, quotes + (node.type === "blockquote" ? 1 : 0));
   };
-  visit(parser.parse(flattened), 0);
+  visit(parse(flattened), 0);
   return definitions;
 }
 
@@ -833,7 +842,7 @@ function transformNativeMarkdown(
         visit(child);
       });
   };
-  visit(parser.parse(markdown));
+  visit(parse(markdown));
   // Rewritten pipes can change table structure, so preserve the original pass ordering.
   const result =
     breakTables && rewritesPipe
@@ -932,7 +941,7 @@ function markdownWithImageParagraphs(markdown: string): string {
     const ending = /\r\n?|\n/.exec(gap)?.[0] ?? "\n";
     edits.set(start, { start, end: start + gap.length, content: ending.repeat(2) });
   };
-  for (const block of parser.parse(markdown).children) {
+  for (const block of parse(markdown).children) {
     const blockStart = block.position?.start.offset;
     const blockEnd = block.position?.end.offset;
     if (block.type !== "paragraph" || blockStart === undefined || blockEnd === undefined) continue;
@@ -1044,7 +1053,7 @@ export function markdownWithFileEmbeds(
 ): { markdown: string; fileHrefs: ReadonlySet<string> } {
   const fileHrefs = new Set<string>();
   if (!markdown.includes("![")) return { markdown, fileHrefs };
-  const root = parser.parse(markdown);
+  const root = parse(markdown);
   const topLevelBlocks = new Set<MarkdownNode>(root.children);
   const definitions = new Map<string, string>();
   const collect = (node: MarkdownNode) => {
@@ -1135,7 +1144,7 @@ export function markdownWithTextDirection(markdown: string): string {
     if (cached !== undefined) return cached;
   }
   const edits: MarkdownEdit[] = [];
-  for (const block of parser.parse(markdown).children) {
+  for (const block of parse(markdown).children) {
     if (block.type === "code" || block.type === "html") continue;
     const direction = textDirection(proseText(block));
     if (!direction) continue;

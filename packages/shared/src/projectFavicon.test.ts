@@ -1,19 +1,31 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isProjectFaviconFallbackUrl, PROJECT_FAVICON_FALLBACK_MARKER } from "./projectFavicon.ts";
+import {
+  getProjectFaviconCacheKey,
+  isProjectFaviconFallbackUrl,
+  PROJECT_FAVICON_FALLBACK_MARKER,
+} from "./projectFavicon.ts";
 
 describe("isProjectFaviconFallbackUrl", () => {
   it.each([
-    [`/api/assets/token/${PROJECT_FAVICON_FALLBACK_MARKER}`, true],
-    [`https://host.example/a/${PROJECT_FAVICON_FALLBACK_MARKER}?v=2#top`, true],
-    // URL parsing drops tabs and newlines, so the marker can be split in the raw text.
-    ["/api/assets/token/project-favicon-\nmissing", true],
-    ["/api/assets/token/favicon.png", false],
-    [`/api/${PROJECT_FAVICON_FALLBACK_MARKER}/favicon.png`, false],
-    [`/api/favicon.png?name=${PROJECT_FAVICON_FALLBACK_MARKER}`, false],
-    ["", false],
+    [`https://host:3773/api/assets/favicons/${PROJECT_FAVICON_FALLBACK_MARKER}?token=abc`, true],
+    [`/api/assets/favicons/${PROJECT_FAVICON_FALLBACK_MARKER}#x`, true],
+    [`https://host/api/assets/favicons/${PROJECT_FAVICON_FALLBACK_MARKER}-old.svg`, false],
+    ["https://host/api/assets/favicons/favicon.svg?next=/project-favicon-missing", false],
+    ["data:image/svg+xml;base64,PHN2Zy8+", false],
     [null, false],
-  ])("%j -> %s", (url, expected) => {
+  ])("%s -> %s", (url, expected) => {
     expect(isProjectFaviconFallbackUrl(url)).toBe(expected);
+  });
+});
+
+describe("getProjectFaviconCacheKey", () => {
+  it.each([
+    ["https://host:3773/api/assets/favicons/abc123.png?token=xyz", "abc123.png"],
+    ["/api/assets/favicons/abc123.png#frag", "abc123.png"],
+  ])("keys %s by its file name", (url, revision) => {
+    expect(getProjectFaviconCacheKey("env", "/repo", url)).toBe(
+      JSON.stringify(["env", "/repo", revision]),
+    );
   });
 });

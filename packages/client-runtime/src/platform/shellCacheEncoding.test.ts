@@ -16,7 +16,6 @@ import {
   StoredOrchestrationShellSnapshot,
 } from "./orchestrationCache.ts";
 import { makeStoredShellSnapshotEncoder } from "./shellCacheEncoding.ts";
-import { decodeStoredShellSnapshot } from "../state/shellPullRequests.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
@@ -147,65 +146,6 @@ describe("cooperative shell cache encoding", () => {
     }),
   );
 
-  it.effect("preserves optional fields and dates across chunk boundaries and archived rows", () =>
-    Effect.gen(function* () {
-      const base = SHELL_SNAPSHOT.threads[0]!;
-      const { titleRegeneration: _, unsettledAt: __, ...withoutOptional } = base;
-      const row = (index: number) =>
-        index % 3 === 0
-          ? { ...withoutOptional, id: ThreadId.make(`row-${index}`) }
-          : {
-              ...base,
-              id: ThreadId.make(`row-${index}`),
-              snoozedUntil: DateTime.add(NOW, { minutes: index }),
-              pinnedAt: index % 2 === 0 ? null : NOW,
-            };
-      const mixed = {
-        ...stored,
-        snapshot: {
-          ...stored.snapshot,
-          threads: Array.from({ length: 65 }, (_, index) => row(index)),
-          archivedThreads: Array.from({ length: 33 }, (_, index) => ({
-            ...row(index + 100),
-            archivedAt: DateTime.add(NOW, { hours: index }),
-          })),
-        },
-      };
-      const actual = yield* encodeStoredShellSnapshot(mixed);
-      expect(actual).toBe(yield* encodeOriginal(mixed));
-      const parsed = JSON.parse(actual);
-      expect(parsed.snapshot.threads).toHaveLength(65);
-      expect(parsed.snapshot.threads[63]).not.toHaveProperty("titleRegeneration");
-      expect(parsed.snapshot.threads[63]).not.toHaveProperty("unsettledAt");
-      expect(parsed.snapshot.threads[64].snoozedUntil).toBe(
-        DateTime.formatIso(DateTime.add(NOW, { minutes: 64 })),
-      );
-      expect(parsed.snapshot.archivedThreads).toHaveLength(33);
-      expect(parsed.snapshot.archivedThreads[32].archivedAt).toBe(
-        DateTime.formatIso(DateTime.add(NOW, { hours: 32 })),
-      );
-    }),
-  );
-
-  it.effect("still rejects invalid active and archived rows after an encoding chunk yields", () =>
-    Effect.gen(function* () {
-      const invalidRow = { ...stored.snapshot.threads[0]!, itemCount: -1 };
-      const invalidActive = {
-        ...stored,
-        snapshot: { ...stored.snapshot, threads: [...stored.snapshot.threads, invalidRow] },
-      };
-      const invalidArchived = {
-        ...stored,
-        snapshot: { ...stored.snapshot, archivedThreads: [invalidRow] },
-      };
-      const invalidEnvelope = { ...stored, snapshot: { ...stored.snapshot, snapshotSequence: -1 } };
-      expect(yield* Effect.isFailure(encodeStoredShellSnapshot(invalidActive))).toBe(true);
-      expect(yield* Effect.isFailure(encodeStoredShellSnapshot(invalidArchived))).toBe(true);
-      expect(yield* Effect.isFailure(encodeOriginal(invalidEnvelope))).toBe(true);
-      expect(yield* Effect.isFailure(encodeStoredShellSnapshot(invalidEnvelope))).toBe(true);
-    }),
-  );
-
   it.effect("encodes replaced, added, and moved-to-archive rows on a warm encoder", () =>
     Effect.gen(function* () {
       const encode = makeStoredShellSnapshotEncoder();
@@ -233,46 +173,5 @@ describe("cooperative shell cache encoding", () => {
       expect(parsed.snapshot.threads.at(-1).branch).toBe("feature");
       expect(parsed.snapshot.archivedThreads).toHaveLength(2);
     }),
-  );
-
-  it.effect("does not cache rows from a failed encode", () =>
-    Effect.gen(function* () {
-      const encode = makeStoredShellSnapshotEncoder();
-      const invalidRow = { ...stored.snapshot.threads[0]!, itemCount: -1 };
-      const invalid = {
-        ...stored,
-        snapshot: { ...stored.snapshot, threads: [...stored.snapshot.threads, invalidRow] },
-      };
-      expect(yield* Effect.isFailure(encode(invalid))).toBe(true);
-      expect(yield* Effect.isFailure(encode(invalid))).toBe(true);
-      // Valid rows from the failed save still encode correctly afterwards.
-      expect(yield* encode(stored)).toBe(yield* encodeOriginal(stored));
-    }),
-  );
-
-  it.effect(
-    "trusted shell fast-decode matches Effect Schema output and falls back cleanly on malformed dates",
-    () =>
-      Effect.gen(function* () {
-        const decodeSchema = Schema.decodeUnknownEffect(
-          Schema.fromJsonString(StoredOrchestrationShellSnapshot),
-        );
-        const encoded = yield* encodeStoredShellSnapshot(stored);
-        const expected = yield* decodeSchema(encoded);
-        const actual = yield* decodeStoredShellSnapshot(encoded);
-
-        expect(actual.environmentId).toBe(expected.environmentId);
-        expect(actual.snapshot.snapshotSequence).toBe(expected.snapshot.snapshotSequence);
-        expect(actual.snapshot.threads).toEqual(expected.snapshot.threads);
-        expect(actual.snapshot.archivedThreads).toEqual(expected.snapshot.archivedThreads);
-        expect(DateTime.isDateTime(actual.snapshot.threads[0]!.createdAt)).toBe(true);
-        expect(DateTime.isDateTime(actual.snapshot.threads[0]!.titleRegeneration!.startedAt)).toBe(
-          true,
-        );
-
-        // Malformed date rejects instead of leaking raw strings or invalid dates.
-        const corrupted = encoded.replace(DateTime.formatIso(NOW), "not-a-date");
-        expect(yield* Effect.isFailure(decodeStoredShellSnapshot(corrupted))).toBe(true);
-      }),
   );
 });

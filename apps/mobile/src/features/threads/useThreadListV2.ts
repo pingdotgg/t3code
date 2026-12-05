@@ -75,6 +75,8 @@ export function useThreadListV2(input: {
   readonly searchQuery: string;
   /** Threads that match the search by content, keyed like `threadSearchMatchKey`. */
   readonly searchMatches: ReadonlyMap<string, unknown>;
+  readonly projectTitleByKey?: LayoutInput["projectTitleByKey"];
+  readonly environmentLabelById?: LayoutInput["environmentLabelById"];
   readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly snoozeEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
@@ -201,6 +203,8 @@ export function useThreadListV2(input: {
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
+    projectTitleByKey,
+    environmentLabelById,
   } = input;
   const { returnedAt: inboxReturnAt, isWorking: inboxIsWorking } = inbox;
   const layout = useMemo(() => {
@@ -236,6 +240,8 @@ export function useThreadListV2(input: {
       projectRefs,
       searchQuery,
       matchedThreadKeys,
+      ...(projectTitleByKey === undefined ? {} : { projectTitleByKey }),
+      ...(environmentLabelById === undefined ? {} : { environmentLabelById }),
       settlementEnvironmentIds,
       snoozeEnvironmentIds,
       queuedThreadKeys,
@@ -258,6 +264,8 @@ export function useThreadListV2(input: {
     projectRefs,
     searchQuery,
     searchMatches,
+    projectTitleByKey,
+    environmentLabelById,
     settlementEnvironmentIds,
     snoozeEnvironmentIds,
     queuedThreadKeys,

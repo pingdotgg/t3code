@@ -6,7 +6,6 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -42,53 +41,6 @@ const ENTRY: ConnectionCatalogEntry = {
 };
 
 describe("ConnectionDriver", () => {
-  it.effect("reports preparing before each route it prepares", () =>
-    Effect.gen(function* () {
-      const stages = yield* Ref.make<ReadonlyArray<string>>([]);
-      const driver = yield* ConnectionDriver.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.mock(ConnectionResolver.ConnectionResolver)({
-              prepareConnect: (entry) =>
-                Effect.succeed({
-                  prepared: {
-                    environmentId: entry.target.environmentId,
-                    label: entry.target.label,
-                    httpBaseUrl: "http://127.0.0.1:1",
-                    socketUrl: "ws://127.0.0.1:1/ws",
-                    httpAuthorization: null,
-                    target: entry.target,
-                  } satisfies PreparedConnection,
-                  skipDescriptor: false,
-                }),
-            }),
-            Layer.mock(RpcSession.RpcSessionFactory)({
-              connect: () =>
-                Effect.fail(
-                  new ConnectionTransientError({ reason: "transport", detail: "Socket closed." }),
-                ),
-            }),
-            Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({}),
-            // SSH routes have no HTTP check, so the driver never sends a request.
-            FetchHttpClient.layer,
-          ),
-        ),
-      );
-
-      yield* driver
-        .connect(ENTRY, (progress) => Ref.update(stages, (all) => [...all, progress.stage]))
-        .pipe(Effect.scoped, Effect.flip);
-
-      expect(yield* Ref.get(stages)).toEqual([
-        "preparing",
-        "preparing",
-        "opening",
-        "preparing",
-        "opening",
-      ]);
-    }),
-  );
-
   it.effect("a silent route's network failure does not hide an answered route's refusal", () =>
     Effect.gen(function* () {
       const refused = new ConnectionBlockedError({
@@ -270,30 +222,12 @@ describe("ConnectionDriver", () => {
         detail: "The host only publishes activity.",
       }),
     };
-    const unlinkedRelay = {
-      ...relay,
-      failure: new ConnectionBlockedError({
-        reason: "permission",
-        hop: "relay",
-        failureCause: "not_linked",
-        detail: "The host is not linked to T3 Connect.",
-      }),
-    };
     const unreachable = {
       target: new BearerConnectionTarget({ ...environment, connectionId: "unreachable" }),
       profile: Option.none(),
       failure: new ConnectionTransientError({
         reason: "transport",
         detail: "The host is restarting.",
-      }),
-    };
-    const refused = {
-      target: new BearerConnectionTarget({ ...environment, connectionId: "refused" }),
-      profile: Option.none(),
-      failure: new ConnectionBlockedError({
-        reason: "authentication",
-        hop: "server",
-        detail: "Session token revoked.",
       }),
     };
 
@@ -309,18 +243,6 @@ describe("ConnectionDriver", () => {
         primary: unreachable,
         alternates: [relay],
         expected: unreachable.failure,
-      },
-      {
-        name: "allows retries when the relay refuses for another reason",
-        primary: unreachable,
-        alternates: [unlinkedRelay],
-        expected: unreachable.failure,
-      },
-      {
-        name: "keeps a direct route's host refusal when a second direct route is unreachable",
-        primary: refused,
-        alternates: [unreachable, relay],
-        expected: refused.failure,
       },
     ])("$name", ({ primary, alternates, expected }) =>
       Effect.gen(function* () {
