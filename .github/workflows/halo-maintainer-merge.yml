@@ -82,6 +82,10 @@ jobs:
                 <<< "$pr" > /dev/null; then
                 continue
               fi
+              if [[ "$(jq -r .mergeable_state <<< "$pr")" == behind ]]; then
+                echo "Sync PR #$number will be refreshed against the new base."
+                continue
+              fi
             elif [[ "$author" != "$RUN_ACTOR" ]] && ! is_maintainer "$author"; then
               echo "PR #$number was opened by a non-maintainer."
               continue
@@ -89,4 +93,15 @@ jobs:
             gh api --method PUT "repos/$GH_REPO/pulls/$number/merge" \
               -f sha="$HEAD_SHA" -f merge_method=merge | jq -e '.merged == true'
             echo "Merged PR #$number at $HEAD_SHA."
+            if [[ "$is_sync" == true ]]; then
+              ref="refs/heads/$HEAD_REF"
+              url="$GITHUB_SERVER_URL/$GH_REPO.git"
+              if [[ "$(git ls-remote "$url" "$ref" | cut -f1)" == "$HEAD_SHA" ]]; then
+                git init --bare --quiet "$RUNNER_TEMP/halo-branch-cleanup.git"
+                git -C "$RUNNER_TEMP/halo-branch-cleanup.git" \
+                  -c credential.helper= -c credential.helper='!gh auth git-credential' \
+                  push --force-with-lease="$ref:$HEAD_SHA" "$url" ":$ref"
+                echo "Deleted the merged sync branch $HEAD_REF."
+              fi
+            fi
           done <<< "$numbers"

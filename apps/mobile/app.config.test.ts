@@ -52,6 +52,33 @@ it("never pulls upstream OTA updates into Halo", async () => {
   expect(config.updates?.url).toBeUndefined();
 });
 
+it("keeps the production iOS branding and signing identity", async () => {
+  const config = await loadConfig("production");
+  expect(config).toMatchObject({
+    name: "Halo",
+    slug: "halo",
+    icon: "./assets/halo/icon.png",
+    ios: {
+      appleTeamId: "78PXX669LQ",
+      icon: {
+        light: "./assets/halo/icon.png",
+        dark: "./assets/halo/icon.png",
+        tinted: "./assets/halo/ios-tinted.png",
+      },
+      entitlements: {
+        "keychain-access-groups": ["$(AppIdentifierPrefix)com.columbuslabs.halo"],
+      },
+    },
+  });
+  expect(config.plugins).toContainEqual([
+    "expo-splash-screen",
+    expect.objectContaining({
+      image: "./assets/halo/splash.png",
+      dark: expect.objectContaining({ image: "./assets/halo/splash.png" }),
+    }),
+  ]);
+});
+
 it("passes the TestFlight build number to Expo's iOS config", async () => {
   const config = await loadConfig("production", "42");
   expect(config.ios?.buildNumber).toBe("42");
