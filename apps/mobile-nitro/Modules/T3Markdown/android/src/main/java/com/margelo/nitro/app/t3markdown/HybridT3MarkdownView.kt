@@ -108,6 +108,9 @@ private constructor(
   // The text view already measures to its content when offered more width than it needs.
   override var hugsContent: Boolean = false
 
+  // This renderer draws every line break of a paragraph as one already.
+  override var preserveSoftBreaks: Boolean = false
+
   override var blockSlotsJson: String = ""
 
   override fun setOnLayoutInvalidated(listener: Callback<() -> Unit>?) {

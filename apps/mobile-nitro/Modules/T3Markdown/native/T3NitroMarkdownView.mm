@@ -1430,6 +1430,20 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   [self setNeedsRender];
 }
 
+- (void)setPreserveSoftBreaks:(BOOL)preserveSoftBreaks
+{
+  if (_preserveSoftBreaks == preserveSoftBreaks) {
+    return;
+  }
+  _preserveSoftBreaks = preserveSoftBreaks;
+  _flags.hardSoftBreaks = preserveSoftBreaks;
+  _recreateSegments = YES;
+  [self setNeedsRender];
+  if (self.onContentSizeInvalidated) {
+    self.onContentSizeInvalidated();
+  }
+}
+
 - (void)setStreaming:(BOOL)streaming
 {
   if (_streaming == streaming) {
@@ -1572,6 +1586,10 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   NSString *docKey = (!_streaming && _pacedMarkdown == nil && _activeBlockSlotIds.count == 0)
                          ? T3DocumentCacheKey(sourceMarkdown, _linksJSON)
                          : nil;
+  // The same text parses differently with soft breaks kept, so it is cached apart.
+  if (docKey != nil && _preserveSoftBreaks) {
+    docKey = [@"\x1E" stringByAppendingString:docKey];
+  }
 
   // Fast path 1: same document already rendered in this view.
   if (docKey != nil && !_recreateSegments && !_renderedWasStreaming &&
