@@ -4,6 +4,9 @@ import type {
   RelayManagedEndpointOrigin,
   RelayManagedEndpointRuntimeConfig,
 } from "@t3tools/contracts/relay";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 const CLOUD_PROOF_MAX_LIFETIME_SECONDS = 5 * 60;
 const CLOUD_PROOF_CLOCK_SKEW_SECONDS = 60;
@@ -99,4 +102,19 @@ export function managedEndpointRuntimeConfigsMatch(
     left.tunnelId === right.tunnelId &&
     left.tunnelName === right.tunnelName
   );
+}
+
+const decodeLinkChallengeClaims = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ sub: Schema.optional(Schema.String) })),
+);
+
+// The relay signs its link challenge for the CLI token's account (`sub`). The relay still
+// verifies the challenge; this unverified read only lets the server refuse a relink early.
+export function linkChallengeUserId(challenge: string): string | null {
+  const payload = challenge.split(".")[1];
+  if (!payload) return null;
+  const decoded = Base64Url.decodeString(payload);
+  if (decoded._tag !== "Success") return null;
+  const sub = Option.getOrUndefined(decodeLinkChallengeClaims(decoded.success))?.sub;
+  return sub ? sub : null;
 }

@@ -6,7 +6,7 @@ import {
   type RelayClientInstallProgressEvent,
   type RelayClientInstallProgressStage,
 } from "@t3tools/contracts";
-import { RelayOkResponse } from "@t3tools/contracts/relay";
+import { RelayEnvironmentLinkChallengeResponse, RelayOkResponse } from "@t3tools/contracts/relay";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
@@ -33,6 +33,7 @@ import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
 import { formatReachabilityFailure } from "../cloud/ConnectReachability.ts";
+import { linkChallengeUserId } from "../cloud/linkChecks.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
@@ -97,7 +98,90 @@ function formatDeviceAuthorizationPrompt(
   ].join("\n");
 }
 
+export class CloudCliAccountMismatchError extends Schema.TaggedError<CloudCliAccountMismatchError>()(
+  "CloudCliAccountMismatchError",
+  { unlinkCommand: Schema.String, logoutCommand: Schema.String },
+) {
+  override get message(): string {
+    return [
+      "T3 Connect is signed in to a different account than the one this environment is linked to, so the server cannot start its tunnel.",
+      `Run \`${this.unlinkCommand}\` to drop the old link, or \`${this.logoutCommand}\` and sign in again with the linked account.`,
+    ].join("\n");
+  }
+}
+
+// Only a link challenge names the token's account (`sub`); requesting one changes nothing on the relay.
+const cliTokenAccountDiffersFromLink = Effect.fn("cloud.cli.account_differs_from_link")(
+  function* (accessToken: string) {
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    const [linkedUserId, revoked] = yield* Effect.all([
+      secrets.get(CLOUD_LINKED_USER_ID),
+      secrets.get(CLOUD_LINK_REVOKED),
+    ]);
+    // A revoked link is replaced by the next link, whatever its account.
+    if (Option.isNone(linkedUserId) || Option.isSome(revoked)) {
+      return false;
+    }
+    const relayUrl = yield* relayUrlConfig;
+    const httpClient = yield* HttpClient.HttpClient;
+    const tokenUserId = yield* HttpClientRequest.post(
+      `${relayUrl}/v1/client/environment-link-challenges`,
+    ).pipe(
+      HttpClientRequest.bearerToken(accessToken),
+      HttpClientRequest.bodyJson({
+        notificationsEnabled: true,
+        liveActivitiesEnabled: true,
+        managedTunnelsEnabled: true,
+      }),
+      Effect.flatMap(httpClient.execute),
+      Effect.flatMap(filterRelayResponse),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayEnvironmentLinkChallengeResponse)),
+      withRelayClientTracing,
+      Effect.map(({ challenge }) => linkChallengeUserId(challenge)),
+    );
+    return tokenUserId !== null && tokenUserId !== bytesToString(linkedUserId.value);
+  },
+  // An unreachable relay must not block sign-in; the server still refuses the relink.
+  (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
+);
+
+const requireCliAccountMatchesLink = Effect.fn("cloud.cli.require_account_matches_link")(function* (
+  accessToken: string,
+  baseDir: Option.Option<string>,
+) {
+  if (yield* cliTokenAccountDiffersFromLink(accessToken)) {
+    return yield* new CloudCliAccountMismatchError({
+      unlinkCommand: yield* resolveHostCliHint("connect unlink", baseDir),
+      logoutCommand: yield* resolveHostCliHint("connect logout", baseDir),
+    });
+  }
+});
+
+/** For `t3 connect` on a machine that already wants a link, which signs nothing in. */
+export const requireExistingCliAccountMatchesLink = Effect.fn(
+  "cloud.cli.require_existing_account_matches_link",
+)(function* (baseDir: Option.Option<string>) {
+  // A link made in an app recovers with its relay credential; only a CLI link relinks with the token.
+  if (!(yield* CliState.readCliDesiredCloudLink)) {
+    return;
+  }
+  const tokens = yield* CliTokenManager.CloudCliTokenManager;
+  const token = yield* tokens.getExisting.pipe(Effect.orElseSucceed(() => Option.none()));
+  if (Option.isSome(token)) {
+    yield* requireCliAccountMatchesLink(token.value.accessToken, baseDir);
+  }
+});
+
 const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
+  readonly headless: boolean;
+  readonly baseDir?: Option.Option<string>;
+}) {
+  const token = yield* authorizedCliToken(options);
+  yield* requireCliAccountMatchesLink(token.accessToken, options.baseDir ?? Option.none());
+  return token.identity ?? null;
+});
+
+const authorizedCliToken = Effect.fn("cloud.cli.authorized_token")(function* (options: {
   readonly headless: boolean;
 }) {
   const tokens = yield* CliTokenManager.CloudCliTokenManager;
@@ -109,7 +193,7 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
   if (!useOutOfBandOAuth) {
     const authorization = yield* tokens.get;
     if (authorization._tag === "Authorized") {
-      return authorization.token.identity ?? null;
+      return authorization.token;
     }
   }
   const existing = yield* tokens.getExisting.pipe(
@@ -119,9 +203,9 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
     }),
   );
   if (Option.isSome(existing)) {
-    return existing.value.identity ?? null;
+    return existing.value;
   }
-  const { token, identity } = yield* CliTokenManager.deviceAuthorizationLogin(
+  const { token } = yield* CliTokenManager.deviceAuthorizationLogin(
     showDeviceAuthorizationPrompt,
   ).pipe(
     Effect.mapError((cause) =>
@@ -131,7 +215,7 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
     ),
   );
   yield* tokens.store(token);
-  return identity;
+  return token;
 });
 
 function bytesToString(value: Uint8Array): string {
@@ -573,6 +657,7 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
   readonly publishOnly?: boolean;
   /** For `t3 up`, where the user already chose T3 Connect: install it quietly, without asking. */
   readonly installRelayClient?: boolean;
+  readonly baseDir?: Option.Option<string>;
 }) {
   const publishOnly = options.publishOnly ?? false;
   if (!publishOnly) {

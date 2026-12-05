@@ -10,11 +10,13 @@ import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
+import { FetchHttpClient } from "effect/http";
 
 import { makeCli } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
@@ -337,6 +339,93 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         Effect.provideService(HostProcess.Environment, {}),
         Effect.provide(Layer.fresh(TestConsole.layer)),
       ),
+    );
+  },
+);
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
+  "t3 connect with a CLI signed in to another account",
+  (it) => {
+    it.effect.each(["login", "link"] as const)(
+      "t3 connect %s names the account conflict instead of signing in",
+      (subcommand) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-account-test-" });
+          const relayClientPath = `${baseDir}/bin/cloudflared`;
+          yield* fs.makeDirectory(`${baseDir}/bin`, { recursive: true });
+          yield* fs.writeFileString(
+            relayClientPath,
+            `#!/bin/sh\necho "cloudflared version ${RelayClient.CLOUDFLARED_VERSION}"\n`,
+          );
+          yield* fs.chmod(relayClientPath, 0o755);
+          yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+          yield* fs.writeFileString(
+            `${baseDir}/userdata/secrets/cloud-cli-oauth-token.bin`,
+            JSON.stringify({
+              accessToken: "access-b",
+              refreshToken: "refresh-b",
+              expiresAtEpochMs: 4_102_444_800_000,
+              identity: "b@example.com",
+            }),
+          );
+          yield* fs.writeFileString(
+            `${baseDir}/userdata/secrets/${CLOUD_LINKED_USER_ID}.bin`,
+            "user_a",
+          );
+          const encodeJwtPart = (value: unknown) =>
+            Buffer.from(JSON.stringify(value)).toString("base64url");
+          const requests: Array<string> = [];
+          const fetch: typeof globalThis.fetch = Object.assign(
+            (input: Parameters<typeof globalThis.fetch>[0]) => {
+              requests.push(String(input));
+              return Promise.resolve(
+                Response.json({
+                  challenge: [
+                    encodeJwtPart({ alg: "EdDSA" }),
+                    encodeJwtPart({ sub: "user_b" }),
+                    "c2ln",
+                  ].join("."),
+                  expiresAt: "2099-01-01T00:00:00.000Z",
+                }),
+              );
+            },
+            { preconnect: () => {} },
+          );
+
+          const exit = yield* Command.runWith(makeCli({ cloudEnabled: true }), {
+            version: "0.0.0",
+          })(["connect", subcommand, "--headless", "--base-dir", baseDir]).pipe(
+            Effect.provideService(FetchHttpClient.Fetch, fetch),
+            Effect.provide(
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({
+                  env: {
+                    T3CODE_CLOUDFLARED_PATH: relayClientPath,
+                    T3CODE_RELAY_URL: "https://relay.example.test",
+                  },
+                }),
+              ),
+            ),
+            Effect.exit,
+          );
+
+          assert.deepStrictEqual(requests, [
+            "https://relay.example.test/v1/client/environment-link-challenges",
+          ]);
+          assert.isTrue(Exit.isFailure(exit));
+          assert.include(String(Exit.isFailure(exit) ? exit.cause : ""), "different account");
+          const printed = (yield* TestConsole.logLines).join("\n");
+          assert.notInclude(printed, "✓ Signed in");
+          assert.notInclude(printed, "✓ Authorized");
+          assert.isFalse(
+            yield* fs.exists(`${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`),
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provide(Layer.fresh(TestConsole.layer)),
+        ),
     );
   },
 );

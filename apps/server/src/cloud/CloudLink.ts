@@ -110,6 +110,7 @@ import {
   hasExactScope,
   isLoopbackEndpointOrigin,
   isSupportedLinkProviderKind,
+  linkChallengeUserId,
   linkProofScopes,
   managedEndpointRuntimeConfigsMatch,
   parseManagedEndpointLocalOrigin,
@@ -891,6 +892,12 @@ const make = Effect.gen(function* () {
         },
         schema: RelayEnvironmentLinkChallengeResponse,
       });
+      // Linking moves the environment to the token's account on the relay, so refuse an
+      // account mismatch before that request, not after it.
+      const challengeUserId = linkChallengeUserId(challenge.challenge);
+      if (challengeUserId !== null) {
+        yield* validateLinkedCloudUser(challengeUserId);
+      }
       const proof = yield* makeCloudLinkProof({
         challenge: challenge.challenge,
         relayIssuer: relayUrl,

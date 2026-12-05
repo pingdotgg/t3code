@@ -821,6 +821,61 @@ describe("releaseManagedTunnelOnShutdown", () => {
     );
   });
 
+  it.effect("does not move an active link to the CLI's other account on startup", () => {
+    const { store } = makeMemorySecretStore([
+      [RELAY_URL_SECRET, "https://relay.example.test"],
+      [CLOUD_LINKED_USER_ID, "user-123"],
+      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
+      [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"],
+    ]);
+    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+    const encodeJwtPart = (value: unknown) =>
+      Buffer.from(JSON.stringify(value)).toString("base64url");
+    // The relay signs its link challenge for the account the CLI token belongs to.
+    const challenge = [
+      encodeJwtPart({ alg: "EdDSA", typ: "t3-link-challenge+jwt" }),
+      encodeJwtPart({ kind: "environment_link_challenge", sub: "user-456" }),
+      "signature",
+    ].join(".");
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const result = yield* link
+        .reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")
+        .pipe(Effect.flip, Effect.option);
+
+      expect(Option.getOrThrow(result)).toBeInstanceOf(CloudLink.CloudLinkAccountMismatchError);
+      // POST /v1/client/environment-links revokes user-123's link and provisions a tunnel for user-456.
+      expect(requests.map((request) => request.url)).not.toContain(
+        "https://relay.example.test/v1/client/environment-links",
+      );
+    }).pipe(
+      provideReleaseHarness({
+        store,
+        applyConfigCalls: [],
+        requests,
+        respond: () =>
+          Response.json({
+            challenge,
+            expiresAt: "2099-01-01T00:00:00.000Z",
+            ok: true,
+            cloudUserId: "user-456",
+            environmentId: "env_123",
+            endpoint: {
+              httpBaseUrl: "http://127.0.0.1:3773",
+              wsBaseUrl: "ws://127.0.0.1:3773",
+              providerKind: "manual",
+            },
+            endpointRuntime: null,
+            relayIssuer: "https://relay.example.test",
+            environmentCredential: "fresh-credential",
+            cloudMintPublicKey:
+              "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqZ2u2LjMoAyG2QTHXmITJ9w6RzZtVUAv394XCcPV0zE=\n-----END PUBLIC KEY-----",
+          }),
+      }),
+    );
+  });
+
   it.effect(
     "starts a connector with a marker for the current origin without contacting relay",
     () => {
