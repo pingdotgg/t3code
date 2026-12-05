@@ -61,7 +61,7 @@ test(
     // tab history survives in local storage.
     await browser.evaluate(
       () =>
-        new Promise<void>((resolve, reject) => {
+        new Promise<null>((resolve, reject) => {
           const open = indexedDB.open("t3code:connection-runtime");
           open.onerror = () => reject(open.error);
           open.onsuccess = () => {
@@ -69,7 +69,7 @@ test(
             tx.objectStore("shell").clear();
             tx.oncomplete = () => {
               open.result.close();
-              resolve();
+              resolve(null);
             };
             tx.onerror = () => reject(tx.error);
           };
