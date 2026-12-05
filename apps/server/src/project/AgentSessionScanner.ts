@@ -73,6 +73,9 @@ class CodexStateReadError extends Schema.TaggedError<CodexStateReadError>()("Cod
 }
 const METADATA_READ_BYTES = 8 * 1024;
 const MAX_TRANSCRIPT_SCAN_BYTES = 1024 * 1024;
+// File-history snapshots before a Claude session's first message grow with each resume, so its
+// first cwd can sit past 1 MiB; a quarter of the source budget keeps room for other transcripts.
+const MAX_CLAUDE_TRANSCRIPT_SCAN_BYTES = 16 * 1024 * 1024;
 const MAX_CODEX_SESSION_INDEX_BYTES = 1024 * 1024;
 const MAX_CODEX_PROJECT_ROOT_ROWS = 100_000;
 
@@ -908,6 +911,10 @@ function extractCwd(parsed: unknown, source: AgentSessionSource): string | null 
   if (typeof record.cwd === "string" && record.cwd.trim().length > 0) {
     return record.cwd;
   }
+  // Every Claude message carries its cwd, so a first message without one ends the search.
+  if (source === "claudeAgent") {
+    return record.type === "user" || record.type === "assistant" ? false : null;
+  }
   const payload = record.payload;
   if (typeof payload === "object" && payload !== null) {
     if (source === "codex" && record.type === "session_meta") {
@@ -1367,7 +1374,12 @@ export const make = Effect.gen(function* () {
             const readLastRecord = () =>
               !recordStarted || !reserveRecord() ? null : finishRecord();
 
-            const maxBytes = Math.min(MAX_TRANSCRIPT_SCAN_BYTES, size);
+            const maxBytes = Math.min(
+              source === "claudeAgent"
+                ? MAX_CLAUDE_TRANSCRIPT_SCAN_BYTES
+                : MAX_TRANSCRIPT_SCAN_BYTES,
+              size,
+            );
             while (bytesRead < maxBytes) {
               if (budget.bytesRemaining === 0 || budget.operationsRemaining === 0) {
                 budget.truncated = true;

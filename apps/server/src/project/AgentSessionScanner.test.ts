@@ -2492,6 +2492,62 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("finds a Claude cwd after file-history snapshots longer than the scan limit", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-snapshots-claude-");
+        const codexHomePath = yield* makeTempDir("t3code-snapshots-codex-");
+        const workspace = yield* makeTempDir("t3code-snapshots-workspace-");
+        // A long-lived session resumed many times: about 2 MiB of snapshots before its first message.
+        const snapshots = Array.from({ length: 48 }, (_, index) => ({
+          type: "file-history-snapshot",
+          messageId: `snapshot-${index}`,
+          snapshot: { trackedFileBackups: { [`file-${index}.ts`]: "x".repeat(44 * 1024) } },
+        }));
+        const message = (sessionId: string, cwd: string | undefined) => [
+          {
+            type: "user",
+            ...(cwd === undefined ? {} : { cwd }),
+            sessionId,
+            timestamp: "2026-08-24T10:00:00.000Z",
+            message: { role: "user", content: "Import this prompt" },
+          },
+          {
+            type: "assistant",
+            ...(cwd === undefined ? {} : { cwd }),
+            sessionId,
+            timestamp: "2026-08-24T10:01:00.000Z",
+            message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
+          },
+        ];
+        for (const [sessionId, records] of [
+          ["long-lived-session", [...snapshots, ...message("long-lived-session", workspace)]],
+          // A first message without a cwd ends the search, so a later cwd is not trusted.
+          [
+            "no-cwd-session",
+            [...message("no-cwd-session", undefined), ...message("no-cwd-session", workspace)],
+          ],
+        ] as const) {
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", "-snapshots", `${sessionId}.jsonl`),
+            contents: records.map((record) => encodeTranscriptRecord(record)).join("\n"),
+            mtimeMs: nowMs - 60 * 60 * 1000,
+          });
+        }
+
+        const scan = yield* runScan({ claudeHomePath, codexHomePath });
+        expect.soft(scan.candidates.map((candidate) => candidate.threadCount)).toEqual([1]);
+        const threads = yield* runRecentThreads({
+          claudeHomePath,
+          codexHomePath,
+          workspaceRoot: workspace,
+        });
+        expect(threads.map((thread) => thread.providerSessionId)).toEqual(["long-lived-session"]);
+      }),
+    );
+
     it.effect("suppresses duplicate session copies without reporting a skipped import", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
