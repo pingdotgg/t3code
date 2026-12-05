@@ -52,6 +52,19 @@ function highlightApi(): {
 }
 
 /**
+ * A text node's offset for `offset` characters into its searchable text: each CRLF outside `pre`
+ * is one space there but two code units in the node, as apps/web's threadFindHighlights.
+ */
+export function findTextNodeOffset(value: string, offset: number): number {
+  let raw = offset;
+  for (let index = value.indexOf("\r\n"); index !== -1 && index < raw;) {
+    raw++;
+    index = value.indexOf("\r\n", index + 2);
+  }
+  return raw;
+}
+
+/**
  * The query's ranges in one row's searchable text, as apps/web collectThreadFindRanges: text
  * runs join across inline elements and break at blocks, so a match may span formatting.
  */
@@ -60,7 +73,11 @@ function rowRanges(row: Element, query: string): Array<Range> {
   for (const scope of row.querySelectorAll("[data-thread-find-text]")) {
     if (scope.parentElement?.closest("[data-thread-find-text]")) continue;
     let text = "";
-    let nodes: Array<{ node: Node; start: number; end: number }> = [];
+    let nodes: Array<{ node: Node; start: number; end: number; crlf: boolean }> = [];
+    const domOffset = (entry: (typeof nodes)[number], offset: number) =>
+      entry.crlf
+        ? findTextNodeOffset(entry.node.nodeValue ?? "", offset - entry.start)
+        : offset - entry.start;
     const flush = () => {
       let first = 0;
       let last = 0;
@@ -72,8 +89,8 @@ function rowRanges(row: Element, query: string): Array<Range> {
         const end = nodes[last];
         if (!start || !end) continue;
         const range = document.createRange();
-        range.setStart(start.node, offset - start.start);
-        range.setEnd(end.node, offset + query.length - end.start);
+        range.setStart(start.node, domOffset(start, offset));
+        range.setEnd(end.node, domOffset(end, offset + query.length));
         ranges.push(range);
       }
       text = "";
@@ -93,7 +110,7 @@ function rowRanges(row: Element, query: string): Array<Range> {
         const value = node.nodeValue ?? "";
         const start = text.length;
         text += inPre ? value : value.replace(/\r?\n/g, " ");
-        nodes.push({ node, start, end: text.length });
+        nodes.push({ node, start, end: text.length, crlf: !inPre && value.includes("\r\n") });
       }
       for (const child of node.childNodes) visit(child, inPre || tag === "pre");
       if (block) flush();
