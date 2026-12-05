@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { MobilePushDevices } from "./MobilePushDevices.ts";
 
@@ -80,10 +80,6 @@ class ExpoMixedProjectsError extends Schema.TaggedError<ExpoMixedProjectsError>(
   }
 }
 
-// Expo refused these tokens for good, such as another project's under this server's access token.
-const isRefused = (error: unknown) =>
-  HttpClientError.isHttpClientError(error) && [400, 401, 403].includes(error.response?.status ?? 0);
-
 const isUnregistered = (result: { readonly status: string; readonly details?: unknown }) =>
   result.status === "error" &&
   (result as typeof ExpoPushError.Type).details?.error === "DeviceNotRegistered";
@@ -131,10 +127,7 @@ const make = Effect.gen(function* () {
         Effect.timeout(REQUEST_TIMEOUT),
       );
 
-  const forgetTokens = (
-    tokens: ReadonlyArray<string>,
-    source: "ticket" | "receipt" | "foreign-project",
-  ) =>
+  const forgetTokens = (tokens: ReadonlyArray<string>, source: "ticket" | "receipt") =>
     tokens.length === 0
       ? Effect.void
       : devices.removeTokens(tokens).pipe(
@@ -217,8 +210,8 @@ const make = Effect.gen(function* () {
     }
   });
 
-  // One request per project. A project Expo refuses is forgotten only once another went
-  // through, so a fault in the request itself never forgets every device.
+  // One request per project. A refused request names no device Expo dropped, so its devices stay
+  // registered; only DeviceNotRegistered on a ticket or receipt forgets one.
   const sendByProject = Effect.fn("ExpoPushSender.sendByProject")(function* (
     batch: ReadonlyArray<ExpoPushMessage>,
     projects: ReadonlyArray<ReadonlyArray<string>>,
@@ -234,17 +227,6 @@ const make = Effect.gen(function* () {
     const failures = results.flatMap((result) =>
       Result.isFailure(result) ? [result.failure] : [],
     );
-    if (failures.length < results.length) {
-      yield* forgetTokens(
-        groups.flatMap((group, index) => {
-          const result = results[index];
-          return result !== undefined && Result.isFailure(result) && isRefused(result.failure)
-            ? group.map((message) => message.to)
-            : [];
-        }),
-        "foreign-project",
-      );
-    }
     if (failures.length > 0) {
       yield* Effect.logWarning("Expo push send failed for some projects", {
         projects: failures.length,

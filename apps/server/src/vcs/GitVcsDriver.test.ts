@@ -2547,6 +2547,11 @@ it.effect.each([IN_PLACE_MODE, "l3"] as const)(
         "+changed",
       );
       yield* driver.checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: [first, second] });
+      // What a rewind forwards when copied history stored the upstream spelling.
+      yield* driver.checkpoints.deleteCheckpointRefs({
+        cwd,
+        checkpointRefs: [first, second].flatMap((ref) => legacyGitRef(ref) ?? []),
+      });
       const remaining = yield* git(["for-each-ref", "refs/l3/", legacyGitRef("refs/l3/") ?? ""]);
       // A copy's thread ids still name the upstream app's checkpoints in this repository.
       assert.strictEqual(

@@ -1173,7 +1173,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
       yield* fileSystem.writeFileString(
         serverConfig.settingsPath,
-        JSON.stringify({ requireConnectDeviceApproval: true, githubStarPromptDismissed: true }),
+        JSON.stringify({
+          requireConnectDeviceApproval: true,
+          githubStarPromptDismissed: true,
+          observability: { otlpTracesUrl: "http://traces", upstreamSampler: "always" },
+          agentFeedback: { upstreamOnly: { depth: 2 } },
+        }),
       );
       yield* serverSettings.updateSettings({ enablePreviewTunnel: false });
 
@@ -1182,7 +1187,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         requireConnectDeviceApproval: true,
         githubStarPromptDismissed: true,
         enablePreviewTunnel: false,
+        observability: { otlpTracesUrl: "http://traces", upstreamSampler: "always" },
+        agentFeedback: { upstreamOnly: { depth: 2 } },
       });
+
+      // Clearing a known field still clears it; the upstream app's own field stays.
+      yield* serverSettings.updateSettings({ observability: { otlpTracesUrl: "" } });
+      const cleared = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
+      assert.deepEqual(cleared.observability, { upstreamSampler: "always" });
     }).pipe(
       Effect.provide(
         ServerSettingsModule.layer.pipe(

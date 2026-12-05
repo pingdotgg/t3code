@@ -39,29 +39,32 @@ export class MobilePushDevices extends Context.Service<
   }
 >()("l3/notifications/MobilePushDevices") {}
 
+/**
+ * Fork-only table, created outside the numbered migration ledger shared with upstream, so an
+ * upstream migration with the same id can still run on this database. Run in a transaction.
+ */
+export const createMobilePushDevicesTable = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS l3_mobile_push_devices (
+      session_id TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      push_token TEXT NOT NULL,
+      registered_at TEXT NOT NULL,
+      PRIMARY KEY (session_id, device_id)
+    )
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS idx_l3_mobile_push_devices_token
+    ON l3_mobile_push_devices(push_token)
+  `;
+});
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  // Fork-only table, created here instead of in the numbered migration ledger shared with
-  // upstream, so an upstream migration with the same id can still run on this database.
   yield* sql
-    .withTransaction(
-      Effect.gen(function* () {
-        yield* sql`
-          CREATE TABLE IF NOT EXISTS l3_mobile_push_devices (
-            session_id TEXT NOT NULL,
-            device_id TEXT NOT NULL,
-            push_token TEXT NOT NULL,
-            registered_at TEXT NOT NULL,
-            PRIMARY KEY (session_id, device_id)
-          )
-        `;
-        yield* sql`
-          CREATE INDEX IF NOT EXISTS idx_l3_mobile_push_devices_token
-          ON l3_mobile_push_devices(push_token)
-        `;
-      }),
-    )
+    .withTransaction(createMobilePushDevicesTable)
     .pipe(Effect.mapError(toPersistenceSqlError("MobilePushDevices.createTable")));
 
   // The session row holds its deadline: a renewable session's renewal window, or a plain
