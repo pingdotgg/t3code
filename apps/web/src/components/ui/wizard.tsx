@@ -22,9 +22,7 @@ export function WizardPopup({
         size === "setup" && "rounded-[16px]",
       )}
     >
-      <ScrollArea className="*:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-4">
-        <div className="flex min-h-0 flex-col">{children}</div>
-      </ScrollArea>
+      <div className="flex min-h-0 flex-col overflow-x-clip">{children}</div>
     </DialogPopup>
   );
 }
@@ -164,13 +162,15 @@ export function WizardPanel({
       data-slot="dialog-panel"
       data-surface={surface}
       className={cn(
-        "min-w-0 space-y-4 px-6 py-5",
+        "flex min-h-0 min-w-0 flex-col",
         surface === "default" && "bg-muted ring-1 ring-hairline",
-        surface === "setup" && "pt-0 pb-6",
-        className,
       )}
     >
-      <AnimatedHeight holdHeight={holdHeight}>{children}</AnimatedHeight>
+      <ScrollArea>
+        <div className={cn("px-6 py-5", surface === "setup" && "pt-0 pb-6", className)}>
+          <AnimatedHeight holdHeight={holdHeight}>{children}</AnimatedHeight>
+        </div>
+      </ScrollArea>
     </div>
   );
 }
