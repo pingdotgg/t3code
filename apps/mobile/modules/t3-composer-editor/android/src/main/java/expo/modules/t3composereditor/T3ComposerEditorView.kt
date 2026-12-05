@@ -498,35 +498,12 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   }
 
   private fun redrawChipsWithIcon(uri: String) {
-    editor.text?.let { editable ->
-      editable.getSpans(0, editable.length, ComposerChipSpan::class.java)
-        .filter { it.iconUri == uri }
-        .forEach {
-          it.setIconLoaded(true)
-          editable.setSpan(
-            it,
-            editable.getSpanStart(it),
-            editable.getSpanEnd(it),
-            editable.getSpanFlags(it)
-          )
-        }
-    }
+    editor.text?.let { redrawChipsWithIcon(it, uri) }
   }
 
   private fun reloadMissingChipIcons() {
-    val editable = editor.text ?: return
-    val spans = editable.getSpans(0, editable.length, ComposerChipSpan::class.java)
-    if (spans.isEmpty()) return
-    val appContext = context.applicationContext ?: context
-    val seen = HashSet<String>(spans.size)
-    for (span in spans) {
-      val uri = span.iconUri
-      if (uri.isNotEmpty() && T3ChipIcons.cached(uri) == null) {
-        span.setIconLoaded(false)
-        if (seen.add(uri) && T3ChipIcons.load(appContext, uri, chipIconListener) != null) {
-          redrawChipsWithIcon(uri)
-        }
-      }
+    editor.text?.let {
+      reloadMissingChipIcons(it, context.applicationContext ?: context, chipIconListener)
     }
   }
 
@@ -627,6 +604,8 @@ internal class ChipIconLoader(
   private val icons: T3ChipIconCache = T3ChipIcons,
   private var loaded: Boolean = false
 ) {
+  private var reloadAttempted = false
+
   fun resolve(uri: String): Bitmap? = when {
     uri.isEmpty() -> null
     else -> icons.cached(uri)?.also { loaded = true } ?: reloadIfEvicted(uri)
@@ -636,14 +615,54 @@ internal class ChipIconLoader(
     loaded = value
   }
 
+  fun resetReloadAttempt() {
+    reloadAttempted = false
+  }
+
   private fun reloadIfEvicted(uri: String): Bitmap? {
-    if (!loaded) return null
+    if (!loaded || reloadAttempted) return null
     loaded = false
+    reloadAttempted = true
     return icons.load(context, uri, onLoaded)?.also { loaded = true }
   }
 }
 
-private class ComposerChipSpan(
+internal fun redrawChipsWithIcon(editable: Editable, uri: String) {
+  editable.getSpans(0, editable.length, ComposerChipSpan::class.java)
+    .filter { it.iconUri == uri }
+    .forEach {
+      it.setIconLoaded(true)
+      editable.setSpan(
+        it,
+        editable.getSpanStart(it),
+        editable.getSpanEnd(it),
+        editable.getSpanFlags(it)
+      )
+    }
+}
+
+internal fun reloadMissingChipIcons(
+  editable: Editable,
+  context: Context,
+  onLoaded: (String) -> Unit,
+  icons: T3ChipIconCache = T3ChipIcons
+) {
+  val spans = editable.getSpans(0, editable.length, ComposerChipSpan::class.java)
+  if (spans.isEmpty()) return
+  val seen = HashSet<String>(spans.size)
+  for (span in spans) {
+    span.resetIconReload()
+    val uri = span.iconUri
+    if (uri.isNotEmpty() && icons.cached(uri) == null) {
+      span.setIconLoaded(false)
+      if (seen.add(uri) && icons.load(context, uri, onLoaded) != null) {
+        redrawChipsWithIcon(editable, uri)
+      }
+    }
+  }
+}
+
+internal class ComposerChipSpan(
   private val chip: T3ContextChip,
   private val iconLoader: ChipIconLoader
 ) : ReplacementSpan() {
@@ -651,6 +670,10 @@ private class ComposerChipSpan(
 
   fun setIconLoaded(loaded: Boolean) {
     iconLoader.setLoaded(loaded)
+  }
+
+  fun resetIconReload() {
+    iconLoader.resetReloadAttempt()
   }
 
   override fun getSize(

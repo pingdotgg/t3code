@@ -62,12 +62,9 @@ internal open class T3ChipIconCache(
   }
 
   private fun trimMemory(level: Int) {
-    @Suppress("DEPRECATION")
     when {
-      level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
-        level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> images.evictAll()
-      level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
-        level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ->
+      level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> images.evictAll()
+      level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ->
         images.trimToSize(images.maxSize() / 2)
     }
   }

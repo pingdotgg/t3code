@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -156,11 +158,6 @@ class ChipIconsTest {
     assertNull(cache.cached(paths.last()))
 
     assertNotNull(cache.load(application, paths.last()) {})
-    @Suppress("DEPRECATION")
-    application.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
-    assertNull(cache.cached(paths.last()))
-
-    assertNotNull(cache.load(application, paths.last()) {})
     application.onLowMemory()
     assertNull(cache.cached(paths.last()))
   }
@@ -282,5 +279,80 @@ class ChipIconsTest {
     repeat(3) { assertNull(missingLoader.resolve(missingUri)) }
     executor.runAll()
     assertEquals(beforeMissing + 1, requests)
+  }
+
+  @Test
+  fun evictionThrashStopsAfterOneRetryPerSpan() {
+    val executor = ManualExecutor()
+    val remotePng = pngBytes(256, 256, Color.GREEN)
+    var requests = 0
+    val cache = T3ChipIconCache(
+      downloads = executor,
+      postMain = Runnable::run,
+      openConnection = { uri ->
+        requests += 1
+        FakeHttpConnection(uri, declaredLength = remotePng.size.toLong(), body = remotePng)
+      }
+    )
+
+    // 17 bitmaps at 256x256 ARGB_8888 = 4.25 MiB > 4 MiB cache budget.
+    var redrawRequested = false
+    val editable = SpannableStringBuilder()
+    val loaders = mutableMapOf<String, ChipIconLoader>()
+    val onLoaded: (String) -> Unit = { uri ->
+      redrawChipsWithIcon(editable, uri)
+      redrawRequested = true
+    }
+    val uris = (0 until 17).map { index -> "https://example.test/thrash_$index.png" }
+    uris.forEachIndexed { index, uri ->
+      val loader = ChipIconLoader(application, onLoaded, cache, loaded = false)
+      loaders[uri] = loader
+      editable.append("x")
+      val chip = T3ContextChip(
+        content = T3ContextChip.Content(label = "chip_$index", iconUri = uri),
+        fontSize = 16f,
+        chipTypeface = Typeface.SANS_SERIF,
+        color = Color.BLACK,
+        maximumWidth = 300f,
+        density = 2f,
+      )
+      editable.setSpan(
+        ComposerChipSpan(chip, loader),
+        index,
+        index + 1,
+        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+      )
+      cache.load(application, uri, onLoaded)
+    }
+    executor.runAll()
+    assertEquals(17, requests)
+
+    var redraws = 0
+    while (redrawRequested && redraws < 50) {
+      redrawRequested = false
+      redraws += 1
+      uris.forEach { uri -> loaders.getValue(uri).resolve(uri) }
+      executor.runAll()
+    }
+    assertFalse(redrawRequested)
+    assertEquals(19, requests)
+
+    // Subsequent draws trigger no further downloads once eviction recovery has run.
+    uris.forEach { uri -> loaders.getValue(uri).resolve(uri) }
+    executor.runAll()
+    assertEquals(19, requests)
+
+    // Foreground reload recovers the evicted span and resets retry budgets for cached spans too.
+    reloadMissingChipIcons(editable, application, onLoaded, cache)
+    executor.runAll()
+    assertEquals(20, requests)
+    assertNotNull(cache.cached(uris.first()))
+
+    application.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+    val secondUri = uris[1]
+    assertNull(loaders.getValue(secondUri).resolve(secondUri))
+    executor.runAll()
+    assertEquals(21, requests)
+    assertNotNull(cache.cached(secondUri))
   }
 }
