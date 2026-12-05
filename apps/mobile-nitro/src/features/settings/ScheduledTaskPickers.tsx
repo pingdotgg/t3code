@@ -300,7 +300,9 @@ export function ScheduledTaskThreadScreen() {
   useThreadSearch(
     environmentId !== null && projectId !== null ? [environmentId] : [],
     query,
-    projectId === null ? { titlesOnly: true } : { titlesOnly: true, projectIds: [projectId] },
+    environmentId === null || projectId === null
+      ? { titlesOnly: true }
+      : { titlesOnly: true, projectIdsByEnvironment: { [environmentId]: [projectId] } },
   );
 
   if (session === null) return <MissingDraft />;

@@ -1,8 +1,15 @@
-import { AuthFilesystemReadScope, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  AuthFilesystemReadScope,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type OrchestrationSearchThreadsResult,
+} from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
+import { nextShownOrder, type ShownOrder } from "@t3tools/client-runtime/state/thread-search";
 import type { VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { act, useLayoutEffect } from "react";
+import { act, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -14,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   searchEntries: vi.fn((): unknown => mocks.searchEntriesAtom),
   pullRequestList: vi.fn((): unknown => mocks.pullRequestListAtom),
   listRefs: vi.fn(),
+  threadSearch: vi.fn(),
   refresh: vi.fn(),
 }));
 
@@ -33,9 +41,14 @@ vi.mock("./projects", () => ({
   projectEnvironment: { searchEntries: mocks.searchEntries },
 }));
 vi.mock("./atom-registry", () => ({ appAtomRegistry: { refresh: mocks.refresh } }));
-vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
+vi.mock("./orchestration", () => ({
+  orchestrationEnvironment: { threadSearch: mocks.threadSearch },
+}));
 vi.mock("./vcs", () => ({ vcsEnvironment: { listRefs: mocks.listRefs } }));
-vi.mock("./threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
+vi.mock("./threads", () => ({
+  olderSettledThreads: { olderSettledAtom: () => Atom.make(null) },
+  threadFamilies: { mountRows: () => () => {} },
+}));
 vi.mock("./query", () => ({
   useEnvironmentQuery: (atom: unknown) => ({
     data:
@@ -90,6 +103,7 @@ import {
   useComposerPathSearch,
   useComposerPullRequestSearch,
   usePaginatedBranches,
+  useThreadSearch,
   type ComposerPathSearchTarget,
 } from "./queries";
 
@@ -381,4 +395,110 @@ it.each([
   act(() => root.render(<Probe query={query} />));
   act(() => vi.advanceTimersByTime(180));
   expect(latest!.entries.map((entry) => entry.number)).toEqual([number]);
+});
+
+it("keeps ordering unlocked through the final environment response and resets after clearing", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  const registry = AtomRegistry.make();
+  const envA = EnvironmentId.make("env-a");
+  const envB = EnvironmentId.make("env-b");
+  const projectA = ProjectId.make("proj-a");
+  const projectB = ProjectId.make("proj-b");
+  const atomA = Atom.make(
+    AsyncResult.success({
+      matches: [
+        {
+          threadId: ThreadId.make("a-weak"),
+          projectId: projectA,
+          source: "assistant" as const,
+          snippet: "redis",
+          messageCreatedAt: "2026-10-01T00:00:00.000Z",
+        },
+      ],
+    }),
+  ).pipe(Atom.keepAlive);
+  const atomB = Atom.make<AsyncResult.AsyncResult<OrchestrationSearchThreadsResult, Error>>(
+    AsyncResult.initial(true),
+  ).pipe(Atom.keepAlive);
+  mocks.threadSearch.mockImplementation(({ environmentId }: { environmentId: EnvironmentId }) =>
+    environmentId === envA ? atomA : atomB,
+  );
+  const root = createRoot(document.createElement("div"));
+  using _cleanup = {
+    [Symbol.dispose]() {
+      act(() => root.unmount());
+      registry.dispose();
+      vi.useRealTimers();
+    },
+  };
+  let latestSearch: ReturnType<typeof useThreadSearch> | null = null;
+  let latestOrder: ShownOrder | null = null;
+  function Probe({ query }: { readonly query: string }) {
+    const search = useThreadSearch([envA, envB], query);
+    const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
+    // Rank envB ahead of envA to verify the final response can take slot 0 before locking.
+    const ranked = [...search.matches]
+      .sort((left, right) => right.environmentId.localeCompare(left.environmentId))
+      .map((match) => `${match.environmentId}:${match.threadId}`);
+    const order = nextShownOrder(shownOrder, search.query, ranked, 1, {
+      locked: search.isSettled,
+    });
+    if (order !== shownOrder) setShownOrder(order);
+    useLayoutEffect(() => {
+      latestSearch = search;
+      latestOrder = order;
+    });
+    return null;
+  }
+  const render = (query: string) =>
+    act(() =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <Probe query={query} />
+        </RegistryContext.Provider>,
+      ),
+    );
+
+  // Mount empty, then type "redis": after the 180ms multi-env debounce, Env A answers while Env B is still loading.
+  render("");
+  render("redis");
+  act(() => vi.advanceTimersByTime(180));
+  expect(latestSearch!.isSettled).toBe(false);
+  expect(latestOrder!.keys.slice(0, latestOrder!.shown)).toEqual(["env-a:a-weak"]);
+
+  // Env B answers 80ms later (inside the 250ms settle window, flipping isLoading -> false):
+  // final render stays unlocked so Env B takes slot 0.
+  act(() => vi.advanceTimersByTime(80));
+  act(() => {
+    registry.set(
+      atomB,
+      AsyncResult.success({
+        matches: [
+          {
+            threadId: ThreadId.make("b-strong"),
+            projectId: projectB,
+            source: "user",
+            snippet: "redis",
+            messageCreatedAt: "2026-10-02T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+  });
+  expect(latestOrder!.keys.slice(0, latestOrder!.shown)).toEqual(["env-b:b-strong"]);
+  // One macrotask later, order locks.
+  act(() => vi.advanceTimersByTime(0));
+  expect(latestSearch!.isSettled).toBe(true);
+
+  // Clearing and retyping the exact same query starts unlocked again and locks after the 250ms settle window.
+  act(() => {
+    registry.set(atomB, AsyncResult.initial(true));
+  });
+  render("");
+  render("redis");
+  act(() => vi.advanceTimersByTime(180));
+  expect(latestSearch!.isSettled).toBe(false);
+  act(() => vi.advanceTimersByTime(250));
+  expect(latestSearch!.isSettled).toBe(true);
 });
