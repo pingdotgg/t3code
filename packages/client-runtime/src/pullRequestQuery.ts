@@ -89,7 +89,7 @@ export function parsePullRequestQuery(raw: string): {
         continue;
       }
       case "author": {
-        if (negated) break;
+        if (negated) continue;
         const login = boundedText(value, MAX_QUALIFIER_LENGTH);
         if (author === undefined) author = login;
         else if (author === null || authorKey(author) !== authorKey(login)) author = null;
@@ -101,19 +101,16 @@ export function parsePullRequestQuery(raw: string): {
         continue;
       case "review": {
         const key = value.toLowerCase();
-        const decision =
-          !negated && Object.hasOwn(REVIEW_VALUES, key) ? REVIEW_VALUES[key] : undefined;
-        if (decision === undefined) break;
-        review = decision;
+        if (!Object.hasOwn(REVIEW_VALUES, key)) break;
+        // The list has no "not" for a scalar filter, so a negated one is dropped, not searched.
+        if (!negated) review = REVIEW_VALUES[key];
         continue;
       }
       case "status":
       case "checks": {
         const key = value.toLowerCase();
-        const state =
-          !negated && Object.hasOwn(CHECKS_VALUES, key) ? CHECKS_VALUES[key] : undefined;
-        if (state === undefined) break;
-        checks = state;
+        if (!Object.hasOwn(CHECKS_VALUES, key)) break;
+        if (!negated) checks = CHECKS_VALUES[key];
         continue;
       }
       // GitHub's own scope qualifier; only is:draft maps to a filter.

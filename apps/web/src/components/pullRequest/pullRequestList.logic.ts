@@ -74,6 +74,14 @@ function normalize(value: string | null | undefined): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+// Folding alone composes a stored "cafe\u0301" into "café", which "cafe" no longer reaches.
+function filterQueryMatcher(query: string): (value: string) => boolean {
+  const plain = query.trim().toLowerCase();
+  const folded = foldPullRequestCompletionSearch(query.trim());
+  return (value) =>
+    value.toLowerCase().includes(plain) || foldPullRequestCompletionSearch(value).includes(folded);
+}
+
 export function pullRequestLabelColor(color: string | null): string | null {
   const hex = color?.trim().replace(/^#/, "") ?? "";
   return /^[0-9a-fA-F]{6}$/.test(hex) ? `#${hex}` : null;
@@ -140,12 +148,9 @@ export function pullRequestAuthorChoices(
   hosted: ReadonlyArray<PullRequestActor>,
   query: string,
 ): ReadonlyArray<PullRequestAuthorFacet> {
-  const needle = normalize(query);
+  const matches = filterQueryMatcher(query);
   const loaded = facets.filter(
-    (facet) =>
-      needle === null ||
-      facet.actor.login.toLowerCase().includes(needle) ||
-      facet.actor.name?.toLowerCase().includes(needle),
+    (facet) => matches(facet.actor.login) || matches(facet.actor.name ?? ""),
   );
   const known = new Map(facets.map((facet) => [normalize(facet.actor.login), facet]));
   const seen = new Set(loaded.map((facet) => normalize(facet.actor.login)));
@@ -261,10 +266,8 @@ export function pullRequestLabelChoices(
   hosted: ReadonlyArray<PullRequestLabel>,
   query: string,
 ): ReadonlyArray<PullRequestLabelFacet> {
-  const needle = normalize(query);
-  const loaded = facets.filter(
-    (facet) => needle === null || facet.name.toLowerCase().includes(needle),
-  );
+  const matches = filterQueryMatcher(query);
+  const loaded = facets.filter((facet) => matches(facet.name));
   const known = new Map(facets.map((facet) => [normalize(facet.name), facet]));
   const seen = new Set(loaded.map((facet) => normalize(facet.name)));
   const added: PullRequestLabelFacet[] = [];

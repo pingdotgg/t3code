@@ -10,7 +10,13 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { useLocation, useParams, useRouter, type AnyRouter } from "@tanstack/react-router";
+import {
+  useLocation,
+  useMatches,
+  useParams,
+  useRouter,
+  type AnyRouter,
+} from "@tanstack/react-router";
 import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
 
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
@@ -591,20 +597,23 @@ export function AppSidebarLayout({
   }));
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
-  const pathname = useLocation({ select: (location) => location.pathname });
   // Each chat suppresses its own panels (SurfaceHost). A flip here on a chat switch would
   // re-render every mounted chat twice and restyle the shell, whose eased sizes stay put.
   const onChatRoute = useParams({
     strict: false,
     select: (params) => resolveThreadRouteTarget(params) !== null,
   });
+  // The rendered route, not the location: a navigation moves the location one commit before
+  // its route renders, and suppressing from there rendered the outgoing thread once more.
+  const renderedPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
   const pagePanelAnimationsSuppressed = usePanelNavigationSuppression(
-    onChatRoute ? "chat" : pathname,
+    onChatRoute ? "chat" : renderedPathname,
+    panelAnimationsActive,
   );
   const routePanelAnimationsActive = panelAnimationsActive && !pagePanelAnimationsSuppressed;
   const isOnDesignSystem =
     DesignSystemSidebarNav !== null &&
-    (pathname === "/design-system" || pathname.startsWith("/design-system/"));
+    (renderedPathname === "/design-system" || renderedPathname.startsWith("/design-system/"));
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
