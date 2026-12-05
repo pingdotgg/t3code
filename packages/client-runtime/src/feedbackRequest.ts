@@ -2,6 +2,14 @@ import { mFallback, msg, plural, part as gtPart, select } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { AgentFeedbackPreview, OrchestrationV2TurnItem } from "@t3tools/contracts";
 
+const FEEDBACK_PROMPT =
+  "Help me prepare feedback for the T3 team about this thread. Ask what I want to report if it is unclear, then show the feedback approval card so I can review the scrubbed preview before sending.";
+
+export function appendT3FeedbackPrompt(draft: string): string {
+  if (draft.includes(FEEDBACK_PROMPT)) return draft;
+  return `${draft}${draft.length > 0 ? "\n\n" : ""}${FEEDBACK_PROMPT}`;
+}
+
 export type FeedbackRequestItem = Extract<
   OrchestrationV2TurnItem,
   { readonly type: "feedback_request" }

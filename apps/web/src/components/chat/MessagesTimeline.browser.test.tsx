@@ -2685,6 +2685,49 @@ describe("MessagesTimeline agent messages", () => {
   });
 });
 
+describe("MessagesTimeline feedback", () => {
+  it("prepares feedback only beside the latest completed response", async () => {
+    const earlierRunId = RunId.make("earlier-failed-run");
+    const latestRunId = RunId.make("latest-completed-run");
+    const entries = [
+      message("Earlier partial response", { role: "assistant", runId: earlierRunId }, "earlier"),
+      message("Latest completed response", { role: "assistant", runId: latestRunId }, "latest"),
+    ];
+    const onPrepareFeedback = vi.fn();
+    const props = {
+      ...baseProps(),
+      onPrepareFeedback,
+      latestRun: {
+        runId: latestRunId,
+        status: "completed" as const,
+        startedAt: CREATED_AT,
+        completedAt: CREATED_AT,
+      },
+    };
+    await using screen = await renderTimeline(entries, props);
+    await vi.waitFor(() => {
+      expect(screen.text()).toContain("Earlier partial response");
+      expect(screen.buttons("Prepare T3 feedback")).toHaveLength(1);
+      expect(
+        screen
+          .button("Prepare T3 feedback")
+          .closest("[data-message-id]")
+          ?.getAttribute("data-message-id"),
+      ).toBe("latest");
+    });
+    await click(screen.button("Prepare T3 feedback"));
+    expect(onPrepareFeedback).toHaveBeenCalledOnce();
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={entries}
+        latestRun={{ ...props.latestRun, status: "failed" }}
+      />,
+    );
+    await vi.waitFor(() => expect(screen.buttons("Prepare T3 feedback")).toHaveLength(0));
+  });
+});
+
 describe("MessagesTimeline attachments", () => {
   const annotation = {
     version: 1 as const,

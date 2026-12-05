@@ -1,12 +1,22 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  appendT3FeedbackPrompt,
   feedbackConversationHint,
   feedbackPreviewFields,
   feedbackRequestDisplay,
   feedbackTraceLines,
   feedbackTraceSummary,
 } from "./feedbackRequest.ts";
+
+describe("preparing T3 feedback", () => {
+  it("preserves the draft and does not duplicate the request", () => {
+    const draft = "The thread search missed my branch.\n";
+    const prepared = appendT3FeedbackPrompt(draft);
+    expect(prepared).toBe(`${draft}\n\n${appendT3FeedbackPrompt("")}`);
+    expect(appendT3FeedbackPrompt(prepared)).toBe(prepared);
+  });
+});
 
 describe("feedbackRequestDisplay", () => {
   it("lets only the thread that asked answer, and names how each card ended", () => {
