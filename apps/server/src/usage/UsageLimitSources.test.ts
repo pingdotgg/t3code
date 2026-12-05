@@ -512,6 +512,7 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
               cooldownResetAt: () => Effect.succeed(null),
             }),
           ),
+          Layer.provide(ServerSettings.layerTest({})),
         ),
       ),
     );
@@ -560,6 +561,16 @@ it.each([
   {
     name: "an unreadable retry time is not guessed",
     cooldowns: [[cooling("soon")], [cooling(at(2))]],
+    expected: null,
+  },
+  {
+    name: "a cooldown about to end resumes after a short floor",
+    cooldowns: [[cooling(new Date(NOW + 2_000).toISOString())], [cooling(at(1))]],
+    expected: new Date(NOW + 10_000).toISOString(),
+  },
+  {
+    name: "a hub that nulls an account's cooldowns leaves it free",
+    cooldowns: [null, [cooling(at(1))]],
     expected: null,
   },
   {
@@ -616,6 +627,7 @@ it.effect("the reset fallback asks the hub's cooldowns only when usage windows n
                 }),
             }),
           ),
+          Layer.provide(ServerSettings.layerTest({})),
         ),
       ),
     );
@@ -625,4 +637,89 @@ it.effect("the reset fallback asks the hub's cooldowns only when usage windows n
     expect(yield* lookup).toBe(at(0.25));
     expect(asked).toEqual(["claude-x"]);
   }),
+);
+
+it.effect(
+  "reads the cooldowns of the configured hub at the endpoint with its management key",
+  () => {
+    const authorizations = new Set<string | undefined>();
+    let secondAccountCooling = true;
+    const client = HttpClient.make((request, url) =>
+      Effect.sync(() => {
+        authorizations.add(request.headers.authorization);
+        const files = [
+          {
+            id: "a.json",
+            auth_index: "a",
+            provider: "claude",
+            cooldowns: [{ scope: "credential", reason: "credential_quota", retry_at: at(1) }],
+          },
+          {
+            id: "b.json",
+            auth_index: "b",
+            provider: "claude",
+            cooldowns: secondAccountCooling
+              ? [{ scope: "model", model_key: "claude-x", reason: "quota", retry_at: at(2) }]
+              : null,
+          },
+        ];
+        const body = url.pathname.endsWith("/auth-files")
+          ? { files }
+          : url.pathname.endsWith("/api-call")
+            ? {
+                status_code: 200,
+                body: JSON.stringify({ five_hour: { utilization: 12, resets_at: at(4) } }),
+              }
+            : null;
+        return HttpClientResponse.fromWeb(
+          request,
+          body === null ? Response.json({}, { status: 404 }) : Response.json(body),
+        );
+      }),
+    );
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const sources = yield* UsageLimitSources.make;
+      yield* sources.refresh;
+      const claude = ProviderDriverKind.make("claudeAgent");
+      expect(yield* sources.cooldownResetAt("http://hub.test:8317", claude, "claude-x")).toBe(
+        at(1),
+      );
+      expect(
+        yield* sources.cooldownResetAt("http://elsewhere.test", claude, "claude-x"),
+      ).toBeNull();
+      secondAccountCooling = false;
+      expect(yield* sources.cooldownResetAt("http://hub.test:8317", claude, "claude-x")).toBeNull();
+      expect([...authorizations]).toEqual(["Bearer hub-key"]);
+    }).pipe(
+      Effect.provide([
+        Layer.succeed(SecretResolver.SecretResolver, {
+          label: (provider) => Effect.succeed(provider),
+          read: (references) => Effect.succeed(references.map(() => undefined)),
+          invalidate: () => Effect.void,
+        }),
+        ServerSettings.layerTest({
+          usageLimitSources: {
+            [UsageLimitSourceId.make("hub")]: {
+              kind: "cliproxy",
+              url: "http://hub.test:8317",
+              managementKey: "hub-key",
+              enabled: true,
+            },
+            [UsageLimitSourceId.make("disabled-hub")]: {
+              kind: "cliproxy",
+              url: "http://hub.test:8317",
+              managementKey: "other-key",
+              enabled: false,
+            },
+          },
+        }),
+        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+          shouldRunScopeWork: () => Effect.succeed(false),
+        }),
+        Layer.succeed(HttpClient.HttpClient, client),
+        NodeCrypto.layer,
+      ]),
+    );
+  },
 );

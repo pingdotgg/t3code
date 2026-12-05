@@ -57,6 +57,10 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type { ServerProvider } from "@t3tools/contracts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
+  CHATGPT_USAGE_LIMIT_CODE,
+  CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
+} from "@t3tools/shared/usageLimits";
+import {
   makeProviderEventRoutingState,
   type ProviderEventRouteIdentity,
   routeProviderEvent,
@@ -347,13 +351,16 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
             hubLookups.push([driver, endpoint, model]);
             return "2026-11-13T18:00:00.000Z";
           }),
+        autoResume: Effect.succeed(false),
       }),
     );
   }),
 );
 
-it.effect("backs off a usage limit with no reset by consecutive limited resumes", () =>
-  Effect.gen(function* () {
+it.effect("backs off a usage limit with no reset by consecutive limited resumes", () => {
+  let autoResume = true;
+  let terminals = 0;
+  return Effect.gen(function* () {
     const now = yield* DateTime.now;
     const eventSink = yield* EventSink.EventSinkV2;
     const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
@@ -419,7 +426,7 @@ it.effect("backs off a usage limit with no reset by consecutive limited resumes"
           providerThreadId,
           providerTurnId: idAllocator.derive.providerTurn({
             driver: CODEX_DRIVER,
-            nativeTurnId: `${runId}:${failure.class}:${failure.resetAt ?? "none"}`,
+            nativeTurnId: `${runId}:${(terminals += 1)}`,
           }),
           runOrdinal: 1,
           failureItemOrdinal: 1,
@@ -443,8 +450,21 @@ it.effect("backs off a usage limit with no reset by consecutive limited resumes"
       yield* terminalResetAt(runIds[0]!, { class: "provider_error", message: "Failed." }),
       null,
     );
-  }).pipe(Effect.provide(layerTest)),
-);
+    // Only a person can raise a ChatGPT sharing cap.
+    for (const code of [CHATGPT_USAGE_LIMIT_CODE, CHATGPT_WORKSPACE_USAGE_LIMIT_CODE]) {
+      assert.equal(yield* terminalResetAt(runIds[0]!, { ...limited, code }), null);
+    }
+    // Without Auto-resume nothing retries, so no time is guessed.
+    autoResume = false;
+    assert.equal(yield* terminalResetAt(runIds[0]!, limited), null);
+  }).pipe(
+    Effect.provide(layerTest),
+    Effect.provideService(UsageLimitResetFallback, {
+      resetAt: () => Effect.succeed(null),
+      autoResume: Effect.sync(() => autoResume),
+    }),
+  );
+});
 
 it.effect("records accepted billed turn usage once without billing the context window", () => {
   const recorded: Array<ProviderUsageAnalytics.ProviderTurnReport> = [];

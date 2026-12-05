@@ -12,7 +12,7 @@ import {
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import { hubRoutes } from "@t3tools/shared/usageLimits";
+import { hubModelIds, hubRoutes } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -275,19 +275,15 @@ export const make = Effect.gen(function* () {
   const cooldownResetAt = Effect.fn("UsageLimitSources.cooldownResetAt")(
     function* (endpoint: string, driver: ProviderDriverKind, model: string | null) {
       const settings = yield* settingsService.getSettings;
-      const current = yield* Ref.get(stateRef);
+      const atEndpoint = (yield* Ref.get(stateRef)).filter((source) => source.origin === endpoint);
       const hubs = yield* Effect.forEach(
-        Object.entries(settings.usageLimitSources).filter(
-          ([, config]) =>
-            config.enabled &&
-            config.kind === "cliproxy" &&
-            URL.parse(config.url)?.origin === endpoint,
-        ),
-        ([id, config]) =>
+        atEndpoint,
+        (snapshot) =>
           Effect.gen(function* () {
-            const snapshot = current.find((source) => source.id === id);
+            const config = settings.usageLimitSources[snapshot.id];
+            if (!config?.enabled || config.kind !== "cliproxy") return null;
             const managementKey = yield* readManagementKey(config);
-            if (!snapshot || managementKey.length === 0) return null;
+            if (managementKey.length === 0) return null;
             const cooldowns = yield* api.cooldowns({ url: config.url, managementKey });
             return { snapshot, cooldowns };
           }),
@@ -395,8 +391,7 @@ export function hubPoolCooldownResetAt(
   model: string | null,
   now: number,
 ): string | null {
-  const full = model?.replace(/\[1m\]$/i, "");
-  const base = full?.replace(/\([^)]*\)$/, "");
+  const { full, base } = hubModelIds(model);
   const routes = hubRoutes(
     hubs.map((hub) => hub.snapshot),
     driver,
@@ -409,7 +404,7 @@ export function hubPoolCooldownResetAt(
         (cooldown) =>
           cooldown.scope === "credential" ||
           (cooldown.scope === "model" &&
-            cooldown.model_key !== undefined &&
+            cooldown.model_key != null &&
             (cooldown.model_key === full || cooldown.model_key === base)),
       );
       const retries = blocking.map((cooldown) => Date.parse(cooldown.retry_at ?? ""));
@@ -420,8 +415,14 @@ export function hubPoolCooldownResetAt(
       earliest = earliest === null ? freeAt : Math.min(earliest, freeAt);
     }
   }
-  return earliest === null ? null : DateTime.formatIso(DateTime.makeUnsafe(earliest));
+  // The failed run is stamped complete after this lookup, and a reset at or before that stamp
+  // never arms recovery; a cooldown about to end resumes a few seconds late instead.
+  return earliest === null
+    ? null
+    : DateTime.formatIso(DateTime.makeUnsafe(Math.max(earliest, now + COOLDOWN_RESUME_FLOOR_MS)));
 }
+
+const COOLDOWN_RESUME_FLOOR_MS = 10_000;
 
 export class UsageLimitResetFallback extends Context.Reference<{
   readonly resetAt: (
@@ -429,15 +430,22 @@ export class UsageLimitResetFallback extends Context.Reference<{
     endpoint: string,
     model: string | null,
   ) => Effect.Effect<string | null>;
+  /** Whether limited threads resume on their own, which is what a guessed retry time is for. */
+  readonly autoResume: Effect.Effect<boolean>;
 }>("t3/usage/UsageLimitResetFallback", {
-  defaultValue: () => ({ resetAt: () => Effect.succeed(null) }),
+  defaultValue: () => ({ resetAt: () => Effect.succeed(null), autoResume: Effect.succeed(false) }),
 }) {}
 
 export const layerResetFallback = Layer.effect(
   UsageLimitResetFallback,
   Effect.gen(function* () {
     const sources = yield* UsageLimitSources;
+    const settings = yield* Settings.ServerSettingsService;
     return {
+      autoResume: settings.getSettings.pipe(
+        Effect.map((current) => current.autoResumeLimitedThreads),
+        Effect.orElseSucceed(() => false),
+      ),
       resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* (driver, endpoint, model) {
         // Only the hub at the instance's endpoint serves its turns.
         const atEndpoint = Effect.map(sources.current, (current) =>

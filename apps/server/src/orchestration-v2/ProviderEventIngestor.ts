@@ -29,6 +29,10 @@ import * as SqlError from "effect/sql/SqlError";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
+  CHATGPT_USAGE_LIMIT_CODE,
+  CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
+} from "@t3tools/shared/usageLimits";
+import {
   ProviderTurnAnalytics,
   type ProviderTurnAnalyticsContext,
 } from "../telemetry/ProviderUsageAnalytics.ts";
@@ -237,6 +241,11 @@ function compactUndefined<T extends Record<string, unknown>>(record: T): T {
 }
 
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
+
+const SHARING_CAP_CODES = new Set<string>([
+  CHATGPT_USAGE_LIMIT_CODE,
+  CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
+]);
 
 /** Waits before retrying a usage limit that reported no reset, by consecutive limited resumes. */
 const USAGE_LIMIT_BACKOFF = [
@@ -729,14 +738,14 @@ export const layer: Layer.Layer<
               const reported = (yield* agentScope.oomKilled(input.threadId))
                 ? { ...input.event.failure, message: "Killed: out of memory.", code: "oom_kill" }
                 : input.event.failure;
+              const unreset = reported.class === "usage_limit" && reported.resetAt == null;
               // A proxied CLI can drop the reset time; the hub still knows when its pool refills.
-              const endpoint =
-                reported.class === "usage_limit" && reported.resetAt == null
-                  ? (yield* Effect.flatMap(
-                      instances.getInstance(input.providerInstanceId),
-                      (instance) => instance?.snapshot.getSnapshot ?? Effect.undefined,
-                    ))?.auth.endpoint
-                  : undefined;
+              const endpoint = unreset
+                ? (yield* Effect.flatMap(
+                    instances.getInstance(input.providerInstanceId),
+                    (instance) => instance?.snapshot.getSnapshot ?? Effect.undefined,
+                  ))?.auth.endpoint
+                : undefined;
               const hubResetAt =
                 endpoint === undefined
                   ? null
@@ -758,10 +767,13 @@ export const layer: Layer.Layer<
                         usageLimitResets.resetAt(input.event.driver, endpoint, model),
                       ),
                     );
-              // With no reset anywhere, retry on a backoff that grows with each limited auto-resume.
+              // With no reset anywhere, Auto-resume retries on a backoff that grows with each
+              // limited resume. Sharing caps lift only when a person raises them.
               const resetAt =
                 hubResetAt ??
-                (reported.class === "usage_limit" && reported.resetAt == null
+                (unreset &&
+                !SHARING_CAP_CODES.has(reported.code ?? "") &&
+                (yield* usageLimitResets.autoResume)
                   ? yield* usageLimitBackoffResetAt(input.threadId, input.runId, occurredAt)
                   : null);
               const failure = resetAt === null ? reported : { ...reported, resetAt };

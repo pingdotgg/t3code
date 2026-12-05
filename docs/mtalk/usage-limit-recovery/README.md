@@ -23,17 +23,20 @@ A recovery ladder in the provider-event ingestor, for any `usage_limit` failure 
 
 1. Reset reported by the provider, or a spent usage window on every routed hub account (existing).
 2. The hub's own cooldowns (`/v0/management/auth-files` → `cooldowns[].retry_at`). The pool refills when the first routed account clears all of its credential cooldowns and its cooldowns for this model. If a routed account has no live cooldown, nothing is inferred.
-3. Backoff: 5, 15, 30, then 60 minutes, stepping up with each auto-resumed run that hits a limit again (`usageLimitContinuationOfRunId` chain). A user's own send starts over at 5 minutes.
+3. Backoff, only while Auto-resume is on: 5, 15, 30, then 60 minutes, stepping up with each auto-resumed run that hits a limit again (`usageLimitContinuationOfRunId` chain). A user's own send starts over at 5 minutes. With Auto-resume off nothing retries, so no time is guessed and the thread keeps "retry manually". ChatGPT sharing caps never get a backoff: only a person can raise them.
 
-Any `503 auth_unavailable: no auth available` from the hub counts as a usage limit, whatever the "last upstream error" says, because that text can come from a different account than the one that will recover first. Option considered: only `rate_limit_error`. That leaves mixed pools stuck; with the backoff, a pool blocked for another reason retries at most hourly, and the hub refuses those retries without calling Anthropic.
+A cooldown that ends within 10 seconds is pushed to 10 seconds out: the failed run is stamped complete after the lookup, and a reset at or before that stamp would never arm.
 
-The backoff applies to every provider's usage limits without a reset, so no limited thread is left on "retry manually" while Auto-resume is on. Codex hub error parsing and new UI were out of scope.
+Any `503 auth_unavailable: no auth available` from the hub counts as a usage limit, whatever the "last upstream error" says, because that text can come from a different account than the one that will recover first. Option considered: only `rate_limit_error`. That leaves mixed pools stuck; with the backoff, a pool blocked for another reason retries at most hourly. The trade-off: the thread shows "Usage limit reached", not the hub's text, which names the last upstream error.
+
+The backoff applies to every provider's usage limits without a reset, so no limited thread is left on "retry manually" while Auto-resume is on. It has no end: a limit that never reports a reset is retried hourly until it clears or someone stops it. Codex hub error parsing and new UI were out of scope.
 
 ## Implementation
 
 - `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` — classifies the hub's 503 as a retryable `usage_limit`.
 - `apps/server/src/usage/cliproxyApi.ts` — reads each account's cooldowns, decoded apart from the usage read so a shape change there cannot break it.
 - `apps/server/src/usage/UsageLimitSources.ts` — `hubPoolCooldownResetAt`, called after the usage-window lookup.
-- `apps/server/src/orchestration-v2/ProviderEventIngestor.ts` — the backoff step.
+- `apps/server/src/orchestration-v2/ProviderEventIngestor.ts` — the backoff step, gated on Auto-resume through `UsageLimitResetFallback.autoResume`.
+- `packages/shared/src/usageLimits.ts` — `hubModelIds`, the one rule for the model ids a hub routes by.
 
 These touch upstream files and fit upstream's design, so they are candidates to offer back on #26574.

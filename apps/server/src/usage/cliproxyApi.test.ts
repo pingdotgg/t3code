@@ -56,7 +56,7 @@ function fixture(
       disabled?: boolean;
       project_id?: string;
       id_token?: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
-      cooldowns?: ReadonlyArray<Record<string, unknown>>;
+      cooldowns?: ReadonlyArray<Record<string, unknown>> | null;
     }>;
     upstream?: (request: RequestBody) => { status: number; body: unknown };
     cooldownStatus?: number;
@@ -275,6 +275,8 @@ describe("CLIProxyAPI built-in management API", () => {
           { id: "limited.json", auth_index: "a", provider: "claude", cooldowns: [quota, model] },
           { id: "free.json", auth_index: "b", provider: "claude", cooldowns: [] },
           { id: "older-hub.json", auth_index: "c", provider: "claude" },
+          // Hubs in home mode write null in place of the list.
+          { id: "home-mode.json", auth_index: "d", provider: "claude", cooldowns: null },
         ],
       });
       const cooldowns = yield* (yield* test.api).cooldowns(config);
@@ -288,6 +290,7 @@ describe("CLIProxyAPI built-in management API", () => {
         ],
         ["free.json", []],
         ["older-hub.json", null],
+        ["home-mode.json", null],
       ]);
     }),
   );
