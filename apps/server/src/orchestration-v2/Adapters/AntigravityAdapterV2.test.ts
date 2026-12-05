@@ -4427,6 +4427,7 @@ describe("AntigravityAdapterV2 silent ADC drop recovery", () => {
       };
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
       let runtimeOrdinal = 0;
+      let promptCount = 0;
       const promptRuntimes: Array<number> = [];
       const resumeIds: Array<string | undefined> = [];
       const instanceId = ProviderInstanceId.make("antigravity-adc-drop-test");
@@ -4459,11 +4460,25 @@ describe("AntigravityAdapterV2 silent ADC drop recovery", () => {
                 }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
               prompt: () =>
                 Effect.gen(function* () {
+                  promptCount += 1;
                   promptRuntimes.push(currentRuntime);
-                  appendStep(14, 3, `Prompt on runtime ${currentRuntime}`);
-                  // Simulate agy's 60m ADC OAuth failure on runtime 1: only USER_INPUT is
-                  // recorded and session/prompt resolves cleanly with no output or usage.
-                  if (currentRuntime === 1) {
+                  appendStep(14, 3, `Prompt ${promptCount} on runtime ${currentRuntime}`);
+                  // A local slash reply emits text with only USER_INPUT and no usage; it must not trip silent-drop detection.
+                  if (promptCount === 1) {
+                    yield* sessionUpdate!(
+                      normalizeAntigravitySessionUpdate({
+                        sessionId: "mock-session-1",
+                        update: {
+                          sessionUpdate: "agent_message_chunk",
+                          content: { type: "text", text: "Local reply" },
+                        },
+                      }),
+                    );
+                    return { stopReason: "end_turn" as const };
+                  }
+                  // Simulate agy's 60m ADC OAuth failure: only USER_INPUT is recorded and
+                  // session/prompt resolves cleanly with no output or usage.
+                  if (promptCount === 2) {
                     return { stopReason: "end_turn" as const };
                   }
                   yield* sessionUpdate!(
@@ -4561,25 +4576,32 @@ describe("AntigravityAdapterV2 silent ADC drop recovery", () => {
           return events.at(-1);
         });
 
-      // Turn 1 hits the silent drop on runtime 1 and fails with a retryable provider error.
-      const firstTerminal = yield* runTurn(1);
-      assert.equal(firstTerminal?.type, "turn.terminal");
-      assert.equal(firstTerminal?.type === "turn.terminal" ? firstTerminal.status : null, "failed");
+      const localReplyTerminal = yield* runTurn(1);
       assert.equal(
-        firstTerminal?.type === "turn.terminal" && firstTerminal.status === "failed"
-          ? firstTerminal.failure.retryable
+        localReplyTerminal?.type === "turn.terminal" ? localReplyTerminal.status : null,
+        "completed",
+      );
+
+      const silentDropTerminal = yield* runTurn(2);
+      assert.equal(silentDropTerminal?.type, "turn.terminal");
+      assert.equal(
+        silentDropTerminal?.type === "turn.terminal" ? silentDropTerminal.status : null,
+        "failed",
+      );
+      assert.equal(
+        silentDropTerminal?.type === "turn.terminal" && silentDropTerminal.status === "failed"
+          ? silentDropTerminal.failure.retryable
           : null,
         true,
       );
 
-      // Turn 2 automatically restarts onto runtime 2 (resuming mock-session-1) and succeeds.
-      const secondTerminal = yield* runTurn(2);
+      const recoveredTerminal = yield* runTurn(3);
       assert.equal(
-        secondTerminal?.type === "turn.terminal" ? secondTerminal.status : null,
+        recoveredTerminal?.type === "turn.terminal" ? recoveredTerminal.status : null,
         "completed",
       );
 
-      assert.deepEqual(promptRuntimes, [1, 2]);
+      assert.deepEqual(promptRuntimes, [1, 1, 2]);
       assert.deepEqual(resumeIds, [undefined, "mock-session-1"]);
     }).pipe(Effect.provide(layerSession)),
   );

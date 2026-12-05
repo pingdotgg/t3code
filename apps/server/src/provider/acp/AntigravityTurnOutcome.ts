@@ -85,6 +85,7 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
+  readonly onlyUserInput: boolean;
 }
 
 class AntigravitySessionLogError extends Schema.TaggedError<AntigravitySessionLogError>()(
@@ -140,11 +141,17 @@ const lastStepAfter =
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+    const onlyUserInput =
+      row.type === USER_INPUT_STEP_TYPE &&
+      database
+        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type != ? LIMIT 1")
+        .get(index, USER_INPUT_STEP_TYPE) === undefined;
     return {
       type: row.type,
       status: typeof row.status === "number" ? row.status : null,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
       reachedModel,
+      onlyUserInput,
     };
   };
 
@@ -237,7 +244,7 @@ function turnFailure(
     options?.receivedOutput !== true &&
     stopReason === "end_turn" &&
     result.usage == null &&
-    step?.type === USER_INPUT_STEP_TYPE &&
+    step?.onlyUserInput === true &&
     !step.reachedModel
   ) {
     return reusable(

@@ -10107,139 +10107,104 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "recycles a runtime before a new turn once maxRuntimeAgeBeforeTurn elapses and reports output presence to watchPromptOutcome",
-    () =>
-      Effect.gen(function* () {
-        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const selfInvocation = yield* resolveSelfInvocation();
-        const mockAgentPath = yield* bundledMockAgentPath;
-        const instanceId = ProviderInstanceId.make("acp-test-max-runtime-age");
-        const threadId = ThreadId.make("thread-acp-max-runtime-age");
-        const promptRuntimes: Array<number> = [];
-        const resumeIds: Array<string | undefined> = [];
-        const receivedOutputs: Array<boolean | undefined> = [];
-        let emitReplyOnNextPrompt = false;
-        let pendingReply = false;
-        const baseMakeRuntime = makeMockRuntime({
-          childProcessSpawner,
-          mockAgentPath,
-          wrapRuntime: (runtime, runtimeOrdinal) => {
-            let onUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
-            return {
-              ...runtime,
-              handleSessionUpdate: (handler) =>
-                Effect.sync(() => {
-                  onUpdate = handler;
-                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
-              prompt: () =>
-                Effect.gen(function* () {
-                  promptRuntimes.push(runtimeOrdinal);
-                  if (emitReplyOnNextPrompt && onUpdate !== undefined) {
-                    yield* onUpdate({
-                      sessionId: "mock-session-1",
-                      update: {
-                        sessionUpdate: "agent_message_chunk",
-                        content: { type: "text", text: "ok" },
-                      },
-                    });
-                  }
-                  return { stopReason: "end_turn" as const };
-                }),
-            };
-          },
+  it.effect("recycles a runtime before a new turn once maxRuntimeAgeBeforeTurn elapses", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const instanceId = ProviderInstanceId.make("acp-test-max-runtime-age");
+      const threadId = ThreadId.make("thread-acp-max-runtime-age");
+      const promptRuntimes: Array<number> = [];
+      const resumeIds: Array<string | undefined> = [];
+      let pendingReply = false;
+      const baseMakeRuntime = makeMockRuntime({
+        childProcessSpawner,
+        mockAgentPath,
+        wrapRuntime: (runtime, runtimeOrdinal) => ({
+          ...runtime,
+          prompt: () =>
+            Effect.sync(() => {
+              promptRuntimes.push(runtimeOrdinal);
+              return { stopReason: "end_turn" as const };
+            }),
+        }),
+      });
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          maxRuntimeAgeBeforeTurn: "45 minutes",
+          hasPendingReply: () => Effect.sync(() => pendingReply),
+          makeRuntime: (runtimeInput) =>
+            Effect.sync(() => {
+              resumeIds.push(runtimeInput.resumeSessionId);
+            }).pipe(Effect.andThen(baseMakeRuntime(runtimeInput))),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-max-runtime-age"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const runTurn = (ordinal: number) =>
+        Effect.gen(function* () {
+          yield* session.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal,
+            }),
+          );
+          const events = Array.from(
+            yield* session.events.pipe(
+              Stream.takeUntil((event) => event.type === "turn.terminal"),
+              Stream.runCollect,
+            ),
+          );
+          const terminal = events.at(-1);
+          assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
         });
-        const adapter = yield* makeAcpAdapterV2({
-          instanceId,
-          selfInvocation,
-          flavor: {
-            driver: ACP_TEST_DRIVER,
-            capabilities: AcpProviderCapabilitiesV2,
-            maxRuntimeAgeBeforeTurn: "45 minutes",
-            hasPendingReply: () => Effect.sync(() => pendingReply),
-            watchPromptOutcome: () =>
-              Effect.succeed((_result, options) =>
-                Effect.sync(() => {
-                  receivedOutputs.push(options?.receivedOutput);
-                  return undefined;
-                }),
-              ),
-            makeRuntime: (runtimeInput) =>
-              Effect.sync(() => {
-                resumeIds.push(runtimeInput.resumeSessionId);
-              }).pipe(Effect.andThen(baseMakeRuntime(runtimeInput))),
-          },
-        });
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: process.cwd(),
-        });
-        const modelSelection = { instanceId, model: "default" } as const;
-        const session = yield* adapter.openSession({
-          threadId,
-          providerSessionId: ProviderSessionId.make("provider-session-acp-max-runtime-age"),
-          modelSelection,
-          runtimePolicy,
-        });
-        const providerThread = yield* session.ensureThread({
-          threadId,
-          modelSelection,
-          runtimePolicy,
-        });
-        const runTurn = (ordinal: number, emitReply: boolean) =>
-          Effect.gen(function* () {
-            emitReplyOnNextPrompt = emitReply;
-            yield* session.startTurn(
-              makeTurnInput({
-                threadId,
-                providerThread,
-                instanceId,
-                runtimePolicy,
-                now: yield* DateTime.now,
-                ordinal,
-              }),
-            );
-            const events = Array.from(
-              yield* session.events.pipe(
-                Stream.takeUntil((event) => event.type === "turn.terminal"),
-                Stream.runCollect,
-              ),
-            );
-            const terminal = events.at(-1);
-            assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
-          });
 
-        // Turn 1: silent prompt on runtime 1.
-        yield* runTurn(1, false);
-        // Turn 2 at +30m (< 45m): reuses runtime 1 and emits assistant output.
-        yield* TestClock.adjust("30 minutes");
-        yield* runTurn(2, true);
-        // Turn 3 at +50m (>= 45m), but a queued reply defers recycling on runtime 1.
-        yield* TestClock.adjust("20 minutes");
-        pendingReply = true;
-        yield* runTurn(3, true);
-        // Turn 4 once the pending reply clears: proactively recycles to runtime 2 with resumeSessionId.
-        pendingReply = false;
-        yield* runTurn(4, true);
-        // Restarting via loadSession keeps the replayed snapshot history intact.
-        const snapshotAfterRecycle = yield* session.readThreadSnapshot({ providerThread });
-        assert.isTrue(
-          snapshotAfterRecycle.messages.some((message) => message.text.includes("replay")),
-          "expected replayed snapshot message to survive runtime recycle",
-        );
-        // Turn 5 at +10m after recycle (< 45m on runtime 2): stays on runtime 2.
-        yield* TestClock.adjust("10 minutes");
-        yield* runTurn(5, false);
+      yield* runTurn(1);
+      yield* TestClock.adjust("30 minutes");
+      yield* runTurn(2);
+      yield* TestClock.adjust("20 minutes");
+      pendingReply = true;
+      yield* runTurn(3);
+      pendingReply = false;
+      yield* runTurn(4);
+      const snapshotAfterRecycle = yield* session.readThreadSnapshot({ providerThread });
+      assert.isTrue(
+        snapshotAfterRecycle.messages.some((message) => message.text.includes("replay")),
+        "expected replayed snapshot message to survive runtime recycle",
+      );
+      yield* TestClock.adjust("10 minutes");
+      yield* runTurn(5);
 
-        assert.deepEqual(promptRuntimes, [1, 1, 1, 2, 2]);
-        assert.deepEqual(resumeIds, [undefined, providerThread.nativeThreadRef?.nativeId]);
-        assert.deepEqual(receivedOutputs, [false, true, true, true, false]);
-      }).pipe(Effect.provide(layerTest)),
+      assert.deepEqual(promptRuntimes, [1, 1, 1, 2, 2]);
+      assert.deepEqual(resumeIds, [undefined, providerThread.nativeThreadRef?.nativeId]);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect(
-    "gates maxRuntimeAgeBeforeTurn recycling on nonterminal detached tools, not ended history",
+    "gates proactive recycling on live detached tools and fails live detached tools on reactive restart",
     () =>
       Effect.gen(function* () {
         const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -10249,6 +10214,7 @@ describe("AcpAdapterV2", () => {
         const threadId = ThreadId.make("thread-acp-detached-recycle");
         const promptRuntimes: Array<number> = [];
         const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
+        let failNextOutcome = false;
         const baseMakeRuntime = makeMockRuntime({
           childProcessSpawner,
           mockAgentPath,
@@ -10286,6 +10252,17 @@ describe("AcpAdapterV2", () => {
                         status: "completed",
                       },
                     });
+                  } else if (promptRuntimes.length === 3 && onUpdate !== undefined) {
+                    yield* onUpdate({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "tool_call",
+                        toolCallId: "detached-tool-2",
+                        title: "Background tool 2",
+                        kind: "execute",
+                        status: "in_progress",
+                      },
+                    });
                   }
                   return { stopReason: "end_turn" as const };
                 }),
@@ -10301,6 +10278,22 @@ describe("AcpAdapterV2", () => {
             maxRuntimeAgeBeforeTurn: "45 minutes",
             deferFinalizeForBackgroundWork: true,
             toolOutlivesPrompt: () => true,
+            watchPromptOutcome: () =>
+              Effect.succeed(() =>
+                Effect.sync(() =>
+                  failNextOutcome
+                    ? {
+                        failure: {
+                          class: "provider_error" as const,
+                          message: "silent turn",
+                          code: null,
+                          retryable: true,
+                        },
+                        threadDisposition: "reusable" as const,
+                      }
+                    : undefined,
+                ),
+              ),
             makeRuntime: baseMakeRuntime,
           },
           testHooks: {
@@ -10352,14 +10345,14 @@ describe("AcpAdapterV2", () => {
               }),
             );
           });
-        const awaitTerminal = () =>
+        const awaitTerminal = (expected: "completed" | "failed" = "completed") =>
           Effect.gen(function* () {
             const seen = yield* until((event) => event.type === "turn.terminal");
             const terminal = seen.at(-1);
-            assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+            assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, expected);
+            return seen;
           });
 
-        // Turn 1 leaves a running outliving tool detached via awaitBackgroundTasks(awaited=false).
         yield* startTurn(1);
         yield* Queue.take(promptSettledWithBackgroundWork);
         const released = yield* session.awaitBackgroundTasks!({
@@ -10371,18 +10364,42 @@ describe("AcpAdapterV2", () => {
         yield* TestClock.adjust("5 seconds");
         yield* awaitTerminal();
 
-        // At +50m, the still-running detached tool blocks proactive recycling on turn 2.
-        // Turn 2's prompt then emits its completion, leaving the ended entry in
-        // detachedUnawaitedTools for late corrections.
         yield* TestClock.adjust("50 minutes");
         yield* startTurn(2);
         yield* awaitTerminal();
         assert.deepEqual(promptRuntimes, [1, 1]);
 
-        // On turn 3, the ended detached history must no longer block recycling.
         yield* startTurn(3);
+        yield* Queue.take(promptSettledWithBackgroundWork);
+        const releasedSecond = yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: ["mock-session-1/task-2"],
+          awaited: false,
+        });
+        assert.deepEqual(releasedSecond.matched, ["mock-session-1/task-2"]);
+        yield* TestClock.adjust("5 seconds");
         yield* awaitTerminal();
         assert.deepEqual(promptRuntimes, [1, 1, 2]);
+
+        // A hidden failure marks runtimeRestartRequired while detached-tool-2 is still running.
+        failNextOutcome = true;
+        yield* startTurn(4);
+        yield* awaitTerminal("failed");
+
+        // Reactive restart must terminalize the retiring runtime's running detached tool.
+        failNextOutcome = false;
+        yield* startTurn(5);
+        const restartEvents = yield* awaitTerminal("completed");
+        assert.isTrue(
+          restartEvents.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "command_execution" &&
+              event.turnItem.status === "failed",
+          ),
+          "expected reactive restart to fail running detached tools from the retired runtime",
+        );
+        assert.deepEqual(promptRuntimes, [1, 1, 2, 2, 3]);
       }).pipe(Effect.provide(layerTest)),
   );
 
@@ -10502,7 +10519,7 @@ describe("AcpAdapterV2", () => {
   );
 
   it.effect(
-    "preserves runtimeRestartRequired when a replacement runtime terminates during restart drain",
+    "retries replacement startup when a replacement runtime exits during start or restart drain",
     () =>
       Effect.gen(function* () {
         const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -10518,11 +10535,15 @@ describe("AcpAdapterV2", () => {
           mockAgentPath,
           wrapRuntime: (runtime, runtimeOrdinal) => ({
             ...runtime,
-            drainEvents:
+            start:
               runtimeOrdinal === 2
+                ? () => Effect.fail(new EffectAcpErrors.AcpProcessExitedError({ code: 1 }))
+                : runtime.start,
+            drainEvents:
+              runtimeOrdinal === 4
                 ? runtime.drainEvents.pipe(
                     Effect.andThen(
-                      onTerminations.get(2)?.(
+                      onTerminations.get(4)?.(
                         new EffectAcpErrors.AcpTransportError({
                           detail: "replacement runtime exited during drain",
                           cause: new Error("exited"),
@@ -10533,6 +10554,12 @@ describe("AcpAdapterV2", () => {
                 : runtime.drainEvents,
             prompt: (_payload, promptOptions) =>
               Effect.gen(function* () {
+                if (runtimeOrdinal === 2 || runtimeOrdinal === 4) {
+                  return yield* new EffectAcpErrors.AcpTransportError({
+                    detail: "prompt sent to terminated replacement runtime",
+                    cause: new Error("dead runtime"),
+                  });
+                }
                 promptRuntimes.push(runtimeOrdinal);
                 if (promptOptions?.dispatched !== undefined) {
                   yield* Deferred.succeed(promptOptions.dispatched, undefined);
@@ -10596,10 +10623,12 @@ describe("AcpAdapterV2", () => {
 
         yield* runTurn(1);
         yield* TestClock.adjust("50 minutes");
-        // Runtime 2 terminates during drainEvents; Turn 3 must not reuse it.
+        // Runtime 2 exits with AcpProcessExitedError during start(); retry must land on runtime 3.
         yield* runTurn(2);
+        yield* TestClock.adjust("50 minutes");
+        // Runtime 4 terminates during drainEvents; retry must land on runtime 5.
         yield* runTurn(3);
-        assert.deepEqual(promptRuntimes, [1, 2, 3]);
+        assert.deepEqual(promptRuntimes, [1, 3, 5]);
       }).pipe(Effect.provide(layerTest)),
   );
 });

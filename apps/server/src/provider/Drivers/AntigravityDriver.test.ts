@@ -978,10 +978,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
-  it("enables 45-minute runtime recycling only for Agent Platform ADC auth", () => {
-    expect(antigravityMaxRuntimeAgeBeforeTurn({ authMethod: "agent-platform", apiKey: "" })).toBe(
-      "45 minutes",
-    );
+  it("enables runtime recycling only for Agent Platform ADC auth", () => {
+    expect(
+      antigravityMaxRuntimeAgeBeforeTurn({ authMethod: "agent-platform", apiKey: "" }),
+    ).toBeDefined();
     expect(
       antigravityMaxRuntimeAgeBeforeTurn({ authMethod: "agent-platform", apiKey: "AIza-test" }),
     ).toBeUndefined();

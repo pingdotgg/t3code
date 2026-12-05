@@ -486,6 +486,16 @@ describe("watchAntigravityPromptOutcome", () => {
         ),
       );
       assert.isUndefined(
+        yield* turn(
+          [
+            [ERROR_MESSAGE, new TextEncoder().encode("transient warning")],
+            [USER_INPUT, input],
+          ],
+          { stopReason: "end_turn" },
+          { receivedOutput: false },
+        ),
+      );
+      assert.isUndefined(
         yield* steered(
           [
             [USER_INPUT, input],
