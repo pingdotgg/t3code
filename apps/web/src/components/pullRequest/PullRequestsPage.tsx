@@ -623,10 +623,12 @@ export function PullRequestsPage() {
   // A grown page is read by the list and nothing else: the baseline always asks for one page, so
   // a host with no cursor to continue from — where "more" means asking for a longer page — would
   // have its extra rows thrown away for the ninety-nine the baseline keeps answering with.
+  const activeQuery =
+    sentQuery.length === 0 && sentCursors === null && pageSize === PAGE_SIZE
+      ? baselineQuery
+      : listQuery;
   const answered =
-    (sentQuery.length === 0 && sentCursors === null && pageSize === PAGE_SIZE
-      ? baselineQuery.data
-      : listQuery.data) ??
+    activeQuery.data ??
     (loaded?.scope === scopeKey && loaded.query === sentQuery ? loaded.data : null);
   const carried =
     (sentQuery.length === 0 ? baselineQuery.data : undefined) ??
@@ -1025,7 +1027,7 @@ export function PullRequestsPage() {
     setDetailRefreshToken((token) => token + 1);
   };
   const {
-    hosts,
+    hostEntries,
     displayGroups,
     shownCount,
     hostActionsOf,
@@ -1033,7 +1035,11 @@ export function PullRequestsPage() {
     listedPullRequestsBySurface,
   } = usePullRequestDisplayGroups({
     answered,
+    allHostsAnswered:
+      !sentCursors && !activeQuery.isPending && !activeQuery.error && activeQuery.data !== null,
     host: search.host,
+    hostScopeKey: `${environmentKey}:${scopedProject ? pullRequestProjectKey(scopedProject) : (scopedProjectId ?? "")}`,
+    expectedHosts,
     groups,
     statsByRow,
     overrides,
@@ -1045,7 +1051,7 @@ export function PullRequestsPage() {
     text: typedParsed.text,
     involvement: search.involvement,
   });
-  const showProvider = hosts.length > 1;
+  const showProvider = hostEntries.length > 1;
   const [closeSweepKeys, setCloseSweepKeys] = useState<ReadonlySet<string>>(() => new Set());
   const closeSensorRef = useRef<SidebarPointerSensor | null>(null);
   // A sweep spans many renders; each step reads the rows on screen at that moment.
@@ -1492,11 +1498,10 @@ export function PullRequestsPage() {
       ) : null}
     </>
   );
-  const hostEntries = hosts.length > 0 ? hosts : expectedHosts;
   const hostMenuOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
     { value: "", label: gt`All repositories`, Icon: Plug2Icon },
     ...hostEntries.map((entry) => {
-      const summary = hosts.find((host) => host.host === entry.host);
+      const summary = "configured" in entry ? entry : undefined;
       return {
         value: entry.host,
         label: pullRequestHostLabel(hostEntries, entry),
