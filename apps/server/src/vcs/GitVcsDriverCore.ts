@@ -2051,9 +2051,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   );
 
   // Background downloads of 100+ objects each add a pack, and Git's auto maintenance is off here.
-  // Only the smallest packs and loose objects, up to a budget, are rewritten: never a full repack.
-  // Packs it can't merge (`.keep`, files Windows won't delete) stay counted, so a merge that
-  // succeeds also waits before the next. One that fails isn't retried until the server restarts.
+  // Only the smallest packs, up to a budget, are rewritten: never a full repack. Packs it can't
+  // merge (`.keep`, files Windows won't delete) stay counted, so a merge that succeeds also waits
+  // before the next. One that fails isn't retried until the server restarts.
   const mergeSmallPacks = Effect.fn("GitVcsDriver.mergeSmallPacks")(
     function* (gitCommonDir: string, packCount: number) {
       if (packCount <= SMALL_PACK_MERGE_THRESHOLD) return;
@@ -2069,50 +2069,63 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "count-objects",
           "-v",
         ]);
-        // Older Git's geometric repack can corrupt packs (2.37), and mishandles alternates (2.41)
-        // and partial clones (2.53).
+        // Older Git's geometric repack, built on the same `pack-objects --stdin-packs`, can corrupt
+        // packs (2.37) and mishandles alternates (2.41).
         if (/^alternate: /m.test(countObjects) || !(yield* gitAtLeast(cwd, 37))) return;
         const packDirectory = path.join(gitCommonDir, "objects", "pack");
-        const packs: Array<{ name: string; size: number }> = [];
-        for (const name of yield* fileSystem.readDirectory(packDirectory)) {
-          // `repack -d` deletes a multi-pack-index; whoever wrote one maintains the repository.
-          if (name.startsWith("multi-pack-index")) return;
-          if (name.endsWith(".promisor") && !(yield* gitAtLeast(cwd, 53))) return;
+        const names = new Set(yield* fileSystem.readDirectory(packDirectory));
+        // Deleting a pack a multi-pack-index lists breaks it; whoever wrote one maintains the repository.
+        if ([...names].some((name) => name.startsWith("multi-pack-index"))) return;
+        const packs: Array<{ base: string; size: number }> = [];
+        for (const name of names) {
           if (!name.endsWith(".pack")) continue;
+          const base = name.slice(0, -".pack".length);
+          // Kept, partial-clone and cruft packs carry meaning beyond their objects.
+          if ([".keep", ".promisor", ".mtimes"].some((ext) => names.has(`${base}${ext}`))) continue;
           const info = yield* fileSystem.stat(path.join(packDirectory, name)).pipe(
             Effect.catchIf(
               ({ reason }) => reason._tag === "NotFound",
               () => Effect.succeed(null),
             ),
           );
-          if (info !== null) packs.push({ name, size: Number(info.size) });
+          if (info !== null) packs.push({ base, size: Number(info.size) });
         }
-        const kept: string[] = [];
-        let rewritten = Number(/^size: (\d+)\r?$/m.exec(countObjects)?.[1] ?? 0) * 1024;
-        for (const { name, size } of packs.toSorted((left, right) => left.size - right.size)) {
+        const merged: string[] = [];
+        let rewritten = 0;
+        for (const { base, size } of packs.toSorted((left, right) => left.size - right.size)) {
           rewritten += size;
-          if (rewritten > SMALL_PACK_MERGE_BUDGET_BYTES) kept.push(`--keep-pack=${name}`);
+          if (rewritten > SMALL_PACK_MERGE_BUDGET_BYTES) break;
+          merged.push(base);
         }
-        if (packs.length - kept.length > 1) {
-          yield* executeGit(
+        if (merged.length > 1) {
+          // The packs go in on stdin: thousands of names don't fit a Windows command line.
+          const { stdout } = yield* executeGit(
             "GitVcsDriver.mergeSmallPacks",
             cwd,
             [
               "--git-dir",
               gitCommonDir,
-              "repack",
-              "-d",
-              "-n",
+              "pack-objects",
               "-q",
-              "--geometric=2",
-              "--no-pack-kept-objects",
-              "--no-write-bitmap-index",
-              // Otherwise `-d` rewrites a shallow clone's `shallow` file under a lock users take too.
-              "--keep-unreachable",
-              ...kept,
+              "--stdin-packs",
+              path.join(packDirectory, "pack"),
             ],
-            { timeoutMs: Duration.toMillis(SMALL_PACK_MERGE_TIMEOUT) },
+            {
+              stdin: merged.map((base) => `${base}.pack\n`).join(""),
+              timeoutMs: Duration.toMillis(SMALL_PACK_MERGE_TIMEOUT),
+            },
           );
+          const hash = stdout.trim();
+          if (!/^[0-9a-f]{40,64}$/.test(hash)) return;
+          const newPack = `pack-${hash}`;
+          // Like `git repack -d`: every object is in the new pack, so the old ones can go. A pack
+          // Windows holds open stays as a harmless duplicate.
+          for (const base of merged) {
+            if (base === newPack) continue;
+            yield* Effect.forEach([".pack", ".idx", ".rev", ".bitmap"], (ext) =>
+              fileSystem.remove(path.join(packDirectory, `${base}${ext}`), { force: true }),
+            ).pipe(Effect.ignore);
+          }
         }
         const finished = yield* Clock.currentTimeMillis;
         smallPackMergeRetryAt.set(
