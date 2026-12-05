@@ -95,7 +95,7 @@ interface Downloaded {
 const tooLarge = (file: Downloaded) =>
   file.lines > RENDERED_MAX_LINES || file.text.length > FULL_TEXT_MAX_BYTES;
 
-class DownloadText extends Command.Service<DownloadText>()("t3/files/DownloadLargeText", {
+export class DownloadText extends Command.Service<DownloadText>()("t3/files/DownloadLargeText", {
   args: { url: Schema.String },
   success: LargeTextPreviewMessage,
   stream: true,
@@ -110,6 +110,8 @@ class DownloadText extends Command.Service<DownloadText>()("t3/files/DownloadLar
             Effect.flatMap(HttpClientResponse.filterStatusOk),
             Effect.map((response) => response.stream),
             Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
+            // The asset token is a path segment, which span URL redaction keeps.
+            Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
             Stream.unwrap,
             // Drops a leading BOM, as the 1 MB preview read does.
             Stream.decodeText,
