@@ -167,12 +167,16 @@ import {
   ResponseSubagent,
   type SubagentMember,
   type ThreadRead,
+  fileReadView,
+  type FileReadView,
+  workEntryFileRead,
   workEntryLabel,
   workEntryReadOutput,
   workEntryThreadRead,
   workGroupSummary,
   type WorkEntry,
 } from "../../domain/thread/timeline.ts";
+import { FileReadResult } from "./FileReadResult.ts";
 import type { WorkflowMember, WorkflowOpening } from "../../domain/thread/workflowOpening.ts";
 import { AgentElapsed } from "./AgentElapsed.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
@@ -410,6 +414,7 @@ interface EntryDetail {
   readonly state: "loading" | "loaded" | "gone" | "failed";
   readonly output: string;
   readonly error: string;
+  readonly fileRead: FileReadView | null;
 }
 
 /** The Model with the opened entries' full items, by work entry, for output the wire left out. */
@@ -1629,6 +1634,25 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
           }),
         ),
     );
+  }
+  // apps/web FetchedToolOutput: a read opens in a code viewer, or names the file it missed.
+  const fileRead =
+    entry.fetch !== null
+      ? (model.details[entry.id]?.fileRead ?? null)
+      : workEntryFileRead(entry, props.cwd);
+  if (fileRead?._tag === "Excerpt") {
+    return FileReadResult(h, m, {
+      excerpt: fileRead.excerpt,
+      workspaceRoot: props.cwd,
+      appearance: theme,
+    });
+  }
+  if (fileRead?._tag === "Missing") {
+    return h.p
+      .class(
+        "font-mono text-(length:--font-size-code,var(--text-2xs)) leading-relaxed whitespace-pre-wrap wrap-anywhere select-text text-destructive",
+      )
+      .children(fileRead.text);
   }
   if (entry.fetch !== null) {
     const fetched = model.details[entry.id];
@@ -4339,13 +4363,13 @@ function entryDetails(
   for (const entry of props.row.entries) {
     if (entry.fetch === null || expanded[`entry:${entry.id}`] !== true) continue;
     if (props.environmentId === undefined) {
-      details[entry.id] = { state: "gone", output: "", error: "" };
+      details[entry.id] = { state: "gone", output: "", error: "", fileRead: null };
       continue;
     }
     const found = results.get({ environmentId: props.environmentId, ...entry.fetch });
     if (Option.isNone(found)) continue;
     details[entry.id] = AsyncResult.match(found.value.result, {
-      onInitial: () => ({ state: "loading", output: "", error: "" }),
+      onInitial: () => ({ state: "loading", output: "", error: "", fileRead: null }),
       onFailure: ({ cause }) => ({
         state: "failed",
         output: "",
@@ -4353,11 +4377,17 @@ function entryDetails(
           onNone: () => "",
           onSome: ThreadApi.threadApiErrorText,
         }),
+        fileRead: null,
       }),
       onSuccess: ({ value }) =>
         value === null
-          ? { state: "gone", output: "", error: "" }
-          : { state: "loaded", output: turnItemOutputText(value) ?? "", error: "" },
+          ? { state: "gone", output: "", error: "", fileRead: null }
+          : {
+              state: "loaded",
+              output: turnItemOutputText(value) ?? "",
+              error: "",
+              fileRead: entry.action === "read" ? fileReadView(value, props.cwd) : null,
+            },
     });
   }
   return details;

@@ -4,7 +4,10 @@ import * as Effect from "effect/Effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
-import { ThreadRow } from "../../domain/thread/timeline.ts";
+import { projectThreadSnapshot, ThreadRow } from "../../domain/thread/timeline.ts";
+import { item, projection } from "../../domain/thread/timeline.test-fixtures.ts";
+import type { TurnItemFields } from "../../services/ThreadProjection.test-fixtures.ts";
+import { MountFileReadHighlight } from "../../lib/fileReadHighlight.ts";
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 import type { WorkflowMember } from "../../domain/thread/workflowOpening.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
@@ -509,7 +512,72 @@ describe("TimelineRow", () => {
       s.expect(Locator.text("Move this thread · Declined")).toExist();
     }),
   );
+
+  it.effect("opens a file read in a code viewer with its line numbers and range", () =>
+    Effect.gen(function* () {
+      const path = "/repo/src/worker.ts";
+      const lines = ["const a = 1;", "", "export { a };"];
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: workRow({
+          id: "read-1",
+          type: "dynamic_tool",
+          toolName: "read",
+          input: { path },
+          output: [
+            {
+              type: "text",
+              text: [
+                `Read file ${path}, lines 40-42`,
+                ...lines.map((text, index) => `${40 + index}: ${text}`),
+              ].join("\n"),
+            },
+          ],
+        }),
+      });
+      s.click(HtmlLocator.role("button", { name: /^Read / }))
+        .emitted(TimelineRowEvents.ToggledDisclosure())
+        .expect(HtmlLocator.role("region", { name: "File contents" }))
+        .toExist()
+        .expect(Locator.text("L40-42", { exact: true }))
+        .toExist()
+        .expect(Locator.text("export { a };", { exact: true }))
+        .toExist()
+        .expect(Locator.text("42", { exact: true }))
+        .toExist()
+        .expect(Locator.text("Read file ", { exact: false }))
+        .toBeAbsent();
+      s.expectMount(MountFileReadHighlight({ path, appearance: "dark" }));
+    }),
+  );
+
+  it.effect("names a missing read's file from the workspace", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: workRow({
+          id: "read-missing",
+          type: "dynamic_tool",
+          status: "failed",
+          toolName: "read",
+          input: { path: "src/missing.txt" },
+          output: [{ type: "text", text: "File not found: src/missing.txt" }],
+        }),
+      });
+      s.click(HtmlLocator.role("button", { name: /^Read / }))
+        .emitted(TimelineRowEvents.ToggledDisclosure())
+        .expect(Locator.text("File not found: /repo/src/missing.txt", { exact: true }))
+        .toExist();
+    }),
+  );
 });
+
+function workRow(fields: TurnItemFields) {
+  const snapshot = projectThreadSnapshot({ ...projection, visibleTurnItems: [item(0, fields)] });
+  const row = snapshot.rows.find((candidate) => candidate._tag === "WorkGroup");
+  if (row === undefined) throw new Error("no work group");
+  return row;
+}
 
 function member(id: string, title: string, childThreadId: ThreadId | null) {
   return {

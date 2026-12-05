@@ -122,9 +122,12 @@ import {
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import {
+  fileReadExcerpt,
   threadReadTarget,
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
+  turnItemOutputText,
+  type FileReadExcerpt,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import { HTML_RENDER_COLUMN_WIDTH, htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
@@ -143,6 +146,7 @@ import { formatFilePathPosition, splitFilePathPosition } from "@t3tools/shared/f
 import {
   isHostPath,
   isWindowsAbsolutePath,
+  resolveWorkspaceFilePath,
   stripSlashPrefixedWindowsDrive,
 } from "@t3tools/shared/path";
 import { mFallback, msg, plural, part as gtPart } from "gt-i18n";
@@ -1074,6 +1078,61 @@ export function workEntryReadOutput(entry: WorkEntry, workspaceRoot: string): st
     ),
   ];
   return paths.length > 0 ? paths.join("\n") : null;
+}
+
+/** apps/web FetchedToolOutput for a file read: the lines it returned, or the file it missed. */
+export type FileReadView =
+  | { readonly _tag: "Excerpt"; readonly excerpt: FileReadExcerpt }
+  | { readonly _tag: "Missing"; readonly text: string };
+
+/** apps/web V2ItemInspector.logic fileReadNotFoundText: the missing file, absolute. */
+function fileReadNotFoundText(item: OrchestrationV2TurnItem, cwd: string): string | null {
+  if (item.type !== "dynamic_tool" || item.status !== "failed") return null;
+  const match = /^(File not found:)[ \t]*([^\r\n]+)$/.exec(turnItemOutputText(item)?.trim() ?? "");
+  const path = match?.[2]?.trim();
+  if (!match || !path) return null;
+  if (isHostPath(path)) return `${match[1]} ${path}`;
+  const paths = collectToolFilePaths({ input: item.input });
+  const [inputPath] = paths;
+  const relative = path.replaceAll("\\", "/").replace(/^\.\//, "");
+  const absoluteInput =
+    paths.length === 1 &&
+    inputPath &&
+    isHostPath(inputPath) &&
+    inputPath.replaceAll("\\", "/").endsWith(`/${relative}`)
+      ? inputPath
+      : undefined;
+  return `${match[1]} ${absoluteInput ?? (cwd ? resolveWorkspaceFilePath(path, cwd) : path)}`;
+}
+
+const fileReadViews = new WeakMap<
+  OrchestrationV2TurnItem,
+  { readonly cwd: string; readonly view: FileReadView | null }
+>();
+
+/** A read's item as apps/web shows it expanded; null leaves its plain output. */
+export function fileReadView(item: OrchestrationV2TurnItem, cwd: string): FileReadView | null {
+  const cached = fileReadViews.get(item);
+  if (cached !== undefined && cached.cwd === cwd) return cached.view;
+  const excerpt =
+    item.type === "dynamic_tool" && item.viewedImagePath ? null : fileReadExcerpt(item);
+  const missing = excerpt === null ? fileReadNotFoundText(item, cwd) : null;
+  const view: FileReadView | null =
+    excerpt !== null
+      ? { _tag: "Excerpt", excerpt }
+      : missing !== null
+        ? { _tag: "Missing", text: missing }
+        : null;
+  fileReadViews.set(item, { cwd, view });
+  return view;
+}
+
+/** `fileReadView` for a read whose output came with the thread. */
+export function workEntryFileRead(entry: WorkEntry, cwd: string): FileReadView | null {
+  const item = itemByEntry.get(entry);
+  return item === undefined || entry.action !== "read" || entry.fetch !== null
+    ? null
+    : fileReadView(item, cwd);
 }
 
 /** apps/web MessagesTimeline.logic workEntryDisplayLabel; paths read from `workspaceRoot`. */
