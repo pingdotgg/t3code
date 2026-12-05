@@ -22587,5 +22587,74 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "ee5d382d26faebe8": "En annan dator har redan använt den här konfigurationsinbjudan.",
+  "b0c255be51fb74fc": "E-postadressen är ogiltig.",
+  "09a04b1d64d70b20": "Den här begäran hör till en annan datornyckel.",
+  "f3d445d69961f877": "Reläet avvisade datorns signerade begäran.",
+  "28367a008b77deb4": "Den här datorbegäran hittades inte för ditt konto.",
+  "b312e3e388813531": ["Den här datorbegäran är redan ", ["status"], "."],
+  "3284c0f802358c34": "För många datorer väntar på den här adressen. Godkänn eller avvisa dem först.",
+  "ee5ae0984a30bebf": "Tidsgränsen nåddes när datorbegäranden lästes in.",
+  "68d24e74c52f01fa": "Tidsgränsen nåddes när datorbegäran lästes in.",
+  "d9496b9763a7f3b3": "Tidsgränsen nåddes när datorn lades till.",
+  "54466884913fc9fd": "Tidsgränsen nåddes när datorn avvisades.",
+  "3fee85a44fb6e14e": "Det gick inte att läsa in datorbegäranden.",
+  "56aab9a5adf8bd92": "Det gick inte att läsa in datorbegäranden:",
+  "3d6a306e7f4762ba": "Det gick inte att läsa in datorbegäran.",
+  "d69ab664f8d25cd1": "Det gick inte att läsa in datorbegäran:",
+  "64d07c90396d11ae": "Det gick inte att lägga till datorn.",
+  "d94081fe7365f85b": "Det gick inte att lägga till datorn:",
+  "a91876ba6f77c9da": "Det gick inte att avvisa datorn.",
+  "9d4f6d521e23b390": "Det gick inte att avvisa datorn:",
+  "92ec6fee3f2afee1": "Logga in på T3 Connect innan du lägger till eller avvisar en dator.",
+  "1b57f2b815ad90ad": "Avvisar…",
+  "f574e91662aef3a8": "Avvisa",
+  "01a419e11bbdf6df": "Lägg till dator",
+  "611649c1d00f4088": "Verifieringsord",
+  "c1312688101ea514": "Datorn har lagts till",
+  "c66331b5a95ee480": "Den visas som online när den ansluter.",
+  "f86e7e678621647e": "Det gick inte att lägga till datorn",
+  "8b883c038d6b98a6": "Det gick inte att avvisa datorn",
+  "d87189f4efe88d9a": "Försök igen om en stund.",
+  "fe870bb566f7b961": [
+    "Rapporterat av datorn: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · T3 Code ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "cc4e4ee4f9eaaae8": [
+    "Sett av T3 Connect: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ea6f48e70a0d6631": [
+    "Begärd ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · senaste kontakt ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "ed5a32eddd489a9d": "Väntar på att datorn ansluter",
+  "556779c34139c65b": "Lägg bara till den om orden stämmer med dem som visas på datorn. Sedan kan alla som är inloggade på kontot styra den som användaren som körde konfigurationen.",
+  "462486dc954fb3d8": "Nyckeln i begäran matchar inte dess fingeravtryck. Avvisa den.",
+  "cd54512f1e4f9f95": "Datorer som väntar på att ansluta"
 }

@@ -22802,5 +22802,74 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"]
+  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
+  "ee5d382d26faebe8": "Diese Einrichtungseinladung wurde bereits von einem anderen Rechner verwendet.",
+  "b0c255be51fb74fc": "Diese E-Mail-Adresse ist ungültig.",
+  "09a04b1d64d70b20": "Diese Anfrage gehört zu einem anderen Rechnerschlüssel.",
+  "f3d445d69961f877": "Das Relay hat die signierte Anfrage des Rechners abgelehnt.",
+  "28367a008b77deb4": "Diese Rechneranfrage wurde für dein Konto nicht gefunden.",
+  "b312e3e388813531": ["Diese Rechneranfrage ist bereits ", ["status"], "."],
+  "3284c0f802358c34": "Für diese Adresse warten zu viele Rechner. Genehmige oder lehne sie zuerst ab.",
+  "ee5ae0984a30bebf": "Zeitüberschreitung beim Laden der Rechneranfragen.",
+  "68d24e74c52f01fa": "Zeitüberschreitung beim Laden der Rechneranfrage.",
+  "d9496b9763a7f3b3": "Zeitüberschreitung beim Hinzufügen des Rechners.",
+  "54466884913fc9fd": "Zeitüberschreitung beim Ablehnen des Rechners.",
+  "3fee85a44fb6e14e": "Rechneranfragen konnten nicht geladen werden.",
+  "56aab9a5adf8bd92": "Rechneranfragen konnten nicht geladen werden:",
+  "3d6a306e7f4762ba": "Die Rechneranfrage konnte nicht geladen werden.",
+  "d69ab664f8d25cd1": "Die Rechneranfrage konnte nicht geladen werden:",
+  "64d07c90396d11ae": "Der Rechner konnte nicht hinzugefügt werden.",
+  "d94081fe7365f85b": "Der Rechner konnte nicht hinzugefügt werden:",
+  "a91876ba6f77c9da": "Der Rechner konnte nicht abgelehnt werden.",
+  "9d4f6d521e23b390": "Der Rechner konnte nicht abgelehnt werden:",
+  "92ec6fee3f2afee1": "Melde dich bei T3 Connect an, bevor du einen Rechner hinzufügst oder ablehnst.",
+  "1b57f2b815ad90ad": "Wird abgelehnt…",
+  "f574e91662aef3a8": "Ablehnen",
+  "01a419e11bbdf6df": "Rechner hinzufügen",
+  "611649c1d00f4088": "Bestätigungswörter",
+  "c1312688101ea514": "Rechner hinzugefügt",
+  "c66331b5a95ee480": "Er wird als online angezeigt, sobald er sich verbindet.",
+  "f86e7e678621647e": "Rechner konnte nicht hinzugefügt werden",
+  "8b883c038d6b98a6": "Rechner konnte nicht abgelehnt werden",
+  "d87189f4efe88d9a": "Versuche es gleich noch einmal.",
+  "fe870bb566f7b961": [
+    "Vom Rechner gemeldet: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · T3 Code ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "cc4e4ee4f9eaaae8": [
+    "Von T3 Connect gesehen: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ea6f48e70a0d6631": [
+    "Angefragt ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · letzter Kontakt ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "ed5a32eddd489a9d": "Warten auf die Verbindung des Rechners",
+  "556779c34139c65b": "Füge ihn nur hinzu, wenn diese Wörter mit denen auf dem Rechner übereinstimmen. Danach kann jede Person, die bei diesem Konto angemeldet ist, ihn als der Benutzer steuern, der die Einrichtung ausgeführt hat.",
+  "462486dc954fb3d8": "Der Schlüssel dieser Anfrage passt nicht zu ihrem Fingerabdruck. Lehne sie ab.",
+  "cd54512f1e4f9f95": "Rechner, die beitreten möchten"
 }

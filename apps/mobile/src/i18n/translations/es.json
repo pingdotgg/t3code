@@ -13538,5 +13538,53 @@
         "other": ["Intentó revisar los servidores MCP ", ["count"], " veces"]
       }
     ]
-  ]
+  ],
+  "f86e7e678621647e": "No se pudo añadir el equipo",
+  "8b883c038d6b98a6": "No se pudo rechazar el equipo",
+  "5d07b6508604d902": ["¿Añadir ", ["name"], "?"],
+  "9b2247f8b5d3dc10": [
+    "Añádelo solo si el equipo muestra estas palabras: ",
+    ["words"],
+    ". Después, cualquier persona con sesión en esta cuenta podrá controlarlo como el usuario que hizo la configuración."
+  ],
+  "01a419e11bbdf6df": "Añadir equipo",
+  "c8b8bfa02ce2575d": "Equipos que esperan unirse",
+  "f24c5e734d8b19a3": [
+    "Informado por el equipo: ",
+    ["platform"],
+    " ",
+    ["arch"],
+    " · ",
+    ["product"],
+    " ",
+    ["version"]
+  ],
+  "78f169bfc54899e3": ["Visto por ", ["product"], ": ", ["observed"]],
+  "caf7dafbb790767b": ["Solicitado ", ["requested"], " · último contacto ", ["seen"]],
+  "a61fb772c7b342de": "La clave de esta solicitud no coincide con su huella. Recházala.",
+  "e302302d2510a1fc": "Esperando a que el equipo se conecte",
+  "f574e91662aef3a8": "Rechazar",
+  "ee5d382d26faebe8": "Otro equipo ya usó esta invitación de configuración.",
+  "b0c255be51fb74fc": "Esa dirección de correo no es válida.",
+  "09a04b1d64d70b20": "Esta solicitud pertenece a otra clave de equipo.",
+  "f3d445d69961f877": "El relay rechazó la solicitud firmada del equipo.",
+  "28367a008b77deb4": "No se encontró esta solicitud de equipo para tu cuenta.",
+  "b312e3e388813531": ["Esta solicitud de equipo ya está ", ["status"], "."],
+  "3284c0f802358c34": "Hay demasiados equipos esperando para esta dirección. Apruébalos o recházalos primero.",
+  "ee5ae0984a30bebf": "Se agotó el tiempo al cargar las solicitudes de equipos.",
+  "68d24e74c52f01fa": "Se agotó el tiempo al cargar la solicitud del equipo.",
+  "d9496b9763a7f3b3": "Se agotó el tiempo al añadir el equipo.",
+  "54466884913fc9fd": "Se agotó el tiempo al rechazar el equipo.",
+  "3fee85a44fb6e14e": "No se pudieron cargar las solicitudes de equipos.",
+  "56aab9a5adf8bd92": "No se pudieron cargar las solicitudes de equipos:",
+  "3d6a306e7f4762ba": "No se pudo cargar la solicitud del equipo.",
+  "d69ab664f8d25cd1": "No se pudo cargar la solicitud del equipo:",
+  "64d07c90396d11ae": "No se pudo añadir el equipo.",
+  "d94081fe7365f85b": "No se pudo añadir el equipo:",
+  "a91876ba6f77c9da": "No se pudo rechazar el equipo.",
+  "9d4f6d521e23b390": "No se pudo rechazar el equipo:",
+  "92ec6fee3f2afee1": "Inicia sesión en T3 Connect antes de añadir o rechazar un equipo.",
+  "611649c1d00f4088": "Palabras de verificación",
+  "462486dc954fb3d8": "La clave de esta solicitud no coincide con su huella. Recházala.",
+  "ed5a32eddd489a9d": "Esperando a que el equipo se conecte"
 }

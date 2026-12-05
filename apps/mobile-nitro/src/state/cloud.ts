@@ -4,10 +4,12 @@ import {
   RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import {
+  approveManagedRelayHostRequest,
   createManagedRelayQueryManager,
   deregisterManagedRelayEnvironment,
   ManagedRelay,
   managedRelaySessionAtom,
+  rejectManagedRelayHostRequest,
   setManagedRelaySession,
 } from "@t3tools/client-runtime/relay";
 import { createRelayEnvironmentDiscoveryAtoms } from "@t3tools/client-runtime/state/relay";
@@ -17,6 +19,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { RelayHostRequestId } from "@t3tools/contracts/relay";
 import { T3Clerk } from "app-t3clerk";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
@@ -77,6 +80,35 @@ export const deregisterRelayEnvironment = createRuntimeCommand(connectionAtomRun
       input.accountId,
   },
   execute: (input, registry) => deregisterManagedRelayEnvironment(registry, input),
+});
+
+/** Adds or rejects a machine, then reloads requests and environments so the new host appears. */
+export const decideHostRequest = createRuntimeCommand(relayAtomRuntime, {
+  label: "nitro:cloud:decide-host-request",
+  concurrency: {
+    mode: "serial",
+    key: (input: { readonly accountId: string }) => input.accountId,
+  },
+  execute: (
+    input: {
+      readonly accountId: string;
+      readonly requestId: RelayHostRequestId;
+      readonly decision: "approve" | "reject";
+      readonly hostKeyThumbprint: string;
+    },
+    registry,
+  ) =>
+    (input.decision === "approve"
+      ? approveManagedRelayHostRequest(registry, input)
+      : rejectManagedRelayHostRequest(registry, input)
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          managedRelayQueries.refreshHostRequests(registry, input.accountId);
+          managedRelayQueries.refreshEnvironments(registry, input.accountId);
+        }),
+      ),
+    ),
 });
 
 let clerk: T3Clerk | undefined;
