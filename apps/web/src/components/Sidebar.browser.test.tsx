@@ -562,6 +562,10 @@ describe("sidebar settled pagination", () => {
     );
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    // The redesign settles threads only for environments whose config has loaded.
+    vi.mocked(useLoadedServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
     vi.mocked(useServerConfigs).mockReturnValue(
       new Map([
         [
