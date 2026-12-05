@@ -2084,13 +2084,19 @@ describe("PreviewManager", () => {
         expect(capturePage.mock.calls.length).toBeGreaterThan(capturesBeforeUnchanged);
         expect(send).toHaveBeenCalledOnce();
 
-        pictureInPictureWindow.getContentSize.mockReturnValue([1000, 570]);
+        pictureInPictureWindow.getContentSize.mockReturnValue([600, 340]);
         yield* TestClock.adjust(100);
         expect(send).toHaveBeenCalledTimes(2);
         const enlarged = encodedSizes.at(-1)!;
         expect(enlarged.width).toBeGreaterThan(encoded!.width);
-        expect(enlarged.width).toBeLessThanOrEqual(1000);
-        expect(enlarged.height).toBeLessThanOrEqual(570);
+        expect(enlarged.width).toBeLessThanOrEqual(600);
+        expect(enlarged.height).toBeLessThanOrEqual(340);
+
+        // Close to the capture size, resizing costs more than it saves.
+        pictureInPictureWindow.getContentSize.mockReturnValue([1000, 570]);
+        yield* TestClock.adjust(100);
+        expect(send).toHaveBeenCalledTimes(3);
+        expect(encodedSizes.at(-1)).toEqual({ width: 1400, height: 800 });
 
         yield* manager.closePictureInPicture("tab_small_pip");
       }),

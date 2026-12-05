@@ -219,18 +219,21 @@ const fitPictureInPictureContentSize = (
   return [Math.round(width), Math.round(height)];
 };
 
-// Encodes no more pixels than the window can show; object-fit: contain does the rest.
+// Resizing costs about as much as encoding the source, so it only pays off when the
+// window shows at most half the capture's width and height; object-fit: contain does the rest.
+const PICTURE_IN_PICTURE_MAX_RESIZE_SCALE = 0.5;
 const fitPictureInPictureFrameSize = (
   frame: Electron.Size,
   contentSize: ReadonlyArray<number>,
   scaleFactor: number,
 ): Electron.Size => {
   const scale = Math.min(
-    1,
     ((contentSize[0] ?? frame.width) * scaleFactor) / frame.width,
     ((contentSize[1] ?? frame.height) * scaleFactor) / frame.height,
   );
-  if (!Number.isFinite(scale) || scale <= 0 || scale >= 1) return frame;
+  if (!Number.isFinite(scale) || scale <= 0 || scale > PICTURE_IN_PICTURE_MAX_RESIZE_SCALE) {
+    return frame;
+  }
   return {
     width: Math.max(1, Math.round(frame.width * scale)),
     height: Math.max(1, Math.round(frame.height * scale)),
