@@ -45,6 +45,7 @@ import {
 } from "../connection/model.ts";
 import {
   applyServerConfigProjection,
+  expandServerConfigStreamEvent,
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
@@ -77,6 +78,7 @@ export interface RpcSessionOptions {
   readonly providerCatalogsOnDemand?: boolean;
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
+  readonly modelCapabilityProfiles?: boolean;
   readonly pingInterval?: Duration.Input;
   readonly onInitialConfig?: () => void;
 }
@@ -204,6 +206,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     ...(options.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
     ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
     ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
+    ...(options.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
   };
   // Config state merges the snapshots it fetches back in, so no subscriber needs them broadcast.
   const onDemandSnapshots = (input: ServerConfigSubscriptionInput) => ({
@@ -228,20 +231,15 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         // often overloaded or asleep than blocked.
         ...(!Deferred.isDoneUnsafe(connected)
           ? translatableDetail(
-              msg("{host} could not establish a WebSocket connection.", {
-                host: connection.label,
-              }),
+              msg`${{ host: connection.label }} could not establish a WebSocket connection.`,
               ...(via === "relay" ? [NETWORK_BLOCKING_HINT] : []),
             )
           : pingTimedOut
             ? translatableDetail(
-                msg("{host} stopped responding for {seconds}s.", {
-                  host: connection.label,
-                  seconds: String(PING_TIMEOUT_SECONDS),
-                }),
+                msg`${{ host: connection.label }} stopped responding for ${{ seconds: String(PING_TIMEOUT_SECONDS) }}s.`,
                 UNRESPONSIVE_HOST_HINT,
               )
-            : translatableDetail(msg("{host} disconnected.", { host: connection.label }))),
+            : translatableDetail(msg`${{ host: connection.label }} disconnected.`)),
         ...socketFailureLocation(via),
       });
     const mapRpcError = (error: Parameters<typeof mapSessionRpcError>[0]) =>
@@ -344,8 +342,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const serverConfigSource = protocolClient[WS_METHODS.subscribeServerConfig](
       onDemandSnapshots(serverConfigInput),
     ).pipe(
-      Stream.runForEach((event) =>
+      Stream.runForEach((wireEvent) =>
         Effect.gen(function* () {
+          const event = expandServerConfigStreamEvent(wireEvent);
           const isInitialConfig =
             event.type === "snapshot" && !Deferred.isDoneUnsafe(initialConfigDeferred);
           if (isInitialConfig) options.onInitialConfig?.();
@@ -414,10 +413,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                     ? new ConnectionTransientErrorClass({
                         reason: "remote-unavailable",
                         ...translatableDetail(
-                          msg(
-                            "{host} sent a server configuration update this client could not read.",
-                            { host: connection.label },
-                          ),
+                          msg`${{ host: connection.label }} sent a server configuration update this client could not read.`,
                         ),
                         hop: "server",
                         via,
@@ -425,9 +421,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                     : new ConnectionBlockedError({
                         reason: "unsupported",
                         ...translatableDetail(
-                          msg("{host} sent an incompatible server configuration.", {
-                            host: connection.label,
-                          }),
+                          msg`${{ host: connection.label }} sent an incompatible server configuration.`,
                           msg("Update the client and server to compatible versions."),
                         ),
                         hop: "server",

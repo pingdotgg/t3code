@@ -73,7 +73,7 @@ export function PullRequestMedia(props: {
   const detectedKind = detected._tag === "Success" ? detected.value : null;
   if (kind === null && detectedKind !== null) setKnownKind(detectedKind);
   const name =
-    props.caption || mediaReferenceFileName({ kind: "url", url: props.url }) || gt("Attachment");
+    props.caption || mediaReferenceFileName({ kind: "url", url: props.url }) || gt`Attachment`;
   if (kind === null) {
     return (
       <Pressable
@@ -167,7 +167,7 @@ export function PullRequestImageAttachment(props: {
     <>
       <Pressable
         accessibilityRole="imagebutton"
-        accessibilityLabel={gt("View attachment: {caption}", { caption: props.caption })}
+        accessibilityLabel={gt`View attachment: ${{ caption: props.caption }}`}
         onPress={() => setPreview({ ...props.source, gallery: props.gallery })}
         className="gap-2 active:opacity-70"
         style={{ width: 176 }}
