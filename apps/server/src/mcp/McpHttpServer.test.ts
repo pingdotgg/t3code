@@ -56,7 +56,6 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -756,7 +755,6 @@ it.effect("rejects arguments a tool does not declare instead of dropping them", 
 });
 
 it.effect("records invalid_params for rejected arguments and notes it for feedback", () => {
-  const recorded = Deferred.makeUnsafe<{ event: string; properties: object }>();
   const WaitToolkit = Toolkit.make(OrchestratorToolkit.tools.t3_thread_wait);
   const layerWait = McpHttpServer.toolkitRegistration(
     WaitToolkit,
@@ -770,15 +768,6 @@ it.effect("records invalid_params for rejected arguments and notes it for feedba
       Layer.mergeAll(
         McpToolAccessTestkit.liveThreadsLayer,
         Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({}),
-        Layer.succeed(
-          AnalyticsService.AnalyticsService,
-          AnalyticsService.AnalyticsService.of({
-            record: (event, properties) =>
-              Deferred.succeed(recorded, { event, properties: properties ?? {} }),
-            flush: Effect.void,
-            recordOwners: () => Effect.void,
-          }),
-        ),
       ),
     ),
   );
@@ -788,10 +777,6 @@ it.effect("records invalid_params for rejected arguments and notes it for feedba
       callTool("t3_thread_wait", { threadId: "thread-invalid-params", timeout: 5_000 }),
     );
     expect(error).toBeInstanceOf(McpSchema.InvalidParams);
-    expect(yield* Deferred.await(recorded)).toMatchObject({
-      event: "mcp.tool.invoked",
-      properties: { tool: "t3_thread_wait", outcome: "error", errorCode: "invalid_params" },
-    });
     expect(failures.latest(threadId, "t3_thread_wait", yield* Clock.currentTimeMillis)).toBe(
       "invalid_params",
     );
@@ -800,7 +785,6 @@ it.effect("records invalid_params for rejected arguments and notes it for feedba
 
 it.effect("records cancelled for interrupted tool calls without noting a tool failure", () => {
   const entered = Deferred.makeUnsafe<void>();
-  const recorded = Deferred.makeUnsafe<{ event: string; properties: object }>();
   const WaitToolkit = Toolkit.make(OrchestratorToolkit.tools.t3_thread_wait);
   const layerWait = McpHttpServer.toolkitRegistration(
     WaitToolkit,
@@ -816,15 +800,6 @@ it.effect("records cancelled for interrupted tool calls without noting a tool fa
       Layer.mergeAll(
         McpToolAccessTestkit.liveThreadsLayer,
         Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({}),
-        Layer.succeed(
-          AnalyticsService.AnalyticsService,
-          AnalyticsService.AnalyticsService.of({
-            record: (event, properties) =>
-              Deferred.succeed(recorded, { event, properties: properties ?? {} }),
-            flush: Effect.void,
-            recordOwners: () => Effect.void,
-          }),
-        ),
       ),
     ),
   );
@@ -835,10 +810,6 @@ it.effect("records cancelled for interrupted tool calls without noting a tool fa
     );
     yield* Deferred.await(entered);
     yield* Fiber.interrupt(fiber);
-    expect(yield* Deferred.await(recorded)).toMatchObject({
-      event: "mcp.tool.invoked",
-      properties: { tool: "t3_thread_wait", outcome: "error", errorCode: "cancelled" },
-    });
     expect(
       failures.latest(threadId, "t3_thread_wait", yield* Clock.currentTimeMillis),
     ).toBeUndefined();
