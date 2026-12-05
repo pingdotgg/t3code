@@ -913,6 +913,7 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
             const diskFiles: Array<{
               path: string;
               name: string;
+              missingTables: boolean;
               records: readonly UsageRecord[];
             }> = [];
             let allCoverWindow = true;
@@ -927,10 +928,11 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
               diskFiles.push({
                 path: dbPath,
                 name,
+                missingTables: snapshot.missingTables,
                 records: snapshot.records.filter((record) => record.timestampMs >= windowStartMs),
               });
             }
-            if (allCoverWindow && diskFiles.some((file) => file.records.length > 0)) {
+            if (allCoverWindow && diskFiles.length > 0) {
               diskFiles.sort((a, b) =>
                 a.name === "opencode.db"
                   ? -1
@@ -938,15 +940,28 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
                     ? 1
                     : a.name.localeCompare(b.name),
               );
-              return {
-                dir,
-                files: diskFiles.map(({ path: filePath, records }) => ({
-                  path: filePath,
-                  records,
-                })),
-                status: "ok" as const,
-                refreshing: true as const,
-              };
+              const seen = new Set<string>();
+              const dedupedFiles = diskFiles.map(({ path: filePath, records }) => ({
+                path: filePath,
+                records: records.filter((record) => {
+                  if (record.dedupeKey === null) return true;
+                  if (seen.has(record.dedupeKey)) return false;
+                  seen.add(record.dedupeKey);
+                  return true;
+                }),
+              }));
+              const hasMissingTables = diskFiles.some((file) => file.missingTables);
+              if (dedupedFiles.some((file) => file.records.length > 0)) {
+                return {
+                  dir,
+                  files: dedupedFiles,
+                  status: hasMissingTables ? ("partial" as const) : ("ok" as const),
+                  ...(hasMissingTables
+                    ? { message: "Some OpenCode history could not be read." }
+                    : {}),
+                  refreshing: true as const,
+                };
+              }
             }
           }
           const result = yield* readOpenCodeUsage(

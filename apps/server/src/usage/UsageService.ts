@@ -891,27 +891,30 @@ export const make = Effect.gen(function* () {
           typeof instance.config === "object" && instance.config !== null
             ? (instance.config as Record<string, unknown>)
             : undefined;
-        const safeEnv = (instance.environment ?? [])
-          .filter((variable) => SAFE_USAGE_ENV_KEYS.has(variable.name))
-          .map(
-            (variable) =>
-              [
-                variable.name,
-                typeof variable.value === "string"
-                  ? variable.sensitive
-                    ? `sha256:${hashCacheDiscriminator(variable.value)}`
-                    : variable.value
-                  : `secret:${variable.value.provider}:${variable.value.reference}`,
-              ] as const,
-          )
-          .sort(([a], [b]) => a.localeCompare(b));
+        const normalizeEnvName = (name: string) =>
+          hostPlatform === "win32" ? name.toUpperCase() : name;
+        const safeEnvMap = new Map<string, string>();
+        for (const variable of instance.environment ?? []) {
+          const normalizedName = normalizeEnvName(variable.name);
+          if (!SAFE_USAGE_ENV_KEYS.has(normalizedName)) continue;
+          const encodedValue =
+            typeof variable.value === "string"
+              ? variable.sensitive
+                ? `sha256:${hashCacheDiscriminator(variable.value)}`
+                : variable.value
+              : `secret:${variable.value.provider}:${variable.value.reference}`;
+          safeEnvMap.set(normalizedName, encodedValue);
+        }
+        const safeEnv = [...safeEnvMap.entries()].sort(([a], [b]) => a.localeCompare(b));
         const piSessionDir =
           instance.driver === "pi" && typeof instanceConfig?.["launchArgs"] === "string"
             ? (piLaunchSessionDir(instanceConfig["launchArgs"]) ?? null)
             : null;
         const cursorKeyVar =
           instance.driver === "cursor"
-            ? instance.environment?.findLast((variable) => variable.name === "CURSOR_API_KEY")
+            ? instance.environment?.findLast(
+                (variable) => normalizeEnvName(variable.name) === "CURSOR_API_KEY",
+              )
             : undefined;
         const cursorAccountDiscriminator =
           cursorKeyVar === undefined
