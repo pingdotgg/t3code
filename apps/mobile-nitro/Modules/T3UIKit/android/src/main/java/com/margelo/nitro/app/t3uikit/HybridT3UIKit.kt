@@ -116,7 +116,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     val controller = content as? HybridViewController ?: return
     mainHandler.post {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
-      activeSheet?.dismiss()
+      dismissActiveSheet()
 
       val density = activity.resources.displayMetrics.density
       val dp = { value: Int -> (value * density).toInt() }
@@ -260,10 +260,15 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   }
 
   override fun dismissSheet() {
-    mainHandler.post {
-      activeSheet?.dismiss()
-      activeSheet = null
-    }
+    mainHandler.post { dismissActiveSheet() }
+  }
+
+  // A sheet left open across an activity recreation (a theme change) has lost its window, and
+  // dismissing it then throws.
+  private fun dismissActiveSheet() {
+    val sheet = activeSheet ?: return
+    activeSheet = null
+    runCatching { sheet.dismiss() }
   }
 
   override fun installComposeTab(
