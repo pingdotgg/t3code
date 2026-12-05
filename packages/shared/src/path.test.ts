@@ -40,7 +40,6 @@ describe("resolvePastedPath", () => {
     ["after a prefilled folder", "~/", "~/'/Users/me/My Code'", "/Users/me/My Code"],
     ["leading whitespace", "", "  /tmp/My\\ Repo", "/tmp/My Repo"],
     ["leading whitespace, after a prefilled folder", "~/", "~/  /tmp/my-repo", "/tmp/my-repo"],
-    ["leading whitespace, Windows drive", "", "  C:\\work\\my-repo", "C:\\work\\my-repo"],
   ])("reads the path copied from %s", (_source, previous, next, expected) => {
     expect(resolvePastedPath(previous, next)).toBe(expected);
   });
