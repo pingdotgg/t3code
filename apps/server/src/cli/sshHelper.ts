@@ -72,6 +72,7 @@ const probe = (port: number, probeTimeoutMs: number) =>
           const status = response.statusCode ?? 0;
           resolve(status >= 200 && status < 300 ? "ready" : "not-ready");
         });
+        response.once("close", () => resolve("not-ready"));
       },
     );
     request.once("timeout", () => {
