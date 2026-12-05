@@ -161,7 +161,7 @@ function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: Thre
     viaEnvironmentId: via.environmentId,
     own: own && { connected: own.connection.phase === "connected" },
   };
-  if (resolveLinkedThreadOpen({ ...reach, linked: true }) === "direct") {
+  const openDirect = () => {
     if (shell !== null) {
       pushThread();
       return;
@@ -204,6 +204,9 @@ function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: Thre
       // An environment that does not answer still opens the thread, which says it is offline.
       navigation.push("Thread", { ...target, title: found?.title ?? "", subtitle: "" });
     });
+  };
+  if (resolveLinkedThreadOpen({ ...reach, linked: true }) === "direct") {
+    openDirect();
     return;
   }
   const open = (label: string | undefined) => {
@@ -224,7 +227,7 @@ function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: Thre
         ...(title === "" ? {} : { title }),
       });
     } else if (how === "direct") {
-      pushThread();
+      openDirect();
     } else {
       // apps/mobile's thread screen says this for an environment this app has not added.
       void showAlert(m(msg("Environment not added")), m(msg("Add it to open this thread.")));
