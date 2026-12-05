@@ -16,8 +16,7 @@ import { relativeTime } from "../../lib/time";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
-  approveManagedRelayHostRequestCommand,
-  rejectManagedRelayHostRequestCommand,
+  decideManagedRelayHostRequestCommand,
   useManagedRelayHostRequests,
 } from "./managedRelayState";
 
@@ -36,8 +35,7 @@ export function HostRequestsSection() {
   const m = useMessages();
   const now = useNowMinuteMs();
   const requests = useManagedRelayHostRequests();
-  const approve = useAtomCommand(approveManagedRelayHostRequestCommand, { reportFailure: false });
-  const reject = useAtomCommand(rejectManagedRelayHostRequestCommand, { reportFailure: false });
+  const decide = useAtomCommand(decideManagedRelayHostRequestCommand, { reportFailure: false });
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refreshAfterMutation, {
     reportFailure: false,
   });
@@ -54,14 +52,12 @@ export function HostRequestsSection() {
     if (!accountId || pendingRef.current) return;
     pendingRef.current = true;
     setPending(request.requestId);
-    const result =
-      decision === "approve"
-        ? await approve({
-            accountId,
-            requestId: request.requestId,
-            hostKeyThumbprint: request.hostKeyThumbprint,
-          })
-        : await reject({ accountId, requestId: request.requestId });
+    const result = await decide({
+      accountId,
+      requestId: request.requestId,
+      decision,
+      hostKeyThumbprint: request.hostKeyThumbprint,
+    });
     pendingRef.current = false;
     setPending(null);
     if (result._tag === "Success") {

@@ -22,9 +22,8 @@ import { copyText } from "../../platform/native.ts";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import {
-  approveManagedRelayHostRequestCommand,
+  decideManagedRelayHostRequestCommand,
   deregisterRelayEnvironment,
-  rejectManagedRelayHostRequestCommand,
   useManagedRelayHostRequests,
   managedRelayQueries,
   presentCloudAccount,
@@ -101,17 +100,12 @@ function HostRequestRows() {
     if (accountId === null || pending.current) return;
     pending.current = true;
     setPendingId(request.requestId);
-    const result =
-      decision === "approve"
-        ? await runAtomCommand(appAtomRegistry, approveManagedRelayHostRequestCommand, {
-            accountId,
-            requestId: request.requestId,
-            hostKeyThumbprint: request.hostKeyThumbprint,
-          })
-        : await runAtomCommand(appAtomRegistry, rejectManagedRelayHostRequestCommand, {
-            accountId,
-            requestId: request.requestId,
-          });
+    const result = await runAtomCommand(appAtomRegistry, decideManagedRelayHostRequestCommand, {
+      accountId,
+      requestId: request.requestId,
+      decision,
+      hostKeyThumbprint: request.hostKeyThumbprint,
+    });
     pending.current = false;
     setPendingId(null);
     if (result._tag === "Success") {

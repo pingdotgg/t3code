@@ -27,7 +27,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -83,41 +83,30 @@ export const unlinkManagedRelayT3ChatCommand = createRuntimeCommand(managedRelay
     unlinkManagedRelayT3Chat(registry, input),
 });
 
-const refreshAfterHostRequestDecision = (registry: AtomRegistry.AtomRegistry, accountId: string) =>
-  Effect.sync(() => {
-    managedRelayQueryManager.refreshHostRequests(registry, accountId);
-    managedRelayQueryManager.refreshEnvironments(registry, accountId);
-  });
-
-/** Adds a machine for the exact key shown, then reloads requests and environments. */
-export const approveManagedRelayHostRequestCommand = createRuntimeCommand(managedRelayAtomRuntime, {
-  label: "web:managed-relay:approve-host-request",
+/** Adds a machine for the exact key shown, or rejects it, then reloads requests and environments. */
+export const decideManagedRelayHostRequestCommand = createRuntimeCommand(managedRelayAtomRuntime, {
+  label: "web:managed-relay:decide-host-request",
   scheduler: managedRelayMutationScheduler,
   concurrency: { mode: "serial", key: (input: { readonly accountId: string }) => input.accountId },
   execute: (
     input: {
       readonly accountId: string;
       readonly requestId: RelayHostRequestId;
+      readonly decision: "approve" | "reject";
       readonly hostKeyThumbprint: string;
     },
     registry,
   ) =>
-    approveManagedRelayHostRequest(registry, input).pipe(
-      Effect.ensuring(refreshAfterHostRequestDecision(registry, input.accountId)),
-    ),
-});
-
-/** Rejects a machine, or takes back an approval it has not used yet. */
-export const rejectManagedRelayHostRequestCommand = createRuntimeCommand(managedRelayAtomRuntime, {
-  label: "web:managed-relay:reject-host-request",
-  scheduler: managedRelayMutationScheduler,
-  concurrency: { mode: "serial", key: (input: { readonly accountId: string }) => input.accountId },
-  execute: (
-    input: { readonly accountId: string; readonly requestId: RelayHostRequestId },
-    registry,
-  ) =>
-    rejectManagedRelayHostRequest(registry, input).pipe(
-      Effect.ensuring(refreshAfterHostRequestDecision(registry, input.accountId)),
+    (input.decision === "approve"
+      ? approveManagedRelayHostRequest(registry, input)
+      : rejectManagedRelayHostRequest(registry, input)
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          managedRelayQueryManager.refreshHostRequests(registry, input.accountId);
+          managedRelayQueryManager.refreshEnvironments(registry, input.accountId);
+        }),
+      ),
     ),
 });
 
