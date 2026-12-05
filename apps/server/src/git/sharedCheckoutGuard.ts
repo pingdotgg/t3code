@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
 
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -23,7 +24,7 @@ const isStrictlyInside = (candidate: string, parent: string) => {
   return relative !== null && relative !== ".";
 };
 
-/** Threads with an active run whose working directory is one of `checkoutPaths`. */
+/** Threads with an active run whose working directory is, or encloses, one of `checkoutPaths`. */
 export function busyThreadsInCheckout<T extends CheckoutThread>(input: {
   readonly checkoutPaths: ReadonlyArray<string>;
   readonly projectIds: ReadonlySet<ProjectId>;
@@ -34,7 +35,10 @@ export function busyThreadsInCheckout<T extends CheckoutThread>(input: {
     const { worktreePath } = thread;
     return worktreePath === null
       ? input.projectIds.has(thread.projectId)
-      : input.checkoutPaths.some((checkoutPath) => samePath(worktreePath, checkoutPath));
+      : input.checkoutPaths.some(
+          (checkoutPath) =>
+            samePath(worktreePath, checkoutPath) || isStrictlyInside(checkoutPath, worktreePath),
+        );
   });
 }
 
@@ -55,9 +59,21 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const projectService = yield* ProjectService.ProjectService;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const path = yield* Path.Path;
   // `git checkout` from a subdirectory moves the whole checkout; records may hold either spelling.
   const root = yield* gitWorkflow.repositoryRoot(cwd).pipe(Effect.orElseSucceed(() => null));
   const checkoutPaths = [...new Set([cwd, ...(root === null ? [] : [root])])];
+  // A multi-repository thread records the task folder that holds each repository's checkout.
+  const enclosingPaths = new Set<string>();
+  for (const checkoutPath of checkoutPaths) {
+    for (
+      let parent = path.dirname(checkoutPath);
+      isStrictlyInside(checkoutPath, parent);
+      parent = path.dirname(parent)
+    ) {
+      enclosingPaths.add(parent);
+    }
+  }
   const matchesCheckout = (folderPath: string) =>
     checkoutPaths.some((checkoutPath) => samePath(folderPath, checkoutPath));
   const projects = yield* projectService.snapshot.pipe(
@@ -93,7 +109,9 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   // open on its own, so one failure keeps what the others found.
   const snapshots = yield* Effect.forEach(
     [
-      ...checkoutPaths.map((worktreePath) => threadManagement.getShellSnapshot({ worktreePath })),
+      ...[...checkoutPaths, ...enclosingPaths].map((worktreePath) =>
+        threadManagement.getShellSnapshot({ worktreePath }),
+      ),
       ...[...projectIds].map((projectId) => threadManagement.getShellSnapshot({ projectId })),
     ],
     (snapshot) => snapshot.pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] }))),
