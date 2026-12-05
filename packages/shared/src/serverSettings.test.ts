@@ -74,6 +74,12 @@ describe("fallbackTextGenerationModelSelection", () => {
     );
     expect(fallback?.instanceId).toBe(configured);
   });
+  // Cursor retired Composer 2; its runs now fail with "Composer 2 is retired".
+  it("uses Composer 2.5 when only Cursor is enabled", () => {
+    expect(
+      fallbackTextGenerationModelSelection({}, (instanceId) => instanceId === "cursor"),
+    ).toEqual({ instanceId: "cursor", model: "composer-2.5" });
+  });
 });
 
 describe("serverSettings helpers", () => {
