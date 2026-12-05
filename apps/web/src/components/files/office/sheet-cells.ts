@@ -208,9 +208,16 @@ export function selectCell(
     left: cell.col,
     right: cell.col,
   };
-  return selectionAt({
+  const landed = {
     row: visible(merge.top, merge.bottom, hidden.rows, lastCell.row),
     col: visible(merge.left, merge.right, hidden.columns, lastCell.col),
+  };
+  if (contains(merge, landed)) return selectionAt(landed);
+  const target = merges.find((candidate) => contains(candidate, landed));
+  if (!target) return selectionAt(landed);
+  return selectionAt({
+    row: visible(target.top, target.bottom, hidden.rows, lastCell.row),
+    col: visible(target.left, target.right, hidden.columns, lastCell.col),
   });
 }
 
