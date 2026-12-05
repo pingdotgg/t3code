@@ -2,45 +2,48 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createSoftwareKeyboardStore } from "./softwareKeyboard";
 
+function at(event: Event, timeStamp: number, target?: Element) {
+  Object.defineProperty(event, "timeStamp", { value: timeStamp });
+  if (target) Object.defineProperty(event, "target", { value: target });
+  return event;
+}
+
 function fixture(
-  options: {
-    native?: boolean;
-    overlay?: boolean;
-    desktop?: boolean;
-    coarsePointer?: boolean;
-    editing?: boolean;
-  } = {},
+  options: { native?: boolean; overlay?: boolean; desktop?: boolean; coarsePointer?: boolean } = {},
 ) {
   const viewport = Object.assign(new EventTarget(), { width: 390, height: 844, scale: 1 });
   const keyboard = Object.assign(new EventTarget(), {
     boundingRect: { height: 0 },
     overlaysContent: options.overlay ?? false,
   });
-  const win = {
+  const win = Object.assign(new EventTarget(), {
     innerHeight: 844,
     innerWidth: 390,
     visualViewport: viewport,
     matchMedia: (query: string) => ({
       matches: query === "(pointer: coarse)" && (options.coarsePointer ?? true),
     }),
-    document: { activeElement: { matches: () => options.editing ?? true } },
     navigator: options.native ? { virtualKeyboard: keyboard } : {},
-  };
+  });
   const store = createSoftwareKeyboardStore(win as unknown as Window, options.desktop ?? false);
-  const resize = (height: number, width = viewport.width, scale = viewport.scale) => {
+  const resize = (height: number, width = viewport.width, scale = viewport.scale, time = 0) => {
     Object.assign(viewport, { height, width, scale });
-    viewport.dispatchEvent(new Event("resize"));
+    viewport.dispatchEvent(at(new Event("resize"), time));
   };
   // `interactive-widget=resizes-content`: Android resizes the layout viewport too.
-  const resizeLayout = (height: number, width = win.innerWidth) => {
+  const resizeLayout = (height: number, width = win.innerWidth, time = 0) => {
     Object.assign(win, { innerHeight: height, innerWidth: width });
-    resize(height, width);
+    resize(height, width, viewport.scale, time);
+  };
+  const gesture = (type: "pointerup" | "focusin", time: number, editable = true) => {
+    const target = { closest: () => (editable ? target : null) };
+    win.dispatchEvent(at(new Event(type), time, target as unknown as Element));
   };
   const geometry = (height: number) => {
     keyboard.boundingRect.height = height;
     keyboard.dispatchEvent(new Event("geometrychange"));
   };
-  return { store, viewport, keyboard, win, resize, resizeLayout, geometry };
+  return { store, viewport, keyboard, win, resize, resizeLayout, gesture, geometry };
 }
 
 describe("software keyboard detection", () => {
@@ -100,33 +103,40 @@ describe("software keyboard detection", () => {
   });
 
   it("follows a keyboard that resizes the layout viewport with the visual one", () => {
-    const { store, resizeLayout } = fixture();
+    const { store, resizeLayout, gesture } = fixture();
     const unsubscribe = store.subscribe(() => {});
-    resizeLayout(540);
-    resizeLayout(540);
+    gesture("focusin", 1000);
+    resizeLayout(540, 390, 1300);
+    resizeLayout(540, 390, 1350);
     expect(store.getSnapshot()).toBe(true);
-    resizeLayout(600);
+    resizeLayout(600, 390, 9000);
     expect(store.getSnapshot()).toBe(true);
-    resizeLayout(844);
+    resizeLayout(844, 390, 10000);
     expect(store.getSnapshot()).toBe(false);
-    resizeLayout(540);
+    gesture("pointerup", 20000);
+    resizeLayout(540, 390, 20300);
     expect(store.getSnapshot()).toBe(true);
-    resizeLayout(390, 540);
+    resizeLayout(390, 540, 30000);
     expect(store.getSnapshot()).toBe(false);
     unsubscribe();
   });
 
   it.each([
-    ["on a touchscreen laptop, where the mouse is the primary pointer", { coarsePointer: false }],
-    ["while nothing editable has focus", { editing: false }],
-  ])("treats a shorter layout viewport as a window resize %s", (_, options) => {
-    const { store, resizeLayout } = fixture(options);
-    const unsubscribe = store.subscribe(() => {});
-    resizeLayout(600);
-    resizeLayout(600);
-    expect(store.getSnapshot()).toBe(false);
-    unsubscribe();
-  });
+    ["on a touchscreen laptop, where the mouse is the primary pointer", false, true, 1000],
+    ["after a tap outside an editable element", true, false, 1000],
+    ["on a tablet with a hardware keyboard, long after the composer took focus", true, true, -9000],
+  ])(
+    "treats a shorter layout viewport as a window resize %s",
+    (_, coarsePointer, editable, time) => {
+      const { store, resizeLayout, gesture } = fixture({ coarsePointer });
+      const unsubscribe = store.subscribe(() => {});
+      gesture("pointerup", time, editable);
+      resizeLayout(600, 390, 1250);
+      resizeLayout(600, 390, 1300);
+      expect(store.getSnapshot()).toBe(false);
+      unsubscribe();
+    },
+  );
 
   it("ignores small height changes such as the browser toolbar", () => {
     const { store, resize } = fixture();
