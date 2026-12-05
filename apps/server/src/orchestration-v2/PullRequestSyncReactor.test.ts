@@ -2186,11 +2186,13 @@ describe("PullRequestSyncReactor", () => {
         yield* Queue.offerAll(fixture.domainEvents, [
           commandRan(agent, "git status && echo 'then git push'", undefined, "status"),
           commandRan(unread, "git push", undefined, "unread-push"),
+          commandRan(agent, "cat <<'EOF' > /tmp/msg && git push\nmsg\nEOF", undefined, "heredoc"),
           commandRan(agent, "cd app && git -C . push --force-with-lease", undefined, "push"),
           commandRan(agent, '/bin/zsh -lc "gh stack submit --auto"', undefined, "stack"),
         ]);
         for (const [threadId, item] of [
           [unread, "unread-push"],
+          [agent, "heredoc"],
           [agent, "push"],
           [agent, "stack"],
         ] as const) {
@@ -2399,6 +2401,20 @@ describe("PullRequestSyncReactor", () => {
       input: `gh pr create --body "${"$(<<A\nA\n".repeat(200)}`,
       output: "https://github.com/owner/repository/pull/42",
       linked: [42],
+    },
+    {
+      name: "a create piped from a heredoc that mentions an older pull request",
+      input:
+        "cat <<'EOF' | gh pr create --body-file -\nSupersedes https://github.com/owner/repository/pull/120\nbody with gh pr list\nEOF",
+      output:
+        "https://github.com/owner/repository/pull/120\nhttps://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a create chained after multiple heredocs on the opener line",
+      input: "diff <<'A' <<-'B' && gh pr create --fill\nB\ngh pr list\nA\n\tgh pr list\n\tB",
+      output: "https://github.com/owner/repository/pull/125",
+      linked: [125],
     },
     {
       name: "a read with no create",
