@@ -27,9 +27,7 @@ const SVG_PIXEL_SIZE = 144;
 type ProjectIcon = NonNullable<EnvironmentProject["projectIcon"]>;
 
 // apps/mobile's resolveProjectIconSymbol: the lucide icons it draws as a symbol, not a monogram.
-const SYMBOL_BY_LUCIDE_NAME: Partial<Record<string, string>> = {
-  "message-square-dashed": "text.bubble",
-};
+const SYMBOL_BY_LUCIDE_NAME = new Map([["message-square-dashed", "text.bubble"]]);
 
 class FaviconLoadError extends Schema.TaggedError<FaviconLoadError>()("FaviconLoadError", {
   cause: Schema.Defect(),
@@ -296,7 +294,7 @@ function ProjectGlyph(props: {
     props.title,
     icon !== null && "color" in icon ? icon.color : undefined,
   );
-  const symbol = icon?.kind === "lucide" ? SYMBOL_BY_LUCIDE_NAME[icon.name] : undefined;
+  const symbol = icon?.kind === "lucide" ? SYMBOL_BY_LUCIDE_NAME.get(icon.name) : undefined;
   if (symbol !== undefined) {
     return (
       <Icon
