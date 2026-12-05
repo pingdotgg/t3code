@@ -271,7 +271,7 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("a one-time run a restart interrupted before dispatch still sends its prompt", () =>
+const restartAfterInterruptedOnceRun = (accepted: boolean) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const runAt = "2026-09-09T12:00:00.000Z";
@@ -288,6 +288,14 @@ it.effect("a one-time run a restart interrupted before dispatch still sends its 
       runAt,
     );
     yield* sql`UPDATE scheduled_tasks SET last_run_at = ${startedAt} WHERE task_id = 'once-interrupted'`;
+    if (accepted) {
+      yield* sql`
+        INSERT INTO orchestration_command_receipts
+          (command_id, aggregate_kind, aggregate_id, command_type, accepted_at, result_sequence, status, error)
+        VALUES (${`scheduled-task:once-interrupted:${Date.parse(startedAt)}:scheduled`}, 'thread',
+          'thread:once', 'thread.launch', ${startedAt}, 1, 'accepted', NULL)
+      `;
+    }
 
     yield* TestClock.setTime(Date.parse(startedAt) + 60_000);
     const launches = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -300,7 +308,7 @@ it.effect("a one-time run a restart interrupted before dispatch still sends its 
               ManagedPolicy.layerTest(),
               Layer.mock(ThreadLaunchService.ThreadLaunchService)({
                 launch: (input) =>
-                  Ref.update(launches, (all) => [...all, input.initialMessage.text]).pipe(
+                  Ref.update(launches, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
                     Effect.as({
                       threadId: ThreadId.make("thread:once"),
                       resumed: false,
@@ -326,10 +334,23 @@ it.effect("a one-time run a restart interrupted before dispatch still sends its 
       last_run_status: string;
       next_run_at: string | null;
     }>`SELECT last_run_status, next_run_at FROM scheduled_tasks WHERE task_id = 'once-interrupted'`;
-    // Main marks it failed with no next run, so the prompt is never sent.
-    assert.deepEqual(yield* Ref.get(launches), ["Run task"]);
+    return { launches: yield* Ref.get(launches), row };
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory));
+
+it.effect("a one-time run a restart interrupted before dispatch still sends its prompt", () =>
+  Effect.gen(function* () {
+    const { launches, row } = yield* restartAfterInterruptedOnceRun(false);
+    assert.deepEqual(launches, ["Run task"]);
     assert.notEqual(row?.last_run_status, "failed");
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  }),
+);
+
+it.effect("a one-time run a restart interrupted after dispatch is not sent again", () =>
+  Effect.gen(function* () {
+    const { launches, row } = yield* restartAfterInterruptedOnceRun(true);
+    assert.deepEqual(launches, []);
+    assert.equal(row?.next_run_at, null);
+  }),
 );
 
 it.effect(
