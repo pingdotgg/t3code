@@ -108,13 +108,13 @@ const projectWorktreePath = Effect.fn("mcp.assertProjectWorktree")(function* (
 ) {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fileSystem = yield* FileSystem.FileSystem;
-  const real = (path: string) => fileSystem.realPath(path).pipe(Effect.orElseSucceed(() => path));
+  const real = (path: string) => fileSystem.realPath(path).pipe(Effect.orElseSucceed(() => null));
   const registered = yield* git
     .listWorktreePaths(workspaceRoot)
     .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
   const requested = yield* real(worktreePath);
   for (const candidate of registered) {
-    if ((yield* real(candidate)) === requested) return candidate;
+    if (requested !== null && (yield* real(candidate)) === requested) return candidate;
   }
   return yield* new OrchestratorMcpFailure({
     code: "invalid_request",

@@ -8509,19 +8509,88 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }),
     );
 
-  const listWorktreePaths: GitVcsDriver.GitVcsDriver["Service"]["listWorktreePaths"] = (cwd) =>
-    executeWorktreeList("GitVcsDriver.listWorktreePaths", cwd, []).pipe(
-      // A `prunable` record's directory is gone; another checkout may now sit there.
-      Effect.map(({ stdout }) =>
-        stdout.split("\0\0").flatMap((record) => {
-          const fields = record.split("\0");
-          const worktree = fields.find((field) => field.startsWith("worktree "));
-          return worktree === undefined || fields.some((field) => field.startsWith("prunable"))
-            ? []
-            : [path.resolve(cwd, worktree.slice("worktree ".length))];
-        }),
-      ),
+  const listWorktreePaths: GitVcsDriver.GitVcsDriver["Service"]["listWorktreePaths"] = Effect.fn(
+    "GitVcsDriver.listWorktreePaths",
+  )(function* (cwd) {
+    const { stdout, stdoutTruncated } = yield* executeWorktreeList(
+      "GitVcsDriver.listWorktreePaths",
+      cwd,
+      [],
     );
+    if (stdoutTruncated) return [];
+    const candidates = stdout.split("\0\0").flatMap((record, index) => {
+      const [header, ...fields] = record.split("\0");
+      if (
+        !header?.startsWith("worktree ") ||
+        fields.some(
+          (field) => field === "bare" || field === "prunable" || field.startsWith("prunable "),
+        )
+      ) {
+        return [];
+      }
+      const worktree = header.slice("worktree ".length);
+      return path.isAbsolute(worktree)
+        ? [{ worktree: path.normalize(worktree), main: index === 0 }]
+        : [];
+    });
+    if (candidates.length === 0) return [];
+    const commonDir = yield* readGitCommonDir(cwd);
+    if (commonDir === null) return [];
+
+    const valid = yield* Effect.filter(
+      candidates,
+      ({ worktree, main }) =>
+        Effect.gen(function* () {
+          // Locked registrations can outlive their checkouts, and Git can list a separate metadata
+          // directory as the main worktree. Probe the current directory before granting access.
+          const physical = yield* fileSystem.realPath(worktree);
+          const result = yield* executeGit(
+            "GitVcsDriver.validateWorktreePath",
+            physical,
+            ["rev-parse", "--is-inside-git-dir", "--is-inside-work-tree", "--show-toplevel"],
+            { allowNonZeroExit: true, timeoutMs: 5_000 },
+          );
+          const prefix = "false\ntrue\n";
+          if (
+            result.exitCode !== 0 ||
+            result.stdoutTruncated ||
+            !result.stdout.startsWith(prefix)
+          ) {
+            return false;
+          }
+          const root = result.stdout.slice(prefix.length).replace(/\n$/, "");
+          if (!path.isAbsolute(root)) return false;
+          const physicalRoot = yield* fileSystem.realPath(root);
+          if (path.relative(physicalRoot, physical) !== "") return false;
+          const candidateCommonDir = yield* readGitCommonDir(physical);
+          if (candidateCommonDir === null || path.relative(commonDir, candidateCommonDir) !== "") {
+            return false;
+          }
+
+          const gitDir = yield* executeGit(
+            "GitVcsDriver.validateWorktreePath.gitDir",
+            physical,
+            ["rev-parse", "--absolute-git-dir"],
+            { timeoutMs: 5_000 },
+          );
+          const gitDirPath = gitDir.stdout.replace(/\n$/, "");
+          if (gitDir.stdoutTruncated || !path.isAbsolute(gitDirPath)) return false;
+          const adminDir = yield* fileSystem.realPath(gitDirPath);
+          if (main) return path.relative(commonDir, adminDir) === "";
+          // Git lists the main entry first. A linked entry must point back from its own admin dir.
+          if (path.relative(path.join(commonDir, "worktrees"), path.dirname(adminDir)) !== "") {
+            return false;
+          }
+          const gitFile = yield* fileSystem.readFileString(path.join(adminDir, "gitdir"));
+          const registered = path.resolve(adminDir, gitFile.replace(/\r?\n$/, ""));
+          if (path.basename(registered) !== ".git") return false;
+          const registeredRoot = yield* fileSystem.realPath(path.dirname(registered));
+          return path.relative(registeredRoot, physical) === "";
+        }).pipe(Effect.orElseSucceed(() => false)),
+      { concurrency: 8 },
+    );
+    return valid.map(({ worktree }) => worktree);
+  });
 
   const withListRefsInvalidation = <A, E>(
     cwd: string,
