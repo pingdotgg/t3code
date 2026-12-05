@@ -17,16 +17,8 @@ com\.t3tools\.
 ^patches/@cursor__sdk@
 # Expo's published GraphQL schema documents its own u.expo.dev endpoints.
 ^apps/server/schema/expo\.graphql:
-# Mobile app identity (Clerk passkey relying party, universal-link host, EAS owner, legal URLs, podspec metadata): M1 owns it.
-^apps/mobile/app\.config\.ts:
-^apps/mobile/modules/[^:]*\.podspec:
-^apps/mobile/src/features/settings/lib/legal-document-url\.ts:
-# Desktop package maintainer and homepage metadata: U1 owns the release build.
-^scripts/build-desktop-artifact\.ts:
 # Unreferenced documentation diagram is an image asset owned outside X1.
 ^docs/user/images/how-it-works\.svg:30:.*app\.t3\.codes or local
-# GitHub's repository security policy still requires the release/infrastructure follow-up.
-^\.github/SECURITY\.md:
 # Required upstream attribution in the root notice, README, and translated About row.
 ^(NOTICE|README\.md):[0-9]+:L3 Code is an unofficial fork based on the T3 Code source code\.
 ^apps/web/src/components/settings/SettingsPanels\.tsx:[0-9]+:.*upstream: "T3 Code"
