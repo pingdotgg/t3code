@@ -12,7 +12,7 @@ settings:
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MACCATALYST: NO
     EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
-    CURRENT_PROJECT_VERSION: 4
+    CURRENT_PROJECT_VERSION: 5
     MARKETING_VERSION: 0.1
 targetTemplates:
   NativeApp:
@@ -32,7 +32,7 @@ targetTemplates:
         type: syncedFolder
       - path: Shared
         type: syncedFolder
-      - path: ../../assets/prod/app-icon.icon
+      - path: Resources/Assets.xcassets
         buildPhase: resources
       - path: ../../assets/prod/t3-black-web-icon-512x512.png
         buildPhase: resources
@@ -41,7 +41,7 @@ targetTemplates:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.t3tools.t3code.native
-        ASSETCATALOG_COMPILER_APPICON_NAME: app-icon
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: Resources/Info.plist
         CODE_SIGN_STYLE: Automatic
     dependencies:

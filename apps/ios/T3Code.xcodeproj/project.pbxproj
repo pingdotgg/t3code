@@ -7,10 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		01EDB66A8AFD6641E55B8CFF /* app-icon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 37787CCB5ADB76807B55807E /* app-icon.icon */; };
+		039BEF14C0042967917A4B0C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A54801C33EDEAED454102CF9 /* Assets.xcassets */; };
 		20B475925811560CEABA5D44 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF95A41B5BA111371975632E /* ShareViewController.swift */; };
 		309F30DEAF94B21035BAD9F0 /* TerminalTextSelectionViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF559DB1DACED294A66C4D5F /* TerminalTextSelectionViewController.swift */; };
 		44744B01E611DD00DE2E02A6 /* ghostty-vt.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 63119D8B7501D5ABCF6BACF1 /* ghostty-vt.xcframework */; };
+		517BC3102D7F4452F4C3A9AA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A54801C33EDEAED454102CF9 /* Assets.xcassets */; };
 		61BA4F51292D920853EFAC4D /* t3-black-web-icon-512x512.png in Resources */ = {isa = PBXBuildFile; fileRef = FD7E42B1CD08328E7E642EEC /* t3-black-web-icon-512x512.png */; };
 		70CFF573FABC2CEDA0458519 /* VTTerminalViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C451E7378EEF6B0F5B4F15 /* VTTerminalViewport.swift */; };
 		81020F9D5736A8306A1F4F4C /* TerminalTextSelectionViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF559DB1DACED294A66C4D5F /* TerminalTextSelectionViewController.swift */; };
@@ -19,7 +20,6 @@
 		A2C74D2DADEE3C976EFFEA8E /* ClerkKit in Frameworks */ = {isa = PBXBuildFile; productRef = 30B95289916206D383796EC1 /* ClerkKit */; };
 		A3922F197E91FE59C957B7DE /* ghostty-vt.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 63119D8B7501D5ABCF6BACF1 /* ghostty-vt.xcframework */; };
 		C23007FAA655E6508483257E /* ClerkKit in Frameworks */ = {isa = PBXBuildFile; productRef = 184A5866DDA81202E430D949 /* ClerkKit */; };
-		D85E0BECECEF5760CC7018B3 /* app-icon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 37787CCB5ADB76807B55807E /* app-icon.icon */; };
 		E22881838CD458296090E0DE /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 280C8804CB2EB270F4D0B166 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
@@ -57,9 +57,9 @@
 /* Begin PBXFileReference section */
 		280C8804CB2EB270F4D0B166 /* ShareExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		28C451E7378EEF6B0F5B4F15 /* VTTerminalViewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VTTerminalViewport.swift; sourceTree = "<group>"; };
-		37787CCB5ADB76807B55807E /* app-icon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = "app-icon.icon"; sourceTree = "<group>"; };
 		63119D8B7501D5ABCF6BACF1 /* ghostty-vt.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = "ghostty-vt.xcframework"; path = "../mobile/modules/t3-terminal/Vendor/libghostty-vt/ghostty-vt.xcframework"; sourceTree = "<group>"; };
 		6C2E439D4294F9ADBAAFF849 /* T3Code.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = T3Code.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A54801C33EDEAED454102CF9 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA4C5728CFFBAF7D9BDD43F1 /* T3CodeTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = T3CodeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AC416987D26CF26968D15432 /* T3CodePersonal.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = T3CodePersonal.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BF559DB1DACED294A66C4D5F /* TerminalTextSelectionViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalTextSelectionViewController.swift; sourceTree = "<group>"; };
@@ -147,7 +147,6 @@
 		6AFFBC4EE7E09EBB4022914C /* prod */ = {
 			isa = PBXGroup;
 			children = (
-				37787CCB5ADB76807B55807E /* app-icon.icon */,
 				FD7E42B1CD08328E7E642EEC /* t3-black-web-icon-512x512.png */,
 			);
 			name = prod;
@@ -180,6 +179,7 @@
 			children = (
 				8CA83B85BE186420C3E438D7 /* ios */,
 				6AFFBC4EE7E09EBB4022914C /* prod */,
+				9267C3CF62E4D41958789C09 /* Resources */,
 				1DA59966E252C4B34E886E08 /* Shared */,
 				46CFABC4C4FC80619921335F /* ShareExtension */,
 				F7C98985A2C6A7BDF8DDC10B /* Sources */,
@@ -188,6 +188,14 @@
 				0B723E0A440BC325A611E311 /* Frameworks */,
 				7CFE6D09F5A2F799372594F8 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		9267C3CF62E4D41958789C09 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				A54801C33EDEAED454102CF9 /* Assets.xcassets */,
+			);
+			path = Resources;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -343,7 +351,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				01EDB66A8AFD6641E55B8CFF /* app-icon.icon in Resources */,
+				039BEF14C0042967917A4B0C /* Assets.xcassets in Resources */,
 				898E85CF7D88CCBF22205647 /* t3-black-web-icon-512x512.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -352,7 +360,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				D85E0BECECEF5760CC7018B3 /* app-icon.icon in Resources */,
+				517BC3102D7F4452F4C3A9AA /* Assets.xcassets in Resources */,
 				61BA4F51292D920853EFAC4D /* t3-black-web-icon-512x512.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -513,7 +521,7 @@
 		6345FB3D1FF125DCAFD164CE /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "app-icon";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Resources/Sharing.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
@@ -567,7 +575,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -597,7 +605,7 @@
 		BAC2CD38FEAD700C54168141 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "app-icon";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -668,7 +676,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -705,7 +713,7 @@
 		E089DF6F2B0288236809E09D /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "app-icon";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Resources/Sharing.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
@@ -728,7 +736,7 @@
 		E5FBCD0C8FF510A702362E7B /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "app-icon";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				FRAMEWORK_SEARCH_PATHS = (
