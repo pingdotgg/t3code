@@ -1088,6 +1088,61 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("fails a server tab's HTTP sign-in unless this window shows it", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents();
+        fromId.mockReturnValue(preview.webContents);
+        let challenge: PreviewManager.PreviewTabState["authChallenge"];
+        yield* manager.subscribeStateChanges((_tabId, state) =>
+          Effect.sync(() => {
+            challenge = state.authChallenge;
+          }),
+        );
+        yield* manager.createTab("tab_auth", {
+          serverTab: { threadId: "thread-1", tabId: "server-tab-1" },
+        });
+        yield* manager.registerWebview("tab_auth", 42);
+        const login = preview.listeners.get("login") as unknown as (
+          event: { preventDefault: () => void },
+          details: { url: string },
+          authInfo: Electron.AuthInfo,
+          callback: (username?: string, password?: string) => void,
+        ) => void;
+        const challengeWith = (callback: () => void) =>
+          login(
+            { preventDefault: vi.fn() },
+            { url: "http://127.0.0.1:18714/" },
+            { isProxy: false, scheme: "basic", host: "127.0.0.1", port: 18714, realm: "test" },
+            callback,
+          );
+
+        // An agent or a streamed viewer gets the 401 page, as no card here can answer.
+        const hidden = vi.fn();
+        challengeWith(hidden);
+        yield* Effect.yieldNow;
+        expect(challenge).toBeDefined();
+        yield* TestClock.adjust(2_000);
+        expect(hidden.mock.calls).toEqual([[]]);
+        expect(challenge).toBeUndefined();
+
+        // The renderer can report a new tab shown just after its first page asks.
+        const shown = vi.fn();
+        challengeWith(shown);
+        yield* Effect.yieldNow;
+        yield* manager.setShown("tab_auth", true);
+        yield* TestClock.adjust(2_000);
+        expect(shown).not.toHaveBeenCalled();
+        expect(challenge).toBeDefined();
+
+        yield* manager.setShown("tab_auth", false);
+        yield* TestClock.adjust(2_000);
+        expect(shown.mock.calls).toEqual([[]]);
+        expect(challenge).toBeUndefined();
+      }),
+    ),
+  );
+
   effectIt.effect("preserves postBody on in-place window-open navigations", () =>
     withManager((manager) =>
       Effect.gen(function* () {

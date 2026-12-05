@@ -132,6 +132,9 @@ export interface PreviewTabState {
 
 type LoginCredentials = { readonly username: string; readonly password: string };
 
+// A new tab's first page can ask before the renderer reports the tab shown.
+const LOGIN_SHOWN_GRACE_MS = 2_000;
+
 /** Mirrors the server browser's sign-in prompt for the same challenge. */
 const authChallengeMessage = (
   details: Electron.AuthenticationResponseDetails,
@@ -1050,6 +1053,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       return setAuthChallenge(tabId, undefined);
     });
 
+  /** Only this window's card can answer, so agents and streamed viewers get the 401 page. */
+  const cancelLoginUnlessShown = (
+    tabId: string,
+    serverTab: NonNullable<PreviewTabState["serverTab"]>,
+    challengeId: string,
+  ) =>
+    Effect.sleep(LOGIN_SHOWN_GRACE_MS).pipe(
+      Effect.andThen(
+        Effect.suspend(() =>
+          browserHost.isShown(serverTab) ? Effect.void : settleLogin(tabId, null, { challengeId }),
+        ),
+      ),
+    );
+
   const respondToAuth = (
     tabId: string,
     challengeId: string,
@@ -1436,7 +1453,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         message: authChallengeMessage(details, authInfo),
       };
       pendingLogins.set(tabId, { id: challenge.id, webContentsId: wc.id, answer });
-      runFork(setAuthChallenge(tabId, challenge));
+      runFork(
+        Effect.gen(function* () {
+          yield* setAuthChallenge(tabId, challenge);
+          const serverTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
+          if (serverTab && !browserHost.isShown(serverTab)) {
+            yield* cancelLoginUnlessShown(tabId, serverTab, challenge.id);
+          }
+        }),
+      );
     };
     const audioStateChanged = (
       event: Electron.Event<Electron.WebContentsAudioStateChangedEventParams>,
@@ -2843,6 +2868,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const serverTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
     if (!serverTab) return;
     browserHost.setShown(serverTab, shown);
+    const login = pendingLogins.get(tabId);
+    if (!shown && login) runFork(cancelLoginUnlessShown(tabId, serverTab, login.id));
     yield* assertTabAudioMuted(tabId).pipe(Effect.ignore);
   });
 
