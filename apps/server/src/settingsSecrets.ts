@@ -28,6 +28,10 @@ import {
   sourceControlHostSecretName,
   writeSecretFieldValues,
 } from "./sourceControl/sourceControlHostSecrets.ts";
+import {
+  mapSecretProviderSecrets,
+  withoutRedirectedSecretProviderSecrets,
+} from "./secrets/secretProviderSecrets.ts";
 
 export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
@@ -254,6 +258,7 @@ function mapSecretFieldGroups(
     textGenerators,
     easDeviceHosts,
     simlockDeviceHosts,
+    secretProviders: mapSecretProviderSecrets(settings.secretProviders, mapFields),
   };
 }
 
@@ -365,6 +370,11 @@ export function withoutRedirectedSecrets(
     ) as ServerSettings["textGenerators"],
     simlockDeviceHosts: next.simlockDeviceHosts.map((host) =>
       rebound(host, simlockHosts.get(host.id), "agentToken", "gatewayUrl"),
+    ),
+    secretProviders: withoutRedirectedSecretProviderSecrets(
+      current.secretProviders,
+      next.secretProviders,
+      rebound,
     ),
   };
 }

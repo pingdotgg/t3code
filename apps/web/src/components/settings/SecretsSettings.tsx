@@ -17,6 +17,17 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import {
+  BITWARDEN_SECRET_PROVIDER_KIND,
+  BITWARDEN_SECRET_PROVIDER_LABEL,
+} from "./BitwardenSecretProvider.logic";
+import {
+  BitwardenIcon,
+  BitwardenSecretProviderDialog,
+  BitwardenSecretProviderSummary,
+  type BitwardenDialogTarget,
+} from "./BitwardenSecretProviderDialog";
 import { SecretProviderDialog } from "./SecretProviderDialog";
 import { classifySecretProvider } from "./SecretProviderDialog.logic";
 import { secretProviderUses } from "./SecretsSettings.logic";
@@ -33,6 +44,7 @@ const SECRET_PROVIDER_KINDS: Readonly<
   Record<string, { readonly name: string; readonly icon: Icon }>
 > = {
   one_password: { name: "1Password", icon: OnePasswordIcon },
+  [BITWARDEN_SECRET_PROVIDER_KIND]: { name: BITWARDEN_SECRET_PROVIDER_LABEL, icon: BitwardenIcon },
 };
 
 export function SecretsSettingsPanel() {
@@ -98,6 +110,7 @@ function EnvironmentSecretProviders({
   const [dialog, setDialog] = useState<
     null | { readonly mode: "add" } | { readonly mode: "edit"; readonly id: SecretProviderId }
   >(null);
+  const [bitwardenDialog, setBitwardenDialog] = useState<BitwardenDialogTarget | null>(null);
   const entries = Object.entries(providers) as Array<[SecretProviderId, SecretProviderConfig]>;
   const editingConfig = dialog?.mode === "edit" ? providers[dialog.id] : undefined;
   const editing =
@@ -110,10 +123,27 @@ function EnvironmentSecretProviders({
         {...setting("secret-providers")}
         headerAction={
           !readOnly ? (
-            <Button size="xs" variant="outline" onClick={() => setDialog({ mode: "add" })}>
-              <PlusIcon className="size-3" aria-hidden />
-              <T>Add provider</T>
-            </Button>
+            <Menu>
+              <MenuTrigger render={<Button size="xs" variant="outline" />}>
+                <PlusIcon className="size-3" aria-hidden />
+                <T>Add provider</T>
+              </MenuTrigger>
+              <MenuPopup align="end">
+                {Object.entries(SECRET_PROVIDER_KINDS).map(([kind, { name, icon: KindIcon }]) => (
+                  <MenuItem
+                    key={kind}
+                    onClick={() =>
+                      kind === BITWARDEN_SECRET_PROVIDER_KIND
+                        ? setBitwardenDialog({ mode: "add" })
+                        : setDialog({ mode: "add" })
+                    }
+                  >
+                    <KindIcon className="size-4" aria-hidden />
+                    {name}
+                  </MenuItem>
+                ))}
+              </MenuPopup>
+            </Menu>
           ) : null
         }
       >
@@ -130,9 +160,12 @@ function EnvironmentSecretProviders({
         ) : (
           entries.map(([id, config]) => {
             const classified = classifySecretProvider(config);
+            const bitwarden = config.kind === BITWARDEN_SECRET_PROVIDER_KIND;
             const kind =
               classified.kind === "unsupported"
-                ? undefined
+                ? bitwarden
+                  ? SECRET_PROVIDER_KINDS[config.kind]
+                  : undefined
                 : SECRET_PROVIDER_KINDS[classified.kind];
             return (
               <SettingsRow
@@ -157,6 +190,8 @@ function EnvironmentSecretProviders({
                         className="max-w-full truncate"
                       />
                     </span>
+                  ) : bitwarden ? (
+                    <BitwardenSecretProviderSummary provider={config} />
                   ) : (
                     gt`Unsupported provider (${{ kind: config.kind }})`
                   )
@@ -168,7 +203,11 @@ function EnvironmentSecretProviders({
                         <Button
                           size="xs"
                           variant="ghost"
-                          onClick={() => setDialog({ mode: "edit", id })}
+                          onClick={() =>
+                            bitwarden
+                              ? setBitwardenDialog({ mode: "edit", id })
+                              : setDialog({ mode: "edit", id })
+                          }
                         >
                           <T>Edit</T>
                         </Button>
@@ -194,6 +233,15 @@ function EnvironmentSecretProviders({
           environmentLabel={environment.label}
           existingIds={new Set(Object.keys(providers))}
           {...(editing === undefined ? {} : { existing: editing })}
+        />
+      ) : null}
+      {bitwardenDialog !== null && !readOnly ? (
+        <BitwardenSecretProviderDialog
+          onClose={() => setBitwardenDialog(null)}
+          environmentId={environmentId}
+          environmentLabel={environment.label}
+          providers={providers}
+          target={bitwardenDialog}
         />
       ) : null}
     </>

@@ -24,6 +24,7 @@ import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { SecretInput } from "./SecretInput";
+import { readBitwardenProvider } from "./BitwardenSecretProvider.logic";
 import { classifySecretProvider } from "./SecretProviderDialog.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -46,9 +47,17 @@ export function useSecretSources(environmentId: EnvironmentId): ReadonlyArray<Se
   );
   if (!supported) return NO_SECRET_SOURCES;
   return (Object.entries(providers) as Array<[SecretProviderId, SecretProviderConfig]>)
-    .filter(([, config]) => classifySecretProvider(config).kind !== "unsupported")
+    .filter(
+      ([, config]) =>
+        classifySecretProvider(config).kind !== "unsupported" ||
+        readBitwardenProvider(config) !== undefined,
+    )
     .map(([id, config]) => ({ id, kind: config.kind, label: config.label }));
 }
+
+/** 1Password's mark for its sources; a key for any other kind (Bitwarden) and for an unknown provider. */
+const sourceIcon = (kind: SecretProviderKind | undefined) =>
+  kind === "one_password" ? OnePasswordIcon : KeyRoundIcon;
 
 function SourceIcon(props: { readonly icon: ComponentType<{ readonly className?: string }> }) {
   return <props.icon className="size-3.5 shrink-0" />;
@@ -69,7 +78,9 @@ function SourceLabel(props: {
 /** Picks Value (`null`) or one of `sources`; a `value` no longer among them stays listed. */
 export function SecretSourceSelect(props: {
   readonly value: SecretProviderId | null;
-  readonly sources: ReadonlyArray<Pick<SecretSource, "id" | "label">>;
+  readonly sources: ReadonlyArray<
+    Pick<SecretSource, "id" | "label"> & { readonly kind?: SecretProviderKind }
+  >;
   readonly label: string;
   readonly disabled?: boolean;
   readonly onValueChange: (provider: SecretProviderId | null) => void;
@@ -98,7 +109,13 @@ export function SecretSourceSelect(props: {
         title={title}
       >
         <SelectValue>
-          <SourceIcon icon={value === null ? TypeIcon : known ? OnePasswordIcon : KeyRoundIcon} />
+          <SourceIcon
+            icon={
+              value === null
+                ? TypeIcon
+                : sourceIcon(sources.find((source) => source.id === value)?.kind)
+            }
+          />
         </SelectValue>
       </SelectTrigger>
       <SelectPopup align="start" alignItemWithTrigger={false}>
@@ -110,7 +127,7 @@ export function SecretSourceSelect(props: {
         </SelectItem>
         {sources.map((source) => (
           <SelectItem key={source.id} value={source.id}>
-            <SourceLabel icon={OnePasswordIcon} label={source.label} />
+            <SourceLabel icon={sourceIcon(source.kind)} label={source.label} />
           </SelectItem>
         ))}
         {known ? null : (
