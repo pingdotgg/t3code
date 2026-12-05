@@ -22,7 +22,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
-import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -30,7 +29,6 @@ import android.webkit.MimeTypeMap
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
@@ -42,7 +40,6 @@ import androidx.fragment.app.FragmentActivity
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDragHandleView
-import com.google.android.material.button.MaterialButton
 import com.google.android.material.datepicker.CalendarConstraints
 import com.google.android.material.datepicker.DateValidatorPointForward
 import com.google.android.material.datepicker.MaterialDatePicker
@@ -111,17 +108,13 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     content: HybridViewControllerSpec,
     title: String,
     searchPlaceholder: String,
-    filters: Array<SheetFilter>,
     onSearchTextChanged: Callback<(text: String) -> Unit>,
-    onFilterChanged: Callback<(id: String, on: Boolean) -> Unit>,
     onDismiss: Callback<() -> Unit>,
   ) {
     val controller = content as? HybridViewController ?: return
     mainHandler.post {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
       activeSheet?.dismiss()
-      sheetFilters = filters.toList()
-      sheetFilterCallback = onFilterChanged
 
       val density = activity.resources.displayMetrics.density
       val dp = { value: Int -> (value * density).toInt() }
@@ -163,31 +156,6 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         titleView,
         LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
       )
-
-      val filterButton = MaterialButton(
-        activity,
-        null,
-        com.google.android.material.R.attr.materialButtonOutlinedStyle,
-      ).apply {
-        text = "Filter"
-        visibility = if (sheetFilters.isEmpty()) View.GONE else View.VISIBLE
-        setOnClickListener { anchor ->
-          val popup = PopupMenu(activity, anchor)
-          sheetFilters.forEachIndexed { idx, filter ->
-            val item = popup.menu.add(Menu.NONE, idx, idx, filter.title)
-            item.isCheckable = true
-            item.isChecked = filter.on
-          }
-          popup.setOnMenuItemClickListener { item ->
-            val filter = sheetFilters.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
-            sheetFilterCallback?.callAndForget(filter.id, !filter.on)
-            true
-          }
-          popup.show()
-        }
-      }
-      sheetFilterButton = filterButton
-      header.addView(filterButton)
       root.addView(
         header,
         LinearLayout.LayoutParams(
@@ -250,22 +218,11 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
       dialog.setOnDismissListener {
         (contentView.parent as? ViewGroup)?.removeView(contentView)
-        if (activeSheet === dialog) {
-          activeSheet = null
-          sheetFilterButton = null
-          sheetFilterCallback = null
-        }
+        if (activeSheet === dialog) activeSheet = null
         onDismiss.callAndForget()
       }
       activeSheet = dialog
       dialog.show()
-    }
-  }
-
-  override fun setSheetFilters(filters: Array<SheetFilter>) {
-    mainHandler.post {
-      sheetFilters = filters.toList()
-      sheetFilterButton?.visibility = if (sheetFilters.isEmpty()) View.GONE else View.VISIBLE
     }
   }
 
@@ -1110,9 +1067,6 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     private var voicePillView: LinearLayout? = null
     private var enabledHardwareCommands: Set<String> = emptySet()
     private var hardwareCommandCallback: Callback<(command: String) -> Unit>? = null
-    private var sheetFilters: List<SheetFilter> = emptyList()
-    private var sheetFilterButton: MaterialButton? = null
-    private var sheetFilterCallback: Callback<(id: String, on: Boolean) -> Unit>? = null
     var composeTabCallback: Callback<() -> Unit>? = null
       private set
 
