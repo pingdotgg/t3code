@@ -3480,9 +3480,7 @@ export function deriveMessagesTimelineRows(
   );
 }
 
-export function attachSwitchHandoffs(
-  rows: ReadonlyArray<MessagesTimelineRow>,
-): MessagesTimelineRow[] {
+function attachSwitchHandoffs(rows: ReadonlyArray<MessagesTimelineRow>): MessagesTimelineRow[] {
   const prompts = new Map<string, Extract<MessagesTimelineRow, { kind: "message" }>>();
   for (const row of rows) {
     if (

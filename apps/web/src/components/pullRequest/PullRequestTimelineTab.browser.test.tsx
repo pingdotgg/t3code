@@ -20,6 +20,7 @@ vi.mock(import("~/browser/useOpenLink"), () => ({
 import { render } from "../../../test/render";
 import "../../index.css";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
+import { userEvent } from "vite-plus/test/browser";
 
 const COMMITS = 2000;
 

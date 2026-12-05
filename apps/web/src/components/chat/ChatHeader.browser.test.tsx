@@ -23,7 +23,7 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
 
 import { render } from "../../../test/render";
 import { showLayoutTabMenu } from "../../layout/PaneTabs";
-import { LayoutPaneContext } from "../../layout/layoutPaneContext";
+import { LayoutPaneContext, useLayoutPane } from "../../layout/layoutPaneContext";
 import { findLayoutTab } from "../../layout/layoutModel";
 import { useLayoutStore } from "../../layout/layoutStore";
 import { ensureLocalApi } from "../../localApi";

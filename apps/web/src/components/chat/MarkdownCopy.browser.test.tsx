@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { userEvent, page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
+import { MarkdownTable } from "./MarkdownTable";
 
 // Insecure origins (a LAN or tailnet address over plain http) have no async clipboard.
 function withoutAsyncClipboard() {

@@ -1,11 +1,8 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import type { ReactNode } from "react";
-
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import { getStandardThemeColors, type ThemeDefinition } from "../../themePalette";
-import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ThemeEditorPanel } from "./ThemeEditorPanel";
 
 // The editor floats beside the Settings dialog, whose Esc handler sits on the document.

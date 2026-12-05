@@ -1,8 +1,5 @@
 import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
-import type {
-  PullRequestAction,
-  PullRequestListEntry,
-} from "@t3tools/contracts";
+import type { PullRequestAction, PullRequestListEntry } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -30,6 +27,10 @@ import {
   settlePullRequestOverrides,
 } from "./pullRequestList.logic";
 import { pullRequestGroups } from "./pullRequestListGroups.logic";
+import {
+  readPullRequestListPreferences,
+  writePullRequestListPreferences,
+} from "./pullRequestListPreferences";
 
 const VIEWERS = { "github.com": "Bilal" } as const;
 
@@ -287,7 +288,6 @@ describe("default merge-readiness ranking", () => {
       ).toEqual(sort === "largest" ? [3, 1, 2] : [3, 2, 1]);
     },
   );
-
 });
 
 describe("partitioning with the hosts' own priority reads", () => {
@@ -311,7 +311,6 @@ describe("partitioning with the hosts' own priority reads", () => {
     expect(groups[0]!.entries.map((item) => item.number)).toEqual([1]);
     expect(groups[1]!.entries.map((item) => item.number)).toEqual([2, 3]);
   });
-
 });
 
 const ENV_1 = "env-1" as EnvironmentId;
@@ -607,8 +606,15 @@ describe("filter picker choices", () => {
   });
 });
 
-
 describe("remembered pull request list controls", () => {
+  const makeStorage = () => {
+    const held = new Map<string, string>();
+    return {
+      getItem: (key: string) => held.get(key) ?? null,
+      setItem: (key: string, value: string) => void held.set(key, value),
+    };
+  };
+
   it("remembers the selected project member independently of the server scope", () => {
     const storage = makeStorage();
     const preferences = {

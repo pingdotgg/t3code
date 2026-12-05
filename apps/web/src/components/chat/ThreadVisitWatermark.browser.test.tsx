@@ -31,6 +31,7 @@ vi.mock(import("../../state/threads"), async (original) => {
 });
 
 import { ThreadVisitWatermark } from "./ThreadVisitWatermark";
+import { LayoutPaneContext, useLayoutPane } from "../../layout/layoutPaneContext";
 
 // Kept alive so a shell set before its tracker mounts is still there when it does.
 const shellAtom = Atom.family((_key: string) => Atom.make<unknown>(null).pipe(Atom.keepAlive));
@@ -51,6 +52,21 @@ function setShell(ref: ScopedThreadRef, updatedAt: string) {
 function visitedThreadIds() {
   return mocks.visitRun.mock.calls.map(
     ([, input]) => (input as { input: { threadId: string } }).input.threadId,
+  );
+}
+
+const threadA: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("a") };
+
+const threadB: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("b") };
+
+function TabVisit({ tabId, threadRef = threadA }: { tabId: string; threadRef?: ScopedThreadRef }) {
+  const pane = useLayoutPane();
+  return (
+    <AppAtomRegistryProvider>
+      <LayoutPaneContext value={{ ...pane, tabId }}>
+        <ThreadVisitWatermark threadRef={threadRef} />
+      </LayoutPaneContext>
+    </AppAtomRegistryProvider>
   );
 }
 

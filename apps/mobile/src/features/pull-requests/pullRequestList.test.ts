@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, SourceControlProviderKind, type PullRequestListEntry, type PullRequestListResult, ProjectId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  SourceControlProviderKind,
+  type PullRequestListEntry,
+  type PullRequestListResult,
+  ProjectId,
+} from "@t3tools/contracts";
 import {
   appendPullRequestListPage,
   DEFAULT_PR_LIST_CONTROLS,
@@ -214,7 +220,6 @@ describe("mobile PR scan and filters", () => {
   });
 });
 
-
 describe("pullRequestProjectChoices", () => {
   const laptop = EnvironmentId.make("env-laptop");
   const desktop = EnvironmentId.make("env-desktop");
@@ -226,6 +231,23 @@ describe("pullRequestProjectChoices", () => {
     repositoryIdentity: { canonicalKey: "github.com/pingdotgg/t3code" },
   });
   const projects = [project("main", laptop), project("worktree", laptop), project("main", desktop)];
+
+  it("retains a project-only saved selection without an environment", () => {
+    const scope = { projectId: "worktree" };
+    const matched = pullRequestProjectChoices(projects, {
+      environmentId: null,
+      controls: { ...DEFAULT_PR_LIST_CONTROLS, ...scope },
+      groups: [
+        {
+          label: "t3code",
+          memberProjectRefs: projects.map((project) => ({
+            environmentId: project.environmentId,
+            projectId: project.id,
+          })),
+        },
+      ],
+      servesPullRequests: () => true,
+    });
     const refs = selectedPullRequestProjectRefs(matched, { id: "worktree" });
     expect(refs).toHaveLength(3);
     const filtered = filterPullRequestList(

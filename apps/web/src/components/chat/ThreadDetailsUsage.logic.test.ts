@@ -134,6 +134,15 @@ describe("resolveThreadDetailsLimits", () => {
 });
 
 describe("foldLimitRows", () => {
+  const row = (
+    id: string,
+    kind: "session" | "weekly",
+    usedPercent: number,
+    driver: ProviderDriverKind = claude,
+  ) => ({ driver, window: { id, kind, label: id, usedPercent } });
+  const ids = (rows: ReadonlyArray<{ readonly window: { readonly id: string } }>) =>
+    rows.map((entry) => entry.window.id);
+
   it("shows the nearest per period when no model is selected, and never hides a low one", () => {
     const rows = [
       row("five_hour_a", "session", 0),
@@ -194,6 +203,18 @@ describe("limitTone", () => {
 });
 
 describe("groupLimitRows", () => {
+  const antigravity = ProviderDriverKind.make("antigravity");
+  const row = (
+    id: string,
+    usedPercent: number,
+    driver: ProviderDriverKind,
+    runsOutBeforeReset = false,
+  ) => ({
+    driver,
+    runsOutBeforeReset,
+    window: { id, kind: "session" as const, label: id, usedPercent },
+  });
+
   it("groups by provider and orders both groups and windows tightest first", () => {
     const rows = [
       row("3p-weekly", 12, antigravity),

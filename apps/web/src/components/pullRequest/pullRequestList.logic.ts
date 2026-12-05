@@ -876,7 +876,7 @@ function rankPullRequestsBlockedOnReviewer<Entry extends PullRequestListEntry>(
   return rankByTierThenRecency(entries, (entry) => (entry.state === "open" ? 0 : 1));
 }
 
-export function sortPullRequestGroups<Entry extends PullRequestListEntry>(
+function sortPullRequestGroups<Entry extends PullRequestListEntry>(
   groups: ReadonlyArray<PullRequestGroup<Entry>>,
   sort: PullRequestListSort,
   searchText: string,
@@ -929,9 +929,7 @@ export function sortPullRequestGroups<Entry extends PullRequestListEntry>(
   );
 }
 
-export function withDiffStat<
-  Entry extends PullRequestListEntry & { readonly environmentId: string },
->(
+function withDiffStat<Entry extends PullRequestListEntry & { readonly environmentId: string }>(
   entry: Entry,
   statsByRow: ReadonlyMap<string, { readonly additions: number; readonly deletions: number }>,
 ): Entry {

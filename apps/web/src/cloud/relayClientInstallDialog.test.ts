@@ -1,18 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   cancelRelayClientInstall,
   onRelayClientInstallCancel,
   requestRelayClientInstallConfirmation,
-  resetRelayClientInstallDialogForTests,
   respondToRelayClientInstallConfirmation,
 } from "./relayClientInstallDialog";
 
 describe("relay client install dialog coordinator", () => {
-  beforeEach(() => {
-    resetRelayClientInstallDialogForTests();
-  });
-
   it.each(["before", "after"])("delivers cancellation %s the install subscribes", async (when) => {
     const confirmation = requestRelayClientInstallConfirmation("2026.10.0");
     respondToRelayClientInstallConfirmation(true);

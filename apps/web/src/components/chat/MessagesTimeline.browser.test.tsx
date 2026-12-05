@@ -54,6 +54,7 @@ import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import type { TimelineNavigation, TimelineViewport } from "./timelineViewport";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,

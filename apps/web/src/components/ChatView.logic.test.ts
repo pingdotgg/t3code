@@ -10,6 +10,7 @@ import {
   planComposerTurn,
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
+  deriveTimelineWorking,
 } from "./ChatView.logic";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
@@ -49,6 +50,7 @@ import {
   shouldShowComposerTasks,
   waitForRevertedMessage,
 } from "./ChatView.logic";
+import { derivePhase } from "../session-logic";
 
 const environmentId = EnvironmentId.make("environment-local");
 const projectId = ProjectId.make("project-1");
@@ -865,7 +867,6 @@ describe("resolveThreadErrorBanner", () => {
     expect(resolveThreadErrorBanner(input)).toEqual(expected);
   });
 });
-
 
 describe("shouldShowComposerTasks", () => {
   it("hides a settled run's finished plan while the next send is pending", () => {

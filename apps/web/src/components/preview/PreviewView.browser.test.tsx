@@ -13,7 +13,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { render, act } from "../../../test/render";
 
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
@@ -259,7 +259,6 @@ function setup() {
 }
 
 describe("PreviewView", () => {
-
   it("offers floating only while the owning chat is open", async () => {
     setup();
     await using _screen = await render(view());
@@ -350,5 +349,4 @@ describe("PreviewView", () => {
     );
     expect(rememberSpy).toHaveBeenCalledWith(TEST_THREAD_REF, "tab-1", "http://example.com/");
   });
-
 });

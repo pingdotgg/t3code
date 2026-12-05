@@ -197,8 +197,9 @@ function press(target: Element = document.body) {
   return event;
 }
 
-describe("root reopen shortcut", () => {
+let menuAction: ((action: string) => void) | undefined;
 
+describe("root reopen shortcut", () => {
   it.each(["dialog", "alert-dialog", "app"])("yields to an open %s modal", async (kind) => {
     setup();
     const entry = useClosedViewStore

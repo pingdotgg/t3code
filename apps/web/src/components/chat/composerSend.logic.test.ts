@@ -126,6 +126,15 @@ describe("approvalsForComposerRedirect", () => {
 });
 
 describe("composerDraftChangedSinceSend", () => {
+  const sent = {
+    pendingAttachments: false,
+    prompt: "Queue this",
+    sentPrompts: ["Queue this"],
+    attachmentIds: ["upload"],
+    sentAttachmentIds: ["upload"],
+    annotationImageId: undefined,
+  };
+
   it("catches text, attachments and pastes added while the send uploads", () => {
     expect(composerDraftChangedSinceSend(sent)).toBe(false);
     expect(composerDraftChangedSinceSend({ ...sent, prompt: "Queue this too" })).toBe(true);
