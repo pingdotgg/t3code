@@ -293,7 +293,7 @@ it.effect("Enter sends what the editor shows, even when its last edits arrive la
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("Ship"));
     // Under load the key press is handled before the editor's later edits are delivered.
-    yield* play.keydown(HtmlLocator.label("Message"), "Enter");
+    yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
     assert.strictEqual(sent.length, 0);
     yield* play.mounted(MountPromptEditor, edited("Ship the whole"));
     yield* play.mounted(MountPromptEditor, submitRequested(1, "Ship the whole thing"));
@@ -304,6 +304,16 @@ it.effect("Enter sends what the editor shows, even when its last edits arrive la
     yield* expectDraft(play, "");
   }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
 });
+
+it.effect("a software keyboard's Enter leaves the newline to the editor, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("Ship"));
+    // Android resizes the layout viewport too, so only the empty `code` marks the soft key.
+    yield* play.keydown(HtmlLocator.label("Message"), "Enter");
+    yield* play.expectIgnored();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
 
 /** This device sends its audio to the thread's environment, as Settings → Voice chooses. */
 const chooseEnvironmentVoice = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (core) =>
@@ -695,7 +705,7 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
     yield* play.click(HtmlLocator.role("button", { name: "Permissions: Full access" }));
     yield* play.click(HtmlLocator.role("menuitemradio", { name: "Supervised" }));
     yield* play.mounted(MountPromptEditor, edited("Ship the composer"));
-    yield* play.keydown(HtmlLocator.label("Message"), "Enter");
+    yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
     yield* play.mounted(MountPromptEditor, submitRequested(1, "Ship the composer"));
 
     assert.deepStrictEqual(

@@ -200,6 +200,7 @@ import {
   removeAttachmentReference,
   replaceRange,
   responseContextRecord,
+  isSoftwareKeyboardEnter,
   sendIntentForKey,
   snapShotSourceOf,
   triggerKey,
@@ -8258,6 +8259,7 @@ export const ComposerNoDeps = ComposerDef.make({
       if (p.key === "Tab" && !p.shift && !modKey && suggestion !== null) {
         return ComposerMessage.AcceptedPromptSuggestion();
       }
+      if (isSoftwareKeyboardEnter(p)) return undefined;
       if (p.key === "Enter" || p.meta || p.ctrl || p.alt) {
         const command = resolveComposerCommand(p, model, props, true);
         switch (command) {

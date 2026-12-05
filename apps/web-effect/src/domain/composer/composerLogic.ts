@@ -639,6 +639,17 @@ function composerRequiresModifier(
   );
 }
 
+/**
+ * A software keyboard's Enter has no physical key behind it, so its `code` is empty; it inserts a
+ * newline. Android resizes both viewports for the keyboard, so a viewport check cannot see it.
+ */
+export const isSoftwareKeyboardEnter = (key: {
+  readonly key: string;
+  readonly code: string;
+  readonly meta: boolean;
+  readonly ctrl: boolean;
+}) => key.key === "Enter" && key.code === "" && !key.meta && !key.ctrl;
+
 /** What Enter does: send, send with the alternate active-turn action, or nothing. */
 export function sendIntentForKey(input: {
   readonly key: string;

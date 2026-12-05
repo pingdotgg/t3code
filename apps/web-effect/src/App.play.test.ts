@@ -728,7 +728,9 @@ it.effect(
         MountPromptEditor,
         edited("Ship it remotely"),
       );
-      yield* play.keydown(HtmlLocator.role("textbox", { name: "Message" }), "Enter");
+      yield* play.keydown(HtmlLocator.role("textbox", { name: "Message" }), "Enter", {
+        code: "Enter",
+      });
       yield* play.mounted(HtmlLocator.role("textbox", { name: "Message" }), MountPromptEditor, {
         _tag: "SubmitRequested",
         seq: 1,
