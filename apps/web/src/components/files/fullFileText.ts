@@ -6,6 +6,7 @@ import * as Stream from "effect/Stream";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
+import { useClientSettings } from "~/hooks/useSettings";
 
 import { FULL_TEXT_MAX_BYTES, RENDERED_MAX_LINES } from "./largeTextProtocol";
 
@@ -83,16 +84,23 @@ export function useFullFileText(src: string, preview: string): FullFileText {
 }
 
 /** The finished text's Markdown pieces, kept as long as its text; splitting 12 MB takes 0.5 s. */
-const fullFileMarkdownAtom = Atom.family((src: string) =>
-  Atom.make((get) => {
-    const result = get(fullFileTextAtom(src));
-    return AsyncResult.isSuccess(result) && !result.waiting && !tooLarge(result.value)
-      ? splitMarkdown(result.value.text)
-      : null;
-  }).pipe(Atom.setIdleTTL(RECENT_FILE_TTL_MS), Atom.withLabel(`full-file-markdown:${src}`)),
-);
+const makeFullFileMarkdownAtom = (math: boolean) =>
+  Atom.family((src: string) =>
+    Atom.make((get) => {
+      const result = get(fullFileTextAtom(src));
+      return AsyncResult.isSuccess(result) && !result.waiting && !tooLarge(result.value)
+        ? splitMarkdown(result.value.text, undefined, { math })
+        : null;
+    }).pipe(Atom.setIdleTTL(RECENT_FILE_TTL_MS), Atom.withLabel(`full-file-markdown:${src}`)),
+  );
+const fullFileMarkdownAtoms = {
+  math: makeFullFileMarkdownAtom(true),
+  text: makeFullFileMarkdownAtom(false),
+};
 
 /** Markdown pieces of the text so far; a finished file's are split once and kept. */
 export function useFullFileMarkdown(src: string, text: string): SplitMarkdown {
-  return useAtomValue(fullFileMarkdownAtom(src)) ?? splitMarkdown(text);
+  const math = useClientSettings((settings) => settings.mathRenderingEnabled);
+  const atom = fullFileMarkdownAtoms[math ? "math" : "text"](src);
+  return useAtomValue(atom) ?? splitMarkdown(text, undefined, { math });
 }

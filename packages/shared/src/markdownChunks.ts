@@ -820,6 +820,7 @@ function indexDollarMathClosers(text: string, singleLine: boolean): ReadonlyMap<
 function extractFootnoteRefs(
   text: string,
   definedKeys: ReadonlySet<string>,
+  math: boolean,
   tableCell = false,
 ): string[] {
   if (!text.includes("[^")) return [];
@@ -833,7 +834,7 @@ function extractFootnoteRefs(
     const ch = text[i];
     if (ch === "\\") {
       const next = text[i + 1];
-      if (tableCell && (next === "(" || next === "[")) {
+      if (math && tableCell && (next === "(" || next === "[")) {
         texMathState ??= { parenFailedUntil: 0, bracketFailedUntil: 0 };
         const end = matchTableTexMathEnd(text, i, next, texMathState);
         if (end !== -1) {
@@ -866,7 +867,7 @@ function extractFootnoteRefs(
       else i += ticks - 1;
       continue;
     }
-    if (ch === "$") {
+    if (math && ch === "$") {
       let run = 1;
       while (text[i + run] === "$") run++;
       const next = text[i + run];
@@ -957,14 +958,20 @@ export interface SplitMarkdown {
  * definitions and footnote definitions are collected so references resolve across pieces;
  * duplicate heading slugs still restart per piece.
  */
-export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): SplitMarkdown {
-  return splitMarkdownBlocks(text, targetChars);
+export function splitMarkdown(
+  text: string,
+  targetChars = CHUNK_TARGET_CHARS,
+  // Match the renderer: with math off, `$…$` and `\(…\)` are text and their footnotes render.
+  { math = true }: { readonly math?: boolean } = {},
+): SplitMarkdown {
+  return splitMarkdownBlocks(text, targetChars, undefined, math);
 }
 
 function splitMarkdownBlocks(
   text: string,
   targetChars: number,
   knownLines?: Map<number, FlowLineKind>,
+  math = true,
 ): SplitMarkdown {
   const mayHaveFootnotes = text.includes("[^") && text.includes("]:");
   const chunks: MarkdownChunk[] = [];
@@ -1695,7 +1702,7 @@ function splitMarkdownBlocks(
       let block: string[] = [];
       const flushBlock = () => {
         if (block.length === 0) return;
-        refs.push(...extractFootnoteRefs(block.join("\n"), capturedFootnoteKeys));
+        refs.push(...extractFootnoteRefs(block.join("\n"), capturedFootnoteKeys, math));
         block = [];
       };
       let tableColumns = 0;
@@ -1705,7 +1712,7 @@ function splitMarkdownBlocks(
           const cells = splitTableCells(sourceLines[i]!);
           if (i === start || isBodyLine[i - 1] !== 4) tableColumns = cells.length;
           for (const cell of cells.slice(0, tableColumns))
-            refs.push(...extractFootnoteRefs(cell, capturedFootnoteKeys, true));
+            refs.push(...extractFootnoteRefs(cell, capturedFootnoteKeys, math, true));
           continue;
         }
         // Headings and breaks stand alone; a list item or quote ends the paragraph before it
