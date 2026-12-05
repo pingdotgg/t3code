@@ -55,7 +55,7 @@ import {
   selectThreadModel,
   setComposerRuntimeMode,
 } from "../../state/threads.ts";
-import { useIOSChromePosture } from "../../ui/chromePosture.ts";
+import { readIOSChromePosture } from "../../ui/chromePosture.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -105,6 +105,11 @@ const queryAtom = Atom.make("").pipe(Atom.keepAlive);
 /** The providers whose older models "Show more" has revealed, until the sheet opens again. */
 const expandedLegacyAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
 const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
+/**
+ * The folded iPhone Duo's sheet has its search field in the bar, under the title. The sheet keeps
+ * the bar it opened with, so this is read as it opens, not followed through a fold.
+ */
+const searchInBarAtom = Atom.make(false).pipe(Atom.keepAlive);
 
 /** The thread's model and permissions as the next message uses them: the composer's picks first. */
 export function useThreadPicks(ref: ThreadRef | null) {
@@ -607,8 +612,7 @@ function ModelPickerContent() {
   const m = useMessages();
   const insets = useSafeArea("top", "bottom", "left", "right");
   const sheetSize = useViewControllerSize(useRootContext());
-  // The folded iPhone Duo's sheet has its search field in the bar, under the title.
-  const searchInBar = useIOSChromePosture() === "duo-folded";
+  const searchInBar = useAtomValue(searchInBarAtom);
   const target = useAtomValue(targetAtom);
   const query = useAtomValue(queryAtom);
   const expandedLegacy = useAtomValue(expandedLegacyAtom);
@@ -1037,6 +1041,7 @@ function presentModelSheet(target: PickerTarget): void {
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
   appAtomRegistry.set(expandedLegacyAtom, new Set<string>());
+  appAtomRegistry.set(searchInBarAtom, readIOSChromePosture() === "duo-folded");
   if (sheet === undefined) {
     sheet = new ViewController();
     renderRoot(
