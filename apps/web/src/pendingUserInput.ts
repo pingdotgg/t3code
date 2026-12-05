@@ -33,7 +33,14 @@ type AnswerContextRecord =
 
 // Diff comments and preview annotations land in the thread draft even when their chip is in an answer.
 export function answerContextRecords(
-  questionDraft: { threadContexts: ReadonlyArray<ThreadContextRecord> } | null | undefined,
+  questionDraft:
+    | {
+        threadContexts: ReadonlyArray<ThreadContextRecord>;
+        reviewComments?: ReadonlyArray<ReviewCommentContext>;
+        previewAnnotations?: ReadonlyArray<PreviewAnnotationPayload>;
+      }
+    | null
+    | undefined,
   threadDraft:
     | {
         reviewComments: ReadonlyArray<ReviewCommentContext>;
@@ -44,10 +51,13 @@ export function answerContextRecords(
 ): AnswerContextRecord[] {
   return [
     ...(questionDraft?.threadContexts ?? []),
-    ...(threadDraft?.reviewComments ?? []).map(reviewCommentContextRecord),
-    ...(threadDraft?.previewAnnotations ?? []).map((annotation) =>
-      previewAnnotationContextRecord(annotation),
+    ...[...(questionDraft?.reviewComments ?? []), ...(threadDraft?.reviewComments ?? [])].map(
+      reviewCommentContextRecord,
     ),
+    ...[
+      ...(questionDraft?.previewAnnotations ?? []),
+      ...(threadDraft?.previewAnnotations ?? []),
+    ].map((annotation) => previewAnnotationContextRecord(annotation)),
   ];
 }
 

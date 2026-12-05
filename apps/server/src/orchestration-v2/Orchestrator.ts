@@ -17645,11 +17645,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     // The run-end release can lag behind a new send; start the queue first so the send waits behind it.
-    // A restart continuation resumes the ended run, so it must not be overtaken by the queue.
-    // A steer follow-up takes its place first and starts the queue after it commits. A send that
-    // beats the run-end reaction places the ended run's unread steers before it starts anything.
+    // Restart continuations and queue-ahead answers must not wait behind the queue. A steer follow-up
+    // takes its place first and starts the queue after it commits, placing unread steers before it.
     if (
       command.type === "message.dispatch" &&
+      command.queueAhead !== true &&
       command.restartContinuationOfRunId === undefined &&
       command.steerFollowUpOfRunId === undefined &&
       (command.dispatchMode.type === "start_immediately" ||

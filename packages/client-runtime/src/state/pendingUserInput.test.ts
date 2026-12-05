@@ -6,6 +6,7 @@ import {
   formatQueuedQuestionAnswers,
   unansweredQuestionTakeoverText,
   isPendingUserInputOptionSelected,
+  questionHasSubmittableAnswer,
   questionSetUsesCustomAnswer,
   resolvePendingUserInputAnswer,
   selectPendingUserInputCustomAnswer,
@@ -401,6 +402,9 @@ describe("buildPendingUserInputAnswers", () => {
         targets: { selectedOptionValues: ["Web", "Desktop"], attachmentCount: 1 },
       }),
     ).toEqual({ targets: ["Web", "Desktop"] });
+    expect(activeCustomQuestionAnswer(required, { customAnswer: "CI" })).toBeNull();
+    expect(questionHasSubmittableAnswer(required, { customAnswer: "CI" })).toBe(false);
+    expect(formatQueuedQuestionAnswers([required], { targets: { customAnswer: "CI" } })).toBeNull();
   });
 
   it("omits an unselected optional single choice and keeps explicit false and empty choices", () => {

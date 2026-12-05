@@ -160,6 +160,115 @@ it.layer(layerTest)("QuestionAnswerDispatch", (it) => {
     }),
   );
 
+  it.effect("starts a queueAhead answer before a follow-up queued behind an ended run", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("thread:queue-ahead-ended-run");
+      const now = DateTime.makeUnsafe("2026-07-29T00:00:00.000Z");
+
+      yield* createThread(threadId, "full-access");
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd:ended-active"),
+        threadId,
+        messageId: MessageId.make("message:ended-active"),
+        text: "Active turn",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const activeRun = (yield* projections.getThreadProjection(threadId))!.runs[0]!;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:ended-run-running"),
+            threadId,
+            type: "run.updated",
+            occurredAt: now,
+            payload: { ...activeRun, status: "running", startedAt: now },
+          },
+        ],
+      });
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd:ended-follow-up"),
+        threadId,
+        messageId: MessageId.make("message:ended-follow-up"),
+        text: "Follow-up B",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      // Hold B across the run's completion so the run-end reaction leaves it queued, then release it:
+      // the run is checkpointed, but the reaction has not started follow-up B yet.
+      const queuedFollowUp = (yield* projections.getThreadProjection(threadId))!.runs.find(
+        (run) => run.status === "queued",
+      )!;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:ended-follow-up-held"),
+            threadId,
+            type: "run.updated",
+            occurredAt: now,
+            payload: { ...queuedFollowUp, queueHeld: true },
+          },
+          {
+            id: EventId.make("event:ended-run-completed"),
+            threadId,
+            type: "run.updated",
+            occurredAt: now,
+            payload: { ...activeRun, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:ended-follow-up-released"),
+            threadId,
+            type: "run.updated",
+            occurredAt: now,
+            payload: { ...queuedFollowUp, queueHeld: false },
+          },
+        ],
+      });
+      assert.equal(
+        (yield* projections.getThreadProjection(threadId))!.runs.find(
+          (run) => run.id === queuedFollowUp.id,
+        )?.status,
+        "queued",
+      );
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd:ended-answer"),
+        threadId,
+        messageId: MessageId.make("message:ended-answer"),
+        text: "Answer first",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        queueAhead: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const runs = (yield* projections.getThreadProjection(threadId))!.runs;
+      const answerRun = runs.find((run) => run.userMessageId === "message:ended-answer");
+      const followUpRun = runs.find((run) => run.userMessageId === "message:ended-follow-up");
+      assert.isDefined(answerRun);
+      assert.equal(followUpRun?.status, "queued");
+      assert.notEqual(answerRun?.status, "queued");
+    }),
+  );
+
   it.effect(
     "dismissUserInputRequestId cancels a live user_input atomically on success and leaves it pending on refusal",
     () =>

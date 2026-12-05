@@ -927,6 +927,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
           ? {}
           : { sourcePlanRef: input.sourceProposedPlan }),
         ...(input.freshContext ? { freshContext: true } : {}),
+        ...(input.dismissUserInputRequestId === undefined
+          ? {}
+          : { dismissUserInputRequestId: input.dismissUserInputRequestId }),
         dispatchMode: { type: "start_immediately" },
       },
       resend,

@@ -180,11 +180,10 @@ export function QuestionAnswerInlineComposer(props: {
   const onPromptChangeStable = useStableCallback(onPromptChange);
   const onModelSelectionChangeStable = useStableCallback(onModelSelectionChange);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles persisted question draft prompt and inherited request model pick before the editor reads them
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles persisted question draft prompt before the editor reads it
   useLayoutEffect(() => {
     const store = useComposerDraftStore.getState();
-    const existingDraft = store.getComposerDraft(draftTarget);
-    const persistedPrompt = existingDraft?.prompt ?? "";
+    const persistedPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
     if (persistedPrompt.length > 0 && persistedPrompt !== initialPrompt) {
       inlinePromptRef.current = persistedPrompt;
       onPromptChangeStable(persistedPrompt);
@@ -192,15 +191,21 @@ export function QuestionAnswerInlineComposer(props: {
       store.setPrompt(draftTarget, initialPrompt);
       inlinePromptRef.current = initialPrompt;
     }
+  }, [draftTarget, initialPrompt, onPromptChangeStable]);
+
+  // Separate from the prompt effect: typing must not reapply the inherited pick over a later effort change.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies the inherited request model pick to the question draft before the editor reads it
+  useLayoutEffect(() => {
+    const store = useComposerDraftStore.getState();
     if (inheritedModelSelection !== null) {
       store.setModelSelection(draftTarget, inheritedModelSelection, {
         explicit: true,
         replaceOptions: true,
       });
-    } else if (existingDraft?.modelSelectionExplicit) {
+    } else if (store.getComposerDraft(draftTarget)?.modelSelectionExplicit) {
       store.clearDraftModelSelection(draftTarget);
     }
-  }, [draftTarget, inheritedModelSelection, initialPrompt, onPromptChangeStable]);
+  }, [draftTarget, inheritedModelSelection]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses and reveals the inline answer composer only after an explicit user action in a visible thread
   useEffect(() => {

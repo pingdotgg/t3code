@@ -116,17 +116,17 @@ export function setPendingUserInputCustomAnswer(
   };
 }
 
-/** Whether the question accepts a free-text custom answer in place of offered options. */
-export function questionAllowsCustomAnswer(question: PendingUserInputQuestion): boolean {
-  if (question.allowCustomAnswer === false) return false;
-  if (
+function requiresMinimumSelections(question: PendingUserInputQuestion): boolean {
+  return (
     question.multiSelect === true &&
     question.required === true &&
     question.minSelections !== undefined
-  ) {
-    return false;
-  }
-  return true;
+  );
+}
+
+/** Whether the question accepts a free-text custom answer in place of offered options. */
+export function questionAllowsCustomAnswer(question: PendingUserInputQuestion): boolean {
+  return question.allowCustomAnswer !== false && !requiresMinimumSelections(question);
 }
 
 /** Selects the custom answer branch, clearing offered options and restoring retained text. */
@@ -244,7 +244,7 @@ export function activeCustomQuestionAnswer(
         ? draft.customAnswer
         : null
       : normalizeDraftAnswer(draft?.customAnswer);
-  if (custom === null) return null;
+  if (custom === null || requiresMinimumSelections(question)) return null;
   if (
     question.allowCustomAnswer === false &&
     normalizeSelectedOptionValues(question, draft?.selectedOptionValues).length > 0

@@ -191,7 +191,12 @@ export function historicalMessage(
           : Object.entries(answers)
               .map(([id, answer]) => {
                 const question = item.questions.find((entry) => entry.id === id);
-                const value = Array.isArray(answer) ? answer.join(", ") : String(answer);
+                const labelOf = (selected: string) =>
+                  question?.options.find((option) => (option.value ?? option.label) === selected)
+                    ?.label ?? selected;
+                const value = Array.isArray(answer)
+                  ? answer.map(labelOf).join(", ")
+                  : labelOf(String(answer));
                 return `${question?.question ?? id}\n${value}`;
               })
               .join("\n\n");

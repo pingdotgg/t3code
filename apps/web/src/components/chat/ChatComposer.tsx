@@ -4110,7 +4110,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 <ComposerContextActionsContext value={composerContextActions}>
                   <ComposerPromptEditor
                     draftKey={composerDraftTargetKey}
-                    answeringQuestion={isQuestionAnswerMode || activePendingProgress !== null}
+                    answeringQuestion={isQuestionAnswerMode}
                     testId={editorTestId}
                     // Switching threads lands focus here, so the label names the thread.
                     ariaLabel={
