@@ -193,3 +193,42 @@ it("offers to open a subagent running in a linked environment", async () => {
     .element(page.getByRole("dialog").getByRole("button", { name: "Open subagent" }))
     .toBeVisible();
 });
+
+it("offers Details for a task the line already shows only when the line is cut off", async () => {
+  const view = (width: number) => (
+    <div style={{ width }}>
+      <ThreadNow
+        attention={null}
+        goal={null}
+        work={backgroundWorkNowItem({
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make("thread"),
+          tasks: [
+            {
+              taskId: "shell-task",
+              kind: "command",
+              description: "sleep 600 && echo done",
+              command: "sleep 600 && echo done",
+              awaited: true,
+            },
+          ],
+          turnItems: [],
+          stopDisabled: false,
+          stopping: false,
+          onStop: async () => undefined,
+          onOpenThread: () => undefined,
+        })}
+      />
+    </div>
+  );
+  await using screen = await render(view(600));
+  await expect.element(page.getByText("Waiting · sleep 600 && echo done")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Details", exact: true }))
+    .not.toBeInTheDocument();
+
+  await screen.rerender(view(160));
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  await expect.element(page.getByRole("dialog").getByText("sleep 600 && echo done")).toBeVisible();
+});
