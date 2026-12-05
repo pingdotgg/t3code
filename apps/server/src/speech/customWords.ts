@@ -172,12 +172,20 @@ export function makeSpeechTextCorrector(
   const keys = customWordKeys(words);
   const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-  const spellings = dictionary
-    .flatMap(({ term, aliases }) => [term, ...aliases].map((spelling) => ({ spelling, term })))
+  const literal = dictionary.flatMap(({ term, aliases }) =>
+    [term, ...aliases].map((spelling) => ({ spelling, term })),
+  );
+  // Recognizers may return either composed or decomposed accents for the same spelling.
+  const spellings = literal
+    .flatMap(({ spelling, term }) =>
+      [...new Set([spelling, spelling.normalize("NFC"), spelling.normalize("NFD")])].map(
+        (form) => ({ spelling: form, term }),
+      ),
+    )
     .sort((left, right) => right.spelling.length - left.spelling.length);
   if (spellings.length === 0) return apply;
   const lookup = new Map(
-    spellings.map(({ spelling, term }) => [spelling.toLocaleLowerCase(), term]),
+    [...spellings, ...literal].map(({ spelling, term }) => [spelling.toLocaleLowerCase(), term]),
   );
   const pattern = new RegExp(
     `(?<!${WORD_CHARACTER})(?:${spellings.map(({ spelling }) => escapePattern(spelling)).join("|")})(?!${WORD_CHARACTER})`,
