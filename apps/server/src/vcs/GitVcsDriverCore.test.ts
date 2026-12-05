@@ -2953,7 +2953,7 @@ it.effect.each([
     name: "machine Git configuration",
     trustedConfig: [
       "system",
-      "core.sshcommand\nsystem-ssh",
+      "core.sshcommand",
       "global",
       'core.sshcommand\nowner-ssh -F "owner config"',
       "global",
@@ -2964,7 +2964,7 @@ it.effect.each([
   },
   {
     name: "inherited SSH overrides",
-    trustedConfig: ["command", "core.sshcommand\nconfigured-ssh", "command", "ssh.variant\nplink"],
+    trustedConfig: ["command", "core.sshcommand", "command", "ssh.variant"],
     inherited: ["environment-ssh", "ssh"],
     expected: ["environment-ssh", "ssh"],
   },
@@ -2978,6 +2978,11 @@ it.effect.each([
     name: "built-in SSH defaults",
     trustedConfig: [],
     expected: ["ssh", "auto"],
+  },
+  {
+    name: "a selected valueless SSH setting",
+    trustedConfig: ["global", "core.sshcommand\nconfigured-ssh", "command", "core.sshcommand"],
+    expected: null,
   },
 ])("uses $name for background fetch and remote HEAD refresh", (scenario) =>
   Effect.scoped(
@@ -3042,13 +3047,17 @@ it.effect.each([
         networkCommands.map((command) =>
           command.args.includes("set-head") ? "set-head" : "fetch",
         ),
-        ["fetch", "fetch", "set-head", "fetch", "set-head"],
+        scenario.expected === null
+          ? ["fetch", "set-head"]
+          : ["fetch", "fetch", "set-head", "fetch", "set-head"],
       );
-      for (const command of networkCommands.slice(0, 3)) {
-        assert.equal(command.options.env?.GIT_SSH_COMMAND, scenario.expected[0]);
-        assert.equal(command.options.env?.GIT_SSH_VARIANT, scenario.expected[1]);
+      if (scenario.expected !== null) {
+        for (const command of networkCommands.slice(0, 3)) {
+          assert.equal(command.options.env?.GIT_SSH_COMMAND, scenario.expected[0]);
+          assert.equal(command.options.env?.GIT_SSH_VARIANT, scenario.expected[1]);
+        }
       }
-      for (const command of networkCommands.slice(3)) {
+      for (const command of networkCommands.slice(-2)) {
         assert.equal(command.options.env?.GIT_SSH_COMMAND, scenario.inherited?.[0]);
         assert.equal(command.options.env?.GIT_SSH_VARIANT, scenario.inherited?.[1]);
       }

@@ -1958,7 +1958,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       detail: "Could not read SSH settings for background Git fetch.",
       exitCode: listed.exitCode,
     });
-    const settings = new Map<string, string>();
+    const settings = new Map<string, string | null>();
     // Git exits 1 when neither key matches, even if tracing wrote to stderr.
     if (listed.exitCode !== 1 || listed.stdout !== "") {
       if (listed.exitCode !== 0 || listed.stdoutTruncated || !listed.stdout.endsWith("\0")) {
@@ -1971,27 +1971,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (scope !== "system" && scope !== "global" && scope !== "command") continue;
         const record = records[index + 1]!;
         const separator = record.indexOf("\n");
-        if (separator < 0) return yield* unreadable;
-        settings.set(record.slice(0, separator), record.slice(separator + 1));
+        if (separator < 0) {
+          settings.set(record, null);
+        } else {
+          settings.set(record.slice(0, separator), record.slice(separator + 1));
+        }
       }
     }
 
     // Pin both values in the environment so later config reads cannot pick up repository settings.
     // Legacy GIT_SSH is an executable path, while GIT_SSH_COMMAND accepts shell syntax.
+    const command = inherited("GIT_SSH_COMMAND") ?? settings.get("core.sshcommand");
+    const variant = inherited("GIT_SSH_VARIANT") ?? settings.get("ssh.variant");
+    if (command === null || variant === null) return yield* unreadable;
     const legacy = inherited("GIT_SSH");
     const executable = (hostPlatform === "win32" ? legacy?.replaceAll("\\", "/") : legacy) ?? "ssh";
     const fallback = /^[\w./:+-]+$/.test(executable)
       ? executable
       : `'${executable.replaceAll("'", "'\\''")}'`;
     return {
-      ...override(
-        "GIT_SSH_COMMAND",
-        inherited("GIT_SSH_COMMAND") ?? settings.get("core.sshcommand") ?? fallback,
-      ),
-      ...override(
-        "GIT_SSH_VARIANT",
-        inherited("GIT_SSH_VARIANT") ?? settings.get("ssh.variant") ?? "auto",
-      ),
+      ...override("GIT_SSH_COMMAND", command ?? fallback),
+      ...override("GIT_SSH_VARIANT", variant ?? "auto"),
     };
   });
 
