@@ -1,3 +1,4 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { environmentIdsKey, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -351,12 +352,17 @@ export function useRefreshLimits(
   useAtomMount(
     active && tabActive && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM,
   );
-  const failedIds = new Set(
+  const failedIds = new Map(
     useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
   );
+  const m = useMessages();
   const failedLabels = selected
     .filter(([environmentId]) => failedIds.has(environmentId))
-    .map(([, presentation]) => presentation.entry.target.label);
+    .map(([environmentId, presentation]) => {
+      const environment = presentation.entry.target.label;
+      const reason = errorDisplayMessage(failedIds.get(environmentId), m);
+      return reason ? m(msg`${{ environment }} (${{ reason }})`) : environment;
+    });
 
   const refresh = () =>
     Promise.all(
