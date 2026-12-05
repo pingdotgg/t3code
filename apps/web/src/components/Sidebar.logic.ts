@@ -1,7 +1,15 @@
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  resolveThreadWorkingStartedAt,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import {
+  isListedSettledThread,
+  isShownUnderParent,
+  type OlderSettledShelfEnvironment,
+} from "@t3tools/client-runtime/state/threads";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
@@ -21,7 +29,9 @@ import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/sh
 import {
   type ContextMenuItem,
   type EnvironmentId,
+  type ProjectId,
   type ResolvedKeybindingsConfig,
+  SHELL_RECENT_SETTLED_PER_PROJECT,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -1118,6 +1128,67 @@ export function groupSidebarThreadsByProject<
     folderByProject.get(`${thread.environmentId}:${thread.projectId}`)?.threads.push(thread);
   }
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
+}
+
+export function projectRecentHistoryScopes(input: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly delegatedUnderParent: ReadonlySet<string>;
+  readonly scopedProjectKeys: ReadonlySet<string> | null;
+  readonly environments: ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>;
+  readonly now: string;
+}): ReadonlyMap<EnvironmentId, ReadonlySet<ProjectId>> {
+  const scopes = new Map<EnvironmentId, Set<ProjectId>>();
+  if (input.delegatedUnderParent.size === 0) return scopes;
+  for (const thread of input.threads) {
+    const { environmentId, projectId } = thread;
+    if (
+      thread.settledOverride !== "settled" ||
+      !input.delegatedUnderParent.has(threadKey(scopeThreadRef(environmentId, thread.id))) ||
+      effectiveSnoozed(thread, { now: input.now }) ||
+      (input.scopedProjectKeys !== null &&
+        !input.scopedProjectKeys.has(`${environmentId}:${projectId}`)) ||
+      (input.environments.get(environmentId)?.older?.counts.get(projectId) ?? 0) === 0
+    )
+      continue;
+    const projects = scopes.get(environmentId) ?? new Set<ProjectId>();
+    projects.add(projectId);
+    scopes.set(environmentId, projects);
+  }
+  return scopes;
+}
+
+export function wantedProjectRecentPages(input: {
+  readonly scopes: ReadonlyMap<EnvironmentId, ReadonlySet<ProjectId>>;
+  readonly environments: ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>;
+  readonly settled: readonly EnvironmentThreadShell[];
+  readonly requested: ReadonlyMap<EnvironmentId, number>;
+}): ReadonlyMap<EnvironmentId, number> {
+  if (input.scopes.size === 0) return input.requested;
+  const visibleCounts = new Map<string, number>();
+  for (const { environmentId, projectId, source } of input.settled) {
+    if (!input.scopes.get(environmentId)?.has(projectId)) continue;
+    const frontier = input.environments.get(environmentId)?.pages.frontier;
+    if (frontier == null || !isListedSettledThread(source, frontier)) continue;
+    const key = `${environmentId}:${projectId}`;
+    visibleCounts.set(key, (visibleCounts.get(key) ?? 0) + 1);
+  }
+  let next: Map<EnvironmentId, number> | undefined;
+  for (const [environmentId, projects] of input.scopes) {
+    const pages = input.environments.get(environmentId)?.pages;
+    if (
+      pages?.status === "ready" &&
+      pages.frontier !== null &&
+      [...projects].some(
+        (projectId) =>
+          (visibleCounts.get(`${environmentId}:${projectId}`) ?? 0) <
+          SHELL_RECENT_SETTLED_PER_PROJECT,
+      )
+    ) {
+      next ??= new Map(input.requested);
+      next.set(environmentId, (input.requested.get(environmentId) ?? 0) + 1);
+    }
+  }
+  return next ?? input.requested;
 }
 
 export type SidebarV2TopStatusKind =

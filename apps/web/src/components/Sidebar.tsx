@@ -171,6 +171,7 @@ import {
   readThreadShell,
   readThreadShells,
   useAllEnvironmentProjectSnapshotsReady,
+  useAnyEnvironmentHiding,
   useDelegatedUnderParent,
   useProjects,
   useServerConfigs,
@@ -230,6 +231,7 @@ import {
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
   planSidebarThreadDrop,
+  projectRecentHistoryScopes,
   reduceSidebarProjectScopeMenuState,
   resolveAdjacentThreadId,
   resolveSidebarSweepKeys,
@@ -242,6 +244,7 @@ import {
   resolveScopedNewThreadProjectRef,
   shouldNavigateAfterThreadSnooze,
   sidebarListItemId,
+  sidebarMarkerId,
   sidebarThreadKeyAtY,
   sortInboxThreadsByReturn,
   sortPinnedThreadsForSidebar,
@@ -250,6 +253,7 @@ import {
   useSnoozeWakeClock,
   threadShortcutContext,
   useThreadJumpHintsVisible,
+  wantedProjectRecentPages,
   type SidebarListItem,
   type SidebarSection,
 } from "./Sidebar.logic";
@@ -551,6 +555,41 @@ function useSidebarThreads(input: {
     expanded: folderGroups === null && settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });
+  const anyEnvironmentHiding = useAnyEnvironmentHiding();
+  // The server cannot tell which linked parents this client displays. Fetch pages for affected
+  // projects together once the parent-aware sidebar filter has been applied.
+  const delegatedRecentScopes =
+    folderGroups === null || anyEnvironmentHiding
+      ? new Map<EnvironmentId, ReadonlySet<ProjectId>>()
+      : projectRecentHistoryScopes({
+          threads,
+          delegatedUnderParent,
+          scopedProjectKeys,
+          environments: olderSettledShelf.environments,
+          now: partition.snoozeNow,
+        });
+  const {
+    environments: recentEnvironments,
+    pages: recentPages,
+    grow: growRecentPages,
+  } = useOlderSettledShelf({
+    scopes: Array.from(delegatedRecentScopes, ([environmentId, projects]) => ({
+      environmentId,
+      projectIds: [...projects],
+    })),
+    expanded: delegatedRecentScopes.size > 0,
+    visibleCount: 0,
+  });
+  const wantedRecentPages = wantedProjectRecentPages({
+    scopes: delegatedRecentScopes,
+    environments: recentEnvironments,
+    settled: settledThreads,
+    requested: recentPages,
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests another page only for environments whose visible recent rows are still incomplete
+  useEffect(() => {
+    if (wantedRecentPages !== recentPages) growRecentPages(wantedRecentPages);
+  }, [growRecentPages, recentPages, wantedRecentPages]);
   const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
   useOlderSettledShelfGrowth(olderSettledShelf, listedSettledThreads);
   const settledCount =
@@ -597,17 +636,18 @@ function useSidebarThreads(input: {
           );
           const recentThreads: EnvironmentThreadShell[] = [];
           const activeKeys: string[] = [];
-          let recentSettledCount = 0;
+          const keepOpenSettled =
+            routeRowThreadKey !== null &&
+            settledThreadKeys.has(routeRowThreadKey) &&
+            folder.threads.some((thread) => threadShellKey(thread) === routeRowThreadKey);
+          let remainingSettled = SHELL_RECENT_SETTLED_PER_PROJECT - Number(keepOpenSettled);
           for (const thread of folder.threads) {
             const key = threadShellKey(thread);
             if (settledThreadKeys.has(key)) {
-              if (
-                recentSettledCount >= SHELL_RECENT_SETTLED_PER_PROJECT &&
-                key !== routeRowThreadKey
-              ) {
-                continue;
+              if (key !== routeRowThreadKey) {
+                if (remainingSettled === 0) continue;
+                remainingSettled -= 1;
               }
-              recentSettledCount += 1;
             } else {
               activeKeys.push(key);
             }
@@ -2147,8 +2187,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       atomicReorderFolders.add(sortableKeys);
     }
   }
+  const draggedThread = dragState === null ? undefined : threadByKey.get(dragState.activeKey);
+  const projectSettleDrag =
+    projectFolders !== null &&
+    dragState !== null &&
+    !dragState.contextDrag &&
+    dragState.activeSection !== "working" &&
+    dragState.activeSection !== "settled" &&
+    draggedThread !== undefined &&
+    serverConfigs.has(draggedThread.environmentId);
+  const projectSettleDropId = sidebarMarkerId("settled-placeholder");
   const isContextDrag =
     (projectFolders !== null &&
+      !projectSettleDrag &&
       (dragState === null || !sortableFolderKeysByThread.has(dragState.activeKey))) ||
     dragState?.contextDrag === true ||
     dragState?.activeSection === "working";
@@ -2436,6 +2487,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       items.push({ kind: "marker", marker: "settled-header" });
       items.push({ kind: "marker", marker: "settled-placeholder" });
       items.push(...rowsOf(renderedSettledThreads, "settled"));
+    } else if (projectSettleDrag) {
+      items.push({ kind: "marker", marker: "settled-placeholder" });
     }
     return items;
   })();
@@ -2487,14 +2540,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
   }, [listMotionPass, shelfExpansionKey]);
   const handleThreadDragOver = (event: DragOverEvent) => {
-    if (projectFolders !== null) return;
-    const target = event.over
-      ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
-      : null;
+    const targetSection =
+      event.over === null
+        ? null
+        : projectFolders === null
+          ? (resolveSidebarDropTarget(
+              sidebarListItems,
+              String(event.active.id),
+              String(event.over.id),
+            )?.section ?? null)
+          : event.over.id === projectSettleDropId
+            ? "settled"
+            : null;
     setDragState((current) =>
       current === null || current.activeKey !== String(event.active.id)
         ? current
-        : { ...current, targetSection: target?.section ?? null },
+        : current.targetSection === targetSection
+          ? current
+          : { ...current, targetSection },
     );
   };
   const sortableIds = sidebarListItems.map(sidebarListItemId);
@@ -2530,6 +2593,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     let target;
     if (projectFolders === null) {
       target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId);
+    } else if (overId === projectSettleDropId) {
+      if (!projectSettleDrag || dragState?.activeKey !== activeKey) return null;
+      target = { section: "settled" as const, pinnedOrder: pinnedKeys, activeOrder: activeKeys };
     } else {
       if (folderKeys === undefined || sortableFolderKeysByThread.get(overId) !== folderKeys)
         return null;
@@ -4245,13 +4311,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 key="settled-placeholder"
                                 marker="settled-placeholder"
                                 label={gt("Settled", { $context: "sidebar section" })}
+                                inline={projectSettleDrag}
                                 showHint={
-                                  from !== null &&
-                                  (renderedSettledThreads.length === 0 ||
-                                    (from === "settled" &&
-                                      renderedSettledThreads.length === 1 &&
-                                      dragTargetSection !== null &&
-                                      dragTargetSection !== "settled"))
+                                  projectSettleDrag ||
+                                  (from !== null &&
+                                    (renderedSettledThreads.length === 0 ||
+                                      (from === "settled" &&
+                                        renderedSettledThreads.length === 1 &&
+                                        dragTargetSection !== null &&
+                                        dragTargetSection !== "settled")))
                                 }
                                 isDropTarget={dragTargetSection === "settled"}
                               />,

@@ -758,6 +758,19 @@ it("opens settled conversations from their own project, including beyond the rec
   expect(matching.all()).toHaveLength(1);
   await userEvent.click(history.getByRole("button", { name: /Atlas release 0/ }));
   await expect.element(history).not.toBeInTheDocument();
+  vi.mocked(useThreadRouteTarget).mockReturnValue({
+    kind: "server",
+    threadRef: scopeThreadRef(atlas.environmentId, threads[0]!.id),
+  });
+  await screen.rerender(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  await expect.element(screen.getByText("Atlas release 0", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByText("Atlas release 1", { exact: true }))
+    .not.toBeInTheDocument();
 });
 
 describe("sidebar settled pagination", () => {

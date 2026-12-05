@@ -35,9 +35,11 @@ import {
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
+  projectRecentHistoryScopes,
   resolveSidebarFolderDot,
   sidebarFolderExpansionKeys,
   withoutRemovedCheckout,
+  wantedProjectRecentPages,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -62,6 +64,86 @@ import {
 } from "./sidebar/routeReveal";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
+
+describe("project recents with linked parents", () => {
+  const before = "2026-06-20T00:10:00.000Z";
+  const now = "2026-06-21T00:00:00.000Z";
+  const settled = (projectId: ProjectId, name: string, settledAt: string) =>
+    makeThreadFixture({
+      id: ThreadId.make(name),
+      environmentId: localEnvironmentId,
+      projectId,
+      settledOverride: "settled",
+      settledAt,
+    });
+  const environment = (projectIds: readonly ProjectId[], frontier: { settledAt: string } | null) =>
+    new Map([
+      [
+        localEnvironmentId,
+        {
+          older: {
+            before,
+            beforeMs: Date.parse(before),
+            counts: new Map(projectIds.map((id) => [id, 4])),
+          },
+          pages: { status: "ready" as const, frontier, reads: [] },
+        },
+      ],
+    ]);
+
+  it("batches all affected projects in an environment and skips folders without a nested recent", () => {
+    const projects = Array.from({ length: 100 }, (_, i) => ProjectId.make(`project-${i}`));
+    const ordinary = ProjectId.make("ordinary");
+    const nested = projects.map((id) => settled(id, id, "2026-06-20T00:09:00.000Z"));
+    const environments = environment([...projects, ordinary], { settledAt: before });
+    const scopes = projectRecentHistoryScopes({
+      threads: [...nested, settled(ordinary, "ordinary-recent", before)],
+      delegatedUnderParent: new Set(
+        nested.map((thread) =>
+          threadKey({
+            environmentId: thread.environmentId,
+            threadId: thread.id,
+          }),
+        ),
+      ),
+      scopedProjectKeys: null,
+      environments,
+      now,
+    });
+    expect(scopes).toEqual(new Map([[localEnvironmentId, new Set(projects)]]));
+    expect(
+      wantedProjectRecentPages({ scopes, environments, settled: [], requested: new Map() }),
+    ).toEqual(new Map([[localEnvironmentId, 1]]));
+  });
+
+  it("checks each affected project's third visible row against its environment's page frontier", () => {
+    const atlas = ProjectId.make("atlas");
+    const beacon = ProjectId.make("beacon");
+    const scopes = new Map([[localEnvironmentId, new Set([atlas, beacon])]]);
+    const request = new Map([[localEnvironmentId, 1]]);
+    const visible = [
+      settled(atlas, "first", "2026-06-20T00:09:00.000Z"),
+      settled(atlas, "second", "2026-06-20T00:08:00.000Z"),
+      settled(atlas, "third", "2026-06-20T00:06:00.000Z"),
+      ...["00:12", "00:11", "00:10", "00:09"].map((time) =>
+        settled(beacon, time, `2026-06-20T${time}:00.000Z`),
+      ),
+    ];
+    const pages = (frontier: string | null) =>
+      wantedProjectRecentPages({
+        scopes,
+        environments: environment(
+          [atlas, beacon],
+          frontier === null ? null : { settledAt: frontier },
+        ),
+        settled: visible,
+        requested: request,
+      });
+    expect(pages("2026-06-20T00:07:00.000Z")).toEqual(new Map([[localEnvironmentId, 2]]));
+    expect(pages("2026-06-20T00:06:00.000Z")).toBe(request);
+    expect(pages(null)).toBe(request);
+  });
+});
 
 describe("deleteSelectedThreadEntries", () => {
   const entries = [{ threadKey: "one" }, { threadKey: "two" }, { threadKey: "three" }] as const;
