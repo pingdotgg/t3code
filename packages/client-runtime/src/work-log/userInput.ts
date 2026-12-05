@@ -54,8 +54,14 @@ function isTableDelimiterRow(line: string | undefined, columns: number): boolean
   return cells.length === columns && cells.every((cell) => /^:?-+:?$/.test(cell));
 }
 
-// Opening fence per CommonMark: up to 3 spaces, then 3+ backticks or tildes.
+// Fences per CommonMark: up to 3 spaces, then 3+ backticks or tildes. A closing fence
+// uses the opener's character, is at least as long, and has nothing after it.
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+
+// GFM ends a table body at a blank line or at the start of another block.
+const TABLE_BODY_END =
+  /^\s*$|^ {0,3}(?:`{3}|~{3}|#{1,6}(?:\s|$)|>|[-*+](?:\s|$)|\d{1,9}[.)](?:\s|$))/;
 
 // Flattened GFM tables read as rows of pipes, so a one-line preview keeps only the prose
 // around them, or the header cells when the question is only a table. Fenced code is
@@ -71,9 +77,10 @@ function questionTextForPreview(text: string): string {
     index += 1;
     if (fence !== undefined) {
       prose.push(line);
-      const close = line.trim();
-      const marker = fence[0];
-      if (close.startsWith(fence) && [...close].every((char) => char === marker)) fence = undefined;
+      const close = FENCE_CLOSE.exec(line)?.[1];
+      if (close !== undefined && close[0] === fence[0] && close.length >= fence.length) {
+        fence = undefined;
+      }
       continue;
     }
     const open = FENCE_OPEN.exec(line)?.[1];
@@ -86,7 +93,7 @@ function questionTextForPreview(text: string): string {
     if (header && isTableDelimiterRow(lines[index], header.length)) {
       tableHeaders.push(...header.filter(Boolean));
       index += 1;
-      while (lines[index]?.includes("|")) index += 1;
+      while (index < lines.length && !TABLE_BODY_END.test(lines[index] ?? "")) index += 1;
       continue;
     }
     prose.push(line);
