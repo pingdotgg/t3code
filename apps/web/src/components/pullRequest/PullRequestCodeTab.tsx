@@ -612,10 +612,12 @@ function PullRequestCodeTab({
           );
         })
       ) {
-        // An unchanged page at a new head keeps its lines, so the kept slices move with it.
-        return slices.every((slice) => slice.headSha === next.headSha)
-          ? previous
-          : { ...previous, slices: slices.map((slice) => ({ ...slice, headSha: next.headSha })) };
+        if (existing.headSha === next.headSha) return previous;
+        // Only this page was refetched; later pages may differ at the new head.
+        return {
+          ...previous,
+          slices: [...slices.slice(0, index), { ...existing, headSha: next.headSha }],
+        };
       }
       // Drop later slices when replacing a changed page; their cursors target the old diff.
       return { key: scopeKey, cursor, slices: [...slices.slice(0, index), next] };
