@@ -784,8 +784,18 @@ function permissionRuleEquals(
 }
 
 /**
+ * Separates the parent rules T3 writes into a child from the child's own rules. No tool has this
+ * permission name, so it never decides a request; it lets a restarted server drop stale parent rules.
+ */
+const OPENCODE_CHILD_RULES_MARKER = {
+  permission: "t3code_child_rules",
+  pattern: "*",
+  action: "allow",
+} as const;
+
+/**
  * Children inherit only deny/external-directory rules; restore parent policy while retaining agent restrictions.
- * `previousParentRules` are the parent rules already written into `childRules`.
+ * `previousParentRules` are the parent rules already written into `childRules` by a T3 that wrote no marker.
  * The last matching rule wins, so a child keeps only its own denies: anything else could widen the parent policy.
  */
 export function openCodeChildPermissionRules(
@@ -793,18 +803,23 @@ export function openCodeChildPermissionRules(
   childRules: PermissionRuleset,
   previousParentRules: PermissionRuleset = [],
 ): PermissionRuleset {
+  const marker = childRules.findLastIndex((rule) =>
+    permissionRuleEquals(rule, OPENCODE_CHILD_RULES_MARKER),
+  );
   const inheritedRules = [
     ...parentRules.filter(
       (rule) => rule.permission === "external_directory" || rule.action === "deny",
     ),
-    ...previousParentRules,
+    ...(marker === -1 ? previousParentRules : []),
   ];
-  const childSpecificRules = childRules.filter(
-    (childRule) =>
-      childRule.action === "deny" &&
-      !inheritedRules.some((inheritedRule) => permissionRuleEquals(childRule, inheritedRule)),
-  );
-  return [...parentRules, ...childSpecificRules];
+  const childSpecificRules = childRules
+    .slice(marker + 1)
+    .filter(
+      (childRule) =>
+        childRule.action === "deny" &&
+        !inheritedRules.some((inheritedRule) => permissionRuleEquals(childRule, inheritedRule)),
+    );
+  return [...parentRules, OPENCODE_CHILD_RULES_MARKER, ...childSpecificRules];
 }
 
 /** Boundaries are exclusive: use the next user message, or omit at head to retain the selected turn. */

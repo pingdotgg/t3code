@@ -5374,17 +5374,40 @@ describe("OpenCodeAdapterV2", () => {
     assert.equal(permissionAction(readOnlyChild, "task"), "deny");
   });
 
-  it("drops a resumed child's full-access rules when the parent rules it got are unknown", () => {
+  it("replaces a resumed child's earlier parent rules when the mode changes after a restart", () => {
     const fullAccess = openCodePermissionRules(runtimePolicy("full-access"));
     const supervised = openCodePermissionRules(runtimePolicy("approval-required"));
     const taskDeny = { permission: "task", pattern: "*", action: "deny" as const };
-    // Written while the thread ran in full access, then read back after a restart.
-    const persisted = openCodeChildPermissionRules(fullAccess, [taskDeny]);
 
-    for (const previousParentRules of [[], supervised]) {
+    // Read back after a restart, so the parent rules written into the child are unknown.
+    const lowered = openCodeChildPermissionRules(
+      supervised,
+      openCodeChildPermissionRules(fullAccess, [taskDeny]),
+    );
+    assert.equal(permissionAction(lowered, "bash"), "ask");
+    assert.equal(permissionAction(lowered, "edit"), "ask");
+    assert.equal(permissionAction(lowered, "external_directory"), "ask");
+    assert.equal(permissionAction(lowered, "task"), "deny");
+
+    const raised = openCodeChildPermissionRules(
+      fullAccess,
+      openCodeChildPermissionRules(supervised, [taskDeny]),
+    );
+    assert.equal(permissionAction(raised, "read"), "allow");
+    assert.equal(permissionAction(raised, "bash"), "allow");
+    assert.equal(permissionAction(raised, "edit"), "allow");
+    assert.equal(permissionAction(raised, "task"), "deny");
+  });
+
+  it("keeps a child written without the marker within the parent's policy", () => {
+    const fullAccess = openCodePermissionRules(runtimePolicy("full-access"));
+    const supervised = openCodePermissionRules(runtimePolicy("approval-required"));
+    const taskDeny = { permission: "task", pattern: "*", action: "deny" as const };
+    const persisted = [...fullAccess, taskDeny];
+
+    for (const previousParentRules of [[], fullAccess]) {
       const resumed = openCodeChildPermissionRules(supervised, persisted, previousParentRules);
       assert.equal(permissionAction(resumed, "bash"), "ask");
-      assert.equal(permissionAction(resumed, "edit"), "ask");
       assert.equal(permissionAction(resumed, "external_directory"), "ask");
       assert.equal(permissionAction(resumed, "task"), "deny");
     }
