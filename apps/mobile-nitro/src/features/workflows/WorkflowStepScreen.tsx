@@ -2,7 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
+  withWorkflowRun,
   workflowResultLines,
+  workflowRunChildren,
 } from "@t3tools/client-runtime/workflows";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -40,12 +42,13 @@ export function WorkflowStepScreen() {
   );
   const live = AsyncResult.getOrElse(liveResult, () => null);
   const detail = AsyncResult.getOrElse(detailResult, () => null);
+  const snapshot = live === null ? null : withWorkflowRun(live, detail);
   const node =
-    live === null
+    snapshot === null
       ? undefined
-      : allWorkflowRunNodes(groupWorkflowRuns(live.workflows, live.runs, live.questions)).find(
-          (candidate) => candidate.run.runId === runId,
-        );
+      : allWorkflowRunNodes(
+          groupWorkflowRuns(snapshot.workflows, snapshot.runs, snapshot.questions),
+        ).find((candidate) => candidate.run.runId === runId);
   const feed = node === undefined || detail === null ? [] : workflowRunFeedOf(node, detail);
   const beat = feed
     .flatMap((row) => (row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row]))
@@ -63,7 +66,9 @@ export function WorkflowStepScreen() {
       environmentId,
       runId: childRunId,
       title: workflowRunTitle(
-        node?.children.find((child) => child.run.runId === childRunId)?.run.workflow,
+        (node === undefined ? [] : workflowRunChildren(node, detail)).find(
+          (child) => child.runId === childRunId,
+        )?.workflow,
         m,
       ),
     });
