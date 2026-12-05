@@ -9,7 +9,7 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
-import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 import { Platform, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { useAtomValue } from "@effect/atom-react";
@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import { videoMimeType } from "@t3tools/shared/video";
 import {
   filePreviewKind,
+  type FilePreviewKind,
   isWorkspaceBrowserPreviewPath,
   isWorkspaceImagePreviewPath,
   mediaMimeTypeFromExtension,
@@ -232,7 +233,7 @@ function defaultViewMode(path: string | null): FileViewMode {
     : "source";
 }
 
-const SHARE_MIME_BY_KIND: Record<string, string> = {
+const SHARE_MIME_BY_KIND: Partial<Record<FilePreviewKind, string>> = {
   markdown: "text/markdown",
   html: "text/html",
   pdf: "application/pdf",
@@ -698,12 +699,6 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     readonly active: boolean;
   } | null>(null);
   const fileKey = JSON.stringify([environmentId, threadId, cwd, relativePath]);
-  const fileActionScope = useMemo(
-    () => ({ fileKey, controller: new AbortController() }),
-    [fileKey],
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels pending copy-fallback dialogs when switching files or unmounting
-  useEffect(() => () => fileActionScope.controller.abort(), [fileActionScope]);
   const [previewRevision, setPreviewRevision] = useState(0);
   const previewKey = JSON.stringify([environmentId, cwd, relativePath, previewRevision]);
   const [fullScreenPreview, setFullScreenPreview] = useState<FilePreviewSource | null>(null);
@@ -872,16 +867,13 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const handleRetryPreview = () => {
     void assetPreview.refresh().finally(() => setPreviewRevision((current) => current + 1));
   };
-  // Source virtualizes rows and Markdown Preview chunks by ~4 KB; Select text opens one surface
-  // (WebView on Android capped to the Binder clipboard budget, SourceText on iOS up to 1 MB).
+  // Source rows and Markdown Preview chunks are separate text views, so Select text swaps in one
+  // surface for the whole file: a WebView on Android, one text view on iOS (stalls past 1 MB).
   const canSelectText =
-    !fileTruncated &&
     fileContents !== null &&
     (resolvedActiveMode === "source" ||
       (resolvedActiveMode === "preview" && previewKind === "markdown")) &&
-    (Platform.OS === "android"
-      ? fileContents.length * 2 <= ANDROID_CLIPBOARD_MAX_UTF16_BYTES
-      : fileContents.length <= 1024 * 1024);
+    (Platform.OS === "android" || fileContents.length <= 1024 * 1024);
   const selectingText =
     canSelectText &&
     textSelection?.fileKey === fileKey &&
@@ -896,22 +888,19 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   });
   const handleCopyFileContents = async () => {
     if (fileContents === null) return;
-    const { signal } = fileActionScope.controller;
     const copied = await tryCopyTextWithHaptic(fileContents, {
       target: "file-contents",
       ...(Platform.OS === "android"
         ? { maxUtf16Bytes: ANDROID_CLIPBOARD_MAX_UTF16_BYTES, verify: true }
         : {}),
     });
-    if (copied || signal.aborted) return;
+    if (copied) return;
     if (saveAction && !saveAction.disabled) {
       Dialog.confirm({
         title: gt`Could not copy`,
         message: gt`Try again.`,
         confirmText: gt`Save or share`,
-        onConfirm: () => {
-          if (!signal.aborted) saveAction.run();
-        },
+        onConfirm: saveAction.run,
       });
     } else {
       Dialog.alert(gt`Could not copy`, gt`Try again.`);
