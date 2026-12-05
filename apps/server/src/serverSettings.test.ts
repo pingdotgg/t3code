@@ -2155,9 +2155,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         secrets(yield* service.updateSettings(patch({ ...elsewhere, secret: SECRET_REDACTED }))),
         kept(""),
       );
+      yield* service.updateSettings(patch({ ...saved, secret: "saved-fixture" }));
+      const mangled = "\u00c3\u00a2\u00c2\u0080\u00c2\u00a2".repeat(6);
+      assert.deepEqual(
+        secrets(yield* service.updateSettings(patch({ ...elsewhere, secret: mangled }))),
+        kept(""),
+      );
       assert.deepEqual(
         secrets(yield* service.updateSettings(patch({ ...saved, secret: "typed-fixture" }))),
         kept("typed-fixture"),
+      );
+      // A literal secret made of bullets is not the six-bullet marker.
+      const bullets = "\u2022".repeat(7);
+      assert.deepEqual(
+        secrets(yield* service.updateSettings(patch({ ...saved, secret: bullets }))),
+        kept(bullets),
       );
 
       yield* service.updateSettings(patch({ ...saved, secret: reference }));
@@ -2295,6 +2307,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.deepEqual(removed.cloudSpeechCredentials, { openai: "", xai: work, openrouter: "" });
       assert.equal(removed.easDeviceHosts[0]?.accessToken, "");
       assert.deepEqual(Object.keys(removed.secretProviders), ["work"]);
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
+  it.effect("does not store a redaction marker a copied settings file mangled as a hub key", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const hub = UsageLimitSourceId.make("hub");
+      // A settings file written through a Latin-1 round trip holds the marker's mojibake, so an
+      // exact comparison reads it as a copied key and stores one no HTTP client can send.
+      const mangled = "\u00e2\u20ac\u00a2".repeat(6);
+      const saved = yield* service.updateSettings({
+        usageLimitSources: {
+          [hub]: {
+            kind: "cliproxy",
+            url: "https://hub.test",
+            managementKey: mangled,
+            enabled: true,
+          },
+        },
+      });
+      const secretName = `usage-limit-source-${Buffer.from("hub").toString("base64url")}.bin`;
+      assert.isFalse(yield* fs.exists(path.join(config.secretsDir, secretName)));
+      // The page then says the key is missing rather than sending the marker as one.
+      assert.equal(saved.usageLimitSources[hub]?.managementKey, "");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
