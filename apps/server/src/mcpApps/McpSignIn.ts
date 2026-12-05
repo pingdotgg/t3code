@@ -616,6 +616,23 @@ const make = Effect.gen(function* () {
       }
       if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.name);
     }
+    // A grant T3 holds for an address the server only now takes is left over from before, such
+    // as a removal whose sign-out failed. It goes, rather than coming back with the server.
+    if (after?.type === "http" && (before?.type !== "http" || before.url !== after.url)) {
+      const [added] = yield* expanded([{ name: input.name, transport: after }]);
+      if (added !== undefined && (yield* oauth.value.holdsToken(added))) {
+        yield* oauth.value
+          .signOut(added)
+          .pipe(
+            Effect.mapError((error) =>
+              fail(
+                input.name,
+                `Saved, but T3 Code couldn't clear an old sign-in for this address: ${error.detail}`,
+              ),
+            ),
+          );
+      }
+    }
     if (input.threadId === undefined || after?.type !== "http" || Option.isNone(settings)) return;
     // The server this thread reaches under that name, a project's own one included: only the one
     // just saved is announced.

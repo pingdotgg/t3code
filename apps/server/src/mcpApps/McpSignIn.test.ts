@@ -471,5 +471,12 @@ it.effect("asks an agent's thread to sign in to a server it adds, and forgets on
     assert.deepStrictEqual(calls.serverChanged, ["logs"]);
     const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
     assert.strictEqual(listed?.signIn, "signed-out");
+
+    // A grant left over from before is cleared when the same server is added again.
+    yield* service.gatewaySignInStart({ server: McpServerName.make("logs") });
+    yield* service.gatewaySignInComplete({ server: McpServerName.make("logs"), callbackUrl });
+    yield* service.serverSaved({ threadId, name: "logs", previous: undefined, next: logs });
+    const readded = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
+    assert.strictEqual(readded?.signIn, "signed-out");
   }),
 );
