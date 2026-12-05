@@ -390,13 +390,14 @@ describe("ThemeEditorPanel", () => {
     await userEvent.keyboard("{Backspace}");
     await expect.element(background).toHaveValue("#11223");
 
-    await userEvent.click(screen.getByRole("button", { name: "Create theme", exact: true }));
+    // The redesign holds Create back while a color is invalid and names the color instead.
+    await expect
+      .element(screen.getByRole("button", { name: "Create theme", exact: true }))
+      .toBeDisabled();
     expect(onSaved).not.toHaveBeenCalled();
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(getCustomThemes().find((theme) => theme.label === themeName)).toBeUndefined();
-    await expect
-      .element(screen.getByText(/The color for "canvas" must be a literal CSS color/))
-      .toBeVisible();
+    await expect.element(screen.getByText(/isn’t a valid color/)).toBeVisible();
 
     await userEvent.fill(accent, "#3366cc");
     await expect.element(background).toHaveValue("#11223");

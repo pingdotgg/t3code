@@ -119,7 +119,8 @@ it("does not scroll the results when the pointer lands on a partly hidden row", 
   document.head.append(style);
   using _style = { [Symbol.dispose]: () => style.remove() };
 
-  await page.viewport(1280, 800);
+  // The redesign's sidebar takes the window's height, so the window is what clips the results.
+  await page.viewport(1280, 260);
   await using screen = await render(
     <SidebarProvider defaultOpen className="h-52 min-h-0" data-testid="search-host">
       <SettingsSidebarNav pathname="/settings/general" />
@@ -159,6 +160,7 @@ it("does not scroll the results when the pointer lands on a partly hidden row", 
   await userEvent.keyboard("{ArrowDown}");
   expect(rows[clippedIndex + 1]!.getAttribute("aria-selected")).toBe("true");
   expect(viewport.scrollTop).toBeGreaterThan(0);
+  await page.viewport(1280, 800);
 });
 
 it("opens search from the physical Slash and F keys on non-US layouts", async () => {

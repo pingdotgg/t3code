@@ -253,7 +253,7 @@ it("saves an edited draft when focus leaves its row, not when it reaches the sel
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 30 }]);
 });
 
-it("discards a held retention draft on Escape from the switch without closing Settings", async () => {
+it("discards a held retention draft on Escape from the picker without closing Settings", async () => {
   setup();
   await using _screen = await render(
     <RegistryProvider>
@@ -266,16 +266,18 @@ it("discards a held retention draft on Escape from the switch without closing Se
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect.element(settings).toHaveFocus();
 
-  const toggle = page.getByRole("switch", { name: rule });
+  // The redesign picks a retention age from a menu; its Custom field holds the draft.
+  const picker = page.getByRole("combobox", { name: rule });
   const input = page.getByLabelText(`${rule} in days`);
-  await userEvent.click(toggle);
+  await userEvent.click(picker);
+  await userEvent.click(page.getByRole("option", { name: "Custom", exact: true }));
   await userEvent.fill(input, "30");
-  await userEvent.tab();
-  await expect.element(toggle).toHaveFocus();
+  await userEvent.tab({ shift: true });
+  await expect.element(picker).toHaveFocus();
 
   await userEvent.keyboard("{Escape}");
   await expect.element(settings).toHaveAttribute("data-open");
-  await expect.element(toggle).not.toBeChecked();
+  await expect.element(picker).toHaveTextContent("Off");
   await expect.element(input).not.toBeInTheDocument();
   expect(state.update).not.toHaveBeenCalled();
 
