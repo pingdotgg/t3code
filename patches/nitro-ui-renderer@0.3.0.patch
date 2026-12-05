@@ -1334,6 +1334,111 @@ index a48e0c60f771618bb1aa32484a32289e46fd1cab..31bdbf0121181ad6906ac4e1021b82b1
 +    if entries.count > 64 { entries.removeFirst(entries.count - 64) }
    }
  }
+diff --git a/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift b/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
+index edebe69..a115108 100644
+--- a/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
++++ b/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
+@@ -33,6 +33,7 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+       return self?.shouldChangeText(in: range, replacement: replacement) ?? true
+     }
+     view.observeChanges { [weak self] in self?.didChange() }
++    TextInputTheme.track(view)
+   }
+ 
+   var text: String {
+diff --git a/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift b/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
+index b71f9da..0666947 100644
+--- a/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
++++ b/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
+@@ -39,6 +39,12 @@ final class MultilineTextInputView: UITextView, NativeTextInput, UITextViewDeleg
+     placeholderLabel.isHidden = hasText
+   }
+ 
++  func applyColors(_ colors: TextInputColors) {
++    textColor = colors.text
++    tintColor = colors.cursor
++    placeholderLabel.textColor = colors.placeholder
++  }
++
+   override func sizeThatFits(_ size: CGSize) -> CGSize {
+     let textSize = super.sizeThatFits(size)
+     guard hasText == false else { return textSize }
+diff --git a/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift b/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift
+index 0dc19b4..279f070 100644
+--- a/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift
++++ b/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift
+@@ -1,4 +1,4 @@
+-internal import UIKit
++public import UIKit
+ 
+ /// The UIKit surface shared by the single-line and multiline implementations.
+ protocol NativeTextInput: UITextInput {
+@@ -10,4 +10,35 @@ protocol NativeTextInput: UITextInput {
+ 
+   func observeChanges(_ listener: @escaping () -> Void)
+   func updatePlaceholder()
++  func applyColors(_ colors: TextInputColors)
++}
++
++/// The app's colors for every TextInput.
++public struct TextInputColors: Equatable {
++  let text: UIColor
++  let placeholder: UIColor
++  let cursor: UIColor
++
++  public init(text: UIColor, placeholder: UIColor, cursor: UIColor) {
++    self.text = text
++    self.placeholder = placeholder
++    self.cursor = cursor
++  }
++}
++
++/// Colors TextInput with the app's theme. Without colors it keeps the system's.
++public enum TextInputTheme {
++  private static let inputs = NSHashTable<UIView>.weakObjects()
++
++  nonisolated(unsafe) public static var colors: TextInputColors? {
++    didSet {
++      guard let colors, colors != oldValue else { return }
++      for input in inputs.allObjects { (input as? any NativeTextInput)?.applyColors(colors) }
++    }
++  }
++
++  static func track(_ input: any UIView & NativeTextInput) {
++    inputs.add(input)
++    if let colors { input.applyColors(colors) }
++  }
+ }
+diff --git a/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift b/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift
+index fd36617..3729208 100644
+--- a/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift
++++ b/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift
+@@ -19,6 +19,25 @@ final class SingleLineTextInputView: UITextField, NativeTextInput, UITextFieldDe
+ 
+   func updatePlaceholder() {}
+ 
++  private var placeholderColor: UIColor?
++
++  // UITextField takes a placeholder color only through its attributed placeholder.
++  override var placeholder: String? {
++    get { return super.placeholder }
++    set {
++      guard let placeholderColor, let newValue else { return super.placeholder = newValue }
++      attributedPlaceholder = NSAttributedString(string: newValue, attributes: [.foregroundColor: placeholderColor])
++    }
++  }
++
++  func applyColors(_ colors: TextInputColors) {
++    textColor = colors.text
++    tintColor = colors.cursor
++    placeholderColor = colors.placeholder
++    let current = placeholder
++    placeholder = current
++  }
++
+   func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+     return onBeforeTextChange?(range, string) ?? true
+   }
 diff --git a/Sources/NitroUIRenderer/Components/View.swift b/Sources/NitroUIRenderer/Components/View.swift
 index a33af5723376a633dfe3ec16b48227fc13ef1091..bd7020ff6763c4039ad6a4fc31e969a2cbead026 100644
 --- a/Sources/NitroUIRenderer/Components/View.swift
