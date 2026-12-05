@@ -5,16 +5,18 @@ import type {
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { use } from "react";
+import { Platform } from "react-native";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
 import { uuidv4 } from "../../../lib/uuid";
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 import { usePendingTaskListActions } from "../../home/usePendingTaskListActions";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
-import { openSettings } from "../../settings/settings-navigation";
+import { openEnvironments } from "../../settings/settings-navigation";
 import { ThreadNavigationSidebar } from "../../threads/ThreadNavigationSidebar";
 import { useOpenThreadPullRequests } from "../../threads/use-open-thread-pull-requests";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
+import { workspaceTabColumns } from "./workspace-tab-navigation";
 
 type Route = { readonly name: string; readonly params?: object };
 
@@ -62,7 +64,12 @@ export function WorkspaceThreadSidebar() {
       onRequestVisibility={revealPrimarySidebar}
       selectedThreadKey={selectedThread}
       onOpenSettings={() => openWorkspaceTab("settings")}
-      onOpenEnvironmentSettings={() => openSettings(navigation, "SettingsEnvironments")}
+      onOpenEnvironmentSettings={() =>
+        openEnvironments(
+          navigation,
+          workspaceTabColumns(Platform.OS, "threads", layout.usesSplitView),
+        )
+      }
       onNewThreadInProject={(project: EnvironmentProject) =>
         selectThreadRoute({
           draft: {
