@@ -776,6 +776,8 @@ const LOST_BACKGROUND =
 const INVENTORY_TIMEOUT = "5 seconds";
 const MCP_TOOL_RELOAD_SETTLE = "250 millis";
 const FAILED_CHILD_GRACE = "30 seconds";
+// OpenCode publishes an execution's end before it delivers that execution's report.
+const UNSEEN_REPORT_WAIT = "5 seconds";
 const ACTIVE_CHECK_TIMEOUT = "5 seconds";
 // Other failures may still have admitted the prompt.
 const CLEAR_PROMPT_REJECTIONS: ReadonlySet<string> = new Set([
@@ -2361,7 +2363,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* emitSubagent(call);
     });
 
-    // OpenCode reports a busy period only when it wrote a new answer. A child whose work ended in a
+    // OpenCode reports a busy period only when it ran a model step. A child whose work ended in a
     // quiet one never reports again, nor do the idle subagents above it that were waiting on it.
     // During a reconnect, reconcile settles kept calls itself once it has read OpenCode's jobs.
     let reconciling = false;
@@ -2379,6 +2381,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
     });
+    const releaseQuietAfter = (
+      state: ThreadState,
+      delay: Duration.Input,
+      still: () => boolean = () => true,
+    ) =>
+      Effect.forkIn(
+        Effect.sleep(delay).pipe(
+          Effect.andThen(
+            lock.withPermit(Effect.suspend(() => (still() ? releaseQuiet(state) : Effect.void))),
+          ),
+        ),
+        sessionScope,
+      );
 
     // Fail every attached call so earlier background calls cannot leave phantom work,
     // regardless of which call joined last or is still foreground.
@@ -2390,15 +2405,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* settleCall(attached, "failed", message);
       }
       // OpenCode reports the failure to the caller, which usually reacts at once (a retry, a
-      // "continue"); idle kept subagents above are released only if it stays idle.
+      // "continue"); idle kept subagents above are released only if it stays idle. A caller that
+      // ran meanwhile reports for itself.
       const caller = state.subagent?.call.state;
       if (caller !== undefined) {
-        yield* Effect.forkIn(
-          Effect.sleep(FAILED_CHILD_GRACE).pipe(
-            Effect.andThen(lock.withPermit(releaseQuiet(caller))),
-          ),
-          sessionScope,
-        );
+        const starts = caller.starts;
+        yield* releaseQuietAfter(caller, FAILED_CHILD_GRACE, () => caller.starts === starts);
       }
     });
 
@@ -2607,13 +2619,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         if (terminal.status === "failed") {
           yield* failChild(state, terminal.failure.message);
-        } else if (
-          terminal.status === "completed" &&
-          turn.answer === undefined &&
-          // A turn that missed events may have written unseen; when unsure, release.
-          (turn.startedSteps === 0 || turn.missedEvents)
-        ) {
-          yield* releaseQuiet(state);
+        } else if (terminal.status === "completed" && turn.answer === undefined) {
+          // A turn that missed events may have written unseen; when unsure, release, but only
+          // after the report OpenCode sends right after such a period has had time to arrive.
+          if (turn.missedEvents) yield* releaseQuietAfter(state, UNSEEN_REPORT_WAIT);
+          else if (turn.startedSteps === 0) yield* releaseQuiet(state);
         }
         return;
       }
@@ -3774,7 +3784,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         }
         if (state.subagent !== undefined && event.type === "session.execution.succeeded") {
-          return yield* releaseQuiet(state);
+          yield* releaseQuietAfter(state, UNSEEN_REPORT_WAIT);
         }
         return;
       }
