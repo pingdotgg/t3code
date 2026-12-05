@@ -67,9 +67,9 @@ final class MarkdownAccessibilityTests: XCTestCase {
         field.sendActions(for: .editingChanged)
         let result = (log as NSString).range(of: "Passed test 1499")
         XCTAssertEqual(text.selectedRange, result)
-        XCTAssertNotNil(text.textStorage.attribute(.textHighlightStyle, at: result.location, effectiveRange: nil))
+        XCTAssertNotNil(text.textStorage.attribute(.underlineStyle, at: result.location, effectiveRange: nil))
         bar.close()
-        XCTAssertNil(text.textStorage.attribute(.textHighlightStyle, at: result.location, effectiveRange: nil))
+        XCTAssertNil(text.textStorage.attribute(.underlineStyle, at: result.location, effectiveRange: nil))
         XCTAssertTrue(text.text.hasPrefix(log))
     }
 

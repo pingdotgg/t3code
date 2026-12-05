@@ -17,12 +17,12 @@ private final class ToolOutputTextView: AccessibleTextView {
     override func scrollRangeToVisible(_ range: UITextRange, inDocument document: (any NSCopying & NSObjectProtocol)?) {
         highlight(range)
         guard !restoringPosition else { return }
-        // Let layout place the match once. UIKit's animated scroll can finish
-        // after a fold and move the viewport back to its old coordinates.
+        // A new search may not trigger another layout. Schedule the same
+        // check used after resizing so an animated scroll cannot outlast a fold.
         match = range
         repairedViewport = false
         selectedTextRange = range
-        setNeedsLayout()
+        scheduleMatchCheck()
     }
 
     override func layoutSubviews() {
@@ -75,20 +75,25 @@ private final class ToolOutputTextView: AccessibleTextView {
         setNeedsLayout()
     }
 
-    // A standalone Find session does not paint the current match.
+    // UIKit's text highlight can stay on the old row after a fold. Draw the
+    // marker with the text and keep the original diff and link colors.
     private var highlightRange: NSRange?
 
     private func highlight(_ range: UITextRange?) {
         if let highlightRange {
-            textStorage.removeAttribute(.textHighlightStyle, range: highlightRange)
-            textStorage.removeAttribute(.textHighlightColorScheme, range: highlightRange)
+            textStorage.beginEditing()
+            textStorage.removeAttribute(.underlineStyle, range: highlightRange)
+            textStorage.removeAttribute(.underlineColor, range: highlightRange)
+            textStorage.removeAttribute(.backgroundColor, range: highlightRange)
             self.highlightRange = nil
+            textStorage.endEditing()
         }
         guard let range else { return }
         let span = NSRange(location: offset(from: beginningOfDocument, to: range.start),
                            length: offset(from: range.start, to: range.end))
-        textStorage.addAttributes([.textHighlightStyle: NSAttributedString.TextHighlightStyle.default,
-                                   .textHighlightColorScheme: NSAttributedString.TextHighlightColorScheme.orange], range: span)
+        textStorage.addAttributes([.underlineStyle: NSUnderlineStyle.thick.rawValue,
+                                   .underlineColor: UIColor.systemOrange,
+                                   .backgroundColor: UIColor.systemOrange.withAlphaComponent(0.25)], range: span)
         highlightRange = span
     }
 
@@ -201,6 +206,7 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let safe = view.safeAreaLayoutGuide.layoutFrame.insetBy(dx: 8, dy: 0)
+        guard !safe.isEmpty else { return }
         let height = find.isHidden ? 0 : find.sizeThatFits(safe.size).height
         if !find.isHidden {
             find.frame = CGRect(x: safe.minX, y: safe.minY, width: safe.width, height: height)
