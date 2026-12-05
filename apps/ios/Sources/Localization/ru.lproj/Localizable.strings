@@ -397,6 +397,7 @@
 "Default order" = "Порядок по умолчанию";
 "Default permissions" = "Разрешения по умолчанию";
 "Delete" = "Удалить";
+"Delete and Switch" = "Удалить и сменить аккаунт";
 "Delete draft" = "Удалить черновик";
 "Delete draft?" = "Удалить этот черновик?";
 "Delete shared item?" = "Удалить переданный объект?";
@@ -1070,11 +1071,14 @@
 "Same repository" = "Тот же репозиторий";
 "Same repository path" = "Тот же путь к репозиторию";
 "Save" = "Сохранить";
+"Save Anyway" = "Всё равно сохранить";
+"Save backup to Files" = "Сохранить резервную копию в «Файлы»";
 "Save current view" = "Сохранить текущее представление";
 "Save current view…" = "Сохранить текущее представление…";
 "Save draft" = "Сохранить черновик";
 "Save files from %@?" = "Сохранить файлы с сервера %@?";
 "Save not confirmed. Tap Save to check the file and try again." = "Не удалось подтвердить сохранение. Нажмите «Сохранить», чтобы проверить файл и повторить попытку.";
+"Save on this older server?" = "Сохранить на сервере со старой версией ПО?";
 "Save or share" = "Сохранить или поделиться";
 "Save original HTML to Files" = "Сохранить исходный HTML в «Файлы»";
 "Save original to Files" = "Сохранить оригинал в «Файлы»";
@@ -1180,6 +1184,7 @@
 "Signature verification is on." = "Проверка подписи включена.";
 "Signed in" = "Вход выполнен";
 "Signing in…" = "Вход…";
+"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits." = "При выходе с этого устройства будут удалены подключения T3 Connect. Для компьютеров без прямого подключения черновики и несохранённые изменения в файлах будут удалены безвозвратно.";
 "Signing out…" = "Выход…";
 "Site data" = "Данные сайтов";
 "Skills" = "Навыки";
@@ -1243,10 +1248,12 @@
 "Submodules" = "Подмодули";
 "Supervised" = "Под контролем";
 "Switch" = "Переключиться";
+"Switch T3 Connect accounts?" = "Сменить аккаунт T3 Connect?";
 "Switch to %@" = "Переключиться на %@";
 "Switch to %@?" = "Переключиться на %@?";
 "Switched to %@" = "Переключено на %@";
 "Switched to %@. The thread could not update. %@" = "Переключено на %@. Не удалось обновить тред. %@";
+"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits. Cancel to sign in again and keep your work." = "При смене аккаунта с этого устройства будут удалены подключения T3 Connect предыдущего аккаунта. Для компьютеров без прямого подключения черновики и несохранённые изменения в файлах будут удалены безвозвратно. Чтобы сохранить свою работу, нажмите «Отмена» и снова войдите в предыдущий аккаунт.";
 "System" = "Как в системе";
 "T3 Code (source only)" = "T3 Code (только исходный код)";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "T3 Code сможет читать историю сеансов и данные об использовании аккаунта этого провайдера на всём сервере. Некоторые провайдеры также требуют, чтобы сервер использовал сохранённые данные входа.";
@@ -1350,6 +1357,7 @@
 "This credit was already used." = "Этот кредит уже использован.";
 "This device" = "Это устройство";
 "This draft already has changes. Send or clear it before opening the prompt." = "В черновике есть изменения. Отправьте или очистите его, прежде чем открывать запрос.";
+"This draft contains a NUL byte." = "В этом черновике есть нулевой байт (NUL).";
 "This draft will use %@." = "В этом черновике будет использоваться %@.";
 "This ends all sessions and erases %@." = "Все сеансы завершатся, а все данные на устройстве %@ будут удалены.";
 "This ends all sessions for %@." = "Все сеансы устройства %@ завершатся.";
@@ -1358,6 +1366,7 @@
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "Сеанс завершится. Для устройства T3 Connect также будет отозван доступ и завершены остальные сеансы.";
 "This file is already open for editing." = "Этот файл уже открыт для редактирования.";
 "This file is unavailable in the diff. Open the pull request in the browser." = "Этот файл недоступен в диффе. Откройте пул-реквест в браузере.";
+"This file would exceed the 1 MiB limit." = "Размер файла превысит ограничение в 1 МиБ.";
 "This folder tracks separate repositories." = "Эта папка отслеживает отдельные репозитории.";
 "This item is no longer available." = "Этот элемент больше недоступен.";
 "This link has no prompt." = "В этой ссылке нет промпта.";
@@ -1371,9 +1380,9 @@
 "This quote would make the message too long. Shorten the draft or select less text." = "С этой цитатой сообщение будет слишком длинным. Сократите черновик или выделите меньше текста.";
 "This removes its connection and drafts on this device. Your threads stay on the server." = "Подключение и черновики будут удалены с этого устройства. Треды останутся на сервере.";
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "Офлайн-превью будут удалены с этого устройства. Подключения, черновики, неотправленные сообщения и треды на сервере сохранятся.";
-"This removes T3 Connect sessions and their drafts from this device." = "Сеансы T3 Connect и их черновики будут удалены с этого устройства.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Аккаунт исчезнет из списка выбора модели на %@. Папка останется на сервере, а сеанс входа сохранится.";
 "This removes the unfinished checkout on the host." = "При отмене неполная рабочая копия на хосте будет удалена.";
+"This save could overwrite changes made after the file check." = "При сохранении можно перезаписать изменения, внесённые после последней проверки файла.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Этот сервер не может открыть файл как текст. Чтобы сохранить копию черновика, выберите „Сохранить в «Файлы»“.";
 "This server is no longer available to your account. Refresh the list and try again." = "Этот сервер больше не доступен для вашей учётной записи. Обновите список и попробуйте ещё раз.";
 "This server is offline. Start T3 Code on the host and try again." = "Сервер не в сети. Запустите T3 Code на хосте и попробуйте ещё раз.";

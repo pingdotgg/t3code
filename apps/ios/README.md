@@ -19,6 +19,8 @@ The prototype uses the T3 Connect service and the [development mobile callback](
 
 The app keeps enabled machines connected together. You can mix direct connections and T3 Connect. In **Settings → Environments**, check each connection or turn it off to disconnect and keep its drafts. To add machines, use **Manage T3 Connect** or **Pair with a link**.
 
+If your session expires and you sign in to a different account, the app asks before it removes saved T3 Connect connections. Choose **Cancel** to sign back in to the previous account and save your work. **Delete and Switch** and **Sign Out** delete local drafts and file edits for machines without a direct connection.
+
 With two or more machines enabled, **All machines** combines their threads and search results. Compose groups projects and drafts by machine. Tap the list title to see one machine. Choose **All machines** to return. You can pin, snooze, settle or archive threads from the combined list. Changing the list leaves other connections open.
 
 On an unfolded Duo or a wide iPad, open a chat. In **All machines**, tap the split icon beside another thread. You can also hold a thread and choose **Open beside**, or press Shift-Command-O to search. The two chats can use different machines. Check the machine name beside Send.
@@ -31,19 +33,21 @@ Unfold in landscape to see both chats again. The app remembers the pair and the 
 
 Tap **+/−** beside the message field to review uncommitted changes. A single changed file opens directly. Reopening a working copy checks for edits. Hold **+/−** for all workspace tools. With two chats side by side, a tool opens opposite its chat. Tap the other machine’s name beside the conversation title to bring both chats back. You can also close the tool from its own pane.
 
+Tap a command in a paired chat to read its output in that pane. You can search and copy the result while you use the other chat. Tap **Back** to return. On the cover display, tap the other machine’s name to switch panes without closing the result.
+
 To try code from a reply, open the file link or **Files**. A link highlights the line briefly. Tap **Edit** to type there. Drag the handle beside **Copy code** into the editor. You can also tap **Copy code** or hold it for **Copy as Markdown**. The row above the keyboard lets you indent, wrap a selection in brackets and move the cursor. You can still scroll the reply or type in chat. Tap the filename to check the machine, checkout and file path. The menu includes **Copy Path**, **Undo**, **Find** and **Replace**. On a narrow screen, this menu also has **Close** to return to chat. Check the machine name before you save. Switch to **Terminal** to run the project checks.
 
 The editor keeps a protected copy as you type. After an interruption, tap **Resume editing** above the composer or see **Unsaved files** in **Files** for that checkout. The editor restores your selection and reading position. With write access, you can continue editing offline and save when the machine reconnects. For drafts from earlier builds, open the original file once and tap **Draft**. Saving, discarding or removing the machine clears the local copy. Save before you quit because the last edit may still be writing.
 
 If the host file changed, **Save** opens a comparison in the same pane. For each change, keep your draft, take the host version, or preview both together. **Keep both** is unavailable when it could duplicate shared lines in a large change or when one side is empty. **Apply** updates your local draft. Review it and tap **Save** to write the file. You can also open **Compare with server** from the filename menu.
 
-Before writing to the host, the app saves a protected copy of the exact draft on your phone. If that fails, the host file stays unchanged. Tap the filename and choose **Save to Files** to export the draft, even when you are offline.
+Before writing to the host, the app saves a protected copy of the draft and the file it read on your phone. If that fails, the host file stays unchanged. Tap the filename and choose **Save to Files** to export the draft, even when you are offline. **Save backup to Files** exports the exact bytes from before the first write attempt. The backup stays with the draft until you confirm a save, discard the draft or remove the machine. It does not include later edits on the host.
 
 The app reads the file before saving. If the connection drops during a save, tap **Save** again. When the host already has the exact draft, the app clears the recovery copy without another write.
 
 If a write stops in the middle of a UTF-8 character, **Save** opens a repair preview on an updated host. The preview shows unreadable bytes as �. Use **Save original to Files** to keep the exact host bytes. Check the machine and path, then choose **Repair** and confirm **Replace** to write your entire draft. The host checks that the bytes still match the preview. Repair is limited to complete workspace files up to 1 MiB without NUL bytes. For other files or older hosts, export the draft and inspect the host file separately.
 
-This server checks the file hash and orders saves to the same resolved path. It checks the path and file again before writing. It writes in place to preserve links and file permissions. Before it reports success, it syncs the file and checks the saved bytes and path. An interruption can leave a partial file. If that happens, keep the phone draft and compare it with the server copy. Another program can still change the file during a save. Older servers can overwrite changes after the phone checks the file.
+This server checks the file hash and orders saves to the same resolved path. The saved file must fit in 1 MiB, including any UTF-8 byte order mark. It cannot contain NUL bytes. The server checks the path and file again before writing. It writes in place to preserve links and file permissions. Before it reports success, it syncs the file and checks the saved bytes and path. An interruption can leave a partial file. If that happens, keep the phone draft and compare it with the server copy. Another program can still change the file during a save. If a host does not report support for the hash check, the app asks before saving. Update the host to get the check.
 
 ## Try the app
 

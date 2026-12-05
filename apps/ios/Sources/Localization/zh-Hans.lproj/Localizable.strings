@@ -397,6 +397,7 @@
 "Default order" = "默认顺序";
 "Default permissions" = "默认权限";
 "Delete" = "删除";
+"Delete and Switch" = "删除并切换";
 "Delete draft" = "删除草稿";
 "Delete draft?" = "删除此草稿？";
 "Delete shared item?" = "删除共享项目？";
@@ -1070,11 +1071,14 @@
 "Same repository" = "同一仓库";
 "Same repository path" = "相同的仓库路径";
 "Save" = "保存";
+"Save Anyway" = "仍然保存";
+"Save backup to Files" = "将备份保存到“文件”";
 "Save current view" = "保存当前视图";
 "Save current view…" = "保存当前视图…";
 "Save draft" = "保存草稿";
 "Save files from %@?" = "保存来自 %@ 的文件？";
 "Save not confirmed. Tap Save to check the file and try again." = "无法确认是否已保存。请点按“保存”以检查文件并重试。";
+"Save on this older server?" = "要保存到此旧版本服务器吗？";
 "Save or share" = "保存或分享";
 "Save original HTML to Files" = "将原始 HTML 保存到“文件”";
 "Save original to Files" = "将原文件保存到“文件”";
@@ -1180,6 +1184,7 @@
 "Signature verification is on." = "签名验证已开启。";
 "Signed in" = "已登录";
 "Signing in…" = "正在登录…";
+"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits." = "退出登录后，此设备将移除 T3 Connect 连接。没有直连的机器所对应的草稿和未保存的文件更改将被永久删除。";
 "Signing out…" = "正在退出…";
 "Site data" = "网站数据";
 "Skills" = "技能";
@@ -1243,10 +1248,12 @@
 "Submodules" = "子模块";
 "Supervised" = "需审批";
 "Switch" = "切换";
+"Switch T3 Connect accounts?" = "切换 T3 Connect 账户？";
 "Switch to %@" = "切换到 %@";
 "Switch to %@?" = "切换到 %@？";
 "Switched to %@" = "已切换到 %@";
 "Switched to %@. The thread could not update. %@" = "已切换到 %@，但无法更新会话。%@";
+"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits. Cancel to sign in again and keep your work." = "切换后，此设备将移除上一个账户的 T3 Connect 连接。没有直连的机器所对应的草稿和未保存的文件更改将被永久删除。如需保留工作内容，请轻点“取消”，然后重新登录上一个账户。";
 "System" = "跟随系统";
 "T3 Code (source only)" = "T3 Code（仅源代码）";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "T3 Code 可以读取整个服务器上此提供商的会话历史和账户用量。部分提供商还要求服务器使用已保存的登录信息。";
@@ -1350,6 +1357,7 @@
 "This credit was already used." = "该重置额度已被使用。";
 "This device" = "本设备";
 "This draft already has changes. Send or clear it before opening the prompt." = "草稿已有更改。请先发送或清空草稿，再打开提示词。";
+"This draft contains a NUL byte." = "此草稿包含空字节（NUL）。";
 "This draft will use %@." = "此草稿将使用 %@。";
 "This ends all sessions and erases %@." = "这会结束所有会话连接，并抹掉 %@ 上的全部数据。";
 "This ends all sessions for %@." = "这会结束 %@ 的所有会话连接。";
@@ -1358,6 +1366,7 @@
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "这会结束当前会话。如果是 T3 Connect 设备，还会撤销该设备的访问权限并结束其余会话。";
 "This file is already open for editing." = "此文件已在编辑中。";
 "This file is unavailable in the diff. Open the pull request in the browser." = "无法在差异中查看此文件。请在浏览器中打开拉取请求。";
+"This file would exceed the 1 MiB limit." = "此文件将超出 1 MiB 的大小限制。";
 "This folder tracks separate repositories." = "此文件夹跟踪多个独立仓库。";
 "This item is no longer available." = "此项已不可用。";
 "This link has no prompt." = "此链接不包含提示词。";
@@ -1371,9 +1380,9 @@
 "This quote would make the message too long. Shorten the draft or select less text." = "添加此引用会使消息过长。请缩短草稿或少选一些文字。";
 "This removes its connection and drafts on this device. Your threads stay on the server." = "这会移除此设备上的连接和草稿。会话将保留在服务器上。";
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "这会移除本设备上的离线预览。你的连接、草稿、未发送的消息和服务器上的会话都会保留。";
-"This removes T3 Connect sessions and their drafts from this device." = "这会移除此设备上的 T3 Connect 会话及其草稿。";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "此操作会从 %@ 的模型选择器中移除该账户。服务器上会保留该文件夹及其登录状态。";
 "This removes the unfinished checkout on the host." = "这会删除主机上未完成的工作副本。";
+"This save could overwrite changes made after the file check." = "现在保存可能会覆盖上次检查文件后所做的更改。";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "此服务器无法以文本形式打开该文件。请选择「保存到“文件”」以保留草稿副本。";
 "This server is no longer available to your account. Refresh the list and try again." = "你的账号已无法访问此服务器。请刷新列表后重试。";
 "This server is offline. Start T3 Code on the host and try again." = "此服务器已离线。请在主机上启动 T3 Code 后重试。";

@@ -397,6 +397,7 @@
 "Default order" = "Kolejność domyślna";
 "Default permissions" = "Domyślne uprawnienia";
 "Delete" = "Usuń";
+"Delete and Switch" = "Usuń i zmień konto";
 "Delete draft" = "Usuń szkic";
 "Delete draft?" = "Usunąć ten szkic?";
 "Delete shared item?" = "Usunąć udostępniony element?";
@@ -1070,11 +1071,14 @@
 "Same repository" = "To samo repozytorium";
 "Same repository path" = "Ta sama ścieżka repozytorium";
 "Save" = "Zapisz";
+"Save Anyway" = "Zapisz mimo to";
+"Save backup to Files" = "Zachowaj kopię zapasową w aplikacji Pliki";
 "Save current view" = "Zapisz bieżący widok";
 "Save current view…" = "Zapisz bieżący widok…";
 "Save draft" = "Zapisz szkic";
 "Save files from %@?" = "Zapisać pliki z serwera %@?";
 "Save not confirmed. Tap Save to check the file and try again." = "Nie udało się potwierdzić zapisu. Stuknij „Zapisz”, aby sprawdzić plik i spróbować ponownie.";
+"Save on this older server?" = "Zapisać mimo starszej wersji serwera?";
 "Save or share" = "Zapisz lub udostępnij";
 "Save original HTML to Files" = "Zachowaj oryginalny HTML w aplikacji Pliki";
 "Save original to Files" = "Zachowaj oryginał w aplikacji Pliki";
@@ -1180,6 +1184,7 @@
 "Signature verification is on." = "Weryfikacja podpisu jest włączona.";
 "Signed in" = "Zalogowano";
 "Signing in…" = "Logowanie…";
+"Signing out removes T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits." = "Wylogowanie usunie z tego urządzenia połączenia T3 Connect. W przypadku komputerów bez połączenia bezpośredniego szkice i niezapisane zmiany w plikach zostaną trwale usunięte.";
 "Signing out…" = "Wylogowywanie…";
 "Site data" = "Dane witryn";
 "Skills" = "Umiejętności";
@@ -1243,10 +1248,12 @@
 "Submodules" = "Submoduły";
 "Supervised" = "Nadzorowany";
 "Switch" = "Przełącz";
+"Switch T3 Connect accounts?" = "Zmienić konto T3 Connect?";
 "Switch to %@" = "Przełącz na %@";
 "Switch to %@?" = "Przełączyć na %@?";
 "Switched to %@" = "Przełączono na %@";
 "Switched to %@. The thread could not update. %@" = "Przełączono na %@. Nie udało się zaktualizować wątku. %@";
+"Switching removes the previous account’s T3 Connect connections from this device. For machines without a direct connection, this permanently deletes drafts and unsaved file edits. Cancel to sign in again and keep your work." = "Zmiana konta usunie z tego urządzenia połączenia T3 Connect poprzedniego konta. W przypadku komputerów bez połączenia bezpośredniego szkice i niezapisane zmiany w plikach zostaną trwale usunięte. Aby zachować swoją pracę, stuknij „Anuluj” i zaloguj się ponownie na poprzednie konto.";
 "System" = "Systemowy";
 "T3 Code (source only)" = "T3 Code (tylko kod źródłowy)";
 "T3 Code can read this provider’s session history and account usage across the server. Some providers also require the server to use their saved sign-in." = "T3 Code może odczytywać historię sesji i użycie konta tego dostawcy na całym serwerze. Niektórzy dostawcy wymagają też, by serwer używał zapisanych danych logowania.";
@@ -1350,6 +1357,7 @@
 "This credit was already used." = "Ten kredyt został już wykorzystany.";
 "This device" = "To urządzenie";
 "This draft already has changes. Send or clear it before opening the prompt." = "Wersja robocza zawiera zmiany. Wyślij ją lub wyczyść przed otwarciem polecenia.";
+"This draft contains a NUL byte." = "Ten szkic zawiera bajt NUL.";
 "This draft will use %@." = "Ten szkic będzie używać %@.";
 "This ends all sessions and erases %@." = "Wszystkie sesje zostaną zakończone, a wszystkie dane na urządzeniu %@ zostaną usunięte.";
 "This ends all sessions for %@." = "Wszystkie sesje urządzenia %@ zostaną zakończone.";
@@ -1358,6 +1366,7 @@
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "Sesja zostanie zakończona. Urządzenie T3 Connect straci też dostęp, a jego pozostałe sesje zostaną zakończone.";
 "This file is already open for editing." = "Ten plik jest już otwarty do edycji.";
 "This file is unavailable in the diff. Open the pull request in the browser." = "Ten plik jest niedostępny w diffie. Otwórz pull request w przeglądarce.";
+"This file would exceed the 1 MiB limit." = "Ten plik przekroczyłby limit 1 MiB.";
 "This folder tracks separate repositories." = "Ten folder śledzi oddzielne repozytoria.";
 "This item is no longer available." = "Ten element nie jest już dostępny.";
 "This link has no prompt." = "Ten link nie ma promptu.";
@@ -1371,9 +1380,9 @@
 "This quote would make the message too long. Shorten the draft or select less text." = "Po dodaniu tego cytatu wiadomość będzie za długa. Skróć szkic lub zaznacz mniej tekstu.";
 "This removes its connection and drafts on this device. Your threads stay on the server." = "Połączenie i wersje robocze zostaną usunięte z tego urządzenia. Wątki pozostaną na serwerze.";
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "Spowoduje to usunięcie podglądów offline z tego urządzenia. Połączenia, szkice, niewysłane wiadomości i wątki na serwerze zostaną zachowane.";
-"This removes T3 Connect sessions and their drafts from this device." = "Sesje T3 Connect i ich wersje robocze zostaną usunięte z tego urządzenia.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Konto zniknie z listy wyboru modelu na %@. Folder i jego sesja logowania pozostaną na serwerze.";
 "This removes the unfinished checkout on the host." = "Anulowanie usunie niepełną kopię roboczą z hosta.";
+"This save could overwrite changes made after the file check." = "Zapisanie pliku może nadpisać zmiany wprowadzone od czasu jego ostatniego sprawdzenia.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Ten serwer nie może otworzyć pliku jako tekstu. Aby zachować kopię szkicu, wybierz „Zachowaj w aplikacji Pliki”.";
 "This server is no longer available to your account. Refresh the list and try again." = "Twoje konto nie ma już dostępu do tego serwera. Odśwież listę i spróbuj ponownie.";
 "This server is offline. Start T3 Code on the host and try again." = "Serwer jest offline. Uruchom T3 Code na hoście i spróbuj ponownie.";
