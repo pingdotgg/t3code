@@ -16,6 +16,14 @@ import { relayEnvironmentLinks } from "../persistence/schema.ts";
 
 export interface RelayLinkedEnvironmentRecord extends RelayClientEnvironmentRecord {
   readonly environmentPublicKey: string;
+  readonly linkRevision: string;
+}
+
+export interface RevokedEnvironmentCleanup {
+  readonly revokedAt: string;
+  readonly allocationId: string | null;
+  readonly inboxKey: string | null;
+  readonly legacy?: boolean;
 }
 
 export interface AgentAwarenessDeliveryUserRecord {
@@ -154,7 +162,19 @@ export class EnvironmentLinks extends Context.Service<
     readonly revokeForUser: (input: {
       readonly userId: string;
       readonly environmentId: string;
+      readonly linkRevision: string;
+      readonly allocationId?: string | null;
+      readonly inboxKey?: string | null;
     }) => Effect.Effect<boolean, EnvironmentLinkRevokePersistenceError>;
+    readonly getRevokedCleanup: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+    }) => Effect.Effect<RevokedEnvironmentCleanup | null, EnvironmentLinkLookupPersistenceError>;
+    readonly completeInboxCleanup: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+      readonly revokedAt: string;
+    }) => Effect.Effect<void, EnvironmentLinkRevokePersistenceError>;
   }
 >()("t3code-relay/environments/EnvironmentLinks") {}
 
@@ -232,6 +252,11 @@ const make = Effect.gen(function* () {
                   managedTunnelsEnabled: request.managedTunnelsEnabled,
                   createdByDeviceId: request.deviceId ?? null,
                   revokedAt: null,
+                  linkRevision: sql`gen_random_uuid()`,
+                  cleanupRecorded: false,
+                  cleanupAllocationId: null,
+                  cleanupInboxKey: null,
+                  createdAt: sql`case when ${relayEnvironmentLinks.revokedAt} is null then ${relayEnvironmentLinks.createdAt} else excluded.created_at end`,
                   updatedAt: now,
                   holdWebhooksWhileOffline: inheritedHoldWebhooks,
                 },
@@ -343,6 +368,7 @@ const make = Effect.gen(function* () {
           environmentId: relayEnvironmentLinks.environmentId,
           environmentLabel: relayEnvironmentLinks.environmentLabel,
           environmentPublicKey: relayEnvironmentLinks.environmentPublicKey,
+          linkRevision: relayEnvironmentLinks.linkRevision,
           endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
           endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
           endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
@@ -374,6 +400,7 @@ const make = Effect.gen(function* () {
                       row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
                   },
                   environmentPublicKey: row.environmentPublicKey,
+                  linkRevision: row.linkRevision,
                   linkedAt: row.createdAt,
                 }
               : null;
@@ -399,6 +426,7 @@ const make = Effect.gen(function* () {
           environmentId: relayEnvironmentLinks.environmentId,
           environmentLabel: relayEnvironmentLinks.environmentLabel,
           environmentPublicKey: relayEnvironmentLinks.environmentPublicKey,
+          linkRevision: relayEnvironmentLinks.linkRevision,
           endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
           endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
           endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
@@ -432,6 +460,7 @@ const make = Effect.gen(function* () {
                   row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
               },
               environmentPublicKey: row.environmentPublicKey,
+              linkRevision: row.linkRevision,
               linkedAt: row.createdAt,
               holdWebhooksWhileOffline: row.holdWebhooksWhileOffline,
             })),
@@ -511,11 +540,15 @@ const make = Effect.gen(function* () {
         .set({
           revokedAt,
           updatedAt: revokedAt,
+          cleanupRecorded: true,
+          cleanupAllocationId: input.allocationId ?? null,
+          cleanupInboxKey: input.inboxKey ?? null,
         })
         .where(
           and(
             eq(relayEnvironmentLinks.userId, input.userId),
             eq(relayEnvironmentLinks.environmentId, input.environmentId),
+            eq(relayEnvironmentLinks.linkRevision, input.linkRevision),
             isNull(relayEnvironmentLinks.revokedAt),
           ),
         )
@@ -532,6 +565,60 @@ const make = Effect.gen(function* () {
         );
       return rows.length > 0;
     }),
+    getRevokedCleanup: Effect.fn("relay.environment_links.get_revoked_cleanup")(function* (input) {
+      const [row] = yield* db
+        .select({
+          revokedAt: relayEnvironmentLinks.revokedAt,
+          allocationId: relayEnvironmentLinks.cleanupAllocationId,
+          inboxKey: relayEnvironmentLinks.cleanupInboxKey,
+          cleanupRecorded: relayEnvironmentLinks.cleanupRecorded,
+        })
+        .from(relayEnvironmentLinks)
+        .where(
+          and(
+            eq(relayEnvironmentLinks.userId, input.userId),
+            eq(relayEnvironmentLinks.environmentId, input.environmentId),
+          ),
+        )
+        .limit(1)
+        .pipe(
+          Effect.mapError(
+            (cause) => new EnvironmentLinkLookupPersistenceError({ ...input, cause }),
+          ),
+        );
+      return row?.revokedAt == null
+        ? null
+        : {
+            revokedAt: row.revokedAt,
+            allocationId: row.allocationId,
+            inboxKey: row.inboxKey,
+            legacy: !row.cleanupRecorded,
+          };
+    }),
+    completeInboxCleanup: Effect.fn("relay.environment_links.complete_inbox_cleanup")(
+      function* (input) {
+        yield* db
+          .update(relayEnvironmentLinks)
+          .set({ cleanupInboxKey: null })
+          .where(
+            and(
+              eq(relayEnvironmentLinks.userId, input.userId),
+              eq(relayEnvironmentLinks.environmentId, input.environmentId),
+              eq(relayEnvironmentLinks.revokedAt, input.revokedAt),
+            ),
+          )
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new EnvironmentLinkRevokePersistenceError({
+                  userId: input.userId,
+                  environmentId: input.environmentId,
+                  cause,
+                }),
+            ),
+          );
+      },
+    ),
   });
 });
 

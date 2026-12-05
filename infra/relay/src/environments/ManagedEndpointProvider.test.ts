@@ -262,6 +262,7 @@ function makeAllocations(calls: AllocationCall[] = []) {
           readyAt: null,
           origin: null,
           updatedAt: `generation-${++generation}`,
+          allocationId: `allocation-${generation}`,
           generation: 0,
           tunnelReleasedAt: null,
         };
@@ -452,7 +453,7 @@ describe("ManagedEndpointProvider", () => {
         origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
       });
 
-      expect(result).toEqual({
+      expect(result).toMatchObject({
         endpoint: {
           httpBaseUrl: `https://${hostname}/`,
           wsBaseUrl: `wss://${hostname}/ws`,

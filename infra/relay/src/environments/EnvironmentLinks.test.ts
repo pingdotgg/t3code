@@ -6,12 +6,14 @@ import * as Path from "effect/Path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
-import { relayEnvironmentLinks } from "../persistence/schema.ts";
+import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
+import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 
 describe("EnvironmentLinks", () => {
   it.effect("carries the webhook-hold opt-in over only from links with the same key", () => {
@@ -70,7 +72,7 @@ describe("EnvironmentLinks", () => {
     );
   });
 
-  it.effect("updates Live Activities only on the matching active link", () =>
+  it.effect("scopes preference updates, revocation and teardown to eligible links", () =>
     Effect.gen(function* () {
       const pg = yield* Effect.acquireRelease(
         Effect.promise(() => PGlite.create()),
@@ -111,6 +113,22 @@ describe("EnvironmentLinks", () => {
       );
       // PGlite returns promises where the production Drizzle driver returns Effects.
       const effectDb = {
+        $client: { withTransaction: (effect: Effect.Effect<unknown>) => effect },
+        select: (fields: Record<string, typeof relayEnvironmentLinks.environmentId>) => ({
+          from: (table: typeof relayEnvironmentLinks | typeof relayManagedEndpointAllocations) => ({
+            where: (condition: SQL | undefined) => ({
+              limit: (limit: number) => {
+                const select = db.select(fields).from(table).where(condition).limit(limit);
+                return Object.assign(
+                  Effect.promise(() => select),
+                  {
+                    for: (mode: "update") => Effect.promise(() => select.for(mode)),
+                  },
+                );
+              },
+            }),
+          }),
+        }),
         update: (table: typeof relayEnvironmentLinks) => ({
           set: (values: Partial<typeof relayEnvironmentLinks.$inferInsert>) => ({
             where: (condition: SQL | undefined) => ({
@@ -150,6 +168,68 @@ describe("EnvironmentLinks", () => {
             environmentId,
           })),
       ).toEqual([{ userId: matching.userId, environmentId: matching.environmentId }]);
+
+      const [allocation] = yield* Effect.promise(() =>
+        db
+          .insert(relayManagedEndpointAllocations)
+          .values({
+            userId: matching.userId,
+            environmentId: matching.environmentId,
+            hostname: "environment.test",
+            tunnelName: "managed-environment",
+            tunnelId: "tunnel-id",
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .returning(),
+      );
+      if (!allocation) return yield* Effect.die("missing fixture allocation");
+      const allocations = yield* Effect.service(
+        ManagedEndpointAllocations.ManagedEndpointAllocations,
+      ).pipe(
+        Effect.provide(
+          ManagedEndpointAllocations.layer.pipe(
+            Layer.provide(Layer.succeed(RelayDb.RelayDb, effectDb)),
+          ),
+        ),
+      );
+      const teardown = allocations.withClaimedTunnel(
+        {
+          userId: allocation.userId,
+          environmentId: allocation.environmentId,
+          allocationId: allocation.allocationId,
+          tunnelId: "tunnel-id",
+          generation: allocation.generation,
+          requireNoActiveLink: true,
+        },
+        Effect.succeed("torn down"),
+      );
+      expect(yield* teardown).toEqual(Option.none());
+      const matchingLink = updated.find(
+        (row) => row.userId === matching.userId && row.environmentId === matching.environmentId,
+      );
+      if (!matchingLink) return yield* Effect.die("missing fixture link");
+      expect(
+        yield* links.revokeForUser({
+          ...matching,
+          linkRevision: "00000000-0000-4000-8000-000000000001",
+        }),
+      ).toBe(false);
+      expect(yield* teardown).toEqual(Option.none());
+      expect(yield* links.revokeForUser(matchingLink)).toBe(true);
+      expect(yield* teardown).toEqual(Option.some("torn down"));
+      expect(
+        yield* allocations.get({
+          ...matching,
+          provisionedBeforeRevocation: "2026-01-02T00:00:00.000Z",
+        }),
+      ).toMatchObject({ allocationId: allocation.allocationId });
+      expect(
+        yield* allocations.get({
+          ...matching,
+          provisionedBeforeRevocation: "2025-12-31T00:00:00.000Z",
+        }),
+      ).toBeNull();
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -182,6 +262,7 @@ describe("EnvironmentLinks", () => {
       const revoked = yield* links.revokeForUser({
         userId: "user-1",
         environmentId: "env-1",
+        linkRevision: "link-revision",
       });
 
       expect(revoked).toBe(true);
@@ -194,8 +275,9 @@ describe("EnvironmentLinks", () => {
       const query = dialect.sqlToQuery(whereConditions[0] as never);
       expect(query.sql).toContain('"relay_environment_links"."user_id" = $1');
       expect(query.sql).toContain('"relay_environment_links"."environment_id" = $2');
+      expect(query.sql).toContain('"relay_environment_links"."link_revision" = $3');
       expect(query.sql).toContain('"relay_environment_links"."revoked_at" is null');
-      expect(query.params).toEqual(["user-1", "env-1"]);
+      expect(query.params).toEqual(["user-1", "env-1", "link-revision"]);
     }).pipe(
       Effect.provide(
         EnvironmentLinks.layer.pipe(Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb))),

@@ -146,6 +146,121 @@ describe("createManagedRelayQueryManager", () => {
     }),
   );
 
+  it.effect("reconciles a failed deregistration without hiding unconfirmed cleanup", () =>
+    Effect.gen(function* () {
+      setSession();
+      const failure = new ManagedRelay.ManagedRelayRequestFailedError({
+        action: "unlink relay environment",
+        cause: new Error("tunnel cleanup failed"),
+        status: 500,
+      });
+      const verificationFailure = new ManagedRelay.ManagedRelayRequestFailedError({
+        action: "list relay-managed environments",
+        cause: new Error("listing unavailable"),
+        status: 503,
+      });
+      for (const state of ["revoked", "linked", "unavailable"] as const) {
+        const result = yield* deregisterManagedRelayEnvironment(registry, {
+          accountId: "account-1",
+          environmentId: environment.environmentId,
+        }).pipe(
+          Effect.provideService(
+            ManagedRelay.ManagedRelayClient,
+            createClient({
+              unlinkEnvironment: () => Effect.fail(failure),
+              listEnvironments: () =>
+                state === "unavailable"
+                  ? Effect.fail(verificationFailure)
+                  : Effect.succeed(state === "linked" ? [environment] : []),
+            }),
+          ),
+          Effect.match({
+            onFailure: (error) => ({ error }),
+            onSuccess: (value) => ({ value }),
+          }),
+        );
+        expect(result).toEqual(
+          state === "revoked"
+            ? { value: { cleanup: "unconfirmed", cause: failure } }
+            : { error: failure },
+        );
+      }
+    }),
+  );
+
+  it.effect("preserves a cleanup conflict even when verification cannot confirm a live link", () =>
+    Effect.gen(function* () {
+      setSession();
+      const conflict = new ManagedRelay.ManagedRelayRequestFailedError({
+        action: "unlink relay environment",
+        cause: new Error("environment was linked again"),
+        status: 409,
+      });
+      for (const verificationAvailable of [false, true]) {
+        const result = yield* deregisterManagedRelayEnvironment(registry, {
+          accountId: "account-1",
+          environmentId: environment.environmentId,
+          retryCleanup: true,
+        }).pipe(
+          Effect.provideService(
+            ManagedRelay.ManagedRelayClient,
+            createClient({
+              unlinkEnvironment: () => Effect.fail(conflict),
+              listEnvironments: () =>
+                verificationAvailable
+                  ? Effect.succeed([])
+                  : Effect.fail(
+                      new ManagedRelay.ManagedRelayRequestFailedError({
+                        action: "list relay-managed environments",
+                        cause: new Error("listing unavailable"),
+                        status: 503,
+                      }),
+                    ),
+            }),
+          ),
+          Effect.match({ onFailure: (error) => error, onSuccess: () => null }),
+        );
+        expect(result).toBe(conflict);
+      }
+    }),
+  );
+
+  it.effect("keeps a cleanup retry retryable when verification is unavailable", () =>
+    Effect.gen(function* () {
+      setSession();
+      const failure = new ManagedRelay.ManagedRelayRequestFailedError({
+        action: "unlink relay environment",
+        cause: new Error("tunnel has active connections"),
+        status: 500,
+      });
+      const cleanupOnly: Array<boolean | undefined> = [];
+      const result = yield* deregisterManagedRelayEnvironment(registry, {
+        accountId: "account-1",
+        environmentId: environment.environmentId,
+        retryCleanup: true,
+      }).pipe(
+        Effect.provideService(
+          ManagedRelay.ManagedRelayClient,
+          createClient({
+            unlinkEnvironment: (input) => {
+              cleanupOnly.push(input.cleanupOnly);
+              return Effect.fail(failure);
+            },
+            listEnvironments: () =>
+              Effect.fail(
+                new ManagedRelay.ManagedRelayRequestFailedError({
+                  action: "list relay-managed environments",
+                  cause: new Error("listing unavailable"),
+                }),
+              ),
+          }),
+        ),
+      );
+      expect(result).toEqual({ cleanup: "unconfirmed", cause: failure });
+      expect(cleanupOnly).toEqual([true]);
+    }),
+  );
+
   it.effect("rejects deregistration after the account changes", () =>
     Effect.gen(function* () {
       const unlinkEnvironment = vi.fn(() => Effect.succeed({ ok: true }));

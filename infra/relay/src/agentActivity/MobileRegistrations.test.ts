@@ -120,6 +120,8 @@ function makeEnvironmentLinks(
     updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),
     setHoldWebhooksWhileOffline: () => Effect.void,
     revokeForUser: () => Effect.succeed(false),
+    getRevokedCleanup: () => Effect.succeed(null),
+    completeInboxCleanup: () => Effect.void,
     ...overrides,
   };
 }

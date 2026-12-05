@@ -188,6 +188,7 @@ function makeAllocations(
     readyAt: "2026-05-25T00:00:00.000Z",
     origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
     updatedAt: "2026-05-25T00:00:00.000Z",
+    allocationId: "allocation",
     generation: 1,
     tunnelReleasedAt: null,
   },
@@ -225,6 +226,7 @@ function makeLinks(
           providerKind: "cloudflare_tunnel",
         },
         linkedAt: "2026-05-25T00:00:00.000Z",
+        linkRevision: "link-revision",
         environmentPublicKey: environmentKeyPair.publicKey,
         ...overrides,
       }),
@@ -232,6 +234,8 @@ function makeLinks(
     updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),
     setHoldWebhooksWhileOffline: () => Effect.void,
     revokeForUser: () => Effect.succeed(false),
+    getRevokedCleanup: () => Effect.succeed(null),
+    completeInboxCleanup: () => Effect.void,
   };
 }
 
@@ -426,6 +430,7 @@ describe("EnvironmentConnector", () => {
             readyAt: null,
             origin: null,
             updatedAt: "2026-05-25T00:00:00.000Z",
+            allocationId: "allocation",
             generation: 1,
             tunnelReleasedAt: null,
           }),
@@ -485,6 +490,7 @@ describe("EnvironmentConnector", () => {
       readyAt: "2026-05-25T00:00:00.000Z",
       origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
       updatedAt: "2026-05-25T00:00:00.000Z",
+      allocationId: "allocation",
       generation: 2,
       tunnelReleasedAt: "2026-05-26T00:00:00.000Z",
     });

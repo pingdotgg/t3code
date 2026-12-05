@@ -2954,6 +2954,10 @@
   "c99e8d1021a90ea8": "Kunde inte avregistrera servern",
   "6f56ff5d7cff7b06": [["message"], "\n\nSpårnings-id: ", ["traceId"]],
   "69ab232e17f6e4b2": "Avregistrera",
+  "d469b5da1682f533": "Servern har tagits bort från ditt konto, men det gick inte att bekräfta att tunneln har rensats. Försök igen för att slutföra rensningen.",
+  "376eda75e5b3421f": "Servern borttagen; rensningen är inte bekräftad",
+  "327da34d3797daa2": "Försök rensa igen",
+  "7e705a73655ce5c6": "Det gick inte att slutföra rensningen av tunneln",
   "9c8411f7f834de25": "Avregistrera servern?",
   "b6156f7ff674672f": [
     "”",

@@ -8,6 +8,7 @@ import type { EffectPgDatabase } from "drizzle-orm/effect-postgres";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type { SqlError } from "effect/sql/SqlError";
 
 import { relayDatabaseMode } from "./dbConfig.ts";
 
@@ -22,17 +23,33 @@ export class RelayTransactions extends Context.Service<
   RelayTransactions,
   {
     readonly withTransaction: RelayDb["Service"]["$client"]["withTransaction"];
+    readonly withEnvironmentLinkLock: <A, E, R>(
+      key: { readonly userId: string; readonly environmentId: string },
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | SqlError, R>;
   }
 >()("t3code-relay/db/RelayTransactions") {
-  static readonly layer = Layer.effect(
-    RelayTransactions,
-    Effect.gen(function* () {
-      const db = yield* RelayDb;
-      return RelayTransactions.of({
-        withTransaction: db.$client.withTransaction,
-      });
-    }),
-  );
+  static readonly layer = (lockDb: RelayDb["Service"]) =>
+    Layer.effect(
+      RelayTransactions,
+      Effect.gen(function* () {
+        const db = yield* RelayDb;
+        return RelayTransactions.of({
+          withTransaction: db.$client.withTransaction,
+          withEnvironmentLinkLock: Effect.fn("relay.db.with_environment_link_lock")(
+            function* (key, effect) {
+              const lockKey = `environment-link:${key.userId.length}:${key.userId}:${key.environmentId}`;
+              // A separate client keeps provisioning checkpoints outside the lock transaction.
+              return yield* lockDb.$client.withTransaction(
+                lockDb.$client`select pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`.pipe(
+                  Effect.andThen(effect),
+                ),
+              );
+            },
+          ),
+        });
+      }),
+    );
 }
 
 export const PlanetscaleDatabase = Effect.gen(function* () {

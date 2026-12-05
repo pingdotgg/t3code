@@ -1,0 +1,94 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "c739638b-0ff1-4658-aa47-54302b661268",
+  "prevIds": ["0a77840f-76b7-46b8-9df4-14f4a48beeec"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_environment_links", "cleanup_allocation_id"],
+      "writes": [
+        "s|col|public.relay_environment_links.cleanup_allocation_id",
+        "n|col|public.relay_environment_links.cleanup_allocation_id",
+        "e|col|public.relay_environment_links.cleanup_allocation_id"
+      ],
+      "reads": ["n|tbl|public.relay_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_environment_links", "cleanup_inbox_key"],
+      "writes": [
+        "s|col|public.relay_environment_links.cleanup_inbox_key",
+        "n|col|public.relay_environment_links.cleanup_inbox_key",
+        "e|col|public.relay_environment_links.cleanup_inbox_key"
+      ],
+      "reads": ["n|tbl|public.relay_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "relay_managed_endpoint_allocations",
+        "allocation_id"
+      ],
+      "writes": [
+        "s|col|public.relay_managed_endpoint_allocations.allocation_id",
+        "n|col|public.relay_managed_endpoint_allocations.allocation_id",
+        "e|col|public.relay_managed_endpoint_allocations.allocation_id"
+      ],
+      "reads": ["n|tbl|public.relay_managed_endpoint_allocations", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_environment_links",
+        "name": "cleanup_allocation_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_environment_links",
+        "name": "cleanup_inbox_key",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_managed_endpoint_allocations",
+        "name": "allocation_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

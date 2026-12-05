@@ -144,6 +144,11 @@ export type ManagedEndpointProviderError =
 export interface ManagedEndpointProvisioningResult {
   readonly endpoint: RelayManagedEndpoint;
   readonly runtime: RelayManagedEndpointRuntimeConfig;
+  readonly claim: {
+    readonly allocationId: string;
+    readonly generation: number;
+    readonly tunnelId: string;
+  };
 }
 
 export type ManagedEndpointOriginSyncResult = "ready" | "recovery_required";
@@ -174,6 +179,7 @@ export class ManagedEndpointProvider extends Context.Service<
     readonly prepareDeprovision: (input: {
       readonly userId: string;
       readonly environmentId: string;
+      readonly provisionedBeforeRevocation?: string;
     }) => Effect.Effect<
       ManagedEndpointDeprovisionTarget | null,
       ManagedEndpointDeprovisioningFailed
@@ -184,6 +190,7 @@ export class ManagedEndpointProvider extends Context.Service<
       readonly target?: ManagedEndpointDeprovisionTarget | null;
       /** Drop a tunnel's live connectors instead of failing; only when no link uses the tunnel. */
       readonly forceDisconnect?: boolean;
+      readonly requireNoActiveLink?: boolean;
     }) => Effect.Effect<boolean, ManagedEndpointDeprovisioningFailed>;
     /** True means the connector token is dead; false means concurrent provisioning kept its tunnel live. */
     readonly release: (input: {
@@ -711,6 +718,7 @@ const make = Effect.gen(function* () {
     yield* Effect.annotateCurrentSpan({ "relay.managed_endpoint.reused_ready_tunnel": true });
     return Option.some<ManagedEndpointProvisioningResult>({
       endpoint: managedEndpointForHostname(allocation.hostname),
+      claim: { allocationId: allocation.allocationId, generation: allocation.generation, tunnelId },
       runtime: {
         providerKind: "cloudflare_tunnel",
         connectorToken,
@@ -721,7 +729,7 @@ const make = Effect.gen(function* () {
   });
 
   const prepareDeprovision = Effect.fn("relay.managed_endpoint_provider.prepare_deprovision")(
-    function* (input: { readonly userId: string; readonly environmentId: string }) {
+    function* (input: Parameters<ManagedEndpointProvider["Service"]["prepareDeprovision"]>[0]) {
       return yield* allocations.get(input).pipe(
         Effect.mapError(
           (cause) =>
@@ -913,6 +921,7 @@ const make = Effect.gen(function* () {
         .claimDeprovision({
           userId: input.userId,
           environmentId: input.environmentId,
+          allocationId: allocation.allocationId,
           generation: allocation.generation,
         })
         .pipe(
@@ -984,6 +993,7 @@ const make = Effect.gen(function* () {
           .removeClaimed({
             userId: input.userId,
             environmentId: input.environmentId,
+            allocationId: allocation.allocationId,
             generation: claimedGeneration,
           })
           .pipe(
@@ -1010,7 +1020,9 @@ const make = Effect.gen(function* () {
             userId: input.userId,
             environmentId: input.environmentId,
             tunnelId,
+            allocationId: allocation.allocationId,
             generation: claimedGeneration,
+            ...(input.requireNoActiveLink ? { requireNoActiveLink: true } : {}),
           },
           deprovision,
         )
@@ -1035,6 +1047,7 @@ const make = Effect.gen(function* () {
                     userId: input.userId,
                     environmentId: input.environmentId,
                     tunnelId,
+                    allocationId: allocation.allocationId,
                     generation: claimedGeneration,
                     markReleased: true,
                   })
@@ -1351,6 +1364,7 @@ const make = Effect.gen(function* () {
       const tunnel = { id: tunnelResponse.id, name: tunnelResponse.name };
       const tunnelGeneration = yield* allocations
         .recordTunnel({
+          allocationId: allocation.allocationId,
           userId: input.userId,
           environmentId: input.environmentId,
           tunnelId: tunnel.id,
@@ -1484,6 +1498,7 @@ const make = Effect.gen(function* () {
             );
             const dnsGeneration = yield* allocations
               .recordDns({
+                allocationId: allocation.allocationId,
                 userId: input.userId,
                 environmentId: input.environmentId,
                 dnsRecordId,
@@ -1566,6 +1581,7 @@ const make = Effect.gen(function* () {
       );
       const ready = yield* allocations
         .markReady({
+          allocationId: allocation.allocationId,
           userId: input.userId,
           environmentId: input.environmentId,
           tunnelId: tunnel.id,
@@ -1602,6 +1618,11 @@ const make = Effect.gen(function* () {
 
       return {
         endpoint: managedEndpointForHostname(hostname),
+        claim: {
+          allocationId: allocation.allocationId,
+          generation: dnsGeneration + 1,
+          tunnelId: tunnel.id,
+        },
         runtime: {
           providerKind: "cloudflare_tunnel",
           connectorToken,

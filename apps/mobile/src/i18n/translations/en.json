@@ -2935,6 +2935,10 @@
   "c99e8d1021a90ea8": "Could not deregister server",
   "6f56ff5d7cff7b06": [["message"], "\n\nTrace ID: ", ["traceId"]],
   "69ab232e17f6e4b2": "Deregister",
+  "d469b5da1682f533": "The server was removed from your account, but tunnel cleanup could not be confirmed. Retry to finish cleanup.",
+  "376eda75e5b3421f": "Server removed; cleanup unconfirmed",
+  "327da34d3797daa2": "Retry cleanup",
+  "7e705a73655ce5c6": "Could not finish tunnel cleanup",
   "9c8411f7f834de25": "Deregister server?",
   "b6156f7ff674672f": [
     "“",

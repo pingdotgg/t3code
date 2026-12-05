@@ -65,6 +65,8 @@ import * as Devices from "../agentActivity/Devices.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
+import { unlinkEnvironmentRecord } from "../environments/EnvironmentUnlink.ts";
+import { recoverEnvironmentTunnelRecord } from "../environments/EnvironmentTunnelRecovery.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
@@ -470,100 +472,6 @@ export const layerHealthApi = HttpApiBuilder.group(
   }),
 );
 
-const revokeEnvironmentLinkRecord = Effect.fn("relay.api.client.revokeEnvironmentLinkRecord")(
-  function* (input: {
-    readonly userId: string;
-    readonly environmentId: string;
-    readonly environmentPublicKey: string;
-  }) {
-    const transactions = yield* RelayDb.RelayTransactions;
-    const links = yield* EnvironmentLinks.EnvironmentLinks;
-    const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
-    return yield* transactions.withTransaction(
-      Effect.gen(function* () {
-        const revoked = yield* links.revokeForUser({
-          userId: input.userId,
-          environmentId: input.environmentId,
-        });
-        if (revoked) {
-          yield* credentials.revokeForEnvironmentPublicKey({
-            environmentId: input.environmentId,
-            environmentPublicKey: input.environmentPublicKey,
-          });
-        }
-        return revoked;
-      }),
-    );
-  },
-);
-
-export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnvironmentRecord")(
-  function* (input: {
-    readonly userId: string;
-    readonly environmentId: string;
-    readonly managedEndpointNamespace?: string | undefined;
-    readonly forceDisconnect?: boolean;
-  }) {
-    const links = yield* EnvironmentLinks.EnvironmentLinks;
-    const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-    const deprovisionTarget = yield* managedEndpointProvider.prepareDeprovision({
-      userId: input.userId,
-      environmentId: input.environmentId,
-    });
-    const link = yield* links.getForUser({
-      userId: input.userId,
-      environmentId: input.environmentId,
-    });
-    const unlinked =
-      link === null
-        ? false
-        : yield* revokeEnvironmentLinkRecord({
-            userId: input.userId,
-            environmentId: link.environmentId,
-            environmentPublicKey: link.environmentPublicKey,
-          });
-    // Cleared before teardown, which can fail: a later link under another key shares this inbox.
-    const endpointKey =
-      deprovisionTarget && input.managedEndpointNamespace
-        ? HeldHooks.endpointKeyForTunnelName(
-            input.managedEndpointNamespace,
-            deprovisionTarget.tunnelName,
-          )
-        : null;
-    if (endpointKey !== null) {
-      const inbox = yield* HookInbox.HookInbox;
-      yield* inbox.clear({ endpointKey }).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Could not clear held webhook requests", {
-            environmentId: input.environmentId,
-            errorTag: error._tag,
-          }),
-        ),
-      );
-    }
-    // Deprovision after revocation commits; retry even if already revoked to finish failed Cloudflare cleanup.
-    const forceDisconnect = input.forceDisconnect === true;
-    const deprovisioned = yield* managedEndpointProvider.deprovision({
-      userId: input.userId,
-      environmentId: input.environmentId,
-      target: deprovisionTarget,
-      forceDisconnect,
-    });
-    if (!deprovisioned) {
-      const key = { userId: input.userId, environmentId: input.environmentId };
-      const retryTarget = yield* managedEndpointProvider.prepareDeprovision(key);
-      if (retryTarget !== null && (yield* links.getForUser(key)) === null) {
-        yield* managedEndpointProvider.deprovision({
-          ...key,
-          target: retryTarget,
-          forceDisconnect,
-        });
-      }
-    }
-    return unlinked;
-  },
-);
-
 type EnvironmentTunnelRecoveryProofInput = {
   readonly proof: string;
   readonly userId: string;
@@ -655,95 +563,6 @@ export const registerEnvironmentTunnelRecovery = Effect.fn(
     return yield* new HttpApiError.Unauthorized({});
   }
   return { status };
-});
-
-export const recoverEnvironmentTunnelRecord = Effect.fn(
-  "relay.api.server.recoverEnvironmentTunnelRecord",
-)(function* (input: {
-  readonly userId: string;
-  readonly environmentId: string;
-  readonly environmentPublicKey: string;
-  readonly origin: RelayManagedEndpointOrigin;
-}) {
-  const links = yield* EnvironmentLinks.EnvironmentLinks;
-  const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
-  const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-  const link = yield* links.getForUser({
-    userId: input.userId,
-    environmentId: input.environmentId,
-  });
-  if (
-    link === null ||
-    link.environmentPublicKey !== input.environmentPublicKey ||
-    link.endpoint.providerKind !== "cloudflare_tunnel"
-  ) {
-    return yield* new HttpApiError.Unauthorized({});
-  }
-
-  const recovered = yield* managedEndpointProvider.provision({
-    userId: input.userId,
-    environmentId: input.environmentId,
-    origin: input.origin,
-    reuseReadyTunnel: true,
-  });
-  const recoveredTunnelId = recovered.runtime.tunnelId;
-  if (
-    recoveredTunnelId === undefined ||
-    recovered.endpoint.httpBaseUrl !== link.endpoint.httpBaseUrl ||
-    recovered.endpoint.wsBaseUrl !== link.endpoint.wsBaseUrl
-  ) {
-    if (recoveredTunnelId !== undefined) {
-      yield* managedEndpointProvider
-        .release({
-          userId: input.userId,
-          environmentId: input.environmentId,
-          expectedTunnelId: recoveredTunnelId,
-        })
-        .pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Failed to clean up a tunnel with a mismatched endpoint", {
-              userId: input.userId,
-              environmentId: input.environmentId,
-              tunnelId: recoveredTunnelId,
-              cause,
-            }),
-          ),
-        );
-    }
-    return yield* new HttpApiError.Unauthorized({});
-  }
-
-  const enabled = yield* allocations.enableRecovery({
-    userId: input.userId,
-    environmentId: input.environmentId,
-    tunnelId: recoveredTunnelId,
-    environmentPublicKey: input.environmentPublicKey,
-    origin: input.origin,
-  });
-  if (!enabled) {
-    const owner = { userId: input.userId, environmentId: input.environmentId };
-    const target = yield* managedEndpointProvider.prepareDeprovision(owner);
-    const currentLink = target === null ? null : yield* links.getForUser(input);
-    if (
-      target !== null &&
-      (currentLink === null || currentLink.endpoint.providerKind !== "cloudflare_tunnel")
-    ) {
-      yield* managedEndpointProvider.deprovision({ ...owner, target }).pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Failed to clean up a tunnel after its managed link was removed", {
-            userId: input.userId,
-            environmentId: input.environmentId,
-            cause,
-          }),
-        ),
-      );
-    }
-    return yield* new HttpApiError.Unauthorized({});
-  }
-  return {
-    endpoint: recovered.endpoint,
-    endpointRuntime: recovered.runtime,
-  };
 });
 
 export const layerMobileApi = HttpApiBuilder.group(
@@ -964,6 +783,26 @@ export const layerClientApi = HttpApiBuilder.group(
             managedEndpointNamespace: config.managedEndpointNamespace,
           }).pipe(
             Effect.catchTags({
+              SqlError: () => relayInternalErrorResponse("internal_error"),
+              EnvironmentCleanupConflict: () => relayInternalErrorResponse("internal_error"),
+              ManagedEndpointDeprovisioningFailed: () =>
+                relayInternalErrorResponse("upstream_unavailable"),
+            }),
+          );
+          return { ok: unlinked };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
+        "cleanupEnvironment",
+        Effect.fn("relay.api.client.cleanupEnvironment")(function* ({ params }) {
+          const { userId } = yield* RelayClientPrincipal;
+          const unlinked = yield* unlinkEnvironmentRecord({
+            userId,
+            environmentId: params.environmentId,
+            cleanupOnly: true,
+          }).pipe(
+            Effect.catchTags({
+              EnvironmentCleanupConflict: () => Effect.fail(new HttpApiError.Conflict({})),
               SqlError: () => relayInternalErrorResponse("internal_error"),
               ManagedEndpointDeprovisioningFailed: () =>
                 relayInternalErrorResponse("upstream_unavailable"),
@@ -1417,6 +1256,8 @@ export const layerServerApi = HttpApiBuilder.group(
             ManagedEndpointDeprovisioningFailed: () =>
               relayInternalErrorResponse("upstream_unavailable"),
             ManagedTunnelLimitExceeded: () => relayInternalErrorResponse("upstream_unavailable"),
+            SqlError: () => relayInternalErrorResponse("internal_error"),
+            EnvironmentTunnelRecoveryRejected: () => Effect.fail(new HttpApiError.Unauthorized({})),
           }),
           mapRelayCommonApiErrors("not_authorized"),
         ),

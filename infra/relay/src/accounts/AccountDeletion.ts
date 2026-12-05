@@ -21,7 +21,7 @@ import * as RelayDb from "../db.ts";
 import * as AccountEmails from "./AccountEmails.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
-import { unlinkEnvironmentRecord } from "../http/Api.ts";
+import { unlinkEnvironmentRecord } from "../environments/EnvironmentUnlink.ts";
 import {
   relayAccountDeletions,
   relayAgentActivityRows,

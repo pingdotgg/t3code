@@ -34,6 +34,7 @@ const allocationFor = (
   tunnelReleasedAt: null,
   origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
   updatedAt: "2026-05-25T00:00:00.000Z",
+  allocationId: "allocation",
   generation: 1,
 });
 
@@ -48,6 +49,7 @@ const linkFor = (userId: string, key: string, environmentPublicKey: string) => (
   },
   environmentPublicKey,
   linkedAt: "2026-05-25T00:00:00.000Z",
+  linkRevision: "link-revision",
   holdWebhooksWhileOffline: true,
 });
 

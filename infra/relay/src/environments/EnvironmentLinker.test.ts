@@ -18,11 +18,13 @@ import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as RelayDb from "../db.ts";
+import * as HookInbox from "../hooks/HookInbox.ts";
 import * as EnvironmentCredentials from "./EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as EnvironmentLinker from "./EnvironmentLinker.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
+import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 
 const relayKeyPair = NodeCrypto.generateKeyPairSync("ed25519", {
   privateKeyEncoding: { format: "pem", type: "pkcs8" },
@@ -111,18 +113,28 @@ const makeRequest = Effect.gen(function* () {
 });
 
 function layerTest(input?: {
+  readonly withEnvironmentLinkLock?: RelayDb.RelayTransactions["Service"]["withEnvironmentLinkLock"];
   readonly upsert?: EnvironmentLinks.EnvironmentLinks["Service"]["upsert"];
   readonly getForUser?: EnvironmentLinks.EnvironmentLinks["Service"]["getForUser"];
   readonly prepareDeprovision?: ManagedEndpointProvider.ManagedEndpointProvider["Service"]["prepareDeprovision"];
   readonly consume?: DpopProofs.DpopProofReplay["Service"]["consume"];
   readonly deprovision?: ManagedEndpointProvider.ManagedEndpointProvider["Service"]["deprovision"];
+  readonly withClaimedTunnel?: ManagedEndpointAllocations.ManagedEndpointAllocations["Service"]["withClaimedTunnel"];
 }) {
   return EnvironmentLinker.layer.pipe(
     Layer.provideMerge(RelayTokens.layer.pipe(Layer.provide(CloudMintSigner.layer))),
     Layer.provide(
       Layer.mergeAll(
         RelayConfiguration.layer(config),
-        Layer.succeed(RelayDb.RelayTransactions, { withTransaction: (effect) => effect }),
+        Layer.mock(HookInbox.HookInbox, {}),
+        Layer.mock(ManagedEndpointAllocations.ManagedEndpointAllocations, {
+          withClaimedTunnel:
+            input?.withClaimedTunnel ?? ((_claim, effect) => Effect.asSome(effect)),
+        }),
+        Layer.succeed(RelayDb.RelayTransactions, {
+          withTransaction: (effect) => effect,
+          withEnvironmentLinkLock: input?.withEnvironmentLinkLock ?? ((_key, effect) => effect),
+        }),
         Layer.succeed(DpopProofs.DpopProofReplay, {
           verifyAndConsume: () => Effect.die("unexpected DPoP proof verification"),
           consume: input?.consume ?? (() => Effect.succeed(true)),
@@ -138,6 +150,8 @@ function layerTest(input?: {
             Effect.die("unexpected Live Activity preference update"),
           setHoldWebhooksWhileOffline: () => Effect.void,
           revokeForUser: () => Effect.succeed(false),
+          getRevokedCleanup: () => Effect.succeed(null),
+          completeInboxCleanup: () => Effect.void,
         }),
         Layer.succeed(EnvironmentCredentials.EnvironmentCredentials, {
           create: () => Effect.succeed("t3env_credential_secret"),
@@ -151,6 +165,7 @@ function layerTest(input?: {
           release: () => Effect.succeed(true),
           provision: () =>
             Effect.succeed({
+              claim: { allocationId: "replacement", generation: 3, tunnelId: "tunnel" },
               endpoint: {
                 httpBaseUrl: "https://managed.example.test/",
                 wsBaseUrl: "wss://managed.example.test/ws",
@@ -307,6 +322,7 @@ describe("EnvironmentLinker", () => {
       },
       environmentPublicKey,
       linkedAt: "2026-01-01T00:00:00.000Z",
+      linkRevision: "link-revision",
     });
     let linkedKey = "another-environment-key";
     return Effect.gen(function* () {
@@ -339,6 +355,7 @@ describe("EnvironmentLinker", () => {
     ({ managedTunnelsEnabled }) => {
       const touched: Array<string> = [];
       let tornDown = false;
+      let holdingLinkLock = false;
       return Effect.gen(function* () {
         const linker = yield* EnvironmentLinker.EnvironmentLinker;
         const link = Effect.gen(function* () {
@@ -357,6 +374,14 @@ describe("EnvironmentLinker", () => {
       }).pipe(
         Effect.provide(
           layerTest({
+            withEnvironmentLinkLock: (key, effect) =>
+              Effect.sync(() => {
+                expect(key).toEqual({ userId: "user_123", environmentId: "env-link-test" });
+                holdingLinkLock = true;
+              }).pipe(
+                Effect.andThen(effect),
+                Effect.ensuring(Effect.sync(() => void (holdingLinkLock = false))),
+              ),
             prepareDeprovision: () =>
               Effect.succeed({
                 userId: "user_123",
@@ -368,20 +393,52 @@ describe("EnvironmentLinker", () => {
                 readyAt: null,
                 origin: null,
                 updatedAt: "2026-01-01T00:00:00.000Z",
+                allocationId: "allocation",
                 generation: 1,
                 tunnelReleasedAt: null,
               }),
             deprovision: (input) =>
-              Effect.sync(
-                () =>
-                  touched.push(input.forceDisconnect ? "force-deprovision" : "deprovision") > 0 &&
-                  tornDown,
-              ),
-            upsert: () => Effect.sync(() => void touched.push("upsert")),
+              Effect.sync(() => {
+                expect(holdingLinkLock).toBe(true);
+                touched.push(input.forceDisconnect ? "force-deprovision" : "deprovision");
+                return tornDown;
+              }),
+            upsert: () =>
+              Effect.sync(() => {
+                expect(holdingLinkLock).toBe(true);
+                touched.push("upsert");
+              }),
           }),
         ),
       );
     },
+  );
+
+  it.effect("does not publish a link after its tunnel allocation was superseded", () =>
+    Effect.gen(function* () {
+      const linker = yield* EnvironmentLinker.EnvironmentLinker;
+      const { request } = yield* makeRequest;
+      const error = yield* linker
+        .link({
+          userId: "user_123",
+          request: { ...request, managedTunnelsEnabled: true },
+        })
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "ManagedEndpointProvisioningFailed",
+        reason: "claim-lost",
+      });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          withClaimedTunnel: (claim) => {
+            expect(claim).toMatchObject({ allocationId: "replacement", generation: 3 });
+            return Effect.succeedNone;
+          },
+          upsert: () => Effect.die("must not publish a stale allocation"),
+        }),
+      ),
+    ),
   );
 
   it.effect("rejects replayed JWT ids", () =>

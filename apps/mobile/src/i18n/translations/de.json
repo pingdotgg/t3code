@@ -2949,6 +2949,10 @@
   "c99e8d1021a90ea8": "Server konnte nicht abgemeldet werden",
   "6f56ff5d7cff7b06": [["message"], "\n\nTrace-ID: ", ["traceId"]],
   "69ab232e17f6e4b2": "Abmelden",
+  "d469b5da1682f533": "Der Server wurde aus deinem Konto entfernt, aber die Bereinigung des Tunnels konnte nicht bestätigt werden. Versuche es erneut, um die Bereinigung abzuschließen.",
+  "376eda75e5b3421f": "Server entfernt; Bereinigung nicht bestätigt",
+  "327da34d3797daa2": "Bereinigung erneut versuchen",
+  "7e705a73655ce5c6": "Tunnelbereinigung konnte nicht abgeschlossen werden",
   "9c8411f7f834de25": "Server abmelden?",
   "b6156f7ff674672f": [
     "„",

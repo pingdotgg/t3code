@@ -174,6 +174,8 @@ function harness() {
       updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),
       setHoldWebhooksWhileOffline: () => Effect.void,
       revokeForUser: () => Effect.succeed(false),
+      getRevokedCleanup: () => Effect.succeed(null),
+      completeInboxCleanup: () => Effect.void,
       getForUser: (input) =>
         Effect.sync(() =>
           current.linked && !current.revokedEnvironments.includes(input.environmentId)
@@ -182,6 +184,7 @@ function harness() {
                 label: "Desktop",
                 environmentPublicKey: "key",
                 linkedAt: state.updatedAt,
+                linkRevision: "link-revision",
                 endpoint: {
                   httpBaseUrl: "https://env.test",
                   wsBaseUrl: "wss://env.test",

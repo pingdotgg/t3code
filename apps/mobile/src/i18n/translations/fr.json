@@ -2997,6 +2997,10 @@
   "c99e8d1021a90ea8": "Impossible de désinscrire le serveur",
   "6f56ff5d7cff7b06": [["message"], "\n\nID de trace : ", ["traceId"]],
   "69ab232e17f6e4b2": "Désinscrire",
+  "d469b5da1682f533": "Le serveur a été supprimé de votre compte, mais le nettoyage du tunnel n’a pas pu être confirmé. Réessayez pour terminer le nettoyage.",
+  "376eda75e5b3421f": "Serveur supprimé ; nettoyage non confirmé",
+  "327da34d3797daa2": "Réessayer le nettoyage",
+  "7e705a73655ce5c6": "Impossible de terminer le nettoyage du tunnel",
   "9c8411f7f834de25": "Désinscrire le serveur ?",
   "b6156f7ff674672f": [
     "« ",

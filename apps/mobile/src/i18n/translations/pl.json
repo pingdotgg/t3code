@@ -3061,6 +3061,10 @@
   "c99e8d1021a90ea8": "Nie udało się wyrejestrować serwera",
   "6f56ff5d7cff7b06": [["message"], "\n\nIdentyfikator trace'a: ", ["traceId"]],
   "69ab232e17f6e4b2": "Wyrejestruj",
+  "d469b5da1682f533": "Serwer został usunięty z Twojego konta, ale nie udało się potwierdzić usunięcia tunelu. Spróbuj ponownie, aby zakończyć usuwanie.",
+  "376eda75e5b3421f": "Serwer usunięty; usunięcie tunelu niepotwierdzone",
+  "327da34d3797daa2": "Ponów usuwanie tunelu",
+  "7e705a73655ce5c6": "Nie udało się dokończyć usuwania tunelu",
   "9c8411f7f834de25": "Wyrejestrować serwer?",
   "b6156f7ff674672f": [
     "“",

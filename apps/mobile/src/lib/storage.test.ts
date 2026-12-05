@@ -141,6 +141,25 @@ describe("mobile connection storage", () => {
     await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 17 });
   });
 
+  it("restores valid pending relay cleanups from local storage", async () => {
+    const entry = {
+      accountId: "account-1",
+      environmentId: "environment-1",
+      label: "Workshop",
+      linkedAt: "2026-11-29T00:00:00.000Z",
+    };
+    mocks.setPreferencesJson(
+      JSON.stringify({ pendingRelayCleanups: [entry, { ...entry, accountId: null }] }),
+      1,
+    );
+
+    await savePreferencesPatch({ baseFontSize: 19 });
+    await expect(loadPreferences()).resolves.toEqual({
+      baseFontSize: 19,
+      pendingRelayCleanups: [entry],
+    });
+  });
+
   it("falls back to secure storage when SQLite cannot save preferences", async () => {
     mocks.setDatabaseFailures(true, true);
     await expect(savePreferencesPatch({ baseFontSize: 19 })).resolves.toEqual({ baseFontSize: 19 });

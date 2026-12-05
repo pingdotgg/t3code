@@ -2980,6 +2980,10 @@
   "c99e8d1021a90ea8": "No se pudo dar de baja el servidor",
   "6f56ff5d7cff7b06": [["message"], "\n\nID de traza: ", ["traceId"]],
   "69ab232e17f6e4b2": "Dar de baja",
+  "d469b5da1682f533": "El servidor se eliminó de tu cuenta, pero no se pudo confirmar la limpieza del túnel. Vuelve a intentarlo para completar la limpieza.",
+  "376eda75e5b3421f": "Servidor eliminado; limpieza sin confirmar",
+  "327da34d3797daa2": "Reintentar limpieza",
+  "7e705a73655ce5c6": "No se pudo completar la limpieza del túnel",
   "9c8411f7f834de25": "¿Dar de baja el servidor?",
   "b6156f7ff674672f": [
     "«",
