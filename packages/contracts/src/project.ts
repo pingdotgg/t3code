@@ -499,6 +499,8 @@ export const ProjectReadFileResult = Schema.Struct({
   exists: Schema.optional(Schema.Boolean),
   // Links outside the root and invalid UTF-8 cannot be edited as ordinary text.
   readOnly: Schema.optional(Schema.Boolean),
+  // Older hosts may ignore a write digest. This signals support, independent of write permissions.
+  supportsConditionalWrite: Schema.optional(Schema.Boolean),
   // Opt-in repair only. These are the complete bytes, including any BOM, and contents is empty.
   invalidUtf8Base64: Schema.optional(Schema.NonEmptyString),
 });

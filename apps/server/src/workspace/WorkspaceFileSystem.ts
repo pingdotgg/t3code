@@ -161,11 +161,11 @@ export class WorkspaceFileSystem extends Context.Service<
 const UTF8_BOM = "\uFEFF";
 const bom = Buffer.from(UTF8_BOM);
 
-async function readBytes(handle: NodeFSP.FileHandle, length: number, start = 0) {
+async function readBytes(handle: NodeFSP.FileHandle, length: number) {
   const bytes = Buffer.alloc(length);
   let offset = 0;
   while (offset < length) {
-    const { bytesRead } = await handle.read(bytes, offset, length - offset, start + offset);
+    const { bytesRead } = await handle.read(bytes, offset, length - offset, offset);
     if (!bytesRead) break;
     offset += bytesRead;
   }
@@ -238,12 +238,11 @@ async function replaceIfUnchanged(
     }
     const output = hasBom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents;
     if (
-      input.repair &&
-      (output.includes("\0") ||
-        !output.isWellFormed() ||
-        Buffer.byteLength(output) > PROJECT_READ_FILE_MAX_BYTES)
+      output.includes("\0") ||
+      !output.isWellFormed() ||
+      Buffer.byteLength(output) > PROJECT_READ_FILE_MAX_BYTES
     ) {
-      throw new RangeError("Repaired text must be valid UTF-8 without NUL and fit the read limit.");
+      throw new RangeError("Saved text must be valid UTF-8 without NUL and fit the read limit.");
     }
     const next = Buffer.from(output);
     if (!(await stillNamesFile(requestedPath, filePath, stat))) return false;
@@ -260,10 +259,7 @@ async function replaceIfUnchanged(
     // path or write through a different handle while this one stays open.
     const saved = await handle.stat({ bigint: true });
     if (saved.size !== BigInt(next.length)) return false;
-    for (let start = 0; start < next.length; start += PROJECT_READ_FILE_MAX_BYTES) {
-      const chunk = next.subarray(start, start + PROJECT_READ_FILE_MAX_BYTES);
-      if (!(await readBytes(handle, chunk.length, start)).equals(chunk)) return false;
-    }
+    if (!(await readBytes(handle, next.length)).equals(next)) return false;
     return await stillNamesFile(requestedPath, filePath, saved);
   } finally {
     await handle.close();
@@ -611,10 +607,12 @@ export const make = Effect.gen(function* () {
               resolvedPath: realTargetPath,
             });
           if (fileBytes.includes(0)) return yield* binaryFileError();
+          const savePath =
+            !truncated && fileBytes.length === byteLength && !target.outsideRoot
+              ? target.workspacePath
+              : undefined;
           if (input.includeInvalidUtf8 && !truncated && !NodeBuffer.isUtf8(fileBytes)) {
-            if (fileBytes.length !== byteLength || !target.workspacePath || target.outsideRoot) {
-              return yield* binaryFileError();
-            }
+            if (!savePath) return yield* binaryFileError();
             const writable = yield* resolveWriteTarget(input).pipe(
               Effect.mapError(binaryFileError),
             );
@@ -622,7 +620,7 @@ export const make = Effect.gen(function* () {
             const unchanged = yield* Effect.tryPromise({
               try: async () => {
                 await NodeFSP.access(realTargetPath, NodeFS.constants.W_OK);
-                return stillNamesFile(target.workspacePath, realTargetPath, stat);
+                return stillNamesFile(savePath, realTargetPath, stat);
               },
               catch: binaryFileError,
             });
@@ -633,6 +631,7 @@ export const make = Effect.gen(function* () {
               byteLength,
               truncated: false,
               readOnly: true,
+              supportsConditionalWrite: true,
               invalidUtf8Base64: fileBytes.toString("base64"),
             };
           }
@@ -649,6 +648,7 @@ export const make = Effect.gen(function* () {
             byteLength,
             truncated,
             ...(target.outsideRoot ? { readOnly: true } : {}),
+            ...(savePath ? { supportsConditionalWrite: true } : {}),
           };
         }),
       (handle) =>

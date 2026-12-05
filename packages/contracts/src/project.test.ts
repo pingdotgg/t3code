@@ -63,6 +63,7 @@ describe("project RPC errors", () => {
       byteLength: 1,
       truncated: false,
       readOnly: true,
+      supportsConditionalWrite: true,
       invalidUtf8Base64: "/w==",
     };
     expect(encodeProjectReadFileResult(result)).toEqual(result);

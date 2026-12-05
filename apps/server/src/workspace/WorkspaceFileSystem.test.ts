@@ -306,6 +306,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           contents: "export const answer = 42;\n",
           byteLength: 26,
           truncated: false,
+          supportsConditionalWrite: true,
         });
 
         const bomContents = "\uFEFFexport const answer = 42;\n";
@@ -370,6 +371,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           contents,
           byteLength: Buffer.byteLength(contents),
           truncated: false,
+          supportsConditionalWrite: true,
         });
       }),
     );
@@ -662,6 +664,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             contents: "outside\n",
             readOnly: true,
           });
+          expect(result.supportsConditionalWrite).toBeUndefined();
 
           const inside = yield* workspaceFileSystem.readFile({ cwd, relativePath: "inside.md" });
           expect(inside.readOnly).toBeUndefined();
@@ -690,6 +693,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const result = yield* workspaceFileSystem.readFile({ cwd, relativePath: "large.txt" });
 
         expect(result.truncated).toBe(true);
+        expect(result.supportsConditionalWrite).toBeUndefined();
         expect(result.byteLength).toBe(bytes.length);
         expect(result.contents).toBe("a".repeat(limit - 1));
       }),
@@ -804,6 +808,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
               byteLength: bytes.length,
               truncated: false,
               readOnly: true,
+              supportsConditionalWrite: true,
               invalidUtf8Base64: bytes.toString("base64"),
             });
             return bytes;
@@ -832,6 +837,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             contents: "π",
             byteLength: 5,
             truncated: false,
+            supportsConditionalWrite: true,
           });
         }),
     );
@@ -856,19 +862,32 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
-    it.effect("rejects NUL and oversized repair output including the retained BOM", () =>
-      Effect.gen(function* () {
-        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const fs = yield* FileSystem.FileSystem;
-        const cwd = yield* makeTempDir;
-        const bytes = Buffer.from([0xef, 0xbb, 0xbf, 0xff]);
-        yield* fs.writeFile(`${cwd}/file`, bytes);
-        for (const contents of ["a\0b", "π".repeat(512 * 1024 - 1)]) {
-          const error = yield* files.writeFile(repairInput(cwd, bytes, contents)).pipe(Effect.flip);
-          expect(error._tag).toBe("WorkspaceFileSystemOperationError");
-          expect(bytes.equals(yield* fs.readFile(`${cwd}/file`))).toBe(true);
-        }
-      }),
+    it.effect.each(["save", "repair"])(
+      "rejects unreadable %s output before writing, counting the retained BOM",
+      (operation) =>
+        Effect.gen(function* () {
+          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTempDir;
+          const repair = operation === "repair";
+          const bytes = repair
+            ? Buffer.from([0xef, 0xbb, 0xbf, 0xff])
+            : Buffer.from("\uFEFForiginal");
+          yield* fs.writeFile(`${cwd}/file`, bytes);
+          const save = (contents: string) =>
+            files.writeFile(
+              repair ? repairInput(cwd, bytes, contents) : { cwd, ...conditionalSave, contents },
+            );
+          const tooLarge = "π".repeat(512 * 1024 - 1);
+          for (const contents of ["a\0b", "\uD800", tooLarge]) {
+            const error = yield* save(contents).pipe(Effect.flip);
+            expect(error._tag).toBe("WorkspaceFileSystemOperationError");
+            expect(bytes.equals(yield* fs.readFile(`${cwd}/file`))).toBe(true);
+          }
+          const fits = tooLarge.slice(1) + "a";
+          yield* save(fits);
+          expect(Buffer.from("\uFEFF" + fits).equals(yield* fs.readFile(`${cwd}/file`))).toBe(true);
+        }),
     );
 
     it.effect("refuses a replacement with identical invalid bytes during a repair", () =>
