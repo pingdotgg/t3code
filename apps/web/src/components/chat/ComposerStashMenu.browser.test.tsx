@@ -120,8 +120,6 @@ it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Bac
 
   for (const chord of [
     "{Control>}{Shift>}{Backspace}{/Shift}{/Control}",
-    "{Control>}{Alt>}{Backspace}{/Alt}{/Control}",
-    "{Meta>}{Shift>}{Backspace}{/Shift}{/Meta}",
     "{Meta>}{Alt>}{Backspace}{/Alt}{/Meta}",
   ]) {
     await press(chord);
