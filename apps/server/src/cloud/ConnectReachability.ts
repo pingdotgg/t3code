@@ -48,8 +48,9 @@ const RECHECK_INTERVAL = Duration.minutes(5);
 const DEAD_CONNECTOR_RESTART_AFTER = Duration.minutes(2);
 const DEAD_CONNECTOR_RESTART_AFTER_MAX = Duration.hours(1);
 // Timers stop while the host sleeps but the wall clock does not, so a poll that returns well
-// past its interval means the host slept. Its tunnel connections are then likely stale, and
-// the periodic check would not look again for minutes.
+// past its interval most likely means the host slept (a clock step or a long stall also
+// qualifies). Its tunnel connections are then likely stale, and the periodic check would
+// not look again for minutes.
 const WAKE_POLL_INTERVAL = Duration.seconds(15);
 const WAKE_DETECTION_SLACK = Duration.seconds(30);
 // Wi-Fi usually rejoins within a few seconds of a wake.

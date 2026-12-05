@@ -177,7 +177,6 @@ describe("ConnectReachability stale connector recovery", () => {
 
   it.effect("restarts a stale cloudflared soon after the host wakes from sleep", () =>
     Effect.gen(function* () {
-      using _connect = mockEdgeConnect();
       const restarts = yield* Queue.unbounded<number>();
       const testClock = yield* TestClock.testClockWith(Effect.succeed);
       // A suspend moves the wall clock without running timers.
