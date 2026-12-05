@@ -178,6 +178,9 @@ const roots = Effect.gen(function* () {
   const repo = yield* path.fromFileUrl(new URL("../", import.meta.url));
   return { repo, app: path.join(repo, (yield* ClientApp).directory) };
 });
+/** The savings dashboard groups by task, so each app's clients report under their own name. */
+const telemetryTask = (app: ClientApp, platform: NativePlatform, abi: string | null) =>
+  `native-client:${app.name === "expo" ? "" : `${app.name}-`}${abi ? `android-${abi}` : platform}`;
 const clientKey = (app: ClientApp, platform: NativePlatform, abi: string | null, hash: string) =>
   `${platform}/${app.variant}${abi ? `-${abi}` : ""}/${hash}`;
 const collect = <E>(stream: Stream.Stream<Uint8Array, E>) =>
@@ -328,12 +331,12 @@ const resolveDevice = Effect.fn("nativeClient.resolveDevice")(function* (
   platform: NativePlatform,
   requested: string | undefined,
 ) {
-  const { install } = yield* ClientApp;
+  const hint = (yield* ClientApp).install;
   const choose = (candidates: ReadonlyArray<{ id: string; label: string }>, problem: string) =>
     new NativeClientError({
       message: [
         problem,
-        ...candidates.map(({ id, label }) => `  ${install} ${platform} ${id}   # ${label}`),
+        ...candidates.map(({ id, label }) => `  ${hint} ${platform} ${id}   # ${label}`),
       ].join("\n"),
     });
   if (platform === "ios") {
@@ -1278,9 +1281,9 @@ const installIntoSession = Effect.fn("nativeClient.installIntoSession")(function
     ? ["AGENT_DEVICE_DAEMON_BASE_URL", "AGENT_DEVICE_DAEMON_AUTH_TOKEN", "AGENT_DEVICE_CONFIG"]
     : [];
   const deviceAbi = platform === "android" ? abi : null;
-  const task = deviceAbi ? `native-client:android-${deviceAbi}` : `native-client:${platform}`;
   const current = yield* fingerprint(platform);
   const app = yield* ClientApp;
+  const task = telemetryTask(app, platform, deviceAbi);
   const bundleId = app.bundleId[platform];
   const key = clientKey(app, platform, deviceAbi, current);
   const source = yield* sharedSource(home, key);
@@ -1489,7 +1492,7 @@ const main = Command.make(
         return yield* new NativeClientError({ message: `Unsupported Android ABI ${value}.` });
       return value;
     });
-    let task = `native-client:${platform}`;
+    let task = telemetryTask(app, platform, null);
     let savedMs = 0;
     const operations = {
       fingerprint: fingerprint(platform),
@@ -1504,7 +1507,7 @@ const main = Command.make(
       ),
       install: Effect.fn(function* (fingerprint: string) {
         const deviceAbi = yield* abi;
-        if (deviceAbi) task = `native-client:android-${deviceAbi}`;
+        task = telemetryTask(app, platform, deviceAbi);
         const artifact = yield* resolveArtifact(home, platform, deviceAbi, fingerprint);
         savedMs = artifact.buildMs;
         yield* Console.error(`Installing on ${target.label}...`);
