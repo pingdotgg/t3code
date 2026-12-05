@@ -63,7 +63,7 @@ import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/serv
 import { readProject } from "../state/entities";
 
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
-import { isChunkLoadError } from "../lib/chunkReloadGuard";
+import { chunkLoadState, isChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 
 export const Route = createRootRoute({
@@ -112,7 +112,7 @@ export const Route = createRootRoute({
     };
   },
   component: RootRouteView,
-  errorComponent: RootRouteErrorView,
+  errorComponent: RootRouteErrorGate,
   notFoundComponent: RootRouteNotFoundView,
   head: () => ({
     meta: [{ name: "title", content: APP_DISPLAY_NAME }],
@@ -252,6 +252,11 @@ function RootRouteBranch() {
       <ThemeEditorHost />
     </>
   );
+}
+
+// A failed chunk load has already scheduled the reload that fixes it; showing its error would only flash.
+function RootRouteErrorGate(props: ErrorComponentProps) {
+  return chunkLoadState.reloadScheduled ? null : <RootRouteErrorView {...props} />;
 }
 
 function RootRouteErrorView({ error }: ErrorComponentProps) {
