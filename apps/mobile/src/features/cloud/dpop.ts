@@ -182,11 +182,14 @@ export function prewarmDpopProofKeyPair(): void {
 export const loadOrCreateDpopProofKeyPair = Effect.fn("dpop.loadOrCreateDpopProofKeyPair")(
   function* (): Effect.fn.Return<DpopProofKeyPair, CloudDpopError> {
     const prewarmed = prewarmedKeyPair;
-    // A failed or stale read is not reused: the next load reads again.
     prewarmedKeyPair = null;
-    const stored = yield* prewarmed === null
-      ? loadStoredDpopProofKeyPair()
-      : Effect.flatten(Effect.promise(() => prewarmed));
+    // A launch read can fail where a later one succeeds (iOS keeps the keychain locked until the
+    // first unlock), so only its success is used.
+    const launchRead = prewarmed === null ? null : yield* Effect.promise(() => prewarmed);
+    const stored =
+      launchRead !== null && Exit.isSuccess(launchRead)
+        ? launchRead.value
+        : yield* loadStoredDpopProofKeyPair();
     if (stored !== null) return stored;
     const generated = yield* generateDpopProofKeyPair();
     const encodedPrivateJwk = yield* encodeDpopPrivateJwkJson(generated.privateJwk).pipe(
