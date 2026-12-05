@@ -2896,6 +2896,121 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
+    // agy reads a steer sent during a tool loop at the next step and acts on it
+    // before its first answer. That steer must settle in place, not wait for and move after it.
+    it.effect("settles a steer the agent acted on during a tool loop in place", () =>
+      Effect.gen(function* () {
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: true },
+          { initialToolCalls: [], skipInitialReply: true, skipInitialUsage: true },
+        );
+        const { session, providerThread, usage, send, startTurn, until } = opened;
+        const threadId = ThreadId.make("thread-antigravity-wake");
+        const runId = RunId.make("run-antigravity-wake-1");
+        const toolLoopSteerId = MessageId.make("message-antigravity-tool-loop-steer");
+        const lateSteerId = MessageId.make("message-antigravity-late-steer");
+        const toolStep = (id: string, title: string) =>
+          Effect.gen(function* () {
+            yield* send({
+              sessionUpdate: "tool_call",
+              toolCallId: id,
+              kind: "execute",
+              title,
+              status: "in_progress",
+              rawInput: { CommandLine: title },
+            });
+            yield* send({
+              sessionUpdate: "tool_call_update",
+              toolCallId: id,
+              status: "completed",
+              rawOutput: { output: "ok", exit_code: 0 },
+            });
+            yield* send(usage);
+          });
+
+        yield* startTurn(1, false);
+        yield* send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Planning the steps." },
+        });
+        const started = yield* until(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+        );
+        const providerTurnId = started.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        yield* toolStep("call_step_1", "sleep 10 && echo step1");
+
+        yield* session.steerTurn({
+          threadId,
+          runId,
+          providerThread,
+          providerTurnId,
+          message: makeSteerMessage(toolLoopSteerId, "Also create steer1.txt"),
+        });
+        yield* toolStep("call_step_2", "sleep 10 && echo step2");
+        yield* toolStep("call_steer_1", "echo steer one > steer1.txt");
+        yield* send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Writing the summary." },
+        });
+
+        yield* session.steerTurn({
+          threadId,
+          runId,
+          providerThread,
+          providerTurnId,
+          message: makeSteerMessage(lateSteerId, "Then list the files"),
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Ran both steps and created steer1.txt." },
+        });
+        yield* send(usage);
+        yield* toolStep("call_steer_2", "ls");
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "The folder holds a.txt and steer1.txt." },
+        });
+        yield* send(usage);
+        yield* opened.releaseSteer;
+        const run = yield* until((event) => event.type === "turn.terminal");
+
+        const toolLoopSteer = steerEvents(run).filter(([id]) => id === toolLoopSteerId);
+        assert.deepEqual(
+          toolLoopSteer.at(-1),
+          [toolLoopSteerId, "completed", false],
+          "a steer answered before the first reply keeps its place",
+        );
+        const completedAt = run.findIndex(
+          (event) =>
+            event.type === "steer.updated" &&
+            event.messageId === toolLoopSteerId &&
+            event.status === "completed",
+        );
+        const firstReplyAt = run.findIndex(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text.startsWith("Ran both steps"),
+        );
+        assert.isAtLeast(completedAt, 0);
+        assert.isBelow(
+          completedAt,
+          firstReplyAt,
+          "the steer reads as read once the agent acts on it, not after the first reply",
+        );
+        assert.deepEqual(
+          steerEvents(run)
+            .filter(([id]) => id === lateSteerId)
+            .at(-1),
+          [lateSteerId, "completed", true],
+        );
+      }).pipe(Effect.provide(layerSession)),
+    );
+
     it.effect(
       "leaves a deferred steer pending on Stop so orchestration reports delivery unconfirmed",
       () =>
