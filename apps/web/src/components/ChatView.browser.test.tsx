@@ -634,3 +634,39 @@ it("choosing /side from the slash menu opens a side chat right away", async () =
   await expect.element(page.getByRole("button", { name: "Side chat", exact: true })).toBeVisible();
   expect(editor.element().textContent).not.toContain("/side");
 });
+
+it("choosing /side from the slash menu with an image keeps the draft for the question", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("side-from-menu-image", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  using _uploads = acceptAttachmentUploads();
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+  await userEvent.click(editor);
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+  editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+  await insertText("/sid");
+  await expect.element(page.getByText("/side", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(editor.element().textContent).toContain("/side"));
+  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.fork");
+});

@@ -2155,7 +2155,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
 
   const { onUsageLimitsCommand } = props;
-  /** Returns true when the pick leaves a `/side` draft that should start a side chat now. */
+  /** Returns true when the pick leaves a bare `/side` draft that should open a side chat now. */
   const applyComposerItem = (item: ComposerCommandItem): boolean | undefined => {
     if (composerSelectLockRef.current) return;
     composerSelectLockRef.current = true;
@@ -2212,8 +2212,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         if (!applied) return;
         setComposerHighlightedItemId(null);
-        // Picked mid-text, `/side` is literal text, which sending would post to this thread.
-        return parseSideChatCommand(promptRef.current) !== null;
+        // Only a bare `/side` opens at once; with text or context, the user may still be typing the question.
+        const draft = getComposerDraft(composerDraftTarget);
+        return (
+          parseSideChatCommand(promptRef.current)?.prompt === "" &&
+          !(draft && composerDraftHasUserContent({ ...draft, prompt: "" }))
+        );
       }
       return;
     }
