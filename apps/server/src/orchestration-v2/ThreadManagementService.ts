@@ -1480,14 +1480,14 @@ const make = Effect.gen(function* () {
     function* (input) {
       // Under the thread lock no new run can be created between the check and the kill. The
       // settlement below dispatches, which takes that lock itself, so it runs after release.
-      const { records, target, killed } = yield* threadDispatch.withLock(
+      const { providerThreads, providerTurn, target, killed } = yield* threadDispatch.withLock(
         input.threadId,
         Effect.gen(function* () {
-          const records = yield* orchestrator.getThreadRecords(input.threadId, [
-            "runs",
-            "providerThreads",
-            "providerTurns",
-          ]);
+          const records = yield* orchestrator.getThreadRecords(
+            input.threadId,
+            ["runs", "providerThreads"],
+            { stopRunIds: [] },
+          );
           // The run Force stop acts on: the active one, else the latest that started. Queued
           // follow-ups never ran, so they neither count as targets nor supersede the request.
           const target =
@@ -1505,13 +1505,22 @@ const make = Effect.gen(function* () {
               reason: "superseded",
             });
           }
+          const providerTurns =
+            target === undefined
+              ? []
+              : (yield* orchestrator.getThreadRecords(input.threadId, ["providerTurns"], {
+                  providerTurnAttemptId: target.activeAttemptId,
+                })).providerTurns;
+          const providerTurn = providerTurns.findLast(
+            (turn) => target !== undefined && (!isActiveRun(target) || turn.status === "running"),
+          );
           // Shared scopes are never tracked per thread, so this only kills the thread's own agent.
           const killed = yield* agentScope.kill(input.threadId);
-          return { records, target, killed };
+          return { providerThreads: records.providerThreads, providerTurn, target, killed };
         }),
       );
       const sessionIds = new Set(
-        records.providerThreads.flatMap((providerThread) =>
+        providerThreads.flatMap((providerThread) =>
           providerThread.appThreadId === input.threadId && providerThread.providerSessionId !== null
             ? [providerThread.providerSessionId]
             : [],
@@ -1521,10 +1530,6 @@ const make = Effect.gen(function* () {
       const run = target;
       if (run !== undefined) {
         const active = isActiveRun(run);
-        const providerTurn = records.providerTurns.findLast(
-          (turn) =>
-            turn.runAttemptId === run.activeAttemptId && (!active || turn.status === "running"),
-        );
         const commandId = CommandId.make(
           `server:force-stop:${run.id}:${yield* Clock.currentTimeMillis}`,
         );
@@ -1547,7 +1552,7 @@ const make = Effect.gen(function* () {
                 reason: FORCE_STOP_REASON,
               });
       }
-      const ownProviderThreadIds = records.providerThreads.flatMap((providerThread) =>
+      const ownProviderThreadIds = providerThreads.flatMap((providerThread) =>
         providerThread.appThreadId === input.threadId ? [providerThread.id] : [],
       );
       // Settling the target can promote a queued follow-up onto the same session; that run is
@@ -1555,23 +1560,27 @@ const make = Effect.gen(function* () {
       // counts. An unreadable thread counts as one, so its sessions are kept.
       const throughRunOrdinal = target?.ordinal ?? 0;
       const laterRunActive = (providerSessionId: ProviderSessionId) =>
-        orchestrator.getThreadRecords(input.threadId, ["runs", "providerThreads"]).pipe(
-          Effect.map(({ runs, providerThreads }) => {
-            const onSession = new Set(
-              providerThreads.flatMap((providerThread) =>
-                providerThread.providerSessionId === providerSessionId ? [providerThread.id] : [],
-              ),
-            );
-            return runs.some(
-              (run) =>
-                run.ordinal > throughRunOrdinal &&
-                isActiveRun(run) &&
-                run.providerThreadId !== null &&
-                onSession.has(run.providerThreadId),
-            );
-          }),
-          Effect.orElseSucceed(() => true),
-        );
+        orchestrator
+          .getThreadRecords(input.threadId, ["runs", "providerThreads"], {
+            runStatuses: ACTIVE_RUN_STATUSES,
+          })
+          .pipe(
+            Effect.map(({ runs, providerThreads }) => {
+              const onSession = new Set(
+                providerThreads.flatMap((providerThread) =>
+                  providerThread.providerSessionId === providerSessionId ? [providerThread.id] : [],
+                ),
+              );
+              return runs.some(
+                (run) =>
+                  run.ordinal > throughRunOrdinal &&
+                  isActiveRun(run) &&
+                  run.providerThreadId !== null &&
+                  onSession.has(run.providerThreadId),
+              );
+            }),
+            Effect.orElseSucceed(() => true),
+          );
       const detach = (providerSessionId: ProviderSessionId) =>
         sessions
           .detach({ providerSessionId, threadId: input.threadId, detail: FORCE_STOP_REASON })
