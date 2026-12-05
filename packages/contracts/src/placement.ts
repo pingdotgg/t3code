@@ -73,8 +73,8 @@ export const PlacementPolicy = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(3)),
   ),
   /**
-   * At most this many session windows of weekly slack, and Prism moves running threads onto the
-   * account; a thread that hits a limit then moves at once instead of waiting for a near reset.
+   * At most this many session windows of weekly slack, and placement moves running threads onto
+   * the account; a thread that hits a limit then moves at once instead of waiting for a near reset.
    * Absent: DEFAULT_WEEKLY_MOVE_SLACK_SESSIONS.
    */
   weeklyMoveSlackSessions: Schema.optional(
@@ -99,13 +99,6 @@ export const DEFAULT_PLACEMENT_POLICY: PlacementPolicy = {
 
 export const PlacementProfiles = Schema.Record(PlacementProfileId, PlacementProfile);
 export type PlacementProfiles = typeof PlacementProfiles.Type;
-
-export const PlacementSourceConfig = Schema.Struct({
-  url: TrimmedNonEmptyString,
-  tokenFile: TrimmedNonEmptyString,
-  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-});
-export type PlacementSourceConfig = typeof PlacementSourceConfig.Type;
 
 export const PlacementEntryState = Schema.Literals([
   "ok",
@@ -169,3 +162,27 @@ export const PlacementSnapshot = Schema.Struct({
   moves: Schema.Array(PlacementMove),
 });
 export type PlacementSnapshot = typeof PlacementSnapshot.Type;
+
+/**
+ * An account that cannot take work until `until`: a provider refused a run on it, or its usage
+ * readings show it spent. Linked environments share these so none of them starts work there.
+ */
+export const PlacementCooldown = Schema.Struct({
+  /** The provider instance and account, as `placementCooldownKey` forms it. */
+  key: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  until: Schema.DateTimeUtc,
+  /** The provider named no reset, so `until` is a guess that nothing should wait on. */
+  guessed: Schema.optionalKey(Schema.Boolean),
+});
+export type PlacementCooldown = typeof PlacementCooldown.Type;
+
+/** The most cooldowns one exchange carries. */
+export const MAX_PLACEMENT_COOLDOWNS_PER_EXCHANGE = 500;
+
+/** What linked environments exchange over `/api/peer-link/placement-cooldowns`, each way. */
+export const PlacementCooldownExchange = Schema.Struct({
+  cooldowns: Schema.Array(PlacementCooldown).check(
+    Schema.isMaxLength(MAX_PLACEMENT_COOLDOWNS_PER_EXCHANGE),
+  ),
+});
+export type PlacementCooldownExchange = typeof PlacementCooldownExchange.Type;

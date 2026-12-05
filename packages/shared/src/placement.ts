@@ -264,33 +264,6 @@ export function placementSelectionOutOfUsage(
   return reading !== undefined && isUsageSpent(reading.usedPercent);
 }
 
-export function placementWindowReadings(
-  selection: ModelSelection,
-  providers: ReadonlyArray<ServerProvider>,
-  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
-  now: number,
-): {
-  readonly session?: Reading;
-  readonly weekly?: Reading;
-  readonly all?: Reading;
-} {
-  const windows = placementWindows(selection, providers, sources, now) ?? [];
-  const session = worst(
-    windows.filter((window) => window.kind === "session"),
-    now,
-  );
-  const weekly = worst(
-    windows.filter((window) => window.kind === "weekly"),
-    now,
-  );
-  const all = worst(windows, now);
-  return {
-    ...(session === undefined ? {} : { session }),
-    ...(weekly === undefined ? {} : { weekly }),
-    ...(all === undefined ? {} : { all }),
-  };
-}
-
 /** Hours from `now` to `until` that fall inside the active hours (every hour without them). */
 export function usableHours(
   now: number,
@@ -315,7 +288,7 @@ export function usableHours(
   return total / HOUR;
 }
 
-export function selectionRunnable(
+function selectionRunnable(
   selection: ModelSelection,
   input: Pick<PlacementRankInput, "providers" | "settings" | "projectId">,
 ) {
@@ -549,7 +522,7 @@ export function rankPlacementProfile(input: PlacementRankInput): PlacementProfil
 }
 
 /** A usage limit that resets this soon after the failure is waited for on the same account. */
-const PLACEMENT_LIMIT_WAIT_MS = 30 * 60_000;
+export const PLACEMENT_LIMIT_WAIT_MS = 30 * 60_000;
 
 /**
  * Whether a thread that failed on a usage limit waits for the reset on its own account, which

@@ -906,6 +906,45 @@ describe("serverSettings helpers", () => {
   });
 });
 
+describe("placement settings patches", () => {
+  const claude = (model: string) => ({ instanceId: ProviderInstanceId.make("claudeAgent"), model });
+
+  it("replaces the whole profile inventory and policy, so removals stick", () => {
+    const current = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      placementProfiles: {
+        coding: {
+          label: "Coding",
+          entries: [{ selection: claude("claude-a/opus"), enabled: true }],
+        },
+        review: {
+          label: "Review",
+          entries: [{ selection: claude("claude-b/opus"), enabled: true }],
+        },
+      },
+      placementPolicy: {
+        ...DEFAULT_SERVER_SETTINGS.placementPolicy,
+        roleProfiles: { implementation: "coding", review: "review" },
+      },
+    });
+    const next = applyServerSettingsPatch(current, {
+      placementProfiles: { coding: current.placementProfiles.coding! },
+      placementPolicy: {
+        ...current.placementPolicy,
+        roleProfiles: { implementation: "coding" },
+      },
+    });
+    expect(Object.keys(next.placementProfiles)).toEqual(["coding"]);
+    expect(next.placementPolicy.roleProfiles).toEqual({ implementation: "coding" });
+  });
+
+  it("reads a settings file that still names a Prism placement source", () => {
+    const decoded = decodeServerSettings({
+      placementSource: { url: "https://prism.example.test", tokenFile: "/t", enabled: true },
+    });
+    expect(decoded).not.toHaveProperty("placementSource");
+  });
+});
+
 describe("worktreesDirectory", () => {
   it("remembers previous custom locations so their worktrees stay managed", () => {
     const first = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { worktreesDirectory: "/a" });

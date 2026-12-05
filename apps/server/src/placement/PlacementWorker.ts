@@ -5,7 +5,6 @@ import {
   type ModelSelection,
   type OrchestrationV2ThreadShell,
   PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX,
-  type PlacementSourceConfig,
   type RunId,
   type ServerProvider,
   type ServerSettings as ServerSettingsData,
@@ -22,21 +21,15 @@ import {
   placementWindows,
   sameEntry,
 } from "@t3tools/shared/placement";
+import { isUsageSpent } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
-import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
-import * as Exit from "effect/Exit";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
-import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -48,40 +41,28 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import {
+  type DelegateRestartOutcome,
+  evaluateDelegateRestart,
+  isRestartableDelegate,
+  RESTART_MAX_AGE_MS,
+  type RestartRecord,
+} from "./delegateRestart.ts";
+import {
   decideProfile,
   type PlacementBook,
   PlacementBookRef,
+  placementCooldownKey,
   placementLimitedUntil,
   recordMove,
   recordPlacementLimit,
-  recordRemoteDecisions,
   recordSessionSample,
 } from "./PlacementBook.ts";
-import {
-  buildPrismSyncRequest,
-  decisionsFromPrismResponse,
-  decodePrismStreamResponse,
-  isRestartableDelegate,
-  type PrismMoveAck,
-  type PrismSyncRequest,
-  type PrismSyncResponse,
-  profilesFromPrismResponse,
-  syncOverStream,
-  syncWithPrism,
-} from "./prismSync.ts";
-import {
-  openPrismStream,
-  type PrismSocketFactory,
-  type PrismStream,
-  PrismStreamError,
-} from "./prismStream.ts";
 
 const SWEEP_EVERY_MS = 30_000;
+const encodeSettingsFingerprint = (value: unknown) => JSON.stringify(value);
 /** A usage-limit failure this recent is moved; older ones are left to limit recovery. */
 const LIMIT_FAILURE_WINDOW_MS = 10 * 60_000;
 const MAX_CAPACITY_WAIT_MS = 5 * 60 * 60_000;
-/** A Prism stream failure is logged at most this often. */
-const STREAM_ERROR_LOG_EVERY_MS = 10 * 60_000;
 
 interface Move {
   readonly runId: RunId;
@@ -89,7 +70,6 @@ interface Move {
   readonly to: ModelSelection;
   readonly reason: string;
   readonly at: string;
-  readonly prismMoveId?: string | undefined;
 }
 
 /** A move carried by the thread's queue: `/compact` on `from`, then the continuation on `to`. */
@@ -98,13 +78,6 @@ interface QueuedMove extends Move {
   readonly continueMessageId: MessageId;
 }
 
-/** What wakes the placement worker between its scheduled sweeps. */
-export type PlacementTrigger =
-  | { readonly kind: "pushed"; readonly response: unknown }
-  | { readonly kind: "connected" }
-  | { readonly kind: "changed" }
-  | { readonly kind: "stream-error"; readonly cause: unknown };
-
 const label = (selection: ModelSelection) => selection.model;
 
 export function shortAccountLabel(selection: ModelSelection) {
@@ -112,7 +85,7 @@ export function shortAccountLabel(selection: ModelSelection) {
   return slash > 0 ? selection.model.slice(0, slash) : selection.model;
 }
 
-/** A move onto the account the thread is on: compact there and keep going (Prism asks it before a limit the account runs into on purpose). */
+/** A move onto the account the thread is on: compact there and keep going, before a limit the account runs into on purpose. */
 const inPlace = (move: { readonly from: ModelSelection; readonly to: ModelSelection }) =>
   sameEntry(move.from, move.to);
 
@@ -160,11 +133,7 @@ function profileThreadFingerprint(threads: ReadonlyArray<OrchestrationV2ThreadSh
 }
 
 export interface PlacementWorkerOptions {
-  readonly fetchImpl?: typeof fetch | undefined;
   readonly nowMs?: (() => number) | undefined;
-  /** How the Prism stream connects; false syncs over HTTP only. */
-  readonly prismStream?: PrismSocketFactory | false | undefined;
-  readonly streamReconnectDelay?: ((attempt: number) => Duration.Duration) | undefined;
 }
 
 export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
@@ -176,28 +145,20 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const engine = yield* Orchestrator.OrchestratorV2;
-  const fs = yield* FileSystem.FileSystem;
-  const envIdentity = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
   const eventSink = yield* Effect.serviceOption(EventSink.EventSinkV2);
   const book: PlacementBook = yield* PlacementBookRef;
   const queuedMoves = new Map<ThreadId, QueuedMove>();
-  const triggers = yield* Queue.unbounded<PlacementTrigger>();
   const lock = yield* Semaphore.make(1);
-  let stream: { readonly client: PrismStream; readonly scope: Scope.Closeable } | null = null;
-  let streamKey = "";
-  let lastStreamErrorLogMs = 0;
   const handledFailures = new Set<string>();
-  const pendingAcks: PrismMoveAck[] = [];
-  const handledPrismMoves = new Set<string>();
+  /** Automatic restarts per delegate, oldest first; in memory, so a server restart starts over. */
+  const restartHistory = new Map<ThreadId, RestartRecord[]>();
   let lastSweepMs = 0;
-  let lastReport: Omit<PrismSyncRequest, "moves"> | null = null;
-  let lastPrismAnswerMs = 0;
   let lastProfileFingerprint = "";
 
   const recordMoveNotice = Effect.fnUntraced(function* (
     thread: OrchestrationV2ThreadShell,
     move: {
-      readonly kind?: "move" | "restart" | undefined;
+      readonly kind?: "move" | "restart" | "gave_up" | undefined;
       readonly runId: RunId | null;
       readonly from: ModelSelection;
       readonly to: ModelSelection;
@@ -209,13 +170,15 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     const now = DateTime.makeUnsafe(move.at);
     const key = `${thread.id}:${move.runId ?? "idle"}:${move.at}`;
     const title =
-      move.kind === "restart"
-        ? inPlace(move)
-          ? `Restarted on ${shortAccountLabel(move.to)}`
-          : `Restarted ${shortAccountLabel(move.from)} → ${shortAccountLabel(move.to)}`
-        : inPlace(move)
-          ? `Compacted on ${shortAccountLabel(move.to)}`
-          : `${shortAccountLabel(move.from)} → ${shortAccountLabel(move.to)}`;
+      move.kind === "gave_up"
+        ? `Stopped restarting on ${shortAccountLabel(move.from)}`
+        : move.kind === "restart"
+          ? inPlace(move)
+            ? `Restarted on ${shortAccountLabel(move.to)}`
+            : `Restarted ${shortAccountLabel(move.from)} → ${shortAccountLabel(move.to)}`
+          : inPlace(move)
+            ? `Compacted on ${shortAccountLabel(move.to)}`
+            : `${shortAccountLabel(move.from)} → ${shortAccountLabel(move.to)}`;
     yield* eventSink.value
       .write({
         events: [
@@ -354,9 +317,6 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       creationSource: "server",
     });
     recordMove(book, { threadId: thread.id, ...move, state: "continued" });
-    if (move.prismMoveId !== undefined) {
-      pendingAcks.push({ id: move.prismMoveId, state: "continued" });
-    }
     yield* recordMoveNotice(thread, move);
     yield* notifyParent(thread, move).pipe(
       Effect.catchCause((cause) =>
@@ -450,9 +410,6 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         ),
       );
     recordMove(book, { threadId: thread.id, ...move, state: "continued" });
-    if (move.prismMoveId !== undefined) {
-      pendingAcks.push({ id: move.prismMoveId, state: "continued" });
-    }
     yield* recordMoveNotice(thread, move);
     yield* notifyParent(thread, move).pipe(
       Effect.catchCause((cause) =>
@@ -539,15 +496,6 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         !placementAcceptsNewWork(target) ||
         placementLimitedUntil(book, move.to, nowMs) !== null
       ) {
-        if (move.prismMoveId !== undefined) {
-          const existingIndex = pendingAcks.findIndex((ack) => ack.id === move.prismMoveId);
-          if (existingIndex >= 0) pendingAcks.splice(existingIndex, 1);
-          pendingAcks.push({
-            id: move.prismMoveId,
-            state: "failed",
-            detail: "the destination cannot take new work",
-          });
-        }
         continue;
       }
       if (thread.latestRunId !== null) handledFailures.add(`${threadId}:${thread.latestRunId}`);
@@ -574,73 +522,110 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     }
   });
 
-  // One stream per Prism source; a changed URL or token file connects again.
-  const syncStream = Effect.fnUntraced(function* (source: PlacementSourceConfig | null) {
-    const key =
-      source !== null && source.enabled && options?.prismStream !== false
-        ? `${source.url}\n${source.tokenFile}`
-        : "";
-    if (key === streamKey) return;
-    yield* closeStream;
-    streamKey = key;
-    if (key === "" || source === null) return;
-    const scope = yield* Scope.make();
-    const offer = (trigger: PlacementTrigger) => Queue.offer(triggers, trigger).pipe(Effect.asVoid);
-    const client = yield* openPrismStream({
-      baseUrl: source.url,
-      token: fs.readFileString(source.tokenFile).pipe(
-        Effect.mapError(
-          (cause) =>
-            new PrismStreamError({
-              message: `Reading the machine token failed: ${cause.message}`,
-            }),
-        ),
+  /**
+   * A stopped delegate in a profile: restarts it on the profile's next account that can take
+   * work, after a backoff and at most RESTART_MAX_ATTEMPTS_PER_HOUR times an hour.
+   */
+  const restartDelegate = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
+    profileId: string,
+    settings: ServerSettingsData,
+    providers: ReadonlyArray<ServerProvider>,
+    nowMs: number,
+  ) {
+    if (thread.latestRunId === null) return;
+    const failureKey = `${thread.id}:${thread.latestRunId}`;
+    if (handledFailures.has(failureKey)) return;
+    if ((yield* restartRefusalReason(thread, nowMs)) !== null) return;
+    const decision = decideProfile(book, {
+      profileId,
+      settings,
+      providers,
+      now: nowMs,
+      projectId: thread.projectId,
+    });
+    if (decision === null) return;
+    const history = restartHistory.get(thread.id) ?? [];
+    const outcome: DelegateRestartOutcome = evaluateDelegateRestart({
+      thread,
+      failedAt: DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
+      usageLimitResetAt: Date.parse(thread.usageLimitResetAt ?? ""),
+      decision,
+      policy: settings.placementPolicy,
+      history,
+      now: nowMs,
+    });
+    const at = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+    if (outcome.type === "gave_up") {
+      restartHistory.set(thread.id, [
+        ...history,
+        { runId: thread.latestRunId, at: nowMs, state: "gave_up" },
+      ]);
+      yield* Effect.logInfo("placement.delegate-restart-gave-up", {
+        threadId: thread.id,
+        reason: outcome.reason,
+      });
+      yield* recordMoveNotice(thread, {
+        kind: "gave_up",
+        runId: thread.latestRunId,
+        from: thread.modelSelection,
+        to: thread.modelSelection,
+        reason: outcome.reason,
+        at,
+      });
+      return;
+    }
+    if (outcome.type !== "restart") return;
+    // Re-read right before dispatch: the thread may have moved on since the snapshot.
+    const fresh = (yield* projections.getShellSnapshot({ location: "active" })).threads.find(
+      (candidate) => candidate.id === thread.id,
+    );
+    if (
+      fresh === undefined ||
+      fresh.archivedAt !== null ||
+      fresh.latestRunId !== thread.latestRunId ||
+      !sameEntry(fresh.modelSelection, thread.modelSelection) ||
+      placementProfileOfTags(fresh.tags) !== profileId ||
+      (yield* restartRefusalReason(fresh, nowMs)) !== null
+    ) {
+      return;
+    }
+    const runId = thread.latestRunId;
+    handledFailures.add(failureKey);
+    yield* threads
+      .dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`placement-restart:${failureKey}`),
+        messageId: MessageId.make(`placement-restart:${failureKey}`),
+        threadId: thread.id,
+        expectedLatestRunId: runId,
+        modelSelection: outcome.to,
+        text: outcome.prompt,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "server",
+      })
+      .pipe(Effect.tapError(() => Effect.sync(() => handledFailures.delete(failureKey))));
+    restartHistory.set(thread.id, [...history, { runId, at: nowMs, state: "continued" }]);
+    const move = { runId, from: thread.modelSelection, to: outcome.to, reason: outcome.reason, at };
+    recordMove(book, { threadId: thread.id, ...move, state: "continued" });
+    yield* recordMoveNotice(fresh, { kind: "restart", ...move });
+    yield* notifyParent(fresh, move).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("placement.parent-notice-failed", { threadId: thread.id, cause }),
       ),
-      onUpdate: (response) => offer({ kind: "pushed", response }),
-      onOpen: offer({ kind: "connected" }),
-      onError: (cause) => offer({ kind: "stream-error", cause }),
-      socketFactory: typeof options?.prismStream === "function" ? options.prismStream : undefined,
-      reconnectDelay: options?.streamReconnectDelay,
-    }).pipe(Scope.provide(scope));
-    stream = { client, scope };
-  });
-
-  const closeStream = Effect.suspend(() => {
-    const current = stream;
-    stream = null;
-    streamKey = "";
-    lastReport = null;
-    book.remoteCheckedAt = 0;
-    return current === null ? Effect.void : Scope.close(current.scope, Exit.void);
+    );
   });
 
   const waitingForCapacity = new Map<ThreadId, RunId>();
   const compactedWindow = new Map<ThreadId, { model: string; reset: string }>();
 
-  const sweepOnce = Effect.fn("PlacementWorker.sweep")(function* (trigger?: PlacementTrigger) {
+  const sweepOnce = Effect.fn("PlacementWorker.sweep")(function* () {
     const nowMs = options?.nowMs ? options.nowMs() : DateTime.toEpochMillis(yield* DateTime.now);
-    const oldConnection = yield* SubscriptionRef.get(book.prismConnection);
-    if (trigger?.kind === "stream-error") {
-      if (nowMs - lastStreamErrorLogMs >= STREAM_ERROR_LOG_EVERY_MS) {
-        lastStreamErrorLogMs = nowMs;
-        yield* Effect.logWarning("placement.prism-stream-failed; syncing over HTTP meanwhile", {
-          cause: trigger.cause,
-        });
-      }
-      if (oldConnection !== "connected" && oldConnection !== null) return;
-      book.remoteCheckedAt = 0;
-      yield* SubscriptionRef.set(book.prismConnection, "offline");
-    }
     const settings = yield* settingsService.getSettings;
-    const source = settings.placementSource;
-    const prismEnabled = source !== null && source.enabled;
-    yield* syncStream(prismEnabled ? source : null);
-    if (!prismEnabled && oldConnection !== null) {
-      book.remoteCheckedAt = 0;
-      yield* SubscriptionRef.set(book.prismConnection, null);
-    }
     const shell = yield* projections.getShellSnapshot({ location: "active" });
-    // Share provider rejections across all profile paths before a slow Prism request.
+    // Share provider rejections across all profile paths.
     for (const thread of shell.threads) {
       if (waitingForCapacity.get(thread.id) !== thread.latestRunId) {
         waitingForCapacity.delete(thread.id);
@@ -654,54 +639,19 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       );
     }
 
-    // Prism pushed a changed answer: act on it now, without asking again.
-    let pushed: PrismSyncResponse | null = null;
-    if (trigger?.kind === "pushed") {
-      if (!prismEnabled) {
-        yield* settleQueuedMoves(shell.threads, settings, nowMs);
-        return;
-      }
-      pushed = yield* decodePrismStreamResponse(trigger.response).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("placement.prism-push-invalid", { cause }).pipe(Effect.as(null)),
-        ),
-      );
-      if (pushed === null) {
-        yield* settleQueuedMoves(shell.threads, settings, nowMs);
-        return;
-      }
-    }
-
-    // Over the stream a report costs Prism next to nothing, so every change to the profile
-    // threads and every acknowledgement goes out at once; over HTTP at most every 30 seconds.
-    const streamOpen = stream?.client.isOpen() === true;
-    const fingerprint = profileThreadFingerprint(shell.threads);
-    const profileStateChanged = fingerprint !== lastProfileFingerprint;
-    const dueByInterval = nowMs - lastSweepMs >= SWEEP_EVERY_MS;
-    const dueByPrismEvent =
-      prismEnabled &&
-      (profileStateChanged || (streamOpen && pendingAcks.length > 0)) &&
-      (streamOpen || nowMs - lastPrismAnswerMs >= SWEEP_EVERY_MS);
-    const dueByConnect = prismEnabled && trigger?.kind === "connected";
-    const dueByDisconnect = prismEnabled && trigger?.kind === "stream-error";
-    const dueByChange = prismEnabled && streamOpen && trigger?.kind === "changed";
-    if (
-      pushed === null &&
-      !dueByInterval &&
-      !dueByPrismEvent &&
-      !dueByConnect &&
-      !dueByDisconnect &&
-      !dueByChange
-    ) {
+    // A change to the profile threads is acted on at once; otherwise every 30 seconds.
+    const fingerprint = `${profileThreadFingerprint(shell.threads)}\n${encodeSettingsFingerprint({
+      profiles: settings.placementProfiles,
+      policy: settings.placementPolicy,
+    })}`;
+    if (fingerprint === lastProfileFingerprint && nowMs - lastSweepMs < SWEEP_EVERY_MS) {
       yield* settleQueuedMoves(shell.threads, settings, nowMs);
       return;
     }
-    if (pushed === null) {
-      if (dueByInterval || dueByConnect || dueByDisconnect) lastSweepMs = nowMs;
-      lastProfileFingerprint = fingerprint;
-    }
+    lastSweepMs = nowMs;
+    lastProfileFingerprint = fingerprint;
 
-    if (!prismEnabled && Object.keys(settings.placementProfiles).length === 0) {
+    if (Object.keys(settings.placementProfiles).length === 0) {
       queuedMoves.clear();
       return;
     }
@@ -709,109 +659,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     book.sources = yield* usageSources.current;
     book.checkedAt = nowMs;
 
-    let activeSettings = settings;
-    let prismResponse: PrismSyncResponse | null = pushed;
-    let connection = pushed === null ? oldConnection : ("connected" as const);
-    if (prismEnabled && pushed === null) {
-      const environmentId = Option.isSome(envIdentity)
-        ? yield* envIdentity.value.getEnvironmentId
-        : "local";
-      const acksToSend = pendingAcks.slice();
-      const body = buildPrismSyncRequest({
-        environmentId,
-        providers,
-        sources: book.sources,
-        settings,
-        threads: shell.threads,
-        isLive,
-        moves: acksToSend,
-        nowMs,
-      });
-      const { moves: _acks, ...report } = body;
-      if (
-        dueByChange &&
-        !dueByInterval &&
-        !dueByConnect &&
-        !dueByPrismEvent &&
-        Equal.equals(report, lastReport)
-      ) {
-        yield* settleQueuedMoves(shell.threads, settings, nowMs, providers);
-        return;
-      }
-      const overHttp = syncWithPrism({
-        source,
-        body,
-        fs,
-        fetchImpl: options?.fetchImpl,
-      });
-      const openStream = stream?.client;
-      const streamed =
-        openStream !== undefined && openStream.isOpen()
-          ? yield* syncOverStream({ stream: openStream, body }).pipe(
-              Effect.catchCause((cause) =>
-                Effect.logInfo("placement.prism-stream-sync-failed; trying HTTP", { cause }).pipe(
-                  Effect.as(null),
-                ),
-              ),
-            )
-          : null;
-      if (streamed !== null) {
-        prismResponse = streamed;
-        connection = "connected";
-      } else {
-        prismResponse = yield* overHttp.pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("placement.prism-sync-failed", { cause }).pipe(Effect.as(null)),
-          ),
-        );
-        connection =
-          prismResponse === null
-            ? "offline"
-            : oldConnection === null &&
-                trigger?.kind !== "stream-error" &&
-                openStream !== undefined &&
-                !streamOpen
-              ? null
-              : "http";
-      }
-      if (prismResponse !== null) {
-        pendingAcks.splice(0, acksToSend.length);
-        lastReport = report;
-      } else {
-        book.remoteCheckedAt = 0;
-      }
-    }
-    if (prismEnabled && (yield* SubscriptionRef.get(book.prismConnection)) !== connection) {
-      yield* SubscriptionRef.set(book.prismConnection, connection);
-    }
-    if (prismResponse !== null) {
-      lastPrismAnswerMs = nowMs;
-      recordRemoteDecisions(book, decisionsFromPrismResponse(prismResponse), nowMs);
-      const nextProfiles = profilesFromPrismResponse(prismResponse);
-      const nextPolicy = prismResponse.policy ?? settings.placementPolicy;
-      if (
-        !Equal.equals(nextProfiles, settings.placementProfiles) ||
-        !Equal.equals(nextPolicy, settings.placementPolicy)
-      ) {
-        const updated = yield* settingsService
-          .updateSettings({
-            placementProfiles: nextProfiles,
-            ...(prismResponse.policy === undefined ? {} : { placementPolicy: nextPolicy }),
-          })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("placement.prism-settings-update-failed", { cause }).pipe(
-                Effect.as(activeSettings),
-              ),
-            ),
-          );
-        activeSettings = updated;
-      }
-    }
-
-    // Settle any queued moves after fresh Prism rankings and settings are applied so held
-    // continuations validate their saved destination against current profile membership.
-    yield* settleQueuedMoves(shell.threads, activeSettings, nowMs, providers);
+    yield* settleQueuedMoves(shell.threads, settings, nowMs, providers);
 
     // Load: every live run counts against its account, whatever started it.
     book.running.clear();
@@ -821,352 +669,49 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       book.running.set(key, (book.running.get(key) ?? 0) + 1);
     }
     const entries = new Map<string, ModelSelection>();
-    for (const profile of Object.values(activeSettings.placementProfiles)) {
+    for (const profile of Object.values(settings.placementProfiles)) {
       for (const entry of profile.entries)
         entries.set(placementEntryKey(entry.selection), entry.selection);
     }
+    const spent = new Map<string, number>();
     for (const [key, selection] of entries) {
       const windows = placementWindows(selection, providers, book.sources, nowMs);
       const session = windows?.find((window) => window.kind === "session");
-      if (session === undefined) continue;
-      recordSessionSample(book, key, {
-        at: nowMs,
-        used: session.usedPercent,
-        running: book.running.get(key) ?? 0,
-      });
-    }
-
-    const prismHandlesDelegateRestarts = prismResponse?.capabilities?.delegateRestart === true;
-
-    // When Prism answered, carry out its move instructions instead of local move decisions.
-    if (prismResponse !== null) {
-      const threadsById = new Map(shell.threads.map((thread) => [thread.id, thread]));
-      for (const prismMove of prismResponse.moves ?? []) {
-        if (handledPrismMoves.has(prismMove.id)) continue;
-        const thread = threadsById.get(prismMove.threadId as ThreadId);
-        if (thread === undefined || thread.archivedAt !== null || queuedMoves.has(thread.id)) {
-          continue;
-        }
-        handledPrismMoves.add(prismMove.id);
-        const isRestart = prismMove.kind === "restart";
-        if (!sameEntry(thread.modelSelection, prismMove.from)) {
-          pendingAcks.push({
-            id: prismMove.id,
-            state: "failed",
-            detail: "the source account changed",
-          });
-          continue;
-        }
-        const profileId = placementProfileOfTags(thread.tags);
-        const decision =
-          profileId === null
-            ? null
-            : decideProfile(book, {
-                profileId,
-                settings: activeSettings,
-                providers,
-                now: nowMs,
-                projectId: thread.projectId,
-              });
-        const target = decision?.ranked.find((entry) => sameEntry(entry.selection, prismMove.to));
-        if (
-          ((isRestart || !inPlace(prismMove)) &&
-            (decision === null || target === undefined || !placementAcceptsNewWork(target))) ||
-          placementLimitedUntil(book, prismMove.to, nowMs) !== null
-        ) {
-          pendingAcks.push({
-            id: prismMove.id,
-            state: "failed",
-            detail: "the destination cannot take new work",
-          });
-          continue;
-        }
-        const at = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
-        if (isRestart) {
-          if (prismMove.expectedRunId === undefined || prismMove.expectedRunId.length === 0) {
-            pendingAcks.push({
-              id: prismMove.id,
-              state: "failed",
-              detail: "restart instruction is missing expectedRunId",
-            });
-            continue;
-          }
-          // Re-read live thread state right before dispatch to guard against stale instructions.
-          const freshShell = yield* projections.getShellSnapshot({ location: "active" });
-          const freshThread = freshShell.threads.find((candidate) => candidate.id === thread.id);
-          if (freshThread === undefined || freshThread.archivedAt !== null) {
-            pendingAcks.push({
-              id: prismMove.id,
-              state: "failed",
-              detail: "thread is no longer active",
-            });
-            continue;
-          }
-          if (!sameEntry(freshThread.modelSelection, prismMove.from)) {
-            pendingAcks.push({
-              id: prismMove.id,
-              state: "failed",
-              detail: "the source account changed",
-            });
-            continue;
-          }
-          if (placementProfileOfTags(freshThread.tags) !== profileId) {
-            pendingAcks.push({
-              id: prismMove.id,
-              state: "failed",
-              detail: "the placement profile changed",
-            });
-            continue;
-          }
-          const refusal = yield* restartRefusalReason(freshThread, nowMs);
-          if (refusal !== null) {
-            pendingAcks.push({ id: prismMove.id, state: "failed", detail: refusal });
-            continue;
-          }
-          const runId = freshThread.latestRunId!;
-          if (runId !== prismMove.expectedRunId) {
-            pendingAcks.push({
-              id: prismMove.id,
-              state: "failed",
-              detail: "the failed run changed",
-            });
-            continue;
-          }
-          const failureKey = `${freshThread.id}:${runId}`;
-          if (handledFailures.has(failureKey)) {
-            pendingAcks.push({
-              id: prismMove.id,
-              state: "failed",
-              detail: "this failed run was already restarted",
-            });
-            continue;
-          }
-          handledFailures.add(failureKey);
-          yield* threads
-            .dispatch({
-              type: "message.dispatch",
-              commandId: CommandId.make(`placement-restart:${prismMove.id}`),
-              messageId: MessageId.make(`placement-restart:${prismMove.id}`),
-              threadId: freshThread.id,
-              expectedLatestRunId: runId,
-              modelSelection: prismMove.to,
-              text: prismMove.prompt ?? `Continue where you left off. ${prismMove.reason}`,
-              attachments: [],
-              dispatchMode: { type: "start_immediately" },
-              createdBy: "user",
-              creationSource: "server",
-            })
-            .pipe(
-              Effect.andThen(
-                Effect.gen(function* () {
-                  recordMove(book, {
-                    threadId: freshThread.id,
-                    from: prismMove.from,
-                    to: prismMove.to,
-                    reason: prismMove.reason,
-                    at,
-                    state: "continued",
-                  });
-                  pendingAcks.push({ id: prismMove.id, state: "continued" });
-                  yield* recordMoveNotice(freshThread, {
-                    kind: "restart",
-                    runId,
-                    from: prismMove.from,
-                    to: prismMove.to,
-                    reason: prismMove.reason,
-                    at,
-                  });
-                  if (!inPlace(prismMove)) {
-                    yield* notifyParent(freshThread, {
-                      runId,
-                      from: prismMove.from,
-                      to: prismMove.to,
-                      reason: prismMove.reason,
-                      at,
-                      prismMoveId: prismMove.id,
-                    }).pipe(
-                      Effect.catchCause((cause) =>
-                        Effect.logWarning("placement.parent-notice-failed", {
-                          threadId: freshThread.id,
-                          cause,
-                        }),
-                      ),
-                    );
-                  }
-                }),
-              ),
-              Effect.catchCause((cause) =>
-                Effect.gen(function* () {
-                  handledFailures.delete(failureKey);
-                  pendingAcks.push({
-                    id: prismMove.id,
-                    state: "failed",
-                    detail: "restart dispatch failed",
-                  });
-                  yield* Effect.logWarning("placement.delegate-restart-failed", {
-                    threadId: freshThread.id,
-                    cause,
-                  });
-                }),
-              ),
-            );
-          continue;
-        }
-        if (isLive(thread) && thread.activeRunId !== null) {
-          const move: Move = {
-            runId: thread.activeRunId,
-            from: prismMove.from,
-            to: prismMove.to,
-            reason: prismMove.reason,
-            at,
-            prismMoveId: prismMove.id,
-          };
-          const started = yield* startMove(
-            thread,
-            move,
-            placementLimitedUntil(book, move.from, nowMs) === null &&
-              !placementSelectionOutOfUsage(move.from, providers, book.sources, nowMs),
-          ).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("placement.move-start-failed", { threadId: thread.id, cause }).pipe(
-                Effect.as(false),
-              ),
-            ),
-          );
-          if (started !== true) {
-            pendingAcks.push({
-              id: prismMove.id,
-              state: "failed",
-              detail: started === false ? "the move could not be queued" : started,
-            });
-          }
-        } else if (inPlace(prismMove)) {
-          // Nothing runs to compact before the limit; the thread stays where it is.
-          pendingAcks.push({ id: prismMove.id, state: "failed", detail: "the thread is idle" });
-        } else if (
-          thread.status === "failed" &&
-          thread.lastErrorClass === "usage_limit" &&
-          thread.latestRunId !== null &&
-          thread.pendingRuntimeRequest === null
-        ) {
-          if (isRestartableDelegate(thread)) {
-            if (prismHandlesDelegateRestarts) {
-              pendingAcks.push({
-                id: prismMove.id,
-                state: "failed",
-                detail: "delegate restarts require a restart instruction",
-              });
-              continue;
-            }
-            const refusal = yield* restartRefusalReason(thread, nowMs);
-            if (refusal !== null) {
-              pendingAcks.push({ id: prismMove.id, state: "failed", detail: refusal });
-              continue;
-            }
-          }
-          if (
-            decision !== null &&
-            placementWaitsForReset({
-              decision,
-              policy: activeSettings.placementPolicy,
-              current: thread.modelSelection,
-              failedAtMs: DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
-              resetAtMs: Date.parse(thread.usageLimitResetAt ?? ""),
-            })
-          ) {
-            // The local loop below resumes it on its own account once the limit resets.
-            pendingAcks.push({
-              id: prismMove.id,
-              state: "failed",
-              detail: "waits for its usage limit to reset on the same account",
-            });
-            continue;
-          }
-          const failureKey = `${thread.id}:${thread.latestRunId}`;
-          if (handledFailures.has(failureKey)) {
-            pendingAcks.push({
-              id: prismMove.id,
-              state: "failed",
-              detail: "this failed run was already continued",
-            });
-            continue;
-          }
-          // The local usage-limit continuation below must not continue it a second time.
-          handledFailures.add(failureKey);
-          yield* continueOn(thread, {
-            runId: thread.latestRunId,
-            from: prismMove.from,
-            to: prismMove.to,
-            reason: prismMove.reason,
-            at,
-            prismMoveId: prismMove.id,
-          }).pipe(
-            Effect.catchCause((cause) =>
-              Effect.gen(function* () {
-                handledFailures.delete(failureKey);
-                pendingAcks.push({
-                  id: prismMove.id,
-                  state: "failed",
-                  detail: "continue failed",
-                });
-                yield* Effect.logWarning("placement.limit-move-failed", {
-                  threadId: thread.id,
-                  cause,
-                });
-              }),
-            ),
-          );
-        } else {
-          yield* threads
-            .dispatch({
-              type: "thread.model-selection.set",
-              commandId: CommandId.make(`placement-move-idle:${prismMove.id}`),
-              threadId: thread.id,
-              modelSelection: prismMove.to,
-            })
-            .pipe(
-              Effect.andThen(
-                Effect.gen(function* () {
-                  recordMove(book, {
-                    threadId: thread.id,
-                    from: prismMove.from,
-                    to: prismMove.to,
-                    reason: prismMove.reason,
-                    at,
-                    state: "continued",
-                  });
-                  pendingAcks.push({ id: prismMove.id, state: "continued" });
-                  yield* recordMoveNotice(thread, {
-                    runId: thread.latestRunId,
-                    from: prismMove.from,
-                    to: prismMove.to,
-                    reason: prismMove.reason,
-                    at,
-                  });
-                }),
-              ),
-              Effect.catchCause((cause) =>
-                Effect.gen(function* () {
-                  pendingAcks.push({
-                    id: prismMove.id,
-                    state: "failed",
-                    detail: "model selection update failed",
-                  });
-                  yield* Effect.logWarning("placement.idle-move-failed", {
-                    threadId: thread.id,
-                    cause,
-                  });
-                }),
-              ),
-            );
-        }
+      if (session !== undefined) {
+        recordSessionSample(book, key, {
+          at: nowMs,
+          used: session.usedPercent,
+          running: book.running.get(key) ?? 0,
+        });
       }
+      // Linked environments hear of an account this host reads as spent, until it resets.
+      if (!placementSelectionOutOfUsage(selection, providers, book.sources, nowMs)) continue;
+      const resets = (windows ?? []).flatMap((window) => {
+        const reset = Date.parse(window.resetsAt ?? "");
+        return isUsageSpent(window.usedPercent) && reset > nowMs ? [reset] : [];
+      });
+      if (resets.length === 0) continue;
+      const cooldownKey = placementCooldownKey(selection);
+      spent.set(cooldownKey, Math.max(spent.get(cooldownKey) ?? 0, ...resets));
+    }
+    book.spentUntilByAccount = spent;
+
+    for (const [threadId, records] of restartHistory) {
+      const kept = records.filter((record) => nowMs - record.at <= RESTART_MAX_AGE_MS);
+      if (kept.length === 0) restartHistory.delete(threadId);
+      else restartHistory.set(threadId, kept);
+    }
+    for (const thread of shell.threads) {
+      if (thread.archivedAt !== null || isLive(thread) || !isRestartableDelegate(thread)) continue;
+      const profileId = placementProfileOfTags(thread.tags);
+      if (profileId === null || queuedMoves.has(thread.id)) continue;
+      yield* restartDelegate(thread, profileId, settings, providers, nowMs).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("placement.delegate-restart-failed", { threadId: thread.id, cause }),
+        ),
+      );
     }
 
-    // While Prism answers, it decides the moves of live runs. A run that just failed on a
-    // usage limit still continues here at once: the failure is news Prism's usage readings
-    // may not show yet.
-    const prismDecidesMoves = prismResponse !== null;
     for (const thread of shell.threads) {
       if (
         !isLive(thread) &&
@@ -1175,21 +720,16 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         continue;
       const profileId = placementProfileOfTags(thread.tags);
       if (profileId === null || thread.archivedAt !== null || queuedMoves.has(thread.id)) continue;
-      const isDelegate = isRestartableDelegate(thread);
-      // Defer delegate usage-limit recovery only when Prism advertises delegateRestart support.
-      if (prismHandlesDelegateRestarts && !isLive(thread) && isDelegate) continue;
+      // Stopped delegates follow the restart policy below, whatever stopped them.
+      if (!isLive(thread) && isRestartableDelegate(thread)) continue;
       const decision = decideProfile(book, {
         profileId,
-        settings: activeSettings,
+        settings,
         providers,
         now: nowMs,
         projectId: thread.projectId,
-        useLocal: !prismDecidesMoves,
       });
       if (decision === null) continue;
-      if (!isLive(thread) && isDelegate && (yield* restartRefusalReason(thread, nowMs)) !== null) {
-        continue;
-      }
 
       // A limit that resets soon is waited for on the same account, which keeps its prompt
       // cache, unless another account must take work before its weekly allowance is wasted
@@ -1210,7 +750,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         currentTarget.state !== "unavailable" &&
         placementWaitsForReset({
           decision,
-          policy: activeSettings.placementPolicy,
+          policy: settings.placementPolicy,
           current: thread.modelSelection,
           failedAtMs: DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
           resetAtMs: Date.parse(thread.usageLimitResetAt ?? ""),
@@ -1296,7 +836,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       }
 
       // A live run on an account past its switch point is stopped mid-turn and continued.
-      if (prismDecidesMoves || !isLive(thread) || thread.activeRunId === null) continue;
+      if (!isLive(thread) || thread.activeRunId === null) continue;
       const own = decision.ranked.find((entry) =>
         sameEntry(entry.selection, thread.modelSelection),
       );
@@ -1334,36 +874,21 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     }
   });
 
-  const sweepAndAcknowledge = Effect.fnUntraced(function* (trigger?: PlacementTrigger) {
-    const before = pendingAcks.length;
-    yield* sweepOnce(trigger);
-    if (pendingAcks.length > before && stream?.client.isOpen() === true) {
-      yield* Queue.offer(triggers, { kind: "changed" });
-    }
-  });
   return {
     /** Sweeps never overlap. */
-    sweep: (trigger?: PlacementTrigger) => lock.withPermits(1)(sweepAndAcknowledge(trigger)),
+    sweep: () => lock.withPermits(1)(sweepOnce()),
     heartbeat: lock.withPermits(1)(
       Effect.gen(function* () {
         const now = options?.nowMs?.() ?? DateTime.toEpochMillis(yield* DateTime.now);
-        if (lastSweepMs === 0 || now - lastSweepMs >= SWEEP_EVERY_MS) yield* sweepAndAcknowledge();
+        if (lastSweepMs === 0 || now - lastSweepMs >= SWEEP_EVERY_MS) yield* sweepOnce();
       }),
     ),
-    /** Wakes from the Prism stream: a pushed answer, a new connection, a failure. */
-    triggers: triggers as Queue.Dequeue<PlacementTrigger>,
-    close: closeStream,
   };
 });
-
-/** The sweep alone, for callers that drive it themselves. */
-export const makePlacementSweep = (options?: PlacementWorkerOptions) =>
-  makePlacementWorker(options).pipe(Effect.map((worker) => worker.sweep));
 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const worker = yield* makePlacementWorker();
-    yield* Effect.addFinalizer(() => worker.close);
     const scheduler = yield* Scheduler.Scheduler;
     yield* scheduler.register("placement", worker.heartbeat);
     const registry = yield* ProviderRegistry.ProviderRegistry;
@@ -1403,23 +928,13 @@ export const layer = Layer.effectDiscard(
         Stream.groupedWithin(25, "100 millis"),
         Stream.runForEach(() =>
           worker
-            .sweep({ kind: "changed" })
+            .sweep()
             .pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("placement.triggered-sweep-failed", { cause }),
               ),
             ),
         ),
-      ),
-    );
-    // Prism's pushes are carried out the moment they arrive, not at the next tick.
-    yield* forkParked(
-      Queue.take(worker.triggers).pipe(
-        Effect.flatMap((trigger) => worker.sweep(trigger)),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("placement.triggered-sweep-failed", { cause }),
-        ),
-        Effect.forever,
       ),
     );
   }),
