@@ -96,5 +96,3 @@ it("mounts only the timeline rows near the viewport of a huge pull request", asy
   expect(mounted).toBeGreaterThan(0);
   expect(mounted).toBeLessThan(COMMITS / 10);
 });
-
-

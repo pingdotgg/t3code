@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { delimitedColumnKinds, parseDelimitedPreview } from "./delimitedPreview.ts";
 
 describe("delimited file previews", () => {
-
   it("classifies number, date and text columns from body cells", () => {
     expect(
       delimitedColumnKinds(

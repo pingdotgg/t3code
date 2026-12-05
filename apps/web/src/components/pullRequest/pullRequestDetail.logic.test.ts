@@ -40,7 +40,6 @@ import {
   pullRequestReferenceHostTarget,
   resolvePullRequestPrimaryControl,
   allowsSinglePullRequestMerge,
-
   writePullRequestDetailSnapshot,
   samePullRequestReadExceptStamps,
   seenPullRequestHead,
@@ -163,9 +162,6 @@ describe("review verdicts", () => {
       ["octocat", "changes-requested"],
     ]);
   });
-});
-
-
 });
 
 describe("review thread conversations", () => {

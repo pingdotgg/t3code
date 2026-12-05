@@ -3,12 +3,7 @@ import {
   SourceControlProviderKind,
   type ClientSettings,
 } from "@t3tools/contracts";
-import {
-  EnvironmentId,
-  ProjectId,
-  type PullRequestDetailView,
-  type PullRequestReviewThread,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, type PullRequestDetailView } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
