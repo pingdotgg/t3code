@@ -109,7 +109,9 @@ const make = Effect.gen(function* () {
         url = next;
         continue;
       }
-      const type = (response.headers["content-type"] ?? "").split(";")[0]?.trim() ?? "";
+      // Media types are case-insensitive: `Image/PNG` is an image too.
+      const type =
+        (response.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
       // The `.ico` name stands in for a type only when the server names none of its own.
       const untypedIco =
         url.pathname.endsWith(".ico") && (type === "" || type === "application/octet-stream");
