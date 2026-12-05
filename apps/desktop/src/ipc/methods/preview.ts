@@ -14,6 +14,7 @@ import {
   DesktopPreviewScreenshotArtifactSchema,
   DesktopPreviewSetAudioMutedInputSchema,
   DesktopPreviewSetShownInputSchema,
+  DesktopPreviewRespondToAuthInputSchema,
   DesktopPreviewSetCaptureDrawnInputSchema,
   DesktopPreviewSetColorSchemeInputSchema,
   DesktopPreviewSetZoomFactorInputSchema,
@@ -185,6 +186,15 @@ const stopLoading = tabMethod(
   "desktop.ipc.preview.stopLoading",
   (manager, tabId) => manager.stopLoading(tabId),
 );
+const respondToAuth = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_RESPOND_TO_AUTH_CHANNEL,
+  payload: DesktopPreviewRespondToAuthInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.respondToAuth")(function* (input) {
+    const manager = yield* PreviewManager.PreviewManager;
+    yield* manager.respondToAuth(input.tabId, input.challengeId, input.credentials);
+  }),
+});
 const zoomIn = tabMethod(
   IpcChannels.PREVIEW_ZOOM_IN_CHANNEL,
   "desktop.ipc.preview.zoomIn",
@@ -567,6 +577,7 @@ export const methods = [
   goForward,
   refresh,
   stopLoading,
+  respondToAuth,
   zoomIn,
   zoomOut,
   resetZoom,

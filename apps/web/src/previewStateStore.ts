@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   type DesktopPreviewColorScheme,
+  type DesktopPreviewAuthChallenge,
   type DesktopPreviewFavicon,
   type PreviewEvent,
   type PreviewListResult,
@@ -27,6 +28,7 @@ export interface DesktopPreviewOverlay {
   controller: "human" | "agent" | "none";
   viewerSize: { readonly width: number; readonly height: number } | null;
   favicon: DesktopPreviewFavicon | null;
+  authChallenge?: DesktopPreviewAuthChallenge;
 }
 
 export interface ThreadPreviewState {
@@ -415,7 +417,8 @@ function isPreviewStateEqual(
       previous.viewerSize?.height === next.viewerSize?.height &&
       previous.favicon?.dataUrl === next.favicon?.dataUrl &&
       previous.favicon?.pageUrl === next.favicon?.pageUrl &&
-      previous.favicon?.capturedAt === next.favicon?.capturedAt)
+      previous.favicon?.capturedAt === next.favicon?.capturedAt &&
+      previous.authChallenge?.id === next.authChallenge?.id)
   );
 }
 

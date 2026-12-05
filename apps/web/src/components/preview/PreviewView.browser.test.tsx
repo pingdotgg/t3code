@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   idleServerTab: false,
   idleDesktopTab: false,
   idleDesktopOverlay: false,
+  authChallenge: false,
   loading: false,
   nativeServerTab: false,
   streamedServerTab: false,
@@ -123,6 +124,9 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
         audioMuted: false,
         audible: false,
         controller: "none",
+        ...(mocks.authChallenge
+          ? { authChallenge: { id: "1", message: "http://127.0.0.1:18714 asks you to sign in." } }
+          : {}),
       },
     },
     recentlySeenUrls: [],
@@ -235,6 +239,7 @@ function setup() {
   mocks.idleServerTab = false;
   mocks.idleDesktopTab = false;
   mocks.idleDesktopOverlay = false;
+  mocks.authChallenge = false;
   mocks.loading = false;
   mocks.nativeServerTab = false;
   mocks.streamedServerTab = false;
@@ -271,6 +276,19 @@ describe("PreviewView", () => {
         <ToastProvider timeout={0}>{view()}</ToastProvider>
       </ComposerHandleContext>,
     );
+
+  it("keeps a first page that waits on a sign-in on screen instead of the empty state", async () => {
+    setup();
+    mocks.idleDesktopTab = true;
+    mocks.idleDesktopOverlay = true;
+    {
+      await using _screen = await render(view());
+      await expect.element(page.getByText("No preview yet")).toBeVisible();
+    }
+    mocks.authChallenge = true;
+    await using _screen = await render(view());
+    await expect.element(page.getByText("No preview yet")).not.toBeInTheDocument();
+  });
 
   it.each([
     { kind: "screenshot", capture: "Capture screenshot", saved: "Screenshot saved" },
