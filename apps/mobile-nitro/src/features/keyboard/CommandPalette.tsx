@@ -48,7 +48,7 @@ import {
   ViewController,
 } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import {
   activeNavigationRouteAtom,
   canToggleActiveInspector,
@@ -782,7 +782,8 @@ function CommandPaletteContent() {
             gap: 8,
             marginLeft: 14,
             marginRight: 14,
-            marginTop: 8,
+            // Clears the sheet's grabber: the palette has no title bar, like apps/mobile's.
+            marginTop: 22,
             marginBottom: 6,
             paddingLeft: 12,
             paddingRight: 12,
@@ -849,7 +850,7 @@ export function openCommandPalette(): void {
   }
   uikit().presentSheet(
     paletteController,
-    mNow(msg("Command palette")),
+    "",
     "",
     () => {},
     () => {
