@@ -1,13 +1,36 @@
 import type { AnyRouter } from "@tanstack/react-router";
+import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { subscribePreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
+import * as threadActions from "../lib/chatThreadActions";
 import { isMacPlatform } from "../lib/utils";
 import * as session from "../state/session";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { installChatRouteCommands } from "./chatRouteCommands";
 
 vi.mock(import("../state/session"), { spy: true });
+vi.mock(import("../lib/chatThreadActions"), { spy: true });
+vi.mock(import("../state/server"), async (importOriginal) => {
+  const server = await importOriginal();
+  return {
+    ...server,
+    primaryServerKeybindingsAtom: Atom.make((get) => [
+      ...get(server.primaryServerKeybindingsAtom),
+      {
+        command: "chat.newLocal" as const,
+        shortcut: {
+          key: "escape",
+          metaKey: false,
+          ctrlKey: false,
+          shiftKey: true,
+          altKey: false,
+          modKey: false,
+        },
+      },
+    ]),
+  };
+});
 
 type Match = {
   readonly routeId: string;
@@ -30,8 +53,14 @@ const CHAT: Match[] = [
   { routeId: "/_chat", pathname: "/" },
 ];
 
-function pressEscape(): KeyboardEvent {
-  const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
+function pressEscape(shiftKey = false): KeyboardEvent {
+  const event = new KeyboardEvent("keydown", {
+    key: "Escape",
+    code: "Escape",
+    shiftKey,
+    cancelable: true,
+    bubbles: true,
+  });
   window.dispatchEvent(event);
   return event;
 }
@@ -55,13 +84,19 @@ function selectThread(threadKey: string) {
 }
 
 describe("chat route commands", () => {
-  it("clears a selection made after install, reading the store at keypress time", () => {
+  it("runs the bound Shift+Escape command and clears selection only on plain Escape", () => {
     const { router } = routerAt(CHAT);
+    using startLocal = vi.spyOn(threadActions, "startNewThreadFromContext").mockResolvedValue(true);
     using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
     stack.defer(() => useThreadSelectionStore.getState().clearSelection());
 
     selectThread("env:thread-1");
+
+    expect(pressEscape(true).defaultPrevented).toBe(true);
+    expect(startLocal).toHaveBeenCalledOnce();
+    expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(1);
+
     const event = pressEscape();
 
     expect(event.defaultPrevented).toBe(true);
