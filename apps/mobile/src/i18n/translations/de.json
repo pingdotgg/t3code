@@ -7646,6 +7646,8 @@
   "97be0bc26acbaf9b": "Thread konnte nicht verschoben werden",
   "81e765a9d8205e0d": "Der Server dieser Umgebung unterstützt das Neuordnen dieser Threads nicht. Aktualisiere den Server, um sie anzuordnen.",
   "a43197fc01c3931b": "Der Thread konnte nicht verschoben werden.",
+  "ec7b0cdfbad3781b": "Letzte Suchanfragen",
+  "864ca44018ff0359": "Suchverlauf löschen",
   "73ae933280f91012": "Threads werden synchronisiert...",
   "4b1d10bc052bf149": "Threads werden geladen...",
   "b657e8b493467eb8": ["Verbindung zu ", ["environment"], " wird wiederhergestellt"],
