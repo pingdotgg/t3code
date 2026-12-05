@@ -2,7 +2,7 @@ import WebKit
 
 extension RichToolOutput {
     @MainActor static func present(
-        _ attachment: JSON, siblings: [JSON] = [], rpc: RPCClient, environment: SavedEnvironment,
+        _ attachment: JSON, siblings: [JSON] = [], rpc: RPCClient, environment: SavedEnvironment, machine: String,
         from source: UIViewController,
         conversation: OutputConversation? = nil
     ) {
@@ -12,13 +12,14 @@ extension RichToolOutput {
         guard type == "text/html" || type == "application/xhtml+xml" || ["html", "htm", "xhtml"].contains(ext),
             let id = attachment["id"].string ?? attachment["attachmentId"].string
         else {
-            AttachmentPreview.present(attachment, siblings: siblings, rpc: rpc, machine: environment.name, from: source)
+            AttachmentPreview.present(attachment, siblings: siblings, rpc: rpc, machine: machine, from: source)
             return
         }
         let page = OutputViewController(
             name: name, attachmentID: id, rpc: rpc, environment: environment,
             file: attachment, conversation: conversation
         )
+        page.navigationItem.setPreviewTitle(name, machine: machine)
         (source.presentedViewController ?? source).present(
             UINavigationController(rootViewController: page), animated: true)
     }

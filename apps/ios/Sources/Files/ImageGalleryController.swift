@@ -3,6 +3,7 @@ import UIKit
 final class ImageGalleryController: UIViewController, UIScrollViewDelegate {
     private let items: [AttachmentPreview.Item]
     private let rpc: RPCClient
+    private let machine: String
     private var index: Int
     private let pager = UIScrollView()
     private lazy var dismissSwipe = UISwipeGestureRecognizer(target: self, action: #selector(close))
@@ -10,10 +11,11 @@ final class ImageGalleryController: UIViewController, UIScrollViewDelegate {
     private var resizing = false
     private var pages: [Int: ImagePage] = [:]
 
-    init(items: [AttachmentPreview.Item], index: Int, rpc: RPCClient) {
+    init(items: [AttachmentPreview.Item], index: Int, rpc: RPCClient, machine: String) {
         self.items = items
         self.index = index
         self.rpc = rpc
+        self.machine = machine
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -104,12 +106,7 @@ final class ImageGalleryController: UIViewController, UIScrollViewDelegate {
         }
         for (number, page) in pages { page.isCurrent = number == index }
         let count = items.count > 1 ? String(localized: "\(index + 1) of \(items.count)") : nil
-        if #available(iOS 26.0, *) {
-            navigationItem.title = items[index].name
-            navigationItem.subtitle = count
-        } else {
-            navigationItem.title = count ?? items[index].name
-        }
+        navigationItem.setPreviewTitle(items[index].name, machine: machine, count: count)
         updateControls()
     }
 

@@ -89,7 +89,7 @@ extension ChatController {
 
     func shareThread() {
         guard let thread else { return }
-        let sheet = ThreadSharingViewController(rpc: rpc, environment: environment, thread: thread, data: data,
+        let sheet = ThreadSharingViewController(rpc: rpc, environment: environment, machine: machineName, thread: thread, data: data,
                                                 guestSharingEnabled: workspace?.catalog?.guestSharingEnabled == true)
         present(UINavigationController(rootViewController: sheet), animated: true)
     }

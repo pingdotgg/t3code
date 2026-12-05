@@ -102,12 +102,13 @@ final class LinkedAgentViewController: UIViewController {
         setContentScrollView(timeline.scrollView, for: .top)
         timeline.onOpenAttachment = { [weak self] item, siblings in
             self?.performAction { [weak self] in
-                guard let self, let id = input["environmentId"].string,
-                      let owner = try await EnvironmentAuth.shared.saved().first(where: { $0.id == id })
-                else { throw WorkspaceError.missingMachine }
+                guard let self, let id = input["environmentId"].string else { throw WorkspaceError.missingMachine }
+                let machines = try await EnvironmentAuth.shared.saved()
+                guard let owner = machines.first(where: { $0.id == id }) else { throw WorkspaceError.missingMachine }
                 let client = assetClient ?? RPCClient(environmentID: owner.id)
                 assetClient = client
-                AttachmentPreview.present(item, siblings: siblings, rpc: client, machine: owner.name, from: self)
+                AttachmentPreview.present(item, siblings: siblings, rpc: client,
+                                          machine: MachineInbox.name(owner, among: machines), from: self)
             }
         }
         timeline.onOpenURL = { url in

@@ -5,6 +5,7 @@ final class ThreadSharingViewController: SettingsList {
     private let rpc: RPCClient
     private let data: WorkspaceData
     private let environment: SavedEnvironment
+    private let machine: String
     private let threadID: String
     private let canInvite: Bool
     private var canOperate: Bool { environment.permissions.contains("orchestration:operate") }
@@ -22,11 +23,12 @@ final class ThreadSharingViewController: SettingsList {
         self?.dismiss(animated: true)
     })
 
-    init(rpc: RPCClient, environment: SavedEnvironment, thread: ThreadSummary, data: WorkspaceData,
+    init(rpc: RPCClient, environment: SavedEnvironment, machine: String, thread: ThreadSummary, data: WorkspaceData,
          guestSharingEnabled: Bool) {
         self.rpc = rpc
         self.data = data
         self.environment = environment
+        self.machine = machine
         threadID = thread.id
         canInvite = guestSharingEnabled && environment.permissions.isSuperset(of: ["access:write", "orchestration:read"])
         super.init(style: .insetGrouped)
@@ -163,7 +165,7 @@ final class ThreadSharingViewController: SettingsList {
         for file in attachments {
             rows.append(Row(file["name"].string ?? String(localized: "Attachment"), symbol: "paperclip", accessory: .disclosure) { [weak self] in
                 guard let self else { return }
-                AttachmentPreview.present(file, siblings: attachments, rpc: rpc, machine: environment.name, from: self)
+                AttachmentPreview.present(file, siblings: attachments, rpc: rpc, machine: machine, from: self)
             })
         }
         if canOperate, let id = message["id"].string {

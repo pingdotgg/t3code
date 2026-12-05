@@ -4,6 +4,7 @@ final class ChatController: UIViewController {
     weak var workspace: WorkspaceController?
     private(set) var project: Project
     let environment: SavedEnvironment
+    var machineName: String { composer.destination ?? environment.name }
     let commands: ChatCommands
     let rpc: RPCClient
     let data: WorkspaceData
@@ -424,7 +425,7 @@ final class ChatController: UIViewController {
         timeline.showInPane = { [weak self] detail in self?.showInPane(detail) == true }
         timeline.onOpenAttachment = { [weak self] item, siblings in
             guard let self else { return }
-            RichToolOutput.present(item, siblings: siblings, rpc: rpc, environment: environment,
+            RichToolOutput.present(item, siblings: siblings, rpc: rpc, environment: environment, machine: machineName,
                                    from: navigationController?.topViewController ?? self, conversation: outputConversation)
         }
         timeline.onSelectItem = { [weak self] item in
@@ -453,7 +454,7 @@ final class ChatController: UIViewController {
         timeline.onQuote = { [weak self] in self?.composer.insertQuote($0) }
         composer.onOpenAttachment = { [weak self] item, siblings in
             guard let self else { return }
-            AttachmentPreview.present(item, siblings: siblings, rpc: rpc, machine: composer.destination ?? environment.name, from: self)
+            AttachmentPreview.present(item, siblings: siblings, rpc: rpc, machine: machineName, from: self)
         }
         prompts.onRedirectChange = { [weak self] in self?.refreshComposer() }
         timeline.onRetry = { [weak self] item in

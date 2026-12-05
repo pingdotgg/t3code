@@ -131,13 +131,16 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         }
     }
 
+    func machineName(for environment: SavedEnvironment) -> String {
+        MachineInbox.name(environment, among: workspace?.sessions?.machines.map(\.environment) ?? [])
+    }
+
     private func configureNavigation(_ page: UIViewController) {
         let item = page.navigationItem
         // A floating search field can intercept taps on the tool switcher.
         item.preferredSearchBarPlacement = .stacked
         if #available(iOS 26, *), let workspace {
-            let machines = workspace.sessions?.machines.map(\.environment) ?? []
-            item.subtitle = MachineInbox.name(workspace.environment, among: machines)
+            item.subtitle = machineName(for: workspace.environment)
         }
         #if canImport(UIKit, _version: 9127.0.85)
         if #available(iOS 27.1, *) {

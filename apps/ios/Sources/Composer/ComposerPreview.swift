@@ -4,6 +4,7 @@ import QuickLook
 final class ComposerPreview: NSObject, Sendable {
     let files: [LocalAsset]
     let index: Int
+    @MainActor var machine: String?
 
     init(file: ComposerAttachment, attachments: [ComposerAttachment]) throws {
         let items = file.isImage ? attachments.filter(\.isImage) : [file]
@@ -17,18 +18,20 @@ extension ComposerPreview: QLPreviewControllerDataSource {
     func numberOfPreviewItems(in controller: QLPreviewController) -> Int { files.count }
 
     func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
-        files[index].url as NSURL
+        files[index].previewItem(machine: machine)
     }
 }
 
 extension ComposerViewController: QLPreviewControllerDelegate {
     func presentPreview(_ preview: ComposerPreview) {
         let file = preview.files[preview.index]
+        let chat = parent as? ChatController
+        let machine = chat?.machineName ?? destination
         if file.prefersText {
             let viewer = AssetViewer(name: file.url.lastPathComponent) { file }
-            let chat = parent as? ChatController
-            viewer.open(from: chat ?? self, machine: destination ?? chat?.environment.name)
+            viewer.open(from: chat ?? self, machine: machine)
         } else if QLPreviewController.canPreview(file.url as NSURL) {
+            preview.machine = machine
             draftPreview = preview
             let viewer = QLPreviewController()
             viewer.dataSource = preview

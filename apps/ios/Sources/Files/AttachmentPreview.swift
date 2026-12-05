@@ -2,6 +2,18 @@ import AVKit
 import QuickLook
 import UniformTypeIdentifiers
 
+extension UINavigationItem {
+    func setPreviewTitle(_ filename: String, machine: String, count: String? = nil) {
+        let owner = count.map { machine + " · " + $0 } ?? machine
+        if #available(iOS 26, *) {
+            title = filename
+            subtitle = owner
+        } else {
+            title = owner + " · " + filename
+        }
+    }
+}
+
 enum AttachmentPreview {
     @MainActor private static let caches = NSMapTable<RPCClient, NSCache<NSData, UIImage>>(
         keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory
@@ -104,7 +116,7 @@ enum AttachmentPreview {
             return
         }
         if let gallery = item.gallery(siblings: siblings) {
-            let viewer = ImageGalleryController(items: gallery.items, index: gallery.index, rpc: rpc)
+            let viewer = ImageGalleryController(items: gallery.items, index: gallery.index, rpc: rpc, machine: machine)
             let navigation = UINavigationController(rootViewController: viewer)
             navigation.modalPresentationStyle = .fullScreen
             (source.presentedViewController ?? source).present(navigation, animated: true)
@@ -114,9 +126,10 @@ enum AttachmentPreview {
     }
 
     @MainActor static func presentWorkspaceFile(_ path: String, files: WorkspaceFiles, from source: UIViewController) {
+        let tools = source.navigationController as? ThreadTools
         show(
             files.resource(path: path), name: (path as NSString).lastPathComponent, mime: nil,
-            rpc: files.rpc, machine: files.environment.name, from: source)
+            rpc: files.rpc, machine: tools?.machineName(for: files.environment) ?? files.environment.name, from: source)
     }
 
     @MainActor private static func show(
@@ -150,6 +163,22 @@ final class LocalAsset: Sendable {
     }
 
     deinit { try? FileManager.default.removeItem(at: directory) }
+
+    // Quick Look owns its title bar. Keep the original URL and filename for sharing.
+    private final class PreviewItem: NSObject, QLPreviewItem {
+        let previewItemURL: URL?
+        let previewItemTitle: String?
+
+        init(url: URL, machine: String) {
+            previewItemURL = url
+            previewItemTitle = machine + " · " + url.lastPathComponent
+        }
+    }
+
+    func previewItem(machine: String?) -> any QLPreviewItem {
+        guard let machine else { return url as NSURL }
+        return PreviewItem(url: url, machine: machine)
+    }
 
     static let typeScriptExtensions = ["ts", "tsx", "mts", "cts"]
 
@@ -233,6 +262,7 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource, ChatOu
     private weak var reader: OutputReaderController?
     private let download: @Sendable () async throws -> LocalAsset
     private var asset: LocalAsset?
+    private var machine: String?
     private var request: Task<Void, Never>?
 
     init(name: String, download: @escaping @Sendable () async throws -> LocalAsset) {
@@ -247,8 +277,8 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource, ChatOu
     deinit { request?.cancel() }
 
     func open(from source: UIViewController, machine: String?) {
-        if #available(iOS 26, *) { navigationItem.subtitle = machine }
-        else if let machine, let title { navigationItem.title = machine + " · " + title }
+        self.machine = machine
+        if let machine, let title { navigationItem.setPreviewTitle(title, machine: machine) }
         if let chat = source as? ChatController, chat.showInPane(self) { return }
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             systemItem: .close,
@@ -353,6 +383,6 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource, ChatOu
     func numberOfPreviewItems(in controller: QLPreviewController) -> Int { asset == nil ? 0 : 1 }
 
     func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
-        asset!.url as NSURL
+        asset!.previewItem(machine: machine)
     }
 }
