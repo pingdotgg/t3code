@@ -120,6 +120,10 @@
       // The build task in vite.config.ts depends on @t3tools/docs#build and copies its output.
       "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
     },
+    "apps/mobile-nitro": {
+      // A ui primitive the trial's thread and PR screens adopt next; nothing renders it yet.
+      "ignore": ["src/ui/EnvironmentConnectionNotice.tsx"],
+    },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
       "entry": [
