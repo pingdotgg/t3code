@@ -2442,12 +2442,20 @@ export const layer: Layer.Layer<
                 failureItemPersisted: false,
                 refreshAfterTurn,
               }).pipe(Effect.mapError(failedToWrite));
-              yield* uncertainty
-                ? finalize.pipe(
-                    Effect.catchDefect((defect) => Effect.fail(failedToWrite(defect))),
+              if (!uncertainty) return yield* finalize;
+              const attemptFinalization = finalize.pipe(
+                Effect.catchDefect((defect) => Effect.fail(failedToWrite(defect))),
+              );
+              yield* attemptFinalization.pipe(
+                Effect.catch(() =>
+                  attemptFinalization.pipe(
+                    Effect.delay("1 second"),
                     Effect.retry({ schedule: runFinalizationRetrySchedule }),
-                  )
-                : finalize;
+                    Effect.forkIn(scope),
+                    Effect.asVoid,
+                  ),
+                ),
+              );
             });
             return uncertainty
               ? settleStartFailure.pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join))

@@ -10,8 +10,10 @@ import {
   VcsProcessExitError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -54,6 +56,7 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
       "provider-turn-unavailable",
       "unexpected-failure",
       "shared-workspace",
+      "files-restore-failed-after-rewind",
     ]),
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
@@ -71,6 +74,8 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
         return `Provider turn for rollback target ${this.checkpointId} is unavailable on provider thread ${this.providerThreadId}.`;
       case "shared-workspace":
         return SHARED_WORKSPACE_RESTORE_MESSAGE;
+      case "files-restore-failed-after-rewind":
+        return "The conversation is at the selected checkpoint, but its files could not be restored. Try restoring the checkpoint again.";
       case "unexpected-failure":
         return ROLLBACK_FAILED_MESSAGE;
     }
@@ -83,12 +88,12 @@ const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
 /**
- * The message clients see when a rollback fails. Only a held Git index lock
- * gets its own explanation; other reasons carry internal ids or raw Git
- * output, so they fall back to the generic message.
+ * The message clients see when a rollback fails. Internal ids and raw Git output
+ * stay in the error cause.
  */
 export function rollbackFailureClientMessage(error: CheckpointRollbackExecutionError): string {
   if (isRuntimePolicyAboveCeilingError(error.cause)) return error.cause.message;
+  if (error.reason === "files-restore-failed-after-rewind") return error.message;
   const restoreCause = isCheckpointRestoreError(error.cause) ? error.cause.cause : undefined;
   return isVcsProcessExitError(restoreCause) && restoreCause.detail === GIT_INDEX_LOCKED_DETAIL
     ? GIT_INDEX_LOCKED_DETAIL
@@ -446,6 +451,7 @@ export const layer: Layer.Layer<
       // A first prompt stopped before the provider started left no native conversation to rewind.
       const providerNeverStarted =
         providerThread.nativeThreadRef?.nativeId == null && providerThreadTurns.length === 0;
+      const rewindsInPlace = providerThread.driver === "vibe";
       const commitRollback = Effect.gen(function* () {
         const snapshot =
           runsToRollback.length === 0 || providerNeverStarted
@@ -455,9 +461,13 @@ export const layer: Layer.Layer<
                 target: rollbackTarget,
                 providerThreadTurns,
               });
-        if (restoreFiles) {
-          yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
-        }
+        const restored = yield* Effect.exit(
+          restoreFiles
+            ? checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] })
+            : Effect.void,
+        );
+        if (Exit.isFailure(restored) && !rewindsInPlace)
+          return yield* Effect.failCause(restored.cause);
         // Lock against full-row thread writes that could restore the old native session after rollback.
         yield* threadCommands.withLock(
           input.threadId,
@@ -556,11 +566,18 @@ export const layer: Layer.Layer<
             yield* eventSink.write({ events });
           }),
         );
+        if (Exit.isFailure(restored)) {
+          return yield* new CheckpointRollbackExecutionError({
+            reason: "files-restore-failed-after-rewind",
+            threadId: input.threadId,
+            providerThreadId: providerThread.id,
+            checkpointId: checkpoint.id,
+            cause: Cause.squash(restored.cause),
+          });
+        }
       });
       // Vibe rewinds in place. Once it receives the request, keep it and the local commit together.
-      yield* providerThread.driver === "vibe"
-        ? Effect.uninterruptible(commitRollback)
-        : commitRollback;
+      yield* rewindsInPlace ? Effect.uninterruptible(commitRollback) : commitRollback;
 
       // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline

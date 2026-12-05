@@ -2688,17 +2688,32 @@ it.effect.each(["stream exited", "start unconfirmed"] as const)(
     }),
 );
 
-it.effect.each(["input rejected", "reply missing"] as const)(
+it.effect.each(["input rejected", "reply missing", "terminal write fails once"] as const)(
   "records a turn-start failure in the terminal error (%s)",
   (mode) =>
     Effect.gen(function* () {
       const rejection = "goal objective must be at most 4000 characters";
       let startCalls = 0;
+      let writeCalls = 0;
       const { written, observed } = yield* captureRootRunTermination({
         key: `start-failure:${mode}`,
         shouldFinalizeRun: () => Effect.succeed(true),
         events: () => Stream.never,
-        afterStart: (closed) => Deferred.succeed(closed, undefined),
+        beforeTerminalWrite: () =>
+          Effect.suspend(() => {
+            writeCalls++;
+            return mode === "terminal write fails once" && writeCalls === 1
+              ? Effect.fail(
+                  new EventSink.EventSinkWriteError({ eventCount: 1, cause: "write failed" }),
+                )
+              : Effect.succeed(true);
+          }),
+        afterStart: (closed) =>
+          Deferred.succeed(closed, undefined).pipe(
+            Effect.andThen(
+              mode === "terminal write fails once" ? TestClock.adjust("1 second") : Effect.void,
+            ),
+          ),
         startTurn: (turnInput) =>
           Effect.suspend(() => {
             startCalls++;
@@ -2728,7 +2743,8 @@ it.effect.each(["input rejected", "reply missing"] as const)(
       assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
       const error = written.find((item) => item.type === "error");
       assert.equal(startCalls, 1);
-      if (mode === "reply missing") {
+      assert.equal(writeCalls, mode === "terminal write fails once" ? 2 : 1);
+      if (mode !== "input rejected") {
         assert.include(error?.failure.message ?? "", "may have received your message");
         assert.isFalse(error?.failure.retryable);
       } else {

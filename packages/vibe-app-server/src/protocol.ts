@@ -231,7 +231,7 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
                 error: { code: "method_not_found", message: `Method not found: ${message.method}` },
               })
             : options.onRequest(message).pipe(
-                Effect.map((result) => ({ result })),
+                Effect.map((result) => ({ result: result ?? null })),
                 Effect.catchCause((cause) => {
                   const squashed: unknown = Cause.squash(cause);
                   const error = isRequestError(squashed) ? squashed : undefined;

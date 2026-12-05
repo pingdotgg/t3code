@@ -288,7 +288,7 @@ function checkpointTurn(
 }
 
 describe("Vibe adapter against an in-memory app-server", () => {
-  it.effect.each(["all pages", "later page fails"] as const)(
+  it.effect.each(["all pages", "later page fails", "later page times out"] as const)(
     "reads unique recent Vibe session totals and resolves model pins for pricing (%s)",
     (mode) =>
       Effect.scoped(
@@ -303,12 +303,14 @@ describe("Vibe adapter against an in-memory app-server", () => {
               host,
             ),
           ).toEqual({ MISTRAL_API_KEY: "instance-key", VIBE_HOME: "/vibe-home" });
-          const { spawner } = yield* fakeVibeProcess((method, params) => {
+          const { spawner, takeRequest } = yield* fakeVibeProcess((method, params) => {
             if (method === "session/list") {
               expect(params["includeArchived"]).toBe(true);
               expect([null, "older"]).toContain(params["cursor"]);
               if (mode === "later page fails" && params["cursor"] === "older")
                 return { error: { code: "internal_error", message: "Later page failed" } };
+              if (mode === "later page times out" && params["cursor"] === "older")
+                return { noReply: true };
               const session = {
                 id: "latest",
                 updatedAt: 2000,
@@ -336,11 +338,20 @@ describe("Vibe adapter against an in-memory app-server", () => {
             }
             return undefined;
           });
-          const { records, partial } = yield* withVibeAppServerClient(
+          const scan = yield* withVibeAppServerClient(
             { cwd: process.cwd(), environment },
             (client) => readVibeUsage(client, 1000),
-          ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-          expect(partial).toBe(mode === "later page fails");
+          ).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          if (mode === "later page times out") {
+            yield* takeRequest("session/list");
+            expect(yield* takeRequest("session/list")).toMatchObject({ cursor: "older" });
+            yield* TestClock.adjust("19 seconds");
+          }
+          const { records, partial } = yield* Fiber.join(scan);
+          expect(partial).toBe(mode !== "all pages");
           expect(records).toMatchObject([
             {
               provider: "vibe",
@@ -1506,7 +1517,11 @@ describe("Vibe adapter against an in-memory app-server", () => {
   it.effect("answers a registered child session's approval through that session", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const vibe = yield* openFakeVibe();
+        const vibe = yield* openFakeVibe((method) =>
+          method === "session/resume"
+            ? { result: { state: { session: { id: "native-session" }, childSessions: [] } } }
+            : undefined,
+        );
         yield* vibe.notify("turn/started", { turn: { id: "parent-turn" } });
         yield* vibe.takeEvent("provider_turn.updated");
         yield* vibe.notify("session/childSessionUpdated", {
@@ -1555,12 +1570,12 @@ describe("Vibe adapter against an in-memory app-server", () => {
         });
         expect(yield* vibe.runtime.hasPendingBackgroundWork!).toBe(true);
         expect(vibe.runtime.backgroundTasksEndWithProcess).toBe(true);
-        yield* vibe.notify("session/childSessionUpdated", {
-          childSession: { id: "child-session", status: { type: "idle" } },
-        });
-        yield* vibe.send({ jsonrpc: "2.0", id: 101, method: "unhandled", params: {} });
-        yield* Queue.take(vibe.responses);
+        yield* vibe.runtime.resumeThread({ providerThread: vibe.providerThread });
         expect(yield* vibe.runtime.hasPendingBackgroundWork!).toBe(false);
+        yield* vibe.runtime.resumeThread({
+          providerThread: vibe.providerThread,
+          runtimePolicy: { ...vibe.runtimePolicy, interactionMode: "plan" },
+        });
       }).pipe(Effect.provide(layerTest)),
     ),
   );
@@ -1571,6 +1586,9 @@ describe("Vibe adapter against an in-memory app-server", () => {
         const host = yield* ProviderHost.ProviderHost;
         const fs = yield* FileSystem.FileSystem;
         const newCheckout = yield* fs.makeTempDirectoryScoped({ directory: host.paths.baseDir });
+        const aliasDir = yield* fs.makeTempDirectoryScoped({ directory: host.paths.baseDir });
+        const alias = `${aliasDir}/checkout`;
+        yield* fs.symlink(newCheckout, alias);
         yield* fs.writeFileString(`${host.paths.baseDir}/note.txt`, "outside the adopted checkout");
         yield* fs.writeFileString(
           `${newCheckout}/note.txt`,
@@ -1591,16 +1609,25 @@ describe("Vibe adapter against an in-memory app-server", () => {
         );
         yield* runtime.resumeThread({
           providerThread,
-          runtimePolicy: { ...runtimePolicy, cwd: newCheckout },
+          runtimePolicy: { ...runtimePolicy, cwd: alias },
         });
         yield* send({
           jsonrpc: "2.0",
           id: 100,
           method: "clientTool/readTextFile",
-          params: { sessionId: "native-session", path: "note.txt", line: 2, limit: 2 },
+          params: { sessionId: "native-session", path: `${alias}/note.txt`, line: 2, limit: 2 },
         });
         expect(yield* Queue.take(responses)).toMatchObject({
           result: { content: "two\nthree" },
+        });
+        yield* send({
+          jsonrpc: "2.0",
+          id: 102,
+          method: "clientTool/readTextFile",
+          params: { sessionId: "native-session", path: `${host.paths.baseDir}/note.txt` },
+        });
+        expect(yield* Queue.take(responses)).toMatchObject({
+          error: { code: "invalid_params", message: "path is outside the workspace" },
         });
         yield* send({
           jsonrpc: "2.0",
@@ -1669,6 +1696,46 @@ describe("Vibe adapter against an in-memory app-server", () => {
         expect(yield* Fiber.join(snapshot)).toMatchObject({
           _tag: "ProviderAdapterProtocolError",
           detail: "Timed out reading Vibe session history.",
+        });
+      }).pipe(Effect.provide(layerTest)),
+    ),
+  );
+
+  it.effect("reloads an evicted history entry without reapplying its append", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const entry = {
+          id: "older-answer",
+          type: "message",
+          role: "assistant",
+          turnId: "older-turn",
+          generationStatus: "completed",
+          content: [{ type: "text", text: "Older" }],
+        };
+        const vibe = yield* openFakeVibe((method, params) => {
+          if (method !== "session/history/list") return undefined;
+          if (!(params["page"] as { cursor?: string }).cursor)
+            return { result: { items: [], nextCursor: "earlier" } };
+          return {
+            result: { items: [{ ...entry, content: [{ type: "text", text: "Older answer" }] }] },
+          };
+        });
+        yield* vibe.notify("turn/started", { turn: { id: entry.turnId } });
+        yield* vibe.takeEvent("provider_turn.updated");
+        yield* vibe.notify("history/entryAdded", { entry });
+        const { message } = yield* vibe.takeEvent("message.updated");
+        for (let index = 0; index < 512; index++) {
+          yield* vibe.notify("history/entryAdded", {
+            entry: { ...entry, id: `user-${index}`, role: "user" },
+          });
+        }
+        yield* vibe.notify("history/entryUpdated", {
+          entryId: entry.id,
+          patch: [{ op: "append", path: "/content/0/text", value: " answer" }],
+        });
+        expect((yield* vibe.takeEvent("message.updated")).message).toMatchObject({
+          id: message.id,
+          text: "Older answer",
         });
       }).pipe(Effect.provide(layerTest)),
     ),
@@ -1936,6 +2003,9 @@ describe("Vibe adapter against an in-memory app-server", () => {
           }
           if (method === "session/history/list") {
             return { result: { items: historyEntries } };
+          }
+          if (method === "session/rewind") {
+            return { result: { state: { session: { id: "native-session" } } } };
           }
           return undefined;
         });
@@ -2449,74 +2519,77 @@ describe("Vibe adapter against an in-memory app-server", () => {
       ),
   );
 
-  it.effect.each(["applied before timeout", "unapplied", "applied before disconnect"] as const)(
-    "reconciles a rewind with a lost reply (%s)",
-    (mode) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const history = [
-            {
-              id: "first",
-              role: "user",
-              turnId: "kept",
-              type: "message",
-              content: [{ type: "text", text: "Keep this" }],
-            },
-            {
-              id: "anchor",
-              role: "user",
-              turnId: "removed",
-              type: "message",
-              content: [{ type: "text", text: "Remove this" }],
-            },
-          ];
-          let rewinds = 0;
-          let initializations = 0;
-          const vibe = yield* openFakeVibe((method) => {
-            if (method === "initialize") initializations++;
-            if (method === "session/history/list") return { result: { items: history } };
-            if (method === "session/rewind") {
-              rewinds++;
-              if (mode !== "unapplied") history.pop();
-              return mode === "applied before disconnect"
-                ? { disconnect: true }
-                : { noReply: true };
-            }
-            return undefined;
-          });
-          const turn = checkpointTurn(vibe.providerThread, "kept", 1);
-          const rewind = yield* vibe.runtime
-            .rollbackThread({
-              providerThread: vibe.providerThread,
-              providerThreadTurns: [turn, checkpointTurn(vibe.providerThread, "removed", 2)],
-              target: {
-                type: "provider_turn",
-                appRunOrdinal: 1,
-                providerTurn: turn,
-                checkpointId: CheckpointId.make("rewind"),
-              },
-            })
-            .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
-          expect(yield* vibe.takeRequest("session/rewind")).toMatchObject({
-            entryId: "anchor",
-            inplace: true,
-          });
-          if (mode !== "applied before disconnect") yield* TestClock.adjust("30 seconds");
-          const outcome = yield* Fiber.join(rewind);
-          if (mode !== "unapplied") {
-            expect(outcome).toMatchObject({ success: { messages: [{ text: "Keep this" }] } });
-          } else {
-            expect(outcome).toMatchObject({
-              failure: { _tag: "ProviderAdapterRollbackThreadError" },
-            });
-            expect(yield* Effect.flip(Stream.runDrain(vibe.runtime.events))).toMatchObject({
-              detail: "Could not confirm the Vibe rewind after losing its reply.",
-            });
+  it.effect.each([
+    "applied before timeout",
+    "unapplied",
+    "applied before disconnect",
+    "malformed reply",
+  ] as const)("reconciles a rewind with a lost reply (%s)", (mode) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const history = [
+          {
+            id: "first",
+            role: "user",
+            turnId: "kept",
+            type: "message",
+            content: [{ type: "text", text: "Keep this" }],
+          },
+          {
+            id: "anchor",
+            role: "user",
+            turnId: "removed",
+            type: "message",
+            content: [{ type: "text", text: "Remove this" }],
+          },
+        ];
+        let rewinds = 0;
+        let initializations = 0;
+        const vibe = yield* openFakeVibe((method) => {
+          if (method === "initialize") initializations++;
+          if (method === "session/history/list") return { result: { items: history } };
+          if (method === "session/rewind") {
+            rewinds++;
+            if (mode === "malformed reply") return { result: {} };
+            if (mode !== "unapplied") history.pop();
+            return mode === "applied before disconnect" ? { disconnect: true } : { noReply: true };
           }
-          expect(rewinds).toBe(1);
-          expect(initializations).toBe(mode === "applied before disconnect" ? 2 : 1);
-        }).pipe(Effect.provide(layerTest)),
-      ),
+          return undefined;
+        });
+        const turn = checkpointTurn(vibe.providerThread, "kept", 1);
+        const rewind = yield* vibe.runtime
+          .rollbackThread({
+            providerThread: vibe.providerThread,
+            providerThreadTurns: [turn, checkpointTurn(vibe.providerThread, "removed", 2)],
+            target: {
+              type: "provider_turn",
+              appRunOrdinal: 1,
+              providerTurn: turn,
+              checkpointId: CheckpointId.make("rewind"),
+            },
+          })
+          .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+        expect(yield* vibe.takeRequest("session/rewind")).toMatchObject({
+          entryId: "anchor",
+          inplace: true,
+        });
+        if (mode === "applied before timeout" || mode === "unapplied")
+          yield* TestClock.adjust("30 seconds");
+        const outcome = yield* Fiber.join(rewind);
+        if (mode !== "unapplied" && mode !== "malformed reply") {
+          expect(outcome).toMatchObject({ success: { messages: [{ text: "Keep this" }] } });
+        } else {
+          expect(outcome).toMatchObject({
+            failure: { _tag: "ProviderAdapterRollbackThreadError" },
+          });
+          expect(yield* Effect.flip(Stream.runDrain(vibe.runtime.events))).toMatchObject({
+            detail: "Could not confirm the Vibe rewind after losing its reply.",
+          });
+        }
+        expect(rewinds).toBe(1);
+        expect(initializations).toBe(mode === "applied before disconnect" ? 2 : 1);
+      }).pipe(Effect.provide(layerTest)),
+    ),
   );
 
   const resumeFailures = [
@@ -2903,7 +2976,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
           if (method === "session/rewind") {
             expect(params).toEqual({ sessionId: "native-session", entryId: "u2", inplace: true });
             rewound = true;
-            return { result: {} };
+            return { result: { state: { session, turns: [turn("t1", 1000)] } } };
           }
           if (rewound && (method === "session/read" || method === "session/history/list")) {
             return { error: { code: "unavailable", message: "read failed after rewind" } };

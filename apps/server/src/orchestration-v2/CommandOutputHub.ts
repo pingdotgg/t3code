@@ -141,8 +141,13 @@ export const make = Effect.gen(function* () {
     Effect.suspend(() => {
       if (chunk.length === 0 && !replace) return Effect.void;
       const key = commandKey(target);
-      const previous = replace ? EMPTY_TERMINAL_OUTPUT : (tails.get(key) ?? EMPTY_TERMINAL_OUTPUT);
+      const current = tails.get(key) ?? finished.get(key) ?? EMPTY_TERMINAL_OUTPUT;
+      const previous = replace ? EMPTY_TERMINAL_OUTPUT : current;
       const tail = appendTerminalOutput(previous, chunk);
+      if (finished.has(key)) {
+        setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
+        return wakeAll(key, chunk, replace);
+      }
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
         // Eviction invalidates viewers' state; resync on their next frame.
         for (const subscriber of subscribers.get(oldest) ?? []) {

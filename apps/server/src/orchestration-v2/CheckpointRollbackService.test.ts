@@ -594,6 +594,7 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
 const seedRollbackHistory = Effect.fnUntraced(function* (
   provider: "codex" | "vibe" = "codex",
   rewind: Effect.Effect<void> = Effect.void,
+  restoreFiles: Effect.Effect<void, CheckpointService.CheckpointRestoreError> = Effect.void,
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const now = yield* DateTime.now;
@@ -859,11 +860,15 @@ const seedRollbackHistory = Effect.fnUntraced(function* (
         IdAllocator.layer,
         Layer.mock(CheckpointService.CheckpointServiceV2)({
           restore: ({ targets }) =>
-            Effect.sync(() => {
-              restored.push(
-                ...targets.map((target) => checkpointId(target.checkpoint.ordinalWithinScope)),
-              );
-            }),
+            restoreFiles.pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  restored.push(
+                    ...targets.map((target) => checkpointId(target.checkpoint.ordinalWithinScope)),
+                  );
+                }),
+              ),
+            ),
           deleteStaleRefs: ({ checkpoints }) =>
             Effect.suspend(() => cleanupLock.wait).pipe(
               Effect.andThen(
@@ -950,6 +955,44 @@ const layerProjections = ProjectionStore.layer.pipe(
 );
 
 it.layer(layerProjections)("rollback history reads", (it) => {
+  it.effect("commits a Vibe rewind when files fail to restore and only retries the files", () =>
+    Effect.gen(function* () {
+      let fails = true;
+      const history = yield* seedRollbackHistory(
+        "vibe",
+        Effect.void,
+        Effect.suspend(() =>
+          fails
+            ? Effect.fail(
+                new CheckpointService.CheckpointRestoreError({
+                  scopeId: CheckpointScopeId.make("rollback-history-root"),
+                  checkpointId: CheckpointId.make("rollback-history-checkpoint-2"),
+                  cause: "restore failed",
+                }),
+              )
+            : Effect.void,
+        ),
+      );
+      const error = yield* history.rollback(2).pipe(Effect.flip);
+      assert.include(error, {
+        _tag: "CheckpointRollbackExecutionError",
+        reason: "files-restore-failed-after-rewind",
+      });
+      assert.isTrue(
+        history.committed.some(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === history.runId(3) &&
+            event.payload.status === "rolled_back",
+        ),
+      );
+      fails = false;
+      yield* history.rollback(2);
+      assert.lengthOf(history.rollbackCounts, 1);
+      assert.deepEqual(history.restored, [history.checkpointId(2)]);
+    }),
+  );
+
   it.effect("commits an in-flight Vibe rewind after the caller is interrupted", () =>
     Effect.gen(function* () {
       const sent = yield* Deferred.make<void>();

@@ -91,7 +91,19 @@ describe("VibeAppServerClient over in-memory stdio", () => {
         const protocol = yield* VibeProtocol.makeVibeAppServerProtocol({
           stdio,
           maxFrameChars: 80,
+          onRequest: ({ method }) => Effect.succeed(method === "zero" ? 0 : undefined),
         });
+        for (const [method, result] of [
+          ["zero", 0],
+          ["void", null],
+        ] as const) {
+          yield* serverLine(input, { jsonrpc: "2.0", id: 5, method });
+          expect(VibeProtocol.parseJsonRpcLine(yield* Queue.take(output))).toEqual({
+            jsonrpc: "2.0",
+            id: 5,
+            result,
+          });
+        }
         const complete = yield* Effect.forkScoped(protocol.request("complete"));
         const request = VibeProtocol.parseJsonRpcLine(yield* Queue.take(output));
         if (!request || !VibeProtocol.isJsonRpcRequest(request)) throw new Error("Missing request");
