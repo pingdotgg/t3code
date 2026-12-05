@@ -131,7 +131,9 @@ import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineTex
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import { getTimelinePageScrollKey } from "./chat/pageScrollController";
+import { BlocksIcon } from "lucide-react";
 import { ContextChip } from "./ContextChip";
+import { ContextChipShell } from "./contextChipParts";
 import {
   ComposerContextActionsContext,
   ComposerContextReferenceChip,
@@ -394,6 +396,39 @@ const ComposerModelExtension = Node.create({
   },
   addNodeView() {
     return ReactNodeViewRenderer(ComposerModelNodeView);
+  },
+});
+
+function ComposerPluginNodeView({ node }: NodeViewProps) {
+  return (
+    <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
+      <ContextChipShell
+        kind="mention"
+        icon={<BlocksIcon aria-hidden="true" />}
+        label={String(node.attrs.name)}
+        title={String(node.attrs.id)}
+      />
+    </NodeViewWrapper>
+  );
+}
+
+const ComposerPluginExtension = Node.create({
+  name: "composer-plugin",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return { name: { default: "" }, id: { default: "" }, source: { default: "" } };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-composer-plugin]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["span", { "data-composer-plugin": "", ...HTMLAttributes }];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(ComposerPluginNodeView);
   },
 });
 
@@ -886,6 +921,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerMentionExtension,
     ComposerSkillExtension,
     ComposerModelExtension,
+    ComposerPluginExtension,
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
@@ -1490,6 +1526,7 @@ function ComposerPromptEditorTiptapInner(
           const tokens = literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`);
           const isChip = (token: (typeof tokens)[number] | undefined) =>
             token?.type === "mention" ||
+            token?.type === "plugin" ||
             (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
             (token?.type === "model" && isKnownModel(token.instanceId, token.model));
           const lastToken = tokens.at(-1);

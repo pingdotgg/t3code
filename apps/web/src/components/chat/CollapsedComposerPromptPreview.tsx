@@ -4,6 +4,7 @@ import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { fileDisplayName } from "@t3tools/shared/path";
 import {
+  BlocksIcon,
   CircleDashedIcon,
   ImageIcon,
   MessageCircleIcon,
@@ -74,6 +75,15 @@ export function CollapsedComposerPromptPreview(props: {
       // The editor's model chip is a popover trigger, which cannot nest in the row's button.
       case "model":
         return segment.source;
+      case "plugin":
+        return (
+          <ContextChipShell
+            key={key}
+            kind="mention"
+            icon={<BlocksIcon aria-hidden="true" />}
+            label={segment.name}
+          />
+        );
       case "citation":
         return (
           <ContextChip key={key} kind="citation">

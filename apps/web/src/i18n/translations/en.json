@@ -3542,7 +3542,7 @@
   "a4f8a7db663bbc79": "Code language: {language}",
   "249192edde7f4932": "Search languages",
   "71d8b593668d2106": "No matching languages.",
-  "326bc17df66a7f05": "Files and folders",
+  "d384fcf737bd3c54": "Mentions",
   "13087312bc6a0b45": "Pull requests",
   "0e83c3bf28f8958e": "Commands",
   "75d18dac06f4f037": "Skills",
@@ -13143,5 +13143,7 @@
   "035b0115bf807d00": "Move up",
   "2b6c4d8b81e325b5": "Move down",
   "63c9c5d51a923eee": "All conversations",
-  "a7133a04c11b724c": "All conversations in {project}"
+  "a7133a04c11b724c": "All conversations in {project}",
+  "8e96e844c031d3e0": "Plugin",
+  "4532ebb7ce1d3257": "No matching mentions."
 }

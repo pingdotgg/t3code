@@ -1,3 +1,4 @@
+import { matchComposerPluginMentions } from "@t3tools/shared/composerTrigger";
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
@@ -3798,8 +3799,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           >,
         ) {
           const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
+          const prompt = turnInput.message.text;
+          const mentions = new Map<string, string>();
+          let cursor = 0;
+          let promptText = "";
+          for (const mention of matchComposerPluginMentions(prompt)) {
+            promptText += prompt.slice(cursor, mention.start) + "@" + mention.name;
+            cursor = mention.end;
+            if (!mentions.has(mention.id)) mentions.set(mention.id, mention.name);
+          }
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: codexSkillMentionText(turnInput.message.text),
+            text: codexSkillMentionText(promptText + prompt.slice(cursor)),
             attachments: turnInput.message.attachments,
             resolveExtractedTextPath: (path) =>
               DocumentText.resolveExtractedTextPath(path).pipe(
@@ -3813,6 +3823,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               type: "text",
               text,
             });
+          }
+          for (const [id, name] of mentions) {
+            inputItems.push({ type: "mention", name, path: "plugin://" + id });
           }
           const attachmentItems = yield* Effect.forEach(
             turnInput.message.attachments.filter(isProviderNativeImageAttachment),

@@ -7,6 +7,7 @@ import type {
   EnvironmentMachineKind,
   PullRequestContextMetadata,
   ScopedThreadRef,
+  ServerProviderPlugin,
   ServerProviderSkill,
   ServerProviderSlashCommand,
 } from "@t3tools/contracts";
@@ -79,6 +80,13 @@ export type ComposerCommandItem =
     }
   | {
       readonly id: string;
+      readonly type: "plugin";
+      readonly plugin: ServerProviderPlugin;
+      readonly label: string;
+      readonly description: string;
+    }
+  | {
+      readonly id: string;
       readonly type: "model";
       readonly option: ModelOption;
       readonly label: string;
@@ -127,6 +135,8 @@ function itemIcon(item: ComposerCommandItem): AppSymbolName | null {
     case "slash-command":
     case "provider-slash-command":
       return "terminal";
+    case "plugin":
+      return "square.grid.2x2";
     case "skill":
       return SKILL_SOURCE_SYMBOL_BY_KIND[resolveProviderSkillSourceKind(item.skill)];
     case "path":

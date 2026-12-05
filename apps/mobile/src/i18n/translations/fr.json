@@ -5533,5 +5533,6 @@
   "da143293b2d69fad": "Temps des agents",
   "5b2b9f7296cddea8": "Blocs",
   "980ced59ef134a1a": "Aucun travail d’agent ce jour-là.",
-  "6e84ecf5a4e51f07": "{count, plural, one {Au moins {count} fil} other {Au moins {count} fils}}"
+  "6e84ecf5a4e51f07": "{count, plural, one {Au moins {count} fil} other {Au moins {count} fils}}",
+  "8e96e844c031d3e0": "Plugin"
 }
