@@ -105,10 +105,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const remaining = (yield* sessions.listActive()).map((session) => session.sessionId);
         assert.notInclude(remaining, phone.sessionId);
         assert.notInclude(remaining, startupPhone.sessionId);
-        assert.isFalse(
-          remaining.includes(remoteMcp.sessionId),
-          "remote MCP session remains active",
-        );
+        assert.notInclude(remaining, remoteMcp.sessionId);
         assert.include(remaining, localMcp.sessionId);
         assert.include(remaining, startupBrowser.sessionId);
         assert.include(remaining, bot.sessionId);
