@@ -103,7 +103,9 @@ export function PullRequestThreadDialog({
   );
   // A pasted URL on another forge's public host (a TanStack Source PR in a GitHub checkout) is
   // resolved by that forge, as the server does.
-  const referenceForge = sourceControlClients.parseChangeRequestUrl(reference.trim());
+  const referenceForge = sourceControlClients.parseChangeRequestUrl(
+    parsePullRequestReference(reference) ?? "",
+  );
   const sourceControlPresentation =
     referenceForge !== null &&
     referenceForge.definition.publicHost === referenceForge.link.host &&
