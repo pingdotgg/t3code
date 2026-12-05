@@ -17,6 +17,9 @@ const app = "apps/mobile-nitro";
 const sharedInputs = [
   `${app}/app.json`,
   `${app}/Modules`,
+  // A Debug app draws imported SVGs from the resources its build packaged, by content hash.
+  // The dev server sends bitmaps and fonts itself.
+  `:(glob)${app}/src/**/*.svg`,
   "patches/nitro-*",
   // Modules/T3Markdown/scripts/vendor.sh unpacks these into the module.
   "apps/mobile/deps/react-native-enriched-markdown-*",

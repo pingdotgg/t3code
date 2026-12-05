@@ -47,7 +47,11 @@ it("changes only for the platform whose native inputs changed", () => {
     assert.deepStrictEqual(both(), [iosEdited, android], "a module's iOS source");
 
     write("apps/mobile/modules/terminal/Terminal.swift", "two");
-    assert.notStrictEqual(nativeFingerprint("android", repo), android, "a linked source");
+    const androidLinked = nativeFingerprint("android", repo);
+    assert.notStrictEqual(androidLinked, android, "a linked source");
+
+    write("apps/mobile-nitro/src/ui/icons/send.svg", "<svg/>");
+    assert.notStrictEqual(nativeFingerprint("android", repo), androidLinked, "an imported SVG");
 
     write("apps/mobile-nitro/Modules/Kit/src/Kit.nitro.ts", "two");
     write("pnpm-lock.yaml", "nitro-ui-core@0.4.0\neffect@4.3.0\n");
