@@ -238,7 +238,7 @@ function registerWorkspaceFocusCommands(router: AnyRouter): () => void {
 }
 
 // Escape leaves the pull requests or issues page when no scope (a selection, a dialog,
-// a drag) claimed it, so it observes after every other scope.
+// a drag) claimed it, so it observes after every other scope. The Workflows inbox owns its Esc.
 function registerPullRequestsEscapeCommand(router: AnyRouter): () => void {
   return registerCommands(
     {},
@@ -247,19 +247,14 @@ function registerPullRequestsEscapeCommand(router: AnyRouter): () => void {
         if (consumed || event.repeat || event.isComposing || event.key !== "Escape") return;
         const page = router.state.location.pathname;
         if (
-          (page !== "/pull-requests" && page !== "/issues" && page !== "/workflows") ||
+          (page !== "/pull-requests" && page !== "/issues") ||
           isCommandPaletteOpen() ||
           isModalDialogOpen() ||
           isLayoutDragActive()
         )
           return;
         const focusedKind = selectFocusedTab(useLayoutStore.getState().layout)?.content.kind;
-        if (
-          focusedKind !== "pull-requests" &&
-          focusedKind !== "issues" &&
-          focusedKind !== "workflows"
-        )
-          return;
+        if (focusedKind !== "pull-requests" && focusedKind !== "issues") return;
         event.preventDefault();
         const activeElement = document.activeElement;
         if (activeElement instanceof HTMLElement) activeElement.blur();
