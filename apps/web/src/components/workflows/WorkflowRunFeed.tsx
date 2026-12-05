@@ -1972,12 +1972,12 @@ function DecisionLink({
 }) {
   const view = readWorkflowQuestion(question);
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2">
-      <span className={cn("text-xs font-medium", WORKFLOW_TONE_CLASS.input)}>
+    <div className="surface-tint [--surface-tint:var(--warning)] flex flex-wrap items-center gap-x-3 gap-y-1 rounded-card px-3 py-2">
+      <span className={cn("text-meta", WORKFLOW_TONE_CLASS.input)}>
         <T context="the workflow run waits on a person">Needs you</T>
       </span>
-      <span className="min-w-0 flex-1 truncate text-sm">{view.title}</span>
-      <span className="text-xs text-muted-foreground">
+      <span className="min-w-0 flex-1 truncate text-body">{view.title}</span>
+      <span className="text-meta text-muted-foreground">
         <RelativeLabel value={question.askedAt} />
       </span>
       <Button size="xs" onClick={() => onDecide(question)}>
