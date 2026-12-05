@@ -29,14 +29,11 @@ import * as SqlError from "effect/sql/SqlError";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
-  CHATGPT_USAGE_LIMIT_CODE,
-  CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
-} from "@t3tools/shared/usageLimits";
-import {
   ProviderTurnAnalytics,
   type ProviderTurnAnalyticsContext,
 } from "../telemetry/ProviderUsageAnalytics.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
@@ -241,11 +238,6 @@ function compactUndefined<T extends Record<string, unknown>>(record: T): T {
 }
 
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
-
-const SHARING_CAP_CODES = new Set<string>([
-  CHATGPT_USAGE_LIMIT_CODE,
-  CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
-]);
 
 /** Waits before retrying a usage limit that reported no reset, by consecutive limited resumes. */
 const USAGE_LIMIT_BACKOFF = [
@@ -772,7 +764,7 @@ export const layer: Layer.Layer<
               const resetAt =
                 hubResetAt ??
                 (unreset &&
-                !SHARING_CAP_CODES.has(reported.code ?? "") &&
+                classifyCodexManagedError(reported.code ?? "")?.usageLimit !== true &&
                 (yield* usageLimitResets.autoResume)
                   ? yield* usageLimitBackoffResetAt(input.threadId, input.runId, occurredAt)
                   : null);

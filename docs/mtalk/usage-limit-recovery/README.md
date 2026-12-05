@@ -27,6 +27,8 @@ A recovery ladder in the provider-event ingestor, for any `usage_limit` failure 
 
 The time is decided when the turn fails: turning Auto-resume on later does not reach a thread that already failed without a reset, and a guess stored while it was on stays after it is turned off.
 
+Cancelling auto-resume on one thread leaves its guessed time in place, so its banner then reads "Resets <time>". A guessed time also holds an automatic queued start for that provider after another provider has run in the thread, until the user sends or resumes. Marking guessed times in the contract would fix both and is left for a UI follow-up.
+
 A hub cooldown is used as reported, without the backoff, because it is the hub's own retry time; a hub that keeps reporting very short cooldowns gets retried about that often.
 
 A cooldown that ends within 10 seconds is pushed to 10 seconds out: the failed run is stamped complete after the lookup, and a reset at or before that stamp would never arm.

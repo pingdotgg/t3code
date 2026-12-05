@@ -594,6 +594,19 @@ it.each([
     expected: at(2),
   },
   {
+    name: "an expired refusal no longer marks the account refused",
+    cooldowns: [[{ ...cooling(at(-1)), http_status: 403 }], [cooling(at(2))]],
+    expected: null,
+  },
+  {
+    name: "a thinking-suffix selection matches the hub's base model key",
+    model: "gpt-5.2(high)",
+    drivers: ["codex", "codex"],
+    driver: "codex",
+    cooldowns: [[cooling(at(0.5), "gpt-5.2")], [cooling(at(2))]],
+    expected: at(0.5),
+  },
+  {
     name: "a pool refused only for payment or permission has no reset",
     cooldowns: [
       [{ ...cooling(at(0.5)), http_status: 402 }],
@@ -617,7 +630,7 @@ it.each([
     cooldowns: [[cooling(at(1))], [cooling(at(2))], []],
     expected: at(1),
   },
-])("hub pool cooldown reset: $name", ({ cooldowns, drivers, model, expected }) => {
+])("hub pool cooldown reset: $name", ({ cooldowns, drivers, driver, model, expected }) => {
   const snapshot = hub(
     (drivers ?? ["claudeAgent", "claudeAgent"]).map((driver) => ({ driver, windows: [] })),
   );
@@ -629,7 +642,7 @@ it.each([
           cooldowns: new Map(cooldowns.map((list, index) => [`account-${index}`, list])),
         },
       ],
-      ProviderDriverKind.make("claudeAgent"),
+      ProviderDriverKind.make(driver ?? "claudeAgent"),
       model ?? "claude-fable-5-2",
       NOW,
     ),

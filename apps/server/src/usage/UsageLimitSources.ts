@@ -417,7 +417,12 @@ export function hubPoolCooldownResetAt(
             (cooldown.model_key === full || cooldown.model_key === base)),
       );
       // A refused credential stays refused after its cooldown, so it is not the one that recovers.
-      if (blocking.some((cooldown) => REFUSED_STATUSES.has(cooldown.http_status ?? 0))) continue;
+      const refused = blocking.some(
+        (cooldown) =>
+          REFUSED_STATUSES.has(cooldown.http_status ?? 0) &&
+          Date.parse(cooldown.retry_at ?? "") > now,
+      );
+      if (refused) continue;
       const retries = blocking.map((cooldown) => Date.parse(cooldown.retry_at ?? ""));
       if (retries.some((retry) => !Number.isFinite(retry))) return null;
       const freeAt = Math.max(...retries);
