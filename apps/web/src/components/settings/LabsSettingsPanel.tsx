@@ -45,6 +45,7 @@ export function LabsSettingsPanel() {
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <PromptSuggestionsRow />
+        <SenderContextRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
@@ -310,6 +311,31 @@ function PromptSuggestionsRow() {
             updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
           }
           aria-label={gt("Suggest next prompt")}
+        />
+      }
+    />
+  );
+}
+
+function SenderContextRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("sender-context-beta")}
+      settingKeys={["senderContextEnabled"]}
+      description={gt(
+        "Tell agents which device and connection sent each message so links work where you are, and show the sender in each message’s right-click menu.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["senderContextEnabled"]}
+          checked={settings.senderContextEnabled}
+          onCheckedChange={(checked) => updateSettings({ senderContextEnabled: Boolean(checked) })}
+          aria-label={gt("Share sender context with agents")}
         />
       }
     />

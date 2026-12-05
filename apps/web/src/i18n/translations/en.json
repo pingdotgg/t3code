@@ -13303,5 +13303,12 @@
   "987dc6b9898eff50": "Workflow run",
   "cc33fdbe7deb587e": "Select a run first",
   "e3588d60727537d6": "Could not move the queued message to the stash",
-  "4cc9772e657ae667": "The message is still queued."
+  "4cc9772e657ae667": "The message is still queued.",
+  "0d20ecceef34ea24": "Local",
+  "e982f27f454f2bb0": "Remote",
+  "a84134e3ce7da955": "Sent from {origin}",
+  "ccc3a8861c203e98": "Copy sender details",
+  "8b1e2960f897d19a": "Share sender context with agents",
+  "b41269bb74bee2b3": "Tell agents which device and connection sent each message so links work where you are, and show the sender in each message’s right-click menu.",
+  "a1b4b993d19f7b51": "beta sent from device client remote tailnet localhost origin right click context menu"
 }

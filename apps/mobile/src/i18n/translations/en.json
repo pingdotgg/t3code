@@ -5885,5 +5885,14 @@
   "f8cfb0a4af931a49": "Favorites",
   "47d674b1232b75b5": "{count, plural, =1 {Searched pull requests} other {Searched pull requests {count} times}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}",
+  "0d20ecceef34ea24": "Local",
+  "e982f27f454f2bb0": "Remote",
+  "a84134e3ce7da955": "Sent from {origin}",
+  "ccc3a8861c203e98": "Copy sender details",
+  "8b1e2960f897d19a": "Share sender context with agents",
+  "0a51639ec2dacea3": "Tell agents which device and connection sent each message so links work where you are, and show the sender in each message’s menu.",
+  "68ab8937f3a164ae": "sender context",
+  "04db6e6b608f708b": "sent from",
+  "a784c8fcc089c8ec": "Message sender details"
 }

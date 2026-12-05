@@ -27,6 +27,7 @@ import {
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
   withMessageSenderNote,
+  summarizeSentFrom,
 } from "./orchestrationV2.ts";
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
@@ -781,5 +782,34 @@ describe("withMessageSenderNote", () => {
     [{ createdBy: "agent", creationSource: "server" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
+  });
+});
+
+describe("summarizeSentFrom", () => {
+  it("shortens local, relay, and remote direct notes for UI menus", () => {
+    expect(
+      summarizeSentFrom(
+        "User sent this message from T3 Code desktop on macOS to this machine (Mainbook) at 127.0.0.1:3773. The user is at this machine, so localhost URLs work.",
+      ),
+    ).toEqual({
+      summary: "T3 Code desktop on macOS → Mainbook at 127.0.0.1:3773",
+      reach: "local",
+    });
+    expect(
+      summarizeSentFrom(
+        "User sent this message from T3 Code mobile on iOS (phone) to this machine (Mainbook) via T3 Connect. The user is remote, so localhost URLs will not work for them.",
+      ),
+    ).toEqual({
+      summary: "T3 Code mobile on iOS (phone) → Mainbook via T3 Connect",
+      reach: "remote",
+    });
+    expect(
+      summarizeSentFrom(
+        "User sent this message from a web browser on macOS to this machine at mainbook.example.ts.net:5733. The user is remote; use mainbook.example.ts.net instead of localhost in URLs for them.",
+      ),
+    ).toEqual({
+      summary: "Web browser on macOS at mainbook.example.ts.net:5733",
+      reach: "remote",
+    });
   });
 });

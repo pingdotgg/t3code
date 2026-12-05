@@ -13295,5 +13295,12 @@
   "987dc6b9898eff50": "Exécution du workflow",
   "cc33fdbe7deb587e": "Sélectionnez d’abord une exécution",
   "e3588d60727537d6": "Impossible de déplacer le message en file d’attente vers le stash",
-  "4cc9772e657ae667": "Le message est toujours en file d’attente."
+  "4cc9772e657ae667": "Le message est toujours en file d’attente.",
+  "0d20ecceef34ea24": "Local",
+  "e982f27f454f2bb0": "Distant",
+  "a84134e3ce7da955": "Envoyé depuis {origin}",
+  "ccc3a8861c203e98": "Copier les détails de l'expéditeur",
+  "8b1e2960f897d19a": "Partager le contexte d'envoi avec les agents",
+  "b41269bb74bee2b3": "Indique aux agents quel appareil et quelle connexion ont envoyé chaque message afin que les liens fonctionnent là où vous êtes, et affiche l'origine dans le menu contextuel de chaque message.",
+  "a1b4b993d19f7b51": "beta envoyé depuis appareil client distant tailnet localhost origine clic droit menu contextuel"
 }

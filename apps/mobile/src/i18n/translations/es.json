@@ -5877,5 +5877,14 @@
   "f8cfb0a4af931a49": "Favoritos",
   "47d674b1232b75b5": "{count, plural, =1 {Se buscaron pull requests} other {Se buscaron pull requests {count} veces}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}",
+  "0d20ecceef34ea24": "Local",
+  "e982f27f454f2bb0": "Remoto",
+  "a84134e3ce7da955": "Enviado desde {origin}",
+  "ccc3a8861c203e98": "Copiar detalles del remitente",
+  "8b1e2960f897d19a": "Compartir el contexto del remitente con los agentes",
+  "0a51639ec2dacea3": "Indica a los agentes desde qué dispositivo y conexión se envió cada mensaje para que los enlaces funcionen donde estás y muestra el origen en el menú de cada mensaje.",
+  "68ab8937f3a164ae": "contexto del remitente",
+  "04db6e6b608f708b": "enviado desde",
+  "a784c8fcc089c8ec": "Detalles del remitente del mensaje"
 }

@@ -732,6 +732,29 @@ export function withMessageSenderNote(
   return text === "" ? note : `${note}\n\n${text}`;
 }
 
+/** Shortens a server-stamped `sentFrom` prompt note for display in message menus. */
+export function summarizeSentFrom(sentFrom: string): {
+  readonly summary: string;
+  readonly reach: "local" | "remote" | undefined;
+} {
+  const trimmed = sentFrom.trim();
+  const reach: "local" | "remote" | undefined = trimmed.includes("The user is at this machine")
+    ? "local"
+    : trimmed.includes("The user is remote")
+      ? "remote"
+      : undefined;
+  const firstSentence = trimmed.split(". The user ", 1)[0]!.replace(/\.$/, "");
+  let summary = firstSentence
+    .replace(/^User sent this message from\s+/i, "")
+    .replace(/^a\s+(web browser|T3 Code client)\b/i, (_match, kind: string) =>
+      kind.toLowerCase() === "web browser" ? "Web browser" : kind,
+    )
+    .replace(/\s+to this machine \(([^)]+)\)/, " → $1")
+    .replace(/\s+to this machine\b/, "");
+  if (summary.length === 0) summary = trimmed;
+  return { summary, reach };
+}
+
 export type OrchestrationV2GoalCommand =
   | { readonly type: "show" }
   | { readonly type: "clear" }
@@ -1597,7 +1620,7 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   followsThreadSelection: Schema.optional(Schema.Literal(true)),
   senderThreadId: Schema.optional(ThreadId),
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
-  /** Server-stamped summary of the client connection that sent this message; stripped on wire. */
+  /** Server-stamped summary of the client connection that sent this message. */
   sentFrom: Schema.optional(TrimmedNonEmptyString),
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
   /**
@@ -2013,6 +2036,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     scheduledTaskId: Schema.optional(ScheduledTaskId),
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+    sentFrom: Schema.optional(TrimmedNonEmptyString),
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
     freshContext: OrchestrationV2Run.fields.freshContext,
@@ -2932,6 +2956,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     scheduledTaskId: Schema.optional(ScheduledTaskId),
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+    sentFrom: Schema.optional(TrimmedNonEmptyString),
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
     freshContext: OrchestrationV2Run.fields.freshContext,

@@ -1737,8 +1737,15 @@ export const layerWsRpc = (
       const resolveMessageSentFrom =
         clientSentFrom === undefined
           ? Effect.undefined
-          : serverEnvironment.getDescriptor.pipe(
-              Effect.map(({ label }) => formatClientSentFrom(clientSentFrom, label)),
+          : serverSettings.getSettings.pipe(
+              Effect.flatMap((settings) =>
+                settings.senderContextEnabled
+                  ? serverEnvironment.getDescriptor.pipe(
+                      Effect.map(({ label }) => formatClientSentFrom(clientSentFrom, label)),
+                    )
+                  : Effect.undefined,
+              ),
+              Effect.orElseSucceed(() => undefined),
             );
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());

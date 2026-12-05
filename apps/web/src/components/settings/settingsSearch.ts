@@ -604,6 +604,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta tab autocomplete predict next message claude codex ghost text")],
   },
   {
+    id: "sender-context-beta",
+    title: msg("Share sender context with agents"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [
+      msg("beta sent from device client remote tailnet localhost origin right click context menu"),
+    ],
+  },
+  {
     id: "simlock-hosts",
     title: msg("Simlock device hosts (alpha)"),
     to: "/settings/labs",

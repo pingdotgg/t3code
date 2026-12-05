@@ -13303,5 +13303,12 @@
   "987dc6b9898eff50": "Uruchomienie przepływu pracy",
   "cc33fdbe7deb587e": "Najpierw wybierz uruchomienie",
   "e3588d60727537d6": "Nie udało się przenieść wiadomości z kolejki do schowka",
-  "4cc9772e657ae667": "Wiadomość nadal jest w kolejce."
+  "4cc9772e657ae667": "Wiadomość nadal jest w kolejce.",
+  "0d20ecceef34ea24": "Lokalnie",
+  "e982f27f454f2bb0": "Zdalnie",
+  "a84134e3ce7da955": "Wysłano z {origin}",
+  "ccc3a8861c203e98": "Kopiuj szczegóły nadawcy",
+  "8b1e2960f897d19a": "Udostępniaj agentom kontekst nadawcy",
+  "b41269bb74bee2b3": "Informuje agentów, z jakiego urządzenia i połączenia wysłano każdą wiadomość, aby linki działały tam, gdzie jesteś, i pokazuje nadawcę w menu kontekstowym wiadomości.",
+  "a1b4b993d19f7b51": "beta wysłano z urządzenie klient zdalny tailnet localhost źródło prawy przycisk menu kontekstowe"
 }

@@ -5883,5 +5883,14 @@
   "f8cfb0a4af931a49": "Favoriten",
   "47d674b1232b75b5": "{count, plural, =1 {Pull Requests gesucht} other {{count}-mal nach Pull Requests gesucht}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Versucht, nach Pull Requests zu suchen} other {{count}-mal versucht, nach Pull Requests zu suchen}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}",
+  "0d20ecceef34ea24": "Lokal",
+  "e982f27f454f2bb0": "Remote",
+  "a84134e3ce7da955": "Gesendet von {origin}",
+  "ccc3a8861c203e98": "Absenderdetails kopieren",
+  "8b1e2960f897d19a": "Absenderkontext mit Agents teilen",
+  "0a51639ec2dacea3": "Teilt Agents mit, über welches Gerät und welche Verbindung jede Nachricht gesendet wurde, damit Links dort funktionieren, wo du bist, und zeigt den Absender im Menü jeder Nachricht an.",
+  "68ab8937f3a164ae": "Absenderkontext",
+  "04db6e6b608f708b": "gesendet von",
+  "a784c8fcc089c8ec": "Nachrichten-Absenderdetails"
 }

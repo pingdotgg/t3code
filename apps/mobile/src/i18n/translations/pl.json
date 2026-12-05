@@ -5885,5 +5885,14 @@
   "f8cfb0a4af931a49": "Ulubione",
   "47d674b1232b75b5": "{count, plural, =1 {Wyszukano pull requesty} other {Wyszukano pull requesty {count} razy}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
+  "0d20ecceef34ea24": "Lokalnie",
+  "e982f27f454f2bb0": "Zdalnie",
+  "a84134e3ce7da955": "Wysłano z {origin}",
+  "ccc3a8861c203e98": "Kopiuj szczegóły nadawcy",
+  "8b1e2960f897d19a": "Udostępniaj agentom kontekst nadawcy",
+  "0a51639ec2dacea3": "Informuje agentów, z jakiego urządzenia i połączenia wysłano każdą wiadomość, aby linki działały tam, gdzie jesteś, i pokazuje nadawcę w menu wiadomości.",
+  "68ab8937f3a164ae": "kontekst nadawcy",
+  "04db6e6b608f708b": "wysłano z",
+  "a784c8fcc089c8ec": "Szczegóły nadawcy wiadomości"
 }

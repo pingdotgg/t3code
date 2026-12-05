@@ -84,6 +84,7 @@ import {
   type RunId,
   type ScheduledTaskId,
   type ScopedThreadRef,
+  summarizeSentFrom,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -103,6 +104,7 @@ import {
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { codexArtifactTemplatePresentationLabel } from "@t3tools/shared/codexArtifactTemplatesCopy";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -477,6 +479,51 @@ function UserMessageCopyButton(props: {
       shouldOpenOnLongPress
     >
       {button}
+    </Menu>
+  );
+}
+
+function UserMessageSentFromButton(props: {
+  readonly sentFrom: string;
+  readonly tintColor: ColorValue;
+}) {
+  const gt = useGT();
+  const { summary, reach } = summarizeSentFrom(props.sentFrom);
+  const reachLabel =
+    reach === "local"
+      ? gt("Local", { $context: "connection reachability, user is at this machine" })
+      : reach === "remote"
+        ? gt("Remote", { $context: "connection reachability, user is on another device" })
+        : undefined;
+  return (
+    <Menu
+      actions={[
+        {
+          id: "sent-from",
+          title: gt("Sent from {origin}", { origin: summary }),
+          ...(reachLabel === undefined ? {} : { subtitle: reachLabel }),
+          attributes: { disabled: true },
+        },
+        {
+          id: "copy-sent-from",
+          title: gt("Copy sender details"),
+          image: Platform.select({ ios: "doc.on.doc" }),
+        },
+      ]}
+      onPressAction={({ nativeEvent }) => {
+        if (nativeEvent.event === "copy-sent-from") {
+          void tryCopyTextWithHaptic(props.sentFrom, { target: "sender details" });
+        }
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt("Message sender details")}
+        hitSlop={8}
+        className="size-7 items-center justify-center"
+      >
+        <SymbolView name="info.circle" size={14} tintColor={props.tintColor} />
+      </Pressable>
     </Menu>
   );
 }
@@ -2720,6 +2767,12 @@ function renderFeedEntry(
                 >
                   <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
                 </Pressable>
+              ) : null}
+              {message.sentFrom !== undefined ? (
+                <UserMessageSentFromButton
+                  sentFrom={message.sentFrom}
+                  tintColor={iconSubtleColor}
+                />
               ) : null}
               {presentation.text.trim().length > 0 ? (
                 <UserMessageCopyButton
