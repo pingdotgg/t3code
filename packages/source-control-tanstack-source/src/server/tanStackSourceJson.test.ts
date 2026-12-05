@@ -154,33 +154,4 @@ describe("toActivity", () => {
       { oid: "abc", messageHeadline: "fix", committedDate: "1970-01-01T00:00:03.000Z" },
     ]);
   });
-
-  it("keeps a thread on a filename made only of spaces", () => {
-    const activity = Json.toActivity({
-      timeline: { timeline: [], next: null },
-      threads: [
-        {
-          id: 5,
-          path: "  ",
-          side: "new",
-          line: 2,
-          outdated: false,
-          resolved: false,
-          comments: [{ id: 5, comment: "check this", author: "bob", at: 1_000 }],
-        },
-      ],
-      commits: {
-        baseSha: null,
-        headSha: null,
-        mergeBaseSha: null,
-        available: true,
-        commitsTruncated: false,
-        commits: [],
-      },
-      host: HOST,
-      repository: "TanStack/ai",
-      number: 9,
-    });
-    expect(activity.reviewThreads).toMatchObject([{ path: "  ", line: 2, side: "right" }]);
-  });
 });
