@@ -23,6 +23,7 @@ import { flushSync } from "react-dom";
 import { cn } from "~/lib/utils";
 import { usePullRequestFilterOptions } from "~/state/pullRequests";
 import { useDebouncedValue } from "~/state/queries";
+import { markdownProseDirection } from "~/textDirection";
 
 import { Popover, PopoverPopup } from "../ui/popover";
 import { Textarea, type TextareaProps } from "../ui/textarea";
@@ -220,6 +221,7 @@ export function PullRequestMarkdownTextarea({
   return (
     <>
       <Textarea
+        dir={markdownProseDirection(value)}
         {...props}
         ref={(node) => {
           setElement(node);
@@ -257,7 +259,8 @@ export function PullRequestMarkdownTextarea({
                 return true;
               }
               if (candidates.length === 0) return false;
-              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              const plain = !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
+              if ((event.key === "ArrowDown" || event.key === "ArrowUp") && plain) {
                 const step = event.key === "ArrowDown" ? 1 : -1;
                 setHighlight({
                   query: trigger.query,
@@ -265,7 +268,6 @@ export function PullRequestMarkdownTextarea({
                 });
                 return true;
               }
-              const plain = !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
               if ((event.key === "Enter" || event.key === "Tab") && plain && active) {
                 select(active);
                 return true;

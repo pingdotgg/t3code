@@ -1,5 +1,8 @@
 import {
   type EnvironmentId,
+  isMovedThreadId,
+  linkOriginIsFenced,
+  type OrchestrationV2ThreadShell,
   type PeerLinkSummary,
   type PeerLinkThreadInput,
   WS_METHODS,
@@ -7,6 +10,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -19,7 +23,7 @@ import { request, subscribe } from "../rpc/client.ts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
-  createEnvironmentSubscriptionAtomFamily,
+  followStreamInEnvironment,
 } from "./runtime.ts";
 
 /** The environment a client reads through, and the linked environment's thread it reads. */
@@ -54,16 +58,6 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
       registry.refresh(list({ environmentId, input: {} }));
       registry.refresh(names({ environmentId, input: {} }));
     });
-  const threadStream = createEnvironmentSubscriptionAtomFamily(runtime, {
-    label: "environment-data:peer-links:thread-stream",
-    idleTtlMs: 0,
-    subscribe: (input: PeerLinkThreadInput) =>
-      followLinkedThread({
-        items: subscribe(WS_METHODS.peerLinksSubscribeThread, input),
-        historyPage: (cursor) =>
-          request(WS_METHODS.peerLinksThreadHistoryPage, { ...input, cursor }),
-      }),
-  });
   /**
    * What a view of the thread last showed. It outlives the subscription for a while, so coming
    * back to the view shows the thread at once while the stream starts again.
@@ -79,19 +73,54 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
    * last reader, which closes the stream at the linked environment too.
    */
   const threadView = Atom.family((key: string) => {
-    const stream = threadStream(JSON.parse(key) as LinkedThreadViewTarget);
-    return Atom.make((get) => {
-      const live = get(stream);
-      if (AsyncResult.isSuccess(live)) {
-        const kept = lastThreadView(key);
-        get.set(kept, keepLinkedThreadView(get.once(kept), live.value));
-      }
-      return live;
-    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:peer-links:thread-view:${key}`));
+    const { environmentId, input } = JSON.parse(key) as LinkedThreadViewTarget;
+    const kept = lastThreadView(key);
+    const stream = runtime
+      .atom(({ registry }) =>
+        followStreamInEnvironment(
+          environmentId,
+          Stream.suspend(() =>
+            followLinkedThread({
+              items: subscribe(WS_METHODS.peerLinksSubscribeThread, input),
+              historyPage: (cursor) =>
+                request(WS_METHODS.peerLinksThreadHistoryPage, { ...input, cursor }),
+              previous: registry.get(kept),
+            }),
+          ),
+        ),
+      )
+      .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:peer-links:thread-stream:${key}`));
+    return Atom.readable(
+      (get) => {
+        const live = get(stream);
+        if (AsyncResult.isSuccess(live)) {
+          get.set(kept, keepLinkedThreadView(get.once(kept), live.value));
+        }
+        return live;
+      },
+      (refresh) => refresh(stream),
+    ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:peer-links:thread-view:${key}`));
   });
   return {
     list,
     names,
+    /**
+     * Rereads `environmentId`'s link names when they lack one of `wanted`, however fresh they
+     * are. Links made elsewhere (the CLI, another client, a batch) are not pushed, so a reader
+     * that meets a machine the names lack asks once more; a read under way already answers it.
+     */
+    refreshNamesLacking: (
+      registry: AtomRegistry.AtomRegistry,
+      environmentId: EnvironmentId,
+      wanted: ReadonlyArray<EnvironmentId>,
+    ) => {
+      const atom = names({ environmentId, input: {} });
+      const result = registry.get(atom);
+      if (!AsyncResult.isSuccess(result) || result.waiting) return;
+      const known = new Set(result.value.links.map((link) => link.environmentId));
+      if (wanted.every((id) => known.has(id))) return;
+      registry.refresh(atom);
+    },
     link: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:peer-links:link",
       tag: WS_METHODS.peerLinksLink,
@@ -142,6 +171,99 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
     }),
   };
 }
+
+/** Moving threads to linked environments, as one environment's server does it. */
+export function createThreadHandoffEnvironmentAtoms<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+) {
+  const sameThread = {
+    mode: "singleFlight" as const,
+    key: (target: {
+      readonly environmentId: EnvironmentId;
+      readonly input: { threadId: string };
+    }) => JSON.stringify([target.environmentId, target.input.threadId]),
+  };
+  const adopt = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:thread-handoff:adopt",
+    tag: WS_METHODS.threadHandoffAdopt,
+    concurrency: sameThread,
+  });
+  return {
+    adopt,
+    options: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:thread-handoff:options",
+      tag: WS_METHODS.threadHandoffOptions,
+      // Each read asks every linked environment for a matching project.
+      staleTimeMs: 15_000,
+    }),
+    start: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:thread-handoff:start",
+      tag: WS_METHODS.threadHandoffStart,
+      concurrency: sameThread,
+      // The user who moved the thread makes it theirs where it landed, when this client has
+      // its own connection there. Otherwise the thread offers that itself once they open it.
+      onSuccess: (_target, registry, moved) =>
+        moved.state === "departed"
+          ? adopt
+              .run(registry, {
+                environmentId: moved.environmentId,
+                input: { threadId: moved.threadId },
+              })
+              .pipe(Effect.ignore)
+          : Effect.void,
+    }),
+    cancel: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:thread-handoff:cancel",
+      tag: WS_METHODS.threadHandoffCancel,
+      concurrency: sameThread,
+    }),
+  };
+}
+
+type ThreadHandoff = NonNullable<OrchestrationV2ThreadShell["handoff"]>;
+
+/**
+ * Whether a thread was moved here over a link below full access and nobody here has taken it
+ * over yet: its agent may still change only what that link started.
+ */
+export const threadAwaitsAdoption = (thread: {
+  readonly id: string;
+  readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"] | null;
+}): boolean =>
+  isMovedThreadId(thread.id) && thread.linkOrigin != null && linkOriginIsFenced(thread.linkOrigin);
+
+/** A thread can start a move unless one is waiting, under way or done. */
+export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>
+  handoff == null || handoff.state === "failed";
+
+/**
+ * The machine a move starts on before the user picks: `preferred` while it can take the thread,
+ * else the only one that can. Several with no preference leave the choice blank.
+ */
+export const defaultHandoffTarget = <
+  Option extends {
+    readonly environmentId: EnvironmentId;
+    readonly reason: string | null;
+    readonly projectSelectionRequired?: boolean;
+  },
+>(
+  options: ReadonlyArray<Option>,
+  preferred: EnvironmentId | null | undefined,
+): Option | undefined => {
+  const movable = options.filter(
+    (option) => option.reason === null || option.projectSelectionRequired,
+  );
+  return (
+    movable.find((option) => option.environmentId === preferred) ??
+    (movable.length === 1 ? movable[0] : undefined)
+  );
+};
+
+/** The copy left behind takes no messages once the move is under way. */
+export const threadHandoffClosesComposer = (
+  handoff: ThreadHandoff | null | undefined,
+): handoff is Extract<ThreadHandoff, { state: "departing" | "departed" }> =>
+  handoff?.state === "departing" || handoff?.state === "departed";
 
 const EXPIRY_WARNING_DAYS = 5;
 
