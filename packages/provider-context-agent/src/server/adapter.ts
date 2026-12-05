@@ -40,6 +40,7 @@ import {
   CONTEXT_AGENT_DEFAULT_MODEL_SLUG,
   CONTEXT_AGENT_DRIVER_KIND,
   CONTEXT_AGENT_EFFORT_CONFIG_ID,
+  contextAgentModeForPolicy,
   makeContextAgentAcpRuntime,
 } from "./acpSupport.ts";
 import {
@@ -86,22 +87,17 @@ const postModelSelection = Effect.fn("contextAgent.postModelSelection")(function
 });
 
 /**
- * Posts the thread's model selection to the engine session. A slug the engine
- * does not list (and "default") posts `null`, so the session follows the
- * model the app itself has selected.
+ * The engine selection a thread's model stands for. A slug the engine does not list (and
+ * "default") is none, so the session follows the model the app itself has selected.
  */
-const applyContextAgentModelSelection = Effect.fn("applyContextAgentModelSelection")(function* (
+const engineSelectionFor = Effect.fn("contextAgent.engineSelectionFor")(function* (
   options: ContextAgentAdapterV2Options,
-  sessionId: string,
   modelSelection: ModelSelection,
-): Effect.fn.Return<string | undefined, EffectAcpErrors.AcpError> {
+) {
   const requested = modelSelection.model.trim();
   const isDefault = requested.length === 0 || requested === CONTEXT_AGENT_DEFAULT_MODEL_SLUG;
   const entry = isDefault ? undefined : (yield* options.engineCatalog()).get(requested);
-  if (entry === undefined) {
-    yield* postModelSelection(options, sessionId, { model: null });
-    return undefined;
-  }
+  if (entry === undefined) return null;
   const requestedEffort = getModelSelectionStringOptionValue(
     modelSelection,
     CONTEXT_AGENT_EFFORT_CONFIG_ID,
@@ -111,19 +107,25 @@ const applyContextAgentModelSelection = Effect.fn("applyContextAgentModelSelecti
     requestedEffort !== undefined && entry.supportedReasoningEfforts.includes(requestedEffort)
       ? requestedEffort
       : (entry.defaultReasoningEffort ?? entry.supportedReasoningEfforts[0]);
-  if (effort === undefined) {
-    yield* postModelSelection(options, sessionId, { model: null });
-    return undefined;
-  }
-  yield* postModelSelection(options, sessionId, {
-    model: {
-      provider: entry.provider,
-      model: entry.model,
-      reasoningEffort: effort,
-      ...(entry.account === undefined ? {} : { account: entry.account }),
-    },
-  });
-  return entry.model;
+  return effort === undefined
+    ? null
+    : {
+        provider: entry.provider,
+        model: entry.model,
+        reasoningEffort: effort,
+        ...(entry.account === undefined ? {} : { account: entry.account }),
+      };
+});
+
+/** Posts the thread's model selection to the engine session, when it changes after the start. */
+const applyContextAgentModelSelection = Effect.fn("applyContextAgentModelSelection")(function* (
+  options: ContextAgentAdapterV2Options,
+  sessionId: string,
+  modelSelection: ModelSelection,
+): Effect.fn.Return<string | undefined, EffectAcpErrors.AcpError> {
+  const model = yield* engineSelectionFor(options, modelSelection);
+  yield* postModelSelection(options, sessionId, { model });
+  return model?.model;
 });
 
 function makeContextAgentAcpAdapterFlavor(
@@ -133,12 +135,28 @@ function makeContextAgentAcpAdapterFlavor(
     driver: CONTEXT_AGENT_DRIVER_KIND,
     runtimeHarness: "context-agent",
     capabilities: AcpProviderCapabilitiesV2,
-    makeRuntime: ({ runtimePolicy: _runtimePolicy, processEnvironment, ...input }) =>
-      makeContextAgentAcpRuntime({
-        ...input,
-        contextAgentSettings: options.settings,
-        environment: { ...options.environment, ...processEnvironment },
-      }),
+    // The engine creates the conversation with its model and mode in one step, so a model it
+    // cannot run fails `session/new` and leaves no empty conversation behind.
+    makeRuntime: ({ runtimePolicy, modelSelection, processEnvironment, ...input }) =>
+      Effect.flatMap(engineSelectionFor(options, modelSelection), (model) =>
+        makeContextAgentAcpRuntime({
+          ...input,
+          sessionMeta: () => ({
+            "context-agent": {
+              permissionMode: contextAgentModeForPolicy(runtimePolicy),
+              ...(model === null ? {} : { model }),
+            },
+          }),
+          contextAgentSettings: options.settings,
+          environment: { ...options.environment, ...processEnvironment },
+        }),
+      ),
+    // The engine applies the thread's mode itself; T3 sends it as the ACP session mode.
+    lockSessionModeToPolicy: true,
+    sessionModeForPolicy: contextAgentModeForPolicy,
+    // Under its mode the engine asks only about calls a person should answer, so T3 never
+    // answers one by policy.
+    permissionDisposition: () => "ask",
     applyModelSelection: ({ startResult, modelSelection }) =>
       applyContextAgentModelSelection(options, startResult.sessionId, modelSelection),
   };

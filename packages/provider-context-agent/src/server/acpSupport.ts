@@ -51,11 +51,37 @@ export const contextAgentEffortDescriptor = (
   })),
 });
 
-/** Every context-agent session runs with explicit approvals or fully automatic. */
+/** The engine has a permission mode for each of T3's runtime modes. */
 export const CONTEXT_AGENT_SUPPORTED_RUNTIME_MODES = [
   "approval-required",
+  "auto-accept-edits",
   "auto",
+  "full-access",
 ] as const satisfies ReadonlyArray<RuntimeMode>;
+
+/** The engine's permission modes, which the bridge advertises as ACP session modes. */
+export type ContextAgentPermissionMode = "supervised" | "ask" | "auto" | "full";
+
+const CONTEXT_AGENT_MODE_FOR_RUNTIME_MODE = {
+  "approval-required": "supervised",
+  "auto-accept-edits": "ask",
+  auto: "auto",
+  "full-access": "full",
+} as const satisfies Record<RuntimeMode, ContextAgentPermissionMode>;
+
+/**
+ * The engine mode a thread's policy runs on. An explicit approval or sandbox policy runs
+ * `supervised`, so it never starts a mode that writes what the policy meant to confine.
+ */
+export function contextAgentModeForPolicy(policy: {
+  readonly runtimeMode: RuntimeMode;
+  readonly approvalPolicy?: unknown;
+  readonly sandboxPolicy?: unknown;
+}): ContextAgentPermissionMode {
+  return policy.approvalPolicy !== undefined || policy.sandboxPolicy !== undefined
+    ? "supervised"
+    : CONTEXT_AGENT_MODE_FOR_RUNTIME_MODE[policy.runtimeMode];
+}
 
 /** context-agent answers a cancelled prompt only when the next prompt arrives. */
 export const CONTEXT_AGENT_ACP_CANCEL_BEHAVIOR = "wait-for-prompt" as const;
