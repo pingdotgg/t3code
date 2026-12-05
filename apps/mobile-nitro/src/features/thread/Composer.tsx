@@ -144,7 +144,7 @@ import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 
-// apps/mobile's composer: a 44 pt row in a pill (52 pt / r26 on phone, 62 pt / r31 on iPad split).
+// apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
 const BUTTON = 44;
 // About six lines before the draft scrolls inside the composer.
 const MAX_INPUT_HEIGHT = 140;
@@ -192,7 +192,7 @@ function RoundButton(props: {
   const theme = useTheme();
   const enabled = props.enabled ?? true;
   const danger = props.tone === "danger";
-  const sendSize = props.large ? 42 : 32;
+  const sendSize = props.large ? 42 : 30;
   const sendIconSize = props.large ? 19 : 15;
   const iconSize = props.large ? 20 : 18;
   return (
@@ -428,6 +428,7 @@ export function Composer(props: {
   readonly workspaceMissing?: boolean;
   /** Shown above the draft, like apps/mobile's new-task context controls. */
   readonly accessory?: React.ReactNode;
+  readonly onFocusChange?: (focused: boolean) => void;
   /** An existing thread's run: Stop, Resume, the send-mode menu and approvals a send declines. */
   readonly run?: {
     readonly controls: ThreadRunControls;
@@ -444,8 +445,10 @@ export function Composer(props: {
   const chromePosture = useIOSChromePosture();
   const usesLargeControls =
     Platform.OS === "ios" && usesLargeIOSComposerControls(chromePosture, splitExpanded);
-  const minHeight = usesLargeControls ? 62 : 52;
-  const rowPadding = usesLargeControls ? 9 : 4;
+  // apps/mobile's useComposerChrome: 9 pt around the large row, 2 pt above and below the regular one.
+  const minHeight = usesLargeControls ? 62 : 48;
+  const rowPadding = usesLargeControls ? 9 : 0;
+  const rowPaddingVertical = usesLargeControls ? 9 : 2;
   const pillRadius = minHeight / 2;
   // Matches apps/mobile's ComposerSurface: align large controls with iPad/Duo portrait sidebar picker.
   const duoPortraitOffset = chromePosture === "duo-unfolded-portrait" ? -3 : 0;
@@ -455,7 +458,9 @@ export function Composer(props: {
           0,
           (usesLargeControls
             ? Math.max(props.bottomInset, 12) + 2
-            : Math.max(props.bottomInset, 12)) + duoPortraitOffset,
+            : // apps/mobile's COMPOSER_BOTTOM_GUTTER; iPad and the Duo align with their native bar instead.
+              Math.max(props.bottomInset, 12) + (chromePosture === "phone" ? 6 : 0)) +
+            duoPortraitOffset,
         )
       : props.bottomInset + 8;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -1241,8 +1246,8 @@ export function Composer(props: {
               minHeight,
               paddingLeft: capturing ? 16 : rowPadding,
               paddingRight: rowPadding,
-              paddingTop: rowPadding,
-              paddingBottom: rowPadding,
+              paddingTop: rowPaddingVertical,
+              paddingBottom: rowPaddingVertical,
             }}
           >
             <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
@@ -1286,6 +1291,9 @@ export function Composer(props: {
                     }
                     textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
                     maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
+                    {...(props.onFocusChange === undefined
+                      ? {}
+                      : { onFocusChange: props.onFocusChange })}
                     onAttach={(handle) => {
                       editor.current = handle;
                       const text = draftRef.current;

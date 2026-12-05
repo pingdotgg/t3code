@@ -129,11 +129,11 @@ function BranchRow(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 12,
-        minHeight: 52,
-        paddingLeft: 20,
-        paddingRight: 20,
-        paddingTop: 6,
-        paddingBottom: 6,
+        minHeight: 48,
+        paddingLeft: 16,
+        paddingRight: 16,
+        paddingTop: 10,
+        paddingBottom: 10,
       }}
     >
       <Icon name="arrow.triangle.branch" size={16} color={theme.iconMuted} />
@@ -147,12 +147,12 @@ function BranchRow(props: {
           {props.branch.name}
         </Text>
         {props.subtitle === undefined ? null : (
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={12} color={theme.muted} numberOfLines={1}>
             {props.subtitle}
           </Text>
         )}
       </View>
-      {props.selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
+      {props.selected ? <Icon name="checkmark" size={16} color={theme.foreground} /> : null}
     </View>
   );
   return props.disabled ? row : <Pressable onPress={props.onPress}>{row}</Pressable>;
@@ -216,9 +216,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
       <ScrollPage paddingTop={12} paddingBottom={24}>
         {worktree && context.isGitRepo ? (
           <View key="origin" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
-            <GroupedSection
-              footer={m(msg("Fetches the base branch and starts the worktree from its remote."))}
-            >
+            <GroupedSection>
               <ToggleRow
                 title={m(msg("Start from remote"))}
                 value={context.startFromOrigin}
@@ -254,29 +252,35 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
             {...(pages.error === null ? {} : { detail: pages.error })}
           />
         ) : null}
-        {branches.map((branch) => {
-          // The outbox starts a checkout in the project folder, so another worktree's branch waits.
-          const elsewhere =
-            !worktree &&
-            branch.worktreePath !== null &&
-            branch.worktreePath !== project?.workspaceRoot;
-          return (
-            <BranchRow
-              key={`${branch.remoteName ?? "local"}:${branch.name}`}
-              branch={branch}
-              subtitle={
-                switching === branch.name
-                  ? m(msg("Switching…"))
-                  : elsewhere
-                    ? m(msg("Checked out in another worktree"))
-                    : branchBadge(branch, project, m)
-              }
-              selected={branch.name === selected}
-              disabled={switching !== null || elsewhere || (!worktree && !canSwitch)}
-              onPress={() => void select(branch)}
-            />
-          );
-        })}
+        {branches.length === 0 ? null : (
+          <View key="branches" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
+            <GroupedSection>
+              {branches.map((branch) => {
+                // The outbox starts a checkout in the project folder, so another worktree's branch waits.
+                const elsewhere =
+                  !worktree &&
+                  branch.worktreePath !== null &&
+                  branch.worktreePath !== project?.workspaceRoot;
+                return (
+                  <BranchRow
+                    key={`${branch.remoteName ?? "local"}:${branch.name}`}
+                    branch={branch}
+                    subtitle={
+                      switching === branch.name
+                        ? m(msg("Switching…"))
+                        : elsewhere
+                          ? m(msg("Checked out in another worktree"))
+                          : branchBadge(branch, project, m)?.toUpperCase()
+                    }
+                    selected={branch.name === selected}
+                    disabled={switching !== null || elsewhere || (!worktree && !canSwitch)}
+                    onPress={() => void select(branch)}
+                  />
+                );
+              })}
+            </GroupedSection>
+          </View>
+        )}
         {pages.loadMore === null ? null : (
           <MoreRow key={`more:${branches.length}`} onLoad={pages.loadMore} />
         )}
