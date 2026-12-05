@@ -5,6 +5,7 @@ import { assert, it } from "@effect/vitest";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   DEFAULT_TERMINAL_ID,
+  ORCHESTRATION_PROTOCOL_VERSION,
   TERMINAL_BRACKETED_PASTE_START,
   TERMINAL_BRACKETED_PASTE_END,
   type TerminalWriteInput,
@@ -47,6 +48,8 @@ import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
+import * as QuietRestartAdmission from "../desktopUpdate/QuietRestartAdmission.ts";
+import * as QuietRestartGate from "../desktopUpdate/QuietRestartGate.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -4084,5 +4087,86 @@ it.layer(
       expect(process.killSignals).toEqual([]);
       expect(missingEvents).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "refuses terminal input while a quiet-restart lease is held and accepts writes again after release",
+    () =>
+      Effect.gen(function* () {
+        const admission = yield* QuietRestartAdmission.make();
+        const gate = yield* QuietRestartGate.makeWithDeps(
+          {
+            hasActiveRun: Effect.succeed(false),
+            remoteClientCount: Effect.succeed(0),
+            hasRunningTerminalSubprocess: Effect.succeed(false),
+            publishUpdateMarker: Effect.void,
+          },
+          admission,
+        );
+        const { manager, ptyAdapter } = yield* createManager().pipe(
+          Effect.provideService(QuietRestartAdmission.QuietRestartAdmission, admission),
+        );
+        yield* manager.open(openInput());
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        const process = ptyAdapter.processes[0]!;
+        process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+
+        const pasteStart = `${TERMINAL_BRACKETED_PASTE_START}partial`;
+        yield* manager.write({ ...target, data: "before\r" });
+        yield* manager.write({ ...target, data: pasteStart, bracketedPaste: "start" }, "paste");
+        expect(process.writes).toEqual(["before\r", pasteStart]);
+
+        const lease = yield* gate.probe({
+          version: 1,
+          type: "quietRestartProbe",
+          requestId: "req-terminal-write",
+          targetVersion: "1.42.0",
+          targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+          allowUiOnlyDetach: false,
+        });
+        expect(lease.admitted).toBe(true);
+        expect(lease.mode).toBe("full");
+
+        const refused = yield* manager
+          .write({ ...target, data: "echo blocked\r" })
+          .pipe(Effect.flip);
+        assert.instanceOf(refused, QuietRestartAdmission.QuietRestartDrainingError);
+
+        const refusedReply = yield* manager
+          .write({ ...target, data: "\u001b[1;1R", reply: true })
+          .pipe(Effect.flip);
+        assert.instanceOf(refusedReply, QuietRestartAdmission.QuietRestartDrainingError);
+
+        const refusedContinue = yield* manager
+          .write({ ...target, data: "more", bracketedPaste: "continue" }, "paste")
+          .pipe(Effect.flip);
+        assert.instanceOf(refusedContinue, QuietRestartAdmission.QuietRestartDrainingError);
+
+        const refusedEnd = yield* manager
+          .write(
+            { ...target, data: `tail${TERMINAL_BRACKETED_PASTE_END}`, bracketedPaste: "end" },
+            "paste",
+          )
+          .pipe(Effect.flip);
+        assert.instanceOf(refusedEnd, QuietRestartAdmission.QuietRestartDrainingError);
+
+        expect(process.writes).toEqual(["before\r", pasteStart]);
+
+        yield* manager.write(
+          { ...target, data: TERMINAL_BRACKETED_PASTE_END, bracketedPaste: "abort" },
+          "paste",
+        );
+        expect(process.writes).toEqual(["before\r", pasteStart, TERMINAL_BRACKETED_PASTE_END]);
+
+        yield* gate.releaseLease("req-terminal-write");
+
+        yield* manager.write({ ...target, data: "after\r" });
+        expect(process.writes).toEqual([
+          "before\r",
+          pasteStart,
+          TERMINAL_BRACKETED_PASTE_END,
+          "after\r",
+        ]);
+      }),
   );
 });

@@ -239,7 +239,7 @@ export class TerminalManager extends Context.Service<
     readonly write: (
       input: TerminalWriteInput,
       viewerId?: string,
-    ) => Effect.Effect<void, TerminalError>;
+    ) => Effect.Effect<void, TerminalError | QuietRestartAdmission.QuietRestartDrainingError>;
 
     readonly resize: (
       input: TerminalResizeInput,
@@ -3124,101 +3124,101 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const launchSession = increment(terminalSessionsTotal, { lifecycle: eventType }).pipe(
       Effect.andThen(
         Effect.gen(function* () {
-            const shellCandidates = yield* resolveShellCandidates(
-              shellResolver,
+          const shellCandidates = yield* resolveShellCandidates(
+            shellResolver,
+            platform,
+            baseEnv,
+            session.runtimeEnv?.T3CODE_TERMINAL_SHELL ?? baseEnv.T3CODE_TERMINAL_SHELL,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            withShellPreparationTimeout,
+          );
+          const terminalEnv = createTerminalSpawnEnv(
+            baseEnv,
+            session.runtimeEnv,
+            platform,
+            yield* HostProcess.HomeDirectory,
+            session.threadId,
+          );
+          // Append managed install directories so agent commands resolve without shadowing user/system tools.
+          if (
+            options.managedBinaryCacheDir !== undefined &&
+            options.managedBinaryToolsDir !== undefined
+          ) {
+            const managedDirectories = yield* acpRegistryManagedBinaryDirectories({
+              cacheDir: options.managedBinaryCacheDir,
+              toolsDir: options.managedBinaryToolsDir,
               platform,
-              baseEnv,
-              session.runtimeEnv?.T3CODE_TERMINAL_SHELL ?? baseEnv.T3CODE_TERMINAL_SHELL,
-            ).pipe(
+              architecture,
+            }).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
               withShellPreparationTimeout,
+              Effect.catchTags({ TimeoutError: () => Effect.succeed([]) }),
             );
-            const terminalEnv = createTerminalSpawnEnv(
-              baseEnv,
-              session.runtimeEnv,
-              platform,
-              yield* HostProcess.HomeDirectory,
-              session.threadId,
-            );
-            // Append managed install directories so agent commands resolve without shadowing user/system tools.
-            if (
-              options.managedBinaryCacheDir !== undefined &&
-              options.managedBinaryToolsDir !== undefined
-            ) {
-              const managedDirectories = yield* acpRegistryManagedBinaryDirectories({
-                cacheDir: options.managedBinaryCacheDir,
-                toolsDir: options.managedBinaryToolsDir,
+            if (managedDirectories.length > 0) {
+              const delimiter = platform === "win32" ? ";" : ":";
+              const pathKey =
+                platform === "win32"
+                  ? (Object.keys(terminalEnv).find(
+                      (candidate) => candidate.toLowerCase() === "path",
+                    ) ?? "PATH")
+                  : "PATH";
+              const merged = mergePathEntries(
+                terminalEnv[pathKey],
+                managedDirectories.join(delimiter),
                 platform,
-                architecture,
-              }).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
-                withShellPreparationTimeout,
-                Effect.catchTags({ TimeoutError: () => Effect.succeed([]) }),
               );
-              if (managedDirectories.length > 0) {
-                const delimiter = platform === "win32" ? ";" : ":";
-                const pathKey =
-                  platform === "win32"
-                    ? (Object.keys(terminalEnv).find(
-                        (candidate) => candidate.toLowerCase() === "path",
-                      ) ?? "PATH")
-                    : "PATH";
-                const merged = mergePathEntries(
-                  terminalEnv[pathKey],
-                  managedDirectories.join(delimiter),
-                  platform,
-                );
-                if (merged !== undefined) {
-                  terminalEnv[pathKey] = merged;
-                }
+              if (merged !== undefined) {
+                terminalEnv[pathKey] = merged;
               }
             }
-            const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
-            ptyProcess = spawnResult.process;
-            startedShell = spawnResult.shellLabel;
+          }
+          const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
+          ptyProcess = spawnResult.process;
+          startedShell = spawnResult.shellLabel;
 
-            const processPid = ptyProcess.pid;
-            let eventsActivated = false;
+          const processPid = ptyProcess.pid;
+          let eventsActivated = false;
 
-            let eventStamp: ReturnType<typeof advanceEventSequence> = {
-              updatedAt: session.updatedAt,
-              sequence: session.eventSequence,
-            };
-            yield* modifyManagerState((state) => {
-              session.process = ptyProcess;
-              session.shell = spawnResult.shell;
-              session.pid = processPid;
-              session.status = "running";
-              // onExit may replay an exit immediately; accept it before subscribing.
-              session.unsubscribeData = spawnResult.process.onData((data) => {
-                if (!enqueueProcessEvent(session, processPid, { type: "output", data })) {
-                  return;
-                }
-                if (eventsActivated) runFork(drainProcessEvents(session, processPid));
-              });
-              session.unsubscribeExit = spawnResult.process.onExit((event) => {
-                if (!enqueueProcessEvent(session, processPid, { type: "exit", event })) {
-                  return;
-                }
-                if (eventsActivated) runFork(drainProcessEvents(session, processPid));
-              });
-              eventStamp = advanceEventSequence(session);
-              return [undefined, state] as const;
+          let eventStamp: ReturnType<typeof advanceEventSequence> = {
+            updatedAt: session.updatedAt,
+            sequence: session.eventSequence,
+          };
+          yield* modifyManagerState((state) => {
+            session.process = ptyProcess;
+            session.shell = spawnResult.shell;
+            session.pid = processPid;
+            session.status = "running";
+            // onExit may replay an exit immediately; accept it before subscribing.
+            session.unsubscribeData = spawnResult.process.onData((data) => {
+              if (!enqueueProcessEvent(session, processPid, { type: "output", data })) {
+                return;
+              }
+              if (eventsActivated) runFork(drainProcessEvents(session, processPid));
             });
-
-            yield* publishEvent({
-              type: eventType,
-              threadId: session.threadId,
-              terminalId: session.terminalId,
-              sequence: eventStamp.sequence,
-              snapshot: snapshot(session),
+            session.unsubscribeExit = spawnResult.process.onExit((event) => {
+              if (!enqueueProcessEvent(session, processPid, { type: "exit", event })) {
+                return;
+              }
+              if (eventsActivated) runFork(drainProcessEvents(session, processPid));
             });
-            // Publish startup before draining any events replayed during subscription.
-            eventsActivated = true;
-            if (session.processEventDrainRunning) runFork(drainProcessEvents(session, processPid));
-          }),
-        ),
+            eventStamp = advanceEventSequence(session);
+            return [undefined, state] as const;
+          });
+
+          yield* publishEvent({
+            type: eventType,
+            threadId: session.threadId,
+            terminalId: session.terminalId,
+            sequence: eventStamp.sequence,
+            snapshot: snapshot(session),
+          });
+          // Publish startup before draining any events replayed during subscription.
+          eventsActivated = true;
+          if (session.processEventDrainRunning) runFork(drainProcessEvents(session, processPid));
+        }),
+      ),
     );
     const startResult = yield* Effect.result(
       restartAdmission?.admit("terminal_process", launchSession) ?? launchSession,
@@ -4070,145 +4070,157 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const terminalId = input.terminalId;
       const phase = input.bracketedPaste ?? input.plainWrite;
       const bracketed = input.bracketedPaste !== undefined;
-      const found = yield* getSession(input.threadId, terminalId);
-      if (Option.isNone(found)) {
-        if (input.expectedPid !== undefined) return yield* new TerminalProcessChangedError();
-        return yield* new TerminalSessionLookupError({ threadId: input.threadId, terminalId });
-      }
-      const session = found.value;
-      const process = session.process;
-      if (
-        input.expectedPid !== undefined &&
-        (process?.pid !== input.expectedPid || session.status !== "running")
-      ) {
-        return yield* new TerminalProcessChangedError();
-      }
-      if (!process || session.status !== "running") {
-        if (session.status === "exited") return;
-        return yield* new TerminalNotRunningError({
-          threadId: input.threadId,
-          terminalId,
-        });
-      }
-      if (input.reply && !acceptsQueryReply(toSessionKey(input.threadId, terminalId), viewerId)) {
-        return;
-      }
-      const writeError = (cause: unknown) =>
-        new TerminalWriteError({
-          threadId: input.threadId,
-          terminalId,
-          terminalPid: process.pid,
-          cause,
-        });
-      const writeData = (data: string, binary?: boolean) =>
-        Effect.try({
-          try: () => {
-            session.inputCount += 1;
-            process.write(PtyAdapter.ptyInput(data, binary));
-          },
-          catch: writeError,
-        });
-      if (
-        phase &&
-        (viewerId === undefined || input.binary || input.reply || (bracketed && input.plainWrite))
-      ) {
-        return yield* writeError("Invalid split terminal write");
-      }
-      if (phase === "continue" || phase === "end" || phase === "abort") {
-        const paste = activePastes.get(process);
-        if (!paste || paste.owner !== viewerId || paste.bracketed !== bracketed) {
-          if (phase === "abort") return;
-          return yield* writeError("Split terminal write is no longer active");
+      const isPasteAbort =
+        phase === "abort" &&
+        viewerId !== undefined &&
+        !input.binary &&
+        !input.reply &&
+        !(bracketed && input.plainWrite);
+      const performWrite = Effect.gen(function* () {
+        const found = yield* getSession(input.threadId, terminalId);
+        if (Option.isNone(found)) {
+          if (input.expectedPid !== undefined) return yield* new TerminalProcessChangedError();
+          return yield* new TerminalSessionLookupError({ threadId: input.threadId, terminalId });
         }
+        const session = found.value;
+        const process = session.process;
         if (
-          bracketed &&
-          phase === "end" &&
-          !(paste.trailingData + input.data).endsWith(TERMINAL_BRACKETED_PASTE_END)
+          input.expectedPid !== undefined &&
+          (process?.pid !== input.expectedPid || session.status !== "running")
         ) {
-          return yield* writeError("Missing end of bracketed paste");
+          return yield* new TerminalProcessChangedError();
         }
-        paste.lastWrite = clock.currentTimeMillisUnsafe();
-        if (phase === "continue") {
-          yield* writeData(input.data);
-          paste.trailingData = (paste.trailingData + input.data).slice(-pasteEndOverlap);
+        if (!process || session.status !== "running") {
+          if (session.status === "exited") return;
+          return yield* new TerminalNotRunningError({
+            threadId: input.threadId,
+            terminalId,
+          });
+        }
+        if (input.reply && !acceptsQueryReply(toSessionKey(input.threadId, terminalId), viewerId)) {
           return;
         }
-        if (phase !== "abort" || bracketed) {
-          yield* writeData(phase === "abort" ? TERMINAL_BRACKETED_PASTE_END : input.data);
+        const writeError = (cause: unknown) =>
+          new TerminalWriteError({
+            threadId: input.threadId,
+            terminalId,
+            terminalPid: process.pid,
+            cause,
+          });
+        const writeData = (data: string, binary?: boolean) =>
+          Effect.try({
+            try: () => {
+              session.inputCount += 1;
+              process.write(PtyAdapter.ptyInput(data, binary));
+            },
+            catch: writeError,
+          });
+        if (
+          phase &&
+          (viewerId === undefined || input.binary || input.reply || (bracketed && input.plainWrite))
+        ) {
+          return yield* writeError("Invalid split terminal write");
         }
-        return releasePaste(process);
-      }
+        if (phase === "continue" || phase === "end" || phase === "abort") {
+          const paste = activePastes.get(process);
+          if (!paste || paste.owner !== viewerId || paste.bracketed !== bracketed) {
+            if (phase === "abort") return;
+            return yield* writeError("Split terminal write is no longer active");
+          }
+          if (
+            bracketed &&
+            phase === "end" &&
+            !(paste.trailingData + input.data).endsWith(TERMINAL_BRACKETED_PASTE_END)
+          ) {
+            return yield* writeError("Missing end of bracketed paste");
+          }
+          paste.lastWrite = clock.currentTimeMillisUnsafe();
+          if (phase === "continue") {
+            yield* writeData(input.data);
+            paste.trailingData = (paste.trailingData + input.data).slice(-pasteEndOverlap);
+            return;
+          }
+          if (phase !== "abort" || bracketed) {
+            yield* writeData(phase === "abort" ? TERMINAL_BRACKETED_PASTE_END : input.data);
+          }
+          return releasePaste(process);
+        }
 
-      // A command can reach a new shell before its line editor reads raw. Only a line the kernel
-      // would cut waits for that, so a startup prompt can still be answered.
-      if (!input.reply) {
-        const overlong = exceedsCanonicalLine(input.data);
-        const raw =
-          firstInputs.get(process) ?? (overlong ? yield* watchRawInput(session, process) : true);
-        firstInputs.set(process, raw);
-        if (overlong && raw !== true) {
-          const ready = yield* Deferred.await(raw);
+        // A command can reach a new shell before its line editor reads raw. Only a line the kernel
+        // would cut waits for that, so a startup prompt can still be answered.
+        if (!input.reply) {
+          const overlong = exceedsCanonicalLine(input.data);
+          const raw =
+            firstInputs.get(process) ?? (overlong ? yield* watchRawInput(session, process) : true);
+          firstInputs.set(process, raw);
+          if (overlong && raw !== true) {
+            const ready = yield* Deferred.await(raw);
+            if (session.process !== process || session.status !== "running") {
+              return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
+            }
+            if (!ready) {
+              return yield* writeError("The shell reads whole lines and would cut this input");
+            }
+          }
+        }
+
+        // A write that waits for a paste belongs to the same PTY even if its session restarts.
+        let active = activePastes.get(process);
+        while (active) {
+          if (phase === "start" && active.owner === viewerId) {
+            return yield* writeError("Split terminal write already active");
+          }
+          yield* Deferred.await(active.finished);
           if (session.process !== process || session.status !== "running") {
             return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
           }
-          if (!ready) {
-            return yield* writeError("The shell reads whole lines and would cut this input");
-          }
+          active = activePastes.get(process);
         }
-      }
+        if (phase !== "start" || viewerId === undefined) {
+          return yield* writeData(input.data, input.binary);
+        }
+        if (bracketed && !input.data.startsWith(TERMINAL_BRACKETED_PASTE_START)) {
+          return yield* writeError("Missing start of bracketed paste");
+        }
 
-      // A write that waits for a paste belongs to the same PTY even if its session restarts.
-      let active = activePastes.get(process);
-      while (active) {
-        if (phase === "start" && active.owner === viewerId) {
-          return yield* writeError("Split terminal write already active");
-        }
-        yield* Deferred.await(active.finished);
-        if (session.process !== process || session.status !== "running") {
-          return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
-        }
-        active = activePastes.get(process);
-      }
-      if (phase !== "start" || viewerId === undefined) {
-        return yield* writeData(input.data, input.binary);
-      }
-      if (bracketed && !input.data.startsWith(TERMINAL_BRACKETED_PASTE_START)) {
-        return yield* writeError("Missing start of bracketed paste");
-      }
-
-      const paste = {
-        owner: viewerId,
-        bracketed,
-        finished: Deferred.makeUnsafe<void>(),
-        lastWrite: clock.currentTimeMillisUnsafe(),
-        trailingData: input.data.slice(-pasteEndOverlap),
-      };
-      // A disconnected sender cannot close its bracket. Close it on the original PTY
-      // before releasing queued input, even when the rest of the paste never arrives.
-      yield* Effect.uninterruptible(
-        Effect.gen(function* () {
-          yield* writeData(input.data);
-          activePastes.set(process, paste);
-          yield* Effect.gen(function* () {
-            while (activePastes.get(process) === paste && session.process === process) {
-              const remaining = paste.lastWrite + pasteIdleMillis - clock.currentTimeMillisUnsafe();
-              if (remaining <= 0) {
-                if (bracketed) {
-                  yield* writeData(TERMINAL_BRACKETED_PASTE_END).pipe(
-                    Effect.ignoreCause({ log: true }),
-                  );
+        const paste = {
+          owner: viewerId,
+          bracketed,
+          finished: Deferred.makeUnsafe<void>(),
+          lastWrite: clock.currentTimeMillisUnsafe(),
+          trailingData: input.data.slice(-pasteEndOverlap),
+        };
+        // A disconnected sender cannot close its bracket. Close it on the original PTY
+        // before releasing queued input, even when the rest of the paste never arrives.
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            yield* writeData(input.data);
+            activePastes.set(process, paste);
+            yield* Effect.gen(function* () {
+              while (activePastes.get(process) === paste && session.process === process) {
+                const remaining =
+                  paste.lastWrite + pasteIdleMillis - clock.currentTimeMillisUnsafe();
+                if (remaining <= 0) {
+                  if (bracketed) {
+                    yield* writeData(TERMINAL_BRACKETED_PASTE_END).pipe(
+                      Effect.ignoreCause({ log: true }),
+                    );
+                  }
+                  break;
                 }
-                break;
+                const finished = yield* Deferred.await(paste.finished).pipe(
+                  Effect.timeoutOption(Duration.millis(remaining)),
+                );
+                if (Option.isSome(finished)) return;
               }
-              const finished = yield* Deferred.await(paste.finished).pipe(
-                Effect.timeoutOption(Duration.millis(remaining)),
-              );
-              if (Option.isSome(finished)) return;
-            }
-            if (activePastes.get(process) === paste) releasePaste(process);
-          }).pipe(Effect.interruptible, Effect.forkIn(workerScope));
-        }),
-      );
+              if (activePastes.get(process) === paste) releasePaste(process);
+            }).pipe(Effect.interruptible, Effect.forkIn(workerScope));
+          }),
+        );
+      });
+      return yield* restartAdmission && !isPasteAbort
+        ? restartAdmission.admit("terminal_process", performWrite)
+        : performWrite;
     },
   );
 

@@ -306,6 +306,15 @@ export type DesktopQuietRestartMode = "full" | "ui-only";
 
 export const DesktopQuietRestartModeSchema = Schema.Literals(["full", "ui-only"]);
 
+export class QuietRestartDrainingError extends Schema.TaggedError<QuietRestartDrainingError>()(
+  "QuietRestartDrainingError",
+  {},
+) {
+  override get message(): string {
+    return "The server is restarting for an update. Try again shortly.";
+  }
+}
+
 export interface DesktopQuietRelaunchStatus {
   readonly automation: DesktopUpdateAutomationMode;
   readonly armed: boolean;

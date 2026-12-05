@@ -1,21 +1,14 @@
+import { QuietRestartDrainingError } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-type WorkKind = "active_run" | "remote_client" | "terminal_process";
+export { QuietRestartDrainingError };
 
-export class QuietRestartDrainingError extends Schema.TaggedError<QuietRestartDrainingError>()(
-  "QuietRestartDrainingError",
-  {},
-) {
-  override get message(): string {
-    return "The server is restarting for an update. Try again shortly.";
-  }
-}
+type WorkKind = "active_run" | "remote_client" | "terminal_process";
 
 export const make = Effect.fn("QuietRestartAdmission.make")(function* () {
   const mutex = yield* Semaphore.make(1);
