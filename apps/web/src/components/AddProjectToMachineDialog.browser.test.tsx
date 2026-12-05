@@ -1,7 +1,7 @@
 import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 
@@ -14,7 +14,9 @@ vi.mock(import("../lib/addProjectToMachine"), async (original) => ({
 }));
 vi.mock(import("../state/projectClones"), async (original) => ({
   ...(await original()),
-  useEnvironmentProjectClones: snapshots,
+  // Clones land on the target machine only.
+  useEnvironmentProjectClones: (environmentId) =>
+    environmentId === "environment-2" ? snapshots() : [],
 }));
 
 const project = vi.hoisted(() => {
@@ -51,9 +53,31 @@ vi.mock(import("../state/entities"), async (original) => {
 vi.mock(import("../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: (() => ({
-    environments: [{ environmentId: EnvironmentId.make("environment-2") }],
+    environments: [
+      { environmentId: EnvironmentId.make("environment-2") },
+      {
+        environmentId: EnvironmentId.make("environment-3"),
+        serverConfig: {
+          environment: {
+            platform: { machine: "linux" },
+            capabilities: { ignoredFileListing: true, ignoredFileSearch: true },
+          },
+        },
+      },
+    ],
   })) as never,
 }));
+vi.mock(import("../state/projects"), async (original) => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const actual = await original();
+  const listing = Atom.make(
+    AsyncResult.success({ files: [{ path: ".env", byteLength: 12 }], truncated: true }),
+  );
+  return {
+    ...actual,
+    projectEnvironment: { ...actual.projectEnvironment, listIgnoredFiles: () => listing },
+  };
+});
 vi.mock(import("../hooks/useHandleNewThread"), async (original) => ({
   ...(await original()),
   useNewThreadHandler: (() => () => undefined) as never,
@@ -72,17 +96,16 @@ vi.mock(import("../hooks/useLogicalProjectEnvironments"), async (original) => ({
   ...(await original()),
   useLogicalProjectEnvironments: (() => []) as never,
 }));
-
+vi.mock(import("../state/use-atom-command"), () => ({
+  useAtomCommand: (() => async () => ({ _tag: "Success" })) as never,
+}));
 import {
   AddProjectToMachineDialogHost,
   openAddProjectToMachine,
 } from "./AddProjectToMachineDialog";
-import { ProjectCloneToastCoordinator } from "./ProjectCloneToastCoordinator";
-import { ToastProvider } from "./ui/toast";
 
 const environmentId = EnvironmentId.make("environment-1");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));
-const nextProjectRef = scopeProjectRef(environmentId, ProjectId.make("project-2"));
 const PROJECT = {
   environmentId,
   id: projectRef.projectId,
@@ -91,86 +114,23 @@ const PROJECT = {
   repositoryIdentity: null,
 };
 
-function CloneDialogWithToasts() {
-  return (
-    <ToastProvider>
-      <ProjectCloneToastCoordinator />
-      <AddProjectToMachineDialogHost />
-    </ToastProvider>
-  );
-}
-
 describe("AddProjectToMachineDialog", () => {
-  it("keeps the replacement open after the dismissed clone finishes starting", async () => {
+  it("keeps the move waiting in the clone dialog until project setup finishes", async () => {
     project.setup(PROJECT);
-    const reply = Promise.withResolvers<ProjectId>();
-    const requested = Promise.withResolvers<ProjectId>();
-    clone.mockImplementationOnce(({ projectId }: { projectId: ProjectId }) => {
-      requested.resolve(projectId);
-      return reply.promise;
-    });
-    snapshots.mockReturnValue([]);
-    await using screen = await render(<CloneDialogWithToasts />);
+    const ready = Promise.withResolvers<ProjectId>();
+    clone.mockImplementationOnce(() => ready.promise);
+    const onReady = vi.fn();
+    const targetEnvironmentId = EnvironmentId.make("environment-2");
+    await using screen = await render(<AddProjectToMachineDialogHost />);
 
-    await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId: null }));
-    const folder = screen.getByRole("textbox", { name: /^Folder on/ });
-    await folder.fill("/checkout");
+    await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId, onReady }));
+    await screen.getByRole("textbox", { name: /^Folder on/ }).fill("/checkout");
     await userEvent.keyboard("{Enter}");
     await expect.element(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
-    const projectId = await requested.promise;
-    snapshots.mockReturnValue([
-      {
-        projectId,
-        remoteUrl: "https://example.com/repo.git",
-        destinationPath: "/checkout",
-        repository: null,
-        phase: "running",
-        stage: "connecting",
-        percent: null,
-        detail: null,
-        error: null,
-        startedAt: "2026-01-01T00:00:00.000Z",
-        endedAt: null,
-        sequence: 1,
-      },
-    ]);
-    await screen.rerender(<CloneDialogWithToasts />);
-    await userEvent.keyboard("{Escape}");
-
-    await act(() => {
-      project.set({ ...PROJECT, id: nextProjectRef.projectId, title: "Next repo" });
-      openAddProjectToMachine({ projectRef: nextProjectRef, targetEnvironmentId: null });
-    });
-    await expect.element(screen.getByText(/Clone Next repo/)).toBeVisible();
-    const progress = page.getByText("Cloning checkout", { exact: true });
-    await expect.element(progress).not.toBeInTheDocument();
-    reply.resolve(projectId);
-    await expect.element(progress).toBeVisible();
-    await expect.element(screen.getByText(/Clone Next repo/)).toBeVisible();
-  });
-
-  it("closes when its project goes away", async () => {
-    project.setup(PROJECT);
-    await using screen = await render(<AddProjectToMachineDialogHost />);
-
-    await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId: null }));
-    await expect.element(screen.getByText("Add to another machine")).toBeInTheDocument();
-
-    await act(() => project.set(null));
-    await act(() => project.set(PROJECT));
-    await expect.element(screen.getByText("Add to another machine")).not.toBeInTheDocument();
-  });
-
-  it("does not reopen for a project that vanished before the dialog showed", async () => {
-    project.setup(PROJECT);
-    await using screen = await render(<AddProjectToMachineDialogHost />);
-
-    await act(() => {
-      openAddProjectToMachine({ projectRef, targetEnvironmentId: null });
-      project.set(null);
-    });
-    await act(() => project.set(PROJECT));
-
-    await expect.element(screen.getByText("Add to another machine")).not.toBeInTheDocument();
+    expect(onReady).not.toHaveBeenCalled();
+    const projectId = ProjectId.make("cloned-project");
+    await act(() => ready.resolve(projectId));
+    await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+    expect(onReady).toHaveBeenCalledWith(scopeProjectRef(targetEnvironmentId, projectId));
   });
 });

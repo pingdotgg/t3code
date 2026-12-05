@@ -1,5 +1,5 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 import {
   repositoryRewindCheckpoint,
   TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
@@ -16,7 +16,8 @@ import type {
   VcsStatusResult,
   WorkspaceFolder,
 } from "@t3tools/contracts";
-import { isAbsolutePath } from "@t3tools/shared/path";
+import { quoteGitPatchPath, unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { fileBasename, isAbsolutePath } from "@t3tools/shared/path";
 
 type ChangedFiles = OrchestrationV2Checkpoint["files"];
 
@@ -122,9 +123,10 @@ export function rewindFileRestore(input: {
 }
 
 function pathSegments(path: string): { root: string; segments: string[] } | undefined {
-  const normalized = path.replaceAll("\\", "/");
-  const segments = normalized.split("/").filter((segment) => segment.length > 0);
-  if (normalized.startsWith("/")) return { root: "/", segments };
+  // A backslash is a separator on Windows but an ordinary filename character on POSIX.
+  if (path.startsWith("/")) return { root: "/", segments: path.split("/").filter(Boolean) };
+  const segments = path.replaceAll("\\", "/").split("/").filter(Boolean);
+  if (path.startsWith("\\")) return { root: "\\", segments };
   const drive = segments[0];
   if (drive === undefined || !/^[a-zA-Z]:$/.test(drive)) return undefined;
   return { root: drive.toLowerCase(), segments: segments.slice(1) };
@@ -151,9 +153,13 @@ function relativeFolderPath(from: string, to: string): string | undefined {
   );
 }
 
-/** Whether a `/`-separated path from a folder stays inside that folder. */
-export function isRelativePathInsideFolder(relativePath: string): boolean {
-  return relativePath !== ".." && !relativePath.startsWith("../") && !isAbsolutePath(relativePath);
+/** Whether a `/`-separated path from `folder` stays inside it; `folder` decides POSIX or Windows. */
+export function isRelativePathInsideFolder(relativePath: string, folder?: string): boolean {
+  return (
+    relativePath !== ".." &&
+    !relativePath.startsWith("../") &&
+    !(folder?.startsWith("/") ? relativePath.startsWith("/") : isAbsolutePath(relativePath))
+  );
 }
 
 function repositoryScope(
@@ -165,7 +171,7 @@ function repositoryScope(
     threadCwd === undefined ? undefined : relativeFolderPath(threadCwd, scope.cwd);
   return {
     scopeId: scope.id,
-    name: scope.label ?? scope.cwd.replaceAll("\\", "/").split("/").findLast(Boolean) ?? scope.cwd,
+    name: scope.label ?? fileBasename(scope.cwd),
     repositoryPath,
     cwd: scope.cwd,
     ...(relativePath === undefined ? {} : { relativePath }),
@@ -507,7 +513,7 @@ function taskFolderSections(
     const relative = relativeFolderPath(taskFolder.root, scope.cwd);
     return byPath.has(scope.repositoryPath) ||
       relative === undefined ||
-      !isRelativePathInsideFolder(relative)
+      !isRelativePathInsideFolder(relative, taskFolder.root)
       ? []
       : [
           {
@@ -627,13 +633,16 @@ export interface WorktreeRepositoryChoice {
   readonly relativePath?: string;
 }
 
-/** A project's tracked Git folders, in the project's order. */
+/**
+ * A project's tracked Git folders, in the project's order. One with no commit yet has nothing to
+ * check out, and the server leaves it out of a new worktree.
+ */
 export function worktreeRepositoryChoices(input: {
-  readonly folders: ReadonlyArray<Pick<WorkspaceFolder, "path" | "name" | "state">>;
+  readonly folders: ReadonlyArray<Pick<WorkspaceFolder, "path" | "name" | "state" | "hasCommits">>;
   readonly projectRoot: string;
 }): ReadonlyArray<WorktreeRepositoryChoice> {
   return input.folders.flatMap((folder) => {
-    if (folder.state !== "git") return [];
+    if (folder.state !== "git" || folder.hasCommits === false) return [];
     const relativePath = relativeFolderPath(input.projectRoot, folder.path);
     return [
       {
@@ -641,7 +650,7 @@ export function worktreeRepositoryChoices(input: {
         name: folder.name,
         ...(relativePath === undefined ||
         relativePath === "" ||
-        !isRelativePathInsideFolder(relativePath)
+        !isRelativePathInsideFolder(relativePath, input.projectRoot)
           ? {}
           : { relativePath }),
       },
@@ -674,7 +683,7 @@ export function resolveWorktreeRepositorySelection(
     readonly choices: ReadonlyArray<WorktreeRepositoryChoice> | null;
     readonly chosen: ReadonlyArray<string> | undefined;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): WorktreeRepositorySelection {
   const { choices, chosen } = input;
   if (choices === null) {
@@ -703,9 +712,13 @@ export function resolveWorktreeRepositorySelection(
         : selected.length !== 1 && selected.length === choices.length
           ? resolve(msg("All repositories"))
           : resolve(
-              msg("{count, plural, one {{count} repository} other {{count} repositories}}", {
-                count: selected.length,
-              }),
+              msg`${plural(
+                { count: selected.length },
+                {
+                  one: part`${{ count: selected.length }} repository`,
+                  other: part`${{ count: selected.length }} repositories`,
+                },
+              )}`,
             ),
     needsChoice,
     strategyRepositories: chosen === undefined ? undefined : selected.map((path) => ({ path })),
@@ -736,4 +749,95 @@ export function repositorySectionSummary(
     deletions: status.workingTree.deletions,
     pullRequest: status.pr,
   };
+}
+
+const TRUNCATION_MARKER = /(?:\r?\n){1,2}\[truncated\]\s*$/;
+const QUOTED_PATH = String.raw`"(?:[^"\\]|\\.)*"`;
+const GIT_HEADER_PATHS = new RegExp(`^(${QUOTED_PATH}|a/.*?) (${QUOTED_PATH}|b/.*)$`);
+const BINARY_FILES = new RegExp(
+  `^Binary files (${QUOTED_PATH}|.+?) and (${QUOTED_PATH}|.+) differ$`,
+);
+const HEADER_PATH_LINES = [
+  ["--- ", "a/"],
+  ["+++ ", "b/"],
+  ["rename from ", ""],
+  ["rename to ", ""],
+  ["copy from ", ""],
+  ["copy to ", ""],
+] as const;
+
+function pathInFolder(token: string, folder: string, side: "a/" | "b/" | ""): string {
+  const quoted = token.length >= 2 && token.startsWith('"') && token.endsWith('"');
+  const path = quoted ? unquoteGitPatchPath(token) : token;
+  if (path === "/dev/null" || !path.startsWith(side)) return token;
+  return quoteGitPatchPath(`${side}${folder}/${path.slice(side.length)}`);
+}
+
+function gitHeaderPaths(paths: string): readonly [string, string] | null {
+  // An unchanged name is repeated, which settles where a name holding " b/" ends.
+  const middle = (paths.length - 1) / 2;
+  if (
+    Number.isInteger(middle) &&
+    paths.startsWith("a/") &&
+    paths.startsWith(" b/", middle) &&
+    paths.slice(2, middle) === paths.slice(middle + 3)
+  ) {
+    return [paths.slice(0, middle), paths.slice(middle + 1)];
+  }
+  const match = GIT_HEADER_PATHS.exec(paths);
+  return match ? [match[1]!, match[2]!] : null;
+}
+
+function patchInFolder(patch: string, folder: string): string {
+  let inHeader = false;
+  return patch
+    .split("\n")
+    .map((line) => {
+      if (line.startsWith("diff --git ")) {
+        inHeader = true;
+        const paths = gitHeaderPaths(line.slice("diff --git ".length));
+        return paths === null
+          ? line
+          : `diff --git ${pathInFolder(paths[0], folder, "a/")} ${pathInFolder(paths[1], folder, "b/")}`;
+      }
+      if (!inHeader) return line;
+      if (line.startsWith("@@") || line === "GIT binary patch") {
+        inHeader = false;
+        return line;
+      }
+      for (const [lead, side] of HEADER_PATH_LINES) {
+        if (!line.startsWith(lead)) continue;
+        const tab = line.endsWith("\t") ? "\t" : "";
+        const token = line.slice(lead.length, line.length - tab.length);
+        return `${lead}${pathInFolder(token, folder, side)}${tab}`;
+      }
+      const binary = BINARY_FILES.exec(line);
+      return binary
+        ? // oxlint-disable-next-line t3code/no-untranslated-copy -- a line of Git patch text, parsed as a diff
+          `Binary files ${pathInFolder(binary[1]!, folder, "a/")} and ${pathInFolder(binary[2]!, folder, "b/")} differ`
+        : line;
+    })
+    .join("\n");
+}
+
+/**
+ * A turn diff as the one patch review shows. Each tracked repository's files are renamed from
+ * the thread's folder, so the same path in two repositories stays two files and a review comment
+ * names a path the agent can open.
+ */
+export function reviewTurnDiffText(diff: Parameters<typeof turnDiffSections>[0]): string {
+  const sections = turnDiffSections(diff, "");
+  if (sections.every((section) => section.repositoryPath === null)) return diff.diff;
+  let truncated = false;
+  const patches = sections.map((section) => {
+    const marker = TRUNCATION_MARKER.exec(section.diff);
+    truncated ||= marker !== null;
+    const text = marker === null ? section.diff : section.diff.slice(0, marker.index);
+    const patch =
+      section.relativePath === "" || section.relativePath === "."
+        ? text
+        : patchInFolder(text, section.relativePath);
+    return patch.endsWith("\n") ? patch : `${patch}\n`;
+  });
+  return `${patches.join("")}${truncated ? "\n[truncated]" : ""}`;
 }

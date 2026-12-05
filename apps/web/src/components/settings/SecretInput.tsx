@@ -23,8 +23,8 @@ export function SecretInput({
     autoComplete: "off",
     spellCheck: false,
     placeholder: configured
-      ? gt("Stored secret, enter a new value to replace")
-      : (placeholder ?? gt("Not set")),
+      ? gt`Stored secret, enter a new value to replace`
+      : (placeholder ?? gt`Not set`),
   };
   if (onCommit) {
     return (

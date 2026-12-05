@@ -11,7 +11,7 @@ import {
   wasBootstrapThreadNotCreated,
 } from "@t3tools/client-runtime/errors";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import {
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -49,6 +49,8 @@ import {
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
+import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
+import { formatInlineContextReference } from "../../lib/composerContextReferences";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
@@ -116,7 +118,7 @@ export async function startFanoutThread(input: {
     const failureToastId = toastManager.add(
       stackedThreadToast({
         type: "error",
-        title: m(msg("Could not start {model}", { model: input.model })),
+        title: m(msg`Could not start ${{ model: input.model }}`),
         description: error instanceof Error ? error.message : m(msg("Failed to send message.")),
         ...(retainedThreadId
           ? {
@@ -242,15 +244,56 @@ export async function rewindToMessage(input: {
         type: "warning",
         title: m(msg("Some repositories were not rewound")),
         description: m(
-          msg(
-            "{count, plural, one {{repositories} had no snapshot from before these turns, so it keeps the changes. Check the uncommitted changes there.} other {{repositories} had no snapshot from before these turns, so they keep the changes. Check the uncommitted changes there.}}",
-            { repositories: unrestored.join(", "), count: unrestored.length },
-          ),
+          msg`${plural(
+            { count: unrestored.length },
+            {
+              one: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so it keeps the changes. Check the uncommitted changes there.`,
+              other: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so they keep the changes. Check the uncommitted changes there.`,
+            },
+          )}`,
         ),
       });
     }
+    const images: ComposerImageAttachment[] = [];
+    const restoredFiles: ComposerFileAttachment[] = [];
+    const chipsByAttachmentId = new Map<string, string>();
+    files.forEach((file, index) => {
+      const attachment = {
+        id: randomUUID(),
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        file,
+      };
+      const original = message.attachments?.[index];
+      let reference;
+      if (original?.type === "image") {
+        const image = {
+          ...attachment,
+          type: "image" as const,
+          previewUrl: URL.createObjectURL(file),
+        };
+        images.push(image);
+        reference = imageContextReference(image);
+      } else {
+        const restoredFile = { ...attachment, type: "file" as const };
+        restoredFiles.push(restoredFile);
+        reference = fileContextReference(restoredFile);
+      }
+      if (original) chipsByAttachmentId.set(original.id, formatInlineContextReference(reference));
+    });
+    // The sent text names attachments by their old chip ids; point those chips at the copies.
+    const attachmentChips = new Map(
+      (message.context?.records ?? []).flatMap((record) => {
+        const chip =
+          (record.kind === "image" || record.kind === "file") && "attachmentId" in record
+            ? chipsByAttachmentId.get(record.attachmentId)
+            : undefined;
+        return chip === undefined ? [] : [[record.contextId, chip] as const];
+      }),
+    );
     const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
-    const { prompt: restoredPrompt, mentions } = recallComposerMessage(message);
+    const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, attachmentChips);
     const nextPrompt =
       restoredPrompt.length === 0
         ? currentPrompt
@@ -262,22 +305,6 @@ export async function rewindToMessage(input: {
     store.addThreadContexts(draftTarget, mentions.threadContexts, { appendReference: false });
     store.addEnvironmentContexts(draftTarget, mentions.environmentContexts, {
       appendReference: false,
-    });
-    const images: ComposerImageAttachment[] = [];
-    const restoredFiles: ComposerFileAttachment[] = [];
-    files.forEach((file, index) => {
-      const attachment = {
-        id: randomUUID(),
-        name: file.name,
-        mimeType: file.type,
-        sizeBytes: file.size,
-        file,
-      };
-      if (message.attachments?.[index]?.type === "image") {
-        images.push({ ...attachment, type: "image", previewUrl: URL.createObjectURL(file) });
-      } else {
-        restoredFiles.push({ ...attachment, type: "file" });
-      }
     });
     store.addImages(draftTarget, images, { allowDuplicates: true });
     store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
@@ -364,7 +391,7 @@ export function resolveMultipleModelTargets(input: {
       (entry) => entry.instanceId === selection.instanceId,
     );
     if (!provider?.enabled || !provider.isAvailable || provider.status !== "ready") {
-      return { error: m(msg("Provider for {model} is unavailable.", { model: selection.model })) };
+      return { error: m(msg`Provider for ${{ model: selection.model }} is unavailable.`) };
     }
     const providerBlockReason = getAntigravitySendBlockReason(provider.snapshot, selection.model);
     if (providerBlockReason) return { error: providerBlockReason };
@@ -413,9 +440,7 @@ export function prepareTurnAttachments(input: {
         });
         const uploaded = getUploadedAttachments({ environmentId, images: [attachment] })?.[0];
         if (!uploaded) {
-          throw new Error(
-            m(msg("Attachment ''{name}'' failed to upload.", { name: attachment.name })),
-          );
+          throw new Error(m(msg`Attachment '${{ name: attachment.name }}' failed to upload.`));
         }
         return uploaded;
       }
