@@ -293,7 +293,14 @@ export function ThreadMcpApp(props: {
               width: current.props.width,
               height: current.props.height ?? MCP_APP_INLINE_MAX_HEIGHT,
             }
-          : { width: current.props.width, maxHeight: MCP_APP_INLINE_MAX_HEIGHT },
+          : {
+              // A framed row's border sits inside its width.
+              width: Math.max(
+                0,
+                current.props.width - (current.props.app.prefersBorder === true ? 2 : 0),
+              ),
+              maxHeight: MCP_APP_INLINE_MAX_HEIGHT,
+            },
         platform: "mobile",
         locale: Intl.DateTimeFormat().resolvedOptions().locale,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -508,10 +515,13 @@ export function ThreadMcpApp(props: {
       ? null
       : { html: mcpAppRelayDocument(uri, mcpAppAllowAttribute(app.permissions), secret) };
 
+  // React Native draws the border inside the height, so a framed row adds it back.
+  const framedHeight = app.prefersBorder === true ? height + 2 : height;
+
   if (presentedFullscreen) {
     return (
       <View
-        style={{ height, marginBottom: ROW_BOTTOM_MARGIN }}
+        style={{ height: framedHeight, marginBottom: ROW_BOTTOM_MARGIN }}
         className="items-center justify-center rounded-lg border border-border"
       >
         <Text className="text-sm text-foreground-muted">
@@ -540,7 +550,7 @@ export function ThreadMcpApp(props: {
   if (closed) {
     const closedPreview = (
       <View
-        style={{ height, marginBottom: ROW_BOTTOM_MARGIN }}
+        style={{ height: framedHeight, marginBottom: ROW_BOTTOM_MARGIN }}
         className="items-center justify-center gap-2 rounded-lg border border-border"
       >
         <Text className="text-sm text-foreground-muted">
@@ -597,8 +607,12 @@ export function ThreadMcpApp(props: {
         />
       </View>
     ) : null;
+  const framed = app.prefersBorder === true && !fullscreen && !bridgeMissing;
   const preview = (
-    <View style={fullscreen ? { flex: 1 } : { height, marginBottom: ROW_BOTTOM_MARGIN }}>
+    <View
+      style={fullscreen ? { flex: 1 } : { height: framedHeight, marginBottom: ROW_BOTTOM_MARGIN }}
+      className={framed ? "overflow-hidden rounded-lg border border-border" : undefined}
+    >
       {fullscreen ? approvalBanner : null}
       {fullscreen ? grantBanner : null}
       {bridgeMissing ? (
