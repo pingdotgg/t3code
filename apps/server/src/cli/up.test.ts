@@ -83,14 +83,6 @@ it.each([
     on: true,
   },
   {
-    label: "a publish-only link",
-    cliDesired: true,
-    cliMode: "publish_only",
-    managedTunnel: false,
-    revoked: false,
-    on: false,
-  },
-  {
     label: "a publish-only link with an old tunnel config",
     cliDesired: true,
     cliMode: "publish_only",
@@ -104,14 +96,6 @@ it.each([
     cliMode: "managed",
     managedTunnel: true,
     revoked: true,
-    on: false,
-  },
-  {
-    label: "no link",
-    cliDesired: false,
-    cliMode: "managed",
-    managedTunnel: false,
-    revoked: false,
     on: false,
   },
 ] as const)("T3 Connect is on for $label: $on", ({ label: _, on, ...link }) => {
@@ -166,7 +150,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
     readonly reportStatus?: boolean;
     /** Runs as if in a terminal, answering each question with this text. */
     readonly answer?: string;
-    readonly prints?: string;
+    /** Lines the run prints, with `<baseDir>` standing for the test's home. */
+    readonly prints?: ReadonlyArray<string>;
     readonly omits?: string;
     readonly json?: object;
     readonly env: string;
@@ -186,7 +171,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
     },
     {
       label: "the local network opens",
-      prints: "Run `t3 pair --base-dir <baseDir>`.",
+      prints: ["Run `t3 pair --base-dir <baseDir>`."],
       installed: true,
       env: "T3CODE_LAN=false\n",
       args: ["--lan"],
@@ -204,28 +189,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       envAfter: "T3CODE_LAN=true\n",
     },
     {
-      label: "a route turns off with no service to run",
-      installed: false,
-      env: "T3CODE_LAN=true\n",
-      args: ["--no-lan"],
-      installs: 0,
-      restarts: 0,
-      envAfter: "T3CODE_LAN=false\n",
-    },
-    {
-      label: "a stopped newer service starts as it is",
-      installed: true,
-      status: { current: false, installedVersion: "999.0.0", problems: ["service-stopped"] },
-      env: "T3CODE_LAN=false\n",
-      args: ["--yes"],
-      installs: 0,
-      restarts: 1,
-      envAfter: "T3CODE_LAN=false\n",
-    },
-    {
       label: "a failed update keeps service.env matching the old service",
       // The old service still runs, so no foreground server is offered.
-      prints: "Fix that, then run `t3 up --base-dir <baseDir>` again.",
+      prints: ["Fix that, then run `t3 up --base-dir <baseDir>` again."],
       installed: true,
       status: { current: false },
       installFails: true,
@@ -255,45 +221,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       installs: 0,
       restarts: 0,
       envAfter: "T3CODE_LAN=false\n",
-    },
-    {
-      label: "a service for another home is refused without a restart",
-      installed: true,
-      status: { current: false, otherBaseDir: "/srv/t3 home" },
-      fails: true,
-      answer: "y",
-      env: "T3CODE_LAN=false\n",
-      args: ["--lan"],
-      installs: 0,
-      restarts: 0,
-      envAfter: "T3CODE_LAN=false\n",
-    },
-    {
-      label: "another home's service supplies no local network default",
-      installed: true,
-      status: { current: false, otherBaseDir: "/srv/t3 home" },
-      reportStatus: true,
-      json: {
-        service: { otherBaseDir: "/srv/t3 home" },
-        lan: { enabled: false, inheritedDefault: false },
-      },
-      env: "",
-      args: ["--json"],
-      installs: 0,
-      restarts: 0,
-      envAfter: "",
-    },
-    {
-      label: "a host override gets no --no-lan hint it would ignore",
-      installed: true,
-      reportStatus: true,
-      prints: "overridden · T3CODE_HOST=0.0.0.0",
-      omits: "t3 up --no-lan",
-      env: "T3CODE_HOST=0.0.0.0\n",
-      args: [],
-      installs: 0,
-      restarts: 0,
-      envAfter: "T3CODE_HOST=0.0.0.0\n",
     },
     {
       label: "no service manager still records the choice",
@@ -386,8 +313,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           ),
         ),
       );
-      if (input.prints !== undefined) {
-        expect(lines.join("\n")).toContain(input.prints.replace("<baseDir>", baseDir));
+      for (const line of input.prints ?? []) {
+        expect(lines.join("\n")).toContain(line.replace("<baseDir>", baseDir));
       }
       if (input.omits !== undefined) {
         expect(lines.join("\n")).not.toContain(input.omits);

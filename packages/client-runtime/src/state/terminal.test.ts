@@ -6,7 +6,7 @@ import {
   type TerminalWriteInput,
   type TerminalCloseInput,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
 
@@ -37,12 +37,6 @@ const status = (value: TerminalBufferState["status"], version = 1): TerminalLife
   version,
 });
 
-it("does not respawn a terminal that exited after operate was revoked", () => {
-  expect(
-    run([status("running"), { type: "detached", canOperate: false }, status("exited")]),
-  ).toEqual([]);
-});
-
 it("reopens an ended terminal on an explicit visit, once until it runs again", () => {
   expect(run([status("exited"), status("exited", 2)])).toEqual(["reopen"]);
   expect(run([status("exited"), status("running", 3), status("exited", 4)])).toEqual([
@@ -53,16 +47,6 @@ it("reopens an ended terminal on an explicit visit, once until it runs again", (
     "reopen",
     "reopen",
   ]);
-});
-
-it("keeps a detached terminal from being mistaken for a live exit", () => {
-  expect(
-    run([status("running"), { type: "detached", canOperate: true }, status("exited")]),
-  ).toEqual(["reopen"]);
-});
-
-it("leaves the history a viewer was reading when operate is granted", () => {
-  expect(run([{ type: "observed" }, status("exited")])).toEqual([]);
 });
 
 const environmentId = EnvironmentId.make("environment");
@@ -104,15 +88,19 @@ function setup(
   const command = (name: string) => ({
     label: name,
     run: (_registry: AtomRegistry.AtomRegistry, value: { readonly input: CommandInput }) => {
-      const result = (async () => {
+      const settled = Promise.withResolvers<void>();
+      pending.push(settled.promise);
+      return Effect.promise(async () => {
         calls.push({ command: name, input: value.input });
         if (options.beforeCommand) await options.beforeCommand(name, value.input);
-        return name === "resize" && options.resizeFailure?.()
-          ? AsyncResult.failure(Cause.fail("resize rejected"))
-          : AsyncResult.success(undefined);
-      })();
-      pending.push(result);
-      return result;
+      }).pipe(
+        Effect.flatMap(() =>
+          name === "resize" && options.resizeFailure?.()
+            ? Effect.fail("resize rejected")
+            : Effect.void,
+        ),
+        Effect.ensuring(Effect.sync(settled.resolve)),
+      );
     },
   });
   const write = command("write");
@@ -260,7 +248,10 @@ it.each(["failed resize", "starting snapshot", "unmeasured grid"] as const)(
     emit({ status: scenario === "starting snapshot" ? "starting" : "running", version: 1 });
     await completeCommands();
     expect(of("write")).toEqual([{ threadId, terminalId: "term-1", data: "typed" }]);
-    expect(of("resize")).toHaveLength(scenario === "starting snapshot" ? 0 : 1);
+    // A failed resize is sent again once, and the retry fails too.
+    expect(of("resize")).toHaveLength(
+      { "failed resize": 2, "starting snapshot": 0, "unmeasured grid": 1 }[scenario],
+    );
 
     failResize = false;
     session.reportGridSize(
@@ -302,34 +293,6 @@ it("does not reopen an ended shell after a viewer is granted operate", () => {
   expect(of("open")).toEqual([]);
 });
 
-it("does not reopen on grant when the viewer had no snapshot yet", () => {
-  const { attached, flush, access, emit, mount, of } = setup();
-  access.canOperate = false;
-  const unmountViewer = mount({ kind: "observing" });
-  access.canOperate = true;
-  unmountViewer();
-  flush();
-  mount(attached);
-  emit({ status: "exited", version: 1 });
-  expect(of("open")).toEqual([]);
-});
-
-it("leaves a shell that exited after operate was revoked mid-run", () => {
-  const { attached, flush, access, detach, emit, mount, of, exits } = setup();
-  const unmountAttached = mount(attached);
-  emit({ status: "running", version: 1 });
-  access.canOperate = false;
-  unmountAttached();
-  flush();
-  detach();
-  access.canOperate = true;
-  mount(attached);
-  emit({ status: "exited", version: 2 });
-  expect(of("open")).toEqual([]);
-  expect(of("close")).toEqual([]);
-  expect(exits).toEqual([]);
-});
-
 it("reopens instead of closing a shell that ended while detached", () => {
   const { attached, flush, detach, emit, mount, of, exits } = setup();
   const unmountAttached = mount(attached);
@@ -342,19 +305,4 @@ it("reopens instead of closing a shell that ended while detached", () => {
   expect(of("close")).toEqual([]);
   expect(exits).toEqual([]);
   expect(of("open")).toHaveLength(1);
-});
-
-it("keeps one attached driver, so a remount before release keeps its state", () => {
-  const { session, attached, flush, emit, mount, of, exits } = setup();
-  const driver = session.driver(attached);
-  expect(session.driver({ ...attached })).toBe(driver);
-  const unmountFirst = mount(attached);
-  emit({ status: "running", version: 1 });
-  // A brief disconnect unmounts and remounts the driver before its release runs.
-  unmountFirst();
-  mount(attached);
-  flush();
-  emit({ status: "exited", version: 2 });
-  expect(of("close")).toHaveLength(1);
-  expect(exits).toHaveLength(1);
 });

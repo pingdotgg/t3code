@@ -1,6 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - The test observes a real cleanup-shell spawn failure.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -22,26 +22,40 @@ import {
   uninstallCommand,
 } from "./uninstall.ts";
 
+vi.mock("node:child_process", { spy: true });
+
 afterEach(() => vi.restoreAllMocks());
 
 it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall command", (it) => {
-  it.effect("names another home's service it leaves installed", () =>
+  it.effect.each([
+    {
+      label: "names another home's service it leaves installed",
+      installedBaseDir: "/home/me/.t3",
+      otherFromRead: 1,
+      removed: [],
+      output: "--base-dir '/home/me/.t3'",
+    },
+  ])("$label", (input) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-cli-test-" });
       const uninstalls: Array<true> = [];
+      let reads = 0;
       vi.spyOn(BootService, "layer").mockReturnValue(
         Layer.succeed(
           BootService.BootService,
           BootService.BootService.of({
-            status: Effect.succeed({
+            status: Effect.sync(() => ({
               supported: true,
               installed: true,
               current: true,
-              installedBaseDir: "/home/me/.t3",
+              ...(input.installedBaseDir === undefined
+                ? {}
+                : { installedBaseDir: input.installedBaseDir }),
+              ...(++reads >= input.otherFromRead ? { otherBaseDir: "/home/me/.t3" } : {}),
               unitPath: "/home/me/.config/systemd/user/t3code.service",
               logPath: "/home/me/.t3/userdata/logs/boot-service.log",
-            }),
+            })),
             withStopped: (operation) => operation,
             restart: Effect.die("unexpected restart"),
             install: () => Effect.die("unexpected install"),
@@ -69,8 +83,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall com
           ),
         ),
       );
-      assert.deepStrictEqual(uninstalls, []);
-      assert.include(output, "--base-dir '/home/me/.t3'");
+      assert.deepStrictEqual(uninstalls, input.removed);
+      assert.include(output, input.output);
     }),
   );
 });
@@ -136,9 +150,21 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
       // recorded launchers: through a symlinked home, and dangling after a prune.
       const throughAlias = path.join(root, "bin/t3-alias");
       const pruned = path.join(root, "bin/t3-pruned");
+      const scriptThroughAlias = path.join(scriptDir, "t3-alias");
+      const prunedScript = path.join(scriptDir, "t3-pruned");
       yield* fs.symlink(root, path.join(root, "alias"));
       yield* fs.symlink(path.join(root, "alias/runtime/versions/1.0.0/t3"), throughAlias);
       yield* fs.symlink(path.join(versionsDir, "0.9.0/t3"), pruned);
+      yield* fs.writeFileString(
+        scriptThroughAlias,
+        posixLauncherScript(path.join(root, "alias/runtime/versions/1.0.0/t3")),
+        { mode: 0o755 },
+      );
+      yield* fs.writeFileString(
+        prunedScript,
+        posixLauncherScript(path.join(versionsDir, "0.9.0/t3")),
+        { mode: 0o755 },
+      );
       // Another program inside a version is not a launcher.
       const sibling = path.join(root, "bin/t3-sibling");
       yield* fs.symlink(path.join(versionsDir, "1.0.0/node"), sibling);
@@ -152,6 +178,8 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
           pruned,
           sibling,
           script,
+          scriptThroughAlias,
+          prunedScript,
           editedScript,
           path.join(root, "missing"),
         ].join("\n") + "\n",
@@ -162,6 +190,8 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
           throughAlias,
           pruned,
           script,
+          scriptThroughAlias,
+          prunedScript,
         ]);
       }
 
@@ -182,7 +212,7 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
 });
 
 it.live.runIf(HostProcess.Platform.defaultValue() === "win32")(
-  "t3 uninstall has cmd.exe remove the runtime directory, preserving spaces and literal environment-variable syntax",
+  "t3 uninstall has cmd.exe remove the runtime directory with System32 tools, preserving spaces and literal environment-variable syntax",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -192,10 +222,19 @@ it.live.runIf(HostProcess.Platform.defaultValue() === "win32")(
       yield* fs.makeDirectory(path.join(runtimeDir, "versions", "1.0.0"), { recursive: true });
       yield* fs.writeFileString(path.join(runtimeDir, "versions", "1.0.0", "t3.exe"), "");
 
-      const child = spawnWindowsRemoval(
-        yield* Config.String("ComSpec").pipe(Config.withDefault("cmd.exe")),
-        runtimeDir,
+      // The directory `t3 uninstall` is run from holds its own `ping`, which must stay unused.
+      const marker = path.join(root, "ping-ran.txt");
+      yield* fs.writeFileString(path.join(root, "ping.cmd"), '@echo ran>"%~dp0ping-ran.txt"\r\n');
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const previous = process.cwd();
+          process.chdir(root);
+          return previous;
+        }),
+        (previous) => Effect.sync(() => process.chdir(previous)),
       );
+
+      const child = spawnWindowsRemoval(yield* HostProcess.Environment, runtimeDir);
       yield* Effect.callback<void, Error>((resume) => {
         child.once("error", (error) => resume(Effect.fail(error)));
         child.once("exit", (code) =>
@@ -204,5 +243,6 @@ it.live.runIf(HostProcess.Platform.defaultValue() === "win32")(
       });
 
       assert.isFalse(yield* fs.exists(runtimeDir));
+      assert.isFalse(yield* fs.exists(marker));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

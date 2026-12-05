@@ -1,13 +1,16 @@
 import {
   createPullRequestEnvironmentAtoms,
+  editHeldPullRequestListEntries,
   createPullRequestStackAtomFamily,
   patchPullRequestListEntries,
+  pullRequestPendingEditsAtom,
 } from "@t3tools/client-runtime/state/pull-requests";
 import type { EnvironmentId, PullRequestListInput, PullRequestRef } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { observePullRequestSummary } from "./pull-request-observations";
 import {
   EMPTY_PULL_REQUEST_STATS_CACHE,
   pullRequestListHead,
@@ -66,8 +69,27 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
             pages.entries,
             target.input,
             reply,
+            registry.get(pullRequestPendingEditsAtom(target.environmentId)),
           );
           return entries === "refresh" || entries === pages.entries ? pages : { ...pages, entries };
+        });
+      }
+    }),
+  acceptedEdit: (target, edit, registry) =>
+    Effect.sync(() => {
+      for (const atom of registry.getNodes().keys()) {
+        const listing =
+          typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);
+        if (listing === undefined || listing[0] !== target.environmentId) continue;
+        registry.update(atom as Atom.Writable<PullRequestListPages | null>, (pages) => {
+          if (pages === null) return pages;
+          const entries = editHeldPullRequestListEntries(
+            listing[1],
+            pages.entries,
+            () => [edit],
+            registry.get(pullRequestPendingEditsAtom(target.environmentId)),
+          );
+          return entries === pages.entries ? pages : { ...pages, entries };
         });
       }
     }),
@@ -75,6 +97,7 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
   // refreshed where the new head lands. The detail atom still holds the previous answer here.
   detail: (target, value, registry) =>
     Effect.sync(() => {
+      observePullRequestSummary(registry, target.environmentId, value);
       const previous = AsyncResult.value(registry.get(composerPullRequests.detail(target)));
       if (Option.isSome(previous) && previous.value.headSha !== value.headSha)
         registry.refresh(composerPullRequests.filesViewed(target));

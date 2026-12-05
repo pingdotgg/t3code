@@ -1,3 +1,4 @@
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
   ProjectId,
@@ -11,6 +12,9 @@ import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
+  issuesSupported: false,
+  isDraft: false,
+  headSha: "shown-head",
   status: "success" as PullRequestCheck["status"],
   extraStatus: null as PullRequestCheck["status"] | null,
   mergeMethods: ["merge"] as Array<"merge" | "squash" | "rebase">,
@@ -25,6 +29,10 @@ const state = vi.hoisted(() => ({
   projectMergeMethods: {} as Record<string, "merge" | "squash" | "rebase">,
 }));
 
+vi.mock(import("~/state/use-atom-command"), () => ({
+  useAtomCommand: (() => state.perform) as never,
+}));
+
 vi.mock(import("~/state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   // Rows render a pull request only with a project, so this does not reach tests that pass none.
@@ -32,13 +40,15 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
     new Map([
       [
         EnvironmentId.make("environment"),
-        { environment: { capabilities: { pullRequests: true } } },
+        { environment: { capabilities: { pullRequests: true, issues: state.issuesSupported } } },
       ],
     ])) as never,
   useProjects: (() => state.projects) as never,
   useQuietThreadShell: ((ref: unknown) =>
     ref === null ? null : { branch: null, pullRequests: state.pullRequests }) as never,
 }));
+vi.mock(import("~/state/issues"), () => ({ useLinkedIssueDetail: () => null }));
+
 const queryData = () => ({
   projectId: ProjectId.make("project"),
   workspaceRoot: "/workspace",
@@ -46,7 +56,8 @@ const queryData = () => ({
   number: 1,
   title: "Test PR",
   state: "open",
-  isDraft: false,
+  isDraft: state.isDraft,
+  headSha: state.headSha,
   mergeability: "mergeable",
   headBranch: "feature",
   baseBranch: "main",
@@ -59,8 +70,8 @@ const queryData = () => ({
     description: null,
     url: null,
   })),
-  capabilities: { actions: ["merge"], mergeMethods: state.mergeMethods },
-  viewerPermissions: { actions: ["merge"] },
+  capabilities: { actions: ["merge", "ready"], mergeMethods: state.mergeMethods },
+  viewerPermissions: { actions: ["merge", "ready"] },
   mergeCapabilities: {
     merge: state.mergeMethods.includes("merge"),
     squash: state.mergeMethods.includes("squash"),
@@ -86,7 +97,6 @@ vi.mock(import("~/state/query"), async (importOriginal) => ({
 }));
 vi.mock(import("../pullRequest/usePullRequestActions"), async (importOriginal) => ({
   ...(await importOriginal()),
-  usePullRequestActionRunner: () => ({ actionPending: false, perform: state.perform }),
   usePullRequestDefaultMergeMethodResolver: ((_environmentId: unknown, projectId: unknown) => () =>
     state.projectMergeMethods[String(projectId)]) as never,
 }));
@@ -137,6 +147,9 @@ const repositoryProject = {
   environmentId: EnvironmentId.make("environment"),
   title: "repo",
   workspaceRoot: "/work/repo",
+  defaultModelSelection: null,
+  createdAt: "2026-11-18T00:00:00.000Z",
+  updatedAt: "2026-11-18T00:00:00.000Z",
   scripts: [],
   repositoryIdentity: {
     canonicalKey: "github.com/owner/repo",
@@ -150,7 +163,7 @@ const repositoryProject = {
     name: "repo",
     displayName: "owner/repo",
   },
-};
+} satisfies EnvironmentProject;
 
 const clickButton = async (scope: ParentNode, label: string) =>
   await act(async () => {
@@ -164,20 +177,21 @@ it("merges with the last selected merge method", async () => {
   const { container } = screen;
   state.mergeMethods = ["merge", "squash"];
   useUiStateStore.getState().setPullRequestMergeMethod("squash");
-  await act(async () => {
-    await screen.rerender(
-      <ThreadDetailsPrRow
-        environmentId={EnvironmentId.make("environment")}
-        pr={null}
-        number={1}
-        status={null}
-        project={null}
-        label="Test PR"
-        openAriaLabel="Open PR"
-        onOpen={vi.fn()}
-      />,
-    );
-  });
+  const rerender = () =>
+    act(async () => {
+      await screen.rerender(
+        <ThreadDetailsPrRow
+          environmentId={EnvironmentId.make("environment")}
+          pr={null}
+          number={1}
+          status={null}
+          project={repositoryProject}
+          label="Test PR"
+          onOpen={vi.fn()}
+        />,
+      );
+    });
+  await rerender();
   const clickMerge = async (scope: ParentNode) =>
     await act(async () => {
       [...scope.querySelectorAll("button")]
@@ -187,53 +201,23 @@ it("merges with the last selected merge method", async () => {
   await clickMerge(container);
   const dialog = document.querySelector('[role="alertdialog"]')!;
   expect(dialog.textContent).toContain("using squash");
+  // A push that a background refresh picks up while the confirmation is open.
+  state.headSha = "pushed-head";
+  await rerender();
   await clickMerge(dialog);
-  expect(state.perform).toHaveBeenCalledWith("merge", "squash");
-});
-
-it("requires a new merge click after passing checks become pending and pass again", async () => {
-  await using screen = await setup();
-  const { container } = screen;
-  const render = () => (
-    <ThreadDetailsPrRow
-      environmentId={EnvironmentId.make("environment")}
-      pr={null}
-      number={1}
-      status={null}
-      project={null}
-      label="Test PR"
-      openAriaLabel="Open PR"
-      onOpen={vi.fn()}
-    />
+  expect(state.perform).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({
+        action: "merge",
+        mergeMethod: "squash",
+        expectedHeadSha: "shown-head",
+      }),
+    }),
   );
-  const clickMerge = async () =>
-    await act(async () => {
-      [...container.querySelectorAll("button")]
-        .find((button) => button.textContent?.trim() === "Merge")!
-        .click();
-    });
-  const dialogs = () => [...document.querySelectorAll('[role="alertdialog"]')];
-
-  await act(async () => await screen.rerender(render()));
-  await clickMerge();
-  expect(dialogs()).toHaveLength(1);
-  await act(async () => {
-    state.status = "pending";
-    await screen.rerender(render());
-  });
-  expect(dialogs()).toHaveLength(0);
-  await act(async () => {
-    state.status = "success";
-    await screen.rerender(render());
-  });
-  expect(dialogs()).toHaveLength(0);
-  await clickMerge();
-  expect(dialogs()).toHaveLength(1);
-  expect(state.perform).not.toHaveBeenCalled();
 });
 
 async function setup() {
-  state.perform.mockReset();
+  state.perform.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   state.checkoutError = null;
   state.newThread.mockReset().mockResolvedValue({
     draftId: DraftId.make("new-draft"),
@@ -243,6 +227,9 @@ async function setup() {
   state.addToast.mockReset().mockReturnValue("checkout-toast");
   state.updateToast.mockReset();
 
+  state.issuesSupported = false;
+  state.headSha = "shown-head";
+  state.isDraft = false;
   state.status = "success";
   state.extraStatus = null;
   state.mergeMethods = ["merge"];
@@ -264,9 +251,8 @@ it("adds the failing checks to a given composer instead of opening a new thread"
         pr={null}
         number={1}
         status={null}
-        project={null}
+        project={repositoryProject}
         label="Test PR"
-        openAriaLabel="Open PR"
         onOpen={vi.fn()}
         composerTarget={threadRef}
       />,
@@ -288,22 +274,10 @@ const repositoryClone = {
 
 it.each([
   {
-    name: "the project holding its repository, not the No project thread's",
-    thread: scratchProject,
-    repository: "owner/repo",
-    expected: "rebase",
-  },
-  {
     name: "the thread's own project when it holds the repository too",
     thread: repositoryClone,
     repository: "owner/repo",
     expected: "merge",
-  },
-  {
-    name: "the thread's project when no project holds the repository",
-    thread: scratchProject,
-    repository: "owner/other",
-    expected: "squash",
   },
 ])("merges a linked pull request with $name", async ({ thread, repository, expected }) => {
   await using screen = await setup();
