@@ -54,6 +54,7 @@ import { msg } from "gt-i18n";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
 import { safariPermissionCheck } from "../../preview/BrowserImport/SafariPermission.ts";
 import { m } from "../../i18n/messages.ts";
+import { setVimKeysActive as setWindowVimKeysActive } from "../../window/vimKeys.ts";
 import { pickCustomFrontend } from "../../window/DesktopFrontendPicker.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
@@ -670,6 +671,16 @@ const htmlFullscreenState = (window: Electron.BrowserWindow) => {
   htmlFullscreenStates.set(window, state);
   return state;
 };
+
+export const setVimKeysActive = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SET_VIM_KEYS_ACTIVE_CHANNEL,
+  payload: Schema.Boolean,
+  result: Schema.Void,
+  handler: (active, event) =>
+    Effect.sync(() => {
+      if (event !== undefined) setWindowVimKeysActive(event.sender.id, active);
+    }),
+});
 
 // The main window keeps HTML fullscreen inside itself so preview guests stay in their webview,
 // so the app's own fullscreen elements, such as chat videos, take the screen here.

@@ -2071,6 +2071,42 @@ code {
 }
 
 .chat-markdown p,
+/* Vim mode: the caret becomes a block on the character it acts on. */
+.composer-tiptap[data-vim-mode="normal"] {
+  caret-color: transparent;
+}
+.composer-tiptap[data-vim-mode] .composer-vim-cursor {
+  border-radius: 1px;
+  background-color: var(--foreground);
+  color: var(--background);
+}
+.composer-tiptap[data-vim-mode] .composer-vim-cursor-atom {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--foreground);
+}
+.composer-tiptap[data-vim-mode] .composer-vim-cursor-empty {
+  display: inline-block;
+  width: 0.6em;
+  height: 1lh;
+  margin-right: -0.6em;
+  vertical-align: top;
+  background-color: var(--foreground);
+  border-radius: 1px;
+}
+.composer-tiptap .composer-vim-search {
+  border-radius: 1px;
+  background-color: color-mix(in oklab, var(--warning) 35%, transparent);
+}
+.composer-vim-panel input {
+  min-width: 0;
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+}
+
 .chat-markdown ul,
 .chat-markdown ol,
 .chat-markdown blockquote,

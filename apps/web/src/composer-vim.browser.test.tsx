@@ -1,0 +1,141 @@
+import type { Editor } from "@tiptap/core";
+import { useState } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { act, render } from "../test/render";
+
+import {
+  ComposerPromptEditorTiptap as ComposerPromptEditor,
+  type ComposerPromptEditorProps,
+} from "./components/ComposerPromptEditorTiptap";
+import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
+import { readComposerVimMode, whenComposerVimReady } from "./composer-vim";
+
+vi.mock(import("./state/server"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } =
+    await import("@t3tools/shared/keybindings");
+  return {
+    ...(await original()),
+    primaryServerKeybindingsAtom: Atom.make(compileResolvedKeybindingsConfig(DEFAULT_KEYBINDINGS)),
+  };
+});
+
+function Composer({
+  value,
+  richTextEnabled = true,
+  onCommandKeyDown = () => false,
+}: {
+  value: string;
+  richTextEnabled?: boolean;
+  onCommandKeyDown?: ComposerPromptEditorProps["onCommandKeyDown"];
+}) {
+  const [prompt, setPrompt] = useState({ value, cursor: value.length });
+  return (
+    <ComposerPromptEditor
+      editorRef={{ current: null }}
+      value={prompt.value}
+      cursor={prompt.cursor}
+      richTextEnabled={richTextEnabled}
+      vimModeEnabled
+      contextRecords={new Map()}
+      skills={[]}
+      disabled={false}
+      placeholder=""
+      onChange={(nextValue, nextCursor) => setPrompt({ value: nextValue, cursor: nextCursor })}
+      onPaste={() => {}}
+      onCommandKeyDown={onCommandKeyDown}
+    />
+  );
+}
+
+async function mountVimComposer(props: Parameters<typeof Composer>[0]) {
+  await using stack = new AsyncDisposableStack();
+  const screen = stack.use(await render(<Composer {...props} />));
+  const element = screen.container.querySelector<HTMLElement & { editor: Editor }>(".tiptap");
+  if (!element) throw new Error("Composer did not mount");
+  const { editor } = element;
+  await whenComposerVimReady(editor.view);
+  await act(async () => {
+    // Tiptap's focus command waits a frame; keys typed before then would land on the page.
+    editor.view.focus();
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+  });
+  const environment = stack.move();
+  return Object.assign(screen, {
+    [Symbol.asyncDispose]: () => environment.disposeAsync(),
+    editor,
+    value: () => serializeEditorDoc(editor.state.doc).value,
+    mode: () => readComposerVimMode(editor.state),
+    chips: () => {
+      const paths: string[] = [];
+      editor.state.doc.descendants((node) => {
+        if (node.type.name === "composer-mention") paths.push(String(node.attrs.path));
+      });
+      return paths;
+    },
+  });
+}
+
+it("edits with normal mode commands and undoes each one whole", async () => {
+  await using screen = await mountVimComposer({ value: "one two three" });
+  await userEvent.keyboard("{Escape}");
+  expect(screen.mode()).toBe("normal");
+  await userEvent.keyboard("0dw");
+  expect(screen.value()).toBe("two three");
+  await userEvent.keyboard("A four{Escape}");
+  expect(screen.value()).toBe("two three four");
+  await userEvent.keyboard("u");
+  expect(screen.value()).toBe("two three");
+  await userEvent.keyboard("u");
+  expect(screen.value()).toBe("one two three");
+  await userEvent.keyboard("{Control>}r{/Control}");
+  expect(screen.value()).toBe("two three");
+});
+
+it("deletes and puts whole lines, keeping a chip", async () => {
+  await using screen = await mountVimComposer({ value: "first here\nsecond" });
+  await act(async () => {
+    screen.editor.commands.insertContentAt(7, [
+      { type: "composer-mention", attrs: { path: "src/app.ts", source: "[app.ts](src/app.ts)" } },
+      { type: "text", text: " " },
+    ]);
+  });
+  expect(screen.chips()).toEqual(["src/app.ts"]);
+  await userEvent.keyboard("{Escape}gg");
+  await userEvent.keyboard("ddp");
+  expect(screen.value()).toBe("second\nfirst [app.ts](src/app.ts) here");
+  expect(screen.chips()).toEqual(["src/app.ts"]);
+});
+
+it("keeps a heading when its line is yanked and put", async () => {
+  await using screen = await mountVimComposer({ value: "# Title\n\nbody" });
+  await userEvent.keyboard("{Escape}ggyyGp");
+  expect(screen.value()).toBe("# Title\n\nbody\n# Title");
+});
+
+it("lets an open menu claim Escape, sends on Enter, and types nothing in normal mode", async () => {
+  const onCommandKeyDown = vi.fn<NonNullable<ComposerPromptEditorProps["onCommandKeyDown"]>>(
+    (key) => key === "Escape" && onCommandKeyDown.mock.calls.length === 1,
+  );
+  await using screen = await mountVimComposer({ value: "draft", onCommandKeyDown });
+  await userEvent.keyboard("{Escape}");
+  expect(screen.mode()).toBe("insert");
+  await userEvent.keyboard("{Escape}");
+  expect(screen.mode()).toBe("normal");
+  await userEvent.keyboard("zq{Enter}");
+  expect(screen.value()).toBe("draft");
+  expect(onCommandKeyDown).toHaveBeenLastCalledWith("Enter", expect.anything(), true);
+});
+
+it("returns to insert mode when focus leaves", async () => {
+  await using screen = await mountVimComposer({ value: "draft" });
+  await userEvent.keyboard("{Escape}");
+  expect(screen.mode()).toBe("normal");
+  await act(async () => {
+    screen.editor.view.dom.blur();
+  });
+  expect(screen.mode()).toBe("insert");
+});

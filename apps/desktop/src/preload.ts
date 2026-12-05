@@ -72,6 +72,27 @@ const syncHtmlFullscreen = () => {
 syncHtmlFullscreen();
 document.addEventListener("fullscreenchange", syncHtmlFullscreen);
 
+// The menu runs its Ctrl shortcuts before the page sees them. A composer in vim normal or
+// visual mode marks itself, and the main process then lets those keys reach it.
+let vimKeysActive = false;
+const syncVimKeys = () => {
+  const active =
+    document.activeElement?.closest('[data-vim-mode]:not([data-vim-mode="replace"])') != null;
+  if (active === vimKeysActive) return;
+  vimKeysActive = active;
+  void ipcRenderer.invoke(IpcChannels.SET_VIM_KEYS_ACTIVE_CHANNEL, active);
+};
+// A reload never reports the old document's exit, so each document reports its start.
+void ipcRenderer.invoke(IpcChannels.SET_VIM_KEYS_ACTIVE_CHANNEL, false);
+document.addEventListener("focusin", syncVimKeys);
+document.addEventListener("focusout", () => queueMicrotask(syncVimKeys));
+window.addEventListener("DOMContentLoaded", () => {
+  new MutationObserver(syncVimKeys).observe(document.documentElement, {
+    attributeFilter: ["data-vim-mode"],
+    subtree: true,
+  });
+});
+
 let primaryPasteEnabled = true;
 try {
   primaryPasteEnabled =

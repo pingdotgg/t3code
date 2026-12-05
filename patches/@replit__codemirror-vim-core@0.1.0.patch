@@ -1,0 +1,48 @@
+diff --git a/vim.js b/vim.js
+index 3cafa6bcf0c99f2ae25a5da8936d3f29445f2d6d..4a1b0eff0ba2a2b566bfb7bfa17f91e34a96ba5d 100644
+--- a/vim.js
++++ b/vim.js
+@@ -1513,7 +1513,8 @@ export function initVim(CM) {
+         register.setText(text, linewise, blockwise);
+       }
+       if (registerName === '+') {
+-        navigator.clipboard.writeText(text);
++        if (CM.writeClipboard) CM.writeClipboard(text);
++        else navigator.clipboard.writeText(text);
+       }
+       // The unnamed register always has the same value as the last used
+       // register.
+@@ -3251,7 +3252,7 @@ export function initVim(CM) {
+       var register = vimGlobalState.registerController.getRegister(
+           actionArgs.registerName);
+       if (actionArgs.registerName === '+') {
+-        navigator.clipboard.readText().then((value) => {
++        (CM.readClipboard ? CM.readClipboard() : navigator.clipboard.readText()).then((value) => {
+           this.continuePaste(cm, actionArgs, vim, value, register);
+         })
+       } else {
+@@ -3264,6 +3265,8 @@ export function initVim(CM) {
+       if (!text) {
+         return;
+       }
++      // Tells the editor which register text the next replacements insert.
++      var registerText = text;
+       if (actionArgs.matchIndent) {
+         var tabSize = cm.getOption("tabSize");
+         // length that considers tabs and tabSize
+@@ -3300,6 +3303,7 @@ export function initVim(CM) {
+       }
+       var linewise = actionArgs.linewise == undefined ? register.linewise : actionArgs.linewise;
+       var blockwise = register.blockwise;
++      cm.pasting = { text: registerText, register: actionArgs.registerName, linewise: !!linewise, after: !!actionArgs.after, repeat: actionArgs.repeat || 1 };
+       var textLines = blockwise ? text.split('\n') : undefined;
+       if (textLines) {
+         if (linewise) {
+@@ -3398,6 +3402,7 @@ export function initVim(CM) {
+           }
+         }
+       }
++      cm.pasting = null;
+       if (vim.visualMode) {
+         exitVisualMode(cm, false);
+       }
