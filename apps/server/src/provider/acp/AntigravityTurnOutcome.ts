@@ -13,6 +13,8 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
+// CORTEX_STEP_TYPE_USER_INPUT: the prompt was recorded before model execution.
+const USER_INPUT_STEP_TYPE = 14;
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
 // CORTEX_STEP_TYPE_PLANNER_RESPONSE: the model answered within this turn.
@@ -209,9 +211,10 @@ function verificationErrorInfo(text: string) {
 }
 
 function turnFailure(
-  stopReason: EffectAcpSchema.StopReason,
+  result: EffectAcpSchema.PromptResponse,
   step: LastStep | undefined,
   now: DateTime.Utc | undefined,
+  options?: { readonly retired?: boolean; readonly receivedOutput?: boolean },
 ):
   | {
       readonly failure: OrchestrationV2ProviderFailure;
@@ -219,16 +222,37 @@ function turnFailure(
       readonly resumeWith?: string;
     }
   | undefined {
+  const { stopReason } = result;
   const errorText =
     step?.type === ERROR_STEP_TYPE
       ? new TextDecoder().decode(step.payload ?? new Uint8Array())
       : undefined;
+  const reusable = (failure: OrchestrationV2ProviderFailure) =>
+    ({ failure, threadDisposition: "reusable" }) as const;
+  // After ~60m in Agent Platform ADC mode, agy's OAuth refresh fails with context canceled
+  // and session/prompt resolves cleanly with only USER_INPUT recorded and no model output.
+  if (
+    errorText === undefined &&
+    options?.retired !== true &&
+    options?.receivedOutput !== true &&
+    stopReason === "end_turn" &&
+    result.usage == null &&
+    step?.type === USER_INPUT_STEP_TYPE &&
+    !step.reachedModel
+  ) {
+    return reusable(
+      makeProviderFailure({
+        class: "provider_error",
+        message:
+          "Antigravity ended the turn without contacting the model. T3 Code will restart the agent; send your message again to continue.",
+        retryable: true,
+      }),
+    );
+  }
   // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
   if (errorText === undefined && stopReason !== "refusal") return undefined;
   const text = errorText ?? "";
   const apiError = API_ERROR.exec(text) ?? statusError(text);
-  const reusable = (failure: OrchestrationV2ProviderFailure) =>
-    ({ failure, threadDisposition: "reusable" }) as const;
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
     return reusable(
       makeProviderFailure({
@@ -292,7 +316,7 @@ const conversationSegments = ["antigravity-acp", "conversations"];
 
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean },
+  options?: { readonly retired?: boolean; readonly receivedOutput?: boolean },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
 
 interface PromptBaseline {
@@ -316,8 +340,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
 ) {
-  const typedOnly: PromptOutcomeCheck = (result) =>
-    DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
+  const typedOnly: PromptOutcomeCheck = (result, options) =>
+    DateTime.now.pipe(Effect.map((now) => turnFailure(result, undefined, now, options)));
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
   const segments = [...conversationSegments, `${sessionId}.db`];
   const before = yield* Effect.tryPromise({
@@ -369,7 +393,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       : startIndex;
   const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
-    options?: { readonly retired?: boolean },
+    options?: { readonly retired?: boolean; readonly receivedOutput?: boolean },
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const after = yield* Effect.tryPromise({
@@ -391,7 +415,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
-    const failure = turnFailure(result.stopReason, step, now);
+    const failure = turnFailure(result, step, now, options);
     // The reply finished but session/prompt never answered.
     const finished =
       retired &&
