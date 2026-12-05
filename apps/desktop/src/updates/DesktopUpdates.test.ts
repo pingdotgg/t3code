@@ -1927,6 +1927,39 @@ describe("DesktopUpdates under a managed policy", () => {
     },
   );
 
+  it.effect("retries an automatic download of the same offer after it failed", () => {
+    let failNextDownload = true;
+    const harness = makeHarness({
+      downloadUpdate: Effect.suspend(() => {
+        if (!failNextDownload) return Effect.void;
+        failNextDownload = false;
+        return Effect.fail(
+          new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+            channel: "latest",
+            cause: new Error("net::ERR_CONNECTION_RESET"),
+          }),
+        );
+      }),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.setAutomationMode("download");
+
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* flushCallbacks;
+        assert.equal(harness.downloadCount(), 1);
+        assert.equal((yield* updates.getState).status, "available");
+
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* flushCallbacks;
+        assert.equal(harness.downloadCount(), 2);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect(
     "captures a valid downloaded orchestrationProtocolVersion and clears it when the download changes or clears",
     () => {

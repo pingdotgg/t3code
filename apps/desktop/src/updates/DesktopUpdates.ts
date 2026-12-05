@@ -1357,6 +1357,16 @@ export const make = Effect.gen(function* () {
     );
   }).pipe(Effect.withSpan("desktop.updates.startPollers"));
 
+  const startAutomaticDownload = Effect.gen(function* () {
+    const settings = yield* desktopSettings.get;
+    if (
+      settings.updateAutomation === "download" ||
+      settings.updateAutomation === "install-when-idle"
+    ) {
+      yield* Effect.forkDetach(downloadAvailableUpdate(false).pipe(Effect.asVoid));
+    }
+  });
+
   const handleUpdateAvailable = Effect.fn("desktop.updates.handleUpdateAvailable")(function* (
     raw: unknown,
   ) {
@@ -1374,7 +1384,11 @@ export const make = Effect.gen(function* () {
             yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
             return;
           }
-          if (isOffered(state) && state.availableVersion === info.version) return;
+          if (isOffered(state) && state.availableVersion === info.version) {
+            // A failed download restores the offer to "available"; retry it on the next check.
+            if (state.status === "available") yield* startAutomaticDownload;
+            return;
+          }
 
           const checkedAt = yield* currentIsoTimestamp;
           const { releaseNotes, omittedReleaseCount } = normalizeDesktopUpdateReleaseNotes(
@@ -1399,13 +1413,7 @@ export const make = Effect.gen(function* () {
             releaseNoteGroups: releaseNotes.length,
             omittedReleaseCount,
           });
-          const settings = yield* desktopSettings.get;
-          if (
-            settings.updateAutomation === "download" ||
-            settings.updateAutomation === "install-when-idle"
-          ) {
-            yield* Effect.forkDetach(downloadAvailableUpdate(false).pipe(Effect.asVoid));
-          }
+          yield* startAutomaticDownload;
         }),
       ),
       Effect.catchCause((cause) => {
