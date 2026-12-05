@@ -1,0 +1,175 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import { ProviderDriverKind, type ProviderInstallState } from "@t3tools/contracts";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import * as VendorCliInstallation from "./VendorCliInstallation.ts";
+
+const testLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+
+const isTerminal = (state: ProviderInstallState) =>
+  state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled";
+
+const claudeCli = `#!/bin/sh\nprintf '%s\\n' '2.1.400 (Claude Code)'\n`;
+
+/** A temp HOME and a fake vendor script; the service runs `sh <script>` in place of the vendor's. */
+const makeHarness = Effect.fn("VendorCliInstallation.test.makeHarness")(function* (script: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-vendor-install-" });
+  const scriptPath = `${home}/install.sh`;
+  yield* fs.writeFileString(scriptPath, script.replaceAll("$T3_TEST_HOME", home));
+  const service = yield* VendorCliInstallation.make({
+    scriptCommand: () => ({ command: "/bin/sh", args: [scriptPath] }),
+  }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+  const env = yield* mergeProviderInstanceEnvironment(undefined, {
+    HOME: home,
+    PATH: "/usr/bin:/bin",
+  }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+  const finished = (driver: VendorCliInstallDriver, operationId: string | null) =>
+    service.changes(driver).pipe(
+      Stream.filter((state) => state.operationId === operationId && isTerminal(state)),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+  return { fs, home, service, env, finished };
+});
+
+describe("VendorCliInstallation", () => {
+  it.live("runs the vendor script and finds the CLI it put in ~/.local/bin", () =>
+    Effect.gen(function* () {
+      const { home, service, env } = yield* makeHarness(
+        `mkdir -p "$HOME/.local/bin"\ncat > "$HOME/.local/bin/claude" <<'EOF'\n${claudeCli}EOF\nchmod +x "$HOME/.local/bin/claude"\n`,
+      );
+      const phases: Array<ProviderInstallState["phase"]> = [];
+      const started = yield* service.start({ driver: "claudeAgent", env });
+      const done = yield* service.changes("claudeAgent").pipe(
+        Stream.tap((state) => Effect.sync(() => phases.push(state.phase))),
+        Stream.filter((state) => isTerminal(state)),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      assert.strictEqual(done.operationId, started.operationId);
+      assert.deepInclude(done, {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        phase: "succeeded",
+        source: "local",
+        executablePath: `${home}/.local/bin/claude`,
+        installedVersion: "2.1.400",
+      });
+      assert.includeMembers(phases, ["downloading", "verifying", "succeeded"]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("never reruns the script while a usable CLI is on PATH", () =>
+    Effect.gen(function* () {
+      const { fs, home, service, env, finished } = yield* makeHarness(
+        `touch "$T3_TEST_HOME/script-ran"\n`,
+      );
+      yield* fs.makeDirectory(`${home}/.local/bin`, { recursive: true });
+      yield* fs.writeFileString(`${home}/.local/bin/claude`, claudeCli, { mode: 0o755 });
+      const started = yield* service.start({ driver: "claudeAgent", env });
+      assert.strictEqual((yield* finished("claudeAgent", started.operationId)).phase, "succeeded");
+      assert.isFalse(yield* fs.exists(`${home}/script-ran`));
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("fails with the script's last output, without URL queries", () =>
+    Effect.gen(function* () {
+      const { service, env, finished } = yield* makeHarness(
+        `echo "Downloading https://downloads.example/cli?token=hunter2"\necho "Unsupported platform" >&2\nexit 3\n`,
+      );
+      const started = yield* service.start({ driver: "codex", env });
+      const done = yield* finished("codex", started.operationId);
+      assert.strictEqual(done.phase, "failed");
+      assert.include(done.message, "exit code 3");
+      assert.include(done.message, "https://downloads.example/cli");
+      assert.include(done.message, "Unsupported platform");
+      assert.notInclude(done.message, "hunter2");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("cancel stops the script and the processes it started", () =>
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const { fs, home, service, env, finished } = yield* makeHarness(
+        `sleep 600 &\necho $! > "$T3_TEST_HOME/ready"\nwait\n`,
+      );
+      // A FIFO, so the test reads the pid once the script wrote it, without polling.
+      yield* spawner.exitCode(ChildProcess.make("mkfifo", [`${home}/ready`]));
+      const started = yield* service.start({ driver: "antigravity", env });
+      const pid = Number((yield* fs.readFileString(`${home}/ready`)).trim());
+      const cancelled = yield* service.cancel("antigravity", started.operationId!);
+      assert.strictEqual(cancelled.phase, "cancelled");
+      assert.strictEqual((yield* finished("antigravity", started.operationId)).phase, "cancelled");
+      assert.throws(() => process.kill(pid, 0));
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("hands a failed script to the fallback under the same operation", () =>
+    Effect.gen(function* () {
+      const { service, env, finished } = yield* makeHarness("exit 1\n");
+      const fallbackState = yield* SubscriptionRef.make<ProviderInstallState>({
+        driver: ProviderDriverKind.make("antigravity"),
+        operationId: null,
+        phase: "idle",
+        downloadedBytes: 0,
+        totalBytes: null,
+        version: null,
+        installedVersion: null,
+        canRemove: false,
+        message: null,
+      });
+      const fallback: VendorCliInstallation.VendorCliFallback = {
+        start: SubscriptionRef.updateAndGet(fallbackState, (state) => ({
+          ...state,
+          operationId: "managed-1",
+          phase: "downloading" as const,
+        })).pipe(
+          Effect.tap(() =>
+            SubscriptionRef.update(fallbackState, (state) => ({
+              ...state,
+              phase: "succeeded" as const,
+              source: "managed" as const,
+              installedVersion: "1.5.8",
+              executablePath: "/managed/agy",
+              canRemove: true,
+            })).pipe(Effect.forkDetach),
+          ),
+        ),
+        changes: SubscriptionRef.changes(fallbackState),
+        cancel: () => Effect.void,
+      };
+      const started = yield* service.start({
+        driver: "antigravity",
+        env,
+        verify: Effect.fail(
+          new VendorCliInstallation.VendorCliInstallationError({
+            driver: "antigravity",
+            operation: "verify",
+            detail: "No compatible CLI.",
+          }),
+        ),
+        fallback,
+      });
+      const done = yield* finished("antigravity", started.operationId);
+      assert.deepInclude(done, {
+        phase: "succeeded",
+        source: "managed",
+        installedVersion: "1.5.8",
+        executablePath: "/managed/agy",
+        canRemove: true,
+      });
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+});

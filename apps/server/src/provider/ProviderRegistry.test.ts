@@ -5117,7 +5117,7 @@ it.layer(
           if (configDir === undefined) {
             assert.strictEqual(
               status.message,
-              "Claude Code is not authenticated. Run `claude auth login` and try again.",
+              "Claude Code is not signed in. Sign in to Claude Code in this provider's settings, or run `claude auth login`, then try again.",
             );
           } else {
             // A home path is resolved to a native path; an inherited value is kept literal.
