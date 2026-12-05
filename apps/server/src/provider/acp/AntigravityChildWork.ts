@@ -8,13 +8,20 @@ import type {
   OrchestrationV2NativeChildStep,
   OrchestrationV2NativeChildWork,
 } from "@t3tools/contracts";
+import type { AcpSubagentTranscriptEntry } from "@t3tools/provider-acp/server/adapter";
+import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
-import { boundAntigravityToolText, isCutAntigravityToolText } from "./AntigravityProtocol.ts";
+import {
+  boundAntigravityToolText,
+  isCutAntigravityToolText,
+  sanitizeAntigravityToolPayload,
+} from "./AntigravityProtocol.ts";
 
 // Field numbers from the runtime's trajectory protos (exa.cortex_pb).
 const STEP_METADATA = 5;
@@ -47,16 +54,64 @@ interface AntigravityChildLaunch {
 }
 
 const LaunchInput = Schema.Struct({ Role: Schema.String, Prompt: Schema.String });
+const SwarmAddInput = Schema.Struct({
+  action: Schema.String,
+  name: Schema.optional(Schema.String),
+  role: Schema.optional(Schema.String),
+  brief: Schema.optional(Schema.String),
+  n: Schema.optional(Schema.Number),
+  tasks: Schema.optional(Schema.Array(Schema.String)),
+});
 // agy 1.5 launches one child per call with a flat input; earlier releases send a batch.
 const decodeLaunchInput = Schema.decodeUnknownOption(
   Schema.Union([Schema.Struct({ Subagents: Schema.NonEmptyArray(LaunchInput) }), LaunchInput]),
 );
+const decodeSwarmAddInput = Schema.decodeUnknownOption(SwarmAddInput);
 
-/** `invoke_subagent` arguments, from the permission prompt or the persisted record. */
+// The tool input is untrusted; a huge `n` must not allocate a launch per requested worker.
+const MAX_SWARM_ADD_LAUNCHES = 64;
+
+function swarmAddLaunches(input: unknown): ReadonlyArray<AntigravityChildLaunch> | undefined {
+  const decoded = Option.getOrUndefined(decodeSwarmAddInput(input));
+  if (decoded === undefined || decoded.action.trim().toLowerCase() !== "add") return undefined;
+  const baseName = decoded.name?.trim().replace(/^@/, "") ?? "";
+  const brief = decoded.brief?.trim() ?? "";
+  const tasks = decoded.tasks ?? [];
+  const requestedCount =
+    decoded.n !== undefined && Number.isFinite(decoded.n) ? Math.trunc(decoded.n) : 0;
+  const count = Math.min(Math.max(tasks.length, requestedCount, 1), MAX_SWARM_ADD_LAUNCHES);
+  const roleSuffix =
+    decoded.role !== undefined && decoded.role.trim().length > 0 && decoded.role !== "worker"
+      ? ` (${decoded.role.trim()})`
+      : "";
+
+  if (count === 1) {
+    const task = tasks[0]?.trim() ?? "";
+    const prompt = brief.length > 0 && task.length > 0 ? `${brief}\n\n${task}` : brief || task;
+    return [
+      {
+        role: baseName.length > 0 ? `@${baseName}${roleSuffix}` : `Swarm worker${roleSuffix}`,
+        prompt,
+      },
+    ];
+  }
+
+  return Array.from({ length: count }, (_, index) => {
+    const task = tasks[index]?.trim() ?? "";
+    const prompt = brief.length > 0 && task.length > 0 ? `${brief}\n\n${task}` : task || brief;
+    const role =
+      baseName.length > 0
+        ? `@${baseName}-${index + 1}${roleSuffix}`
+        : `Swarm worker ${index + 1}${roleSuffix}`;
+    return { role, prompt };
+  });
+}
+
+/** `invoke_subagent` or native `swarm` (`action: "add"`) arguments. */
 export function antigravitySubagentLaunches(
   input: unknown,
 ): ReadonlyArray<AntigravityChildLaunch> | undefined {
-  return Option.getOrUndefined(
+  const classic = Option.getOrUndefined(
     Option.map(decodeLaunchInput(input), (decoded) =>
       ("Subagents" in decoded ? decoded.Subagents : [decoded]).map((entry) => ({
         role: entry.Role,
@@ -64,6 +119,7 @@ export function antigravitySubagentLaunches(
       })),
     ),
   );
+  return classic ?? swarmAddLaunches(input);
 }
 
 /** Batch title and prompt; reads match permission-prompt tool call ids against this exact text. */
@@ -308,15 +364,533 @@ const complete = (record: InvokeRecord) =>
 
 const TranscriptLine = Schema.Struct({
   step_index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  source: Schema.optional(Schema.String),
   type: Schema.String,
   status: Schema.optional(Schema.String),
+  created_at: Schema.optional(Schema.String),
+  thinking: Schema.optional(Schema.String),
   content: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
   tool_calls: Schema.optional(
     Schema.Array(Schema.Struct({ name: Schema.String, args: Schema.optional(Schema.Unknown) })),
   ),
 });
+type TranscriptStep = Schema.Schema.Type<typeof TranscriptLine>;
 const decodeTranscriptLine = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptLine));
+
+const REASONING_TEXT_CAP = 16_000;
+const ASSISTANT_TEXT_CAP = 32_000;
+const TOOL_OUTPUT_CAP = 8_000;
+
+const READ_TOOL_NAMES = new Set([
+  "read_file",
+  "view_file",
+  "view_file_outline",
+  "view_code_item",
+  "list_dir",
+]);
+const EDIT_TOOL_NAMES = new Set([
+  "edit_file",
+  "write_file",
+  "write_to_file",
+  "replace_file_content",
+  "multi_replace_file_content",
+]);
+const EXECUTE_TOOL_NAMES = new Set(["run_command", "bash", "shell"]);
+const FILE_SEARCH_TOOL_NAMES = new Set(["grep_search", "find_by_name", "glob", "ripgrep"]);
+const WEB_SEARCH_TOOL_NAMES = new Set(["search_web", "web_search"]);
+const WEB_FETCH_TOOL_NAMES = new Set(["read_url_content", "fetch_url"]);
+
+const NON_TOOL_RESULT_STEP_TYPES = new Set([
+  "PLANNER_RESPONSE",
+  "SYSTEM_MESSAGE",
+  "USER_INPUT",
+  "CHECKPOINT",
+  "ERROR_MESSAGE",
+]);
+
+function parseTranscriptTimestamp(value: string | undefined): DateTime.Utc | undefined {
+  return value === undefined ? undefined : Option.getOrUndefined(DateTime.make(value));
+}
+
+function stringField(
+  record: Record<string, unknown> | undefined,
+  keys: ReadonlyArray<string>,
+): string | undefined {
+  if (record === undefined) return undefined;
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim().length > 0) return value.trim();
+  }
+  return undefined;
+}
+
+function rawStringField(
+  record: Record<string, unknown> | undefined,
+  keys: ReadonlyArray<string>,
+): string | undefined {
+  if (record === undefined) return undefined;
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string") return value;
+  }
+  return undefined;
+}
+
+// Linear scan: transcript content is untrusted and can be hundreds of KiB, so no backtracking regex.
+function deliveredSystemMessageBody(content: string): string | undefined {
+  const openTag = "<SYSTEM_MESSAGE>";
+  for (
+    let open = content.indexOf(openTag);
+    open !== -1;
+    open = content.indexOf(openTag, open + 1)
+  ) {
+    let start = open + openTag.length;
+    let sawNewline = false;
+    while (start < content.length && /\s/u.test(content[start]!)) {
+      if (content[start] === "\n") sawNewline = true;
+      start += 1;
+    }
+    if (!sawNewline || !content.startsWith("[Message]", start)) continue;
+    const close = content.indexOf("</SYSTEM_MESSAGE>", start);
+    return content.slice(start, close === -1 ? undefined : close).trim();
+  }
+  return undefined;
+}
+
+/** Extracts the delivered body from an inter-agent `<SYSTEM_MESSAGE>[Message] ... content=...</SYSTEM_MESSAGE>`. */
+function extractDeliveredSystemMessage(content: string | undefined): string | undefined {
+  if (content === undefined) return undefined;
+  const inner =
+    deliveredSystemMessageBody(content) ??
+    (content.trimStart().startsWith("[Message]") ? content.trim() : undefined);
+  if (inner === undefined) return undefined;
+  const contentMarker = " content=";
+  const contentIndex = inner.indexOf(contentMarker);
+  if (contentIndex === -1) return undefined;
+  const text = inner.slice(contentIndex + contentMarker.length).trim();
+  return text.length > 0 ? text : undefined;
+}
+
+/** Strips Antigravity's repeated `Created At:` / `Completed At:` header lines from `GENERIC` outputs. */
+function cleanToolResultContent(content: string | undefined): string | undefined {
+  if (content === undefined) return undefined;
+  const lines = content.split(/\r?\n/u);
+  let index = 0;
+  while (index < lines.length && /^(?:Created At|Completed At):\s+/u.test(lines[index] ?? "")) {
+    index += 1;
+  }
+  const cleaned = lines.slice(index).join("\n").trim();
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function transcriptStepToolStatus(
+  resultStep: TranscriptStep | undefined,
+  finalize: boolean,
+): {
+  readonly status: NonNullable<AcpToolCallState["status"]>;
+  readonly projectedStatus?: "interrupted" | undefined;
+} {
+  if (resultStep === undefined) {
+    return finalize
+      ? { status: "failed", projectedStatus: "interrupted" }
+      : { status: "inProgress" };
+  }
+  const normalized = resultStep.status?.trim().toUpperCase();
+  if (
+    normalized === "ERROR" ||
+    normalized === "FAILED" ||
+    normalized === "CANCELED" ||
+    normalized === "CANCELLED"
+  ) {
+    return { status: "failed" };
+  }
+  if (normalized === "RUNNING" || normalized === "PENDING" || normalized === "IN_PROGRESS") {
+    return finalize
+      ? { status: "failed", projectedStatus: "interrupted" }
+      : { status: "inProgress" };
+  }
+  return { status: "completed" };
+}
+
+function transcriptToolCallToAcpState(input: {
+  readonly toolCallId: string;
+  readonly call: NonNullable<TranscriptStep["tool_calls"]>[number];
+  readonly resultStep: TranscriptStep | undefined;
+  readonly finalize: boolean;
+}): {
+  readonly toolCall: AcpToolCallState;
+  readonly projectedStatus?: "interrupted" | undefined;
+} {
+  const decodedArgs = toolArguments(input.call.args);
+  const rawInput = Predicate.isObject(decodedArgs)
+    ? (decodedArgs as Record<string, unknown>)
+    : undefined;
+  const { status, projectedStatus } = transcriptStepToolStatus(input.resultStep, input.finalize);
+  const errorText = input.resultStep?.error?.trim();
+  const contentText = cleanToolResultContent(input.resultStep?.content);
+  const outputText =
+    status === "failed" ? errorText || contentText : (contentText ?? (errorText || undefined));
+  const boundedOutput =
+    outputText === undefined ? undefined : boundAntigravityToolText(outputText, TOOL_OUTPUT_CAP);
+  const sanitizedInput = sanitizeAntigravityToolPayload(rawInput ?? decodedArgs);
+  const sanitizedInputRecord = Predicate.isObject(sanitizedInput)
+    ? (sanitizedInput as Record<string, unknown>)
+    : undefined;
+  const toolSummary = stringField(rawInput, ["toolSummary"]);
+  const name = input.call.name.trim();
+  const lower = name.toLowerCase();
+
+  if (READ_TOOL_NAMES.has(lower)) {
+    const targetPath = stringField(rawInput, [
+      "Path",
+      "AbsolutePath",
+      "File",
+      "DirectoryPath",
+      "path",
+      "file_path",
+      "filePath",
+    ]);
+    return {
+      projectedStatus,
+      toolCall: {
+        toolCallId: input.toolCallId,
+        kind: "read",
+        status,
+        ...(targetPath === undefined ? { title: toolSummary ?? name } : {}),
+        data: {
+          ...(sanitizedInput === undefined ? {} : { rawInput: sanitizedInput }),
+          ...(boundedOutput === undefined ? {} : { rawOutput: boundedOutput }),
+          ...(targetPath === undefined ? {} : { locations: [{ path: targetPath }] }),
+        },
+      },
+    };
+  }
+
+  if (EDIT_TOOL_NAMES.has(lower)) {
+    const targetPath = stringField(rawInput, [
+      "Path",
+      "TargetFile",
+      "AbsolutePath",
+      "path",
+      "file_path",
+      "filePath",
+    ]);
+    const oldText = rawStringField(rawInput, ["Target", "TargetContent", "old_str", "oldText"]);
+    const newText = rawStringField(rawInput, [
+      "Replacement",
+      "ReplacementContent",
+      "Content",
+      "CodeContent",
+      "new_str",
+      "newText",
+    ]);
+    const diffContent =
+      targetPath !== undefined && newText !== undefined
+        ? [
+            {
+              type: "diff",
+              path: targetPath,
+              ...(oldText === undefined
+                ? {}
+                : { oldText: boundAntigravityToolText(oldText, TOOL_OUTPUT_CAP) }),
+              newText: boundAntigravityToolText(newText, TOOL_OUTPUT_CAP),
+            },
+          ]
+        : undefined;
+    return {
+      projectedStatus,
+      toolCall: {
+        toolCallId: input.toolCallId,
+        kind: "edit",
+        status,
+        ...(targetPath === undefined ? { title: toolSummary ?? name } : {}),
+        data: {
+          ...(sanitizedInput === undefined ? {} : { rawInput: sanitizedInput }),
+          ...(boundedOutput === undefined ? {} : { rawOutput: boundedOutput }),
+          ...(targetPath === undefined ? {} : { locations: [{ path: targetPath }] }),
+          ...(diffContent === undefined ? {} : { content: diffContent }),
+        },
+      },
+    };
+  }
+
+  if (EXECUTE_TOOL_NAMES.has(lower)) {
+    const command = stringField(rawInput, [
+      "CommandLine",
+      "command_line",
+      "commandLine",
+      "command",
+    ]);
+    const cwd = stringField(rawInput, [
+      "Cwd",
+      "WorkingDirectory",
+      "working_dir",
+      "workingDir",
+      "cwd",
+    ]);
+    return {
+      projectedStatus,
+      toolCall: {
+        toolCallId: input.toolCallId,
+        kind: "execute",
+        status,
+        title: toolSummary ?? command ?? name,
+        ...(command === undefined ? {} : { command }),
+        data: {
+          ...(sanitizedInput === undefined ? {} : { rawInput: sanitizedInput }),
+          ...(boundedOutput === undefined ? {} : { rawOutput: boundedOutput }),
+          ...(command === undefined ? {} : { command }),
+          ...(cwd === undefined ? {} : { cwd }),
+        },
+      },
+    };
+  }
+
+  if (FILE_SEARCH_TOOL_NAMES.has(lower)) {
+    const query = stringField(rawInput, ["Query", "Pattern", "query", "pattern"]);
+    const searchPath = stringField(rawInput, [
+      "SearchPath",
+      "SearchDirectory",
+      "DirectoryPath",
+      "path",
+      "Path",
+    ]);
+    const normalizedInput = {
+      ...sanitizedInputRecord,
+      ...(query === undefined ? {} : { query, pattern: query }),
+      ...(searchPath === undefined ? {} : { path: searchPath }),
+    };
+    return {
+      projectedStatus,
+      toolCall: {
+        toolCallId: input.toolCallId,
+        kind: "search",
+        status,
+        ...(toolSummary === undefined ? {} : { title: toolSummary }),
+        data: {
+          rawInput: normalizedInput,
+          ...(boundedOutput === undefined ? {} : { rawOutput: boundedOutput }),
+          ...(searchPath === undefined ? {} : { locations: [{ path: searchPath }] }),
+        },
+      },
+    };
+  }
+
+  if (WEB_SEARCH_TOOL_NAMES.has(lower)) {
+    const query = stringField(rawInput, ["query", "Query", "search_query", "q"]);
+    return {
+      projectedStatus,
+      toolCall: {
+        toolCallId: input.toolCallId,
+        kind: "search",
+        status,
+        title: "Web search",
+        data: {
+          title: "Web search",
+          rawInput: {
+            ...sanitizedInputRecord,
+            ...(query === undefined ? {} : { query }),
+          },
+          ...(boundedOutput === undefined ? {} : { rawOutput: boundedOutput }),
+        },
+      },
+    };
+  }
+
+  if (WEB_FETCH_TOOL_NAMES.has(lower)) {
+    const url = stringField(rawInput, ["Url", "url", "URL"]);
+    return {
+      projectedStatus,
+      toolCall: {
+        toolCallId: input.toolCallId,
+        kind: "fetch",
+        status,
+        title: toolSummary ?? name,
+        data: {
+          ...(sanitizedInput === undefined ? {} : { rawInput: sanitizedInput }),
+          ...(boundedOutput === undefined ? {} : { rawOutput: boundedOutput }),
+          ...(url === undefined ? {} : { locations: [{ path: url }] }),
+        },
+      },
+    };
+  }
+
+  const title = name.startsWith("mcp_") ? `Run ${name}` : (toolSummary ?? name);
+  return {
+    projectedStatus,
+    toolCall: {
+      toolCallId: input.toolCallId,
+      kind: "other",
+      status,
+      title,
+      data: {
+        ...(sanitizedInput === undefined ? {} : { rawInput: sanitizedInput }),
+        ...(boundedOutput === undefined ? {} : { rawOutput: boundedOutput }),
+      },
+    },
+  };
+}
+
+/**
+ * Projects an Antigravity child conversation's `transcript.jsonl` into standard ACP subagent
+ * timeline entries (thinking, typed tool calls paired with their results, follow-up user messages,
+ * assistant messages, and errors).
+ */
+export function transcriptToSubagentEntries(
+  contents: string,
+  options: {
+    readonly prompt: string;
+    readonly childPrefix?: string | undefined;
+    readonly childLabel?: string | undefined;
+    readonly finalize?: boolean | undefined;
+  },
+): ReadonlyArray<AcpSubagentTranscriptEntry> {
+  const steps = contents.split("\n").flatMap((line) => {
+    const decoded = decodeTranscriptLine(line);
+    return Option.isSome(decoded) ? [decoded.value] : [];
+  });
+  const prefix = options.childPrefix ?? "";
+  const label = options.childLabel?.trim() || undefined;
+  const finalize = options.finalize === true;
+  const launchPrompt = options.prompt.trim();
+  const entries: Array<AcpSubagentTranscriptEntry> = [];
+
+  for (let index = 0; index < steps.length; index += 1) {
+    const step = steps[index]!;
+    const createdAt = parseTranscriptTimestamp(step.created_at);
+
+    if (step.type === "CHECKPOINT") continue;
+
+    if (step.type === "SYSTEM_MESSAGE") {
+      if (
+        step.step_index === 0 &&
+        (launchPrompt === "" || step.content?.includes(launchPrompt) === true)
+      ) {
+        continue;
+      }
+      const delivered = extractDeliveredSystemMessage(step.content);
+      if (delivered !== undefined) {
+        entries.push({
+          kind: "user_message",
+          itemId: `${prefix}step:${step.step_index}:user`,
+          text: capText(delivered, ASSISTANT_TEXT_CAP),
+          createdAt,
+        });
+      }
+      continue;
+    }
+
+    if (step.type === "USER_INPUT") {
+      const text = step.content?.trim();
+      if (text) {
+        entries.push({
+          kind: "user_message",
+          itemId: `${prefix}step:${step.step_index}:user`,
+          text: capText(text, ASSISTANT_TEXT_CAP),
+          createdAt,
+        });
+      }
+      continue;
+    }
+
+    if (step.type === "ERROR_MESSAGE") {
+      const message = (step.error ?? step.content ?? "").trim();
+      if (message) {
+        entries.push({
+          kind: "error",
+          itemId: `${prefix}step:${step.step_index}:error`,
+          message: capText(message, STEP_TEXT_CAP),
+          createdAt,
+        });
+      }
+      continue;
+    }
+
+    if (step.type === "PLANNER_RESPONSE") {
+      const thinking = step.thinking?.trim();
+      if (thinking) {
+        const stepStatus = step.status?.trim().toUpperCase();
+        const running =
+          !finalize &&
+          (stepStatus === "RUNNING" || stepStatus === "PENDING" || stepStatus === "IN_PROGRESS");
+        entries.push({
+          kind: "reasoning",
+          itemId: `${prefix}step:${step.step_index}:thinking`,
+          title: label ? `${label} · Thinking` : "Thinking",
+          text: capText(thinking, REASONING_TEXT_CAP),
+          status: running ? "running" : "completed",
+          createdAt,
+        });
+      }
+
+      const content = step.content?.trim();
+      if (content) {
+        const capped = capText(content, ASSISTANT_TEXT_CAP);
+        entries.push({
+          kind: "assistant_message",
+          itemId: `${prefix}step:${step.step_index}:assistant`,
+          text: label ? `**${label}**\n\n${capped}` : capped,
+          createdAt,
+        });
+      }
+
+      const calls = step.tool_calls ?? [];
+      if (calls.length > 0) {
+        // Pair each tool call 1-to-1 with the following tool-result steps until the next turn boundary.
+        const resultSteps: Array<TranscriptStep> = [];
+        let cursor = index + 1;
+        while (cursor < steps.length && resultSteps.length < calls.length) {
+          const candidate = steps[cursor]!;
+          if (candidate.type === "CHECKPOINT") {
+            cursor += 1;
+            continue;
+          }
+          if (NON_TOOL_RESULT_STEP_TYPES.has(candidate.type)) break;
+          resultSteps.push(candidate);
+          cursor += 1;
+        }
+        index = cursor - 1;
+
+        for (let callIndex = 0; callIndex < calls.length; callIndex += 1) {
+          const call = calls[callIndex]!;
+          const resultStep = resultSteps[callIndex];
+          const itemId = `${prefix}step:${step.step_index}:tool:${callIndex}`;
+          const { toolCall, projectedStatus } = transcriptToolCallToAcpState({
+            toolCallId: itemId,
+            call,
+            resultStep,
+            finalize,
+          });
+          entries.push({
+            kind: "tool",
+            itemId,
+            toolCall,
+            ...(projectedStatus === undefined ? {} : { projectedStatus }),
+            createdAt: parseTranscriptTimestamp(resultStep?.created_at) ?? createdAt,
+          });
+        }
+      }
+      continue;
+    }
+
+    // Any standalone error step outside a planner response still surfaces visibly.
+    if (step.status?.trim().toUpperCase() === "ERROR") {
+      const message = (step.error ?? cleanToolResultContent(step.content) ?? "").trim();
+      if (message) {
+        entries.push({
+          kind: "error",
+          itemId: `${prefix}step:${step.step_index}:error`,
+          message: capText(message, STEP_TEXT_CAP),
+          createdAt,
+        });
+      }
+    }
+  }
+
+  return entries;
+}
 
 // The runtime records each tool argument value as JSON text.
 const decodeArgument = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -368,10 +942,9 @@ function transcriptSteps(
 }
 
 /** Reads the tail of the transcript at the named child's own unlinked profile path. */
-async function readChildTranscript(
+async function readChildTranscriptRaw(
   profileRoot: string,
   child: InvokeRecord["children"][number],
-  prompt: string,
   byteCap: number,
 ) {
   const expected = (
@@ -414,14 +987,28 @@ async function readChildTranscript(
     let lineStart = 0;
     if (tailStart > 0) {
       const newline = bytes.indexOf(0x0a);
-      if (newline === -1) return { steps: [], truncated: true };
+      if (newline === -1) return { contents: "", truncated: true };
       lineStart = newline + 1;
     }
     const contents = bytes.toString("utf8", lineStart);
-    return { steps: transcriptSteps(contents, prompt), truncated: tailStart > 0 };
+    return { contents, truncated: tailStart > 0 };
   } finally {
     await handle.close();
   }
+}
+
+async function readChildTranscript(
+  profileRoot: string,
+  child: InvokeRecord["children"][number],
+  prompt: string,
+  byteCap: number,
+) {
+  const raw = await readChildTranscriptRaw(profileRoot, child, byteCap);
+  if (raw === undefined) return undefined;
+  return {
+    steps: raw.contents.length === 0 ? [] : transcriptSteps(raw.contents, prompt),
+    truncated: raw.truncated,
+  };
 }
 
 class AntigravityChildWorkReadError extends Schema.TaggedError<AntigravityChildWorkReadError>()(
@@ -432,6 +1019,131 @@ class AntigravityChildWorkReadError extends Schema.TaggedError<AntigravityChildW
     return "Could not read Antigravity subagent records.";
   }
 }
+
+async function resolveAntigravityInvokeRecord(
+  profileRoot: string,
+  input: {
+    readonly rootSessionId: string;
+    readonly nativeTaskId: string;
+    readonly childSessionId?: string | null | undefined;
+    readonly launch: BatchLaunch;
+    readonly siblings: ReadonlyArray<BatchLaunch & { readonly nativeTaskId: string }>;
+  },
+): Promise<InvokeRecord | undefined> {
+  const detached = await findDetachedInvokeRecord(
+    profileRoot,
+    input.rootSessionId,
+    input.nativeTaskId,
+  );
+  if (detached !== undefined) return detached;
+  if (input.childSessionId != null && NATIVE_ID.test(input.childSessionId)) {
+    return {
+      toolCallId: input.nativeTaskId,
+      launches: [{ role: input.launch.title ?? "", prompt: input.launch.prompt }],
+      children: [{ conversationId: input.childSessionId }],
+    };
+  }
+  const databasePath = (
+    await antigravityManagedPath(
+      profileRoot,
+      ["antigravity-acp", "conversations", `${input.rootSessionId}.db`],
+      "file",
+    )
+  )?.path;
+  if (databasePath === undefined) return undefined;
+  const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
+  try {
+    return findInvokeRecord(database, input);
+  } finally {
+    database.close();
+  }
+}
+
+interface SubagentTranscript {
+  readonly entries: ReadonlyArray<AcpSubagentTranscriptEntry>;
+  readonly model?: string | undefined;
+}
+
+/** agy names the model a session ran only on its `PLANNER_RESPONSE` transcript steps. */
+function latestPlannerModel(contents: string): string | undefined {
+  const lines = contents.split("\n");
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const step = Option.getOrUndefined(decodeTranscriptLine(lines[index]!));
+    const model = step?.type === "PLANNER_RESPONSE" ? step.model?.trim() : undefined;
+    if (model) return model;
+  }
+  return undefined;
+}
+
+/**
+ * Reads standard timeline entries (thinking, typed tool calls, messages, errors) from the native
+ * Antigravity child transcript(s) launched by a subagent call. Fails closed to an empty array.
+ */
+export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubagentTranscript")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly rootSessionId: string;
+    readonly nativeTaskId: string;
+    readonly childSessionId?: string | null | undefined;
+    readonly launch: BatchLaunch;
+    readonly siblings: ReadonlyArray<BatchLaunch & { readonly nativeTaskId: string }>;
+    readonly finalize?: boolean | undefined;
+  }): Effect.fn.Return<SubagentTranscript> {
+    if (!NATIVE_ID.test(input.rootSessionId)) return { entries: [] };
+    const read = async (): Promise<SubagentTranscript> => {
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      if (profileRoot === undefined) return { entries: [] };
+      const record = await resolveAntigravityInvokeRecord(profileRoot, input);
+      if (record === undefined) return { entries: [] };
+      const { launches, children } = record;
+      const byteCap = Math.min(
+        TRANSCRIPT_BYTE_CAP,
+        Math.floor(BATCH_TRANSCRIPT_BYTES / Math.max(1, children.length)),
+      );
+      const multiChild = children.length > 1;
+      const perChild = await Promise.all(
+        children.map(async (child, index) => {
+          const raw = await readChildTranscriptRaw(profileRoot, child, byteCap).catch(
+            () => undefined,
+          );
+          if (raw === undefined || raw.contents.length === 0)
+            return { entries: [], model: undefined };
+          const launch = launches[index];
+          // Prefix even a lone child, so its item ids hold when a sibling appears later.
+          const entries = transcriptToSubagentEntries(raw.contents, {
+            prompt: launch?.prompt ?? input.launch.prompt,
+            childPrefix: `${child.conversationId}:`,
+            childLabel: multiChild ? launch?.role || child.conversationId : undefined,
+            finalize: input.finalize,
+          }).map((entry) => ({ ...entry, childKey: child.conversationId }));
+          return { entries, model: latestPlannerModel(raw.contents) };
+        }),
+      );
+      // A batch's children share one subagent record, so it names a model only when they agree.
+      const models = new Set(perChild.flatMap((child) => child.model ?? []));
+      const model = models.size === 1 ? [...models][0] : undefined;
+      if (!multiChild) return { entries: perChild.flatMap((child) => child.entries), model };
+      // Undated entries inherit their child's previous timestamp so the comparator stays total.
+      const entries = perChild
+        .flatMap((child) => {
+          let lastMs = 0;
+          return child.entries.map((entry) => {
+            lastMs =
+              entry.createdAt === undefined ? lastMs : DateTime.toEpochMillis(entry.createdAt);
+            return { entry, ms: lastMs };
+          });
+        })
+        .map((keyed, position) => ({ ...keyed, position }))
+        .sort((left, right) => left.ms - right.ms || left.position - right.position)
+        .map(({ entry }) => entry);
+      return { entries, model };
+    };
+    return yield* Effect.tryPromise({
+      try: read,
+      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+    }).pipe(Effect.orElseSucceed((): SubagentTranscript => ({ entries: [] })));
+  },
+);
 
 /** Children a subagent tool call launched, proven by the parent's own session record. */
 export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(function* (input: {
@@ -447,27 +1159,7 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
     try: async (): Promise<ReadonlyArray<OrchestrationV2NativeChildWork>> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return [];
-      let record = await findDetachedInvokeRecord(
-        profileRoot,
-        input.rootSessionId,
-        input.nativeTaskId,
-      );
-      if (record === undefined) {
-        const databasePath = (
-          await antigravityManagedPath(
-            profileRoot,
-            ["antigravity-acp", "conversations", `${input.rootSessionId}.db`],
-            "file",
-          )
-        )?.path;
-        if (databasePath === undefined) return [];
-        const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
-        try {
-          record = findInvokeRecord(database, input);
-        } finally {
-          database.close();
-        }
-      }
+      const record = await resolveAntigravityInvokeRecord(profileRoot, input);
       if (record === undefined) return [];
       const { launches, children } = record;
       // One budget for the whole batch, so the response stays small however many children ran.
@@ -501,9 +1193,11 @@ const decodeChildMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       sender: Schema.String,
+      timestamp: Schema.optional(Schema.String),
       content: Schema.optional(Schema.String),
       sourceMetadata: Schema.optional(
         Schema.Struct({
+          conversationId: Schema.optional(Schema.String),
           tool: Schema.optional(
             Schema.Struct({
               conversationId: Schema.optional(Schema.String),
@@ -580,9 +1274,108 @@ function detachedLaunchCall(message: ChildMessage, rootSessionId: string) {
   const call = tool?.toolCall;
   return message.sender === rootSessionId &&
     (tool?.conversationId === undefined || tool.conversationId === rootSessionId) &&
-    call?.name === "invoke_subagent"
+    (call?.name === "invoke_subagent" || call?.name === "swarm")
     ? call
     : undefined;
+}
+
+const messageTime = (message: ChildMessage, missing: number) => {
+  const time = message.timestamp === undefined ? Number.NaN : Date.parse(message.timestamp);
+  return Number.isNaN(time) ? missing : time;
+};
+
+/** Latest report per child in the parent's inbox; an undated report counts as the latest. */
+function lastReportTimes(parentInbox: ReadonlyArray<ChildMessage>) {
+  const reported = new Map<string | undefined, number>();
+  for (const message of parentInbox) {
+    // A child that ends its turn without send_message is reported by the runtime's
+    // "has gone idle" notice, which names the child only in its metadata.
+    const childId =
+      message.sender === "system" ? message.sourceMetadata?.conversationId : message.sender;
+    const time = messageTime(message, Number.POSITIVE_INFINITY);
+    reported.set(childId, Math.max(reported.get(childId) ?? Number.NEGATIVE_INFINITY, time));
+  }
+  return reported;
+}
+
+/** A reported child is at work again once the parent writes to it (e.g. `send_message`) after its report. */
+function instructedSinceReport(
+  reported: ReadonlyMap<string | undefined, number>,
+  childId: string,
+  childInbox: ReadonlyArray<ChildMessage>,
+  rootSessionId: string,
+) {
+  const lastReport = reported.get(childId);
+  if (lastReport === undefined) return true;
+  return childInbox.some(
+    (message) =>
+      message.sender === rootSessionId &&
+      messageTime(message, Number.NEGATIVE_INFINITY) > lastReport,
+  );
+}
+
+function swarmRoleLabel(descriptorRole: string | undefined): string | undefined {
+  const trimmed = descriptorRole?.trim() ?? "";
+  const match = /^Swarm Worker \((.+)\)$/.exec(trimmed);
+  return match?.[1] !== undefined ? `@${match[1].trim()}` : undefined;
+}
+
+const decodeSwarmRoster = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      members: Schema.optional(
+        Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            conversation_id: Schema.optional(Schema.String),
+            role: Schema.optional(Schema.String),
+            killed: Schema.optional(Schema.Boolean),
+            desired_state: Schema.optional(Schema.String),
+            phase: Schema.optional(Schema.String),
+            wake_mode: Schema.optional(Schema.String),
+          }),
+        ),
+      ),
+    }),
+  ),
+);
+
+interface DiskSwarmMember {
+  readonly name: string;
+  readonly role: string;
+  readonly killed: boolean;
+  readonly parked: boolean;
+  readonly stopped: boolean;
+}
+
+async function readDiskSwarmMembersByConversationId(
+  profileRoot: string,
+  rootSessionId: string,
+): Promise<ReadonlyMap<string, DiskSwarmMember>> {
+  const file = await antigravityManagedPath(
+    profileRoot,
+    ["antigravity-acp", "brain", rootSessionId, ".system_generated", "swarm", "members.json"],
+    "file",
+  );
+  if (file === undefined || file.info.size > MAX_STEP_BYTES) return new Map();
+  const raw = await NodeFSP.readFile(file.path, "utf8").catch(() => undefined);
+  if (raw === undefined) return new Map();
+  const decoded = Option.getOrUndefined(decodeSwarmRoster(raw));
+  const members = decoded?.members;
+  if (members === undefined) return new Map();
+  const byConversation = new Map<string, DiskSwarmMember>();
+  for (const [name, member] of Object.entries(members)) {
+    const convId = member.conversation_id;
+    if (convId === undefined || !NATIVE_ID.test(convId)) continue;
+    const role = member.role ?? "worker";
+    if (role === "coordinator") continue;
+    const killed =
+      member.killed === true || member.desired_state === "KILLED" || member.phase === "KILLED";
+    const stopped = member.desired_state === "STOPPED" || member.phase === "STOPPED";
+    const parked = member.wake_mode === "mentions" || member.wake_mode === "anything";
+    byConversation.set(convId, { name, role, killed, parked, stopped });
+  }
+  return byConversation;
 }
 
 async function readDetachedSubagent(profileRoot: string, rootSessionId: string, childId: string) {
@@ -619,7 +1412,7 @@ async function findDetachedInvokeRecord(
 ): Promise<InvokeRecord | undefined> {
   const childIds = await listDetachedChildIds(profileRoot, rootSessionId);
   if (childIds === undefined || childIds.length === 0) return undefined;
-  const matches: Array<InvokeRecord> = [];
+  const matches: Array<InvokeRecord & { readonly isSwarm: boolean }> = [];
   for (const childId of childIds) {
     const messages = await readInbox(profileRoot, childId).catch(() => undefined);
     // An unreadable or oversized sibling inbox could also claim this id, so uniqueness is unproven.
@@ -630,25 +1423,50 @@ async function findDetachedInvokeRecord(
     if (launchMessage === undefined) continue;
     const subagent = await readDetachedSubagent(profileRoot, rootSessionId, childId);
     if (subagent === undefined) return undefined;
-    const argumentsJson = launchMessage.sourceMetadata?.tool?.toolCall?.argumentsJson;
+    const call = launchMessage.sourceMetadata?.tool?.toolCall;
+    const isSwarm = call?.name === "swarm";
+    const argumentsJson = call?.argumentsJson;
     const parsedArgs =
       argumentsJson === undefined
         ? undefined
         : Option.getOrUndefined(decodeArgument(argumentsJson));
-    const [fromArgs] = antigravitySubagentLaunches(parsedArgs) ?? [];
+    const argLaunches = antigravitySubagentLaunches(parsedArgs);
+    const descriptorLabel = swarmRoleLabel(subagent.subagentDescriptor?.role);
+    const matchedLaunch =
+      isSwarm && descriptorLabel !== undefined
+        ? (argLaunches?.find((entry) => entry.role.startsWith(descriptorLabel)) ?? {
+            role: descriptorLabel,
+            prompt: launchMessage.content ?? argLaunches?.[0]?.prompt ?? "",
+          })
+        : argLaunches?.[0];
     matches.push({
+      isSwarm,
       toolCallId: nativeTaskId,
       launches: [
-        fromArgs ?? {
-          role: subagent.subagentDescriptor?.role ?? "",
+        matchedLaunch ?? {
+          role: descriptorLabel ?? subagent.subagentDescriptor?.role ?? "",
           prompt: launchMessage.content ?? "",
         },
       ],
       children: [{ conversationId: childId }],
     });
   }
-  const [match] = matches;
-  return matches.length === 1 ? match : undefined;
+  if (matches.length === 1) {
+    return matches[0];
+  }
+  if (matches.length > 1 && matches.every((entry) => entry.isSwarm)) {
+    const ordered = [...matches].sort((left, right) =>
+      (left.launches[0]?.role ?? "").localeCompare(right.launches[0]?.role ?? "", undefined, {
+        numeric: true,
+      }),
+    );
+    return {
+      toolCallId: nativeTaskId,
+      launches: ordered.flatMap((entry) => entry.launches),
+      children: ordered.flatMap((entry) => entry.children),
+    };
+  }
+  return undefined;
 }
 
 const PENDING_REPLY_TAIL_BYTES = 64 * 1024;
@@ -750,6 +1568,59 @@ async function readLastTranscriptLine(
 }
 
 /**
+ * The model named on the latest `PLANNER_RESPONSE` since the last user prompt in the session's
+ * `transcript.jsonl` tail. agy reports the model it ran only there, not over ACP.
+ */
+export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedModel")(
+  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
+    if (!NATIVE_ID.test(input.sessionId)) return undefined;
+    const read = async (): Promise<string | undefined> => {
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      if (profileRoot === undefined) return undefined;
+      const transcript = await antigravityManagedPath(
+        profileRoot,
+        [
+          "antigravity-acp",
+          "brain",
+          input.sessionId,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        ],
+        "file",
+      );
+      if (transcript === undefined) return undefined;
+      const handle = await NodeFSP.open(
+        transcript.path,
+        NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+      );
+      try {
+        const stat = await handle.stat();
+        if (!stat.isFile()) return undefined;
+        const start = Math.max(0, stat.size - TRANSCRIPT_BYTE_CAP);
+        const buffer = Buffer.alloc(stat.size - start);
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+        const lines = buffer.toString("utf8", 0, bytesRead).split("\n");
+        for (let index = lines.length - 1; index >= 0; index -= 1) {
+          const step = Option.getOrUndefined(decodeTranscriptLine(lines[index]!));
+          if (step === undefined) continue;
+          if (step.type === "USER_INPUT") return undefined;
+          const model = step.type === "PLANNER_RESPONSE" ? step.model?.trim() : undefined;
+          if (model) return model;
+        }
+        return undefined;
+      } finally {
+        await handle.close();
+      }
+    };
+    return yield* Effect.tryPromise({
+      try: read,
+      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+    }).pipe(Effect.orElseSucceed(() => undefined));
+  },
+);
+
+/**
  * True when `agy` has a high-priority wake queued in the session's inbox or already dequeued as
  * the trailing `SYSTEM_MESSAGE` step in `transcript.jsonl` with no `PLANNER_RESPONSE` yet.
  * Fails closed when records are missing, linked, or unreadable.
@@ -778,8 +1649,8 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
 
 /**
  * agy 1.5 children outlive their `invoke_subagent` call and the agent reports no end for them:
- * a child is done, or waits for guidance, once its message is in the parent's inbox or its record
- * says it was killed. Returns the launching tool call ids of children with neither; none when the
+ * a child is done, or waits for guidance, once its message or idle notice is in the parent's
+ * inbox or its record says it was killed. Returns the launching tool call ids of children with neither; none when the
  * records prove nothing.
  */
 export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
@@ -787,32 +1658,104 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     readonly profileDirectory: string;
     readonly rootSessionId: string;
     readonly toolCallIds: ReadonlyArray<string>;
+    readonly childSessionIds?: ReadonlyMap<string, string>;
   }) {
     if (!NATIVE_ID.test(input.rootSessionId)) return [];
     const read = async (): Promise<ReadonlyArray<string>> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      const childIds =
-        profileRoot === undefined
-          ? undefined
-          : await listDetachedChildIds(profileRoot, input.rootSessionId);
-      if (profileRoot === undefined || childIds === undefined) return [];
-      const reported = new Set(
-        (await readInbox(profileRoot, input.rootSessionId)).map((message) => message.sender),
+      if (profileRoot === undefined) return [];
+      const detachedChildIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
+      const swarmMembers = await readDiskSwarmMembersByConversationId(
+        profileRoot,
+        input.rootSessionId,
       );
-      const atWork: Array<string> = [];
+      if (detachedChildIds === undefined && swarmMembers.size === 0) return [];
+      const childIds = new Set<string>();
+      let swarmCount = 0;
+      for (const [convId, member] of swarmMembers) {
+        if (member.killed || member.parked || member.stopped) continue;
+        if (swarmCount >= MAX_DETACHED_CHILDREN) break;
+        swarmCount += 1;
+        childIds.add(convId);
+      }
+      let detachedCount = 0;
+      for (const convId of detachedChildIds ?? []) {
+        if (detachedCount >= MAX_DETACHED_CHILDREN) break;
+        detachedCount += 1;
+        childIds.add(convId);
+      }
+      let reported: ReadonlyMap<string | undefined, number> | null | undefined;
+      const getReported = async (): Promise<ReadonlyMap<string | undefined, number> | null> => {
+        if (reported === undefined) {
+          try {
+            reported = lastReportTimes(await readInbox(profileRoot, input.rootSessionId));
+          } catch {
+            // Fail closed for classic children without discarding confirmed roster matches.
+            reported = null;
+          }
+        }
+        return reported;
+      };
+      const taskIdsByChildSessionId = new Map<string, Array<string>>();
+      if (input.childSessionIds !== undefined) {
+        for (const [taskId, childSessionId] of input.childSessionIds) {
+          if (!input.toolCallIds.includes(taskId)) continue;
+          const list = taskIdsByChildSessionId.get(childSessionId);
+          if (list === undefined) taskIdsByChildSessionId.set(childSessionId, [taskId]);
+          else list.push(taskId);
+        }
+      }
+      const atWork = new Set<string>();
       for (const childId of childIds) {
-        if (reported.has(childId)) continue;
+        const swarmMember = swarmMembers.get(childId);
+        let childMessages: ReadonlyArray<ChildMessage> | undefined;
+        if (swarmMember !== undefined) {
+          // Swarm workers report board notices into the coordinator inbox while still active;
+          // live roster state in members.json takes precedence over historical inbox entries.
+          if (swarmMember.killed || swarmMember.parked || swarmMember.stopped) continue;
+        } else {
+          const reportedAt = await getReported();
+          if (reportedAt === null) continue;
+          if (reportedAt.has(childId)) {
+            try {
+              childMessages = await readInbox(profileRoot, childId);
+            } catch {
+              continue;
+            }
+            if (!instructedSinceReport(reportedAt, childId, childMessages, input.rootSessionId)) {
+              continue;
+            }
+          }
+        }
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
         if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
-        for (const message of await readInbox(profileRoot, childId)) {
+        let matchedDirectly = false;
+        const directTaskId = `swarm:${childId}`;
+        if (input.toolCallIds.includes(directTaskId)) {
+          atWork.add(directTaskId);
+          matchedDirectly = true;
+        }
+        for (const taskId of taskIdsByChildSessionId.get(childId) ?? []) {
+          atWork.add(taskId);
+          matchedDirectly = true;
+        }
+        if (swarmMember !== undefined && matchedDirectly) continue;
+        if (childMessages === undefined) {
+          try {
+            childMessages = await readInbox(profileRoot, childId);
+          } catch {
+            continue;
+          }
+        }
+        for (const message of childMessages) {
           const launch = detachedLaunchCall(message, input.rootSessionId);
           if (launch !== undefined && input.toolCallIds.includes(launch.id)) {
-            atWork.push(launch.id);
+            atWork.add(launch.id);
           }
         }
       }
-      return atWork;
+      return [...atWork];
     };
     return yield* Effect.tryPromise({
       try: read,
@@ -820,3 +1763,59 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
   },
 );
+
+/**
+ * `invoke_subagent` children of the session still at work, keyed by their launching tool call id.
+ * Children outlive T3's process and the run that launched them; agy resumes them after a restart
+ * and wakes them on `send_message`, so a later run adopts them from these records.
+ */
+export const readAntigravityDetachedChildrenAtWork = Effect.fn(
+  "readAntigravityDetachedChildrenAtWork",
+)(function* (input: { readonly profileDirectory: string; readonly rootSessionId: string }) {
+  if (!NATIVE_ID.test(input.rootSessionId)) return [];
+  const read = async () => {
+    const children: Array<{
+      readonly nativeTaskId: string;
+      readonly childSessionId: string;
+      readonly title: string;
+      readonly prompt: string;
+    }> = [];
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    if (profileRoot === undefined) return children;
+    const childIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
+    if (childIds === undefined || childIds.length === 0) return children;
+    const reported = lastReportTimes(await readInbox(profileRoot, input.rootSessionId));
+    for (const childId of childIds) {
+      const record = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
+      if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
+      const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
+      if (childInbox === undefined) continue;
+      if (!instructedSinceReport(reported, childId, childInbox, input.rootSessionId)) continue;
+      const launchMessage = childInbox.find(
+        (message) => detachedLaunchCall(message, input.rootSessionId)?.name === "invoke_subagent",
+      );
+      const call = launchMessage?.sourceMetadata?.tool?.toolCall;
+      if (launchMessage === undefined || call === undefined) continue;
+      const args =
+        call.argumentsJson === undefined
+          ? undefined
+          : Option.getOrUndefined(decodeArgument(call.argumentsJson));
+      const launches = antigravitySubagentLaunches(args) ?? [
+        {
+          role: record.subagentDescriptor?.role ?? ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
+          prompt: launchMessage.content ?? "",
+        },
+      ];
+      children.push({
+        nativeTaskId: call.id,
+        childSessionId: childId,
+        ...describeAntigravitySubagentLaunches(launches),
+      });
+    }
+    return children;
+  };
+  return yield* Effect.tryPromise({
+    try: read,
+    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+  }).pipe(Effect.orElseSucceed(() => []));
+});

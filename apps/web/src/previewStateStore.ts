@@ -25,6 +25,7 @@ export interface DesktopPreviewOverlay {
   audioMuted: boolean;
   audible: boolean;
   controller: "human" | "agent" | "none";
+  viewerSize: { readonly width: number; readonly height: number } | null;
   favicon: DesktopPreviewFavicon | null;
 }
 
@@ -410,10 +411,23 @@ function isPreviewStateEqual(
       previous.audioMuted === next.audioMuted &&
       previous.audible === next.audible &&
       previous.controller === next.controller &&
+      previous.viewerSize?.width === next.viewerSize?.width &&
+      previous.viewerSize?.height === next.viewerSize?.height &&
       previous.favicon?.dataUrl === next.favicon?.dataUrl &&
       previous.favicon?.pageUrl === next.favicon?.pageUrl &&
       previous.favicon?.capturedAt === next.favicon?.capturedAt)
   );
+}
+
+// A new Electron tab is Idle until its first URL commits, while the server already has it Loading.
+export function previewNavStatus(
+  snapshot: PreviewSessionSnapshot | null,
+  overlay: DesktopPreviewOverlay | null,
+): PreviewSessionSnapshot["navStatus"] {
+  if (snapshot?.runtime !== "server" && overlay && overlay.navStatus._tag !== "Idle") {
+    return overlay.navStatus;
+  }
+  return snapshot?.navStatus ?? { _tag: "Idle" };
 }
 
 export function applyPreviewDesktopState(

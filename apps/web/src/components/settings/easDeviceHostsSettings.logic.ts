@@ -3,7 +3,7 @@ import {
   type EasDeviceHostConfig as EasDeviceHostConfigType,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -43,13 +43,12 @@ export function updateEasDeviceHosts(
 
 export function easSessionLimits(host: EasDeviceHostConfigType, resolve: MessageResolver = m) {
   return resolve(
-    msg(
-      "Up to {sessions, plural, one {{sessions} session} other {{sessions} sessions}} at once, each stopped after {maxMinutes} min or {idleMinutes} idle min",
+    msg`Up to ${plural(
+      { sessions: host.maxConcurrentSessions },
       {
-        sessions: host.maxConcurrentSessions,
-        maxMinutes: host.maxSessionMinutes,
-        idleMinutes: host.idleMinutes,
+        one: part`${{ sessions: host.maxConcurrentSessions }} session`,
+        other: part`${{ sessions: host.maxConcurrentSessions }} sessions`,
       },
-    ),
+    )} at once, each stopped after ${{ maxMinutes: host.maxSessionMinutes }} min or ${{ idleMinutes: host.idleMinutes }} idle min`,
   );
 }
