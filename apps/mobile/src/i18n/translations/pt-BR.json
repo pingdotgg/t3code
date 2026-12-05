@@ -317,17 +317,6 @@
   "79be67c8885af022": "Reconectar",
   "d3525873a1d4f72a": "Nova aba",
   "25ac3bfd75b701a9": ["Novo dispositivo conectado a ", ["environment"]],
-  "eafabd7f251f7a5b": [
-    "Novo dispositivo conectado a ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ambiente"],
-        "other": [["count"], " ambientes"]
-      }
-    ]
-  ],
   "dc169b011b0738a6": [
     ["device"],
     " se conectou pelo ",
@@ -346,25 +335,6 @@
     " pelo ",
     ["product"],
     ". Se não foi você, remova-os em Configurações → Acesso no T3 Code desse computador."
-  ],
-  "264a434905bff2fe": [
-    ["device"],
-    " se conectou pelo ",
-    ["product"],
-    ". Se não foi você, remova-o em Configurações → Acesso no T3 Code de cada computador."
-  ],
-  "6d9f3fb9c7f97392": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " dispositivo se conectou"],
-        "other": [["count"], " dispositivos se conectaram"]
-      }
-    ],
-    " pelo ",
-    ["product"],
-    ". Se não foi você, remova-os em Configurações → Acesso no T3 Code de cada computador."
   ],
   "1b724aa461039271": "Negar",
   "24cb27df6ff1c9fc": "Aprovar",
@@ -6085,6 +6055,66 @@
       }
     ]
   ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Verificou os servidores MCP ", ["count"], " vez"],
+        "other": ["Verificou os servidores MCP ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou verificar os servidores MCP ", ["count"], " vez"],
+        "other": ["Tentou verificar os servidores MCP ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Configurou ", ["count"], " servidor MCP"],
+        "other": ["Configurou ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou configurar ", ["count"], " servidor MCP"],
+        "other": ["Tentou configurar ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Removeu ", ["count"], " servidor MCP"],
+        "other": ["Removeu ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou remover ", ["count"], " servidor MCP"],
+        "other": ["Tentou remover ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",
@@ -9653,6 +9683,48 @@
       }
     ]
   ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listou os servidores MCP",
+        "declined": "Listagem de servidores MCP recusada",
+        "failed": "Não foi possível listar os servidores MCP",
+        "inProgress": "Listando servidores MCP",
+        "other": "Listando servidores MCP",
+        "stopped": "Listagem de servidores MCP interrompida"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Configurou um servidor MCP",
+        "declined": "Configuração de servidor MCP recusada",
+        "failed": "Não foi possível configurar um servidor MCP",
+        "inProgress": "Configurando um servidor MCP",
+        "other": "Configurando um servidor MCP",
+        "stopped": "Configuração de servidor MCP interrompida"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Removeu um servidor MCP",
+        "declined": "Remoção de servidor MCP recusada",
+        "failed": "Não foi possível remover um servidor MCP",
+        "inProgress": "Removendo um servidor MCP",
+        "other": "Removendo um servidor MCP",
+        "stopped": "Remoção de servidor MCP interrompida"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -10063,6 +10135,9 @@
   "4dd1e2dd1d52ded5": "Atualizar as preferências do ambiente",
   "ed540e076c53684e": "Ler os temas",
   "d2adc348f98c2ee6": "Definir o tema",
+  "97c5edf5963a188d": "Listar servidores MCP",
+  "eb9a5eca00ab1289": "Configurar um servidor MCP",
+  "8c543c73a3b7c3f5": "Remover um servidor MCP",
   "5d0073f8f89c6872": "Iniciar uma thread de projeto",
   "4409a4deca3eda41": "Listar os projetos",
   "f9e808763f69d497": "Ler um projeto",
@@ -10890,7 +10965,6 @@
   "bb42e5259b4a0da4": "Ajuda a equipe do T3 Code a corrigir problemas de conexão. Os traces incluem tempos, tipos de erro, um ID desta sessão do app e a versão do app, nunca suas conversas, prompts ou código. Você pode mudar isso em Configurações > Sobre o T3 Code > Diagnóstico.",
   "303f9e0e53a6ce33": ["Ações de ", ["environment"]],
   "380ac33a4ff9f22e": "Carregando ambientes",
-  "5db99c0d6e154509": "As conexões deste dispositivo são gerenciadas em Configurações.",
   "b5875c7ea9458719": [
     [
       "count",
@@ -10928,6 +11002,36 @@
   "607d719bf7cd6933": ["Ativar ", ["environment"]],
   "a35685d9ad9de747": "Carregando ambientes na nuvem vinculados.",
   "91ca3ba7b2f9d6b6": "Nenhum outro ambiente na nuvem vinculado.",
+  "eafabd7f251f7a5b": [
+    "Novo dispositivo conectado a ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ambiente"],
+        "other": [["count"], " ambientes"]
+      }
+    ]
+  ],
+  "264a434905bff2fe": [
+    ["device"],
+    " se conectou pelo ",
+    ["product"],
+    ". Se não foi você, remova-o em Configurações → Acesso no T3 Code de cada computador."
+  ],
+  "6d9f3fb9c7f97392": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " dispositivo se conectou"],
+        "other": [["count"], " dispositivos se conectaram"]
+      }
+    ],
+    " pelo ",
+    ["product"],
+    ". Se não foi você, remova-os em Configurações → Acesso no T3 Code de cada computador."
+  ],
   "30da3cd3e5597bc9": "O que tentar",
   "561f8e3097bf9636": ["Recolher detalhes de ", ["environment"]],
   "e3bd74271920fc48": ["Expandir detalhes de ", ["environment"]],
@@ -11767,6 +11871,34 @@
   "e53efea34895f488": "Atualização pronta",
   "e0f68c2e11d6a0a1": "Reiniciando…",
   "18040c4f55f3b533": "Versão",
+  "6534bc2135ef88c9": "Could not start sign-in. Try again or use another method.",
+  "9e8c91d686c349b2": ["Could not sign in with ", ["provider"], "."],
+  "c3da99444c8a97bb": "Could not create an account for this email address.",
+  "d75d89ab375e5d68": "Could not continue with this email address.",
+  "ff1d1e9942dae39c": "Verification is incomplete. Try again or use another method.",
+  "edd595dc3d8f92ce": "That code did not work. Check it and try again.",
+  "8689e183715d75ce": "Could not complete sign-in. Try again or use another method.",
+  "7b024c59f1bf942c": "Could not send a verification code.",
+  "ae1fc525c0a0da98": [["account"]],
+  "76b5dda6df87a1fe": "Continue with",
+  "857c613f1c7bb186": ["Continue with ", ["provider"]],
+  "5f906399845f916b": "Email",
+  "5a61d2e3049f88ed": "Email address",
+  "5f2f4f52e7511f04": "More sign-in options",
+  "dc46a1c54fbe352b": "Authenticator code",
+  "d2aba1476290f043": "Verification code",
+  "81cb771361ac42b3": "Enter the 6-digit code from your authenticator app.",
+  "47572bd4e9161fd5": ["Code sent to ", ["email"], "."],
+  "0f4176cca761d2d8": "6-digit code",
+  "3b599db736884bc5": "Verify",
+  "81571d773f352695": "Change email",
+  "bb7e4209a862a457": "Use password",
+  "8b87356689f4d488": "Use email code",
+  "a132f783b3f42c9d": "Edit profile",
+  "740ad71528693ff2": "Account & security",
+  "eb2053b0520af090": "Manage security & logins",
+  "f365edc0c04440be": "Remote servers and notifications",
+  "fa18952c763f4f7e": "Passkeys, logins, sessions",
   "89607fc089432360": ["Limpar o cache de ", ["environment"], "?"],
   "439396cf73bd66d6": "Isso remove as threads offline, os metadados do servidor e os branches em cache deste ambiente. A conexão salva e as credenciais permanecem intactas.",
   "8c213eeb0e2cd68e": "Limpar cache",
@@ -13421,110 +13553,5 @@
   "1ab119761e56e578": "Define as aparências clara e escura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-  "8c543c73a3b7c3f5": "Remover um servidor MCP",
-  "97c5edf5963a188d": "Listar servidores MCP",
-  "aef5df95b3f3c660": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Verificou os servidores MCP ", ["count"], " vez"],
-        "other": ["Verificou os servidores MCP ", ["count"], " vezes"]
-      }
-    ]
-  ],
-  "51963f5d0bd9ccdf": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listou os servidores MCP",
-        "declined": "Listagem de servidores MCP recusada",
-        "failed": "Não foi possível listar os servidores MCP",
-        "inProgress": "Listando servidores MCP",
-        "other": "Listando servidores MCP",
-        "stopped": "Listagem de servidores MCP interrompida"
-      }
-    ]
-  ],
-  "b4bd920198f2446f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Removeu ", ["count"], " servidor MCP"],
-        "other": ["Removeu ", ["count"], " servidores MCP"]
-      }
-    ]
-  ],
-  "eb9a5eca00ab1289": "Configurar um servidor MCP",
-  "e6cda34a73899236": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Configurou um servidor MCP",
-        "declined": "Configuração de servidor MCP recusada",
-        "failed": "Não foi possível configurar um servidor MCP",
-        "inProgress": "Configurando um servidor MCP",
-        "other": "Configurando um servidor MCP",
-        "stopped": "Configuração de servidor MCP interrompida"
-      }
-    ]
-  ],
-  "e9b9f9db57cc859f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Configurou ", ["count"], " servidor MCP"],
-        "other": ["Configurou ", ["count"], " servidores MCP"]
-      }
-    ]
-  ],
-  "5ab61492f25b40ff": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Removeu um servidor MCP",
-        "declined": "Remoção de servidor MCP recusada",
-        "failed": "Não foi possível remover um servidor MCP",
-        "inProgress": "Removendo um servidor MCP",
-        "other": "Removendo um servidor MCP",
-        "stopped": "Remoção de servidor MCP interrompida"
-      }
-    ]
-  ],
-  "f80b4b6d124f8863": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentou configurar ", ["count"], " servidor MCP"],
-        "other": ["Tentou configurar ", ["count"], " servidores MCP"]
-      }
-    ]
-  ],
-  "b9a1b086b2f18ed6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentou remover ", ["count"], " servidor MCP"],
-        "other": ["Tentou remover ", ["count"], " servidores MCP"]
-      }
-    ]
-  ],
-  "888e374f90f72c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentou verificar os servidores MCP ", ["count"], " vez"],
-        "other": ["Tentou verificar os servidores MCP ", ["count"], " vezes"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
 }
