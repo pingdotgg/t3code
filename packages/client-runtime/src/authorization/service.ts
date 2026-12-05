@@ -163,10 +163,7 @@ function approvalPendingError(hostLabel: string, thumbprint: string, traceId: st
   return new ConnectionTransientError({
     reason: "approval-pending",
     ...translatableDetail(
-      msg("Approve this device on {host}. It shows code {verificationCode}.", {
-        host: hostLabel,
-        verificationCode,
-      }),
+      msg`Approve this device on ${{ host: hostLabel }}. It shows code ${{ verificationCode }}.`,
     ),
     verificationCode,
     traceId,

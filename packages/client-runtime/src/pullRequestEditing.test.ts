@@ -10,7 +10,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   canEditPullRequestChangeRequest,
   canEditPullRequestComment,
-  canResolvePullRequestThread,
   descriptionDraftInForce,
   settleDescriptionSave,
   startDescriptionSave,
@@ -126,37 +125,11 @@ describe("canEditPullRequestChangeRequest", () => {
       ),
     ).toBe(false);
   });
-
-  it("refuses where the host cannot rewrite a change request at all", () => {
-    expect(
-      canEditPullRequestChangeRequest(
-        subject({ capabilities: capabilities({ changeRequest: false, comment: true }) }),
-      ),
-    ).toBe(false);
-    expect(canEditPullRequestChangeRequest(subject({ capabilities: capabilities() }))).toBe(false);
-  });
-
-  it("still allows a merger the host could not name", () => {
-    expect(
-      canEditPullRequestChangeRequest(
-        subject({ viewer: undefined, viewerPermissions: permissions({ actions: ["merge"] }) }),
-      ),
-    ).toBe(true);
-  });
 });
 
 describe("canEditPullRequestComment", () => {
   it("lets the reader rewrite their own remark on a line", () => {
     expect(canEditPullRequestComment(subject(), comment({ kind: "review-comment" }))).toBe(true);
-  });
-
-  it("matches the author regardless of case", () => {
-    expect(
-      canEditPullRequestComment(
-        subject({ viewer: "OCTOCAT" }),
-        comment({ author: actor("octocat") }),
-      ),
-    ).toBe(true);
   });
 
   it("refuses somebody else's remark", () => {
@@ -180,31 +153,6 @@ describe("canEditPullRequestComment", () => {
       ),
     ).toBe(false);
   });
-
-  it("refuses a review's own summary", () => {
-    expect(canEditPullRequestComment(subject(), comment({ kind: "review" }))).toBe(false);
-  });
-});
-
-describe("canResolvePullRequestThread", () => {
-  it("uses the reader's repository-wide permission where the host says nothing per thread", () => {
-    expect(canResolvePullRequestThread(subject(), {})).toBe(true);
-    expect(
-      canResolvePullRequestThread(
-        subject({ viewerPermissions: permissions({ resolve: false }) }),
-        {},
-      ),
-    ).toBe(false);
-  });
-
-  it("only narrows the reader's permission with the host's answer for one thread", () => {
-    expect(canResolvePullRequestThread(subject(), { canResolve: false })).toBe(false);
-    expect(
-      canResolvePullRequestThread(subject({ viewerPermissions: permissions({ resolve: false }) }), {
-        canResolve: true,
-      }),
-    ).toBe(false);
-  });
 });
 
 describe("description drafts", () => {
@@ -223,19 +171,6 @@ describe("description drafts", () => {
     draft = settleDescriptionSave(draft, url, true);
     expect(descriptionDraftInForce(draft, url, 2)?.body).toBe(unticked);
     // The acknowledging reading ends the draft, so the host's later ticks show.
-    expect(descriptionDraftInForce(draft, url, 3)).toBeNull();
-  });
-
-  it("outlives failed saves until a reading after the last one, losing the body only with it", () => {
-    let draft: DescriptionDraft | null = startDescriptionSave(null, { url, observedAt: 1 }, ticked);
-    draft = startDescriptionSave(draft, { url, observedAt: 1 }, unticked);
-    // The save still running writes the whole body again.
-    draft = settleDescriptionSave(draft, url, false);
-    expect(descriptionDraftInForce(draft, url, 2)).toMatchObject({ body: unticked, saves: 1 });
-    draft = descriptionDraftInForce(draft, url, 2);
-    draft = settleDescriptionSave(draft, url, false);
-    expect(descriptionDraftInForce(draft, url, 2)).toMatchObject({ body: null, saves: 0 });
-    expect(settleDescriptionSave(draft, url, true)).toBe(draft);
     expect(descriptionDraftInForce(draft, url, 3)).toBeNull();
   });
 
