@@ -2615,7 +2615,9 @@ const ThreadViewBase = Html.component({
       PressedSendFirstQueued: ($) => {
         const snapshot = snapshotOf($.queries.thread);
         const first = snapshot?.meta.queued[0];
+        // apps/web keeps the chord without sending a message that is being edited.
         if (first === undefined || first.send === null) return $;
+        if (first.runId === $.model.editingQueuedRunId) return $;
         if (missingWorkspaceOf($.model, snapshot, $.props) !== null) return $;
         return $.run(
           UpdateQueuedRun.make({

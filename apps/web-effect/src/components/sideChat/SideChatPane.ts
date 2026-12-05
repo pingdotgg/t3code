@@ -603,8 +603,13 @@ const SideChatPaneBase = Html.component({
         $.props.threadId,
         snapshotOf($.queries.thread)?.meta.queued.find((entry) => entry.runId === runId),
       ),
-    PressedSendFirstQueued: ($) =>
-      startQueued($, $.props.threadId, snapshotOf($.queries.thread)?.meta.queued[0]),
+    PressedSendFirstQueued: ($) => {
+      const first = snapshotOf($.queries.thread)?.meta.queued[0];
+      // apps/web keeps the chord without sending a message that is being edited.
+      return first?.runId === $.model.editingQueuedRunId
+        ? $
+        : startQueued($, $.props.threadId, first);
+    },
     PressedResumeQueue: ($) =>
       $.run(
         UpdateQueuedRun.make({

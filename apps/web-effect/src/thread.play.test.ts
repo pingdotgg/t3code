@@ -195,6 +195,51 @@ it.effect("folds a finished turn, forks a response, rewinds, and removes a queue
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("Mod+Shift+Enter does not send the queued message being edited (#49140)", () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make<ReadonlyArray<ThreadApi.ThreadApiCall>>([]);
+    const play = yield* HtmlPlay.make(HostedThreadView, {
+      threadId,
+      environmentId: memoryEnvironmentId,
+      projectTitle: "codething-mvp",
+      cwd: "",
+      modelOptions: [],
+      diffPanelOpen: false,
+      terminalOpen: false,
+      theme: "dark",
+    }).pipe(
+      Effect.provide(
+        ThreadApiFixtures.makeMemory({
+          snapshots: { [threadId]: projectThreadSnapshot(projection) },
+          calls,
+        }),
+      ),
+    );
+    const mac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
+    const sendFirst = play.press("Enter", {
+      shift: true,
+      ...(mac ? { meta: true } : { ctrl: true }),
+    });
+    const started = Ref.get(calls).pipe(
+      Effect.map((all) => all.filter((call) => call._tag === "startQueuedRun").length),
+    );
+
+    yield* play.click(HtmlLocator.role("button", { name: "Edit queued message" }));
+    yield* play.expect(Locator.text("Editing in the composer")).toExist();
+    yield* sendFirst;
+    assert.strictEqual(yield* started, 0);
+
+    yield* play.click(
+      Locator.inside(
+        HtmlLocator.role("region", { name: "1 queued message" }),
+        HtmlLocator.role("button", { name: "Cancel editing queued message" }),
+      ),
+    );
+    yield* sendFirst;
+    assert.strictEqual(yield* started, 1);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("the owner sends a guest's waiting message and stops sharing", () =>
   Effect.gen(function* () {
     const calls = yield* Ref.make<ReadonlyArray<ThreadApi.ThreadApiCall>>([]);
