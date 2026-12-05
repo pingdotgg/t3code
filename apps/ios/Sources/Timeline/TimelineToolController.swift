@@ -12,6 +12,7 @@ private final class ToolOutputTextView: AccessibleTextView {
     private var match: UITextRange?
     private var scheduled = false
     private var restoringPosition = false
+    private var repairedViewport = false
 
     override func scrollRangeToVisible(_ range: UITextRange, inDocument document: (any NSCopying & NSObjectProtocol)?) {
         highlight(range)
@@ -19,6 +20,7 @@ private final class ToolOutputTextView: AccessibleTextView {
         // Let layout place the match once. UIKit's animated scroll can finish
         // after a fold and move the viewport back to its old coordinates.
         match = range
+        repairedViewport = false
         selectedTextRange = range
         setNeedsLayout()
     }
@@ -43,11 +45,34 @@ private final class ToolOutputTextView: AccessibleTextView {
         // Relocating TextKit's viewport can leave it empty when the scroll
         // offset is already at its limit. Let the text view own the viewport.
         let line = firstRect(for: match)
-        guard !line.isEmpty, line.minY < page.minY || line.maxY > page.maxY else { return }
+        guard !line.isEmpty else { return }
+        if line.minY >= page.minY, line.maxY <= page.maxY {
+            checkVisibleMatch()
+            return
+        }
         let top = -adjustedContentInset.top
         let bottom = contentSize.height - bounds.height + adjustedContentInset.bottom
         let next = max(top, min(line.midY + top - page.height / 2, bottom))
         if abs(next - contentOffset.y) > 0.5 { contentOffset.y = next }
+    }
+
+    // After a fold, TextKit can assign the match the same rectangle as an
+    // earlier line. If the visible characters disagree, measure them together.
+    private func checkVisibleMatch() {
+        guard !repairedViewport, let highlightRange,
+              let layout = textLayoutManager, let content = layout.textContentManager else { return }
+        let viewport = layout.textViewportLayoutController
+        guard viewport.viewportBounds.intersects(bounds.offsetBy(dx: -textContainerInset.left, dy: -textContainerInset.top)),
+              let visible = viewport.viewportRange, !visible.isEmpty,
+              let start = content.location(content.documentRange.location, offsetBy: highlightRange.location),
+              !visible.contains(start), let end = content.location(start, offsetBy: highlightRange.length),
+              let target = NSTextRange(location: start, end: end) else { return }
+        repairedViewport = true
+        let range = visible.union(target)
+        layout.invalidateLayout(for: range)
+        layout.ensureLayout(for: range)
+        invalidateReadingWindow()
+        setNeedsLayout()
     }
 
     // A standalone Find session does not paint the current match.
@@ -106,6 +131,7 @@ private final class ToolOutputTextView: AccessibleTextView {
     override var frame: CGRect {
         get { super.frame }
         set {
+            if newValue.size != bounds.size { repairedViewport = false }
             guard match == nil, newValue.width != bounds.width, bounds.width > 0, newValue.width > 0 else {
                 super.frame = newValue
                 return

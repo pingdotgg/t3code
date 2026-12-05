@@ -6,6 +6,8 @@ class AccessibleTextView: UITextView {
     var accessibilityBeginReading: (() -> Void)?
     private let reading = ReadingWindow()
 
+    func invalidateReadingWindow() { reading.invalidate() }
+
     private var usesReadingWindow: Bool { textStorage.length > 4096 || bounds.height > 2048 }
 
     override var isAccessibilityElement: Bool {
@@ -45,7 +47,7 @@ private final class ReadingWindow: NSObject {
     private var page: CGRect?
     private var stops: [ReadingStop] = []
 
-    @objc func invalidate(_ notification: Notification) { page = nil }
+    @objc func invalidate(_ notification: Notification? = nil) { page = nil }
 
     func elements(in view: AccessibleTextView) -> [UIAccessibilityElement] {
         let scroll = view.readingScroll
