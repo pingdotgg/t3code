@@ -1,0 +1,57 @@
+import { describe, expect, it } from "@effect/vitest";
+
+import {
+  NITRO_LONG_BACKGROUND_AFTER_MS,
+  resolveNitroApplicationActiveWakeup,
+} from "./appStateWakeups.ts";
+
+describe("resolveNitroApplicationActiveWakeup", () => {
+  it("uses native background duration even when the JS background callback ran late on resume", () => {
+    const resumeNowMs = 1_700_000_000_000;
+    expect(
+      resolveNitroApplicationActiveWakeup({
+        nativeBackgroundDurationMs: 15 * 60 * 60 * 1_000,
+        // Simulates iOS suspending before JS ran the queued `background` callback.
+        fallbackBackgroundedAtMs: resumeNowMs - 5,
+        nowMs: resumeNowMs,
+      }),
+    ).toBe("application-active-long");
+  });
+
+  it("classifies brief native background durations as probe", () => {
+    expect(
+      resolveNitroApplicationActiveWakeup({
+        nativeBackgroundDurationMs: NITRO_LONG_BACKGROUND_AFTER_MS - 1,
+        fallbackBackgroundedAtMs: 0,
+        nowMs: 60_000,
+      }),
+    ).toBe("application-active-probe");
+  });
+
+  it("returns null when returning from inactive without backgrounding", () => {
+    expect(
+      resolveNitroApplicationActiveWakeup({
+        nativeBackgroundDurationMs: undefined,
+        fallbackBackgroundedAtMs: null,
+        nowMs: 60_000,
+      }),
+    ).toBeNull();
+  });
+
+  it("falls back to JS timestamps when native duration is unavailable", () => {
+    expect(
+      resolveNitroApplicationActiveWakeup({
+        nativeBackgroundDurationMs: undefined,
+        fallbackBackgroundedAtMs: 1_000,
+        nowMs: 1_000 + NITRO_LONG_BACKGROUND_AFTER_MS,
+      }),
+    ).toBe("application-active-long");
+    expect(
+      resolveNitroApplicationActiveWakeup({
+        nativeBackgroundDurationMs: undefined,
+        fallbackBackgroundedAtMs: 1_000,
+        nowMs: 1_000 + NITRO_LONG_BACKGROUND_AFTER_MS - 1,
+      }),
+    ).toBe("application-active-probe");
+  });
+});

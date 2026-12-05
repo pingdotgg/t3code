@@ -1,0 +1,870 @@
+import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  claimThreadOpen,
+  nextShownOrder,
+  threadSearchSubject,
+  type EnvironmentThreadSearchMatch,
+  type ShownOrder,
+} from "@t3tools/client-runtime/state/thread-search";
+import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import {
+  type EnvironmentId,
+  type ScopedThreadRef,
+  THREAD_JUMP_KEYBINDING_COMMANDS,
+} from "@t3tools/contracts";
+import {
+  foldSearchQuery,
+  PALETTE_MESSAGE_LIMIT,
+  pickedQuery,
+  rankMessageMatches,
+  threadRecentUse,
+} from "@t3tools/shared/paletteSearch";
+import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
+import { T3UIKit } from "app-t3uikit";
+import { Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  createListDataSource,
+  List,
+  type ListRenderers,
+  renderRoot,
+  Text,
+  TextInput,
+  type TextInputRef,
+  View,
+  ViewController,
+} from "nitro-ui-renderer";
+
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import {
+  activeNavigationRouteAtom,
+  canToggleActiveInspector,
+  canToggleActiveSidebar,
+  openAppLink,
+  openNewChatWithDraft,
+  openTabDetail,
+} from "../../navigation/rootNavigation.ts";
+import { environmentPresentations } from "../../state/environments.ts";
+import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
+import { useThreadSearch } from "../../state/threadList.ts";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads.ts";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
+import { useTheme } from "../../ui/theme.ts";
+import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
+import { pickTriageEnvironment } from "../triage/triageTarget.ts";
+import { startTriage } from "../triage/useStartTriage.ts";
+import {
+  type CommandPaletteItem,
+  type CommandPaletteResult,
+  filterCommandPaletteItems,
+  nextPaletteIndex,
+} from "./commandPaletteItems.ts";
+import { type HardwareKeyboardCommand, threadJumpIndex } from "./hardwareKeyboardCommands.ts";
+
+export const PALETTE_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
+  "commandPalette",
+  "paletteDismiss",
+  "paletteNext",
+  "palettePrevious",
+  "paletteSubmit",
+  ...THREAD_JUMP_KEYBINDING_COMMANDS,
+];
+
+export const commandPaletteOpenAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:command-palette-open"),
+);
+
+const queryAtom = Atom.make("").pipe(Atom.keepAlive);
+const openedAtAtom = Atom.make(0).pipe(Atom.keepAlive);
+const selectionAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive);
+
+const ACTION_ICONS: Readonly<Record<string, string>> = {
+  newTask: "square.and.pencil",
+  newThread: "square.and.pencil",
+  addProject: "folder.badge.plus",
+  settings: "gearshape",
+  appearance: "paintbrush",
+  environments: "desktopcomputer",
+  scheduledTasks: "clock",
+  usage: "chart.bar.xaxis",
+  archive: "archivebox",
+  triage: "stethoscope",
+  files: "doc.text",
+  terminal: "terminal",
+  review: "doc.plaintext",
+  copyThreadReference: "link",
+  shareWithGuest: "person.badge.plus",
+  moveWorkspace: "folder",
+  toggleSidebar: "sidebar.left",
+  toggleInspector: "sidebar.right",
+};
+
+function itemIcon(item: CommandPaletteItem): string {
+  if (item.kind === "thread") return "text.bubble";
+  return ACTION_ICONS[item.key] ?? "ellipsis";
+}
+
+function scopedKey(environmentId: EnvironmentId, id: string): string {
+  return `${environmentId}:${id}`;
+}
+
+type PaletteListRow = {
+  section: { readonly title: string };
+  item: {
+    readonly item: CommandPaletteResult;
+    readonly index: number;
+    readonly selected: boolean;
+    readonly detail: string | null;
+  };
+  status: { readonly text: string };
+};
+
+type PaletteHandlers = {
+  readonly select: (item: CommandPaletteResult) => void;
+};
+
+const PaletteHandlersContext = createContext<React.RefObject<PaletteHandlers> | null>(null);
+
+function PaletteRowView(props: PaletteListRow["item"]) {
+  const theme = useTheme();
+  const handlers = useContext(PaletteHandlersContext);
+  const { item, index, selected, detail } = props;
+  const fg = selected ? theme.primaryForeground : theme.foreground;
+  const muted = selected ? theme.primaryForeground : theme.secondary;
+
+  return (
+    <View layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 2, paddingBottom: 2 }}>
+      <Pressable
+        onPress={() => handlers?.current.select(item)}
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          minHeight: 50,
+          paddingLeft: 12,
+          paddingRight: 12,
+          paddingTop: 6,
+          paddingBottom: 6,
+        }}
+        style={{
+          background: selected ? theme.primary : theme.screenClear,
+          cornerRadius: 12,
+          cornerCurve: "continuous",
+        }}
+      >
+        <View layout={{ flex: 1, gap: 1 }}>
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <View layout={{ width: 24, alignItems: "center", justifyContent: "center" }}>
+              {item.project ? (
+                <ProjectFavicon
+                  environmentId={item.project.environmentId}
+                  faviconPath={item.project.faviconPath}
+                  projectIcon={item.project.projectIcon}
+                  projectTitle={item.project.title}
+                  size={20}
+                  workspaceRoot={item.project.workspaceRoot}
+                />
+              ) : (
+                <Icon name={itemIcon(item)} size={18} color={fg} />
+              )}
+            </View>
+            <Text
+              fontSize={16}
+              fontWeight="medium"
+              color={fg}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              layout={{ flex: 1 }}
+            >
+              {item.title}
+            </Text>
+          </View>
+          {detail ? (
+            <View layout={{ paddingLeft: 36 }}>
+              <Text fontSize={13} color={muted} numberOfLines={1} ellipsizeMode="tail">
+                {detail}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+        {index < 9 ? (
+          <Text fontSize={13} color={muted}>
+            {`⌘${index + 1}`}
+          </Text>
+        ) : null}
+      </Pressable>
+    </View>
+  );
+}
+
+const renderers: ListRenderers<PaletteListRow> = {
+  section: ({ item }) => <PaletteSectionHeader title={item.data.title} />,
+  item: ({ item }) => <PaletteRowView {...item.data} />,
+  status: ({ item }) => <PaletteStatusRow text={item.data.text} />,
+};
+
+function PaletteSectionHeader(props: { readonly title: string }) {
+  const theme = useTheme();
+  return (
+    <View layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 10, paddingBottom: 4 }}>
+      <Text fontSize={12} fontWeight="semibold" color={theme.secondary}>
+        {props.title}
+      </Text>
+    </View>
+  );
+}
+
+function PaletteStatusRow(props: { readonly text: string }) {
+  const theme = useTheme();
+  return (
+    <View layout={{ padding: 20, alignItems: "center" }}>
+      <Text fontSize={15} color={theme.secondary}>
+        {props.text}
+      </Text>
+    </View>
+  );
+}
+
+let paletteKeyDispatcher: ((command: HardwareKeyboardCommand) => void) | null = null;
+let paletteCommandRunner: ((command: HardwareKeyboardCommand) => void) | null = null;
+let pendingAfterDismiss: (() => void) | null = null;
+
+function closeWithAction(action?: () => void) {
+  pendingAfterDismiss = action ?? null;
+  dismissCommandPalette();
+}
+
+function CommandPaletteContent() {
+  const theme = useTheme();
+  const m = useMessages();
+  const insets = useSafeArea("left", "right", "bottom");
+  const isOpen = useAtomValue(commandPaletteOpenAtom);
+  const query = useAtomValue(queryAtom);
+  const now = useAtomValue(openedAtAtom);
+  const activeRoute = useAtomValue(activeNavigationRouteAtom);
+  const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
+  const projects = useAtomValue(environmentProjects.projectsAtom);
+  const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const draft = useAtomValue(newChatDraftAtom);
+
+  const selection = useAtomValue(selectionAtom);
+  const inputRef = useRef<TextInputRef | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = setTimeout(() => inputRef.current?.focus(), 60);
+    return () => clearTimeout(timer);
+  }, [isOpen]);
+
+  const activeThreadRef: ScopedThreadRef | null = activeRoute.threadRef;
+  const activeThread = useAtomValue(
+    activeThreadRef ? environmentThreadShells.threadShellAtom(activeThreadRef) : NO_THREAD_SHELL,
+  );
+  const connectedEnvironments = useMemo(
+    () => presentations.filter((entry) => entry.connection.phase === "connected"),
+    [presentations],
+  );
+  const searchEnvironmentIds = useMemo(
+    () => connectedEnvironments.map((entry) => entry.entry.target.environmentId),
+    [connectedEnvironments],
+  );
+  const labelByEnvironmentId = useMemo(
+    () =>
+      new Map(
+        presentations.map(
+          (entry) => [entry.entry.target.environmentId, entry.entry.target.label] as const,
+        ),
+      ),
+    [presentations],
+  );
+  const environmentLabels = useMemo(
+    () =>
+      presentations.length > 1
+        ? Object.fromEntries(
+            searchEnvironmentIds.flatMap((id) => {
+              const label = labelByEnvironmentId.get(id);
+              return label ? [[id, label] as const] : [];
+            }),
+          )
+        : undefined,
+    [labelByEnvironmentId, presentations.length, searchEnvironmentIds],
+  );
+
+  const search = useThreadSearch(
+    isOpen ? searchEnvironmentIds : [],
+    query.startsWith(">") ? "" : query,
+    environmentLabels ? { environmentLabels } : {},
+  );
+
+  const draftEnvironmentId = activeRoute.name === "NewChat" ? (draft?.environmentId ?? null) : null;
+  const triageEnvironmentId = pickTriageEnvironment({
+    onScreen: activeThreadRef?.environmentId ?? draftEnvironmentId,
+    connected: searchEnvironmentIds,
+    supportsTriage: (environmentId) =>
+      appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment
+        .capabilities.triage === true,
+  });
+  const triagePermitted = useAtomValue(
+    serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId),
+  );
+  const triageCapable =
+    triageEnvironmentId !== null &&
+    appAtomRegistry.get(serverEnvironment.configValueAtom(triageEnvironmentId))?.environment
+      .capabilities.triage === true;
+  const canTriage = triagePermitted && triageCapable;
+  const activeServerConfig = useAtomValue(
+    serverEnvironment.configValueAtom(activeThreadRef?.environmentId ?? null),
+  );
+  const guestSharePermitted = useAtomValue(
+    serverEnvironment.createGuestShare.permissionAtom(activeThreadRef?.environmentId ?? null),
+  );
+  const shareWithGuestAllowed =
+    activeThreadRef !== null &&
+    canShareWithGuest(guestSharePermitted, activeServerConfig ?? undefined);
+  const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
+
+  const contentMatchByKey = useMemo(
+    () =>
+      new Map(
+        search.matches
+          .filter((match) => match.source === "user" || match.source === "assistant")
+          .map((match) => [scopedKey(match.environmentId, match.threadId), match] as const),
+      ),
+    [search.matches],
+  );
+
+  const items = useMemo((): CommandPaletteItem[] => {
+    const runCommand = (cmd: HardwareKeyboardCommand) => paletteCommandRunner?.(cmd);
+    const actions: CommandPaletteItem[] = [
+      {
+        key: "newTask",
+        kind: "action",
+        title: m(msg("New thread in…")),
+        searchTerms: ["new task", "chat", "create", "project"],
+        run: () => runCommand("newTask"),
+      },
+      {
+        key: "addProject",
+        kind: "action",
+        title: m(msg("Add project")),
+        searchTerms: ["folder", "clone", "repository", "git"],
+        run: () => openTabDetail("Chats", "AddProject"),
+      },
+      {
+        key: "settings",
+        kind: "action",
+        title: m(msg("Open settings")),
+        searchTerms: ["preferences", "configuration"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "Settings" } }),
+      },
+      {
+        key: "appearance",
+        kind: "action",
+        title: m(msg("Appearance")),
+        searchTerms: ["theme", "colors", "dark", "light"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "Appearance" } }),
+      },
+      {
+        key: "environments",
+        kind: "action",
+        title: m(msg("Manage environments")),
+        searchTerms: ["connections", "server", "remote"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "Environments" } }),
+      },
+      {
+        key: "scheduledTasks",
+        kind: "action",
+        title: m(msg("Scheduled tasks")),
+        searchTerms: ["schedule", "automations", "recurring"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "ScheduledTasks" } }),
+      },
+      {
+        key: "usage",
+        kind: "action",
+        title: m(msg({ context: "command, opens usage settings" })`Usage`),
+        searchTerms: ["limits", "accounts", "quota"],
+        run: () => openAppLink({ kind: "usage" }),
+      },
+      {
+        key: "archive",
+        kind: "action",
+        title: m(msg("Archived threads")),
+        searchTerms: ["restore", "history"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "Archive" } }),
+      },
+    ];
+
+    if (canToggleActiveInspector()) {
+      actions.push({
+        key: "toggleInspector",
+        kind: "action",
+        title: m(msg("Toggle inspector")),
+        searchTerms: ["inspector", "pane", "sidebar", "right", "files", "git", "panel"],
+        run: () => runCommand("toggleInspector"),
+      });
+    }
+    if (canToggleActiveSidebar()) {
+      actions.push({
+        key: "toggleSidebar",
+        kind: "action",
+        title: m(msg("Toggle sidebar")),
+        searchTerms: ["sidebar", "pane", "left", "split", "list"],
+        run: () => runCommand("toggleSidebar"),
+      });
+    }
+
+    if (canTriage && triageEnvironmentId !== null) {
+      const label = labelByEnvironmentId.get(triageEnvironmentId);
+      actions.push({
+        key: "triage",
+        kind: "action",
+        title: m(msg("Triage an issue")),
+        detail: label ? m(msg`On ${{ environment: label }}`) : m(msg("On this machine")),
+        searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
+        run: () => void startTriage(triageEnvironmentId),
+      });
+    }
+
+    const projectByKey = new Map(
+      projects.map((project) => [scopedKey(project.environmentId, project.id), project] as const),
+    );
+    const activeProject = activeThread
+      ? (projectByKey.get(scopedKey(activeThread.environmentId, activeThread.projectId)) ?? null)
+      : null;
+
+    if (activeProject) {
+      actions.unshift({
+        key: "newThread",
+        kind: "action",
+        title: m(msg`New thread in ${{ project: activeProject.title }}`),
+        searchTerms: ["new task", "chat", "create"],
+        run: () => {
+          beginNewChat();
+          selectNewChatProject(activeProject.environmentId, activeProject.id);
+          openNewChatWithDraft();
+        },
+      });
+    }
+
+    if (activeThreadRef) {
+      const threadActions = [
+        ["files", m(msg("Go to file")), ["open", "files", "browse", "search"]],
+        ["terminal", m(msg("Open terminal")), ["shell", "console"]],
+        ["review", m(msg("Review changes")), ["diff", "git", "pull request"]],
+        ["copyThreadReference", m(msg("Copy PR link or thread")), ["reference", "clipboard"]],
+      ] as const;
+      actions.push(
+        ...threadActions.map(([command, title, searchTerms]) => ({
+          key: command,
+          kind: "action" as const,
+          title,
+          searchTerms,
+          run: () => runCommand(command),
+        })),
+      );
+      if (shareWithGuestAllowed) {
+        actions.push({
+          key: "shareWithGuest",
+          kind: "action",
+          title: m(msg("Share with guest")),
+          searchTerms: ["share", "guest", "invite", "link", "teammate"],
+          run: () => openTabDetail("Chats", "ThreadGuestShare", activeThreadRef),
+        });
+      }
+      if (
+        canMoveWorkspace &&
+        activeThread != null &&
+        activeThread.lineage.relationshipToParent !== "subagent" &&
+        threadCanStartHandoff(activeThread.handoff) &&
+        threadRuntimeCanArchive(activeThread.runtime)
+      ) {
+        actions.push({
+          key: "moveWorkspace",
+          kind: "action",
+          title: m(msg("Move to project…")),
+          searchTerms: ["move", "project", "workspace", "folder"],
+          run: () =>
+            openTabDetail("Chats", "ThreadWorkspace", { ...activeThreadRef, mode: "project" }),
+        });
+      }
+    }
+
+    const projectItems: CommandPaletteItem[] = projects
+      .filter((project) => project.archivedAt == null)
+      .map((project) => ({
+        key: `project:${scopedKey(project.environmentId, project.id)}`,
+        kind: "project",
+        project,
+        title: project.title,
+        detail: m(
+          msg`New thread · ${{ environment: labelByEnvironmentId.get(project.environmentId) ?? project.environmentId }}`,
+        ),
+        searchTerms: [project.workspaceRoot, "new thread", "project"],
+        run: () => {
+          beginNewChat();
+          selectNewChatProject(project.environmentId, project.id);
+          openNewChatWithDraft();
+        },
+      }));
+
+    const delegatedUnderParent = new Set<string>();
+    const threadItems: CommandPaletteItem[] = threads
+      .filter(
+        (thread) =>
+          thread.archivedAt === null &&
+          !isShownUnderParent(
+            { environmentId: thread.environmentId, threadId: thread.id },
+            thread.lineage,
+            delegatedUnderParent,
+          ),
+      )
+      .map((thread) => {
+        const project = projectByKey.get(scopedKey(thread.environmentId, thread.projectId));
+        const environment =
+          labelByEnvironmentId.get(thread.environmentId) ?? String(thread.environmentId);
+        return {
+          key: scopedKey(thread.environmentId, thread.id),
+          kind: "thread",
+          title: thread.title || m(msg("Untitled thread")),
+          detail: [project?.title, environment].filter(Boolean).join(" · "),
+          searchTerms: [],
+          threadSearch: threadSearchSubject(
+            thread,
+            project?.title,
+            presentations.length > 1 ? environment : null,
+          ),
+          ...(thread.environmentId === activeThread?.environmentId && thread.id === activeThread.id
+            ? { secondary: true }
+            : {}),
+          run: () =>
+            openAppLink({
+              kind: "thread",
+              environmentId: thread.environmentId,
+              threadId: thread.id,
+            }),
+        };
+      });
+
+    threadItems.sort(
+      (left, right) =>
+        (right.threadSearch ? threadRecentUse(right.threadSearch) : 0) -
+        (left.threadSearch ? threadRecentUse(left.threadSearch) : 0),
+    );
+    return [...actions, ...projectItems, ...threadItems];
+  }, [
+    activeThread,
+    activeThreadRef,
+    canMoveWorkspace,
+    shareWithGuestAllowed,
+    canTriage,
+    labelByEnvironmentId,
+    m,
+    presentations.length,
+    projects,
+    threads,
+    triageEnvironmentId,
+  ]);
+
+  const rankedMessageKeys = useMemo(() => {
+    const subjectByKey = new Map(
+      items.flatMap((item) => (item.threadSearch ? [[item.key, item.threadSearch] as const] : [])),
+    );
+    const keyOf = (match: EnvironmentThreadSearchMatch) =>
+      scopedKey(match.environmentId, match.threadId);
+    return rankMessageMatches(
+      search.matches,
+      (match) => subjectByKey.get(keyOf(match)),
+      foldSearchQuery(query),
+      now,
+      { withoutTitleMatches: true },
+    ).map(keyOf);
+  }, [items, now, query, search.matches]);
+
+  const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
+  const messageOrder = nextShownOrder(
+    shownOrder,
+    search.query,
+    rankedMessageKeys,
+    PALETTE_MESSAGE_LIMIT,
+  );
+  if (messageOrder !== shownOrder) setShownOrder(messageOrder);
+
+  const messageMatchKeys = useMemo(
+    () => messageOrder.keys.slice(0, messageOrder.shown),
+    [messageOrder.keys, messageOrder.shown],
+  );
+
+  const results = useMemo(() => {
+    const ranked = filterCommandPaletteItems(items, query, messageMatchKeys, now);
+    const activeKey = activeThread ? scopedKey(activeThread.environmentId, activeThread.id) : null;
+    return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
+  }, [activeThread, items, messageMatchKeys, now, query]);
+
+  const selectedIndex = Math.max(
+    0,
+    results.findIndex((item) => item.key === selection),
+  );
+
+  const runResult = (item: CommandPaletteResult) => {
+    const thread =
+      item.kind === "thread" && query.trim() && !query.startsWith(">")
+        ? threads.find((candidate) => scopedKey(candidate.environmentId, candidate.id) === item.key)
+        : undefined;
+    if (thread && !item.secondary) {
+      claimThreadOpen(thread.environmentId, thread.id, Date.now());
+    }
+    if (thread && thread.lastVisitedAt !== undefined && !item.secondary) {
+      void runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.visit,
+        {
+          environmentId: thread.environmentId,
+          input: {
+            threadId: thread.id,
+            visitedAt: thread.updatedAt,
+            opened: true,
+            searchQuery: pickedQuery(query),
+          },
+        },
+        { reportFailure: false },
+      );
+    }
+    item.run();
+  };
+
+  const handlersRef = useRef<PaletteHandlers>({ select: () => {} });
+  useLayoutEffect(() => {
+    handlersRef.current = {
+      select: (item) => closeWithAction(() => runResult(item)),
+    };
+    paletteKeyDispatcher = (command) => {
+      if (command === "commandPalette" || command === "paletteDismiss") {
+        closeWithAction();
+        return;
+      }
+      if (command === "paletteSubmit") {
+        const chosen = results[selectedIndex];
+        if (chosen) closeWithAction(() => runResult(chosen));
+        return;
+      }
+      if (command === "paletteNext" || command === "palettePrevious") {
+        const nextIdx = nextPaletteIndex(
+          selectedIndex,
+          command === "paletteNext" ? 1 : -1,
+          results.length,
+        );
+        appAtomRegistry.set(selectionAtom, results[nextIdx]?.key ?? null);
+        return;
+      }
+      const jump = threadJumpIndex(command);
+      if (jump >= 0) {
+        const picked = results[jump];
+        if (picked) closeWithAction(() => runResult(picked));
+      }
+    };
+  });
+
+  const [dataSource] = useState(() =>
+    createListDataSource<PaletteListRow>({
+      isContentEqualByType: {
+        section: (left, right) => left.data.title === right.data.title,
+        status: (left, right) => left.data.text === right.data.text,
+        item: (left, right) =>
+          left.data.item.key === right.data.item.key &&
+          left.data.item.title === right.data.item.title &&
+          left.data.index === right.data.index &&
+          left.data.selected === right.data.selected &&
+          left.data.detail === right.data.detail,
+      },
+    }),
+  );
+
+  const listItems = useMemo(() => {
+    const rows: Array<
+      | { readonly type: "section"; readonly key: string; readonly data: PaletteListRow["section"] }
+      | { readonly type: "item"; readonly key: string; readonly data: PaletteListRow["item"] }
+      | { readonly type: "status"; readonly key: string; readonly data: PaletteListRow["status"] }
+    > = [];
+    const firstMessageIndex = results.findIndex((item) => item.fromMessages);
+    if (results.length === 0) {
+      rows.push({
+        type: "status",
+        key: "empty",
+        data: {
+          text: search.isPending
+            ? m(msg("Searching…"))
+            : search.failed
+              ? m(msg("Couldn't search messages"))
+              : m(msg("No results")),
+        },
+      });
+    } else {
+      results.forEach((item, index) => {
+        if (index === firstMessageIndex) {
+          rows.push({
+            type: "section",
+            key: "section:messages",
+            data: { title: m(msg("In messages")) },
+          });
+        }
+        const match = item.fromMessages ? contentMatchByKey.get(item.key) : undefined;
+        const detail = match
+          ? match.snippet
+          : item.matchHint
+            ? `${searchMatchHintLabel(item.matchHint.field, m)}: ${item.matchHint.text}`
+            : (item.detail ?? null);
+        rows.push({
+          type: "item",
+          key: item.key,
+          data: {
+            item,
+            index,
+            selected: index === selectedIndex,
+            detail,
+          },
+        });
+      });
+      if (search.isPending && !query.startsWith(">")) {
+        rows.push({
+          type: "status",
+          key: "searching-messages",
+          data: { text: m(msg("Searching messages…")) },
+        });
+      }
+    }
+    return rows;
+  }, [contentMatchByKey, m, query, results, search.failed, search.isPending, selectedIndex]);
+
+  useEffect(() => {
+    dataSource.replaceData(listItems);
+  }, [dataSource, listItems]);
+
+  if (!isOpen) return null;
+
+  return (
+    <PaletteHandlersContext.Provider value={handlersRef}>
+      <View
+        layout={{
+          flex: 1,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+          paddingBottom: insets.bottom,
+        }}
+        style={{ background: theme.screen }}
+      >
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            marginLeft: 14,
+            marginRight: 14,
+            marginTop: 8,
+            marginBottom: 6,
+            paddingLeft: 12,
+            paddingRight: 12,
+            height: 42,
+          }}
+          style={{ background: theme.groupedCard, cornerRadius: 12, cornerCurve: "continuous" }}
+        >
+          <Icon name="magnifyingglass" size={15} color={theme.secondary} />
+          <TextInput
+            ref={inputRef}
+            defaultValue={query}
+            placeholder={m(msg("Search commands, projects, and threads…"))}
+            onTextChanged={(change) => {
+              appAtomRegistry.set(queryAtom, change.text);
+              appAtomRegistry.set(selectionAtom, null);
+            }}
+            layout={{ flex: 1, height: 38 }}
+          />
+        </View>
+        <List
+          dataSource={dataSource}
+          renderers={renderers}
+          estimatedItemSize={54}
+          contentPadding={{ top: 4, bottom: 16, left: 0, right: 0 }}
+          layout={{ flex: 1 }}
+        />
+      </View>
+    </PaletteHandlersContext.Provider>
+  );
+}
+
+const NO_THREAD_SHELL = Atom.make(null);
+
+let nativeUIKit: T3UIKit | undefined;
+const uikit = () => (nativeUIKit ??= new T3UIKit());
+let paletteController: ViewController | undefined;
+
+export function registerCommandPaletteCommandRunner(
+  runner: ((command: HardwareKeyboardCommand) => void) | null,
+): void {
+  paletteCommandRunner = runner;
+}
+
+export function handleCommandPaletteKey(command: HardwareKeyboardCommand): boolean {
+  if (!appAtomRegistry.get(commandPaletteOpenAtom)) return false;
+  paletteKeyDispatcher?.(command);
+  return true;
+}
+
+export function openCommandPalette(): void {
+  if (appAtomRegistry.get(commandPaletteOpenAtom)) return;
+  appAtomRegistry.set(queryAtom, "");
+  appAtomRegistry.set(selectionAtom, null);
+  appAtomRegistry.set(openedAtAtom, Date.now());
+  appAtomRegistry.set(commandPaletteOpenAtom, true);
+  if (paletteController === undefined) {
+    paletteController = new ViewController();
+    renderRoot(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <CommandPaletteContent />
+      </RegistryContext.Provider>,
+      paletteController,
+    );
+  }
+  uikit().presentSheet(
+    paletteController,
+    mNow(msg("Command palette")),
+    "",
+    [],
+    () => {},
+    () => {},
+    () => {
+      appAtomRegistry.set(commandPaletteOpenAtom, false);
+      appAtomRegistry.set(queryAtom, "");
+      const next = pendingAfterDismiss;
+      pendingAfterDismiss = null;
+      next?.();
+    },
+  );
+}
+
+export function dismissCommandPalette(): void {
+  if (!appAtomRegistry.get(commandPaletteOpenAtom)) return;
+  uikit().dismissSheet();
+}

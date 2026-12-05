@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
-import { pullRequestComposerContext } from "../../lib/composerContext";
+import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 
 import {
   clearReviewCommentTarget,
