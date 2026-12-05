@@ -69,10 +69,13 @@ function useMemberProjectFiles(scope: ReturnType<typeof resolveSettingsScope>) {
 function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironment: boolean) {
   const groups = useSettingsProjectGroups();
   const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
-  const { environments: orderedEnvironments, presentationById } = useEnvironments();
+  const { environments: orderedEnvironments } = useEnvironments();
+  const environmentById = new Map(
+    orderedEnvironments.map((environment) => [environment.environmentId, environment]),
+  );
   // Keep implicit target resolution in catalog order so pinning only changes picker order.
   const catalogOrderedEnvironments = [...catalogEntries.keys()]
-    .map((id) => presentationById.get(id))
+    .map((id) => environmentById.get(id))
     .filter((environment): environment is EnvironmentPresentation => environment !== undefined);
   const availableEnvironments =
     catalogOrderedEnvironments.length === orderedEnvironments.length
