@@ -1538,10 +1538,10 @@ export function PullRequestDetailPanel({
     can(detail.isDraft ? "ready" : "draft") &&
     !(detail.isDraft && primaryAction === "ready");
   const showsAutoMerge =
-    canMergeSinglePullRequest &&
     detail?.state === "open" &&
-    ((autoMergeArmed && can("disable-auto-merge")) ||
-      (!autoMergeArmed &&
+    ((autoMergeArmed && !(stackOwnsMerge && stackAutoMerge) && can("disable-auto-merge")) ||
+      (canMergeSinglePullRequest &&
+        !autoMergeArmed &&
         primaryAction !== "enable-auto-merge" &&
         !detail.isDraft &&
         !conflicting &&

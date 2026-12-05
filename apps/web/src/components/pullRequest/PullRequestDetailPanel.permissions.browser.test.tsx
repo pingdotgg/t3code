@@ -7,6 +7,7 @@ import {
   SourceControlProviderKind,
   ThreadId,
   type PullRequestDetailView,
+  type PullRequestStack,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -15,14 +16,26 @@ import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { act, render } from "../../../test/render";
 
-const { command, newThread, permissions, prepareThread, reads, shown } = vi.hoisted(() => ({
-  command: vi.fn(),
-  newThread: vi.fn(),
-  permissions: { checkout: true, operate: true },
-  prepareThread: vi.fn(),
-  reads: { diff: [] as unknown[] },
-  shown: { detail: null as PullRequestDetailView | null },
-}));
+const { command, newThread, permissions, prepareThread, reads, serverConfigs, shown, stack } =
+  vi.hoisted(() => ({
+    command: vi.fn(),
+    newThread: vi.fn(),
+    permissions: { checkout: true, operate: true },
+    prepareThread: vi.fn(),
+    reads: { diff: [] as unknown[] },
+    serverConfigs: new Map<
+      EnvironmentId,
+      { environment: { capabilities: Record<string, never> } }
+    >(),
+    shown: { detail: null as PullRequestDetailView | null },
+    stack: {
+      data: null as PullRequestStack | null,
+      isFresh: true,
+      isPending: false,
+      error: null as string | null,
+      notice: null as string | null,
+    },
+  }));
 
 vi.mock(import("~/hooks/useHandleNewThread"), () => ({
   useNewThreadHandler: (() => newThread) as never,
@@ -54,13 +67,14 @@ vi.mock(import("./usePullRequestDetail"), async (original) => ({
     detail: shown.detail,
   })) as never,
 }));
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  useServerConfigs: (() => serverConfigs) as never,
+}));
 vi.mock(import("~/state/usePullRequestStack"), async (original) => ({
   ...(await original()),
   usePullRequestStack: (() => ({
-    data: null,
-    isFresh: true,
-    isPending: false,
-    error: null,
+    ...stack,
     refresh: vi.fn(),
   })) as never,
 }));
@@ -161,7 +175,13 @@ function setup() {
   permissions.checkout = true;
   permissions.operate = true;
   reads.diff = [];
+  serverConfigs.clear();
   shown.detail = detail;
+  stack.data = null;
+  stack.isFresh = true;
+  stack.isPending = false;
+  stack.error = null;
+  stack.notice = null;
   command.mockReset();
   newThread.mockReset();
   prepareThread.mockReset();
@@ -301,4 +321,57 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
       "",
     );
   });
+});
+
+it("hides single-PR Disable auto-merge when stack auto-merge owns cancel, but keeps it when stack lookup fails", async () => {
+  setup();
+  serverConfigs.set(environmentId, { environment: { capabilities: {} } });
+  const armedDetail: PullRequestDetailView = {
+    ...detail,
+    mergeability: "mergeable",
+    autoMergeEnabled: true,
+    mergeCapabilities: { merge: false, squash: true, rebase: false },
+    capabilities: {
+      ...detail.capabilities,
+      stacks: true,
+      stackActions: true,
+      stackAutoMerge: true,
+      actions: ["merge", "enable-auto-merge", "disable-auto-merge"],
+      mergeMethods: ["squash"],
+    },
+    viewerPermissions: {
+      ...detail.viewerPermissions,
+      actions: ["merge", "enable-auto-merge", "disable-auto-merge"],
+    },
+  };
+  shown.detail = armedDetail;
+  stack.data = {
+    id: "stack-1",
+    number: 1,
+    url: "https://github.com/owner/repo/stack/1",
+    base: "main",
+    layers: [
+      { number: armedDetail.number, headBranch: "feature", headSha: "abc123", state: "open" },
+    ],
+  };
+
+  await using screen = await render(panel(false, armedDetail));
+  await screen.getByRole("button", { name: "Stack 1, layer 1 of 1" }).click();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Cancel stack auto-merge" }))
+    .toBeVisible();
+  await userEvent.keyboard("{Escape}");
+
+  await screen.getByRole("button", { name: "More pull request actions" }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Open on GitHub" })).toBeVisible();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Disable auto-merge" }))
+    .not.toBeInTheDocument();
+
+  stack.data = null;
+  stack.isFresh = false;
+  stack.error = "Stack lookup failed";
+  await screen.rerender(panel(false, armedDetail));
+  await expect.element(screen.getByRole("button", { name: "Retry stack lookup" })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "Disable auto-merge" })).toBeVisible();
 });
