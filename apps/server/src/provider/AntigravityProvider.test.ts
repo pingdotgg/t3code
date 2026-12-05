@@ -957,18 +957,57 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect(unreadable.auth.email).toBe("ALICE@EXAMPLE.COM");
         expect(unreadable.usageLimits).toEqual(aliceLimits);
 
-        // An ordinary failed refresh for Alice keeps Alice's cached limits.
+        // Session start with a transient unreadable token also keeps Alice's email and limits.
+        yield* harness.provider.onSessionStarted(started);
+        const sessionUnreadable = yield* harness.provider.snapshot.getSnapshot;
+        expect(sessionUnreadable.auth.email).toBe("ALICE@EXAMPLE.COM");
+        expect(sessionUnreadable.usageLimits).toEqual(aliceLimits);
+
+        // A successful quota read without an account email is not attributed to Alice.
         yield* TestClock.adjust("5 minutes");
+        const unattributedReadDone = yield* Deferred.make<void>();
+        const otherLimits: ServerProviderUsageLimits = {
+          checkedAt: "2026-10-09T12:05:30.000Z",
+          windows: [
+            { id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 99 },
+          ],
+        };
+        yield* Ref.set(
+          usageRef,
+          Deferred.succeed(unattributedReadDone, undefined).pipe(
+            Effect.as({ usageLimits: otherLimits }),
+          ),
+        );
+        yield* harness.provider.snapshot.refresh;
+        yield* Deferred.await(unattributedReadDone);
+        yield* harness.provider.snapshot.refresh;
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(aliceLimits);
+
+        // An ordinary failed refresh for Alice waits for the republish and keeps Alice's cached limits.
+        yield* TestClock.adjust("5 minutes");
+        const failedReadChecks = yield* Ref.make(0);
+        const failedReadApplied = yield* Deferred.make<void>();
+        yield* Ref.set(
+          harness.probe,
+          Ref.updateAndGet(failedReadChecks, (count) => count + 1).pipe(
+            Effect.tap((count) =>
+              count === 2 ? Deferred.succeed(failedReadApplied, undefined) : Effect.void,
+            ),
+            Effect.as(initializeResult),
+          ),
+        );
         yield* Ref.set(emailRef, "alice@example.com");
         yield* Ref.set(
           usageRef,
           Effect.succeed({ usageLimits: failedLimits, accountEmail: "alice@example.com" }),
         );
         yield* harness.provider.snapshot.refresh;
-        yield* Effect.yieldNow;
+        yield* Deferred.await(failedReadApplied);
         expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(aliceLimits);
 
         // Replace the profile token with Bob's without onSignedIn/session start and fail the quota probe.
+        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+        const bobProbeGate = yield* Deferred.make<void>();
         const bobFailedPublished = yield* harness.nextPublish(
           (snapshot) =>
             snapshot.auth.email === "bob@example.com" &&
@@ -977,11 +1016,14 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* Ref.set(emailRef, "bob@example.com");
         yield* Ref.set(
           usageRef,
-          Effect.succeed({ usageLimits: failedLimits, accountEmail: "bob@example.com" }),
+          Deferred.await(bobProbeGate).pipe(
+            Effect.as({ usageLimits: failedLimits, accountEmail: "bob@example.com" }),
+          ),
         );
         const switched = yield* harness.provider.snapshot.refresh;
         expect(switched.auth.email).toBe("bob@example.com");
         expect(switched.usageLimits).toBeUndefined();
+        yield* Deferred.succeed(bobProbeGate, undefined);
         const bobFailed = yield* bobFailedPublished;
         expect(bobFailed?.usageLimits).toEqual(failedLimits);
 
@@ -1068,9 +1110,13 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* harness.initialize;
         yield* Deferred.await(aliceReadStarted);
 
-        // Token on disk changes to Bob before Alice's in-flight probe completes.
+        // Publish Bob's identity via health check before releasing Alice's in-flight probe.
         yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
         yield* Ref.set(emailRef, "bob@example.com");
+        const bobIdentity = yield* harness.provider.snapshot.refresh;
+        expect(bobIdentity.auth.email).toBe("bob@example.com");
+        expect(bobIdentity.usageLimits).toBeUndefined();
+
         yield* Ref.set(
           usageRef,
           Effect.succeed({ usageLimits: bobLimits, accountEmail: "bob@example.com" }),

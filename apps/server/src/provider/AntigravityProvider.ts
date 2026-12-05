@@ -358,14 +358,28 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return;
     }
     lastUsageReadAt = now;
+    const probeUsage = options.probeUsage;
     yield* FiberHandle.run(
       usageRead,
-      options.probeUsage.pipe(
-        Effect.flatMap((raw) => {
+      Effect.gen(function* () {
+        let retries = 0;
+        while (true) {
+          const raw = yield* probeUsage;
           const { usageLimits: probed, accountEmail: probedEmail } = unpackUsageProbeResult(raw);
-          return SubscriptionRef.modify(metadata, (state) => {
+          const outcome = yield* SubscriptionRef.modify(metadata, (state) => {
             if (isDifferentEmail(state.draft.auth.email, probedEmail)) {
-              return [false, state] as const;
+              const retry =
+                state.draft.auth.status !== "unauthenticated" &&
+                state.draft.usageLimits === undefined;
+              return [retry ? ("retry" as const) : ("discarded" as const), state] as const;
+            }
+            // Do not publish successful limits without an account email under a known account.
+            if (
+              state.draft.auth.email !== undefined &&
+              probedEmail === undefined &&
+              !probed.unavailable
+            ) {
+              return ["discarded" as const, state] as const;
             }
             const switchedUsageOwner = isDifferentEmail(state.usageLimitsEmail, probedEmail);
             const usageLimits = switchedUsageOwner
@@ -386,7 +400,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
                 ? { ...state.draft.auth, email: probedEmail }
                 : state.draft.auth;
             return [
-              true,
+              "applied" as const,
               {
                 ...state,
                 usageLimitsEmail,
@@ -398,19 +412,23 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               },
             ] as const;
           });
-        }),
-        // Enrichment cannot change published limits; a health check publishes them.
-        Effect.flatMap((applied) =>
-          applied
-            ? Deferred.await(republish).pipe(
-                Effect.flatten,
-                Effect.provideService(PublishingUsage, true),
-                Effect.ignoreCause({ log: true }),
-                Effect.forkIn(scope),
-              )
-            : Effect.void,
-        ),
-      ),
+          if (outcome === "retry" && retries < 2) {
+            retries += 1;
+            lastUsageReadAt = yield* Clock.currentTimeMillis;
+            continue;
+          }
+          // Enrichment cannot change published limits; a health check publishes them.
+          if (outcome === "applied") {
+            yield* Deferred.await(republish).pipe(
+              Effect.flatten,
+              Effect.provideService(PublishingUsage, true),
+              Effect.ignoreCause({ log: true }),
+              Effect.forkIn(scope),
+            );
+          }
+          return;
+        }
+      }),
       // Store the fiber before it runs, so a sign-out during the read can interrupt it.
       { onlyIfMissing: true, startImmediately: false },
     );
@@ -523,9 +541,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         stored === state ? Option.none() : Option.some(stored),
       ];
     });
+    const needsInitialAccountUsage =
+      next.draft.auth.status !== "unauthenticated" &&
+      next.draft.auth.email !== undefined &&
+      before.draft.auth.email === undefined &&
+      next.draft.usageLimits === undefined;
     if (switchedAccount) yield* resetUsage;
     if (initialized !== undefined) {
-      yield* switchedAccount
+      yield* switchedAccount || needsInitialAccountUsage
         ? refreshUsage(false).pipe(Effect.provideService(PublishingUsage, false))
         : refreshUsage(true);
     }
@@ -604,7 +627,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
-            ...(accountEmail ? { email: accountEmail } : {}),
+            ...((accountEmail ?? draft.auth.email)
+              ? { email: accountEmail ?? draft.auth.email }
+              : {}),
           },
           checkedAt: updatedAt,
           ...(switchedAccount ? { usageLimits: undefined } : {}),
