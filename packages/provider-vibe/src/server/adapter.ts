@@ -1692,7 +1692,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             orElse: () =>
               Effect.suspend(() =>
                 state.startingRun !== startingRun
-                  ? Effect.succeed(undefined)
+                  ? Effect.undefined
                   : Effect.fail(
                       new VibeAppServerError.VibeAppServerProtocolError({
                         detail: "Timed out waiting for Vibe to start the turn.",
