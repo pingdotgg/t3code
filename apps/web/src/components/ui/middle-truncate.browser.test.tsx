@@ -2,19 +2,20 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 import { MiddleTruncate } from "./middle-truncate";
+import { SharedTooltipProvider } from "./shared-tooltip";
 
 import "~/index.css";
 
 const narrow = (value: string) => (
   <div style={{ width: 80 }}>
-    <MiddleTruncate value={value} className="w-full" />
+    <MiddleTruncate value={value} className="w-full" data-testid="label" />
   </div>
 );
 
 describe("MiddleTruncate", () => {
   it("does not clip a short value that replaces a truncated one", async () => {
     await using screen = await render(narrow("t3/investigate-release-build-times"));
-    const label = () => screen.container.querySelector("[title] > span");
+    const label = () => screen.getByTestId("label").element().firstElementChild;
     await expect.poll(() => label()?.hasAttribute("data-overflow")).toBe(true);
 
     await screen.rerender(narrow("main"));
@@ -34,7 +35,7 @@ describe("MiddleTruncate", () => {
       </>,
     );
     const heads = () => [
-      ...screen.container.querySelectorAll<HTMLElement>("[title] > span:first-child"),
+      ...screen.container.querySelectorAll<HTMLElement>('[data-testid="label"] > span:first-child'),
     ];
 
     await vi.waitFor(() =>
@@ -60,10 +61,20 @@ describe("MiddleTruncate", () => {
   });
 
   it("keeps the raw value's tail when collapsing its spaces", async () => {
-    await using screen = await render(<MiddleTruncate value={"longprefix a  b.txt"} />);
-
-    expect(screen.container.querySelector("[title] > span:last-child")?.textContent).toBe(
-      "x a b.txt",
+    const value = "longprefix a  b.txt";
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <MiddleTruncate value={value} data-testid="label" />
+      </SharedTooltipProvider>,
     );
+    const label = screen.getByTestId("label");
+    expect(label.element().lastElementChild?.textContent).toBe("x a b.txt");
+    await label.hover();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-slot="tooltip-popup"][data-open]')?.textContent).toBe(
+        value,
+      );
+    });
+    expect(label.element()).not.toHaveAttribute("title");
   });
 });

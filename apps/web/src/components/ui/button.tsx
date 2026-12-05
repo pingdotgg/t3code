@@ -83,6 +83,7 @@ type ButtonVariant = NonNullable<VariantProps<typeof buttonVariants>["variant"]>
 type ButtonSize = NonNullable<VariantProps<typeof buttonVariants>["size"]>;
 
 interface ButtonProps extends useRender.ComponentProps<"button"> {
+  title?: never;
   variant?: ButtonVariant;
   size?: ButtonSize;
 }
@@ -132,7 +133,8 @@ export function InlineButton({
   touchTarget,
   render,
   ...props
-}: useRender.ComponentProps<"button"> & VariantProps<typeof inlineButtonVariants>) {
+}: useRender.ComponentProps<"button"> &
+  VariantProps<typeof inlineButtonVariants> & { title?: never }) {
   const defaultProps = {
     className: cn(inlineButtonVariants({ tone, touchTarget }), className),
     "data-slot": "inline-button",

@@ -10,7 +10,7 @@ import { cn } from "~/lib/utils";
 import {
   PIERRE_TREE_UNSAFE_CSS,
   pierreTreeStyle,
-  titleClippedPierreTreeRow,
+  useClippedPierreTreeTooltip,
 } from "~/pierre-tree-theme";
 
 import {
@@ -53,6 +53,7 @@ export function DiffFileTree({
   className,
 }: DiffFileTreeProps) {
   const gt = useGT();
+  const clippedRowTooltip = useClippedPierreTreeTooltip();
   const { resolvedTheme } = useTheme();
   const paths = entries.map((entry) => entry.path);
   const presented = diffFileTreeModel(paths);
@@ -253,7 +254,7 @@ export function DiffFileTree({
         }}
         className="min-h-0 flex-1 overflow-hidden"
         style={pierreTreeStyle(resolvedTheme)}
-        onPointerOver={titleClippedPierreTreeRow}
+        {...clippedRowTooltip}
       />
       {footer}
     </div>
