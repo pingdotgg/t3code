@@ -178,17 +178,20 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
   keychain-backed sign-ins. Discovery requires both management scopes and fingerprints a listener
   and verifies same-user listener ownership before sending a fleet-convention key; accepted keys
   are tried last on subsequent ports so hubs can share one key. Ownership probes allow 10 seconds
-  and distinguish unverifiable or other-user ownership from an absent hub; HTTP probes allow 3
-  seconds, and macOS checks each listener address. Mobile waits for settings before scanning;
+  inside a 12-second wrapper and distinguish unverifiable or other-user ownership from an absent hub;
+  HTTP probes allow 3 seconds, and macOS checks each listener address. Mobile waits for settings before scanning;
   mutations lock only their own controls. Default fingerprint and ownership checks run concurrently;
-  key attempts run in scan order under a single-permit semaphore, so accepted keys are tried last.
+  key attempts run in scan order within each call, so accepted keys are tried last. Calls do not
+  block one another behind a server-wide lock.
   Add probes once. Both clients show scan progress; scan and write failures are separate.
   Account rows are compact, with a disclosure only for the full error. Hub per-model header readings
   are not carried or displayed, and undated headers emit no windows. Ownership notices remain keyed
   by port across scans and Look actions. Codex workspace ids stay attached to account states and rows,
   using the same identity resolver as the pooled view. Only rows sharing a driver and email get a
-  secondary auth-file name (or short workspace id for a direct login); other rows get no extra label.
-  Native scan progress uses a polite live region.
+  short workspace id. Only when that is absent, the fallback auth-file label strips the provider
+  prefix, email and .json suffix; other rows get no extra label. Row names reuse the pooled file-name
+  helper. Android scan progress uses a polite live region; iOS queues an explicit VoiceOver
+  announcement on scan start. Web keeps its status region mounted and updates only its text.
 - **Upstream files touched:**
   - Contracts: `packages/contracts/src/providerUsageLimits.ts` (optional sibling account states),
     `settings.ts` (default-off agy setting and scopes), `server.ts` (detection capability),
@@ -202,7 +205,8 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
     per Mac, suppressing its private provider reading while the switch is on; account-state rows
     suppress empty-source and unread-provider notices even when all readings are disabled or filtered).
     `usageLimits.ts` also exposes its existing identity resolver and preserves workspace metadata on
-    derived accounts for the detailed rows; merge keys and limit windows are unchanged.
+    derived accounts for the detailed rows; merge keys and limit windows are unchanged. Its existing
+    `hubAccountName` helper is also exported for consistent file-name display in detailed rows.
   - Package exports: `packages/client-runtime/package.json`, `packages/shared/package.json`
     (shared URL normalization and hub reading keys).
   - Development state: `.gitignore` keeps `.mtalk/` beside the existing `.t3` exclusion.

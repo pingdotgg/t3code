@@ -310,15 +310,15 @@ it("keeps same-email Codex workspaces paired with their own limits, plan label a
   expect(usageRowLimits(team, 0).windows[0]?.usedPercent).toBe(90);
   expect(personal.account?.plan).toBe("ChatGPT Plus");
   expect(team.account?.plan).toBe("ChatGPT Business");
-  expect(personal.secondaryLabel).toBe("personal");
-  expect(team.secondaryLabel).toBe("team");
+  expect(personal.secondaryLabel).toBe("ws-perso");
+  expect(team.secondaryLabel).toBe("ws-team");
   const samePlan = collectUsageAccountRows(
     presentations({
       ...snapshot,
       accounts: snapshot.accounts.map((account) => ({ ...account, plan: "ChatGPT Business" })),
     }),
   );
-  expect(samePlan.map((row) => row.secondaryLabel)).toEqual(["personal", "team"]);
+  expect(samePlan.map((row) => row.secondaryLabel)).toEqual(["ws-perso", "ws-team"]);
   expect(usageRowStatus(personal)).toBeNull();
   expect(usageRowStatus(team)).toBe("error");
   expect(rows.map((row) => row.account)).toEqual(collectLimitAccounts(selected));
@@ -343,7 +343,7 @@ it("labels only duplicate emails, without repeating a direct login or no-email h
     }),
   );
   expect(noEmail).toHaveLength(1);
-  expect(noEmail[0]?.name).toBe("account.json");
+  expect(noEmail[0]?.name).toBe("account");
   expect(noEmail[0]?.secondaryLabel).toBeUndefined();
   const provider = {
     instanceId: ProviderInstanceId.make("personal"),
@@ -380,3 +380,63 @@ it("labels only duplicate emails, without repeating a direct login or no-email h
   );
   expect(workspaces.map((row) => row.secondaryLabel)).toEqual(["ws-perso", "ws-team"]);
 });
+
+it.each(["codex", "claudeAgent"] as const)(
+  "never exposes the hidden email in %s workspace or fallback labels",
+  (driver) => {
+    const email = "owner+usage.test@example.com";
+    const prefix = driver === "codex" ? "codex" : "claude";
+    const suffix = driver === "codex" ? "-pro" : "";
+    const cases = [
+      {
+        id: `${prefix}-deadbeef-${email}${suffix}.json`,
+        workspaceId: "11111111-personal",
+        label: "11111111",
+      },
+      {
+        id: `${prefix}-cafebabe-${email}${suffix}.json`,
+        workspaceId: "22222222-team",
+        label: "22222222",
+      },
+      {
+        id: `${prefix}-bead1234-${email.toUpperCase()}${suffix}.JSON`,
+        workspaceId: undefined,
+        label: `bead1234${suffix}`,
+      },
+      { id: `${prefix}-${email}.json`, workspaceId: undefined, label: undefined },
+      { id: `${prefix}-__${email}__-.json`, workspaceId: undefined, label: undefined },
+    ];
+    const rows = collectUsageAccountRows(
+      presentations({
+        ...source,
+        accounts: cases.map(({ id, workspaceId }) => ({
+          ...source.accounts[0]!,
+          id,
+          driver: ProviderDriverKind.make(driver),
+          email,
+          workspaceId,
+          plan: "Same plan",
+        })),
+        hubAccountStates: cases.map(({ id, workspaceId }) => ({
+          id,
+          driver,
+          email,
+          workspaceId,
+          disabled: false,
+          unavailable: false,
+          priority: 0,
+          windows: [],
+        })),
+      }),
+    );
+    expect(rows).toHaveLength(cases.length);
+    for (const entry of cases) {
+      const row = rows.find((row) => row.state?.id === entry.id)!;
+      expect(row.secondaryLabel).toBe(entry.label);
+      expect((row.secondaryLabel ?? "").toLowerCase()).not.toContain(email);
+    }
+    expect(
+      new Set(rows.filter((row) => row.state?.workspaceId).map((row) => row.secondaryLabel)).size,
+    ).toBe(2);
+  },
+);

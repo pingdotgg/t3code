@@ -11,9 +11,9 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, UsageHubDetection, UsageLimitSourceId } from "@t3tools/contracts";
 import { sourceIdFromUrl } from "@t3tools/client-runtime/mtalk/usage/sources";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react-native";
-import { Switch, TextInput, View } from "react-native";
+import { AccessibilityInfo, Platform, Switch, TextInput, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ListActionRow } from "../../components/ui/ListActionRow";
@@ -60,6 +60,20 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
   const scanKey = JSON.stringify([environmentId, sourceIds]);
   const scanning = settingsReady && supported && canManage && completedScanKey !== scanKey;
   const looking = running.includes("look");
+  const announcedScan = useRef<string | null>(null);
+  const announceScan = useStableCallback(() =>
+    AccessibilityInfo.announceForAccessibilityWithOptions(gt`Looking for hubs…`, { queue: true }),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces new committed scans through iOS VoiceOver; Android uses its live region
+  useEffect(() => {
+    if (!scanning) {
+      announcedScan.current = null;
+      return;
+    }
+    if (announcedScan.current === scanKey) return;
+    announcedScan.current = scanKey;
+    if (Platform.OS === "ios") announceScan();
+  }, [scanning, scanKey, announceScan, announcedScan]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- query the selected Mac's listeners on mount and when its configured source list changes
   useEffect(() => {
     if (!settingsReady || !canManage || !supported) return;

@@ -2,6 +2,7 @@ import { ProviderDriverKind, type UsageHubAccountState } from "@t3tools/contract
 import {
   collectLimitAccounts,
   hubAccountReadingKey,
+  hubAccountName,
   limitAccountKeyResolver,
   type LimitAccount,
 } from "@t3tools/shared/usageLimits";
@@ -49,7 +50,7 @@ export function collectUsageAccountRows(presentations: Presentations): readonly 
           driver: state.driver,
           checkedAt: source.checkedAt,
           sourceLabel: `${presentation.entry.target.label} · ${source.label}`,
-          name: state.email ?? state.id,
+          name: state.email ?? hubAccountName(state),
         });
       }
     }
@@ -94,12 +95,19 @@ export function collectUsageAccountRows(presentations: Presentations): readonly 
         allRows.some(
           (other) => other !== row && other.driver === row.driver && emailOf(other) === email,
         );
-      return {
-        ...row,
-        secondaryLabel: duplicateEmail
-          ? row.state?.id.replace(/\.json$/i, "") || row.account?.workspaceId?.slice(0, 8)
-          : undefined,
-      };
+      const workspaceId = row.state?.workspaceId?.trim() || row.account?.workspaceId?.trim();
+      const secondaryLabel = !duplicateEmail
+        ? undefined
+        : workspaceId
+          ? workspaceId.slice(0, 8)
+          : row.state && email
+            ? hubAccountName(row.state)
+                .replace(/^(?:claude|codex)[-_.\s]*/i, "")
+                .replace(new RegExp(email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "")
+                .replace(/^[-_.\s]+|[-_.\s]+$/g, "")
+                .replace(/[-_.\s]{2,}/g, "-") || undefined
+            : undefined;
+      return { ...row, secondaryLabel };
     })
     .sort(
       (a, b) =>

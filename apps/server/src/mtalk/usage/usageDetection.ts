@@ -14,7 +14,6 @@ import * as Context from "effect/Context";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as Settings from "../../serverSettings.ts";
 
@@ -75,7 +74,6 @@ export const makeUsageDetection = Effect.gen(function* () {
       return { _tag: "UnverifiedOwner" } as const;
     return { _tag: "VerifiedOwner" } as const;
   });
-  const keyAttempts = yield* Semaphore.make(1);
   const authorizeHub = Effect.fn("MtalkUsage.authorizeHub")(function* (
     port: number,
     acceptedKeys: Set<string>,
@@ -119,7 +117,7 @@ export const makeUsageDetection = Effect.gen(function* () {
             : urlFor(port);
       return { _tag: "Hub", key, label } as const;
     }
-  }, keyAttempts.withPermits(1));
+  });
   const ownAgyAvailable = resolveCommandPath("agy", { env }).pipe(
     Effect.map((path) => path != null),
     Effect.orElseSucceed(() => false),

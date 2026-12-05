@@ -104,11 +104,9 @@ export function DetectedUsageSources({
   };
   return (
     <>
-      {scanning ? (
-        <p role="status" className="text-xs text-muted-foreground">
-          <T>Looking for hubs…</T>
-        </p>
-      ) : null}
+      <p role="status" className="text-xs text-muted-foreground">
+        {scanning ? <T>Looking for hubs…</T> : null}
+      </p>
       {ownershipNotices.map((notice) => (
         <p key={notice.port} role="alert" className="text-xs text-destructive">
           {notice.message}
