@@ -30,7 +30,6 @@ import {
   StrictMode,
   useRef,
   useState,
-  useRef,
   type ComponentProps,
   type ReactElement,
 } from "react";
