@@ -209,6 +209,8 @@ describe("IssueService", () => {
     Effect.gen(function* () {
       const searched: string[] = [];
       const writes: string[] = [];
+      let lookupDown = false;
+      let searchDown = false;
       const originUrl = "https://github.com/YmSaki/t3code.git";
       const checkout = project({ id: "checkout", repository: "pingdotgg/t3code" });
       const lookupError = new IssueTrackerError({
@@ -220,14 +222,29 @@ describe("IssueService", () => {
       const github = {
         ...fakeTracker({
           // Search matches only the current name, as GitHub's does.
-          listIssues: ({ scope }) =>
-            Effect.sync(() => {
-              searched.push(scope);
-              return { items: scope === "YmSaki/t3codeJP" ? [issue("156")] : [], nextCursor: null };
+          listIssues: ({ scope, cursor }) =>
+            Effect.suspend(() => {
+              if (searchDown) {
+                return Effect.fail(
+                  new IssueTrackerError({
+                    tracker: GITHUB,
+                    operation: "listIssues",
+                    reason: "failed",
+                    detail: "Search failed.",
+                  }),
+                );
+              }
+              searched.push(cursor === undefined ? scope : `${scope} after ${cursor}`);
+              return Effect.succeed(
+                scope === "YmSaki/t3codeJP" && cursor === undefined
+                  ? { items: [issue("156")], nextCursor: "page-2" }
+                  : { items: [], nextCursor: null },
+              );
             }),
           comment: ({ scope }) => Effect.sync(() => void writes.push(scope)),
         }),
         getRepositoryIdentity: ({ scope }: { readonly scope: string }) => {
+          if (lookupDown) return Effect.fail(lookupError);
           switch (scope.toLowerCase()) {
             case "pingdotgg/t3code":
               return Effect.succeed({ id: "R_upstream", scope: "pingdotgg/t3code" });
@@ -264,6 +281,22 @@ describe("IssueService", () => {
         ["checkout", "YmSaki/t3codeJP", "156"],
       ]);
       expect(listed.errors).toEqual([]);
+      // Only the old name is registered, so the cursor's scope is known only from the lookup.
+      const legacy = yield* makeService({
+        projects: [project({ id: "legacy", repository: "YmSaki/t3code" })],
+        trackers: [github],
+      });
+      const first = yield* legacy.list({ state: "open" });
+      expect(first.nextCursors).toEqual({ "github.com ymsaki/t3codejp": "page-2" });
+      lookupDown = true;
+      searched.length = 0;
+      yield* legacy.list({ state: "open", cursors: first.nextCursors });
+      expect(searched).toEqual(["YmSaki/t3codeJP after page-2"]);
+      lookupDown = false;
+      searchDown = true;
+      expect((yield* legacy.list({ state: "open" })).errors).toEqual([
+        { projectId: "legacy", projectTitle: "legacy", message: "Search failed." },
+      ]);
 
       const tested = [WS_METHODS.issuesDetail, WS_METHODS.issuesComment] as const;
       const group = WsRpcGroup.omit(
