@@ -11,16 +11,7 @@ type KeyboardWindow = Pick<
 };
 
 const KEYBOARD_THRESHOLD = 150;
-const EDITABLE_SELECTOR = 'input, textarea, [contenteditable]:not([contenteditable="false"])';
-
-function isEditable(target: EventTarget | null) {
-  return (
-    target !== null &&
-    "closest" in target &&
-    typeof target.closest === "function" &&
-    target.closest(EDITABLE_SELECTOR) !== null
-  );
-}
+const KEYBOARD_AFTER_TAP_MS = 1000;
 
 function viewportSnapshot(viewport: VisualViewport) {
   return {
@@ -34,7 +25,7 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
   const listeners = new Set<() => void>();
   let viewportOpen = false;
   let keyboardClosedHeight: number | undefined;
-  let editableTouched = false;
+  let lastTapAt = Number.NEGATIVE_INFINITY;
   const viewport = isDesktop ? undefined : win?.visualViewport;
   const keyboard = isDesktop ? undefined : win?.navigator.virtualKeyboard;
   let previous = viewport ? viewportSnapshot(viewport) : undefined;
@@ -52,7 +43,7 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
     for (const listener of listeners) listener();
   };
 
-  const onViewportResize = () => {
+  const onViewportResize = (event: Event) => {
     if (!viewport || !win) return;
     const current = viewportSnapshot(viewport);
     // Adapted from Ionic's keyboard assist, MIT, Copyright (c) 2015-present Drifty Co.
@@ -67,13 +58,13 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
         previous &&
         sameViewport &&
         scaledHeightDifference > KEYBOARD_THRESHOLD &&
-        // `interactive-widget=resizes-content` makes Android resize both viewports,
-        // so only a touch on an editable field tells the keyboard from a window resize.
-        (!matchesLayout || editableTouched)
+        // `interactive-widget=resizes-content` makes Android resize both viewports, so
+        // only a tap just before tells the keyboard opening from a window resize.
+        (!matchesLayout || event.timeStamp - lastTapAt < KEYBOARD_AFTER_TAP_MS)
       ) {
         keyboardClosedHeight = previous.height;
         viewportOpen = true;
-        editableTouched = false;
+        lastTapAt = Number.NEGATIVE_INFINITY;
       }
     } else if (matchesLayout) {
       viewportOpen =
@@ -85,12 +76,8 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
     notify();
   };
 
-  const onPointerDown = (event: PointerEvent) => {
-    editableTouched = event.pointerType !== "mouse" && isEditable(event.target);
-  };
-  // A key press means a hardware keyboard is in use, so no software keyboard is coming.
-  const onKeyDown = () => {
-    editableTouched = false;
+  const onPointerUp = (event: PointerEvent) => {
+    lastTapAt = event.pointerType === "mouse" ? Number.NEGATIVE_INFINITY : event.timeStamp;
   };
 
   const subscribe = (listener: () => void) => {
@@ -98,13 +85,12 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
     if (listeners.size === 0) {
       if (viewport) {
         keyboardClosedHeight = undefined;
-        editableTouched = false;
+        lastTapAt = Number.NEGATIVE_INFINITY;
         previous = viewportSnapshot(viewport);
         // A composer can mount after the keyboard has already opened.
         viewportOpen = win.innerHeight - previous.height * previous.scale > KEYBOARD_THRESHOLD;
         viewport.addEventListener("resize", onViewportResize);
-        win.addEventListener("pointerdown", onPointerDown, true);
-        win.addEventListener("keydown", onKeyDown, true);
+        win.addEventListener("pointerup", onPointerUp, true);
       }
       keyboard?.addEventListener("geometrychange", notify);
     }
@@ -113,8 +99,7 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
       listeners.delete(listener);
       if (listeners.size === 0) {
         viewport?.removeEventListener("resize", onViewportResize);
-        win.removeEventListener("pointerdown", onPointerDown, true);
-        win.removeEventListener("keydown", onKeyDown, true);
+        win.removeEventListener("pointerup", onPointerUp, true);
         keyboard?.removeEventListener("geometrychange", notify);
       }
     };

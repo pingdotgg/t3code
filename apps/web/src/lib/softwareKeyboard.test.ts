@@ -2,6 +2,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createSoftwareKeyboardStore } from "./softwareKeyboard";
 
+function at(event: Event, timeStamp: number) {
+  Object.defineProperty(event, "timeStamp", { value: timeStamp });
+  return event;
+}
+
 function fixture(options: { native?: boolean; overlay?: boolean; desktop?: boolean } = {}) {
   const viewport = Object.assign(new EventTarget(), { width: 390, height: 844, scale: 1 });
   const keyboard = Object.assign(new EventTarget(), {
@@ -16,19 +21,17 @@ function fixture(options: { native?: boolean; overlay?: boolean; desktop?: boole
   const store = createSoftwareKeyboardStore(win as unknown as Window, options.desktop ?? false);
   const resize = (height: number, width = viewport.width, scale = viewport.scale) => {
     Object.assign(viewport, { height, width, scale });
-    viewport.dispatchEvent(new Event("resize"));
+    viewport.dispatchEvent(at(new Event("resize"), 0));
   };
   const geometry = (height: number) => {
     keyboard.boundingRect.height = height;
     keyboard.dispatchEvent(new Event("geometrychange"));
   };
-  const touchEditable = () => {
-    const event = Object.assign(new Event("pointerdown"), { pointerType: "touch" });
-    Object.defineProperty(event, "target", { value: { closest: () => ({}) } });
-    win.dispatchEvent(event);
-  };
-  const pressKey = () => win.dispatchEvent(new Event("keydown"));
-  return { store, viewport, keyboard, win, resize, geometry, touchEditable, pressKey };
+  const tap = (timeStamp: number) =>
+    win.dispatchEvent(
+      at(Object.assign(new Event("pointerup"), { pointerType: "touch" }), timeStamp),
+    );
+  return { store, viewport, keyboard, win, resize, geometry, tap };
 }
 
 describe("software keyboard detection", () => {
@@ -88,13 +91,13 @@ describe("software keyboard detection", () => {
   });
 
   it.each([
-    ["a touch on the composer", true, ["touch"]],
-    ["no touch on an editable field", false, []],
-    ["a hardware key press after the touch", false, ["touch", "key"]],
-  ])("treats a resize of both viewports after %s as keyboard open: %s", (_, expected, input) => {
-    const { store, resize, win, touchEditable, pressKey } = fixture();
+    ["right after a tap", true, [0]],
+    ["with no tap", false, []],
+    ["long after a tap", false, [-2000]],
+  ])("treats a resize of both viewports %s as keyboard open: %s", (_, expected, taps) => {
+    const { store, resize, win, tap } = fixture();
     const unsubscribe = store.subscribe(() => {});
-    for (const step of input) (step === "touch" ? touchEditable : pressKey)();
+    for (const at of taps) tap(at);
     win.innerHeight = 600;
     resize(600);
     resize(600);
