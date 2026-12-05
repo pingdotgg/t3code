@@ -6784,20 +6784,19 @@ it.each([
 it("keeps a running wake-up in view with its live work row", () => {
   const fixture = makeStreamingTimelineFixture("Checking the nightly build");
   const entries = deriveTimelineEntriesFromVisibleTurnItems({
-    visibleTurnItems: fixture.visibleTurnItems.map(
-      (row): OrchestrationV2ProjectedTurnItem =>
-        row.item.type === "user_message" && row.item.runId === fixture.runId
-          ? {
-              ...row,
-              item: {
-                ...row.item,
-                type: "notification",
-                source: { kind: "background_task" },
-                outcome: "updated",
-                summary: "Background activity updated",
-              },
-            }
-          : row,
+    visibleTurnItems: fixture.visibleTurnItems.map((row): OrchestrationV2ProjectedTurnItem =>
+      row.item.type === "user_message" && row.item.runId === fixture.runId
+        ? {
+            ...row,
+            item: {
+              ...row.item,
+              type: "notification",
+              source: { kind: "background_task" },
+              outcome: "updated",
+              summary: "Background activity updated",
+            },
+          }
+        : row,
     ),
     optimisticMessages: [],
   });
@@ -6825,10 +6824,7 @@ it("keeps a running wake-up in view with its live work row", () => {
 describe("wake-ups that fold", () => {
   const nextRunId = RunId.make("next-run");
   // Two settled wake-ups, then a typed message that is only sent, running or answered.
-  const build = (
-    next: "none" | "sent" | "running" | "answered",
-    secondReply = "No change.",
-  ) => {
+  const build = (next: "none" | "sent" | "running" | "answered", secondReply = "No change.") => {
     const fixture = makeStreamingTimelineFixture(secondReply);
     const visibleTurnItems = fixture.visibleTurnItems.map(
       (row): OrchestrationV2ProjectedTurnItem => {
@@ -6944,7 +6940,9 @@ describe("wake-ups that fold", () => {
       endsTurn: true,
     });
     expect(collapsed).not.toEqual(expect.arrayContaining(answer));
-    const nextTurn = original.findIndex((row) => row.kind === "message" && row.message.role === "user");
+    const nextTurn = original.findIndex(
+      (row) => row.kind === "message" && row.message.role === "user",
+    );
     expect(collapsed.slice(1)).toEqual(original.slice(nextTurn));
 
     // Opened, the answer sits in place on the rail with the rest of the wake-ups.

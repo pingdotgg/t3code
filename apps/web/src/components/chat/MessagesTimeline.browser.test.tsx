@@ -5089,7 +5089,6 @@ describe("MessagesTimeline work rows", () => {
       row({
         ...template.item,
         ...fixture.base(id, runId, second),
-        messageId: MessageId.make(id),
         type: "notification",
         source: { kind: "background_task" },
         outcome: "updated",
@@ -5198,26 +5197,24 @@ describe("MessagesTimeline work rows", () => {
     using _turnWorkFold = withTurnWorkFold();
     const fixture = makeStreamingTimelineFixture("Checking the nightly build");
     const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
-      visibleTurnItems: fixture.visibleTurnItems.map(
-        (row): OrchestrationV2ProjectedTurnItem =>
-          row.item.type === "user_message" && row.item.runId === fixture.runId
-            ? {
-                ...row,
-                item: {
-                  ...row.item,
-                  type: "notification",
-                  source: { kind: "background_task" },
-                  outcome: "updated",
-                  summary: "Background activity updated",
-                },
-              }
-            : row,
+      visibleTurnItems: fixture.visibleTurnItems.map((row): OrchestrationV2ProjectedTurnItem =>
+        row.item.type === "user_message" && row.item.runId === fixture.runId
+          ? {
+              ...row,
+              item: {
+                ...row.item,
+                type: "notification",
+                source: { kind: "background_task" },
+                outcome: "updated",
+                summary: "Background activity updated",
+              },
+            }
+          : row,
       ),
       optimisticMessages: [],
     });
     await using screen = await renderTimeline(timelineEntries, {
       isWorking: true,
-      activeTurnInProgress: true,
       activeTurnStartedAt: fixture.time(5),
       latestRun: {
         runId: fixture.runId,
@@ -5251,9 +5248,7 @@ describe("MessagesTimeline work rows", () => {
                   status: "completed",
                   streaming: false,
                   text:
-                    row.item.runId === fixture.historyRunId
-                      ? "Ok.\n\n".repeat(50)
-                      : row.item.text,
+                    row.item.runId === fixture.historyRunId ? "Ok.\n\n".repeat(50) : row.item.text,
                 }
               : row.item.type === "command_execution"
                 ? { ...row.item, status: "completed", exitCode: 0, output: "Passed" }
