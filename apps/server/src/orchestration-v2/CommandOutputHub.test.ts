@@ -212,6 +212,12 @@ layer("CommandOutputHub", (it) => {
         );
 
         yield* TestClock.adjust("1 second");
+        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "rebuilt", replace: true });
+        const rewritten = yield* takeFrame(frames);
+        assert.equal(rewritten.kind, "replace");
+        assert.equal(applyFrame(client, rewritten).text, "rebuilt");
+
+        yield* TestClock.adjust("1 second");
         yield* writeCommandItem(threadId, {
           status: "completed",
           exitCode: 0,

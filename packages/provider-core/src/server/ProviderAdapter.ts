@@ -196,6 +196,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     threadId: ThreadId,
     itemId: TurnItemId,
     chunk: Schema.String,
+    replace: Schema.optional(Schema.Literal(true)),
   }),
   /** Unpersisted predicted next prompt; arrives after the run's root terminal. */
   Schema.Struct({

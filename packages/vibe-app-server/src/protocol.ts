@@ -175,7 +175,7 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
         Effect.mapError(
           (error) =>
             new VibeError.VibeAppServerProtocolError({
-              detail: `Failed to encode outgoing message: ${error.message}`,
+              detail: "Failed to encode outgoing message",
               cause: error,
             }),
         ),

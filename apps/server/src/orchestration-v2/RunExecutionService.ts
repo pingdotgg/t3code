@@ -617,6 +617,15 @@ export class RunExecutionStartError extends Schema.TaggedError<RunExecutionStart
 
 const isProviderEventStreamError = Schema.is(ProviderAdapter.ProviderAdapterEventStreamError);
 
+function providerStartUncertainty(cause: unknown) {
+  return ProviderAdapter.isProviderRequestOutcomeUnknown(cause)
+    ? {
+        message: "The provider did not confirm the turn start. It may have received your message.",
+        retryable: false,
+      }
+    : undefined;
+}
+
 const runFinalizationRetrySchedule = Schedule.exponential("1 second").pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.seconds(30))),
@@ -2241,9 +2250,11 @@ export const layer: Layer.Layer<
                       ...makeFailedTerminalEvent(
                         makeProviderFailure({
                           cause: squashed,
-                          message:
-                            knownProviderFailureMessage(squashed) ??
-                            userFacingDatabaseErrorMessage(squashed),
+                          ...(providerStartUncertainty(squashed) ?? {
+                            message:
+                              knownProviderFailureMessage(squashed) ??
+                              userFacingDatabaseErrorMessage(squashed),
+                          }),
                           class: "unknown",
                         }),
                         latestItemOrdinal + 1,
@@ -2394,15 +2405,15 @@ export const layer: Layer.Layer<
               Effect.forkDetach,
             ),
           ),
-          Effect.catchCause((cause) =>
-            Effect.gen(function* () {
+          Effect.catchCause((cause) => {
+            const failureCause = Cause.squash(cause);
+            const uncertainty = providerStartUncertainty(failureCause);
+            const settleStartFailure = Effect.gen(function* () {
               yield* Effect.logError("orchestration V2 provider turn start failed", {
                 runId: input.run.id,
                 cause,
               });
               yield* Fiber.interrupt(providerEventFiber);
-              const failureCause = Cause.squash(cause);
-              const unconfirmed = ProviderAdapter.isProviderRequestOutcomeUnknown(failureCause);
               const providerThread = yield* Ref.get(latestProviderThread);
               const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
               const openSubagents = yield* Ref.get(openRunOwnedSubagents);
@@ -2423,13 +2434,7 @@ export const layer: Layer.Layer<
                 terminal: makeFailedTerminalEvent(
                   makeProviderFailure({
                     cause: failureCause,
-                    ...(unconfirmed
-                      ? {
-                          message:
-                            "The provider did not confirm the turn start. It may have received your message.",
-                          retryable: false,
-                        }
-                      : {}),
+                    ...uncertainty,
                     class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
                   }),
                   latestItemOrdinal + 1,
@@ -2437,14 +2442,17 @@ export const layer: Layer.Layer<
                 failureItemPersisted: false,
                 refreshAfterTurn,
               }).pipe(Effect.mapError(failedToWrite));
-              yield* unconfirmed
+              yield* uncertainty
                 ? finalize.pipe(
                     Effect.catchDefect((defect) => Effect.fail(failedToWrite(defect))),
                     Effect.retry({ schedule: runFinalizationRetrySchedule }),
                   )
                 : finalize;
-            }),
-          ),
+            });
+            return uncertainty
+              ? settleStartFailure.pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join))
+              : settleStartFailure;
+          }),
         );
       }),
     } satisfies RunExecutionServiceV2Shape);

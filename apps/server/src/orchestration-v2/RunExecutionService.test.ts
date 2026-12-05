@@ -2651,28 +2651,41 @@ it.effect("does not refresh pull requests for auxiliary or stale provider termin
   }),
 );
 
-it.effect("refreshes pull requests after a provider stream exits with an error", () =>
-  Effect.gen(function* () {
-    const { written, observed } = yield* captureRootRunTermination({
-      key: "pull-request-refresh:stream-error",
-      shouldFinalizeRun: () => Effect.succeed(true),
-      events: () =>
-        Stream.fail(
-          new ProviderAdapter.ProviderAdapterEventStreamError({
-            driver,
-            providerSessionId: ProviderSessionId.make("session:exited"),
-            cause: "provider process exited",
-          }),
-        ),
-    });
-    assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
-    assert.deepEqual(
-      written.map((item) => item.type),
-      ["error"],
-    );
-    const error = written.find((item) => item.type === "error");
-    assert.include(error?.failure.message ?? "", "provider event stream closed unexpectedly");
-  }),
+it.effect.each(["stream exited", "start unconfirmed"] as const)(
+  "refreshes pull requests after a provider stream error (%s)",
+  (mode) =>
+    Effect.gen(function* () {
+      const { written, observed } = yield* captureRootRunTermination({
+        key: "pull-request-refresh:stream-error",
+        shouldFinalizeRun: () => Effect.succeed(true),
+        events: () =>
+          Stream.fail(
+            mode === "stream exited"
+              ? new ProviderAdapter.ProviderAdapterEventStreamError({
+                  driver,
+                  providerSessionId: ProviderSessionId.make("session:exited"),
+                  cause: "provider process exited",
+                })
+              : new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver,
+                  detail: "No turn/start reply",
+                  outcomeUnknown: true,
+                }),
+          ),
+      });
+      assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
+      assert.deepEqual(
+        written.map((item) => item.type),
+        ["error"],
+      );
+      const error = written.find((item) => item.type === "error");
+      if (mode === "start unconfirmed") {
+        assert.include(error?.failure.message ?? "", "may have received your message");
+        assert.isFalse(error?.failure.retryable);
+      } else {
+        assert.include(error?.failure.message ?? "", "provider event stream closed unexpectedly");
+      }
+    }),
 );
 
 it.effect.each(["input rejected", "reply missing"] as const)(

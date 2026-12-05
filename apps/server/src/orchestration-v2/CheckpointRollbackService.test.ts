@@ -591,14 +591,17 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-const seedRollbackHistory = Effect.gen(function* () {
+const seedRollbackHistory = Effect.fnUntraced(function* (
+  provider: "codex" | "vibe" = "codex",
+  rewind: Effect.Effect<void> = Effect.void,
+) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const now = yield* DateTime.now;
   const threadId = ThreadId.make("rollback-history");
   const providerThreadId = ProviderThreadId.make("rollback-history-provider");
   const providerSessionId = ProviderSessionId.make("rollback-history-session");
-  const providerInstanceId = ProviderInstanceId.make("codex");
-  const driver = ProviderDriverKind.make("codex");
+  const providerInstanceId = ProviderInstanceId.make(provider);
+  const driver = ProviderDriverKind.make(provider);
   const modelSelection = { instanceId: providerInstanceId, model: "test" };
   const scopeId = CheckpointScopeId.make("rollback-history-root");
   const otherScopeId = CheckpointScopeId.make("rollback-history-child");
@@ -898,10 +901,13 @@ const seedRollbackHistory = Effect.gen(function* () {
           open: () =>
             Effect.succeed({
               rollbackThread: (input: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
-                Effect.gen(function* () {
-                  rollbackCounts.push(yield* resolveCodexRollbackTurnCount(input));
-                  return { providerThread: input.providerThread };
-                }),
+                rewind.pipe(
+                  Effect.andThen(resolveCodexRollbackTurnCount(input)),
+                  Effect.map((count) => {
+                    rollbackCounts.push(count);
+                    return { providerThread: input.providerThread };
+                  }),
+                ),
             } as never),
         }),
         Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: () => Effect.succeed({} as never) }),
@@ -944,9 +950,38 @@ const layerProjections = ProjectionStore.layer.pipe(
 );
 
 it.layer(layerProjections)("rollback history reads", (it) => {
+  it.effect("commits an in-flight Vibe rewind after the caller is interrupted", () =>
+    Effect.gen(function* () {
+      const sent = yield* Deferred.make<void>();
+      const receipt = yield* Deferred.make<void>();
+      const history = yield* seedRollbackHistory(
+        "vibe",
+        Deferred.succeed(sent, undefined).pipe(Effect.andThen(Deferred.await(receipt))),
+      );
+      const rollback = yield* history
+        .rollback(2)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(sent);
+      const interrupt = yield* Fiber.interrupt(rollback).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(receipt, undefined);
+      yield* Fiber.join(interrupt);
+      assert.deepEqual(history.restored, [history.checkpointId(2)]);
+      assert.isTrue(
+        history.committed.some(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === history.runId(3) &&
+            event.payload.status === "rolled_back",
+        ),
+      );
+    }),
+  );
+
   it.effect("rolls back later terminal runs despite obsolete unrelated SQLite payloads", () =>
     Effect.gen(function* () {
-      const history = yield* seedRollbackHistory;
+      const history = yield* seedRollbackHistory();
       const sql = yield* SqlClient.SqlClient;
       const { threadId, runId, nodeId, checkpointId } = history;
       yield* sql`
@@ -1018,7 +1053,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
 
   it.effect("rewinds the conversation to a run whose snapshot capture failed", () =>
     Effect.gen(function* () {
-      const history = yield* seedRollbackHistory;
+      const history = yield* seedRollbackHistory();
       const sql = yield* SqlClient.SqlClient;
       yield* sql`UPDATE orchestration_v2_projection_checkpoints
           SET status = 'error', payload_json = json_set(payload_json, '$.status', 'error')
@@ -1033,7 +1068,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
 
   it.effect("rewinds stopped runs repeatedly without counting discarded provider turns again", () =>
     Effect.gen(function* () {
-      const history = yield* seedRollbackHistory;
+      const history = yield* seedRollbackHistory();
       yield* history.rollback(5);
       yield* history.rollback(2);
       yield* history.rollback(0);

@@ -24,12 +24,94 @@ import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
 import * as VibeAppServer from "@t3tools/vibe-app-server/client";
 import * as VibeError from "@t3tools/vibe-app-server/errors";
 
 export const VIBE_PROVIDER = ProviderDriverKind.make("vibe");
 const VIBE_DEFAULT_BINARY = "vibe-app-server";
+const MAX_FILE_READ_BYTES = 32 * 1024 * 1024;
+const MAX_FILE_RESPONSE_BYTES = 1024 * 1024;
+
+export const readVibeTextFile = Effect.fn("VibeAppServer.readTextFile")(
+  function* (file: string, line: number, limit: number | undefined) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const method = "clientTool/readTextFile";
+    const invalid = (detail: string) =>
+      new VibeError.VibeAppServerRequestError({ method, code: "invalid_params", detail });
+    const readFailed = (cause: unknown) =>
+      new VibeError.VibeAppServerRequestError({
+        method,
+        code: "internal_error",
+        detail: "read failed",
+        cause,
+      });
+    const info = yield* fileSystem.stat(file).pipe(Effect.mapError(readFailed));
+    if (info.type !== "File") return yield* invalid("path must identify a regular file");
+
+    const wholeFile = line === 1 && limit === undefined;
+    if (wholeFile && info.size > BigInt(MAX_FILE_RESPONSE_BYTES)) {
+      return yield* invalid("Requested text exceeds the Vibe file response limit");
+    }
+    const chunks: Uint8Array[] = [];
+    let bytesRead = 0;
+    let responseBytes = 0;
+    let linesToSkip = line - 1;
+    let linesToRead = limit;
+    yield* fileSystem.stream(file, { bytesToRead: MAX_FILE_READ_BYTES + 1 }).pipe(
+      Stream.mapError(readFailed),
+      Stream.runForEachWhile((chunk) => {
+        let start = 0;
+        while (linesToSkip > 0) {
+          const newline = chunk.indexOf(10, start);
+          if (newline < 0) {
+            start = chunk.length;
+            break;
+          }
+          linesToSkip--;
+          start = newline + 1;
+        }
+        let end = chunk.length;
+        if (linesToRead !== undefined) {
+          for (
+            let newline = chunk.indexOf(10, start);
+            newline >= 0;
+            newline = chunk.indexOf(10, newline + 1)
+          ) {
+            if (--linesToRead === 0) {
+              end = newline + 1;
+              break;
+            }
+          }
+        }
+        bytesRead += end;
+        responseBytes += end - start;
+        if (responseBytes > MAX_FILE_RESPONSE_BYTES)
+          return Effect.fail(invalid("Requested text exceeds the Vibe file response limit"));
+        if (bytesRead > MAX_FILE_READ_BYTES)
+          return Effect.fail(invalid("Requested lines exceed the Vibe file scan limit"));
+        if (start < end) chunks.push(chunk.subarray(start, end));
+        return Effect.succeed(linesToRead !== 0);
+      }),
+    );
+    const content = Buffer.concat(chunks).toString("utf8");
+    if (wholeFile) return content;
+    const normalized = content.replaceAll("\r\n", "\n");
+    return linesToRead === 0 ? normalized.slice(0, -1) : normalized;
+  },
+  Effect.timeoutOrElse({
+    duration: "3 seconds",
+    orElse: () =>
+      Effect.fail(
+        new VibeError.VibeAppServerRequestError({
+          method: "clientTool/readTextFile",
+          code: "internal_error",
+          detail: "Timed out reading the requested file",
+        }),
+      ),
+  }),
+);
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)

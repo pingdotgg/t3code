@@ -59,6 +59,7 @@ import {
   VibeSignInRequiredError,
   buildVibeSpawnInput,
   readVibeImageAttachments,
+  readVibeTextFile,
   resolveVibeModelId,
   vibeAgentForRuntimeMode,
   vibeModelWriteError,
@@ -271,6 +272,14 @@ const isTurnTerminalNotification = (method: string) =>
 
 const unconfirmedRequest = (cause: VibeAppServerError.VibeAppServerError) =>
   cause._tag !== "VibeAppServerRequestError" || cause.code === "terminated";
+
+const unconfirmedStart = (cause?: VibeAppServerError.VibeAppServerError) =>
+  new ProviderAdapter.ProviderAdapterProtocolError({
+    driver: VIBE_PROVIDER,
+    detail: "Vibe did not confirm the turn start",
+    outcomeUnknown: true,
+    ...(cause === undefined ? {} : { cause }),
+  });
 
 interface AdoptionEvent {
   readonly replay: Effect.Effect<void>;
@@ -522,13 +531,15 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           }
           const previous = str(asRecord(update?.previous?.["state"])?.["outputText"]) ?? "";
           const current = str(asRecord(entry["state"])?.["outputText"]) ?? output ?? "";
-          if (current.length > previous.length && current.startsWith(previous)) {
+          if (current !== previous) {
+            const appended = current.startsWith(previous);
             yield* emit({
               type: "command_output.delta",
               driver: VIBE_PROVIDER,
               threadId,
               itemId: turnItem.id,
-              chunk: current.slice(previous.length),
+              chunk: appended ? current.slice(previous.length) : current,
+              ...(appended ? {} : { replace: true as const }),
             });
           }
           return;
@@ -620,6 +631,9 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     };
 
     const sessionIdOf = () => state.thread?.nativeThreadRef?.nativeId ?? undefined;
+    const hasLiveChild = () =>
+      [...state.childSessions.values()].includes(true) ||
+      [...state.callbackByRequest.values()].some(({ sessionId }) => sessionId !== sessionIdOf());
     const historyNotificationEntryId = (method: string, record: Record<string, unknown>) =>
       method === "history/entryUpdated"
         ? str(record["entryId"])
@@ -1093,21 +1107,10 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
               detail: "line and limit must be positive integers.",
             });
           }
-          const content = yield* fileSystem.readFileString(resolved).pipe(
-            Effect.mapError(
-              (cause) =>
-                new VibeAppServerError.VibeAppServerRequestError({
-                  method,
-                  code: "internal_error",
-                  detail: "read failed",
-                  cause,
-                }),
-            ),
+          const content = yield* readVibeTextFile(resolved, line, limit ?? undefined).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
           );
-          if (line === 1 && limit == null) return { content };
-          const firstIndex = line - 1;
-          const endIndex = limit == null ? undefined : firstIndex + limit;
-          return { content: content.split(/\r?\n/).slice(firstIndex, endIndex).join("\n") };
+          return { content };
         }
         const content = record["content"];
         if (typeof content !== "string") {
@@ -1143,21 +1146,31 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       const callbackSessionId = callback.sessionId ?? sessionIdOf();
       if (state.adoptingThread) {
         if (!callbackSessionId) return refuseVibeCallback(params);
-        const cancel = client
-          .callbackResult({
-            sessionId: callbackSessionId,
-            callbackId: callback.callbackId,
-            result:
-              callback.kind === "user_input"
-                ? vibeQuestionResult([], {}, true)
-                : { type: "approval", decision: { type: "cancel_turn" } },
-          })
-          .pipe(
-            Effect.timeoutOption("2 seconds"),
-            Effect.map(Option.isSome),
-            Effect.orElseSucceed(() => false),
-            Effect.interruptible,
-          );
+        const cancel = Effect.suspend(() => {
+          if (
+            [...state.callbackByRequest.values()].some(
+              (pending) =>
+                pending.sessionId === callbackSessionId &&
+                pending.callbackId === callback.callbackId,
+            )
+          )
+            return Effect.succeed(true);
+          return client
+            .callbackResult({
+              sessionId: callbackSessionId,
+              callbackId: callback.callbackId,
+              result:
+                callback.kind === "user_input"
+                  ? vibeQuestionResult([], {}, true)
+                  : { type: "approval", decision: { type: "cancel_turn" } },
+            })
+            .pipe(
+              Effect.timeoutOption("2 seconds"),
+              Effect.map(Option.isSome),
+              Effect.orElseSucceed(() => false),
+              Effect.interruptible,
+            );
+        });
         state.adoptingThread.push({
           replay: projection.pipe(
             Effect.flatMap((accepted) =>
@@ -1234,7 +1247,12 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       );
       yield* client.awaitTermination.pipe(
         Effect.catch((cause) =>
-          connection.closing ? Effect.void : Deferred.fail(termination, protocolError(cause)),
+          connection.closing
+            ? Effect.void
+            : Deferred.fail(
+                termination,
+                state.startingRun ? unconfirmedStart(cause) : protocolError(cause),
+              ),
         ),
         Effect.forkIn(scope),
       );
@@ -1431,10 +1449,10 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         connection.closing ||
         (connection.planMode !== undefined && planMode !== connection.planMode)
       ) {
-        if (connection.attachedSessionId !== undefined && (state.activeTurn || state.startingRun)) {
+        if (!connection.closing && (state.activeTurn || state.startingRun || hasLiveChild())) {
           return yield* new ProviderAdapter.ProviderAdapterProtocolError({
             driver: VIBE_PROVIDER,
-            detail: "Let the active Vibe turn finish before switching interaction mode.",
+            detail: "Let active Vibe work finish before switching interaction mode.",
           });
         }
         yield* replaceConnection();
@@ -1883,13 +1901,6 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       } satisfies RunIdentity;
       state.startingRun = startingRun;
       const startingConnection = connection;
-      const unconfirmedStart = (cause?: VibeAppServerError.VibeAppServerError) =>
-        new ProviderAdapter.ProviderAdapterProtocolError({
-          driver: VIBE_PROVIDER,
-          detail: "Vibe did not confirm the turn start",
-          outcomeUnknown: true,
-          ...(cause === undefined ? {} : { cause }),
-        });
       const retireUnconfirmedStart = (error: ProviderAdapter.ProviderAdapterProtocolError) =>
         retireConnection(startingConnection).pipe(
           Effect.andThen(Deferred.fail(termination, error)),
@@ -2466,9 +2477,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       resumeTurn: (resumeInput) => startTurn(ProviderAdapter.resumeTurnInput(resumeInput)),
       steerTurn,
       interruptTurn,
-      hasPendingBackgroundWork: Effect.sync(
-        () => !connection.closing && [...state.childSessions.values()].includes(true),
-      ),
+      hasPendingBackgroundWork: Effect.sync(() => !connection.closing && hasLiveChild()),
       backgroundTasksEndWithProcess: true,
       respondToRuntimeRequest,
       readThreadSnapshot,

@@ -24,11 +24,15 @@ export const readVibeUsage = Effect.fn("VibeUsage.read")(function* (
   let cursor: string | null = null;
   let partial = false;
   do {
-    const page: Effect.Success<ReturnType<typeof client.sessionList>> = yield* client.sessionList({
-      cursor,
-      limit: 100,
-      includeArchived: true,
-    });
+    const listed = yield* client
+      .sessionList({ cursor, limit: 100, includeArchived: true })
+      .pipe(Effect.result);
+    if (listed._tag === "Failure") {
+      if (cursor === null) return yield* listed.failure;
+      partial = true;
+      break;
+    }
+    const page: Effect.Success<ReturnType<typeof client.sessionList>> = listed.success;
     const pageRecords = yield* Effect.forEach(
       page.items,
       Effect.fnUntraced(function* (session) {
