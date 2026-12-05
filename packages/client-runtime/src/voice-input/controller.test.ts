@@ -189,6 +189,7 @@ describe("environment voice input", () => {
 describe("resolveTranscriptCommit", () => {
   it.each([
     ["Hello", "world", "Hello world"],
+    ["Вітаю", "світ", "Вітаю світ"],
     ["你好", "世界", "你好世界"],
   ])(
     "preserves script boundaries with an autodetected language: %s + %s",

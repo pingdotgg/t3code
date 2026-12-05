@@ -12,6 +12,7 @@ import { type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { m } from "../../i18n/messages";
+import { hasDeviceSpeechMethodSelection } from "../../native/deviceSpeechModels";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import {
   isMicrophoneDevice,
@@ -34,6 +35,7 @@ import {
 } from "../voice-input/voiceDestination";
 import { LocalModelChoice } from "./VoiceModelSection";
 import { CloudVoiceChoice } from "./CloudVoiceSection";
+import { DeviceVoiceEngineSection } from "./DeviceVoiceEngineSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
@@ -236,6 +238,7 @@ export function SettingsVoiceRouteScreen() {
       environment.serverConfig?.environment.capabilities.cloudVoiceTranscription === true,
   );
   const methodEnvironment = sheetEnvironment ?? grantEnvironment;
+  const showDeviceSpeechMethods = !grant && !sheetEnvironment && hasDeviceSpeechMethodSelection;
   const insets = useSafeAreaInsets();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -337,7 +340,8 @@ export function SettingsVoiceRouteScreen() {
             }
           />
         ) : null}
-        {!grant && transcriber === null ? (
+        {showDeviceSpeechMethods ? <DeviceVoiceEngineSection /> : null}
+        {!grant && !showDeviceSpeechMethods && transcriber === null ? (
           <Text className="px-2 text-sm text-foreground-muted">{m(UNAVAILABLE_EXPLANATION)}</Text>
         ) : null}
         {permission === "ask" || permission === "denied" ? (
