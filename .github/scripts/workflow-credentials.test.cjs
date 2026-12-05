@@ -34,13 +34,13 @@ const runsProjectCode = (block) =>
   );
 
 test("npm publishing is bound to the environment that admits only main and v* tags", () => {
-  const publish = jobs("workflows/release.yml").publish_cli;
+  const publish = jobs("upstream-workflows/release.yml").publish_cli;
   assert.match(publish, /^ {6}id-token: write$/m);
   assert.match(publish, /^ {4}environment: production$/m);
 });
 
 test("the web preview gives the Vercel token to the deploy step only, after an install without lifecycle scripts", () => {
-  const deploy = jobs("workflows/web-preview.yml").deploy;
+  const deploy = jobs("upstream-workflows/web-preview.yml").deploy;
   assert.doesNotMatch(deploy.split(/^ {4}steps:\n/m)[0], /secrets\./);
   const withSecrets = steps(deploy).filter((step) => step.includes("secrets."));
   assert.equal(withSecrets.length, 1);
@@ -49,10 +49,10 @@ test("the web preview gives the Vercel token to the deploy step only, after an i
 });
 
 const mobileWorkflows = [
-  "workflows/mobile-eas-preview.yml",
-  "workflows/mobile-eas-preview-build.yml",
-  "workflows/mobile-eas-production.yml",
-  "workflows/mobile-eas-production-build.yml",
+  "upstream-workflows/mobile-eas-preview.yml",
+  "upstream-workflows/mobile-eas-preview-build.yml",
+  "upstream-workflows/mobile-eas-production.yml",
+  "upstream-workflows/mobile-eas-production-build.yml",
 ];
 
 for (const path of mobileWorkflows) {
@@ -70,8 +70,8 @@ for (const path of mobileWorkflows) {
 
 test("the build record is pushed by the record job of each build workflow", () => {
   for (const path of [
-    "workflows/mobile-eas-preview-build.yml",
-    "workflows/mobile-eas-production-build.yml",
+    "upstream-workflows/mobile-eas-preview-build.yml",
+    "upstream-workflows/mobile-eas-production-build.yml",
   ]) {
     const { record, ...builds } = jobs(path);
     assert.match(record, /uses: \.\/\.github\/actions\/record-build-tag/);
@@ -178,13 +178,13 @@ test("the build record tags the named commit only when it is on the workflow's r
 });
 
 test("the store build record job runs the workflow's own action and passes the built commit as data", () => {
-  const { record } = jobs("workflows/mobile-eas-production-build.yml");
+  const { record } = jobs("upstream-workflows/mobile-eas-production-build.yml");
   assert.doesNotMatch(record, /^ +ref: /m);
   assert.match(record, /^ {10}commit: \$\{\{ inputs\.sha \}\}$/m);
 });
 
 test("release deploys give the Vercel token to the deploy step only", () => {
-  const all = jobs("workflows/release.yml");
+  const all = jobs("upstream-workflows/release.yml");
   for (const name of ["build_web", "build_marketing"]) {
     assert.doesNotMatch(all[name].split(/^ {4}steps:\n/m)[0], /secrets\.VERCEL/);
     const withToken = steps(all[name]).filter((step) => step.includes("secrets.VERCEL_TOKEN"));
@@ -194,7 +194,7 @@ test("release deploys give the Vercel token to the deploy step only", () => {
 });
 
 test("the version override token covers this repository only", () => {
-  const { version, production } = jobs("workflows/mobile-eas-production.yml");
+  const { version, production } = jobs("upstream-workflows/mobile-eas-production.yml");
   const mint = steps(version).find((step) => step.includes("create-github-app-token"));
   assert.doesNotMatch(mint, /^\s+(?:owner|repositories):/m);
   assert.match(mint, /^\s+permission-contents: write$/m);
@@ -202,7 +202,7 @@ test("the version override token covers this repository only", () => {
 });
 
 test("the release version bump is pushed by a job that installs nothing, with a token for this repository only", () => {
-  const { finalize } = jobs("workflows/release.yml");
+  const { finalize } = jobs("upstream-workflows/release.yml");
   const mint = steps(finalize).find((step) => step.includes("create-github-app-token"));
   assert.doesNotMatch(mint, /^\s+(?:owner|repositories):/m);
   assert.match(mint, /^\s+permission-contents: write$/m);
@@ -226,7 +226,7 @@ test("the Vite+ toolchain is cached before the job installs or runs project code
   assert.ok(names.every((step) => !step.uses.startsWith("actions/cache@")));
 });
 
-const forkPreview = jobs("workflows/mobile-eas-preview-fork.yml");
+const forkPreview = jobs("upstream-workflows/mobile-eas-preview-fork.yml");
 const forkPreviewScript = (id) =>
   new (Object.getPrototypeOf(async () => {}).constructor)(
     "github",
@@ -317,7 +317,7 @@ test("a fork preview request names the commit where the reviewer reads it", asyn
   assert.ok(named.summary.includes("https://github.example/example/app/actions/runs/99"));
   // Quoted, or YAML would end the title at the " #".
   assert.match(
-    read("workflows/mobile-eas-preview-fork.yml"),
+    read("upstream-workflows/mobile-eas-preview-fork.yml"),
     /^run-name: "\$\{\{ .*format\('Mobile preview of #\{0\} at \{1\}', github\.event\.pull_request\.number, github\.event\.pull_request\.head\.sha\) \|\| '' \}\}"$/m,
   );
 });

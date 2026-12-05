@@ -1,0 +1,147 @@
+name: Halo
+on:
+  pull_request:
+    branches: [columbus/main]
+  push:
+    branches: [columbus/main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: halo-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  EXPO_NO_TELEMETRY: "1"
+  VP_REMOTE_CACHE: "off"
+
+jobs:
+  changes:
+    name: Detect iOS changes
+    if: github.repository == 'ColumbusLabs/halo' && toJSON(github.event.repository.private) == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      ios: ${{ steps.detect.outputs.ios }}
+    steps:
+      - name: Detect iOS changes against the tested base
+        id: detect
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git init --quiet
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --no-recurse-submodules --filter=blob:none --depth=2 origin "$GITHUB_SHA"
+          if ! git cat-file -e "${BASE_SHA}^{commit}"; then
+            echo "Base commit is unavailable. Run the iOS checks."
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only --no-renames "$BASE_SHA" FETCH_HEAD -- \
+            .github/workflows/halo-ci.yml apps/mobile/app.config.ts \
+            apps/mobile/package.json apps/mobile/ios apps/mobile/plugins apps/mobile/deps \
+            apps/mobile/modules apps/mobile/assets/halo native/libghostty-vt \
+            scripts/lib/public-config.ts .pnpmfile.cjs package.json pnpm-lock.yaml \
+            pnpm-workspace.yaml patches > "$RUNNER_TEMP/halo-ios-paths"
+          if test -s "$RUNNER_TEMP/halo-ios-paths"; then
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ios=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  linux:
+    name: App identity and affected checks
+    if: github.repository == 'ColumbusLabs/halo' && toJSON(github.event.repository.private) == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - &checkout
+        name: Check out the public PR merge or push commit
+        run: |
+          # actions/checkout's authentication cleanup walks gitlinks inside the vendored references.
+          git init --quiet
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
+          git fetch --no-tags --no-recurse-submodules --filter=blob:none origin "$GITHUB_SHA"
+          git -c advice.detachedHead=false checkout --detach --no-recurse-submodules FETCH_HEAD
+      - &setup
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - name: Install locked dependencies
+        run: vp install --frozen-lockfile
+      - name: Verify Halo's app identity and behavior
+        run: |
+          vp test run \
+            apps/mobile/app.config.test.ts \
+            apps/mobile/src/lib/appLinking.test.ts \
+            apps/mobile/src/features/connection/pairing.test.ts \
+            apps/mobile/src/features/threads/model-preset-switcher.test.ts \
+            apps/mobile/src/lib/modelPresets.test.ts \
+            apps/mobile/src/features/layout/workspace/workspace-detail-selection.test.ts \
+            apps/mobile/src/features/review/reviewModel.test.ts
+      - name: Ensure Electron runtime for repository checks
+        run: vp run --filter @t3tools/desktop ensure:electron
+      - name: Check changed code and affected packages
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: vp run check:changed "$BASE_SHA" --concurrency 2
+
+  ios:
+    name: iOS prebuild and Swift syntax
+    needs: changes
+    if: >-
+      github.repository == 'ColumbusLabs/halo' &&
+      toJSON(github.event.repository.private) == 'false' &&
+      needs.changes.outputs.ios == 'true'
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - *checkout
+      - *setup
+      - name: Install locked mobile dependencies
+        run: vp install --frozen-lockfile --filter @t3tools/mobile...
+      - name: Parse tracked iOS Swift sources
+        run: git ls-files -z -- ':(glob)apps/mobile/**/*.swift' | xargs -0 -n 1 xcrun swiftc -frontend -parse
+      - name: Generate and inspect the production iOS project
+        working-directory: apps/mobile
+        env:
+          APP_VARIANT: production
+          EXPO_NO_DOTENV: "1"
+        run: |
+          vp exec expo prebuild --platform ios --no-install
+          plist=ios/Halo/Info.plist
+          test "$(plutil -extract CFBundleDisplayName raw -o - "$plist")" = 'Halo'
+          plutil -extract CFBundleURLTypes json -o - "$plist" |
+            jq -e 'any(.[].CFBundleURLSchemes[]; . == "halo")'
+          grep -Eq '^[[:space:]]*PRODUCT_BUNDLE_IDENTIFIER = "?com\.columbuslabs\.halo"?;' ios/Halo.xcodeproj/project.pbxproj
+          test "$(plutil -extract EXUpdatesEnabled raw -o - ios/Halo/Supporting/Expo.plist)" = false
+
+  required:
+    name: Halo CI
+    needs: [changes, linux, ios]
+    if: >-
+      always() &&
+      github.repository == 'ColumbusLabs/halo' &&
+      toJSON(github.event.repository.private) == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require Linux and any selected iOS checks
+        env:
+          CHANGE_RESULT: ${{ needs.changes.result }}
+          LINUX_RESULT: ${{ needs.linux.result }}
+          IOS_REQUIRED: ${{ needs.changes.outputs.ios }}
+          IOS_RESULT: ${{ needs.ios.result }}
+        run: |
+          printf 'Change detection: %s\nLinux: %s\niOS selected: %s\niOS: %s\n' \
+            "$CHANGE_RESULT" "$LINUX_RESULT" "$IOS_REQUIRED" "$IOS_RESULT"
+          test "$CHANGE_RESULT" = success
+          test "$LINUX_RESULT" = success
+          case "$IOS_REQUIRED:$IOS_RESULT" in
+            true:success|false:skipped) ;;
+            *) exit 1 ;;
+          esac

@@ -16,6 +16,13 @@
       ],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },
+      "github-actions": {
+        "config": [
+          ".github/workflows/*.{yml,yaml}",
+          ".github/upstream-workflows/*.{yml,yaml}",
+          ".github/**/action.{yml,yaml}",
+        ],
+      },
     },
     "evals": {
       // The grader loads these answers by path, as the server loads a definitions file.

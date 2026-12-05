@@ -1,6 +1,8 @@
 # Release Runbook
 
-Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds).
+This page describes T3 Code's upstream releases. Halo keeps the [upstream release workflow](../../.github/upstream-workflows/release.yml) as an inactive fixture. See [Halo's mobile README](../../apps/mobile/README.md) for TestFlight delivery.
+
+Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds).
 
 ## Channels and triggers
 
