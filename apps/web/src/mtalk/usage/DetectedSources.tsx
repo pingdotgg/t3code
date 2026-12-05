@@ -104,9 +104,7 @@ export function DetectedUsageSources({
   };
   return (
     <>
-      <p role="status" className="text-xs text-muted-foreground">
-        {scanning ? <T>Looking for hubs…</T> : null}
-      </p>
+      {scanning ? <SettingsRow aria-hidden title={<T>Looking for hubs…</T>} /> : null}
       {ownershipNotices.map((notice) => (
         <p key={notice.port} role="alert" className="text-xs text-destructive">
           {notice.message}
@@ -219,6 +217,10 @@ export function DetectedUsageSources({
           />
         }
       />
+      {/* Always mounted and last, so the card's first-row border rule never sees it. */}
+      <p role="status" className="sr-only">
+        {scanning ? <T>Looking for hubs…</T> : null}
+      </p>
     </>
   );
 }

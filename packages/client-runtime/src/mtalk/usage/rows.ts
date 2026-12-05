@@ -102,8 +102,8 @@ export function collectUsageAccountRows(presentations: Presentations): readonly 
           ? workspaceId.slice(0, 8)
           : row.state && email
             ? hubAccountName(row.state)
-                .replace(/^(?:claude|codex)[-_.\s]*/i, "")
                 .replace(new RegExp(email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "")
+                .replace(/^(?:claude|codex)[-_.\s]*/i, "")
                 .replace(/^[-_.\s]+|[-_.\s]+$/g, "")
                 .replace(/[-_.\s]{2,}/g, "-") || undefined
             : undefined;

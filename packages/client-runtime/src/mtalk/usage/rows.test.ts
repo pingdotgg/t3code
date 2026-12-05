@@ -384,8 +384,9 @@ it("labels only duplicate emails, without repeating a direct login or no-email h
 it.each(["codex", "claudeAgent"] as const)(
   "never exposes the hidden email in %s workspace or fallback labels",
   (driver) => {
-    const email = "owner+usage.test@example.com";
     const prefix = driver === "codex" ? "codex" : "claude";
+    // Starts with the provider name: stripping the prefix first would leave most of the email.
+    const email = `${prefix}.owner+usage@example.com`;
     const suffix = driver === "codex" ? "-pro" : "";
     const cases = [
       {
@@ -405,6 +406,7 @@ it.each(["codex", "claudeAgent"] as const)(
       },
       { id: `${prefix}-${email}.json`, workspaceId: undefined, label: undefined },
       { id: `${prefix}-__${email}__-.json`, workspaceId: undefined, label: undefined },
+      { id: `${email}-pro.json`, workspaceId: undefined, label: "pro" },
     ];
     const rows = collectUsageAccountRows(
       presentations({
