@@ -326,6 +326,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                       type="button"
                       aria-pressed={isSelected}
                       disabled={disabled || isResponding}
+                      // Like a checkbox: Space toggles, Enter confirms the question.
+                      onKeyDown={(event) => {
+                        if (!activeQuestion.multiSelect || event.key !== "Enter") return;
+                        event.preventDefault();
+                        advance();
+                      }}
                       onClick={() => {
                         handleOptionSelection(activeQuestion.id, optionValue);
                       }}
