@@ -4,6 +4,7 @@ import {
   findSearchTokenRanges,
   foldSearchQuery,
   pickedQuery,
+  projectSearchPathTerm,
   rankMessageMatches,
   rankSearchGroups,
   rankSearchItems,
@@ -1376,5 +1377,20 @@ describe("scoreMessageMatch", () => {
       quality: 1.25,
       offset: 4,
     });
+  });
+});
+
+describe("projectSearchPathTerm", () => {
+  it.each([
+    ["/Users/theo/code/t3code", "code/t3code"],
+    ["/Users/theo", ""],
+    ["/home/theo/t3code", "t3code"],
+    ["/var/home/theo/app", "app"],
+    ["/mnt/c/Users/theo/app", "app"],
+    ["/root/app", "app"],
+    ["C:\\Users\\theo\\dev\\app\\", "dev/app"],
+    ["/work/acme/clients/api", "work/acme/clients/api"],
+  ])("leaves the home folder out of %s", (workspaceRoot, expected) => {
+    expect(projectSearchPathTerm(workspaceRoot)).toBe(expected);
   });
 });

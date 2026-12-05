@@ -8,7 +8,11 @@ import { ArchiveIcon, ArchiveX, CheckCheckIcon, SearchIcon, Trash2Icon, XIcon } 
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
-import { foldSearchQuery, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  projectSearchPathTerm,
+  scoreThreadSearch,
+} from "@t3tools/shared/paletteSearch";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -131,7 +135,7 @@ export function ArchivedThreadsPanel() {
                 {
                   ...project,
                   environmentId,
-                  searchPath: project.workspaceRoot,
+                  searchPath: projectSearchPathTerm(project.workspaceRoot),
                 },
               ] as const,
           ),

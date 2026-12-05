@@ -5,6 +5,7 @@ import {
   isWholeNameMatch,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
+  projectSearchPathTerm,
   rankSearchGroups,
   scoreSearchTerms,
   scoreThreadSearch,
@@ -395,7 +396,8 @@ export function buildCommandPaletteProjectMetadata(
     const label =
       input.locationByEnvironmentId.get(project.environmentId)?.label ??
       resolve(msg("Remote", { $context: "machine location" }));
-    searchTerms.push(project.title, project.workspaceRoot, label);
+    const pathTerm = projectSearchPathTerm(project.workspaceRoot);
+    searchTerms.push(project.title, ...(pathTerm ? [pathTerm] : []), label);
     environmentLabels.add(label);
   }
 
@@ -414,13 +416,14 @@ export function buildProjectActionItems(input: {
 }): CommandPaletteActionItem[] {
   return input.projects.map((project) => {
     const pin = input.pin?.(project) ?? null;
+    const pathTerm = projectSearchPathTerm(project.workspaceRoot);
     return {
       kind: "action",
       value: `${input.valuePrefix}:${project.environmentId}:${project.id}`,
       searchTerms: [
         project.displayName,
         project.title,
-        project.workspaceRoot,
+        ...(pathTerm ? [pathTerm] : []),
         ...(input.searchTerms?.(project) ?? []),
       ],
       title: project.displayName,

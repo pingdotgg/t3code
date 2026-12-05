@@ -7,6 +7,7 @@ import {
   newThreadNoProjectIndex,
   buildNestedSearchItems,
   resolveCommandPaletteProject,
+  buildProjectActionItems,
   buildThreadActionItems,
   buildLinkedThreadActionItems,
   filterPinnedBrowseEntries,
@@ -175,6 +176,33 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     ...overrides,
   });
 }
+
+describe("buildProjectActionItems", () => {
+  it("leaves the home folder out of the search terms and keeps it in the description", () => {
+    const [item] = buildProjectActionItems({
+      projects: [
+        {
+          id: PROJECT_ID,
+          environmentId: LOCAL_ENVIRONMENT_ID,
+          title: "Web App",
+          displayName: "Web App",
+          workspaceRoot: "/Users/theo/code/web-app",
+          repositoryIdentity: null,
+          defaultModelSelection: null,
+          createdAt: "2026-03-01T00:00:00.000Z",
+          updatedAt: "2026-03-01T00:00:00.000Z",
+          scripts: [],
+        },
+      ],
+      valuePrefix: "project",
+      icon: () => null,
+      runProject: async () => undefined,
+    });
+
+    expect(item?.description).toBe("/Users/theo/code/web-app");
+    expect(item?.searchTerms).toEqual(["Web App", "Web App", "code/web-app"]);
+  });
+});
 
 describe("buildThreadActionItems", () => {
   it("keeps threads apart when two environments share a thread ID", async () => {
