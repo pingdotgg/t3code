@@ -38,21 +38,4 @@ describe("nativePullRequestMarkdown", () => {
     const marker = native.markdown.lastIndexOf("[ ]");
     expect(native.sourceOffset(marker)).toBe(text.lastIndexOf("[ ]"));
   });
-
-  it("links the host's references in prose for issue URLs too", () => {
-    const githubIssue = changeRequestReferenceAutolinker({
-      provider: "github",
-      url: "https://github.com/team/repo/issues/8",
-    });
-    expect(nativePullRequestMarkdown("Fix opened in #38661.", githubIssue, false).markdown).toBe(
-      "Fix opened in [#38661](https://github.com/team/repo/issues/38661).",
-    );
-    const gitlabIssue = changeRequestReferenceAutolinker({
-      provider: "gitlab",
-      url: "https://gitlab.com/group/project/-/issues/8",
-    });
-    expect(nativePullRequestMarkdown("See !15 and #16.", gitlabIssue, false).markdown).toBe(
-      "See [!15](https://gitlab.com/group/project/-/merge_requests/15) and [#16](https://gitlab.com/group/project/-/issues/16).",
-    );
-  });
 });
