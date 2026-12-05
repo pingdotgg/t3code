@@ -2060,7 +2060,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const now = yield* Clock.currentTimeMillis;
       if (now < (smallPackMergeRetryAt.get(gitCommonDir) ?? 0)) return;
       const merge = Effect.gen(function* () {
-        smallPackMergeRetryAt.set(gitCommonDir, Number.POSITIVE_INFINITY);
+        smallPackMergeRetryAt.set(gitCommonDir, now + Duration.toMillis(SMALL_PACK_MERGE_INTERVAL));
         const cwd =
           path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
         const countObjects = yield* runGitStdout("GitVcsDriver.mergeSmallPacks.count", cwd, [
@@ -2104,6 +2104,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           merged.push(base);
         }
         if (merged.length > 1) {
+          smallPackMergeRetryAt.set(gitCommonDir, Number.POSITIVE_INFINITY);
           // The packs go in on stdin: thousands of names don't fit a Windows command line.
           const { stdout } = yield* executeGit(
             "GitVcsDriver.mergeSmallPacks",

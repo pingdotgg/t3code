@@ -335,6 +335,8 @@ const [, gitMajor, gitMinor] =
   /(\d+)\.(\d+)/u.exec(NodeChildProcess.execFileSync("git", ["--version"], { encoding: "utf8" })) ??
   [];
 const gitHasReftable = Number(gitMajor) > 2 || (Number(gitMajor) === 2 && Number(gitMinor) >= 45);
+const gitMergesSmallPacks =
+  Number(gitMajor) > 2 || (Number(gitMajor) === 2 && Number(gitMinor) >= 37);
 
 const gitWithStdin = (
   cwd: string,
@@ -4256,49 +4258,51 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect("merges the small packs that background upstream fetches pile up", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
-        yield* git(remote, ["init", "--bare"]);
-        yield* git(cwd, ["remote", "add", "origin", remote]);
-        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
-        const blobs: string[] = [];
-        const addSmallPacks = Effect.fnUntraced(function* () {
-          for (let index = 0; index < 60; index++) {
-            const blob = yield* gitWithStdin(
-              cwd,
-              ["hash-object", "-w", "--stdin"],
-              `${blobs.length}\n`,
-            );
-            yield* gitWithStdin(cwd, ["pack-objects", "-q", ".git/objects/pack/pack"], blob);
-            blobs.push(blob.trim());
-          }
-          yield* git(cwd, ["prune-packed"]);
-        });
-        const packCount = git(cwd, ["count-objects", "-v"]).pipe(
-          Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
-        );
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        yield* addSmallPacks();
-        assert.isAtLeast(yield* packCount, 60);
+    it.effect.skipIf(!gitMergesSmallPacks)(
+      "merges the small packs that background upstream fetches pile up",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          yield* git(remote, ["init", "--bare"]);
+          yield* git(cwd, ["remote", "add", "origin", remote]);
+          yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+          const blobs: string[] = [];
+          const addSmallPacks = Effect.fnUntraced(function* () {
+            for (let index = 0; index < 60; index++) {
+              const blob = yield* gitWithStdin(
+                cwd,
+                ["hash-object", "-w", "--stdin"],
+                `${blobs.length}\n`,
+              );
+              yield* gitWithStdin(cwd, ["pack-objects", "-q", ".git/objects/pack/pack"], blob);
+              blobs.push(blob.trim());
+            }
+            yield* git(cwd, ["prune-packed"]);
+          });
+          const packCount = git(cwd, ["count-objects", "-v"]).pipe(
+            Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
+          );
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* addSmallPacks();
+          assert.isAtLeast(yield* packCount, 60);
 
-        yield* driver.statusDetailsRemote(cwd);
-        assert.isAtMost(yield* packCount, 2);
+          yield* driver.statusDetailsRemote(cwd);
+          assert.isAtMost(yield* packCount, 2);
 
-        // A repository whose packs can't all be merged must not repack on every poll.
-        yield* addSmallPacks();
-        yield* TestClock.adjust("1 minute");
-        yield* driver.statusDetailsRemote(cwd);
-        assert.isAtLeast(yield* packCount, 60);
+          // A repository whose packs can't all be merged must not repack on every poll.
+          yield* addSmallPacks();
+          yield* TestClock.adjust("1 minute");
+          yield* driver.statusDetailsRemote(cwd);
+          assert.isAtLeast(yield* packCount, 60);
 
-        yield* TestClock.adjust("1 hour");
-        yield* driver.statusDetailsRemote(cwd);
-        assert.isAtMost(yield* packCount, 2);
-        const found = yield* gitWithStdin(cwd, ["cat-file", "--batch-check"], blobs.join("\n"));
-        assert.notInclude(found, "missing");
-      }),
+          yield* TestClock.adjust("1 hour");
+          yield* driver.statusDetailsRemote(cwd);
+          assert.isAtMost(yield* packCount, 2);
+          const found = yield* gitWithStdin(cwd, ["cat-file", "--batch-check"], blobs.join("\n"));
+          assert.notInclude(found, "missing");
+        }),
     );
 
     it.effect("keeps the packs a multi-pack-index written during a pack merge lists", () =>
