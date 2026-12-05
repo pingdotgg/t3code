@@ -175,20 +175,20 @@ function countDraftAttachments(draft: ComposerThreadTarget): number {
  * An option replaced the question's custom answer, which can be attachments alone, so they
  * leave the question for `target`; left behind, they would be sent with the option.
  * Images still compressing land in the thread's own draft. A destination without room for
- * all of them would release the rest, so then they stay on the question.
+ * all of them would release the rest, so then nothing moves and the result is null.
  */
 export function setQuestionAttachmentsAside(
   key: DraftId,
   target: ComposerThreadTarget,
   thread: ScopedThreadRef,
-): string[] {
+): string[] | null {
   const moving = countDraftAttachments(key);
   if (
     [target, thread].some(
       (draft) => countDraftAttachments(draft) + moving > PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
     )
   ) {
-    return [];
+    return null;
   }
   if (countPreparingComposerImages(key) > 0) {
     movePreparingComposerImagesToThread(key, thread);

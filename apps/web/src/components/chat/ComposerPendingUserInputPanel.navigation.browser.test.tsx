@@ -248,7 +248,7 @@ it.each([
   { name: "sets the custom answer's image aside with its text", text: "Maybe this shade", held: 0 },
   { name: "sets an image-only custom answer aside", text: "", held: 0 },
   {
-    name: "keeps the custom answer's image when the composer has no room for it",
+    name: "keeps the custom answer and its image when the composer has no room for it",
     text: "Maybe this shade",
     held: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   },
@@ -286,14 +286,28 @@ it.each([
   );
   useComposerDraftStore.getState().addImages(questionDraft, [image("shade")]);
 
-  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  let taken = false;
+  await act(() => {
+    taken = requests.onSelectActivePendingUserInputOption("question-0", "Incremental");
+  });
 
   const store = useComposerDraftStore.getState();
   const ids = (draft: typeof threadDraft | typeof questionDraft) =>
     (store.getComposerDraft(draft)?.images ?? []).map(({ id }) => id);
-  expect(store.getComposerDraft(threadDraft)?.prompt ?? "").toBe(text);
-  expect(ids(held === 0 ? threadDraft : questionDraft)).toContain("shade");
-  expect(ids(held === 0 ? questionDraft : threadDraft)).not.toContain("shade");
+  const moved = held === 0;
+  expect(taken).toBe(moved);
+  expect(store.getComposerDraft(threadDraft)?.prompt ?? "").toBe(moved ? text : "");
+  expect(ids(moved ? threadDraft : questionDraft)).toContain("shade");
+  expect(ids(moved ? questionDraft : threadDraft)).not.toContain("shade");
+  // What is submitted: the option alone, or still the custom answer with its image.
+  expect(requests.activePendingDraftAnswers["question-0"]).toMatchObject(
+    moved
+      ? { customAnswer: "", selectedOptionValues: ["Incremental"], attachmentCount: 0 }
+      : { customAnswer: text, attachmentCount: 1 },
+  );
+  if (!moved) {
+    expect(requests.activePendingDraftAnswers["question-0"]?.selectedOptionValues).toBeUndefined();
+  }
 });
 
 it("gives the image back to a custom answer restored with undo, which keeps its thread chip", async () => {

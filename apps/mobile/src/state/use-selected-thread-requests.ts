@@ -16,7 +16,6 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 import {
   clearComposerDraft,
   composerDraftsAtom,
-  getComposerDraftSnapshot,
   questionAttachmentDraftsAtom,
 } from "./use-composer-drafts";
 import {
@@ -42,11 +41,7 @@ import {
   seedUserInputDraftAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
-import {
-  AuthOrchestrationOperateScope,
-  COMPOSER_CONTEXT_MAX_RECORDS,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentThreadDetails, threadEnvironment } from "./threads";
@@ -171,35 +166,6 @@ function returnUnsentAttachmentsToThreadDraft(
     otherRequestKeys.has(key) ? [] : draft.attachments,
   );
   appendUnsentQuestionAttachments(scopedThreadKey(environmentId, threadId), attachments);
-}
-
-/**
- * An option replaced the question's custom answer, which can be attachments alone, so they
- * move to the thread's own draft; left on the question, they would be sent with the option.
- */
-function setQuestionAttachmentsAside(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  requestId: RuntimeRequestId,
-  questionId: string,
-): void {
-  const key = questionAttachmentDraftKey(environmentId, threadId, requestId, questionId);
-  const threadKey = scopedThreadKey(environmentId, threadId);
-  if (!moveQuestionAttachmentsToThread(key, threadKey)) return;
-  const { [key]: preparing, ...counts } = appAtomRegistry.get(questionAttachmentPreparationAtom);
-  if (preparing === undefined) return;
-  // An image still being prepared is deleted if it finishes in a draft without room for it
-  // or its chip, so it stays with the question unless the thread draft can take every one.
-  const thread = getComposerDraftSnapshot(threadKey);
-  if (
-    thread.attachments.length + preparing > PROVIDER_SEND_TURN_MAX_ATTACHMENTS ||
-    (thread.context?.records.length ?? 0) + preparing > COMPOSER_CONTEXT_MAX_RECORDS
-  ) {
-    return;
-  }
-  // Resolved preparations no longer lower the question's count themselves.
-  resolveQuestionImagePreparations(key, threadKey);
-  appAtomRegistry.set(questionAttachmentPreparationAtom, counts);
 }
 
 // Resolution can come from anywhere: another device, an interrupt, the turn
@@ -334,13 +300,29 @@ export function useSelectedThreadRequests() {
       selectedThreadShell.id,
       requestId,
     );
+    // The option replaces the custom answer, which can be attachments alone. Left on the
+    // question they would be sent with the option, so they move to the thread's own draft,
+    // and the option is not taken while they cannot: still being prepared, or no room.
     if (question.allowCustomAnswer !== false) {
-      setQuestionAttachmentsAside(
+      const key = questionAttachmentDraftKey(
         selectedThreadShell.environmentId,
         selectedThreadShell.id,
         requestId,
         question.id,
       );
+      if ((appAtomRegistry.get(questionAttachmentPreparationAtom)[key] ?? 0) > 0) {
+        Dialog.alert(m(msg("Attachments are not ready")));
+        return;
+      }
+      if (
+        !moveQuestionAttachmentsToThread(
+          key,
+          scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id),
+        )
+      ) {
+        Dialog.alert(m(msg("Too many attachments")));
+        return;
+      }
     }
     setUserInputDraftOption(requestKey, question, value);
   };
