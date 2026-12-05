@@ -22518,5 +22518,21 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "85d49ce9b1c0dd1c": "(en otra máquina)",
+  "adfab70165100874": ["(en ", ["machine"], ")"],
+  "d99d68245cea9a87": "Abrir en Finder",
+  "4037564ad66cd96b": "Abrir en el Explorador de archivos",
+  "3e2cd8325fd5b0a1": "Abrir en Archivos",
+  "a0e2c87a480f721c": "Abrir en el gestor de archivos",
+  "ef05d6337c2f16a9": "No se pudo desvincular la carpeta",
+  "6dfaa9ab36d2ec15": ["Desvincular la carpeta ", ["path"]],
+  "46b98cd57113c49a": "Desvincular",
+  "2eac815da30af938": "No se pudo vincular la carpeta",
+  "839c9c842821d615": ["Sugerencia: la misma carpeta en ", ["machine"]],
+  "44f8976916950486": "Vincular",
+  "9fa17ae34943e21e": "Vincular una carpeta en otra máquina",
+  "552dc4ce5d536a10": "Para una copia de esta carpeta en otro lugar, como una unidad sincronizada. Así, las rutas del chat se abren en la máquina que estés usando.",
+  "4a60f0faf05b4ef1": "Máquina",
+  "f18f5665fb3f76bf": "Ruta de la carpeta en esa máquina"
 }

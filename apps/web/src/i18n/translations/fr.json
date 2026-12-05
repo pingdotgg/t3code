@@ -22629,5 +22629,21 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "85d49ce9b1c0dd1c": "(sur une autre machine)",
+  "adfab70165100874": ["(sur ", ["machine"], ")"],
+  "d99d68245cea9a87": "Ouvrir dans le Finder",
+  "4037564ad66cd96b": "Ouvrir dans l’Explorateur de fichiers",
+  "3e2cd8325fd5b0a1": "Ouvrir dans Fichiers",
+  "a0e2c87a480f721c": "Ouvrir dans le gestionnaire de fichiers",
+  "ef05d6337c2f16a9": "Impossible de dissocier le dossier",
+  "6dfaa9ab36d2ec15": ["Dissocier le dossier ", ["path"]],
+  "46b98cd57113c49a": "Dissocier",
+  "2eac815da30af938": "Impossible d’associer le dossier",
+  "839c9c842821d615": ["Suggestion : le même dossier sur ", ["machine"]],
+  "44f8976916950486": "Associer",
+  "9fa17ae34943e21e": "Associer un dossier sur une autre machine",
+  "552dc4ce5d536a10": "Pour une copie de ce dossier ailleurs, comme un disque synchronisé. Les chemins du chat s’ouvrent alors sur la machine que vous utilisez.",
+  "4a60f0faf05b4ef1": "Machine",
+  "f18f5665fb3f76bf": "Chemin du dossier sur cette machine"
 }

@@ -52,6 +52,7 @@ import {
   ProjectFaviconPickerDialog,
 } from "./ProjectFaviconPickerDialog";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
+import { ProjectCheckoutLinks, UnlinkCheckoutButton } from "./ProjectCheckoutLinks";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
 import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
@@ -445,6 +446,7 @@ function ProjectDetail({
       <div className="min-w-0 flex-1 @min-[32rem]/settings-row:w-72 @min-[32rem]/settings-row:flex-none">
         <CheckoutGroupingSelect member={member} />
       </div>
+      <UnlinkCheckoutButton checkoutKey={member.physicalProjectKey} path={member.workspaceRoot} />
       {hasMultipleCheckouts ? (
         <Button
           size="sm"
@@ -530,6 +532,7 @@ function ProjectDetail({
           </SettingsRow>
         );
       })}
+      <ProjectCheckoutLinks group={group} allMembers={allMembers} />
     </SettingsSection>
   );
 

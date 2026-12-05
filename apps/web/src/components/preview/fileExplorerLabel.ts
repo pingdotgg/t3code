@@ -20,6 +20,17 @@ export function revealInFileExplorerLabelForOs(
   return resolve(msg("Reveal in Files"));
 }
 
+/** Opening a folder, rather than revealing it in its parent. */
+export function openInFileExplorerLabel(
+  kind: FileManagerRevealKind | ExecutionEnvironmentPlatformOs | undefined,
+  resolve: MessageResolver = m,
+): string {
+  if (kind === "finder" || kind === "darwin") return resolve(msg("Open in Finder"));
+  if (kind === "file-explorer" || kind === "windows") return resolve(msg("Open in File Explorer"));
+  if (kind === "files" || kind === "linux") return resolve(msg("Open in Files"));
+  return resolve(msg("Open in file manager"));
+}
+
 export function revealInFileExplorerLabelForKind(
   kind: FileManagerRevealKind,
   resolve: MessageResolver = m,

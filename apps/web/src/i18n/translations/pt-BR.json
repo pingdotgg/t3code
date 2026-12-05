@@ -22534,5 +22534,21 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "85d49ce9b1c0dd1c": "(em outra máquina)",
+  "adfab70165100874": ["(em ", ["machine"], ")"],
+  "d99d68245cea9a87": "Abrir no Finder",
+  "4037564ad66cd96b": "Abrir no Explorador de Arquivos",
+  "3e2cd8325fd5b0a1": "Abrir em Arquivos",
+  "a0e2c87a480f721c": "Abrir no gerenciador de arquivos",
+  "ef05d6337c2f16a9": "Não foi possível desvincular a pasta",
+  "6dfaa9ab36d2ec15": ["Desvincular a pasta ", ["path"]],
+  "46b98cd57113c49a": "Desvincular",
+  "2eac815da30af938": "Não foi possível vincular a pasta",
+  "839c9c842821d615": ["Sugestão: a mesma pasta em ", ["machine"]],
+  "44f8976916950486": "Vincular",
+  "9fa17ae34943e21e": "Vincular pasta em outra máquina",
+  "552dc4ce5d536a10": "Para uma cópia desta pasta em outro lugar, como uma unidade sincronizada. Os caminhos no chat passam a abrir na máquina que você está usando.",
+  "4a60f0faf05b4ef1": "Máquina",
+  "f18f5665fb3f76bf": "Caminho da pasta nessa máquina"
 }

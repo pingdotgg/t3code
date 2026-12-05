@@ -7,6 +7,8 @@ import {
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
+import type { PathOwnershipRoot } from "@t3tools/shared/pathOwnership";
 
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
@@ -18,6 +20,8 @@ const SCRATCH_PROJECT_SCOPE_KEY = "\0no-project";
 export interface ProjectGroupingSettings {
   readonly sidebarProjectGroupingMode: SidebarProjectGroupingMode;
   readonly sidebarProjectGroupingOverrides: Record<string, SidebarProjectGroupingMode>;
+  /** Physical checkout key -> the group key it joins. Mobile leaves it out. */
+  readonly sidebarProjectCheckoutLinks?: Record<string, string>;
 }
 
 export type ProjectGroupingMode = SidebarProjectGroupingMode;
@@ -26,6 +30,7 @@ export function selectProjectGroupingSettings(settings: ClientSettings): Project
   return {
     sidebarProjectGroupingMode: settings.sidebarProjectGroupingMode,
     sidebarProjectGroupingOverrides: settings.sidebarProjectGroupingOverrides,
+    sidebarProjectCheckoutLinks: settings.sidebarProjectCheckoutLinks,
   };
 }
 
@@ -153,6 +158,14 @@ function resolveProjectGroupingMode(
   );
 }
 
+function linkedGroupKey(
+  project: Pick<EnvironmentProject, "environmentId" | "workspaceRoot" | "isScratch">,
+  settings: ProjectGroupingSettings,
+): string | null {
+  if (project.isScratch) return null;
+  return settings.sidebarProjectCheckoutLinks?.[derivePhysicalProjectKey(project)] ?? null;
+}
+
 function deriveRepositoryScopedKey(
   project: Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
   groupingMode: SidebarProjectGroupingMode,
@@ -210,10 +223,13 @@ export function deriveLogicalProjectKeyFromSettings(
   settings: ProjectGroupingSettings,
   options?: { readonly groupScratchProjects?: boolean },
 ): string {
-  return deriveLogicalProjectKey(project, {
-    groupingMode: resolveProjectGroupingMode(project, settings),
-    groupScratchProjects: options?.groupScratchProjects ?? false,
-  });
+  return (
+    linkedGroupKey(project, settings) ??
+    deriveLogicalProjectKey(project, {
+      groupingMode: resolveProjectGroupingMode(project, settings),
+      groupScratchProjects: options?.groupScratchProjects ?? false,
+    })
+  );
 }
 
 /** The checkout a new thread in `project`'s group starts in on its environment: the group's root. */
@@ -266,6 +282,111 @@ export function resolveScratchProjectScopeKey(
   })
     ? SCRATCH_PROJECT_SCOPE_KEY
     : key;
+}
+
+/**
+ * The key a checkout on another machine stores to join this group, or null when the group can't be
+ * linked. Only a folder without a repository keeps one key under every grouping rule (its own
+ * path); repository groups already join across machines by their remote.
+ */
+export function checkoutLinkTargetKey(
+  groupKey: string,
+  projects: ReadonlyArray<
+    Pick<EnvironmentProject, "environmentId" | "workspaceRoot" | "repositoryIdentity" | "isScratch">
+  >,
+): string | null {
+  // Every registration at that path counts: grouping can borrow an older one's repository.
+  const anchors = projects.filter((project) => derivePhysicalProjectKey(project) === groupKey);
+  return anchors.length > 0 &&
+    anchors.every((anchor) => !anchor.isScratch && !anchor.repositoryIdentity)
+    ? groupKey
+    : null;
+}
+
+// Only the folder's own name: a synced drive's root differs by machine ("My Drive", "Google Drive").
+function pathTail(path: string): string | null {
+  const segments = path.split(/[/\\]+/).filter((segment) => segment.length > 0);
+  const name = segments.at(-1);
+  // A drive root such as `C:` names no folder.
+  if (name === undefined || (segments.length === 1 && /^[a-z]:$/i.test(name))) return null;
+  return name.toLowerCase();
+}
+
+/**
+ * Checkouts on machines outside a group whose folder has the same name as one of its members, such
+ * as the same synced folder on two computers. They are offered as links, never joined automatically.
+ */
+export function suggestCheckoutLinks<TProject extends EnvironmentProject>(input: {
+  readonly members: ReadonlyArray<TProject>;
+  readonly projects: ReadonlyArray<TProject>;
+}): TProject[] {
+  const memberEnvironments = new Set(input.members.map((member) => member.environmentId));
+  const tails = new Set(input.members.flatMap((member) => pathTail(member.workspaceRoot) ?? []));
+  const seen = new Set<string>();
+  return input.projects.filter((project) => {
+    if (project.isScratch || project.archivedAt != null) return false;
+    if (memberEnvironments.has(project.environmentId)) return false;
+    const tail = pathTail(project.workspaceRoot);
+    if (tail === null || !tails.has(tail)) return false;
+    const key = derivePhysicalProjectKey(project);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
+ * Every folder of `project`'s group on every machine: each checkout, its tracked folders and the
+ * thread's worktree. Chat uses them to tell which machine a path in a reply belongs to.
+ */
+export function projectPathOwnershipRoots(input: {
+  readonly project: EnvironmentProject;
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly settings: ProjectGroupingSettings;
+  readonly worktreePath: string | null;
+}): PathOwnershipRoot<EnvironmentId>[] {
+  // The sidebar's own grouping, so duplicate registrations resolve to the same group.
+  const group = buildProjectGroups({ projects: input.projects, settings: input.settings }).find(
+    (candidate) =>
+      candidate.memberProjectRefs.some(
+        (ref) =>
+          ref.environmentId === input.project.environmentId && ref.projectId === input.project.id,
+      ),
+  );
+  const members = group?.members.map((member) => member.project) ?? [input.project];
+  const roots: PathOwnershipRoot<EnvironmentId>[] = [];
+  const seen = new Set<string>();
+  const add = (environmentId: EnvironmentId, root: string, isCheckout: boolean) => {
+    const key = derivePhysicalProjectKeyFromPath(environmentId, root);
+    if (seen.has(key)) return;
+    seen.add(key);
+    roots.push({ environmentId, root, isCheckout });
+  };
+  // A member nested in another on its machine (a repository's subfolder project) is part of that
+  // copy, so paths map through the outer folder and keep the subfolder in the relative path.
+  // A nested folder that is its own repository's root is an independent checkout.
+  const isOwnRepositoryRoot = (member: EnvironmentProject) => {
+    const key = derivePhysicalProjectKey(member);
+    // Grouping can take an older registration's repository, so its root counts too.
+    return input.projects.some(
+      (project) => derivePhysicalProjectKey(project) === key && isRepositoryRootProject(project),
+    );
+  };
+  const isNested = (member: EnvironmentProject) =>
+    !isOwnRepositoryRoot(member) &&
+    members.some((outer) => {
+      if (outer === member || outer.environmentId !== member.environmentId) return false;
+      const relative = workspaceRelativeFilePath(member.workspaceRoot, outer.workspaceRoot);
+      return relative !== null && relative !== ".";
+    });
+  for (const member of members) {
+    add(member.environmentId, member.workspaceRoot, !isNested(member));
+  }
+  for (const member of members) {
+    for (const folder of member.trackedFolders ?? []) add(member.environmentId, folder.path, false);
+  }
+  if (input.worktreePath !== null) add(input.project.environmentId, input.worktreePath, false);
+  return roots;
 }
 
 function isSubfolderOfRepositoryGroup(
@@ -448,10 +569,12 @@ function resolvePhysicalProjects<TProject extends EnvironmentProject>(
       shouldReplacePhysicalProjectWinner(current, candidate) ? candidate : current,
     );
     const identitySource = selectProjectIdentitySource(physicalProjects, winner);
-    const logicalKey = deriveLogicalProjectKey(identitySource, {
-      groupingMode: resolveProjectGroupingMode(winner, settings),
-      groupScratchProjects,
-    });
+    const logicalKey =
+      linkedGroupKey(winner, settings) ??
+      deriveLogicalProjectKey(identitySource, {
+        groupingMode: resolveProjectGroupingMode(winner, settings),
+        groupScratchProjects,
+      });
     resolved.set(physicalProjectKey, { physicalProjectKey, winner, identitySource, logicalKey });
   }
   return resolved;

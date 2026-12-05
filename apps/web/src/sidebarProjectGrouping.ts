@@ -33,6 +33,35 @@ export function withProjectGroupingOverride(
   return next;
 }
 
+/**
+ * Joins a checkout to a project group, or with `null` parts it again. Links that joined this
+ * checkout's own group follow it into the new one, so none is left keyed by a group that's gone.
+ * A target that has itself joined another group since the link was chosen resolves to that group.
+ */
+export function withCheckoutLink(
+  links: Readonly<Record<string, string>> | undefined,
+  checkoutKey: string,
+  groupKey: string | null,
+): Record<string, string> {
+  const next = { ...links };
+  if (groupKey === null) {
+    delete next[checkoutKey];
+    return next;
+  }
+  let target = groupKey;
+  const seen = new Set([checkoutKey]);
+  while (next[target] !== undefined && !seen.has(target)) {
+    seen.add(target);
+    target = next[target]!;
+  }
+  if (seen.has(target)) return next;
+  for (const [linkedKey, linkedTarget] of Object.entries(next)) {
+    if (linkedTarget === checkoutKey) next[linkedKey] = target;
+  }
+  next[checkoutKey] = target;
+  return next;
+}
+
 export type EnvironmentPresence = "local-only" | "remote-only" | "mixed";
 
 export interface SidebarProjectGroupMember extends Project {

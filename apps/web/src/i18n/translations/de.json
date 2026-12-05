@@ -22585,5 +22585,21 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "85d49ce9b1c0dd1c": "(auf einem anderen Rechner)",
+  "adfab70165100874": ["(auf ", ["machine"], ")"],
+  "d99d68245cea9a87": "Im Finder öffnen",
+  "4037564ad66cd96b": "Im Explorer öffnen",
+  "3e2cd8325fd5b0a1": "In Dateien öffnen",
+  "a0e2c87a480f721c": "Im Dateimanager öffnen",
+  "ef05d6337c2f16a9": "Verknüpfung des Ordners konnte nicht gelöst werden",
+  "6dfaa9ab36d2ec15": ["Verknüpfung von Ordner ", ["path"], " lösen"],
+  "46b98cd57113c49a": "Verknüpfung lösen",
+  "2eac815da30af938": "Ordner konnte nicht verknüpft werden",
+  "839c9c842821d615": ["Vorschlag: derselbe Ordner auf ", ["machine"]],
+  "44f8976916950486": "Verknüpfen",
+  "9fa17ae34943e21e": "Ordner auf einem anderen Rechner verknüpfen",
+  "552dc4ce5d536a10": "Für eine Kopie dieses Ordners an einem anderen Ort, etwa auf einem synchronisierten Laufwerk. Pfade im Chat öffnen sich dann auf dem Rechner, den du gerade verwendest.",
+  "4a60f0faf05b4ef1": "Rechner",
+  "f18f5665fb3f76bf": "Ordnerpfad auf diesem Rechner"
 }

@@ -24139,5 +24139,21 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "85d49ce9b1c0dd1c": "(na innym komputerze)",
+  "adfab70165100874": ["(na ", ["machine"], ")"],
+  "d99d68245cea9a87": "Otwórz we Finderze",
+  "4037564ad66cd96b": "Otwórz w Eksploratorze plików",
+  "3e2cd8325fd5b0a1": "Otwórz w Plikach",
+  "a0e2c87a480f721c": "Otwórz w menedżerze plików",
+  "ef05d6337c2f16a9": "Nie udało się odwiązać folderu",
+  "6dfaa9ab36d2ec15": ["Odwiąż folder ", ["path"]],
+  "46b98cd57113c49a": "Odwiąż",
+  "2eac815da30af938": "Nie udało się powiązać folderu",
+  "839c9c842821d615": ["Sugestia: ten sam folder na ", ["machine"]],
+  "44f8976916950486": "Powiąż",
+  "9fa17ae34943e21e": "Powiąż folder na innym komputerze",
+  "552dc4ce5d536a10": "Dla kopii tego folderu w innym miejscu, np. na synchronizowanym dysku. Ścieżki z czatu otworzą się wtedy na komputerze, którego używasz.",
+  "4a60f0faf05b4ef1": "Komputer",
+  "f18f5665fb3f76bf": "Ścieżka folderu na tym komputerze"
 }
