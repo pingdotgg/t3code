@@ -97,7 +97,12 @@ const UpdateInfo = Schema.Struct({
   releaseName: Schema.optional(Schema.NullOr(Schema.String)),
   releaseDate: Schema.optional(Schema.String),
   downloadedFile: Schema.optional(Schema.String),
+  orchestrationProtocolVersion: Schema.optional(Schema.Unknown),
 });
+
+function parseOrchestrationProtocolVersion(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+}
 
 const DownloadProgressInfo = Schema.Struct({
   percent: Schema.Number,
@@ -210,6 +215,7 @@ export class DesktopUpdates extends Context.Service<
   DesktopUpdates,
   {
     readonly getState: Effect.Effect<DesktopUpdateState>;
+    readonly getDownloadedProtocolVersion: Effect.Effect<number | null>;
     readonly isActionActive: Effect.Effect<boolean>;
     readonly isInstallActive: Effect.Effect<boolean>;
     readonly subscribe: Effect.Effect<
@@ -452,6 +458,7 @@ export const make = Effect.gen(function* () {
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
+  const downloadedProtocolVersionRef = yield* Ref.make<number | null>(null);
   // The release a track switch's database check cleared. A build crosses to another track only
   // through such a switch, and never below that release: version order alone cannot tell whether
   // a Stable knows a Nightly's migrations.
@@ -482,20 +489,31 @@ export const make = Effect.gen(function* () {
     Effect.flatMap((state) => electronWindow.sendAll(IpcChannels.UPDATE_STATE_CHANNEL, state)),
   );
 
-  const setState = (state: DesktopUpdateState): Effect.Effect<void> =>
+  const setState = (
+    state: DesktopUpdateState,
+    options?: { readonly downloadedProtocolVersion?: number | null },
+  ): Effect.Effect<void> =>
     stateMutex
       .withPermits(1)(
-        Ref.get(quietRelaunchStatusRef).pipe(
-          Effect.flatMap((quietRelaunch) => {
-            const nextState: DesktopUpdateState = {
-              ...state,
-              quietRelaunch: state.quietRelaunch ?? quietRelaunch,
-            };
-            return Ref.set(updateStateRef, nextState).pipe(
-              Effect.andThen(PubSub.publish(stateChanges, nextState)),
-            );
-          }),
-        ),
+        Effect.gen(function* () {
+          const previousState = yield* Ref.get(updateStateRef);
+          const quietRelaunch = yield* Ref.get(quietRelaunchStatusRef);
+          const nextDownloadedProtocolVersion =
+            state.downloadedVersion === null
+              ? null
+              : options?.downloadedProtocolVersion !== undefined
+                ? options.downloadedProtocolVersion
+                : state.downloadedVersion === previousState.downloadedVersion
+                  ? yield* Ref.get(downloadedProtocolVersionRef)
+                  : null;
+          const nextState: DesktopUpdateState = {
+            ...state,
+            quietRelaunch: state.quietRelaunch ?? quietRelaunch,
+          };
+          yield* Ref.set(downloadedProtocolVersionRef, nextDownloadedProtocolVersion);
+          yield* Ref.set(updateStateRef, nextState);
+          yield* PubSub.publish(stateChanges, nextState);
+        }),
       )
       .pipe(Effect.andThen(emitState));
 
@@ -1167,6 +1185,7 @@ export const make = Effect.gen(function* () {
     }
     let installVersion = expectedVersion;
     const retained = yield* Ref.get(updateStateRef);
+    const retainedProtocolVersion = yield* Ref.get(downloadedProtocolVersionRef);
     const retainedVersion = retained.downloadedVersion;
     const retainsExpectedDownload =
       retainedVersion !== null &&
@@ -1225,7 +1244,7 @@ export const make = Effect.gen(function* () {
         refreshed.availableVersion === null ||
         compareSemverVersions(refreshed.availableVersion, retainedVersion) <= 0
       ) {
-        yield* setState(retained);
+        yield* setState(retained, { downloadedProtocolVersion: retainedProtocolVersion });
       } else {
         const download = yield* downloadAvailableUpdate(false);
         if (!download.completed) {
@@ -1482,7 +1501,11 @@ export const make = Effect.gen(function* () {
             return;
           }
           yield* Ref.set(downloadedFileRef, Option.fromNullishOr(info.downloadedFile));
-          yield* setState(reduceDesktopUpdateStateOnDownloadComplete(state, info.version));
+          yield* setState(reduceDesktopUpdateStateOnDownloadComplete(state, info.version), {
+            downloadedProtocolVersion: parseOrchestrationProtocolVersion(
+              info.orchestrationProtocolVersion,
+            ),
+          });
           yield* logUpdaterInfo("update downloaded", { version: info.version });
         }),
       ),
@@ -1502,6 +1525,7 @@ export const make = Effect.gen(function* () {
 
   return DesktopUpdates.of({
     getState: Ref.get(updateStateRef),
+    getDownloadedProtocolVersion: Ref.get(downloadedProtocolVersionRef),
     isActionActive: activeUpdateAction.pipe(Effect.map(Option.isSome)),
     isInstallActive: activeUpdateAction.pipe(
       Effect.map((action) => Option.isSome(action) && action.value === "install"),

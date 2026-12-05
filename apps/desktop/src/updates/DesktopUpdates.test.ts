@@ -1744,4 +1744,60 @@ describe("DesktopUpdates under a managed policy", () => {
       ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
     },
   );
+
+  it.effect(
+    "captures a valid downloaded orchestrationProtocolVersion and clears it when the download changes or clears",
+    () => {
+      const harness = makeHarness();
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          assert.isNull(yield* updates.getDownloadedProtocolVersion);
+
+          harness.emit("update-downloaded", {
+            version: "1.2.4",
+            orchestrationProtocolVersion: 3,
+          });
+          yield* flushCallbacks;
+          assert.equal(yield* updates.getDownloadedProtocolVersion, 3);
+
+          // Preserved when downloadedVersion is preserved.
+          harness.emit("update-not-available");
+          yield* flushCallbacks;
+          assert.equal(yield* updates.getDownloadedProtocolVersion, 3);
+
+          // Cleared when a newer update supersedes the downloaded version.
+          harness.emit("update-available", { version: "1.2.5" });
+          yield* flushCallbacks;
+          assert.isNull((yield* updates.getState).downloadedVersion);
+          assert.isNull(yield* updates.getDownloadedProtocolVersion);
+
+          // Invalid or missing protocol versions decode cleanly as null.
+          for (const invalid of [0, -1, 1.5, "2", null, undefined]) {
+            harness.emit("update-downloaded", {
+              version: "1.2.5",
+              ...(invalid === undefined ? {} : { orchestrationProtocolVersion: invalid }),
+            });
+            yield* flushCallbacks;
+            assert.equal((yield* updates.getState).downloadedVersion, "1.2.5");
+            assert.isNull(yield* updates.getDownloadedProtocolVersion);
+          }
+
+          // Cleared on channel switch.
+          harness.emit("update-downloaded", {
+            version: "1.2.5",
+            orchestrationProtocolVersion: 4,
+          });
+          yield* flushCallbacks;
+          assert.equal(yield* updates.getDownloadedProtocolVersion, 4);
+
+          yield* updates.setChannel("nightly");
+          assert.isNull((yield* updates.getState).downloadedVersion);
+          assert.isNull(yield* updates.getDownloadedProtocolVersion);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 });

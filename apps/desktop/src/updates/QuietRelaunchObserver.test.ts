@@ -135,6 +135,56 @@ describe("resolveDesktopQuietRelaunchPlan", () => {
       blockers: ["remote_client", "protocol_incompatible"],
     });
   });
+
+  it("defers instead of planning ui-only when downloaded protocol version is unknown", () => {
+    const plan = resolveDesktopQuietRelaunchPlan({
+      occluded: true,
+      activeTunnelCount: 0,
+      serverDecision: Option.some(
+        makeServerDecision({
+          admitted: true,
+          mode: "ui-only",
+          blockers: ["remote_client"],
+          pendingBackendRollover: true,
+        }),
+      ),
+      hasLocalBackend: true,
+      allowUiOnlyDetach: true,
+      targetProtocolVersion: null,
+    });
+    assert.deepEqual(plan, { kind: "defer", blockers: ["remote_client"] });
+  });
+
+  it("still chooses full relaunch when downloaded protocol version is unknown and server admits full", () => {
+    const plan = resolveDesktopQuietRelaunchPlan({
+      occluded: true,
+      activeTunnelCount: 0,
+      serverDecision: Option.some(makeServerDecision()),
+      hasLocalBackend: true,
+      allowUiOnlyDetach: true,
+      targetProtocolVersion: null,
+    });
+    assert.deepEqual(plan, { kind: "install", mode: "full", blockers: [] });
+  });
+
+  it("defers when downloaded protocol mismatches server protocol even if server returns ui-only", () => {
+    const plan = resolveDesktopQuietRelaunchPlan({
+      occluded: true,
+      activeTunnelCount: 0,
+      serverDecision: Option.some(
+        makeServerDecision({
+          admitted: true,
+          mode: "ui-only",
+          blockers: ["remote_client"],
+          pendingBackendRollover: true,
+        }),
+      ),
+      hasLocalBackend: true,
+      allowUiOnlyDetach: true,
+      targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 1,
+    });
+    assert.deepEqual(plan, { kind: "defer", blockers: ["remote_client"] });
+  });
 });
 
 describe("makeQuietRelaunchController", () => {
@@ -153,6 +203,7 @@ describe("makeQuietRelaunchController", () => {
           hasLocalBackend: Effect.succeed(true),
           getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
           getDownloadedVersion: Effect.succeed("1.42.0"),
+          getDownloadedProtocolVersion: Effect.succeed(ORCHESTRATION_PROTOCOL_VERSION),
           isManualArmed: Effect.succeed(false),
           probeServer: () => Effect.succeedSome(makeServerDecision()),
           releaseServerLease: () => Effect.void,
@@ -198,6 +249,7 @@ describe("makeQuietRelaunchController", () => {
             hasLocalBackend: Effect.succeed(true),
             getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
             getDownloadedVersion: Effect.succeed("1.42.0"),
+            getDownloadedProtocolVersion: Effect.succeed(ORCHESTRATION_PROTOCOL_VERSION),
             isManualArmed: Effect.succeed(false),
             probeServer: () =>
               Effect.succeedSome(
@@ -249,6 +301,7 @@ describe("makeQuietRelaunchController", () => {
             hasLocalBackend: Effect.succeed(true),
             getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
             getDownloadedVersion: Effect.succeed(null),
+            getDownloadedProtocolVersion: Effect.succeed(null),
             isManualArmed: Effect.succeed(false),
             probeServer: () => Effect.succeedNone,
             releaseServerLease: () => Effect.void,
@@ -271,6 +324,209 @@ describe("makeQuietRelaunchController", () => {
           assert.equal(yield* Ref.get(detachedRef), null);
         }),
       ),
+  );
+
+  it.effect(
+    "probes with allowUiOnlyDetach false when downloaded protocol is unknown, defers when busy, and allows full when idle",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const probeInputs = yield* Ref.make<
+            Array<{
+              readonly targetProtocolVersion: number;
+              readonly allowUiOnlyDetach: boolean;
+            }>
+          >([]);
+          const decisionRef = yield* Ref.make(
+            makeServerDecision({
+              admitted: false,
+              mode: null,
+              blockers: ["remote_client"],
+            }),
+          );
+          const installs = yield* Ref.make<Array<DesktopQuietRestartMode>>([]);
+
+          const controller = yield* makeQuietRelaunchController({
+            isOccluded: Effect.succeed(true),
+            isScreenLocked: Effect.succeed(false),
+            getActiveTunnelCount: Effect.succeed(0),
+            hasLocalBackend: Effect.succeed(true),
+            getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
+            getDownloadedVersion: Effect.succeed("1.42.0"),
+            getDownloadedProtocolVersion: Effect.succeed(null),
+            isManualArmed: Effect.succeed(false),
+            probeServer: (input) =>
+              Ref.update(probeInputs, (list) => [
+                ...list,
+                {
+                  targetProtocolVersion: input.targetProtocolVersion,
+                  allowUiOnlyDetach: input.allowUiOnlyDetach,
+                },
+              ]).pipe(Effect.andThen(Ref.get(decisionRef)), Effect.asSome),
+            releaseServerLease: () => Effect.void,
+            executeQuietInstall: (mode) =>
+              Ref.update(installs, (list) => [...list, mode]).pipe(Effect.as(true)),
+            publishStatus: () => Effect.void,
+            getDetachedBackendVersion: Effect.succeed(null),
+            rolloverDetachedBackend: Effect.succeed(false),
+          });
+
+          yield* controller.evaluate;
+          assert.deepEqual(yield* Ref.get(installs), []);
+          assert.deepEqual(yield* Ref.get(probeInputs), [
+            {
+              targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+              allowUiOnlyDetach: false,
+            },
+          ]);
+
+          // Even if a server returns ui-only despite allowUiOnlyDetach: false, unknown protocol never installs ui-only.
+          yield* Ref.set(
+            decisionRef,
+            makeServerDecision({
+              admitted: true,
+              mode: "ui-only",
+              blockers: ["remote_client"],
+              pendingBackendRollover: true,
+            }),
+          );
+          yield* controller.evaluate;
+          assert.deepEqual(yield* Ref.get(installs), []);
+
+          // Full restart is still allowed when the server becomes completely idle.
+          yield* Ref.set(decisionRef, makeServerDecision());
+          yield* controller.evaluate;
+          assert.deepEqual(yield* Ref.get(installs), ["full"]);
+        }),
+      ),
+  );
+
+  it.effect("defers ui-only swap when downloaded protocol mismatches server protocol", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const probeInputs = yield* Ref.make<
+          Array<{
+            readonly targetProtocolVersion: number;
+            readonly allowUiOnlyDetach: boolean;
+          }>
+        >([]);
+        const installs = yield* Ref.make<Array<DesktopQuietRestartMode>>([]);
+        const statuses = yield* Ref.make<Array<DesktopQuietRelaunchStatus>>([]);
+
+        const controller = yield* makeQuietRelaunchController({
+          isOccluded: Effect.succeed(true),
+          isScreenLocked: Effect.succeed(false),
+          getActiveTunnelCount: Effect.succeed(0),
+          hasLocalBackend: Effect.succeed(true),
+          getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
+          getDownloadedVersion: Effect.succeed("1.42.0"),
+          getDownloadedProtocolVersion: Effect.succeed(ORCHESTRATION_PROTOCOL_VERSION + 1),
+          isManualArmed: Effect.succeed(false),
+          probeServer: (input) =>
+            Ref.update(probeInputs, (list) => [
+              ...list,
+              {
+                targetProtocolVersion: input.targetProtocolVersion,
+                allowUiOnlyDetach: input.allowUiOnlyDetach,
+              },
+            ]).pipe(
+              Effect.as(
+                Option.some(
+                  makeServerDecision({
+                    admitted: false,
+                    mode: null,
+                    blockers: ["remote_client", "protocol_incompatible"],
+                  }),
+                ),
+              ),
+            ),
+          releaseServerLease: () => Effect.void,
+          executeQuietInstall: (mode) =>
+            Ref.update(installs, (list) => [...list, mode]).pipe(Effect.as(true)),
+          publishStatus: (status) => Ref.update(statuses, (list) => [...list, status]),
+          getDetachedBackendVersion: Effect.succeed(null),
+          rolloverDetachedBackend: Effect.succeed(false),
+        });
+
+        yield* controller.evaluate;
+        assert.deepEqual(yield* Ref.get(probeInputs), [
+          {
+            targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 1,
+            allowUiOnlyDetach: true,
+          },
+        ]);
+        assert.deepEqual(yield* Ref.get(installs), []);
+        assert.deepEqual(yield* Ref.get(statuses), [
+          {
+            automation: "install-when-idle",
+            armed: true,
+            mode: null,
+            blockers: ["remote_client", "protocol_incompatible"],
+            detachedBackendVersion: null,
+            pendingBackendRollover: false,
+          },
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("allows ui-only swap when downloaded protocol matches server protocol", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const probeInputs = yield* Ref.make<
+          Array<{
+            readonly targetProtocolVersion: number;
+            readonly allowUiOnlyDetach: boolean;
+          }>
+        >([]);
+        const installs = yield* Ref.make<Array<DesktopQuietRestartMode>>([]);
+
+        const controller = yield* makeQuietRelaunchController({
+          isOccluded: Effect.succeed(true),
+          isScreenLocked: Effect.succeed(false),
+          getActiveTunnelCount: Effect.succeed(0),
+          hasLocalBackend: Effect.succeed(true),
+          getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
+          getDownloadedVersion: Effect.succeed("1.42.0"),
+          getDownloadedProtocolVersion: Effect.succeed(ORCHESTRATION_PROTOCOL_VERSION),
+          isManualArmed: Effect.succeed(false),
+          probeServer: (input) =>
+            Ref.update(probeInputs, (list) => [
+              ...list,
+              {
+                targetProtocolVersion: input.targetProtocolVersion,
+                allowUiOnlyDetach: input.allowUiOnlyDetach,
+              },
+            ]).pipe(
+              Effect.as(
+                Option.some(
+                  makeServerDecision({
+                    admitted: true,
+                    mode: "ui-only",
+                    blockers: ["remote_client"],
+                    pendingBackendRollover: true,
+                  }),
+                ),
+              ),
+            ),
+          releaseServerLease: () => Effect.void,
+          executeQuietInstall: (mode) =>
+            Ref.update(installs, (list) => [...list, mode]).pipe(Effect.as(true)),
+          publishStatus: () => Effect.void,
+          getDetachedBackendVersion: Effect.succeed(null),
+          rolloverDetachedBackend: Effect.succeed(false),
+        });
+
+        yield* controller.evaluate;
+        assert.deepEqual(yield* Ref.get(probeInputs), [
+          {
+            targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+            allowUiOnlyDetach: true,
+          },
+        ]);
+        assert.deepEqual(yield* Ref.get(installs), ["ui-only"]);
+      }),
+    ),
   );
 });
 

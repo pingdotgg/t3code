@@ -50,7 +50,7 @@ export interface QuietRelaunchPlanInput {
   readonly serverDecision: Option.Option<DesktopTelemetryQuietRestartProbeResult>;
   readonly hasLocalBackend: boolean;
   readonly allowUiOnlyDetach: boolean;
-  readonly targetProtocolVersion: number;
+  readonly targetProtocolVersion: number | null;
 }
 
 export type QuietRelaunchPlan =
@@ -111,7 +111,9 @@ export function resolveDesktopQuietRelaunchPlan(input: QuietRelaunchPlanInput): 
   if (
     tunnelBlockers.length === 0 &&
     input.allowUiOnlyDetach &&
+    input.targetProtocolVersion !== null &&
     server.serverProtocolVersion === input.targetProtocolVersion &&
+    server.admitted &&
     server.mode === "ui-only"
   ) {
     return {
@@ -135,6 +137,7 @@ export interface QuietRelaunchControllerDeps {
   readonly hasLocalBackend: Effect.Effect<boolean>;
   readonly getAutomationMode: Effect.Effect<DesktopUpdateAutomationMode>;
   readonly getDownloadedVersion: Effect.Effect<string | null>;
+  readonly getDownloadedProtocolVersion: Effect.Effect<number | null>;
   readonly isManualArmed: Effect.Effect<boolean>;
   readonly probeServer: (input: {
     readonly requestId: string;
@@ -152,7 +155,6 @@ export interface QuietRelaunchControllerDeps {
   readonly getDetachedBackendVersion: Effect.Effect<string | null>;
   readonly rolloverDetachedBackend: Effect.Effect<boolean>;
   readonly allowUiOnlyDetach?: boolean;
-  readonly targetProtocolVersion?: number;
 }
 
 export interface QuietRelaunchController {
@@ -173,7 +175,6 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
     const settleHandle = yield* FiberHandle.make<void>();
     const settleDelay = deps.settleDelay ?? settleDelayForState;
     const allowUiOnlyDetach = deps.allowUiOnlyDetach ?? true;
-    const targetProtocolVersion = deps.targetProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION;
     const probeCounter = yield* Ref.make(0);
 
     const publishState = (input: {
@@ -193,17 +194,24 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
       });
 
     const evaluate: Effect.Effect<void> = Effect.gen(function* () {
-      const [automation, downloadedVersion, manualArmed, occluded, detachedBackendVersion] =
-        yield* Effect.all(
-          [
-            deps.getAutomationMode,
-            deps.getDownloadedVersion,
-            deps.isManualArmed,
-            deps.isOccluded,
-            deps.getDetachedBackendVersion,
-          ],
-          { concurrency: "unbounded" },
-        );
+      const [
+        automation,
+        downloadedVersion,
+        downloadedProtocolVersion,
+        manualArmed,
+        occluded,
+        detachedBackendVersion,
+      ] = yield* Effect.all(
+        [
+          deps.getAutomationMode,
+          deps.getDownloadedVersion,
+          deps.getDownloadedProtocolVersion,
+          deps.isManualArmed,
+          deps.isOccluded,
+          deps.getDetachedBackendVersion,
+        ],
+        { concurrency: "unbounded" },
+      );
 
       const armed =
         downloadedVersion !== null && (automation === "install-when-idle" || manualArmed);
@@ -237,13 +245,14 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
 
       const seq = yield* Ref.updateAndGet(probeCounter, (n) => n + 1);
       const requestId = `quiet-relaunch-${seq}`;
+      const probeAllowUiOnlyDetach = allowUiOnlyDetach && downloadedProtocolVersion !== null;
       yield* Effect.gen(function* () {
         const serverDecision = hasLocalBackend
           ? yield* deps.probeServer({
               requestId,
               targetVersion: downloadedVersion,
-              targetProtocolVersion,
-              allowUiOnlyDetach,
+              targetProtocolVersion: downloadedProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
+              allowUiOnlyDetach: probeAllowUiOnlyDetach,
             })
           : Option.none<DesktopTelemetryQuietRestartProbeResult>();
 
@@ -255,7 +264,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
           serverDecision,
           hasLocalBackend,
           allowUiOnlyDetach,
-          targetProtocolVersion,
+          targetProtocolVersion: downloadedProtocolVersion,
         });
 
         if (plan.kind === "defer") {
@@ -586,6 +595,7 @@ export const listen: Effect.Effect<
     getDownloadedVersion: updates.getState.pipe(
       Effect.map((state) => (state.status === "downloaded" ? state.downloadedVersion : null)),
     ),
+    getDownloadedProtocolVersion: updates.getDownloadedProtocolVersion,
     isManualArmed: updates.isQuietRelaunchArmed,
     probeServer,
     releaseServerLease: (requestId) =>
@@ -618,7 +628,6 @@ export const listen: Effect.Effect<
     ),
     rolloverDetachedBackend,
     allowUiOnlyDetach: environment.platform !== "win32",
-    targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
   });
 
   // Attach visibility listeners to existing and future Electron BrowserWindows.
