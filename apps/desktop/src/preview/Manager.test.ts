@@ -694,6 +694,7 @@ describe("PreviewManager", () => {
                 attach: () => {},
                 detach: () => {},
                 setShown: () => {},
+                isShown: () => true,
                 setRecording: () => undefined,
                 setCaptureDrawn: () => {},
                 loadFailed: () => {},
@@ -2055,6 +2056,33 @@ describe("PreviewManager", () => {
       } as never,
     };
   };
+
+  effectIt.effect(
+    "mutes a hidden server tab and keeps the user's own mute when it shows again",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const guest = makeAudioWebContents(42);
+          fromId.mockReturnValue(guest.wc);
+          yield* manager.createTab("tab_1", {
+            serverTab: { threadId: "thread-1", tabId: "server-tab-1" },
+          });
+          yield* manager.registerWebview("tab_1", 42);
+
+          yield* manager.setShown("tab_1", true);
+          expect(guest.setAudioMuted).toHaveBeenLastCalledWith(false);
+          yield* manager.setShown("tab_1", false);
+          expect(guest.setAudioMuted).toHaveBeenLastCalledWith(true);
+          yield* manager.setShown("tab_1", true);
+          expect(guest.setAudioMuted).toHaveBeenLastCalledWith(false);
+
+          yield* manager.setAudioMuted("tab_1", true);
+          yield* manager.setShown("tab_1", false);
+          yield* manager.setShown("tab_1", true);
+          expect(guest.setAudioMuted).toHaveBeenLastCalledWith(true);
+        }),
+      ),
+  );
 
   effectIt.effect("reconciles audibility that changed while the guest attached", () =>
     withManager((manager) =>

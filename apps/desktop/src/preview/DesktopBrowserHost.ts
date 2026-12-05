@@ -243,6 +243,7 @@ export class DesktopBrowserHost extends Context.Service<
     readonly attach: (key: DesktopBrowserTabKey, debuggee: DesktopBrowserTabDebugger) => void;
     readonly detach: (key: DesktopBrowserTabKey) => void;
     readonly loadFailed: (key: DesktopBrowserTabKey, failure: PreviewAutomationLoadError) => void;
+    readonly isShown: (key: DesktopBrowserTabKey) => boolean;
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
     readonly setRecording: (key: DesktopBrowserTabKey, recording: boolean) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
@@ -299,6 +300,7 @@ export const make = Effect.gen(function* () {
   // and the server forgets these on detach, for example while DevTools holds the debugger.
   const shownTabs = new Map<string, boolean>();
   const recordingTabs = new Set<string>();
+  const isShown = (key: DesktopBrowserTabKey) => shownTabs.get(keyOf(key)) === true;
   const drawnTabs = new Set<string>();
   const drawWaiters = new Map<string, Set<() => void>>();
   const emit = (event: DesktopBrowserEventType) => runFork(PubSub.publish(outbox, event));
@@ -631,7 +633,7 @@ export const make = Effect.gen(function* () {
     const routeKeys = routeKeysToFrame(debuggee, tab.frameSessions, watchFrameDetach(tab));
     // Read when the pointer queue reaches the event: a guest the window shows routes its own input.
     const routeMouse: PointerRoute = (params) =>
-      shownTabs.get(keyOf(tab.key)) === true ? Promise.resolve(null) : routeHidden(params);
+      isShown(tab.key) ? Promise.resolve(null) : routeHidden(params);
     // The annotation overlay lives in the guest and takes any input sent there as the
     // person's at this window, so relayed input waits until they finish.
     const annotated = (method: string) =>
@@ -1194,6 +1196,7 @@ export const make = Effect.gen(function* () {
     attach,
     detach,
     loadFailed,
+    isShown,
     setShown,
     setRecording,
     setCaptureDrawn,
