@@ -115,6 +115,7 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftId,
+  type PersistedComposerImageAttachment,
   composerFileNeedsReattach,
   composerDraftHasUserContent,
   composerTargetKey,
@@ -151,7 +152,7 @@ import {
   readComposerImageBytes,
   clipboardImageNotReady,
 } from "./composerAttachmentFiles";
-import { prepareImageForAttachment } from "../../lib/imageCompression";
+import { prepareImageForAttachment, readFileAsDataUrl } from "../../lib/imageCompression";
 import {
   releaseAttachmentUpload,
   releaseDraftAttachment,
@@ -1548,18 +1549,36 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const copyComposerSnapshotStable = useStableCallback(copyComposerSnapshot);
   const saveComposerImageEdit = async (imageId: string, file: File) => {
     if (questionAttachmentTarget && activePendingIsResponding) return null;
+    const target = attachmentDraftTarget;
+    const existing = getComposerDraft(target)?.images.find((image) => image.id === imageId);
+    if (!existing) return null;
     const prepared = await prepareImageForAttachment(
       file,
       PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
     ).catch(() => null);
     if (!prepared?.ok) return null;
     await readComposerImageBytes(prepared.file);
-    // The edited bytes replace the old ones under the same id, so its finished upload is stale.
+    const dataUrl = await readFileAsDataUrl(prepared.file).catch(() => null);
+    if (!dataUrl) return null;
+    const persisted: PersistedComposerImageAttachment = {
+      id: imageId,
+      name: prepared.file.name,
+      mimeType: prepared.file.type,
+      sizeBytes: prepared.file.size,
+      dataUrl,
+      ...(existing.source ? { source: existing.source } : {}),
+    };
+    if (
+      !replaceComposerDraftImageFile(target, imageId, prepared.file, {
+        persisted,
+        expectedFile: existing.file,
+      })
+    ) {
+      return null;
+    }
+    // The edited bytes replaced the old ones under the same id, so its finished upload is stale.
     releaseAttachmentUpload(imageId);
-    if (!replaceComposerDraftImageFile(attachmentDraftTarget, imageId, prepared.file)) return null;
-    const stored = getComposerDraft(attachmentDraftTarget)?.images.find(
-      (image) => image.id === imageId,
-    );
+    const stored = getComposerDraft(target)?.images.find((image) => image.id === imageId);
     return stored ? { src: stored.previewUrl, file: stored.file } : null;
   };
   const saveComposerImageEditStable = useStableCallback(saveComposerImageEdit);
@@ -1753,12 +1772,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         getComposerDraft(attachmentDraftTarget)?.persistedAttachments ?? [];
       try {
         const currentPersistedAttachments = getPersistedAttachmentsForThread();
+        const encodedFilesById = new Map(composerImages.map((image) => [image.id, image.file]));
         const serialized = await serializeComposerImages(
           composerImages,
           currentPersistedAttachments,
         );
         if (cancelled) return;
-        syncComposerDraftPersistedAttachments(attachmentDraftTarget, serialized);
+        const liveImagesById = new Map(
+          (getComposerDraft(attachmentDraftTarget)?.images ?? []).map((image) => [
+            image.id,
+            image.file,
+          ]),
+        );
+        const freshSerialized = serialized.filter(
+          (attachment) => liveImagesById.get(attachment.id) === encodedFilesById.get(attachment.id),
+        );
+        syncComposerDraftPersistedAttachments(attachmentDraftTarget, freshSerialized);
       } catch {
         const currentImageIds = new Set(composerImages.map((image) => image.id));
         const fallbackPersistedAttachments = getPersistedAttachmentsForThread();

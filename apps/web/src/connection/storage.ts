@@ -349,6 +349,56 @@ function removeDatabaseValueOnConnection(
   }).pipe(Effect.withSpan("web.connectionStorage.removeDatabaseValue"));
 }
 
+function removeDatabaseValueIfEqualOnConnection(
+  database: IDBDatabase,
+  storeName: string,
+  key: IDBValidKey,
+  expected: string,
+) {
+  return Effect.callback<void, ConnectionTransientError>((resume) => {
+    let settled = false;
+    const finish = (effect: Effect.Effect<void, ConnectionTransientError>) => {
+      if (settled) return;
+      settled = true;
+      resume(effect);
+    };
+    try {
+      const transaction = database.transaction(storeName, "readwrite");
+      transaction.addEventListener("abort", () => {
+        finish(
+          Effect.fail(
+            catalogError("remove", transaction.error ?? m(msg("Unknown IndexedDB remove error"))),
+          ),
+        );
+      });
+      transaction.addEventListener("complete", () => {
+        finish(Effect.void);
+      });
+      const store = transaction.objectStore(storeName);
+      const request = store.get(key);
+      request.addEventListener("error", () => {
+        finish(
+          Effect.fail(
+            catalogError("remove", request.error ?? m(msg("Unknown IndexedDB remove error"))),
+          ),
+        );
+      });
+      request.addEventListener("success", () => {
+        if (request.result !== expected) {
+          return;
+        }
+        try {
+          store.delete(key);
+        } catch (cause) {
+          finish(Effect.fail(catalogError("remove", cause)));
+        }
+      });
+    } catch (cause) {
+      finish(Effect.fail(catalogError("remove", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.removeDatabaseValueIfEqual"));
+}
+
 function removeDatabaseValuesInRangeOnConnection(
   database: IDBDatabase,
   storeName: string,
@@ -482,6 +532,17 @@ function writeDatabaseValue(
 function removeDatabaseValue(database: DatabaseHandle, storeName: string, key: IDBValidKey) {
   return withDatabase(database, (opened) =>
     removeDatabaseValueOnConnection(opened, storeName, key),
+  );
+}
+
+function removeDatabaseValueIfEqual(
+  database: DatabaseHandle,
+  storeName: string,
+  key: IDBValidKey,
+  expected: string,
+) {
+  return withDatabase(database, (opened) =>
+    removeDatabaseValueIfEqualOnConnection(opened, storeName, key, expected),
   );
 }
 
@@ -913,7 +974,7 @@ export const layer = Layer.effectContext(
                     : Option.none(),
                 ),
               ),
-              removeDatabaseValue(database, SHELL_STORE_NAME, environmentId),
+              removeDatabaseValueIfEqual(database, SHELL_STORE_NAME, environmentId, raw),
             );
           }),
           Effect.mapError((cause) => persistenceError("load-shell", cause)),
@@ -994,10 +1055,11 @@ export const layer = Layer.effectContext(
                       : Option.none(),
                   ),
                 ),
-                removeDatabaseValue(
+                removeDatabaseValueIfEqual(
                   database,
                   THREAD_STORE_NAME,
                   threadCacheKey(environmentId, threadId),
+                  raw,
                 ),
               );
             }),

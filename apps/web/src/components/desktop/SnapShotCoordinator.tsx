@@ -218,7 +218,13 @@ export async function deliverSnapShot(
     source,
   };
   await store.appendPersistedAttachments(target, [image], [persisted]);
-  if (!store.getComposerDraft(target)?.persistedAttachments.some(({ id }) => id === capture.id)) {
+  if (
+    !store
+      .getComposerDraft(target)
+      ?.persistedAttachments.some(
+        (record) => record.id === capture.id && record.dataUrl === persisted.dataUrl,
+      )
+  ) {
     throw new Error(m(msg("The captured window could not be saved to the draft.")));
   }
 
