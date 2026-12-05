@@ -161,9 +161,11 @@ export function BotsHeader(props: {
   const { section } = props;
   const gt = useGT();
   const label = gt({ context: "sidebar section" })`Bots`;
+  // The eye shows what the section shows now: open when every bot is listed, crossed out while quiet
+  // bots are hidden. The tooltip names that state and what a click does.
   const showAllLabel = section.showAll
-    ? gt({ context: "sidebar bots section" })`Hide quiet bots`
-    : gt({ context: "sidebar bots section" })`Show all bots`;
+    ? gt({ context: "sidebar bots section" })`Showing all bots. Click to hide quiet ones`
+    : gt({ context: "sidebar bots section" })`Quiet bots hidden. Click to show all`;
   const mapLabel = gt({ context: "sidebar bots section" })`Open the bots map`;
   const sessionLabel = gt({ context: "sidebar bots section" })`Start /here with every bot`;
   const startSessions = useStartForkBotSessions();
@@ -254,7 +256,7 @@ export function BotsHeader(props: {
             />
           }
         >
-          {section.showAll ? <EyeOffIcon className="size-3" /> : <EyeIcon className="size-3" />}
+          {section.showAll ? <EyeIcon className="size-3" /> : <EyeOffIcon className="size-3" />}
         </TooltipTrigger>
         <TooltipPopup side="top">{showAllLabel}</TooltipPopup>
       </Tooltip>
@@ -511,8 +513,8 @@ function BotGroupRevealButton(props: {
   const gt = useGT();
   const { group } = props;
   const label = group.revealed
-    ? gt`Hide quiet bots in ${{ group: group.label }}`
-    : gt`Show all in ${{ group: group.label }}`;
+    ? gt`Showing all in ${{ group: group.label }}. Click to hide quiet ones`
+    : gt`Quiet bots in ${{ group: group.label }} hidden. Click to show all`;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -534,7 +536,7 @@ function BotGroupRevealButton(props: {
           />
         }
       >
-        {group.revealed ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
+        {group.revealed ? <EyeIcon className="size-3.5" /> : <EyeOffIcon className="size-3.5" />}
       </TooltipTrigger>
       <TooltipPopup side="top">{label}</TooltipPopup>
     </Tooltip>
@@ -583,7 +585,11 @@ export function BotGroupHeader(props: {
         <BotGroupRevealButton
           group={group}
           onToggle={props.onToggleReveal}
-          className="absolute inset-y-0.5 end-2 px-1 opacity-0 group-hover/bot-group:opacity-100 focus-visible:opacity-100"
+          // Shown on hover, and always while the group shows its quiet bots, so that state is never hidden.
+          className={cn(
+            "absolute inset-y-0.5 end-2 px-1 opacity-0 group-hover/bot-group:opacity-100 focus-visible:opacity-100",
+            group.revealed && "opacity-100",
+          )}
         />
       ) : null}
     </SortableSidebarMarker>
@@ -699,6 +705,9 @@ export function sidebarBotRow(
         <BotFailedStatus />
       ) : state === "working" ? (
         <Spinner size="xs" tone="muted" />
+      ) : group?.revealed ? (
+        // A lead whose group shows its quiet bots says so where the time sits; hover offers the toggle.
+        <EyeIcon aria-hidden className="size-3.5 text-muted-foreground" />
       ) : null,
     item,
     tooltipLine: <SidebarBotLastRun timestamp={lastRun} />,

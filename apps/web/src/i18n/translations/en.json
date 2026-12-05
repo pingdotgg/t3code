@@ -7701,8 +7701,8 @@
   "f8725d62bc72896d": "Switch tracks in About → Update track",
   "048a22fa4de22f96": "Update the desktop app on that machine to update this server.",
   "8e706a5da83d8c91": "Bots",
-  "be1a9677757c2b56": "Hide quiet bots",
-  "bad214bc0e98fd75": "Show all bots",
+  "89dcafaae296be07": "Showing all bots. Click to hide quiet ones",
+  "39045be30e342b1e": "Quiet bots hidden. Click to show all",
   "a5fe158d1e9cb647": "Open the bots map",
   "a09f3a8ce4cbd60b": "Start /here with every bot",
   "9650172f1e4995ca": ["Start /here with ", ["count"], " bots?"],
@@ -7739,8 +7739,8 @@
       }
     ]
   ],
-  "b92c4361acfc50c2": ["Hide quiet bots in ", ["group"]],
-  "50aa2ec4ff2264bc": ["Show all in ", ["group"]],
+  "32556d1297471cf7": ["Showing all in ", ["group"], ". Click to hide quiet ones"],
+  "1132d2b94a0973e9": ["Quiet bots in ", ["group"], " hidden. Click to show all"],
   "4cb546c7fcd2ea84": [
     "Last run ",
     {
