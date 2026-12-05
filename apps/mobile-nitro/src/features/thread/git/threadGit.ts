@@ -462,7 +462,7 @@ export function openThreadPullRequest(
 
 export function openExistingPullRequest(
   navigation: Navigation,
-  target: ThreadGitTarget,
+  target: Pick<ThreadGitTarget, "environmentId" | "projectId">,
   status: VcsStatusResult | null,
 ) {
   const term = termKind(status);

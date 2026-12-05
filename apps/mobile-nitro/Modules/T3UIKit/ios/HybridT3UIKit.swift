@@ -18,8 +18,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
 
   func presentSheet(
     content: any HybridViewControllerSpec, title: String, searchPlaceholder: String,
-    filters: [SheetFilter], onSearchTextChanged: any Callback<(String), Void>,
-    onFilterChanged: any Callback<(String, Bool), Void>, onDismiss: any Callback<(), Void>
+    onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>
   ) throws {
     guard let hybrid = content as? HybridViewController else {
       throw RuntimeError("presentSheet needs a nitro-ui-renderer ViewController")
@@ -27,15 +26,10 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     DispatchQueue.main.async { MainActor.assumeIsolated {
       let sheet = SheetController(
         root: hybrid.viewController, title: title, searchPlaceholder: searchPlaceholder,
-        filters: filters, onSearchTextChanged: onSearchTextChanged,
-        onFilterChanged: onFilterChanged, onDismiss: onDismiss)
+        onSearchTextChanged: onSearchTextChanged, onDismiss: onDismiss)
       Self.sheet = sheet
       sheet.present()
     } }
-  }
-
-  func setSheetFilters(filters: [SheetFilter]) throws {
-    DispatchQueue.main.async { MainActor.assumeIsolated { Self.sheet?.setFilters(filters) } }
   }
 
   func dismissSheet() throws {
@@ -624,8 +618,8 @@ private func topViewController() -> UIViewController? {
   return top
 }
 
-/// A page sheet around a Nitro view controller: system close button, search field and filter menu
-/// in the navigation bar (iOS 26 moves them into its toolbars), medium and large detents.
+/// A page sheet around a Nitro view controller: system close button and search field in the
+/// navigation bar (iOS 26 moves them into its toolbars), medium and large detents.
 @MainActor
 private final class SheetController: NSObject, UISearchResultsUpdating,
   UIAdaptivePresentationControllerDelegate
@@ -633,36 +627,27 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
   private let root: UIViewController
   private let navigation: UINavigationController
   private let search = UISearchController(searchResultsController: nil)
-  private let filterButton = UIBarButtonItem()
-  private var filters: [SheetFilter]
   private let onSearchTextChanged: any Callback<(String), Void>
-  private let onFilterChanged: any Callback<(String, Bool), Void>
   private let onDismiss: any Callback<(), Void>
+  /// The searchable picker: a rail and a list that scroll on their own, over pinned options.
+  private let hasIndependentLists: Bool
 
   init(
-    root: UIViewController, title: String, searchPlaceholder: String, filters: [SheetFilter],
-    onSearchTextChanged: any Callback<(String), Void>,
-    onFilterChanged: any Callback<(String, Bool), Void>, onDismiss: any Callback<(), Void>
+    root: UIViewController, title: String, searchPlaceholder: String,
+    onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>
   ) {
     self.root = root
     // A controller can sit in one navigation stack at a time; reopening reuses the content.
     root.navigationController?.setViewControllers([], animated: false)
     navigation = UINavigationController(rootViewController: root)
-    self.filters = filters
     self.onSearchTextChanged = onSearchTextChanged
-    self.onFilterChanged = onFilterChanged
     self.onDismiss = onDismiss
+    hasIndependentLists = !searchPlaceholder.isEmpty
     super.init()
     root.title = title
     root.navigationItem.leftBarButtonItem = UIBarButtonItem(
       systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.dismiss() })
-    // A sheet without a placeholder or filters (the thread's queue) has no search or filter menu.
-    if filters.isEmpty {
-      root.navigationItem.rightBarButtonItem = nil
-    } else {
-      filterButton.image = UIImage(systemName: "line.3.horizontal.decrease")
-      root.navigationItem.rightBarButtonItem = filterButton
-    }
+    // A sheet without a placeholder (the thread's queue) has no search field.
     if searchPlaceholder.isEmpty {
       root.navigationItem.searchController = nil
     } else {
@@ -675,17 +660,18 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     navigation.modalPresentationStyle = .pageSheet
     if let sheet = navigation.sheetPresentationController {
       let initialDetent: UISheetPresentationController.Detent =
-        searchPlaceholder.isEmpty
-        ? .medium()
-        : .custom(identifier: .init("pickerMedium")) { context in
-          min(max(context.maximumDetentValue * 0.64, 490), context.maximumDetentValue)
+        hasIndependentLists
+        // Tall enough for several models above the pinned options.
+        ? .custom(identifier: .init("pickerMedium")) { context in
+          min(max(context.maximumDetentValue * 0.8, 620), context.maximumDetentValue)
         }
+        : .medium()
       sheet.detents = [initialDetent, .large()]
       sheet.prefersGrabberVisible = true
-      sheet.prefersScrollingExpandsWhenScrolledToEdge = true
+      // A drag in either picker list scrolls it at once; only the grabber and the bar resize.
+      sheet.prefersScrollingExpandsWhenScrolledToEdge = !hasIndependentLists
     }
     navigation.presentationController?.delegate = self
-    setFilters(filters)
   }
 
   func present() {
@@ -722,22 +708,18 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
       scrollView.showsVerticalScrollIndicator = false
       scrollView.keyboardDismissMode = .onDrag
     }
+    // The picker fades both lists under the bar and the search field with one overlay of its
+    // own. UIKit's edge effects stop at each list's bounds, which leaves a seam between them.
+    if hasIndependentLists, #available(iOS 26.0, *) {
+      for scrollView in scrollViews {
+        scrollView.topEdgeEffect.isHidden = true
+        scrollView.bottomEdgeEffect.isHidden = true
+      }
+    }
   }
 
   func dismiss() {
     navigation.dismiss(animated: true) { [onDismiss] in onDismiss.callAndForget(()) }
-  }
-
-  func setFilters(_ next: [SheetFilter]) {
-    filters = next
-    filterButton.image = UIImage(
-      systemName: next.contains(where: \.on)
-        ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
-    filterButton.menu = UIMenu(children: next.map { filter in
-      UIAction(title: filter.title, state: filter.on ? .on : .off) { [weak self] _ in
-        self?.onFilterChanged.callAndForget((filter.id, !filter.on))
-      }
-    })
   }
 
   func updateSearchResults(for searchController: UISearchController) {

@@ -239,7 +239,7 @@ function withUnfinishedWorkflowRuns(
 }
 
 /** App logins have no profile page; guessed avatar URLs 404. */
-export function loginAvatarUrl(login: string, host: string): string | null {
+function loginAvatarUrl(login: string, host: string): string | null {
   return /^[a-z0-9][a-z0-9-]{0,38}$/iu.test(login) ? `https://${host}/${login}.png?size=80` : null;
 }
 
