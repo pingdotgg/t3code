@@ -62,6 +62,7 @@ import {
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
+import { withSettingsFileLock } from "./settingsFileLock.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
   readSecretFieldValues,
@@ -1010,6 +1011,16 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const lockSettingsFile = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      withSettingsFileLock(
+        settingsPath,
+        (cause) => new ServerSettingsError({ settingsPath, operation: "write-file", cause }),
+      ),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, pathService),
+    );
+
   const moveInlineSettingsSecrets = Effect.fn("serverSettings.moveInlineSettingsSecrets")(
     function* (settings: ServerSettings) {
       const pending: SettingsSecret[] = [];
@@ -1569,7 +1580,7 @@ const make = Effect.gen(function* () {
         );
         yield* emitChange(resolved);
         return resolved;
-      }),
+      }).pipe(lockSettingsFile),
     );
 
   const withSettingsSnapshot: ServerSettingsService["Service"]["withSettingsSnapshot"] = (use) =>
