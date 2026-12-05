@@ -33,11 +33,13 @@ import {
   type ListRenderers,
   renderRoot,
   Text,
+  useRootContext,
   View,
   ViewController,
 } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   defaultNewThreadModel,
@@ -218,6 +220,10 @@ type OptionsState = {
 
 const ActionsContext = createContext<React.RefObject<PickerActions> | null>(null);
 const OptionsContext = createContext<OptionsState | null>(null);
+/** How far the model list fades out above the pinned options. */
+const OPTIONS_FADE = 20;
+/** Below this much room (a phone in landscape) the options scroll at the end of the models. */
+const PINNED_OPTIONS_MIN_HEIGHT = 400;
 
 function RailItemView(props: RailRowMap["rail"]) {
   const theme = useTheme();
@@ -432,12 +438,11 @@ function OptionToggleRow(props: {
   );
 }
 
-function OptionsCardView() {
+function OptionsCardView(props: { readonly state: OptionsState; readonly bottomInset: number }) {
   const theme = useTheme();
   const m = useMessages();
   const actions = useContext(ActionsContext);
-  const state = useContext(OptionsContext);
-  if (state === null) return null;
+  const { state } = props;
 
   const hairline = themeColorWithAlpha(theme.foreground, theme.appearance === "dark" ? 0.1 : 0.08);
   const runtimeLabel = RUNTIME_MODE_CHOICES.find(
@@ -502,7 +507,15 @@ function OptionsCardView() {
   });
 
   return (
-    <View layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 18, paddingBottom: 12, gap: 6 }}>
+    <View
+      layout={{
+        paddingLeft: 10,
+        paddingRight: 10,
+        paddingTop: 10,
+        paddingBottom: 12 + props.bottomInset,
+        gap: 6,
+      }}
+    >
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 6 }}>
         <Text fontSize={13} fontWeight="semibold" color={theme.secondary}>
           {m(msg("Options"))}
@@ -543,8 +556,13 @@ const mainRenderers: ListRenderers<MainRowMap> = {
   header: ({ item }) => <SectionHeaderView {...item.data} />,
   model: ({ item }) => <ModelRowView {...item.data} />,
   empty: ({ item }) => <EmptyView message={item.data.message} />,
-  options: () => <OptionsCardView />,
+  options: () => <ListOptionsView />,
 };
+
+function ListOptionsView() {
+  const state = useContext(OptionsContext);
+  return state === null ? null : <OptionsCardView state={state} bottomInset={0} />;
+}
 
 function EmptyView(props: { readonly message: string }) {
   const theme = useTheme();
@@ -559,6 +577,7 @@ function ModelPickerContent() {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("top", "bottom", "left", "right");
+  const sheetSize = useViewControllerSize(useRootContext());
   const target = useAtomValue(targetAtom);
   const query = useAtomValue(queryAtom);
   const filters = useAtomValue(filtersAtom);
@@ -745,6 +764,8 @@ function ModelPickerContent() {
       .map((item) => `${item.id}=${String(getProviderOptionCurrentValue(item, selection) ?? "")}`)
       .join("|"),
   ].join("\0");
+  const pinsOptions =
+    !searching && sheetSize.height - insets.top - insets.bottom >= PINNED_OPTIONS_MIN_HEIGHT;
 
   const optionsState: OptionsState = {
     descriptors,
@@ -834,12 +855,8 @@ function ModelPickerContent() {
     }
   }
 
-  if (!searching) {
-    mainItems.push({
-      type: "options",
-      key: "options",
-      data: { signature: optionsSignature },
-    });
+  if (!searching && !pinsOptions) {
+    mainItems.push({ type: "options", key: "options", data: { signature: optionsSignature } });
   }
 
   useEffect(() => {
@@ -852,6 +869,10 @@ function ModelPickerContent() {
     theme.foreground,
     theme.appearance === "dark" ? 0.1 : 0.08,
   );
+
+  // One fade per edge across the whole sheet, in place of UIKit's per-list scroll edge effects:
+  // those end at each list's bounds, which shows as a seam at the divider when one list is scrolled.
+  const fadeIn = { start: { x: 0.5, y: 0 }, end: { x: 0.5, y: 1 } };
 
   return (
     <ActionsContext.Provider value={actionsRef}>
@@ -879,15 +900,73 @@ function ModelPickerContent() {
             layout={{ width: 1, marginTop: insets.top + 8, marginBottom: insets.bottom + 8 }}
             style={{ background: dividerColor }}
           />
+          {/* The models scroll in their own list; the options sit under it, outside any scroll view. */}
           <View layout={{ flex: 1 }}>
-            <List
-              dataSource={mainDataSource}
-              renderers={mainRenderers}
-              estimatedItemSize={50}
-              contentPadding={{ top: 6, bottom: 16, left: 0, right: 0 }}
-              layout={{ flex: 1 }}
-            />
+            <View layout={{ flex: 1 }}>
+              <List
+                dataSource={mainDataSource}
+                renderers={mainRenderers}
+                estimatedItemSize={50}
+                contentPadding={{
+                  top: 6,
+                  bottom: pinsOptions ? OPTIONS_FADE : 16,
+                  left: 0,
+                  right: 0,
+                }}
+                layout={{ flex: 1 }}
+              />
+              {pinsOptions ? (
+                <View
+                  isUserInteractionEnabled={false}
+                  layout={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: OPTIONS_FADE,
+                  }}
+                  style={{
+                    background: {
+                      type: "linear-gradient",
+                      colors: [theme.screenClear, theme.screen],
+                      ...fadeIn,
+                    },
+                  }}
+                />
+              ) : null}
+            </View>
+            {pinsOptions ? (
+              <OptionsCardView state={optionsState} bottomInset={insets.bottom} />
+            ) : null}
           </View>
+          {insets.top > 0 ? (
+            <View
+              isUserInteractionEnabled={false}
+              layout={{ position: "absolute", left: 0, right: 0, top: 0, height: insets.top }}
+              style={{
+                background: {
+                  type: "linear-gradient",
+                  colors: [theme.screen, theme.screenClear],
+                  locations: [0.4, 1],
+                  ...fadeIn,
+                },
+              }}
+            />
+          ) : null}
+          {insets.bottom > 0 ? (
+            <View
+              isUserInteractionEnabled={false}
+              layout={{ position: "absolute", left: 0, right: 0, bottom: 0, height: insets.bottom }}
+              style={{
+                background: {
+                  type: "linear-gradient",
+                  colors: [theme.screenClear, theme.screen],
+                  locations: [0, 0.8],
+                  ...fadeIn,
+                },
+              }}
+            />
+          ) : null}
         </View>
       </OptionsContext.Provider>
     </ActionsContext.Provider>

@@ -638,6 +638,8 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
   private let onSearchTextChanged: any Callback<(String), Void>
   private let onFilterChanged: any Callback<(String, Bool), Void>
   private let onDismiss: any Callback<(), Void>
+  /// The searchable picker: a rail and a list that scroll on their own, over pinned options.
+  private let hasIndependentLists: Bool
 
   init(
     root: UIViewController, title: String, searchPlaceholder: String, filters: [SheetFilter],
@@ -652,6 +654,7 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     self.onSearchTextChanged = onSearchTextChanged
     self.onFilterChanged = onFilterChanged
     self.onDismiss = onDismiss
+    hasIndependentLists = !searchPlaceholder.isEmpty
     super.init()
     root.title = title
     root.navigationItem.leftBarButtonItem = UIBarButtonItem(
@@ -675,14 +678,16 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     navigation.modalPresentationStyle = .pageSheet
     if let sheet = navigation.sheetPresentationController {
       let initialDetent: UISheetPresentationController.Detent =
-        searchPlaceholder.isEmpty
-        ? .medium()
-        : .custom(identifier: .init("pickerMedium")) { context in
-          min(max(context.maximumDetentValue * 0.64, 490), context.maximumDetentValue)
+        hasIndependentLists
+        // Tall enough for several models above the pinned options.
+        ? .custom(identifier: .init("pickerMedium")) { context in
+          min(max(context.maximumDetentValue * 0.8, 620), context.maximumDetentValue)
         }
+        : .medium()
       sheet.detents = [initialDetent, .large()]
       sheet.prefersGrabberVisible = true
-      sheet.prefersScrollingExpandsWhenScrolledToEdge = true
+      // A drag in either picker list scrolls it at once; only the grabber and the bar resize.
+      sheet.prefersScrollingExpandsWhenScrolledToEdge = !hasIndependentLists
     }
     navigation.presentationController?.delegate = self
     setFilters(filters)
@@ -721,6 +726,14 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     for scrollView in scrollViews where scrollView !== primary {
       scrollView.showsVerticalScrollIndicator = false
       scrollView.keyboardDismissMode = .onDrag
+    }
+    // The picker fades both lists under the bar and the search field with one overlay of its
+    // own. UIKit's edge effects stop at each list's bounds, which leaves a seam between them.
+    if hasIndependentLists, #available(iOS 26.0, *) {
+      for scrollView in scrollViews {
+        scrollView.topEdgeEffect.isHidden = true
+        scrollView.bottomEdgeEffect.isHidden = true
+      }
     }
   }
 
