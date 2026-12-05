@@ -94,12 +94,18 @@ export type MessageLinkMenuItemId =
   | "copy-link"
   | "copy-full-path"
   | "copy-relative-path"
-  | "open-file";
+  | "open-file"
+  | "save";
 
 /** apps/mobile's long-press menus for the links that are not plain web links. */
 export function messageLinkMenuItems(
   target: MessageLinkTarget,
-  file: { readonly fullPath: string | null; readonly relativePath: string | null } | null,
+  file: {
+    readonly fullPath: string | null;
+    readonly relativePath: string | null;
+    /** Whether the file is a kind the app can hand to the share sheet. */
+    readonly shareable?: boolean;
+  } | null,
 ): ReadonlyArray<MessageLinkMenuItemId> {
   switch (target.kind) {
     case "thread":
@@ -113,6 +119,7 @@ export function messageLinkMenuItems(
         ...(file?.fullPath ? (["copy-full-path"] as const) : []),
         ...(file?.relativePath ? (["copy-relative-path"] as const) : []),
         "open-file",
+        ...(file?.shareable ? (["save"] as const) : []),
       ];
     default:
       return [];

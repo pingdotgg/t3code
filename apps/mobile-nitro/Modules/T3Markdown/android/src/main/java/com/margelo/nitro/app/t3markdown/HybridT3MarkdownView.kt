@@ -99,6 +99,9 @@ private constructor(
 
   override var linkMenusJson: String = ""
 
+  // The text view already measures to its content when offered more width than it needs.
+  override var hugsContent: Boolean = false
+
   override var blockSlotsJson: String = ""
 
   override fun setOnLayoutInvalidated(listener: Callback<() -> Unit>?) {
