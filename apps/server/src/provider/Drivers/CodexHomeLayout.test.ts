@@ -200,6 +200,120 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
+    it.effect.skipIf(!symlinksSupported)(
+      "keeps remote plugin caches isolated per shadow home while sharing non-remote plugins",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowA = path.join(shadowRoot, "shadow-a");
+          const shadowB = path.join(shadowRoot, "shadow-b");
+          const shadowC = path.join(shadowRoot, "shadow-c");
+          const sharedRemoteBundle = path.join(
+            sharedHome,
+            "plugins",
+            "cache",
+            "openai-curated-remote",
+            "account-a-plugin",
+            "1.0.0",
+            "plugin.json",
+          );
+
+          yield* writeTextFile(sharedRemoteBundle, '{"name":"account-a-plugin"}\n');
+          yield* writeTextFile(
+            path.join(
+              sharedHome,
+              "plugins",
+              "cache",
+              "workspace-directory",
+              "ws",
+              "1.0.0",
+              "p.json",
+            ),
+            "{}\n",
+          );
+          yield* writeTextFile(
+            path.join(sharedHome, "plugins", "cache", "openai-bundled", "cua", "1.0.0", "p.json"),
+            "{}\n",
+          );
+          yield* writeTextFile(
+            path.join(sharedHome, "plugins", "cache", "openai-curated", "cur", "1.0.0", "p.json"),
+            "{}\n",
+          );
+          yield* writeTextFile(
+            path.join(sharedHome, "plugins", "data", "cua-openai-bundled", "state.json"),
+            "{}\n",
+          );
+
+          yield* fileSystem.makeDirectory(shadowA, { recursive: true });
+          yield* fileSystem.symlink(
+            path.join(sharedHome, "plugins"),
+            path.join(shadowA, "plugins"),
+          );
+          yield* writeTextFile(
+            path.join(shadowB, "plugins", "cache", "openai-curated", "local.json"),
+            '{"local":true}\n',
+          );
+          yield* writeTextFile(
+            path.join(shadowC, "plugins", "cache", "openai-bundled"),
+            "not-a-directory\n",
+          );
+
+          const layoutA = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowA }),
+          );
+          const layoutB = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowB }),
+          );
+          const layoutC = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowC }),
+          );
+
+          yield* Effect.all(
+            [materializeCodexShadowHome(layoutA), materializeCodexShadowHome(layoutA)],
+            { concurrency: "unbounded" },
+          );
+          yield* materializeCodexShadowHome(layoutB);
+
+          expect(
+            (yield* fileSystem.readLink(path.join(shadowA, "plugins")).pipe(Effect.result))._tag,
+          ).toBe("Failure");
+          expect(
+            yield* fileSystem.exists(
+              path.join(shadowA, "plugins", "cache", "openai-curated-remote"),
+            ),
+          ).toBe(false);
+          expect(
+            yield* fileSystem.exists(path.join(shadowA, "plugins", "cache", "workspace-directory")),
+          ).toBe(false);
+          expect(
+            yield* fileSystem.exists(
+              path.join(shadowB, "plugins", "cache", "openai-curated-remote"),
+            ),
+          ).toBe(false);
+          expect(yield* fileSystem.exists(sharedRemoteBundle)).toBe(true);
+          expect(
+            yield* fileSystem.readLink(path.join(shadowA, "plugins", "cache", "openai-bundled")),
+          ).toBe(path.join(sharedHome, "plugins", "cache", "openai-bundled"));
+          expect(
+            yield* fileSystem.readLink(path.join(shadowB, "plugins", "cache", "openai-bundled")),
+          ).toBe(path.join(sharedHome, "plugins", "cache", "openai-bundled"));
+          expect(yield* fileSystem.readLink(path.join(shadowA, "plugins", "data"))).toBe(
+            path.join(sharedHome, "plugins", "data"),
+          );
+          expect(
+            (yield* fileSystem
+              .readLink(path.join(shadowB, "plugins", "cache", "openai-curated"))
+              .pipe(Effect.result))._tag,
+          ).toBe("Failure");
+
+          const fileConflict = yield* materializeCodexShadowHome(layoutC).pipe(Effect.flip);
+          expect(fileConflict).toBeInstanceOf(CodexShadowHomeEntryConflictError);
+        }),
+    );
+
     it.effect("rejects shadow homes that point at the shared home", () =>
       Effect.gen(function* () {
         const sharedHome = yield* makeTempDir("t3code-codex-shared-");

@@ -7,6 +7,7 @@ import * as PlatformError from "effect/PlatformError";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { withWorkspaceLease } from "../../workspace/workspaceLease.ts";
 
 export interface CodexHomeLayout {
   readonly mode: "direct" | "authOverlay";
@@ -22,12 +23,22 @@ const KNOWN_SHARED_DIRECTORIES = [
   "shell_snapshots",
   "worktrees",
   "skills",
-  "plugins",
   "cache",
   "logs",
   "mcp-oauth-locks",
   "thread-writer-locks",
 ] as const;
+
+const PLUGINS_DIR = "plugins";
+// Codex syncs and evicts these remote plugin marketplaces per account.
+const REMOTE_PLUGIN_CACHE_MARKETPLACES = new Set([
+  "openai-curated-remote",
+  "created-by-me-remote",
+  "workspace-directory",
+  "workspace-shared-with-me",
+  "workspace-shared-with-me-private",
+  "workspace-shared-with-me-unlisted",
+]);
 
 // auth.lock guards the shadow home's private auth.json.
 const PRIVATE_ENTRY_NAMES = new Set(["auth.json", "auth.lock", "models_cache.json"]);
@@ -103,7 +114,14 @@ export class CodexShadowHomeFileSystemError extends Schema.TaggedError<CodexShad
   "CodexShadowHomeFileSystemError",
   {
     ...CodexShadowHomeContext,
-    operation: Schema.Literals(["readLink", "makeDirectory", "readDirectory", "remove", "symlink"]),
+    operation: Schema.Literals([
+      "readLink",
+      "makeDirectory",
+      "readDirectory",
+      "remove",
+      "stat",
+      "symlink",
+    ]),
     path: Schema.String,
     targetPath: Schema.optional(Schema.String),
     entryName: Schema.optional(Schema.String),
@@ -247,6 +265,7 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string;
   readonly entryName: string;
+  readonly allowExistingDirectory?: boolean;
 }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
   const path = yield* Path.Path;
   const target = path.join(input.sharedHomePath, input.entryName);
@@ -272,6 +291,25 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   );
 
   if (state._tag === "NotSymlink") {
+    if (input.allowExistingDirectory) {
+      const isDirectory = yield* input.fileSystem.stat(link).pipe(
+        Effect.map((info) => info.type === "Directory"),
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            cause.reason._tag === "NotFound"
+              ? Effect.succeed(false)
+              : new CodexShadowHomeFileSystemError({
+                  sharedHomePath: input.sharedHomePath,
+                  effectiveHomePath: input.effectiveHomePath,
+                  operation: "stat",
+                  path: link,
+                  entryName: input.entryName,
+                  cause,
+                }),
+        }),
+      );
+      if (isDirectory) return;
+    }
     if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {
       return yield* new CodexShadowHomeEntryConflictError({
         sharedHomePath: input.sharedHomePath,
@@ -370,7 +408,7 @@ const ensureShadowAuthIsPrivate = Effect.fn("CodexHomeLayout.ensureShadowAuthIsP
   },
 );
 
-export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome")(function* (
+const materializeCodexShadowHomeUnlocked = Effect.fn("materializeCodexShadowHome")(function* (
   layout: CodexHomeLayout,
 ) {
   if (layout.mode !== "authOverlay") return;
@@ -411,8 +449,12 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     { concurrency: "unbounded" },
   );
 
-  const readDirectoryEntries = (directoryPath: string) =>
+  const readDirectoryEntries = (directoryPath: string, allowMissing = false) =>
     fileSystem.readDirectory(directoryPath).pipe(
+      Effect.catchIf(
+        (cause) => allowMissing && cause.reason._tag === "NotFound",
+        () => Effect.succeed<readonly string[]>([]),
+      ),
       Effect.catchTags({
         PlatformError: (cause) =>
           new CodexShadowHomeFileSystemError({
@@ -431,7 +473,11 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   );
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
   for (const entryName of sharedEntryNames) {
-    if (!isPrivateEntryName(entryName) && !SHADOW_LOCAL_ENTRY_NAMES.has(entryName)) {
+    if (
+      entryName !== PLUGINS_DIR &&
+      !isPrivateEntryName(entryName) &&
+      !SHADOW_LOCAL_ENTRY_NAMES.has(entryName)
+    ) {
       entries.add(entryName);
     }
   }
@@ -466,12 +512,55 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     { discard: true },
   );
 
+  const pluginsCacheRelPath = path.join(PLUGINS_DIR, "cache");
+  const pluginsCtx = { fileSystem, sharedHomePath: layout.sharedHomePath, effectiveHomePath };
+  // Unlink a legacy shared plugins symlink before creating shadow-local children.
+  yield* removePrivateSymlink({ ...pluginsCtx, entryName: PLUGINS_DIR });
+
+  const [sharedPluginEntries, sharedCacheEntries] = yield* Effect.all(
+    [
+      readDirectoryEntries(path.join(layout.sharedHomePath, PLUGINS_DIR), true),
+      readDirectoryEntries(path.join(layout.sharedHomePath, pluginsCacheRelPath), true),
+    ],
+    { concurrency: "unbounded" },
+  );
+  const shareable = (names: readonly string[], skip: (name: string) => boolean) =>
+    names.filter((name) => !SHADOW_LOCAL_ENTRY_NAMES.has(name) && !skip(name));
+  for (const [relDir, names] of [
+    [PLUGINS_DIR, shareable(sharedPluginEntries, (name) => name === "cache")],
+    [
+      pluginsCacheRelPath,
+      shareable(sharedCacheEntries, (name) => REMOTE_PLUGIN_CACHE_MARKETPLACES.has(name)),
+    ],
+  ] as const) {
+    if (names.length === 0) continue;
+    yield* makeDirectory(path.join(effectiveHomePath, relDir));
+    yield* Effect.forEach(
+      names,
+      (name) =>
+        ensureSymlink({
+          ...pluginsCtx,
+          entryName: path.join(relDir, name),
+          allowExistingDirectory: true,
+        }),
+      { discard: true },
+    );
+  }
+
   yield* ensureShadowAuthIsPrivate({
     fileSystem,
     sharedHomePath: layout.sharedHomePath,
     effectiveHomePath,
   });
 });
+
+export const materializeCodexShadowHome = (layout: CodexHomeLayout) =>
+  layout.mode === "authOverlay" && layout.effectiveHomePath
+    ? withWorkspaceLease(
+        `codex-shadow-home:${layout.effectiveHomePath}`,
+        materializeCodexShadowHomeUnlocked(layout),
+      )
+    : materializeCodexShadowHomeUnlocked(layout);
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {
   return {
