@@ -17,6 +17,7 @@ import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   mergePathEntries,
+  npmNodeShimScript,
   resolveSpawnCommand,
   SpawnExecutableResolution,
 } from "@t3tools/shared/shell";
@@ -2045,24 +2046,38 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
-  const validateLocalExecutable = (command: string) =>
-    platform === "win32" && /\.(?:cmd|bat)$/iu.test(command)
-      ? Effect.fail(
-          new AcpRegistryError({
-            reason: "runner_unavailable",
-            detail:
-              "Local ACP commands launch without a shell. For a Windows batch wrapper, configure the underlying executable (for example node.exe) and pass the script path as an argument.",
-          }),
-        )
-      : Effect.void;
+  // Local commands launch without a shell, so npm's node shim runs as node and its script.
+  const resolveLocalLaunch = Effect.fn("AcpRegistryCatalog.resolveLocalLaunch")(function* (
+    command: string,
+    environment: NodeJS.ProcessEnv,
+  ) {
+    if (platform !== "win32" || !/\.(?:cmd|bat)$/iu.test(command)) {
+      return { command, args: [] as ReadonlyArray<string> };
+    }
+    // The child runs in the workspace, so a relative shim must not leave a relative script path.
+    const shim = npmNodeShimScript(path.resolve(command));
+    const node =
+      shim === undefined
+        ? undefined
+        : (shim.bundledNode ?? (yield* resolveExecutable("node", environment)));
+    if (shim === undefined || node === undefined) {
+      return yield* new AcpRegistryError({
+        reason: "runner_unavailable",
+        detail:
+          "Local ACP commands launch without a shell. For a Windows batch wrapper, configure the underlying executable (for example node.exe) and pass the script path as an argument.",
+      });
+    }
+    return { command: node, args: [shim.script] };
+  });
 
   const inspect: AcpRegistryCatalog["Service"]["inspect"] = Effect.fn("AcpRegistryCatalog.inspect")(
     function* (settings, environment) {
       if (settings.source === "local") {
         const command = settings.commandPath.trim();
         if (!command) return { status: "unconfigured" } as const;
-        const executable = yield* resolveExecutable(command, environment ?? hostEnvironment);
-        if (executable !== undefined) yield* validateLocalExecutable(executable);
+        const env = environment ?? hostEnvironment;
+        const executable = yield* resolveExecutable(command, env);
+        if (executable !== undefined) yield* resolveLocalLaunch(executable, env);
         return executable === undefined
           ? ({
               status: "missing_runner",
@@ -2282,17 +2297,17 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             detail: "Local ACP executable is not available on this environment's PATH.",
           });
         }
-        yield* validateLocalExecutable(command);
-        const root = path.parse(command).root;
+        const launch = yield* resolveLocalLaunch(command, env);
+        const root = path.parse(launch.command).root;
         // Resolve only the base so symlink/.. segments keep filesystem semantics.
-        const absoluteCommand = path.isAbsolute(command)
-          ? command
-          : `${path.resolve(root)}${path.sep}${command.slice(root.length)}`;
+        const absoluteCommand = path.isAbsolute(launch.command)
+          ? launch.command
+          : `${path.resolve(root)}${path.sep}${launch.command.slice(root.length)}`;
         return {
           distribution: "local",
           spawn: {
             command: absoluteCommand,
-            args: settings.commandArgs,
+            args: [...launch.args, ...settings.commandArgs],
             cwd,
             env,
             shell: false,
