@@ -166,6 +166,55 @@ describe("durable snapshot delivery", () => {
       }
     },
   );
+
+  it("acknowledges a retried capture without overwriting a saved edit", async () => {
+    using _env = setup();
+    const target = scopeThreadRef(environmentId, ThreadId.make("edited-retry-thread"));
+    const capture = {
+      id: "12345678-1234-1234-1234-123456789def",
+      name: "window.png",
+      mimeType: "image/png" as const,
+      sizeBytes: 3,
+      dataUrl: "data:image/png;base64,AQID",
+      source: {
+        kind: "snap-shot" as const,
+        capturedAt: "2026-09-01T00:00:00.000Z",
+        appName: "Editor",
+        windowTitle: "main.ts",
+      },
+    };
+    const acknowledgeSnapShot = vi
+      .fn<DesktopBridge["acknowledgeSnapShot"]>()
+      .mockRejectedValueOnce(new Error("ack interrupted"))
+      .mockResolvedValueOnce(undefined);
+    const bridge = {
+      readSnapShot: async () => capture,
+      acknowledgeSnapShot,
+    } as unknown as DesktopBridge;
+
+    await expect(deliverSnapShot(bridge, capture, () => target)).rejects.toThrow("ack interrupted");
+
+    const store = useComposerDraftStore.getState();
+    const editedFile = new File([new Uint8Array([9, 8, 7, 6])], "window.png", {
+      type: "image/png",
+    });
+    const editedPersisted = {
+      ...capture,
+      sizeBytes: editedFile.size,
+      dataUrl: "data:image/png;base64,CQgHBg==",
+    };
+    expect(
+      store.replaceImageFile(target, capture.id, editedFile, { persisted: editedPersisted }),
+    ).toBe(true);
+
+    await deliverSnapShot(bridge, capture, () => target);
+
+    expect(acknowledgeSnapShot).toHaveBeenCalledTimes(2);
+    const draft = useComposerDraftStore.getState().getComposerDraft(target);
+    expect(draft?.images).toHaveLength(1);
+    expect(draft?.images[0]?.file).toBe(editedFile);
+    expect(draft?.persistedAttachments).toEqual([editedPersisted]);
+  });
 });
 
 describe("snapshot destination ownership", () => {

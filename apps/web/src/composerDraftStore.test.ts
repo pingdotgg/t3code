@@ -354,6 +354,78 @@ describe("composerDraftStore addImages", () => {
       vi.resetModules();
     }
   });
+
+  it("saves overlapping appendPersistedAttachments calls and moves saved photos within a one-copy quota", async () => {
+    for (const scenario of ["overlap", "move"] as const) {
+      const backing = createMemoryStorage();
+      let rejected = 0;
+      const quotaStorage = {
+        getItem: (key: string) => backing.getItem(key),
+        removeItem: (key: string) => backing.removeItem(key),
+        setItem: (key: string, value: string) => {
+          const copies = value.split("AQEBAQ==").length - 1;
+          if (scenario === "move" && copies > 1) {
+            rejected += 1;
+            throw new DOMException("Quota exceeded", "QuotaExceededError");
+          }
+          backing.setItem(key, value);
+        },
+      };
+      vi.stubGlobal("localStorage", quotaStorage);
+      vi.useFakeTimers();
+      vi.resetModules();
+      try {
+        const draftModule = await import("./composerDraftStore");
+        const { moveDraftAttachments, questionAttachmentDraftId } =
+          await import("./questionAttachments");
+        const store = draftModule.useComposerDraftStore.getState();
+        const first = makeImage({ id: "a", name: "a.png", previewUrl: "blob:a" });
+        const second = makeImage({
+          id: "b",
+          name: "b.png",
+          previewUrl: "blob:b",
+          lastModified: 200,
+        });
+        const persistedRecord = (image: ReturnType<typeof makeImage>) => ({
+          id: image.id,
+          name: image.name,
+          mimeType: image.mimeType,
+          sizeBytes: image.sizeBytes,
+          dataUrl: "data:image/png;base64,AQEBAQ==",
+        });
+        if (scenario === "overlap") {
+          store.addImages(threadRef, [first, second]);
+          await Promise.all([
+            store.appendPersistedAttachments(threadRef, [first], [persistedRecord(first)]),
+            store.appendPersistedAttachments(threadRef, [second], [persistedRecord(second)]),
+          ]);
+        } else {
+          const from = questionAttachmentDraftId(
+            threadRef.environmentId,
+            threadRef.threadId,
+            "req-1",
+            "q-1",
+          );
+          store.addImages(from, [first]);
+          await store.syncPersistedAttachments(from, [persistedRecord(first)]);
+          expect(backing.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toContain("AQEBAQ==");
+          moveDraftAttachments(from, threadRef);
+        }
+        await vi.advanceTimersByTimeAsync(1000);
+        const raw = (await backing.getItem(COMPOSER_DRAFT_STORAGE_KEY)) ?? "";
+        const draft = store.getComposerDraft(threadRef);
+        expect(rejected).toBe(0);
+        expect(draft?.persistedAttachments.map((item) => item.id)).toEqual(
+          scenario === "overlap" ? ["a", "b"] : ["a"],
+        );
+        expect(raw.split("AQEBAQ==").length - 1).toBe(scenario === "overlap" ? 2 : 1);
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+        vi.resetModules();
+      }
+    }
+  });
 });
 
 describe("composerDraftStore file attachments", () => {

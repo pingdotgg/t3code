@@ -782,12 +782,14 @@ interface ComposerDraftStoreState {
   syncPersistedAttachments: (
     threadRef: ComposerThreadTarget,
     attachments: PersistedComposerImageAttachment[],
+    options?: { readonly movedFrom?: ReadonlyArray<ComposerThreadTarget> },
   ) => Promise<void>;
   /** Saves records for the supplied images that the draft still owns after serialization. */
   appendPersistedAttachments: (
     threadRef: ComposerThreadTarget,
     images: ReadonlyArray<ComposerImageAttachment>,
     attachments: ReadonlyArray<PersistedComposerImageAttachment>,
+    options?: { readonly movedFrom?: ReadonlyArray<ComposerThreadTarget> },
   ) => Promise<void>;
   clearComposerContent: (threadRef: ComposerThreadTarget) => void;
   /** Clears text and attachments, preserving terminal/element contexts, preview annotations, and review comments. */
@@ -4570,7 +4572,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
-        syncPersistedAttachments: async (threadRef, attachments) => {
+        syncPersistedAttachments: async (threadRef, attachments, options) => {
           const initialState = get();
           const threadKey = resolveComposerDraftKey(initialState, threadRef);
           if (!threadKey) {
@@ -4600,11 +4602,34 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           } else {
             proposedDraftsByThreadKey[threadKey] = proposedDraft;
           }
+          const movedFromKeys: string[] = [];
+          for (const sourceTarget of options?.movedFrom ?? []) {
+            const sourceKey = resolveComposerDraftKey(initialState, sourceTarget);
+            if (!sourceKey || sourceKey === threadKey || movedFromKeys.includes(sourceKey)) {
+              continue;
+            }
+            const sourceDraft = proposedDraftsByThreadKey[sourceKey];
+            if (!sourceDraft) continue;
+            const remainingPersisted = sourceDraft.persistedAttachments.filter(
+              (attachment) => !proposedById.has(attachment.id),
+            );
+            if (remainingPersisted.length === sourceDraft.persistedAttachments.length) continue;
+            movedFromKeys.push(sourceKey);
+            const nextSourceDraft: ComposerThreadDraftState = {
+              ...sourceDraft,
+              persistedAttachments: remainingPersisted,
+            };
+            if (shouldRemoveDraft(nextSourceDraft)) {
+              delete proposedDraftsByThreadKey[sourceKey];
+            } else {
+              proposedDraftsByThreadKey[sourceKey] = nextSourceDraft;
+            }
+          }
+          // Persist destination and release moved source copies in one write before updating state.
           tryPersistComposerDraftStateDirectly({
             ...initialState,
             draftsByThreadKey: proposedDraftsByThreadKey,
           });
-          await Promise.resolve();
           const storedById = new Map(
             readPersistedAttachmentsFromStorage(threadKey).map((attachment) => [
               attachment.id,
@@ -4618,6 +4643,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const persistedAttachments: PersistedComposerImageAttachment[] = [];
             const nonPersistedImageIds: string[] = [];
+            const verifiedTransferredIds = new Set<string>();
             for (const image of current.images) {
               const stored = storedById.get(image.id);
               const proposed = proposedById.get(image.id);
@@ -4627,7 +4653,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               const verified =
                 stored !== undefined &&
                 (proposed === undefined || samePersistedComposerAttachment(stored, proposed));
-              if (!verified) {
+              if (verified) {
+                if (proposed !== undefined) verifiedTransferredIds.add(image.id);
+              } else {
                 nonPersistedImageIds.push(image.id);
               }
             }
@@ -4642,11 +4670,32 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             } else {
               nextDraftsByThreadKey[threadKey] = nextDraft;
             }
+            if (verifiedTransferredIds.size > 0) {
+              for (const sourceKey of movedFromKeys) {
+                const sourceCurrent = nextDraftsByThreadKey[sourceKey];
+                if (!sourceCurrent) continue;
+                const remainingPersisted = sourceCurrent.persistedAttachments.filter(
+                  (attachment) => !verifiedTransferredIds.has(attachment.id),
+                );
+                if (remainingPersisted.length === sourceCurrent.persistedAttachments.length) {
+                  continue;
+                }
+                const nextSource: ComposerThreadDraftState = {
+                  ...sourceCurrent,
+                  persistedAttachments: remainingPersisted,
+                };
+                if (shouldRemoveDraft(nextSource)) {
+                  delete nextDraftsByThreadKey[sourceKey];
+                } else {
+                  nextDraftsByThreadKey[sourceKey] = nextSource;
+                }
+              }
+            }
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
           cancelRedundantDebouncedDraftWrite(get());
         },
-        appendPersistedAttachments: async (threadRef, images, attachments) => {
+        appendPersistedAttachments: async (threadRef, images, attachments, options) => {
           const current = get().getComposerDraft(threadRef);
           if (!current || attachments.length === 0) return;
           const ownedImages = new Set(current.images);
@@ -4661,7 +4710,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           for (const record of ownedRecords) {
             if (!persistedById.has(record.id)) persistedById.set(record.id, record);
           }
-          await get().syncPersistedAttachments(threadRef, [...persistedById.values()]);
+          await get().syncPersistedAttachments(threadRef, [...persistedById.values()], options);
         },
         clearComposerContent: (threadRef) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
