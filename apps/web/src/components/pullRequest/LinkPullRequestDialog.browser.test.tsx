@@ -90,6 +90,19 @@ it("starts only one link request on repeated Enter presses while pending and ret
   await expect.element(dialog.input).not.toBeInTheDocument();
 });
 
+it("clears the submit error when editing the reference after a failed link", async () => {
+  await using dialog = await openDialog();
+  linking.changeLink.mockRejectedValueOnce(new Error("link failed"));
+
+  await dialog.input.fill(PR_URL);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("link failed")).toBeVisible();
+
+  await dialog.input.fill("https://github.com/acme/demo-app/pull/42");
+  await expect.element(page.getByText("github.com/acme/demo-app #42")).toBeVisible();
+  await expect.element(page.getByText("link failed")).not.toBeInTheDocument();
+});
+
 it.each([{ isComposing: true }, { keyCode: 229 }, { repeat: true }])(
   "ignores Enter during IME composition or auto-repeat without validating or submitting: %j",
   async (ignoredEnter) => {

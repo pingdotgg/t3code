@@ -109,8 +109,16 @@ async function resolveSpawnExecutableWithNode(
   };
 
   if (isExplicitCommandPath(command, platform)) {
-    for (const candidate of candidates) {
+    const prefix = platform === "win32" ? explicitPathPrefix(command) : undefined;
+    let listing: Promise<ResolverPathDirectoryListing | undefined> | undefined;
+    for (const [index, candidate] of candidates.entries()) {
       if (await isExecutable(candidate)) return candidate;
+      if (prefix === undefined || !endsSpellingGroup(candidates, index)) continue;
+      listing ??= listResolverPathDirectory(path.dirname(command), path.isAbsolute);
+      const casedNames = (await listing)?.casedNames;
+      for (const listed of listedExplicitSpellings(prefix, candidates, index, casedNames)) {
+        if (await isExecutable(listed)) return listed;
+      }
     }
     return undefined;
   }
@@ -125,7 +133,7 @@ async function resolveSpawnExecutableWithNode(
       platform === "win32"
         ? await listResolverPathDirectory(normalizedPathEntry, path.isAbsolute)
         : undefined;
-    for (const candidate of candidates) {
+    for (const candidate of candidateProbeOrder(candidates, listing?.casedNames)) {
       if (isAbsentFromListing(listing?.names, candidate)) continue;
       const candidatePath = path.join(normalizedPathEntry, candidate);
       // Anchored before the probe: callers may launch it from another cwd or through a wrapper,
@@ -658,8 +666,8 @@ const PATH_DIRECTORY_SETTLE_MS = 2_000;
 const NO_DIRECTORY_NAMES: ReadonlySet<string> = new Set();
 
 // A listing only speaks for names Windows matches by ASCII case folding. It omits 8.3 aliases
-// (`~`), Windows trims a trailing dot, and other characters fold differently than in JS.
-const LISTED_NAME_PATTERN = /^[\w.+-]*[\w+-]$/;
+// (`~`), Windows trims a trailing dot or space, and other characters fold differently than in JS.
+const LISTED_NAME_PATTERN = /^[\w.+ ()-]*[\w+()-]$/;
 
 function isAbsentFromListing(names: ReadonlySet<string> | undefined, candidate: string): boolean {
   return (
@@ -678,9 +686,64 @@ function listedCandidateName(
     return candidate;
   }
   for (const entry of casedNames) {
-    if (entry.toLowerCase() === candidate.toLowerCase()) return entry;
+    if (LISTED_NAME_PATTERN.test(entry) && entry.toLowerCase() === candidate.toLowerCase()) {
+      return entry;
+    }
   }
   return candidate;
+}
+
+// A case-sensitive directory holds only its own spelling, such as `code.Cmd`. After the generated
+// spellings of a name, also probe the listed ones.
+function candidateProbeOrder(
+  candidates: ReadonlyArray<string>,
+  casedNames: ReadonlySet<string> | undefined,
+): ReadonlyArray<string> {
+  if (!casedNames) return candidates;
+  return candidates.flatMap((candidate, index) => [
+    candidate,
+    ...listedSpellings(candidates, index, casedNames),
+  ]);
+}
+
+// The listed spellings of a candidate the generated ones miss, once its last generated one is probed.
+function listedSpellings(
+  candidates: ReadonlyArray<string>,
+  index: number,
+  casedNames: ReadonlySet<string>,
+): ReadonlyArray<string> {
+  const candidate = candidates[index]!;
+  const folded = candidate.toLowerCase();
+  if (candidates[index + 1]?.toLowerCase() === folded) return [];
+  if (!LISTED_NAME_PATTERN.test(candidate)) return [];
+  return [...casedNames].filter(
+    (entry) =>
+      LISTED_NAME_PATTERN.test(entry) &&
+      entry.toLowerCase() === folded &&
+      !candidates.includes(entry),
+  );
+}
+
+// An explicit Windows path's candidates share its directory, which may be case-sensitive. The
+// directory is listed only once a candidate's generated spellings miss.
+function explicitPathPrefix(command: string): string | undefined {
+  const name = NodePath.win32.basename(command);
+  return name.length > 0 && command.endsWith(name) ? command.slice(0, -name.length) : undefined;
+}
+
+function listedExplicitSpellings(
+  prefix: string,
+  candidates: ReadonlyArray<string>,
+  index: number,
+  casedNames: ReadonlySet<string> | undefined,
+): ReadonlyArray<string> {
+  if (!casedNames) return [];
+  const names = candidates.map((candidate) => candidate.slice(prefix.length));
+  return listedSpellings(names, index, casedNames).map((name) => `${prefix}${name}`);
+}
+
+function endsSpellingGroup(candidates: ReadonlyArray<string>, index: number): boolean {
+  return candidates[index + 1]?.toLowerCase() !== candidates[index]!.toLowerCase();
 }
 
 // The listing must start after the mtime's timestamp step has passed, and a relative entry
@@ -879,6 +942,16 @@ function pathSearchCwd(pathValue: string, platform: NodeJS.Platform): string | n
   }
 }
 
+const currentPathListing = Effect.fnUntraced(function* (
+  listings: Effect.Success<typeof makePathDirectoryListings>,
+  directory: string,
+) {
+  const listing = yield* Cache.get(listings, directory);
+  if (!listing.names || listing.modified === (yield* directoryMtime(directory))) return listing;
+  yield* Cache.invalidate(listings, directory);
+  return yield* Cache.get(listings, directory);
+});
+
 // Called within the traced command resolvers.
 const findOnPath = Effect.fnUntraced(function* (
   pathValue: string,
@@ -905,12 +978,8 @@ const findOnPath = Effect.fnUntraced(function* (
   const listings = platform === "win32" ? yield* PathDirectoryListings : undefined;
   const matches: string[] = [];
   for (const pathEntry of pathEntries) {
-    let listing = listings && (yield* Cache.get(listings, pathEntry));
-    if (listings && listing?.names && listing.modified !== (yield* directoryMtime(pathEntry))) {
-      yield* Cache.invalidate(listings, pathEntry);
-      listing = yield* Cache.get(listings, pathEntry);
-    }
-    for (const candidate of commandCandidates) {
+    const listing = listings && (yield* currentPathListing(listings, pathEntry));
+    for (const candidate of candidateProbeOrder(commandCandidates, listing?.casedNames)) {
       if (isAbsentFromListing(listing?.names, candidate)) continue;
       // Probe what is returned: other relative entries stay relative, since the cached cwd
       // spelling goes stale when the directory is renamed.
@@ -953,9 +1022,27 @@ const resolveCommandPathForPlatform = Effect.fn("shell.resolveCommandPathForPlat
   );
 
   if (isExplicitCommandPath(command, platform)) {
-    for (const candidate of commandCandidates) {
+    const prefix = platform === "win32" ? explicitPathPrefix(command) : undefined;
+    let casedNames: ReadonlySet<string> | undefined;
+    let listed = false;
+    for (const [index, candidate] of commandCandidates.entries()) {
       if (yield* isExecutableFile(candidate, platform, windowsPathExtensions)) {
         return candidate;
+      }
+      if (prefix === undefined || !endsSpellingGroup(commandCandidates, index)) continue;
+      if (!listed) {
+        listed = true;
+        const listings = yield* PathDirectoryListings;
+        casedNames = (yield* currentPathListing(listings, NodePath.win32.dirname(command)))
+          .casedNames;
+      }
+      for (const spelling of listedExplicitSpellings(
+        prefix,
+        commandCandidates,
+        index,
+        casedNames,
+      )) {
+        if (yield* isExecutableFile(spelling, platform, windowsPathExtensions)) return spelling;
       }
     }
     return null;

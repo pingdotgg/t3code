@@ -25,6 +25,7 @@ beforeEach(() => {
   useRightPanelStore.setState({
     byThreadKey: {},
     threadPanelVisibilityByThreadKey: {},
+    terminalObservationsByThreadKey: {},
     userActionRevisionByThreadKey: {},
     closeRevisionByThreadKey: {},
   });
@@ -1440,6 +1441,57 @@ describe("rightPanelStore", () => {
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
     ).toMatchObject({ isOpen: true, activeSurfaceId: "diff" });
+  });
+
+  it("drops panel terminals the server stopped listing, even behind another tab", () => {
+    const store = useRightPanelStore.getState();
+    store.openTerminal(refA, "term-1");
+    store.splitTerminal(refA, "terminal:term-1", "term-2");
+    store.openTerminal(refA, "term-3");
+    store.openTerminal(refA, "term-4");
+    store.open(refA, "diff");
+    store.openTerminal(refB, "term-1");
+    const revision = store.getUserActionRevision(refA);
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    const surfaceIds = () => state().surfaces.map((surface) => surface.id);
+
+    // The first listing is a baseline; term-4 is not listed yet, as right after this client opens it.
+    store.reconcileTerminalSurfaces(refA, ["term-1", "term-2", "term-3"], "manager-1");
+    expect(surfaceIds()).toEqual(["terminal:term-1", "terminal:term-3", "terminal:term-4", "diff"]);
+
+    // An unchanged listing, such as a summary update, writes nothing.
+    const unchanged = useRightPanelStore.getState();
+    store.reconcileTerminalSurfaces(refA, ["term-3", "term-2", "term-1", "other"], "manager-1");
+    expect(useRightPanelStore.getState()).toBe(unchanged);
+
+    // Another thread's listing, as while the user is away from this one, leaves it alone.
+    store.reconcileTerminalSurfaces(refB, [], "manager-1");
+    store.reconcileTerminalSurfaces(refA, ["term-1", "term-4"], "manager-1");
+    expect(state()).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "diff",
+      surfaces: [
+        { id: "terminal:term-1", terminalIds: ["term-1"], activeTerminalId: "term-1" },
+        { id: "terminal:term-4" },
+        { id: "diff" },
+      ],
+    });
+
+    // A different manager can list nothing before old sessions reattach.
+    store.reconcileTerminalSurfaces(refA, [], "manager-2");
+    expect(surfaceIds()).toEqual(["terminal:term-1", "terminal:term-4", "diff"]);
+    store.reconcileTerminalSurfaces(refA, ["term-1", "term-4"], "manager-2");
+    store.reconcileTerminalSurfaces(refA, [], "manager-2");
+    expect(state()).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "diff",
+      surfaces: [{ id: "diff" }],
+    });
+    expect(store.getUserActionRevision(refA)).toBe(revision);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB).surfaces,
+    ).toMatchObject([{ id: "terminal:term-1" }]);
   });
 
   it("moves a surface to a new index and keeps it there through browser reconciliation", () => {
