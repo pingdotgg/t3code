@@ -6,6 +6,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -356,6 +358,55 @@ const signedIn = Effect.fn("signedIn")(function* (server: ResolvedMcpServer) {
   yield* oauth.complete(server, approve((yield* oauth.start(server)).authorizationUrl).toString());
   return oauth;
 });
+
+it.effect("keeps a rotated grant when the requesting call is cancelled during saving", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const server: ResolvedMcpServer = {
+      name: "rotating",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const store = yield* ServerSecretStore.ServerSecretStore;
+    const saving = yield* Deferred.make<void>();
+    const resumeSave = yield* Deferred.make<void>();
+    let pauseSave = false;
+    const delayedStore = ServerSecretStore.ServerSecretStore.of({
+      ...store,
+      set: (name, value) =>
+        Effect.gen(function* () {
+          if (pauseSave) {
+            pauseSave = false;
+            yield* Deferred.succeed(saving, undefined);
+            yield* Deferred.await(resumeSave);
+          }
+          yield* store.set(name, value);
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const oauth = yield* signedIn(server);
+      mock.refresh = {
+        status: 200,
+        body: { access_token: "rotated", refresh_token: "replacement", expires_in: 3600 },
+      };
+      pauseSave = true;
+      const request = yield* Effect.forkChild(oauth.accessToken(server));
+      yield* Deferred.await(saving);
+      const cancellation = yield* Effect.forkChild(Fiber.interrupt(request), {
+        startImmediately: true,
+      });
+      yield* Deferred.succeed(resumeSave, undefined);
+      yield* Fiber.join(cancellation);
+      mock.refresh = { status: 400, body: { error: "invalid_grant" } };
+      assert.strictEqual(yield* oauth.accessToken(server, "first"), "rotated");
+    }).pipe(
+      Effect.provide(
+        Layer.fresh(McpClientOAuth.layer).pipe(
+          Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, delayedStore)),
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
 
 it.effect("keeps a grant through a token-endpoint outage, and forgets one the issuer refuses", () =>
   Effect.gen(function* () {
