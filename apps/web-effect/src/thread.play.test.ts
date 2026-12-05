@@ -370,6 +370,35 @@ it.effect("cancelling a title rename returns focus to the thread title", () => {
   );
 });
 
+it.effect("committing a title rename with Enter returns focus to the thread title", () => {
+  return Effect.gen(function* () {
+    const host = yield* TestHtmlHost.TestHtmlHost;
+    const play = yield* HtmlPlay.make(HostedThreadView, {
+      threadId,
+      environmentId: memoryEnvironmentId,
+      projectTitle: "codething-mvp",
+      cwd: "/repo",
+      modelOptions: [],
+      diffPanelOpen: false,
+      terminalOpen: false,
+      theme: "dark",
+    });
+    yield* play.fire(HtmlLocator.role("heading", { name: "Timeline thread" }), "dblclick", {});
+    yield* play.type(HtmlLocator.label("Thread title"), " renamed");
+    yield* play.keydown(HtmlLocator.label("Thread title"), "Enter");
+    yield* play.expect(HtmlLocator.label("Thread title")).toBeAbsent();
+    assert.match(host.activeElement()?.attrs["aria-label"] ?? "", /^Thread actions for /);
+  }).pipe(
+    Effect.provide(
+      threadTestLayer(
+        ThreadApiFixtures.makeMemory({
+          snapshots: { [threadId]: projectThreadSnapshot(projection) },
+        }),
+      ),
+    ),
+  );
+});
+
 it.effect("details card hides and restores items from its right-click menu", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedThreadView, {

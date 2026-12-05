@@ -316,7 +316,7 @@ describe("ThreadView", () => {
         .resolve(HtmlCommand.Focus, { found: true })
         .resolve(HtmlCommand.Select, { found: true })
         .send(ThreadViewMessage.UpdatedTitleDraft({ value: "  " }))
-        .send(ThreadViewMessage.SubmittedRename())
+        .send(ThreadViewMessage.SubmittedRename({}))
         .sent(
           Toast.Owner,
           Toast.add({
@@ -330,7 +330,7 @@ describe("ThreadView", () => {
       s.send(ThreadViewMessage.PressedStartRename())
         .resolve(HtmlCommand.Focus, { found: true })
         .resolve(HtmlCommand.Select, { found: true })
-        .send(ThreadViewMessage.SubmittedRename())
+        .send(ThreadViewMessage.SubmittedRename({}))
         .expectNone();
       assert.isFalse(s.model.isRenamingTitle);
 
@@ -338,7 +338,7 @@ describe("ThreadView", () => {
         .resolve(HtmlCommand.Focus, { found: true })
         .resolve(HtmlCommand.Select, { found: true })
         .send(ThreadViewMessage.UpdatedTitleDraft({ value: "Found things" }))
-        .send(ThreadViewMessage.SubmittedRename())
+        .send(ThreadViewMessage.SubmittedRename({}))
         .expectExact(RenameThread)
         .resolve(RenameThread, Component.noop);
     }),
@@ -424,7 +424,7 @@ describe("ThreadView", () => {
         .send(ThreadViewMessage.UpdatedTitleDraft({ value: "Half typed" }))
         .send(ThreadViewMessage.PressedHeaderButtonWhileRenaming())
         // The field's blur follows the press.
-        .send(ThreadViewMessage.SubmittedRename())
+        .send(ThreadViewMessage.SubmittedRename({}))
         .expectNone();
       assert.isFalse(s.model.isRenamingTitle);
     }),

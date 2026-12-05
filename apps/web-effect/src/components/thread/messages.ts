@@ -252,7 +252,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   PressedScrollToBottom: {},
   PressedStartRename: {},
   UpdatedTitleDraft: { value: Schema.String },
-  SubmittedRename: {},
+  /** `fromKey` when Enter committed it, which hands focus back to the title as Escape does. */
+  SubmittedRename: { fromKey: Schema.optional(Schema.Boolean) },
   CancelledRename: {},
   /** A press on another header button while renaming drops the edit (apps/web ChatHeader). */
   PressedHeaderButtonWhileRenaming: {},

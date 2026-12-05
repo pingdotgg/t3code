@@ -2716,10 +2716,16 @@ const ThreadViewBase = Html.component({
       PressedStartRename: ($) => startRename($, snapshotOf($.queries.thread)?.detail.title ?? ""),
       UpdatedTitleDraft: ($, { value }) => $.evolve({ titleDraft: value }),
       // apps/web ChatHeader commitRename: an empty title is refused, an unchanged one is left.
-      SubmittedRename: ($) => {
+      SubmittedRename: ($, { fromKey }) => {
         if (!$.model.isRenamingTitle) return $;
         const nextTitle = $.model.titleDraft.trim();
-        const closed = $.evolve({ isRenamingTitle: false });
+        const ended = $.evolve({ isRenamingTitle: false });
+        const closed =
+          fromKey === true
+            ? ended.run(
+                HtmlCommand.focus(TitleButton, () => Component.noop, { preventScroll: true }),
+              )
+            : ended;
         if (nextTitle.length === 0) {
           const m = messagesFor($.reads.i18n.locale);
           return closed.send(
@@ -4758,13 +4764,15 @@ function renderHeader(
                       .on(
                         "keydown",
                         ({ key }) => {
-                          if (key === "Enter") return ThreadViewMessage.SubmittedRename();
+                          if (key === "Enter") {
+                            return ThreadViewMessage.SubmittedRename({ fromKey: true });
+                          }
                           if (key === "Escape") return ThreadViewMessage.CancelledRename();
                           return undefined;
                         },
                         { preventDefault: true },
                       )
-                      .on("blur", () => ThreadViewMessage.SubmittedRename())
+                      .on("blur", () => ThreadViewMessage.SubmittedRename({}))
                   : isElectron
                     ? // apps/web's desktop thread menu is the OS one, from a press or a right-click.
                       h.button
