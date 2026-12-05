@@ -583,25 +583,74 @@ describe("Antigravity tool results", () => {
     });
   });
 
-  it("recovers command fields from history and keeps nonzero exits separate from tool failure", () => {
-    const event = parseToolUpdate({
+  it.each([
+    { field: "exit_code", code: 1 },
+    { field: "exitCode", code: 2 },
+  ])(
+    "recovers command fields from history and marks nonzero $field as failed",
+    ({ field, code }) => {
+      const event = parseToolUpdate({
+        ...commandCompleted,
+        update: {
+          ...commandCompleted.update,
+          rawOutput: {
+            command_line: "test -f missing.txt",
+            working_dir: "/workspace",
+            combined_output: "",
+            [field]: code,
+          },
+        },
+      });
+      const failed = normalizeAntigravityToolCall(event.toolCall);
+      expect(failed).toMatchObject({
+        kind: "execute",
+        status: "failed",
+        command: "test -f missing.txt",
+        data: { item: { cwd: "/workspace", aggregatedOutput: "", exitCode: code } },
+      });
+      const followUp = parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: commandCompleted.update.toolCallId,
+        },
+      });
+      expect(
+        normalizeAntigravityToolCall(mergeToolCallState(failed, followUp.toolCall)),
+      ).toMatchObject({ status: "failed", data: { item: { exitCode: code } } });
+    },
+  );
+
+  it("keeps zero, missing, in-progress, and non-execute exit codes from failing", () => {
+    const noExitCode = parseToolUpdate({
       ...commandCompleted,
       update: {
         ...commandCompleted.update,
-        rawOutput: {
-          command_line: "test -f missing.txt",
-          working_dir: "/workspace",
-          combined_output: "",
-          exit_code: 1,
-        },
+        rawOutput: { combined_output: "done" },
       },
     });
-    expect(normalizeAntigravityToolCall(event.toolCall)).toMatchObject({
-      kind: "execute",
-      status: "completed",
-      command: "test -f missing.txt",
-      data: { item: { cwd: "/workspace", aggregatedOutput: "", exitCode: 1 } },
+    expect(normalizeAntigravityToolCall(noExitCode.toolCall).status).toBe("completed");
+
+    const inProgressNonZero = parseToolUpdate({
+      ...commandStarted,
+      update: {
+        ...commandStarted.update,
+        rawOutput: { exit_code: 1 },
+      },
     });
+    expect(normalizeAntigravityToolCall(inProgressNonZero.toolCall).status).toBe("inProgress");
+
+    const nonExecuteNonZero = parseToolUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tool-other-1",
+        kind: "other",
+        status: "completed",
+        rawOutput: { exit_code: 1 },
+      },
+    });
+    expect(normalizeAntigravityToolCall(nonExecuteNonZero.toolCall).status).toBe("completed");
   });
 
   it.each([

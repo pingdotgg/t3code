@@ -71,6 +71,16 @@ export type McpStdioTransport = typeof McpStdioTransport.Type;
  */
 export const McpServerOAuth = Schema.Struct({
   clientId: TrimmedNonEmptyString,
+  /**
+   * The authorization server this client belongs to. Without it, a client with a secret signs in
+   * only at the MCP server's own origin, so a discovery document can't send the secret elsewhere.
+   */
+  issuer: Schema.optionalKey(TrimmedNonEmptyString),
+  /**
+   * The token endpoint, when it isn't on the issuer's origin. A client secret set here goes only
+   * to the issuer's origin or to this exact address.
+   */
+  tokenEndpoint: Schema.optionalKey(TrimmedNonEmptyString),
   clientSecret: Schema.optionalKey(
     Schema.Struct({
       value: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),

@@ -306,11 +306,24 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           "dist/vendored/index.js",
           "i/page.tsx",
           "[id]/page.tsx",
+          "[id]/kept.tsx",
+          "[id]/vendored/index.js",
           "src/bundle.map",
         ]) {
           yield* writeTextFile(cwd, relativePath);
         }
-        yield* git(cwd, ["add", "-f", "dist/kept.js", "dist/vendored/index.js", "i/page.tsx"]);
+        yield* git(cwd, [
+          "--literal-pathspecs",
+          "add",
+          "-f",
+          "dist/kept.js",
+          "dist/vendored/index.js",
+          "i/page.tsx",
+          "[id]/kept.tsx",
+          "[id]/vendored/index.js",
+        ]);
+        // Labels must not depend on how the user's git config shows untracked files.
+        yield* git(cwd, ["config", "status.showUntrackedFiles", "no"]);
         if (platform !== "win32") {
           yield* fileSystem.symlink(path.join(cwd, "src"), path.join(cwd, "node_modules/link"));
         }
@@ -319,8 +332,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         for (const { directoryPath, ignored, except } of [
           { directoryPath: "node_modules", ignored: true, except: [] },
           { directoryPath: "dist", ignored: true, except: ["dist/kept.js", "dist/vendored"] },
-          // git reads `[id]/page.tsx` as a pathspec, which matches the tracked `i/page.tsx`.
-          { directoryPath: "[id]", ignored: true, except: ["[id]/page.tsx"] },
+          // `[id]/page.tsx` stays ignored though, as a glob, it would match the tracked `i/page.tsx`.
+          { directoryPath: "[id]", ignored: true, except: ["[id]/kept.tsx", "[id]/vendored"] },
           { directoryPath: "src", ignored: false, except: ["src/bundle.map"] },
           ...(platform !== "win32"
             ? [
@@ -341,6 +354,25 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
             directoryPath,
           ).toEqual(except);
         }
+      }),
+    );
+
+    it.effect("labels bracketed paths in a workspace opened below the repository root", () =>
+      Effect.gen(function* () {
+        const repo = yield* makeTempDir({ git: true });
+        yield* writeTextFile(repo, "app/.gitignore", "\\[id\\]/\n\\[slug\\].log\n");
+        yield* writeTextFile(repo, "app/[id]/page.tsx");
+        yield* writeTextFile(repo, "app/[slug].log");
+        yield* writeTextFile(repo, "app/[keep].ts");
+
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const { entries } = yield* workspaceEntries.list({ cwd: `${repo}/app`, directoryPath: "" });
+        expect(entries.toSorted((a, b) => a.path.localeCompare(b.path))).toEqual([
+          { path: ".gitignore", kind: "file" },
+          { path: "[id]", kind: "directory", ignored: true },
+          { path: "[keep].ts", kind: "file" },
+          { path: "[slug].log", kind: "file", ignored: true },
+        ]);
       }),
     );
 
@@ -455,13 +487,45 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ git: true });
         yield* writeTextFile(cwd, ".gitignore", "*.secret\n");
-        for (let index = 1; index <= 205; index += 1) {
+        for (let index = 1; index <= 801; index += 1) {
           yield* writeTextFile(cwd, `file-${String(index).padStart(3, "0")}.secret`, "s");
         }
 
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
         const listed = yield* workspaceEntries.listIgnoredFiles({ cwd, query: "file-205" });
         expect(listed.files).toContainEqual({ path: "file-205.secret", byteLength: 1 });
+
+        const all = yield* workspaceEntries.listIgnoredFiles({ cwd });
+        expect(all.files).toHaveLength(200);
+        expect(all.files[0]).toEqual({ path: "file-001.secret", byteLength: 1 });
+        expect(all.files.at(-1)).toEqual({ path: "file-200.secret", byteLength: 1 });
+        expect(all.truncated).toBe(true);
+      }),
+    );
+
+    it.effect("finds an ignored file listed after more than 4 MiB of ignored paths", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ git: true });
+        const deepFolder = Array.from(
+          { length: 4 },
+          (_, index) => `cache-${index}-${"x".repeat(120)}`,
+        ).join("/");
+        yield* writeTextFile(cwd, ".gitignore", "*.secret\n");
+        // A tracked file keeps Git from collapsing the folder into one entry.
+        yield* writeTextFile(cwd, `${deepFolder}/keep.txt`, "tracked");
+        yield* git(cwd, ["add", "-A"]);
+        yield* Effect.forEach(
+          Array.from({ length: 8500 }, (_, index) => `${deepFolder}/${index}.secret`),
+          (relativePath) => writeTextFile(cwd, relativePath),
+          { concurrency: 32, discard: true },
+        );
+        yield* writeTextFile(cwd, "z-local.secret", "LOCAL=1");
+
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        expect(yield* workspaceEntries.listIgnoredFiles({ cwd, query: "z-local.secret" })).toEqual({
+          files: [{ path: "z-local.secret", byteLength: 7 }],
+          truncated: false,
+        });
       }),
     );
   });
