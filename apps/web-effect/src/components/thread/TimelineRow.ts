@@ -3668,18 +3668,21 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
         .attr("data-timeline-row", "mcp-app")
         .attr("aria-label", `${row.server} app`)
         .class("min-w-0 px-1")
-        .onMount(
-          MountMcpApp({
-            threadId: row.threadId,
-            conversationThreadId: props.threadId,
-            itemId: row.itemId,
-            revision: row.revision,
-            appJson: row.appJson,
-            locale: locale ?? "",
-            theme: props.theme,
-            onScreen: props.onScreen !== false,
-            awaitingUser: props.awaitingUser === true,
-          }).pipe(Mount.map((event) => TimelineRowMessage.EmittedMcpApp({ event }))),
+        .children(
+          // The mount sizes and, when the app asks, frames this box; it carries no class of its own.
+          h.div.onMount(
+            MountMcpApp({
+              threadId: row.threadId,
+              conversationThreadId: props.threadId,
+              itemId: row.itemId,
+              revision: row.revision,
+              appJson: row.appJson,
+              locale: locale ?? "",
+              theme: props.theme,
+              onScreen: props.onScreen !== false,
+              awaitingUser: props.awaitingUser === true,
+            }).pipe(Mount.map((event) => TimelineRowMessage.EmittedMcpApp({ event }))),
+          ),
         );
     case "SecretRequest":
       return SecretRequestCard(h, { props: readOnlyRequest(row, props) });

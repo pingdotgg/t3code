@@ -253,6 +253,19 @@ export const MountMcpApp = Mount.makeStream(
         let awaitingUser = initial.awaitingUser === true;
         let height = MCP_APP_DEFAULT_HEIGHT;
         node.style.height = `${height}px`;
+        // apps/web frames the height-holding box; content-box keeps the iframe at the reported height.
+        const frameApp = (framed: boolean) => {
+          if (app.prefersBorder !== true) return;
+          for (const name of [
+            "box-content",
+            "overflow-hidden",
+            "rounded-lg",
+            "border",
+            "border-border",
+          ])
+            node.classList.toggle(name, framed);
+        };
+        frameApp(true);
 
         const { run, confirm: ask } = yield* makeHostCallbacks;
         const runFork = yield* FiberSet.makeRuntime();
@@ -335,7 +348,6 @@ export const MountMcpApp = Mount.makeStream(
           const fullscreen = displayMode === "fullscreen";
           box.className = mergeClasses(
             "relative size-full overflow-hidden",
-            app.prefersBorder === true && !fullscreen && "rounded-lg border border-border",
             fullscreen
               ? "fixed inset-0 m-0 flex h-dvh max-h-none w-dvw max-w-none flex-col border-0 bg-background p-0"
               : "block! static! m-0 border-0 bg-transparent p-0 text-inherit",
@@ -435,6 +447,7 @@ export const MountMcpApp = Mount.makeStream(
           close = null;
           closed = true;
           node.style.height = "";
+          frameApp(false);
           const row = document.createElement("div");
           row.className =
             "flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-muted-foreground text-xs";
@@ -455,6 +468,7 @@ export const MountMcpApp = Mount.makeStream(
                     if (!closed) return;
                     closed = false;
                     node.style.height = `${height}px`;
+                    frameApp(true);
                     if (next._tag === "None") {
                       unableToLoad();
                       return;
