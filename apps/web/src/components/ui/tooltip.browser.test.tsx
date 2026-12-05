@@ -517,8 +517,9 @@ it("keeps a shared hover card open during diagonal travel across a lower sibling
       }),
     );
     document.dispatchEvent(
-      new MouseEvent("mousemove", {
+      new PointerEvent("pointermove", {
         bubbles: true,
+        pointerType: "mouse",
         clientX: midX,
         clientY: midY,
       }),

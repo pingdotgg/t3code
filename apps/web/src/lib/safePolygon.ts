@@ -334,6 +334,7 @@ export function trackSafePolygon(options: {
 }) {
   const { reference, floating, side, origin, hasOpenChild, onLand, onClose } = options;
   const doc = reference.ownerDocument ?? document;
+  const moveEventName = options.leaveEvent.type.startsWith("pointer") ? "pointermove" : "mousemove";
   let active = true;
   let listenerAttached = false;
   let lastX: number | null = null;
@@ -353,7 +354,7 @@ export function trackSafePolygon(options: {
     active = false;
     clearTimer();
     if (listenerAttached) {
-      doc.removeEventListener("mousemove", onMouseMove);
+      doc.removeEventListener(moveEventName, onMove);
       listenerAttached = false;
     }
   };
@@ -432,7 +433,7 @@ export function trackSafePolygon(options: {
     timeoutId = setTimeout(closeIfNoOpenChild, IDLE_CLOSE_MS);
   };
 
-  const onMouseMove = (event: MouseEvent) => {
+  const onMove = (event: MouseEvent) => {
     evaluate({
       type: event.type,
       clientX: event.clientX,
@@ -444,7 +445,7 @@ export function trackSafePolygon(options: {
 
   evaluate(options.leaveEvent);
   if (active) {
-    doc.addEventListener("mousemove", onMouseMove);
+    doc.addEventListener(moveEventName, onMove);
     listenerAttached = true;
   }
 
