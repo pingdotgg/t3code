@@ -209,6 +209,11 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
         environmentId: project.environmentId,
         input: {
           projectId: project.id,
+          // A GitHub link can match a checkout of its git.cafe mirror, on another host, so only
+          // other hosts name theirs; Azure needs it to match a repository by its full path.
+          ...(request.pullRequest.repository.host === "github.com"
+            ? {}
+            : { host: request.pullRequest.repository.host }),
           repository: request.pullRequest.repository.path,
           number: request.pullRequest.number,
         },
