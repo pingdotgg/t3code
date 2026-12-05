@@ -575,8 +575,8 @@ describe("MessagesTimeline work rows", () => {
     {
       provider: "Cursor SDK",
       path: "/repo/config.json",
-      content: '{\n  "enabled": true\n}',
-      output: { content: '{\n  "enabled": true\n}', totalLines: 3, fileSize: 21 },
+      content: '{\n\n  "enabled": true\n}',
+      output: { content: '{\n\n  "enabled": true\n}', totalLines: 4, fileSize: 22 },
     },
     {
       provider: "Grok ACP",
@@ -619,9 +619,11 @@ describe("MessagesTimeline work rows", () => {
       await click(toggle);
       const details = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
       const region = details?.querySelector('[aria-label="File contents"]');
-      expect(
-        Array.from(region?.querySelectorAll("code") ?? [], (line) => line.textContent),
-      ).toEqual(content.split("\n"));
+      const lines = Array.from(region?.querySelectorAll("code") ?? []);
+      expect(lines.map((line) => line.textContent)).toEqual(content.split("\n"));
+      for (const line of lines) {
+        expect(line.getBoundingClientRect().height).toBeGreaterThan(0);
+      }
       expect(region?.querySelector('[aria-hidden="true"]')).toBeNull();
       expect(details?.textContent).not.toMatch(/L\d+-\d+/);
     },

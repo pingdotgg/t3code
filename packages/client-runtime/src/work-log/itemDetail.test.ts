@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -190,6 +195,25 @@ describe("fileReadExcerpt", () => {
       startLine: null,
       lines: ["1\tred", "2\tblue"],
     });
+  });
+
+  it("removes line prefixes from OpenCode reads without an EOF footer", () => {
+    const item = {
+      ...toolItem("1: hello\n2: </content> literal\n3: world"),
+      toolName: "read",
+      input: { filePath: path },
+    };
+    expect(
+      fileReadExcerpt({
+        ...item,
+        nativeItemRef: {
+          driver: ProviderDriverKind.make("opencode"),
+          nativeId: "read",
+          strength: "strong",
+        },
+      }),
+    ).toEqual({ path, startLine: null, lines: ["hello", "</content> literal", "world"] });
+    expect(fileReadExcerpt(item)?.lines).toEqual(["1: hello", "2: </content> literal", "3: world"]);
   });
 
   it.each([

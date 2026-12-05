@@ -504,8 +504,13 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
   const text = splitFileReadLines(raw.slice(0, eof?.index ?? continuation?.index));
   if (!text) return null;
 
+  const openCodeRead =
+    item.nativeItemRef?.driver === "opencode" &&
+    item.toolName === "read" &&
+    typeof input?.filePath === "string";
   const prefix =
     eof ||
+    openCodeRead ||
     typeof input?.Path === "string" ||
     typeof input?.AbsolutePath === "string" ||
     typeof input?.absolute_path === "string"

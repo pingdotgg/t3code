@@ -45,7 +45,7 @@ const FileReadCodeChunk = memo(function FileReadCodeChunk({
                 {lineStart + line}
               </span>
             ) : null}
-            <code className="font-mono whitespace-pre-wrap wrap-anywhere text-foreground/90">
+            <code className="block min-h-[1lh] font-mono whitespace-pre-wrap wrap-anywhere text-foreground/90">
               {tokens
                 ? tokens.map((token) => (
                     <span key={token.offset} style={{ color: token.color }}>
