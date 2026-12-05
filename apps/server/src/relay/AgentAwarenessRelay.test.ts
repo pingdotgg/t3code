@@ -214,14 +214,11 @@ const makeTestRelay = Effect.fnUntraced(function* (
       threadId === undefined
         ? Effect.sync(() => {
             catchUp.activitySnapshotReads += 1;
-            return { snapshotSequence: 1, threads: options.catchUpThreads ?? [] };
+            return { threads: options.catchUpThreads ?? [] };
           })
         : Effect.sync(() => shellReads.push(threadId)).pipe(
             Effect.andThen(options.readShell?.(threadId) ?? Ref.get(currentShell)),
-            Effect.map((thread) => ({
-              snapshotSequence: 1,
-              threads: thread === null ? [] : [thread],
-            })),
+            Effect.map((thread) => ({ threads: thread === null ? [] : [thread] })),
           ),
     listActiveSubagentThreadIds: unused,
     listAppOwnedChildThreadIds: unused,
@@ -242,6 +239,8 @@ const makeTestRelay = Effect.fnUntraced(function* (
     getMessagesById: () => Effect.die("unused messages by id"),
     getTurnItem: () => Effect.die("unused turn item read"),
     getThreadRecords: () => Effect.die("unused record read"),
+    getWorkspaceMoveBlocker: unused,
+    hasUnsettledCheckpointCapture: unused,
     getThreadProjection: unused,
     getCheckpointContext: unused,
     getThreadSnapshot: unused,

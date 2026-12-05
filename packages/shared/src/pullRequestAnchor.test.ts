@@ -14,6 +14,22 @@ const bitbucket = "https://bitbucket.org/workspace/repo/pull-requests/7";
 const azure = "https://dev.azure.com/org/project/_git/repo/pullrequest/7";
 
 const url = "https://github.com/owner/repo/pull/7";
+const githubDigest = "a".repeat(64);
+
+it("keeps the Diff A heading in the summary", () => {
+  expect(parsePullRequestAnchor(`${url}#diff-a`)).toEqual({ kind: "summary", anchor: "diff-a" });
+});
+
+it("treats note_<id> as a timeline anchor only on GitLab merge requests", () => {
+  expect(parsePullRequestAnchor(`${gitlab}#note_123`)).toEqual({
+    kind: "timeline",
+    anchor: "note_123",
+  });
+  expect(parsePullRequestAnchor(`${url}#note_123`)).toEqual({
+    kind: "summary",
+    anchor: "note_123",
+  });
+});
 it.each(["discussion_r123", "r123", "discussion-diff-123R5-L9", "discussion-diff-123"])(
   "resolves review comment alias %s",
   (hash) => {
@@ -29,7 +45,6 @@ it.each([
   "issuecomment-123",
   "commitcomment-123",
   "event-123",
-  "note_123",
   "comment-123",
 ])("preserves timeline anchor %s", (anchor) => {
   expect(parsePullRequestAnchor(`${url}#${anchor}`)).toEqual({ kind: "timeline", anchor });
@@ -39,7 +54,6 @@ it("normalizes and matches mixed-case timeline anchors", () => {
     ["ISSUECOMMENT-123", "issuecomment-123"],
     ["PullRequestReview-9", "pullrequestreview-9"],
     ["DISCUSSION_R123", "discussion_r123"],
-    ["NOTE_5", "note_5"],
   ] as const) {
     expect(parsePullRequestAnchor(`${url}#${raw}`)).toEqual({
       kind: "timeline",
@@ -99,8 +113,8 @@ it("handles encoded hashes and rejects invalid line numbers and URLs", () => {
     kind: "timeline",
     anchor: "discussion_r123",
   });
-  expect(parsePullRequestAnchor(`${url}#diff-abcR0`)).toBeNull();
-  expect(parsePullRequestAnchor(`${url}#diff-abcR9999999999999999999`)).toBeNull();
+  expect(parsePullRequestAnchor(`${url}#diff-${githubDigest}R0`)).toBeNull();
+  expect(parsePullRequestAnchor(`${url}#diff-${githubDigest}R9999999999999999999`)).toBeNull();
   const sha = "c".repeat(40);
   for (const anchor of [
     `${sha}_0_0`,
@@ -169,7 +183,7 @@ it("reads GitLab file and line anchors, letting a removed old line win", () => {
   expect(parsePullRequestAnchor(`${gitlab}/diffs#${digest}`)).toEqual(diff(null));
   expect(parsePullRequestAnchor(`${gitlab}/diffs#diff-content-${digest}`)).toEqual(diff(null));
   expect(parsePullRequestAnchor(`${gitlab}/diffs?file=${digest}`)).toEqual(diff(null));
-  expect(parsePullRequestAnchor(`${gitlab}/diffs?file=${digest}#note_5`)).toEqual({
+  expect(parsePullRequestAnchor(`${gitlab}/diffs?file=${digest}#NOTE_5`)).toEqual({
     kind: "timeline",
     anchor: "note_5",
   });
@@ -224,7 +238,13 @@ it.each([
   [`${gitlab}/commits`, "commits"],
   [`${gitlab}/pipelines`, "checks"],
 ] as const)("keeps unknown and missing hashes in the tab %s names", (path, kind) => {
-  for (const hash of ["", "#unknown", "#diff-abcR0", "#diff-abcR9999999999999999999", "#%ZZ"]) {
+  for (const hash of [
+    "",
+    "#unknown",
+    `#diff-${githubDigest}R0`,
+    `#diff-${githubDigest}R9999999999999999999`,
+    "#%ZZ",
+  ]) {
     expect(parsePullRequestAnchor(`${path}${hash}`)).toEqual({ kind });
   }
   expect(parsePullRequestAnchor(`${path}#issuecomment-123`)).toEqual({

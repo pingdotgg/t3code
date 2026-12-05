@@ -54,15 +54,29 @@ describe("pull requests route search", () => {
     );
   });
 
-  it("cuts a long author and label before an emoji the limit would split", () => {
-    const author = "a".repeat(199);
-    const label = "b".repeat(199);
-    expect(
-      matchedSearch(
-        `/pull-requests?${new URLSearchParams({ author: `${author}😀`, labels: `${label}🐛` })}`,
-      ),
-    ).toMatchObject({ author, labels: [label] });
-  });
+  it.each([
+    ["surrogate pair", 199, "😀"],
+    ["flag", 198, "🇺🇸"],
+    ["joined emoji", 198, "👨‍👩‍👧‍👦"],
+  ])(
+    "cuts a long search, host, author, and label before a %s crossing the limit",
+    (_, prefixLength, cluster) => {
+      const q = "a".repeat(prefixLength);
+      const host = "h".repeat(prefixLength);
+      const author = "b".repeat(prefixLength);
+      const label = "c".repeat(prefixLength);
+      expect(
+        matchedSearch(
+          `/pull-requests?${new URLSearchParams({
+            q: `${q}${cluster} rest`,
+            host: `${host}${cluster}`,
+            author: `${author}${cluster}`,
+            labels: `${label}${cluster}`,
+          })}`,
+        ),
+      ).toMatchObject({ q, host, author, labels: [label] });
+    },
+  );
 
   it("drops invalid filter, sort, number, selectedUrl, and id params instead of leaking raw search values", () => {
     const matched = matchedSearch(

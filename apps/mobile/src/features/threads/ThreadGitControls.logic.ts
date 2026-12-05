@@ -1,6 +1,8 @@
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
 const REGIONAL_INDICATOR = /^\p{RI}$/u;
+const EMOJI_SEQUENCE =
+  /\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*(?:\u200d\p{Extended_Pictographic}[\p{Grapheme_Extend}\p{Emoji_Modifier}]*)*/gu;
 
 // Regional indicators pair into flags from the start of their run, so an odd
 // count before the offset means it falls inside a flag.
@@ -21,6 +23,13 @@ function truncateMiddle(value: string, maxLength: number): string {
   const tailStart = value.length - Math.floor((maxLength - 1) / 2);
   let headEnd = splitsSurrogatePair(value, headLength) ? headLength - 1 : headLength;
   let tailFrom = splitsSurrogatePair(value, tailStart) ? tailStart + 1 : tailStart;
+  for (const match of value.matchAll(EMOJI_SEQUENCE)) {
+    const start = match.index;
+    if (start >= tailStart) break;
+    const end = start + match[0].length;
+    if (start < headLength && headLength < end) headEnd = start;
+    if (tailStart < end) tailFrom = end;
+  }
   // Drop a letter whose marks cross the head cut, so the head never grows.
   if (/^\p{M}/u.test(value.slice(headEnd))) {
     headEnd = value.slice(0, headEnd).search(/\P{M}?\p{M}*$/u);

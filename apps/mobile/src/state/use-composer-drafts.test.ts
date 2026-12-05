@@ -914,6 +914,102 @@ describe("mobile composer drafts", () => {
     expect(captureComposerDraftInsertion(key)).toMatchObject({ start: caret, end: caret });
   });
 
+  describe("image chips without prompt text", () => {
+    const image = {
+      id: "photo",
+      type: "image" as const,
+      name: "photo.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+      fileUri: "file:///photo.png",
+      previewUri: "file:///photo.png",
+    };
+    const pickedImage = {
+      id: "picked-image",
+      type: "file" as const,
+      name: "scan.jpg",
+      mimeType: "image/jpeg",
+      sizeBytes: 4,
+      fileUri: "file:///scan.jpg",
+    };
+    const video = {
+      id: "clip",
+      type: "file" as const,
+      name: "clip.mp4",
+      mimeType: "video/mp4",
+      sizeBytes: 4,
+      fileUri: "file:///clip.mp4",
+    };
+    const notes = {
+      id: "notes",
+      type: "file" as const,
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      fileUri: "file:///notes.txt",
+    };
+    const options = { appendReference: true, skipImageReferencesWithoutText: true } as const;
+
+    it("adds image chips only once the prompt has text, and always chips other files", () => {
+      const key = "environment-1:image-only-draft";
+      expect(appendComposerDraftAttachments(key, [image, pickedImage, video, notes], options)).toBe(
+        0,
+      );
+      const empty = getComposerDraftSnapshot(key);
+      expect(empty.text).toBe(
+        "[clip.mp4](t3-context://v1/file/clip) [notes.txt](t3-context://v1/file/notes) ",
+      );
+      expect(empty.attachments).toEqual([image, pickedImage, video, notes]);
+
+      const textKey = "environment-1:image-with-text-draft";
+      setComposerDraftText(textKey, "Look at ");
+      const insertion = captureComposerDraftInsertion(textKey, { start: 8, end: 8 });
+      expect(appendComposerDraftAttachments(textKey, [image], { ...options, insertion })).toBe(0);
+      expect(getComposerDraftSnapshot(textKey).text).toBe(
+        "Look at ![photo.png](t3-context://v1/image/photo) ",
+      );
+    });
+
+    it("treats a prompt holding only chips as empty and leaves its selected chip in place", () => {
+      const key = "environment-1:chip-only-draft";
+      appendComposerDraftAttachments(key, [notes], options);
+      const { text } = getComposerDraftSnapshot(key);
+      const insertion = captureComposerDraftInsertion(key, { start: 0, end: text.length });
+      expect(appendComposerDraftAttachments(key, [image], { ...options, insertion })).toBe(0);
+      const draft = getComposerDraftSnapshot(key);
+      expect(draft.text).toBe(text);
+      expect(draft.attachments).toEqual([notes, image]);
+    });
+
+    it("keeps the selected chip and the attachment cap when only an image survives duplicates", async () => {
+      const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+      onTestFinished(() => outboxLoad.mockRestore());
+      const cleanup = Promise.withResolvers<void>();
+      composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
+        cleanup.resolve();
+      });
+      const key = "environment-1:duplicate-file-with-image-draft";
+      appendComposerDraftAttachments(key, [notes, video], options);
+      const before = getComposerDraftSnapshot(key);
+      const notesChip = "[notes.txt](t3-context://v1/file/notes)";
+      const start = before.text.indexOf(notesChip);
+      const insertion = captureComposerDraftInsertion(key, {
+        start,
+        end: start + notesChip.length,
+      });
+      expect(
+        appendComposerDraftAttachments(key, [{ ...video, id: "clip-again" }, image], {
+          ...options,
+          insertion,
+          maxAttachments: 2,
+        }),
+      ).toBe(1);
+      expect(getComposerDraftSnapshot(key)).toEqual(before);
+      await cleanup.promise;
+      expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledExactlyOnceWith(image.fileUri);
+    });
+  });
+
   it.each(["attachment", "context", "imported context"])(
     "releases a selected file when replaced by %s",
     async (kind) => {

@@ -43,3 +43,11 @@ it.effect("keeps preview tags in their own series", () =>
     assert.equal(stable, "v1.1.9");
   }),
 );
+
+it.effect("orders nonnumeric prerelease identifiers lexically by ASCII value", () =>
+  Effect.gen(function* () {
+    const previous = yield* resolvePreviousReleaseTag("stable", "v1.0.0", ["v1.0.0-B", "v1.0.0-a"]);
+
+    assert.equal(previous, "v1.0.0-a");
+  }),
+);
