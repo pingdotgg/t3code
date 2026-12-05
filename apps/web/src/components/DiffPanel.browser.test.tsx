@@ -479,6 +479,41 @@ it("explains a branch diff whose only changes are hidden test files", async () =
   await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
 });
 
+it("shows a type change's aggregate counts only in the panel summary", async () => {
+  using context = setup("origin/orphan");
+  const metadata = preview();
+  const source = {
+    ...metadata.sources[0]!,
+    files: [{ path: "entry", previousPath: null, additions: 1, deletions: 2 }],
+  };
+  state.previews.set("main", Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  const stats = screen.getByRole("group", { name: "1 additions, 2 deletions", exact: true });
+  await expect.element(stats).toHaveLength(2);
+  await userEvent.click(screen.getByRole("button", { name: "Expand entry", exact: true }));
+  await act(() =>
+    context.registry.set(
+      context.patch,
+      AsyncResult.success({
+        ...source,
+        diff:
+          "diff --git a/entry b/entry\ndeleted file mode 100644\n--- a/entry\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-old 1\n-old 2\n" +
+          "diff --git a/entry b/entry\nnew file mode 120000\n--- /dev/null\n+++ b/entry\n@@ -0,0 +1 @@\n+target\n\\ No newline at end of file\n",
+      }),
+    ),
+  );
+  await expect.element(screen.getByText("old 2", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("target", { exact: true })).toBeVisible();
+  await expect.element(stats).toHaveLength(1);
+});
+
 it.each([false, true])(
   "expands an unloaded file on the first click with default collapse %s",
   async (collapsed) => {

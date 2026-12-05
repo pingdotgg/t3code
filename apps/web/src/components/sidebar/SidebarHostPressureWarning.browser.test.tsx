@@ -12,23 +12,30 @@ const state = vi.hoisted(() => ({
   configs: new Map<string, Machine>(),
   disconnected: new Set<string>(),
   presentationsAtom: Symbol("presentationsAtom"),
+  hostPressureAtom: Symbol("hostPressureAtom"),
 }));
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: { presentationsAtom: state.presentationsAtom },
+  environmentHostPressureAtom: state.hostPressureAtom,
 }));
 vi.mock("@effect/atom-react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@effect/atom-react")>();
   return {
     ...actual,
-    useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) =>
-      atom === state.presentationsAtom
-        ? new Map(
-            [...state.configs.keys()].map((id) => [
-              id,
-              { connection: { phase: state.disconnected.has(id) ? "offline" : "connected" } },
-            ]),
-          )
-        : (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest),
+    useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) => {
+      if (atom === state.presentationsAtom) {
+        return new Map(
+          [...state.configs.keys()].map((id) => [
+            id,
+            { connection: { phase: state.disconnected.has(id) ? "offline" : "connected" } },
+          ]),
+        );
+      }
+      if (atom === state.hostPressureAtom) {
+        return new Map([...state.configs].map(([id, config]) => [id, config.hostPressure]));
+      }
+      return (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest);
+    },
   };
 });
 vi.mock("../../state/entities", () => ({

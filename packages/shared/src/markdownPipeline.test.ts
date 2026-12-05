@@ -1149,6 +1149,11 @@ it.each([
     expect(
       links("<a>/Users/me/closed.ts</a> <a/>/Users/me/also-closed.ts</a> /Users/me/after.ts"),
     ).toEqual(["/Users/me/after.ts"]);
+    expect(links("<a x>one<a y>two</a> /tmp/a.ts <a x><a></a> /tmp/b.ts")).toEqual([
+      "/tmp/a.ts",
+      "/tmp/b.ts",
+    ]);
+    expect(links("<a x>see <a> /tmp/a.ts")).toEqual([]);
     expect(links("Use <textarea><a></textarea> and /Users/me/app.ts:42")).toEqual([
       "/Users/me/app.ts:42",
     ]);

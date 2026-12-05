@@ -53,6 +53,7 @@ const mobileWorkflows = [
   "workflows/mobile-eas-preview-build.yml",
   "workflows/mobile-eas-production.yml",
   "workflows/mobile-eas-production-build.yml",
+  "workflows/mobile-nitro-cd.yml",
 ];
 
 for (const path of mobileWorkflows) {
