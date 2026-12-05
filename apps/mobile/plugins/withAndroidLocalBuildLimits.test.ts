@@ -63,11 +63,22 @@ describe("withAndroidLocalBuildLimits", () => {
     expect(await prebuild(once)).toEqual(once);
   });
 
-  it("adds no limit when the jobs are 0", async () => {
+  it("removes generated limits on opt-out without clearing a custom Gradle worker count", async () => {
+    vi.stubEnv("T3_ANDROID_BUILD_JOBS", "4");
+    const limited = await prebuild();
     vi.stubEnv("T3_ANDROID_BUILD_JOBS", "0");
-    const { properties } = await prebuild();
+    const { properties } = await prebuild(limited);
 
     expect(properties).not.toContain("org.gradle.workers.max");
     expect(properties).not.toContain("t3.nativeBuildJobs");
+    const custom = await prebuild({
+      ...limited,
+      properties: limited.properties.replace(
+        "org.gradle.workers.max=4",
+        "org.gradle.workers.max=2",
+      ),
+    });
+    expect(custom.properties).toContain("org.gradle.workers.max=2");
+    expect(custom.properties).not.toContain("t3.nativeBuildJobs");
   });
 });

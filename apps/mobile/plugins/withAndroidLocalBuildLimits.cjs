@@ -71,10 +71,22 @@ function withAndroidLocalBuildLimits(config) {
     nextConfig.modResults.contents = `${contents.slice(0, index)}${ROOT_BUILD_GRADLE}\n${contents.slice(index)}`;
     return nextConfig;
   });
-  if (jobs === 0) return config;
   return withGradleProperties(config, (nextConfig) => {
-    setProperty(nextConfig.modResults, "org.gradle.workers.max", jobs);
-    setProperty(nextConfig.modResults, JOBS_PROPERTY, jobs);
+    const properties = nextConfig.modResults;
+    if (jobs > 0) {
+      setProperty(properties, "org.gradle.workers.max", jobs);
+      setProperty(properties, JOBS_PROPERTY, jobs);
+      return nextConfig;
+    }
+    const previous = properties.find(
+      (item) => item.type === "property" && item.key === JOBS_PROPERTY,
+    );
+    if (!previous) return nextConfig;
+    nextConfig.modResults = properties.filter((item) => {
+      if (item.type !== "property") return true;
+      if (item.key === JOBS_PROPERTY) return false;
+      return item.key !== "org.gradle.workers.max" || item.value !== previous.value;
+    });
     return nextConfig;
   });
 }

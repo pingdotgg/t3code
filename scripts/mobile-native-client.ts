@@ -832,8 +832,14 @@ export type NativeBuildMode = "default" | "local" | "remote";
 export const nativeBuildMode = Effect.fn("nativeClient.buildMode")(function* (home: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  if (yield* fs.exists(path.join(home, remoteOnlyMarker)).pipe(Effect.orElseSucceed(() => false)))
-    return { mode: "remote" as const, reason: `~/${remoteOnlyMarker} exists` };
+  const marker = yield* fs
+    .exists(path.join(home, remoteOnlyMarker))
+    .pipe(Effect.orElseSucceed(() => null));
+  if (marker !== false)
+    return {
+      mode: "remote" as const,
+      reason: marker ? `~/${remoteOnlyMarker} exists` : `could not check ~/${remoteOnlyMarker}`,
+    };
   const requested = (yield* HostProcess.Environment).T3_NATIVE_CLIENT_BUILD;
   if (requested === "local" || requested === "remote")
     return { mode: requested, reason: `T3_NATIVE_CLIENT_BUILD=${requested}` };

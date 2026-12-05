@@ -191,6 +191,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.la
       }),
     );
 
+    it.effect("keeps local builds off if the marker cannot be checked", () =>
+      Effect.gen(function* () {
+        const { home, env, fs, path } = yield* isolatedHome({ T3_NATIVE_CLIENT_BUILD: "local" });
+        yield* fs.writeFileString(path.join(home, ".config"), "not a directory");
+        const result = yield* nativeBuildMode(home).pipe(
+          Effect.provideService(HostProcess.Environment, env),
+        );
+        assert.strictEqual(result.mode, "remote");
+      }),
+    );
+
     it.effect("fails with next steps instead of building after a miss", () =>
       Effect.gen(function* () {
         const { env, home } = yield* isolatedHome({ T3_NATIVE_CLIENT_BUILD: "local" }, true);
