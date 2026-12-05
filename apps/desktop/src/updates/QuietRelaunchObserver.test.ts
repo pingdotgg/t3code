@@ -623,6 +623,126 @@ describe("makeQuietRelaunchController", () => {
       }),
     ),
   );
+
+  it.effect(
+    "proceeds with a tunnel-deferred quiet install after activeTunnelCount drops to 0 without another event",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const tunnels = yield* Ref.make(1);
+          const probes = yield* Ref.make(0);
+          const installs = yield* Ref.make<Array<DesktopQuietRestartMode>>([]);
+          const statuses = yield* Ref.make<Array<DesktopQuietRelaunchStatus>>([]);
+
+          const controller = yield* makeQuietRelaunchController({
+            settleDelay: () => Duration.seconds(60),
+            isOccluded: Effect.succeed(true),
+            isScreenLocked: Effect.succeed(false),
+            getActiveTunnelCount: Ref.get(tunnels),
+            hasLocalBackend: Effect.succeed(true),
+            getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
+            getDownloadedVersion: Effect.succeed("1.42.0"),
+            getDownloadedProtocolVersion: Effect.succeed(ORCHESTRATION_PROTOCOL_VERSION),
+            isManualArmed: Effect.succeed(false),
+            probeServer: () =>
+              Ref.update(probes, (n) => n + 1).pipe(Effect.as(Option.some(makeServerDecision()))),
+            releaseServerLease: () => Effect.void,
+            executeQuietInstall: (mode) =>
+              Ref.update(installs, (list) => [...list, mode]).pipe(Effect.as(true)),
+            publishStatus: (status) => Ref.update(statuses, (list) => [...list, status]),
+            getDetachedBackendVersion: Effect.succeed(null),
+            rolloverDetachedBackend: Effect.succeed(false),
+          });
+
+          yield* controller.scheduleCheck;
+          yield* TestClock.adjust("60 seconds");
+          assert.deepEqual(yield* Ref.get(installs), []);
+          assert.deepEqual((yield* Ref.get(statuses)).at(-1)?.blockers, ["ssh_tunnel"]);
+          assert.equal(yield* Ref.get(probes), 1);
+
+          // While the tunnel stays open, re-checks only read the tunnel count without re-probing.
+          yield* TestClock.adjust("10 seconds");
+          assert.deepEqual(yield* Ref.get(installs), []);
+          assert.equal(yield* Ref.get(probes), 1);
+
+          // Dropping activeTunnelCount to 0 without any external event triggers scheduleCheck -> install.
+          yield* Ref.set(tunnels, 0);
+          yield* TestClock.adjust("5 seconds");
+          assert.deepEqual(yield* Ref.get(installs), []);
+
+          yield* TestClock.adjust("60 seconds");
+          assert.deepEqual(yield* Ref.get(installs), ["full"]);
+          assert.equal(yield* Ref.get(probes), 2);
+        }),
+      ),
+  );
+
+  it.effect(
+    "stops polling SSH tunnels when disarmed or when a later evaluation is not blocked by tunnels",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const tunnels = yield* Ref.make(1);
+          const tunnelReads = yield* Ref.make(0);
+          const automation = yield* Ref.make<DesktopUpdateAutomationMode>("install-when-idle");
+          const decision = yield* Ref.make(makeServerDecision());
+          const installs = yield* Ref.make<Array<DesktopQuietRestartMode>>([]);
+
+          const controller = yield* makeQuietRelaunchController({
+            settleDelay: () => Duration.seconds(60),
+            isOccluded: Effect.succeed(true),
+            isScreenLocked: Effect.succeed(false),
+            getActiveTunnelCount: Ref.update(tunnelReads, (n) => n + 1).pipe(
+              Effect.andThen(Ref.get(tunnels)),
+            ),
+            hasLocalBackend: Effect.succeed(true),
+            getAutomationMode: Ref.get(automation),
+            getDownloadedVersion: Effect.succeed("1.42.0"),
+            getDownloadedProtocolVersion: Effect.succeed(ORCHESTRATION_PROTOCOL_VERSION),
+            isManualArmed: Effect.succeed(false),
+            probeServer: () => Ref.get(decision).pipe(Effect.asSome),
+            releaseServerLease: () => Effect.void,
+            executeQuietInstall: (mode) =>
+              Ref.update(installs, (list) => [...list, mode]).pipe(Effect.as(true)),
+            publishStatus: () => Effect.void,
+            getDetachedBackendVersion: Effect.succeed(null),
+            rolloverDetachedBackend: Effect.succeed(false),
+          });
+
+          yield* controller.evaluate;
+          const readsAfterDefer = yield* Ref.get(tunnelReads);
+          yield* TestClock.adjust("5 seconds");
+          assert.equal(yield* Ref.get(tunnelReads), readsAfterDefer + 1);
+
+          // A later evaluation blocked only by the server clears the tunnel poller.
+          yield* Ref.set(tunnels, 0);
+          yield* Ref.set(
+            decision,
+            makeServerDecision({ admitted: false, mode: null, blockers: ["active_run"] }),
+          );
+          yield* controller.evaluate;
+          const readsAfterNonTunnelDefer = yield* Ref.get(tunnelReads);
+          yield* TestClock.adjust("20 seconds");
+          assert.equal(yield* Ref.get(tunnelReads), readsAfterNonTunnelDefer);
+
+          // Re-enter ssh_tunnel deferral, then disarm and verify polling stops immediately.
+          yield* Ref.set(tunnels, 1);
+          yield* Ref.set(decision, makeServerDecision());
+          yield* controller.evaluate;
+          const readsAfterSecondDefer = yield* Ref.get(tunnelReads);
+          yield* TestClock.adjust("5 seconds");
+          assert.equal(yield* Ref.get(tunnelReads), readsAfterSecondDefer + 1);
+
+          yield* Ref.set(automation, "download");
+          yield* controller.scheduleCheck;
+          const readsAfterDisarm = yield* Ref.get(tunnelReads);
+          yield* Ref.set(tunnels, 0);
+          yield* TestClock.adjust("120 seconds");
+          assert.equal(yield* Ref.get(tunnelReads), readsAfterDisarm);
+          assert.deepEqual(yield* Ref.get(installs), []);
+        }),
+      ),
+  );
 });
 
 function makeDetachedHandoff(

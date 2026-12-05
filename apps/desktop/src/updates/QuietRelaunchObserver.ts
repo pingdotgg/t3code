@@ -43,6 +43,7 @@ const { logInfo, logWarning } = DesktopObservability.makeComponentLogger("quiet-
 const OCCLUDED_SETTLE_DELAY = Duration.seconds(60);
 const LOCKED_SETTLE_DELAY = Duration.seconds(10);
 const PROBE_RESPONSE_TIMEOUT = Duration.seconds(5);
+const SSH_TUNNEL_RECHECK_INTERVAL = Duration.seconds(5);
 
 export interface QuietRelaunchPlanInput {
   readonly occluded: boolean;
@@ -185,6 +186,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
     deps: QuietRelaunchControllerDeps,
   ): Effect.fn.Return<QuietRelaunchController, never, Scope.Scope> {
     const settleHandle = yield* FiberHandle.make<void>();
+    const tunnelRecheckHandle = yield* FiberHandle.make<void>();
     const settleDelay = deps.settleDelay ?? settleDelayForState;
     const allowUiOnlyDetach = deps.allowUiOnlyDetach ?? true;
     const probeCounter = yield* Ref.make(0);
@@ -229,6 +231,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         downloadedVersion !== null && (automation === "install-when-idle" || manualArmed);
 
       if (!armed || downloadedVersion === null) {
+        yield* FiberHandle.clear(tunnelRecheckHandle);
         yield* publishState({
           automation,
           armed: false,
@@ -240,6 +243,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
       }
 
       if (!occluded) {
+        yield* FiberHandle.clear(tunnelRecheckHandle);
         yield* publishState({
           automation,
           armed: true,
@@ -285,6 +289,11 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         });
 
         if (plan.kind === "defer") {
+          if (plan.blockers.includes("ssh_tunnel")) {
+            yield* scheduleTunnelRecheck;
+          } else {
+            yield* FiberHandle.clear(tunnelRecheckHandle);
+          }
           yield* publishState({
             automation,
             armed: true,
@@ -295,6 +304,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
           return false;
         }
 
+        yield* FiberHandle.clear(tunnelRecheckHandle);
         yield* publishState({
           automation,
           armed: true,
@@ -327,7 +337,9 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
       );
     });
 
-    const scheduleCheck: Effect.Effect<void> = Effect.gen(function* () {
+    const scheduleCheckImpl = Effect.fn("desktop.quietRelaunch.scheduleCheck")(function* (
+      clearTunnelRecheck: boolean,
+    ) {
       const [automation, downloadedVersion, manualArmed, occluded, screenLocked, detachedVersion] =
         yield* Effect.all(
           [
@@ -346,6 +358,9 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
 
       if (!armed) {
         yield* FiberHandle.clear(settleHandle);
+        if (clearTunnelRecheck) {
+          yield* FiberHandle.clear(tunnelRecheckHandle);
+        }
         yield* publishState({
           automation,
           armed: false,
@@ -359,6 +374,9 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
       if (!occluded) {
         // Any window becoming visible cancels an in-flight settle countdown immediately.
         yield* FiberHandle.clear(settleHandle);
+        if (clearTunnelRecheck) {
+          yield* FiberHandle.clear(tunnelRecheckHandle);
+        }
         yield* publishState({
           automation,
           armed: true,
@@ -372,6 +390,23 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
       const delay = settleDelay(screenLocked);
       yield* FiberHandle.run(settleHandle, Effect.sleep(delay).pipe(Effect.andThen(evaluate)));
     });
+
+    const scheduleCheck = scheduleCheckImpl(true);
+
+    // SSH tunnels have no change stream, so poll the count until it clears and re-schedule a check.
+    const scheduleTunnelRecheck = FiberHandle.run(
+      tunnelRecheckHandle,
+      Effect.gen(function* () {
+        yield* Effect.sleep(SSH_TUNNEL_RECHECK_INTERVAL);
+        yield* deps.getActiveTunnelCount.pipe(
+          Effect.repeat({
+            while: (activeTunnelCount) => activeTunnelCount > 0,
+            schedule: Schedule.spaced(SSH_TUNNEL_RECHECK_INTERVAL),
+          }),
+        );
+        yield* scheduleCheckImpl(false);
+      }),
+    );
 
     const handleServerIdleChanged = Effect.fn("desktop.quietRelaunch.handleServerIdleChanged")(
       function* (idle: boolean) {
