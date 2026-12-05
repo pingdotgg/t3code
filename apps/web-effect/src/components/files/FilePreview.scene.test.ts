@@ -194,6 +194,56 @@ it.effect("a document keeps its Save in the file header, with no second header r
   }),
 );
 
+it.effect("the rendered toggle stays put when source view shows word wrap before it", () =>
+  Effect.gen(function* () {
+    const contents = "# Notes";
+    const s = yield* HtmlScene.make(FilePreviewNoDeps, { ...props, relativePath: "notes.md" });
+    const labels = (root: Locator.Node) =>
+      Locator.elements(root).flatMap((node) => {
+        const label = node.tag === "button" ? node.attrs?.["aria-label"] : undefined;
+        return label === undefined ? [] : [label];
+      });
+    const wrapAfterToggle = Locator.make("a word wrap button after the rendered toggle", (root) =>
+      Locator.elements(root).filter((node) => {
+        if (node.attrs?.["data-surface-subheader"] === undefined) return false;
+        const order = labels(node);
+        const toggle = order.findIndex((label) => label.startsWith("Show "));
+        const wrap = order.findIndex((label) => label.endsWith("word wrap"));
+        return toggle !== -1 && wrap > toggle;
+      }),
+    );
+    s.shared(DraftReviewComments, [])
+      .loaded("config", ServerConfigFixtures.serverConfig())
+      .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+      .loaded("remoteEditors", [])
+      .loaded("writeAccess", true)
+      .loaded("file", {
+        relativePath: "notes.md",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+        binary: false,
+      })
+      .expectMount(
+        RenderEditableFile({
+          fileName: "notes.md",
+          contents,
+          theme: "dark",
+          wrap: true,
+          revealLine: 0,
+          commentable: false,
+          slots: [],
+          drafting: null,
+          editable: true,
+        }),
+      )
+      .expect(HtmlLocator.role("button", { name: "Disable word wrap" }))
+      .toHaveCount(1)
+      .expect(wrapAfterToggle)
+      .toBeAbsent();
+  }),
+);
+
 it.effect("a CSV the server cannot read as text switches table and source with one toggle", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(FilePreviewNoDeps, {

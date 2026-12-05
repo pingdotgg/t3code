@@ -588,15 +588,6 @@ export const AttachmentPreviewNoDeps = Html.component({
                   .children(formatAttachmentSize(attachment.sizeBytes, m, localeOf(m)))
               : null,
           ),
-        mode !== null
-          ? IconToggle(h, tips, {
-              id: "rendered",
-              label: renderedToggleLabel(mode, model.rendered, m),
-              pressed: model.rendered,
-              onToggle: AttachmentPreviewMessage.ToggledRendered(),
-              children: model.rendered ? icon(Code2) : mode === "table" ? icon(Table2) : icon(Eye),
-            })
-          : null,
         showsRawText
           ? IconToggle(h, tips, {
               id: "wrap",
@@ -604,6 +595,15 @@ export const AttachmentPreviewNoDeps = Html.component({
               pressed: wrap,
               onToggle: AttachmentPreviewMessage.ToggledWrap(),
               children: icon(TextWrap),
+            })
+          : null,
+        mode !== null
+          ? IconToggle(h, tips, {
+              id: "rendered",
+              label: renderedToggleLabel(mode, model.rendered, m),
+              pressed: model.rendered,
+              onToggle: AttachmentPreviewMessage.ToggledRendered(),
+              children: model.rendered ? icon(Code2) : mode === "table" ? icon(Table2) : icon(Eye),
             })
           : null,
         model.error === null && content !== null && !largeText

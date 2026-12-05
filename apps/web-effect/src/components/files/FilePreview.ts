@@ -1230,6 +1230,15 @@ export const FilePreviewNoDeps = Html.component({
             ),
           ),
         editorPicker,
+        kind === "text" && (rendered === null || sourceShown)
+          ? IconToggle(h, tips, {
+              id: "wrap",
+              label: wrap ? m(msg("Disable word wrap")) : m(msg("Enable word wrap")),
+              pressed: wrap,
+              onToggle: FilePreviewMessage.ToggledWrap(),
+              children: icon(TextWrap),
+            })
+          : null,
         // apps/web renders Markdown up to 64 MB; a notebook has no source view.
         rendered !== null &&
           rendered !== "notebook" &&
@@ -1246,15 +1255,6 @@ export const FilePreviewNoDeps = Html.component({
                 : rendered === "table"
                   ? icon(Table2)
                   : icon(Eye),
-            })
-          : null,
-        kind === "text" && (rendered === null || sourceShown)
-          ? IconToggle(h, tips, {
-              id: "wrap",
-              label: wrap ? m(msg("Disable word wrap")) : m(msg("Enable word wrap")),
-              pressed: wrap,
-              onToggle: FilePreviewMessage.ToggledWrap(),
-              children: icon(TextWrap),
             })
           : null,
         (textReady && !file.truncated) || undecoded !== null
