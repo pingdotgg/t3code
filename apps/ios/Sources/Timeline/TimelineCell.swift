@@ -29,7 +29,8 @@ private final class AttachmentButton: UIButton {
 final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     var activate: (() -> Void)?
     var openSender: (() -> Void)?
-    var openURL: ((URL) -> Void)?
+    var openURL: ((URL) -> Void)? { didSet { body.accessibilityOpenURL = openURL } }
+    var onRead: (() -> Void)? { didSet { body.accessibilityBeginReading = onRead } }
     var quote: ((String) -> Void)?
     var openAttachment: ((JSON, [JSON]) -> Void)?
     var thumbnail: ((JSON) async -> UIImage?)?
@@ -47,6 +48,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     private var header: TimelineRow.Header?
     private var item: TimelineItem?
     private var text: TimelineText?
+    private var accessoryWindow: Range<CGFloat> = -.infinity ..< .infinity
     private var previewTop: CGFloat?
     private var highlight: NSRange?
     private var originalMatch: NSAttributedString?
@@ -82,7 +84,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         super.prepareForReuse()
         showMatch(nil)
         body.selectedRange = NSRange(location: 0, length: 0)
-        if text?.accessories.isEmpty == false {
+        if text?.hasAccessories == true {
             body.updateAccessories([:])
             body.isHidden = true
             text = nil
@@ -158,13 +160,26 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
                 body.font = metrics.bodyFont
                 body.textColor = .label
             }
-            body.updateAccessories(text?.accessories ?? [:], thumbnail: workspaceThumbnail, open: openURL)
             if selection.length > 0, NSMaxRange(selection) <= body.textStorage.length { body.selectedRange = selection }
         }
+        if self.text?.hasAccessories == true, text?.hasAccessories != true { body.updateAccessories([:]) }
+        accessoryWindow = -.infinity ..< .infinity
         self.item = item
         self.text = text
         body.isHidden = item?.text.isEmpty != false
         bubble.isHidden = item?.kind != .user
+        setNeedsLayout()
+    }
+
+    // Advance in half-screen steps. Keep the next controls mounted so a
+    // scroll or VoiceOver swipe can reach them without rebuilding each frame.
+    func bufferAccessories(at offset: CGFloat, viewport: CGFloat) {
+        guard viewport > 0 else { return }
+        let step = viewport / 2
+        let top = floor(offset / step) * step
+        let window = (top - viewport)..<(top + 2 * viewport)
+        guard window != accessoryWindow else { return }
+        accessoryWindow = window
         setNeedsLayout()
     }
 
@@ -306,7 +321,12 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         } else {
             body.frame = frame
         }
-        if let text { body.layoutAccessories(text.accessories, in: contentView) }
+        if let text, text.hasAccessories {
+            let lines = text.accessories(from: max(0, accessoryWindow.lowerBound - frame.minY),
+                                         to: min(frame.height, accessoryWindow.upperBound - frame.minY))
+            body.updateAccessories(lines, thumbnail: workspaceThumbnail, open: openURL)
+            body.layoutAccessories(lines, in: contentView)
+        }
         more?.frame = CGRect(x: x, y: y + height, width: width, height: footer)
         var next = y + height + footer
         for (button, file) in zip(files, item.attachments) {

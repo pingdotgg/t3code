@@ -38,11 +38,14 @@ struct TimelineMetrics: Equatable {
     }
 }
 
+private typealias AccessoryLine = (control: MarkdownAccessory, frame: CGRect)
+
 final class TimelineText {
     let revision: UInt64
     let metrics: TimelineMetrics
     let string: NSAttributedString
-    let accessories: [MarkdownAccessory: CGRect]
+    private let accessories: [AccessoryLine]
+    var hasAccessories: Bool { !accessories.isEmpty }
     let size: CGSize
     let unchangedPrefix: (revision: UInt64, length: Int)?
     private let liveLayout: TextMeasurement?
@@ -93,6 +96,24 @@ final class TimelineText {
         liveLayout = item.isStreaming ? layout : nil
     }
 
+    // TextKit gives us the lines in reading order. A jump into a long reply
+    // needs only the controls near the destination, including partial lines.
+    func accessories(from top: CGFloat, to bottom: CGFloat) -> [MarkdownAccessory: CGRect] {
+        guard top < bottom else { return [:] }
+        var low = 0
+        var high = accessories.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if accessories[mid].frame.maxY <= top { low = mid + 1 } else { high = mid }
+        }
+        var result: [MarkdownAccessory: CGRect] = [:]
+        for (accessory, line) in accessories[low...] {
+            if line.minY >= bottom { break }
+            result[accessory] = line
+        }
+        return result
+    }
+
     // A closing delimiter can restyle earlier text. Compare attributes off
     // the main thread before letting TextKit keep the existing paragraphs.
     private static func stablePrefix(_ old: NSAttributedString, _ next: NSAttributedString) -> Int? {
@@ -121,7 +142,7 @@ private final class TextMeasurement {
         storage.addLayoutManager(manager)
     }
 
-    func measure(_ next: NSAttributedString, previous: NSAttributedString?, prefix: Int?) -> (CGSize, [MarkdownAccessory: CGRect]) {
+    func measure(_ next: NSAttributedString, previous: NSAttributedString?, prefix: Int?) -> (CGSize, [AccessoryLine]) {
         lock.lock()
         defer { lock.unlock() }
         if let prefix, previous === measured {
@@ -137,10 +158,9 @@ private final class TextMeasurement {
         let size = CGSize(width: min(container.size.width, ceil(bounds.maxX) + 1), height: ceil(bounds.maxY) + 1)
         // The visible text view can still report the previous line breaks during
         // a fold. Position its buttons from the same layout that sized the row.
-        var lines: [MarkdownAccessory: CGRect] = [:]
-        for accessory in MarkdownAccessory.collect(in: next) {
+        let lines = MarkdownAccessory.collect(in: next).map { accessory in
             let glyph = manager.glyphIndexForCharacter(at: accessory.index)
-            lines[accessory] = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            return (accessory, manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil))
         }
         return (size, lines)
     }

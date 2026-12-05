@@ -3,6 +3,31 @@ import UIKit
 final class MarkdownTextView: UITextView {
     private let storage = NSTextStorage()
     private var controls: [MarkdownAccessory: (button: UIButton, task: Task<Void, Never>?)] = [:]
+    var accessibilityOpenURL: ((URL) -> Void)?
+    var accessibilityBeginReading: (() -> Void)?
+    private let reading = MarkdownAccessibility()
+
+    private var usesReadingWindow: Bool { storage.length > 4096 || bounds.height > 2048 }
+
+    override var isAccessibilityElement: Bool {
+        get { usesReadingWindow ? false : super.isAccessibilityElement }
+        set { super.isAccessibilityElement = newValue }
+    }
+
+    override var accessibilityElements: [Any]? {
+        get { usesReadingWindow ? reading.elements(in: self) : super.accessibilityElements }
+        set { super.accessibilityElements = newValue }
+    }
+
+    override var accessibilityValue: String? {
+        get { usesReadingWindow ? nil : super.accessibilityValue }
+        set { super.accessibilityValue = newValue }
+    }
+
+    override var accessibilityAttributedValue: NSAttributedString? {
+        get { usesReadingWindow ? nil : super.accessibilityAttributedValue }
+        set { super.accessibilityAttributedValue = newValue }
+    }
 
     init() {
         let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
@@ -21,6 +46,8 @@ final class MarkdownTextView: UITextView {
         textContainerInset = .zero
         container.lineFragmentPadding = 0
         container.widthTracksTextView = true
+        NotificationCenter.default.addObserver(reading, selector: #selector(MarkdownAccessibility.invalidate),
+                                               name: NSTextStorage.didProcessEditingNotification, object: storage)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -37,7 +64,7 @@ final class MarkdownTextView: UITextView {
         for accessory in accessories.keys where controls[accessory] == nil {
             let button = UIButton(type: .system)
             if let url = accessory.image, let thumbnail {
-                button.accessibilityLabel = url.lastPathComponent
+                button.accessibilityLabel = (WorkspaceLink(url).path as NSString).lastPathComponent
                 button.setImage(UIImage(systemName: "photo"), for: .normal)
                 button.tintColor = UIColor(white: 0.72, alpha: 1)
                 button.backgroundColor = UIColor(white: 0.105, alpha: 1)

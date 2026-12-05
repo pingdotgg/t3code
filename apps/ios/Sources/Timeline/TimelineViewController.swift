@@ -55,7 +55,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private var viewport = CGSize.zero
     private var texts: [String: TimelineText] = [:]
     private var evictedHeights: [String: CGFloat] = [:]
-    private var hasLongPreview = false
+    private var tracksRowViewport = false
     private var readyWindow: Range<Int>?
     private(set) var rendering: Task<Void, Never>?
     private var followsEnd = true
@@ -398,10 +398,10 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     private func rememberPosition(at requested: CGFloat? = nil) {
         recordedOffset = list.contentOffset.y
-        if hasLongPreview {
-            hasLongPreview = false
+        if tracksRowViewport {
+            tracksRowViewport = false
             for case let cell as TimelineCell in list.visibleCells {
-                if let index = list.indexPath(for: cell)?.item { updatePreview(cell, at: index) }
+                if let index = list.indexPath(for: cell)?.item { updateViewport(cell, at: index) }
             }
         }
         let offset = (requested ?? list.contentOffset.y) + list.contentInset.top
@@ -760,6 +760,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         let row = rows[index]
         let item = row.body(in: items)
         cell.openURL = onOpenURL
+        cell.onRead = { [weak self] in self?.beginReading() }
         cell.openAttachment = onOpenAttachment
         cell.thumbnail = thumbnail
         cell.workspaceThumbnail = workspaceThumbnail
@@ -776,15 +777,20 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         }
         cell.configure(header: header, item: item, text: text, metrics: metrics, followsEnd: followsEnd,
                        userExpansion: row.userExpansion(in: items, metrics: metrics, text: text))
-        if text == nil { updatePreview(cell, at: index) }
+        if text == nil || text?.hasAccessories == true { updateViewport(cell, at: index) }
         cell.showMatch(item?.id == match?.id ? match?.range : nil)
     }
 
-    private func updatePreview(_ cell: TimelineCell, at index: Int) {
-        guard rows.indices.contains(index), let item = rows[index].body(in: items),
-              let height = evictedHeights[item.id], height > metrics.line * 12 else { return }
-        hasLongPreview = true
-        cell.preview(at: list.bounds.minY - layout.frames.top(index), height: height, viewport: viewport.height)
+    private func updateViewport(_ cell: TimelineCell, at index: Int) {
+        guard rows.indices.contains(index), let item = rows[index].body(in: items) else { return }
+        if let text = texts[item.id] {
+            guard text.hasAccessories, text.size.height > metrics.line * 12 else { return }
+            cell.bufferAccessories(at: list.bounds.minY - layout.frames.top(index), viewport: viewport.height)
+        } else {
+            guard let height = evictedHeights[item.id], height > metrics.line * 12 else { return }
+            cell.preview(at: list.bounds.minY - layout.frames.top(index), height: height, viewport: viewport.height)
+        }
+        tracksRowViewport = true
     }
 
     private func activate(_ id: TimelineRow.ID) {
