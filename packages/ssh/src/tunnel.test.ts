@@ -618,7 +618,7 @@ describe("ssh tunnel scripts", () => {
   );
 
   it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "prefers SBX_CACHE_DIR over T3CODE_SHARED_SESSIONS_DIR and compresses/unpacks t3.zst via zstd",
+    "prefers SBX_CACHE_DIR over T3CODE_SHARED_SESSIONS_DIR and packs/unpacks runtime.tar.zst excluding client/assets",
     async () => {
       const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sbx-cache-test-"));
       try {
@@ -639,19 +639,28 @@ describe("ssh tunnel scripts", () => {
           [
             "#!/bin/sh",
             "set -eu",
-            'mode="compress"; out=""; src=""',
+            'mode="compress"; out=""; to_stdout=0; src=""',
             'while [ "$#" -gt 0 ]; do',
             '  case "$1" in',
             '    -d*) mode="decompress"; shift ;;',
+            "    -c) to_stdout=1; shift ;;",
             '    -o) out="$2"; shift 2 ;;',
             "    -*) shift ;;",
             '    *) src="$1"; shift ;;',
             "  esac",
             "done",
             'if [ "$mode" = "decompress" ]; then',
-            '  awk \'NR==1 && $0 == "FAKEZSTD" { next } { print }\' "$src" > "$out"',
+            '  if [ "$to_stdout" -eq 1 ] || [ -z "$out" ]; then',
+            '    if [ -n "$src" ]; then tail -c +10 "$src"; else tail -c +10; fi',
+            "  else",
+            '    tail -c +10 "$src" > "$out"',
+            "  fi",
             "else",
-            '  { printf \'FAKEZSTD\\n\'; cat "$src"; } > "$out"',
+            '  if [ -n "$src" ]; then',
+            '    { printf \'FAKEZSTD\\n\'; cat "$src"; } > "$out"',
+            "  else",
+            "    { printf 'FAKEZSTD\\n'; cat; } > \"$out\"",
+            "  fi",
             "fi",
             "",
           ].join("\n"),
@@ -659,6 +668,15 @@ describe("ssh tunnel scripts", () => {
         NodeFS.chmodSync(zstdStub, 0o755);
 
         const archTag = `${NodeChildProcess.execFileSync("uname", ["-s"], { encoding: "utf8" }).trim()}-${NodeChildProcess.execFileSync("uname", ["-m"], { encoding: "utf8" }).trim()}`;
+        const archiveSrc = NodePath.join(root, "archive-src");
+        NodeFS.mkdirSync(NodePath.join(archiveSrc, "client"), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(archiveSrc, "t3"), "#!/bin/sh\necho from-sbx-tar-zst\n");
+        NodeFS.chmodSync(NodePath.join(archiveSrc, "t3"), 0o755);
+        NodeFS.writeFileSync(
+          NodePath.join(archiveSrc, "client", "index.html"),
+          "<!doctype html><title>t3</title>\n",
+        );
+
         const cachedVersionDir = NodePath.join(
           sbxCache,
           ".t3-runtime",
@@ -667,9 +685,10 @@ describe("ssh tunnel scripts", () => {
           ARCHIVE.archiveVersion,
         );
         NodeFS.mkdirSync(cachedVersionDir, { recursive: true });
+        const packedTar = NodeChildProcess.execFileSync("tar", ["-cf", "-", "-C", archiveSrc, "."]);
         NodeFS.writeFileSync(
-          NodePath.join(cachedVersionDir, "t3.zst"),
-          "FAKEZSTD\n#!/bin/sh\necho from-sbx-zst\n",
+          NodePath.join(cachedVersionDir, "runtime.tar.zst"),
+          Buffer.concat([Buffer.from("FAKEZSTD\n", "utf8"), packedTar]),
         );
         NodeFS.writeFileSync(
           NodePath.join(cachedVersionDir, ".install-complete"),
@@ -702,10 +721,22 @@ describe("ssh tunnel scripts", () => {
           },
         });
         assert.equal(unpackRes.status, 0);
-        assert.equal(unpackRes.stdout.trim(), "from-sbx-zst");
+        assert.equal(unpackRes.stdout.trim(), "from-sbx-tar-zst");
         assert.equal(
           NodeFS.existsSync(
             NodePath.join(home, ".t3/runtime/versions", ARCHIVE.archiveVersion, "t3"),
+          ),
+          true,
+        );
+        assert.equal(
+          NodeFS.existsSync(
+            NodePath.join(
+              home,
+              ".t3/runtime/versions",
+              ARCHIVE.archiveVersion,
+              "client",
+              "index.html",
+            ),
           ),
           true,
         );
@@ -718,12 +749,22 @@ describe("ssh tunnel scripts", () => {
           ".t3/runtime/versions",
           ARCHIVE.archiveVersion,
         );
-        NodeFS.mkdirSync(localSeedDir, { recursive: true });
+        NodeFS.mkdirSync(NodePath.join(localSeedDir, "client", "assets"), { recursive: true });
+        NodeFS.mkdirSync(NodePath.join(localSeedDir, "lib"), { recursive: true });
         NodeFS.mkdirSync(sbxCacheSeed, { recursive: true });
         NodeFS.mkdirSync(sharedSeed, { recursive: true });
         const localT3 = NodePath.join(localSeedDir, "t3");
-        NodeFS.writeFileSync(localT3, "#!/bin/sh\necho local-for-zst-seed\n");
+        NodeFS.writeFileSync(localT3, "#!/bin/sh\necho local-for-tar-seed\n");
         NodeFS.chmodSync(localT3, 0o755);
+        NodeFS.writeFileSync(
+          NodePath.join(localSeedDir, "client", "index.html"),
+          "<!doctype html><title>t3</title>\n",
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(localSeedDir, "client", "assets", "bundle.js"),
+          "console.log('heavy asset');\n",
+        );
+        NodeFS.writeFileSync(NodePath.join(localSeedDir, "lib", "libatomic.so.1"), "stub\n");
         NodeFS.writeFileSync(
           NodePath.join(localSeedDir, ".install-complete"),
           `${ARCHIVE.archiveVersion}\n`,
@@ -739,7 +780,7 @@ describe("ssh tunnel scripts", () => {
           },
         });
         assert.equal(seedRes.status, 0);
-        assert.equal(seedRes.stdout.trim(), "local-for-zst-seed");
+        assert.equal(seedRes.stdout.trim(), "local-for-tar-seed");
 
         const seededVersionDir = NodePath.join(
           sbxCacheSeed,
@@ -751,8 +792,29 @@ describe("ssh tunnel scripts", () => {
         const seededSentinel = NodePath.join(seededVersionDir, ".install-complete");
         await expect.poll(() => NodeFS.existsSync(seededSentinel), { timeout: 5_000 }).toBe(true);
         assert.equal(NodeFS.readFileSync(seededSentinel, "utf8").trim(), ARCHIVE.archiveVersion);
-        assert.equal(NodeFS.existsSync(NodePath.join(seededVersionDir, "t3.zst")), true);
+        const seededArchive = NodePath.join(seededVersionDir, "runtime.tar.zst");
+        assert.equal(NodeFS.existsSync(seededArchive), true);
         assert.equal(NodeFS.existsSync(NodePath.join(seededVersionDir, "t3")), false);
+
+        const verifyExtractDir = NodePath.join(root, "verify-extract");
+        NodeFS.mkdirSync(verifyExtractDir, { recursive: true });
+        const rawTar = NodeFS.readFileSync(seededArchive).subarray("FAKEZSTD\n".length);
+        NodeChildProcess.execFileSync("tar", ["-xf", "-", "-C", verifyExtractDir], {
+          input: rawTar,
+        });
+        assert.equal(NodeFS.existsSync(NodePath.join(verifyExtractDir, "t3")), true);
+        assert.equal(
+          NodeFS.existsSync(NodePath.join(verifyExtractDir, "lib", "libatomic.so.1")),
+          true,
+        );
+        assert.equal(
+          NodeFS.existsSync(NodePath.join(verifyExtractDir, "client", "index.html")),
+          true,
+        );
+        assert.equal(
+          NodeFS.existsSync(NodePath.join(verifyExtractDir, "client", "assets", "bundle.js")),
+          false,
+        );
         assert.equal(
           NodeFS.existsSync(
             NodePath.join(
@@ -2671,3 +2733,115 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
+
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "sbx-boot prestarted server adoption",
+  () => {
+    it.live("adopts pre-started sbx-boot server and consumes startup pairing token once", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sbx-adopt-" });
+        const home = `${root}/home`;
+        const target = {
+          alias: "sbx-demo",
+          hostname: "sbx-demo",
+          username: null,
+          port: null,
+        } as const;
+        const runtimeDir = `${home}/.t3/runtime/versions/${ARCHIVE.archiveVersion}`;
+        const userdataDir = `${home}/.t3/userdata`;
+        const launchDir = `${home}/.t3/ssh-launch`;
+        yield* fs.makeDirectory(runtimeDir, { recursive: true });
+        yield* fs.makeDirectory(userdataDir, { recursive: true });
+        yield* fs.makeDirectory(launchDir, { recursive: true });
+        yield* fs.writeFileString(`${runtimeDir}/t3`, "#!/bin/sh\nexit 0\n");
+        yield* fs.chmod(`${runtimeDir}/t3`, 0o755);
+        yield* fs.writeFileString(`${runtimeDir}/.install-complete`, `${ARCHIVE.archiveVersion}\n`);
+
+        // Spawn a real loopback server whose argv matches `serve --host 127.0.0.1 --port <port>`
+        // and exits cleanly when the scoped test closes.
+        const serverProc = yield* realSpawner.spawn(
+          ChildProcess.make(process.execPath, [
+            "-e",
+            [
+              'const http = require("node:http");',
+              'const fs = require("node:fs");',
+              "const server = http.createServer((_req, res) => { res.statusCode = 200; res.end('ok'); });",
+              'server.listen(0, "127.0.0.1", () => {',
+              "  const port = server.address().port;",
+              `  fs.writeFileSync(${JSON.stringify(`${userdataDir}/server-runtime.json`)}, JSON.stringify({ version: 1, pid: process.pid, host: "127.0.0.1", port, origin: "http://127.0.0.1:" + port }));`,
+              '  console.log("PORT=" + port);',
+              "});",
+              "setInterval(() => {}, 1000);",
+            ].join("\n"),
+            "serve",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "3773",
+          ]),
+        );
+
+        const portLine = Option.getOrThrow(
+          yield* serverProc.stdout.pipe(Stream.decodeText(), Stream.splitLines, Stream.runHead),
+        );
+        const listeningPort = Number(portLine.replace("PORT=", "").trim());
+        const serverPid = Number(serverProc.pid);
+        yield* fs.writeFileString(`${launchDir}/sbx-boot.pid`, `${serverPid}\n`);
+        yield* fs.writeFileString(
+          `${launchDir}/sbx-boot.log`,
+          `[info] Listening on http://127.0.0.1:${listeningPort}\nToken: SBXBOOT123\n`,
+        );
+
+        const sshAsLocalShell = ChildProcessSpawner.make((command) => {
+          if (command._tag !== "StandardCommand" || command.command !== "ssh") {
+            return realSpawner.spawn(command);
+          }
+          if (command.args.includes("-G")) return Effect.succeed(makeSuccessfulProcess(""));
+          const stateArgs = launchStateKey(command)?.split(" ") ?? [];
+          return realSpawner.spawn(
+            ChildProcess.make("sh", ["-s", "--", ...stateArgs], {
+              ...command.options,
+              env: { PATH: process.env.PATH ?? "", HOME: home },
+              extendEnv: false,
+            }),
+          );
+        });
+        const spawnerLayer = Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          sshAsLocalShell,
+        );
+
+        const first = yield* SshTunnel.launchOrReuseRemoteServer(
+          target,
+          undefined,
+          ARCHIVE,
+          undefined,
+          { issuePairingToken: true },
+        ).pipe(Effect.provide(spawnerLayer));
+        assert.deepEqual(first, {
+          remotePort: listeningPort,
+          remoteServerKind: "external",
+          pairingToken: "SBXBOOT123",
+        });
+        assert.isTrue(yield* fs.exists(`${launchDir}/sbx-boot.token-consumed`));
+
+        const second = yield* SshTunnel.launchOrReuseRemoteServer(
+          target,
+          undefined,
+          ARCHIVE,
+          undefined,
+          { issuePairingToken: true },
+        ).pipe(Effect.provide(spawnerLayer));
+        assert.deepEqual(second, {
+          remotePort: listeningPort,
+          remoteServerKind: "external",
+          pairingToken: null,
+        });
+
+        yield* serverProc.kill();
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    );
+  },
+);

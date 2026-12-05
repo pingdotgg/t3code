@@ -639,6 +639,25 @@ if ! t3_runtime_ready; then
       T3_CANDIDATE="$T3_CACHE_ROOT/.t3-runtime/$T3_ARCH_TAG/versions/$T3_ARCHIVE_VERSION"
       [ "$T3_CANDIDATE" != "$T3_RUNTIME_DIR" ] || continue
       [ "$(cat "$T3_CANDIDATE/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ] || continue
+      if [ -f "$T3_CANDIDATE/runtime.tar.zst" ] && command -v zstd >/dev/null 2>&1 && command -v tar >/dev/null 2>&1; then
+        mkdir -p "$HOME/.t3/runtime/versions"
+        T3_UNPACK_STAGE="$HOME/.t3/runtime/versions/.unpack-$$"
+        rm -rf "$T3_UNPACK_STAGE"
+        mkdir -p "$T3_UNPACK_STAGE"
+        if zstd -dq -T0 -c "$T3_CANDIDATE/runtime.tar.zst" | tar -xf - -C "$T3_UNPACK_STAGE" && [ -x "$T3_UNPACK_STAGE/t3" ] && chmod +x "$T3_UNPACK_STAGE/t3"; then
+          printf "%s\\n" "$T3_ARCHIVE_VERSION" > "$T3_UNPACK_STAGE/.install-complete"
+          if [ ! -e "$T3_RUNTIME_DIR" ] && mv "$T3_UNPACK_STAGE" "$T3_RUNTIME_DIR" 2>/dev/null; then
+            :
+          else
+            rm -rf "$T3_UNPACK_STAGE"
+          fi
+        else
+          rm -rf "$T3_UNPACK_STAGE"
+        fi
+        if t3_runtime_ready; then
+          break
+        fi
+      fi
       if [ -f "$T3_CANDIDATE/t3.zst" ] && command -v zstd >/dev/null 2>&1; then
         mkdir -p "$HOME/.t3/runtime/versions"
         T3_UNPACK_STAGE="$HOME/.t3/runtime/versions/.unpack-$$"
@@ -764,23 +783,28 @@ for T3_CACHE_ROOT in "\${SBX_CACHE_DIR:-}" "\${T3CODE_SHARED_SESSIONS_DIR:-}"; d
         src="$1"; base="$2"; dst="$3"; ver="$4"
         mkdir -p "$base" 2>/dev/null || exit 0
         [ "$(cat "$dst/.install-complete" 2>/dev/null)" = "$ver" ] && exit 0
+        lock="$base/.seed-$ver.lock"
+        mkdir "$lock" 2>/dev/null || exit 0
         stage="$base/.staging-$$"
-        cleanup_stage() { rm -rf "$stage"; }
+        cleanup_stage() { rm -rf "$stage" "$lock"; }
         trap cleanup_stage EXIT
         mkdir -p "$stage"
-        cp -R "$src/." "$stage/"
-        if command -v zstd >/dev/null 2>&1 && [ -f "$stage/t3" ]; then
-          if zstd -q -3 -T0 -f "$stage/t3" -o "$stage/t3.zst"; then
-            rm -f "$stage/t3"
+        packed=0
+        if command -v zstd >/dev/null 2>&1 && command -v tar >/dev/null 2>&1 && [ -x "$src/t3" ]; then
+          if tar -cf - -C "$src" --exclude=.install-complete --exclude=client/assets . | zstd -q -3 -T0 -f -o "$stage/runtime.tar.zst" && [ -s "$stage/runtime.tar.zst" ]; then
+            packed=1
           else
-            rm -f "$stage/t3.zst"
+            rm -f "$stage/runtime.tar.zst"
           fi
         fi
-        rm -f "$stage/.install-complete"
+        if [ "$packed" -eq 0 ]; then
+          cp -R "$src/." "$stage/"
+          rm -f "$stage/.install-complete"
+        fi
         chmod -R a+rX "$stage" 2>/dev/null || true
         printf "%s\\n" "$ver" > "$stage/.install-complete"
         if [ ! -e "$dst" ] && mv "$stage" "$dst" 2>/dev/null; then
-          trap - EXIT
+          stage=""
         fi
       ' _ "$T3_RUNTIME_DIR" "$T3_VOLUME_CACHE_BASE" "$T3_VOLUME_CACHE_DIR" "$T3_ARCHIVE_VERSION" </dev/null >/dev/null 2>&1 &
     fi
@@ -987,11 +1011,18 @@ managed_server_stopping() {
   wait_ready "@@T3_REUSE_READY_TIMEOUT_MS@@" || READY_STATUS=$?
   [ "$READY_STATUS" -eq 2 ]
 }
+sbx_boot_running() {
+  [ -f "$DEFAULT_SERVER_HOME/ssh-launch/sbx-boot.pid" ] &&
+    managed_server_running "$(cat "$DEFAULT_SERVER_HOME/ssh-launch/sbx-boot.pid" 2>/dev/null || true)"
+}
 # Both are SQLite locks the OS drops with their holder: a server holds
 # server-owner.sqlite, and a boot service holds service-serving.lock from
 # before it starts a server, between two of them during its own update, until
 # it stops or idles behind another server.
 home_owned() {
+  if sbx_boot_running; then
+    return 0
+  fi
   [ -e "$DEFAULT_SERVER_HOME/runtime/service-serving.lock" ] || [ -e "$DEFAULT_SERVER_HOME/userdata/server-owner.sqlite" ] || [ -e "$DEFAULT_SERVER_HOME/userdata/server-runtime.json" ] || return 1
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
     "$RUNNER_FILE" __ssh-helper home-owned "$DEFAULT_SERVER_HOME" 2>/dev/null
@@ -1236,6 +1267,7 @@ fi
 # held and start one only once it is free. The managed server an update just
 # stopped may still be exiting. The sleep count bounds a host clock that stops.
 OWNER_WAITED=0
+OWNER_SUBTICKS=0
 OWNER_DEADLINE=$(($(date +%s) + @@T3_READY_TIMEOUT_SECONDS@@))
 while [ -z "$REMOTE_PORT" ] && ! managed_server_running "$(cat "$PID_FILE" 2>/dev/null || true)" && home_owned; do
   if adopt_default_server; then break; fi
@@ -1246,8 +1278,16 @@ while [ -z "$REMOTE_PORT" ] && ! managed_server_running "$(cat "$PID_FILE" 2>/de
     printf 'A T3 server or boot service holds %s but did not become ready, so no second server was started. Retry once it has started.\\n' "$DEFAULT_SERVER_HOME" >&2
     exit 1
   fi
-  sleep 1
-  OWNER_WAITED=$((OWNER_WAITED + 1))
+  if sbx_boot_running; then
+    sleep 0.2
+    OWNER_SUBTICKS=$((OWNER_SUBTICKS + 1))
+    if [ "$((OWNER_SUBTICKS % 5))" -eq 0 ]; then
+      OWNER_WAITED=$((OWNER_WAITED + 1))
+    fi
+  else
+    sleep 1
+    OWNER_WAITED=$((OWNER_WAITED + 1))
+  fi
 done
 if [ -z "$REMOTE_PORT" ]; then
   REMOTE_PORT="$(pick_port)" || true
@@ -1321,6 +1361,25 @@ if [ "$STARTED_NEW_SERVER" -eq 1 ] && [ "$ISSUE_PAIRING_TOKEN" = "1" ]; then
     sleep 0.025
     PAIR_POLL=$((PAIR_POLL + 1))
   done
+elif [ "$ISSUE_PAIRING_TOKEN" = "1" ] && [ -n "\${ADOPTED_PID:-}" ]; then
+  SBX_BOOT_LOG="$DEFAULT_SERVER_HOME/ssh-launch/sbx-boot.log"
+  SBX_BOOT_PID_FILE="$DEFAULT_SERVER_HOME/ssh-launch/sbx-boot.pid"
+  SBX_BOOT_CONSUMED="$DEFAULT_SERVER_HOME/ssh-launch/sbx-boot.token-consumed"
+  if [ -f "$SBX_BOOT_LOG" ] && [ ! -e "$SBX_BOOT_CONSUMED" ] && [ "$(cat "$SBX_BOOT_PID_FILE" 2>/dev/null || true)" = "$ADOPTED_PID" ]; then
+    PAIR_POLL=0
+    while [ "$PAIR_POLL" -lt 20 ]; do
+      STARTUP_PAIRING_TOKEN="$(sed -n 's/^Token:[[:space:]]*//p' "$SBX_BOOT_LOG" 2>/dev/null | head -n 1 | tr -d '[:space:]' || true)"
+      case "$STARTUP_PAIRING_TOKEN" in
+        "" | *[!A-Za-z0-9_-]*) STARTUP_PAIRING_TOKEN="" ;;
+        *)
+          (umask 077 && : >"$SBX_BOOT_CONSUMED") 2>/dev/null || true
+          break
+          ;;
+      esac
+      sleep 0.025
+      PAIR_POLL=$((PAIR_POLL + 1))
+    done
+  fi
 fi
 if [ -n "$STARTUP_PAIRING_TOKEN" ]; then
   printf '{"remotePort":%s,"serverKind":"%s","pairingToken":"%s"}\\n' "$REMOTE_PORT" "\${REMOTE_MANAGED:-managed}" "$STARTUP_PAIRING_TOKEN"
