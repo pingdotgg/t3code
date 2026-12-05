@@ -291,6 +291,21 @@ describe("checkFxProviderStatus", () => {
       assert.equal(unknown.draft.auth.status, "unknown");
     }),
   );
+  it.effect("records gateway team workspaceId without blocking status on usage probes", () =>
+    Effect.gen(function* () {
+      const result = yield* check({
+        " status --json": status("fx login", { model: "anthropic/claude-opus-5.5" }),
+        "gateway status --json": status("fx login", { team: "acme-team" }),
+        "gateway models --json": GATEWAY_MODELS,
+        "codex status --json": status("missing"),
+        "grok status --json": status("missing"),
+      });
+      assert.equal(result.draft.status, "ready");
+      assert.equal(result.draft.auth.workspaceId, "acme-team");
+      assert.isFalse(result.invoked.some((call) => call.args.startsWith("usage")));
+      assert.isFalse(result.invoked.some((call) => call.args.startsWith("credits")));
+    }),
+  );
 });
 
 describe("readFxDefaultChoice", () => {
