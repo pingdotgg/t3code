@@ -1277,7 +1277,6 @@ export default function ChatView(props: ChatViewProps) {
       surface.kind === "terminal" ? surface.terminalIds : [],
     ),
   );
-  const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
   const rightPanelOpen = rightPanelState.isOpen;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
@@ -2227,7 +2226,6 @@ export default function ChatView(props: ChatViewProps) {
     activeServerOrderedTerminalIds,
     activeTerminalLabelsById,
     panelTerminalIds,
-    canReuseTerminal,
     gitCwd,
     setTerminalUiLaunchContext,
     setThreadError,

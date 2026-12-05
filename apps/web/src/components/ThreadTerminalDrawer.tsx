@@ -97,7 +97,6 @@ import { useEnvironmentScope } from "../state/session";
 import { openTerminalLinkInPreview } from "./preview/openTerminalLinkInPreview";
 import { useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
 import { terminalInputWriter } from "./terminal/terminalInputWriter";
-import { noteTerminalUserInput } from "../lib/projectScriptTerminal";
 import { useAtomCommand } from "../state/use-atom-command";
 import { preventTerminalCloseShortcut } from "../lib/terminalCloseShortcut";
 import { observeResize } from "../lib/observeResize";
@@ -1022,12 +1021,6 @@ function TerminalSessionViewport({
         const generation = writableSessionGeneration(session, hasTerminalWriteAccess());
         const lifecycleVersion = session.lifecycleVersion;
         if (generation === null) return;
-        if (kind !== "reply") {
-          noteTerminalUserInput(
-            { environmentId, threadId, terminalId },
-            session.hasRunningSubprocess,
-          );
-        }
         const writeInput = terminalInputWriter(
           JSON.stringify([environmentId, threadId, terminalId]),
         );
