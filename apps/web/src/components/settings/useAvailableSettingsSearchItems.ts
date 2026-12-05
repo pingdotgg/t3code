@@ -1,6 +1,6 @@
 import { useMessages } from "gt-react";
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
+import { hasFeatureFlag } from "@l3tools/client-runtime/state/server";
+import { AuthEnvironmentMaintainScope } from "@l3tools/contracts";
 
 import { isElectron } from "~/env";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";

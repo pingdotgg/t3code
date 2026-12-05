@@ -1,9 +1,9 @@
 import {
   DesktopServerExposureModeSchema,
   type DesktopServerExposureMode,
-} from "@t3tools/contracts";
-import { fromLenientJson } from "@t3tools/shared/schemaJson";
-import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
+} from "@l3tools/contracts";
+import { fromLenientJson } from "@l3tools/shared/schemaJson";
+import { resolveSymlinkTarget } from "@l3tools/shared/symlink";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -173,7 +173,7 @@ export class DesktopAppSettings extends Context.Service<
     >;
     readonly applyWslWindowsFallbackInMemory: Effect.Effect<DesktopSettingsChange>;
   }
->()("@t3tools/desktop/settings/DesktopAppSettings") {}
+>()("@l3tools/desktop/settings/DesktopAppSettings") {}
 
 function normalizeTailscaleServePort(value: unknown): number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65_535

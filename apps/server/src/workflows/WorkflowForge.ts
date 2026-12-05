@@ -18,7 +18,7 @@ import {
   ProjectId,
   TrimmedNonEmptyString,
   WorkflowReferenceKind,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -332,7 +332,7 @@ export class WorkflowForge extends Context.Service<
       ) => Effect.Effect<void, WorkflowForgeError>;
     };
   }
->()("t3/workflows/WorkflowForge") {}
+>()("l3/workflows/WorkflowForge") {}
 
 const missing = (what: string) => () =>
   Effect.fail(

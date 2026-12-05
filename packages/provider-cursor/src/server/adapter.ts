@@ -9,10 +9,10 @@ import type {
   SettingSource,
   ToolCall,
 } from "@cursor/sdk";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { splitsSurrogatePair } from "@l3tools/shared/assistantCitations";
+import { imageMimeTypeFromBytes } from "@l3tools/shared/image";
+import { formatReadToolLabel, formatSearchToolLabel } from "@l3tools/shared/toolActivity";
+import * as HostProcess from "@l3tools/shared/HostProcess";
 import {
   isOrchestrationV2WorkActive,
   defaultInstanceIdForDriver,
@@ -34,7 +34,7 @@ import {
   type ServerProviderModel,
   type ServerProviderSkill,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -47,12 +47,12 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
-import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+import * as ProviderContinuationRequests from "@l3tools/provider-core/server/ProviderContinuationRequests";
+import * as ProviderHost from "@l3tools/provider-core/server/ProviderHost";
+import { backgroundWorkNotification } from "@l3tools/provider-core/server/notification";
+import { mcpToolPresentation } from "@l3tools/provider-core/server/mcpToolPresentation";
+import * as McpProviderSessions from "@l3tools/provider-core/server/McpProviderSessions";
+import * as McpProviderSession from "@l3tools/provider-core/server/mcpSession";
 import { CursorTransportFailure } from "./transportFailure.ts";
 import { cursorContextWindowTokens, cursorSdkModelSelection } from "./sdkModel.ts";
 import {
@@ -63,21 +63,21 @@ import {
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
-import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import { l3OrchestrationPrompt } from "@l3tools/provider-core/server/orchestrationInstructions";
+import { buildRuntimeInstructions } from "@l3tools/provider-core/server/runtimeInstructions";
+import * as IdAllocator from "@l3tools/provider-core/server/IdAllocator";
+import { makeProviderFailure } from "@l3tools/provider-core/server/failure";
+import { turnScopedSelectionTransition } from "@l3tools/provider-core/server/selectionTransition";
 import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
-} from "@t3tools/provider-core/server/attachmentPrompt";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+} from "@l3tools/provider-core/server/attachmentPrompt";
+import * as ProviderAdapter from "@l3tools/provider-core/server/ProviderAdapter";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
-} from "@t3tools/provider-core/server/subagentProjection";
+} from "@l3tools/provider-core/server/subagentProjection";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import { isCursorSdkError } from "./sdk.ts";
 export { cursorSdkModelSelection } from "./sdkModel.ts";
@@ -216,7 +216,7 @@ export function cursorRuntimeAgentPolicy(
   };
 }
 
-const T3_MCP_SERVER = "t3-code";
+const L3_MCP_SERVER = "l3-code";
 
 export function cursorMcpServers(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
@@ -243,7 +243,7 @@ export function cursorMcpServers(
             },
       ]),
     ),
-    [T3_MCP_SERVER]: {
+    [L3_MCP_SERVER]: {
       type: "http",
       url: session.endpoint,
       headers: {
@@ -355,7 +355,7 @@ export function makeCursorAgentOptions(input: {
   const policy = cursorRuntimeAgentPolicy(input.runtimePolicy, input.platform);
   return {
     model: cursorSdkModelSelection(input.modelSelection, input.models, input.sdkModels),
-    name: `T3 Code ${input.threadId}`,
+    name: `L3 Code ${input.threadId}`,
     mode: input.runtimePolicy.interactionMode === "plan" ? "plan" : "agent",
     ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
     local: {
@@ -388,11 +388,11 @@ class CursorModelUnavailableError extends Schema.TaggedError<CursorModelUnavaila
 }
 
 function cursorBlockedMcpServersNotice(servers: ReadonlyArray<string>): string {
-  const others = servers.filter((server) => server !== T3_MCP_SERVER);
+  const others = servers.filter((server) => server !== L3_MCP_SERVER);
   return [
-    ...(servers.includes(T3_MCP_SERVER)
+    ...(servers.includes(L3_MCP_SERVER)
       ? [
-          "Your Grok Build team's MCP policy blocks T3 Code's MCP server, so Grok Build runs in this thread without T3 Code tools such as delegation, thread tools, and device control. A Grok Build team admin can allow the t3-code server.",
+          "Your Grok Build team's MCP policy blocks L3 Code's MCP server, so Grok Build runs in this thread without L3 Code tools such as delegation, thread tools, and device control. A Grok Build team admin can allow the l3-code server.",
         ]
       : []),
     ...(others.length === 0
@@ -1051,7 +1051,7 @@ interface ActiveCursorTurn {
 type CursorTurnUsage = NonNullable<Extract<InteractionUpdate, { type: "turn-ended" }>["usage"]>;
 
 const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS =
-  'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and T3 wakes you when the shell exits. Do not mark work you leave running, or PRs.';
+  'To wait for a background shell you started (tests, a build), call `l3_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and L3 wakes you when the shell exits. Do not mark work you leave running, or PRs.';
 
 const BACKGROUND_SHELL_DETAIL_COMMAND_MAX_LENGTH = 200;
 
@@ -2984,7 +2984,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
             return { message: "/compress", prompt: undefined, runtimeInstructions: undefined };
           }
-          const newText = t3OrchestrationPrompt({
+          const newText = l3OrchestrationPrompt({
             prompt: yield* providerMessageTextWithAttachmentPaths({
               text: yield* resolveCursorSkillText(
                 rawText,
@@ -2994,7 +2994,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               resolveAttachmentPath: host.resolveAttachmentPath,
               resolveExtractedTextPath: host.resolveExtractedTextPath,
             }),
-            hasT3Mcp: mcpServers !== undefined,
+            hasL3Mcp: mcpServers !== undefined,
             hasDeviceTools,
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
@@ -3123,12 +3123,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             let starting = true;
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
-              const mcpServers = blocked.has(T3_MCP_SERVER)
+              const mcpServers = blocked.has(L3_MCP_SERVER)
                 ? undefined
                 : cursorMcpServers(mcpSession);
               const hasDeviceTools =
                 mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
-              // A replay resends the stopped request as written, T3 instructions included.
+              // A replay resends the stopped request as written, L3 instructions included.
               const { message, prompt, runtimeInstructions } =
                 resume === "native"
                   ? {

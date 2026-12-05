@@ -1,21 +1,21 @@
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@l3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Dialog from "../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@l3tools/contracts";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
-import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
+import { compactBeforeSendTokens } from "@l3tools/client-runtime/state/context-window";
+import { threadRuntimeIsActive } from "@l3tools/client-runtime/state/shell";
 import {
   runStopRequested,
   threadSteersDuringCompaction,
-} from "@t3tools/client-runtime/state/thread-workflows";
-import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
+} from "@l3tools/client-runtime/state/thread-workflows";
+import { resolvePendingHandoff } from "@l3tools/client-runtime/handoff";
 import {
   announcedRun,
   isDetailBehindShell,
-} from "@t3tools/client-runtime/state/thread-activity-announcement";
+} from "@l3tools/client-runtime/state/thread-activity-announcement";
 import {
   canResumeThread,
   deriveProviderSubagentStatus,
@@ -26,7 +26,7 @@ import {
   deriveThreadActivityRun,
   deriveThreadRuntime,
   threadRuntimeHasInterruptibleRun,
-} from "@t3tools/client-runtime/state/thread-execution";
+} from "@l3tools/client-runtime/state/thread-execution";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -39,17 +39,17 @@ import {
   type RuntimeMode,
   type ScopedThreadRef,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 
 import {
   parseCodexFeedbackCommand,
   submitCodexFeedback,
   type CodexFeedbackSubmission,
-} from "@t3tools/client-runtime/state/threads";
-import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
-import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
-import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+} from "@l3tools/client-runtime/state/threads";
+import { resolveThreadWorkingStartedAt } from "@l3tools/client-runtime/state/models";
+import { deriveThreadTitleSeed } from "@l3tools/client-runtime/operations";
+import type { UpgradedLegacyContext } from "@l3tools/shared/composerContextLegacy";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@l3tools/shared/composerContextReferences";
 import {
   composerContextSendBlockReason,
   reidentifyComposerContext,
@@ -105,16 +105,16 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
-import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
+import { isClearComposerCommand, parseSideChatCommand } from "@l3tools/shared/composerTrigger";
+import { orchestrationV2WorktreePending } from "@l3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
   resolveComposerDispatchMode,
   type ActiveTurnComposerAction,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+} from "@l3tools/client-runtime/state/composer-dispatch";
 import { Atom } from "effect/reactivity";
 import { AsyncResult } from "effect/reactivity";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@l3tools/client-runtime/state/runtime";
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../lib/followUpBehavior";
 import { mobilePreferencesAtom } from "./preferences";
@@ -291,7 +291,7 @@ export function useThreadComposerState(input: {
       ? EMPTY_THREAD_SEQUENCE_ATOM
       : environmentThreadDetails.sequenceAtom(selectedThreadDetailRef),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes the app-wide acknowledged atom when the mounted thread catches up
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- prunes the app-wide acknowledged atom when the mounted thread catches up
   useEffect(() => {
     if (selectedThreadKey === null || acknowledgedMessages.length === 0) return;
     pruneCaughtUpAcknowledgedThreadMessages(selectedThreadKey, {
@@ -951,7 +951,7 @@ export function useThreadComposerState(input: {
     }
     if (serverConfig.environment.capabilities.sideChats !== true) {
       return resolve(
-        msg`Update this environment's ${{ product: "T3 Code" }} server to use side chats.`,
+        msg`Update this environment's ${{ product: "L3 Code" }} server to use side chats.`,
       );
     }
     if (selectedThreadCreation !== null) {

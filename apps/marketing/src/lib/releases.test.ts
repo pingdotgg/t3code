@@ -19,7 +19,7 @@ describe("fetchLatestRelease", () => {
   it("fetches release data when session storage access fails", async () => {
     const release = {
       tag_name: "v1.0.0",
-      html_url: "https://github.com/pingdotgg/t3code/releases/tag/v1.0.0",
+      html_url: "https://github.com/luinbytes/l3code/releases/tag/v1.0.0",
       published_at: "2026-01-01T00:00:00Z",
       assets: [],
     };

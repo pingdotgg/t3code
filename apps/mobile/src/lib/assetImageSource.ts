@@ -1,9 +1,9 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@l3tools/client-runtime/source-control-clients";
 import {
   SOURCE_CONTROL_MEDIA_ASSET,
   type AssetResource,
   type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import type { ImageSource } from "expo-image";
 
 /**
@@ -18,11 +18,11 @@ export function assetImageCacheKey(
 ): string | undefined {
   switch (resource._tag) {
     case "attachment":
-      return `t3-attachment:${JSON.stringify([environmentId, resource.attachmentId])}`;
+      return `l3-attachment:${JSON.stringify([environmentId, resource.attachmentId])}`;
     case SOURCE_CONTROL_MEDIA_ASSET: {
       const media = sourceControlClients.mediaUrl(resource.url);
       return media?.immutable
-        ? `t3-media:${JSON.stringify([environmentId, media.fetchUrl])}`
+        ? `l3-media:${JSON.stringify([environmentId, media.fetchUrl])}`
         : undefined;
     }
     case "media-file":
@@ -30,7 +30,7 @@ export function assetImageCacheKey(
     case "draft-workspace-file":
       return fileRevision === undefined
         ? undefined
-        : `t3-file:${JSON.stringify([
+        : `l3-file:${JSON.stringify([
             environmentId,
             resource._tag === "draft-workspace-file" ? resource.cwd : resource.threadId,
             resource.path,

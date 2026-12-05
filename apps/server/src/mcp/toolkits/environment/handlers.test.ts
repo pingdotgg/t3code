@@ -10,7 +10,7 @@ import {
   type ServerSettingsPatch,
   ThreadId,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -124,7 +124,7 @@ it.effect("refuses a preferences update when the caller's turn ends while it wai
         .pipe(Effect.forkChild);
       yield* Deferred.await(held);
       const update = yield* toolkit
-        .handle("t3_environment_preferences_update", { newWorktreesStartFromOrigin: true })
+        .handle("l3_environment_preferences_update", { newWorktreesStartFromOrigin: true })
         .pipe(Stream.unwrap, Stream.runCollect, Effect.forkChild);
       yield* Deferred.await(checked);
       yield* Ref.update(caller, (shell) => ({ ...shell, activeRunId: null }));
@@ -143,11 +143,11 @@ it.effect("refuses a preferences update when the caller's turn ends while it wai
   }),
 );
 
-it.effect("t3_environment_read tells agents how loaded the machine is", () =>
+it.effect("l3_environment_read tells agents how loaded the machine is", () =>
   Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
     const result = yield* toolkit
-      .handle("t3_environment_read", {})
+      .handle("l3_environment_read", {})
       .pipe(Stream.unwrap, Stream.runCollect);
     expect(result.at(-1)?.result).toMatchObject({
       machine: {
@@ -178,18 +178,18 @@ it("keeps agent feedback out of the preferences agents read and write", () => {
     }),
   ).not.toHaveProperty("agentFeedback");
   expect(
-    Object.keys(EnvironmentToolkit.tools.t3_environment_preferences_update.parametersSchema.fields),
+    Object.keys(EnvironmentToolkit.tools.l3_environment_preferences_update.parametersSchema.fields),
   ).not.toContain("agentFeedback");
 });
 
-it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it back", () => {
+it.effect("l3_mcp_server_update saves a secretRef as a secret and never shows it back", () => {
   const ref = SecretRef.make("secret-ref:linear");
   const clientRef = SecretRef.make("secret-ref:linear-client");
   let saved: ServerSettingsPatch | undefined;
   return Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
     const result = yield* toolkit
-      .handle("t3_mcp_server_update", {
+      .handle("l3_mcp_server_update", {
         name: "linear",
         server: {
           url: "https://mcp.linear.app/mcp",
@@ -248,11 +248,11 @@ it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it
   );
 });
 
-it.effect("t3_mcp_server_update refuses to keep a secret across a change of transport", () =>
+it.effect("l3_mcp_server_update refuses to keep a secret across a change of transport", () =>
   Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
     const result = yield* toolkit
-      .handle("t3_mcp_server_update", {
+      .handle("l3_mcp_server_update", {
         name: "linear",
         server: { command: "linear-mcp", env: { Authorization: { stored: true } } },
       })
@@ -287,7 +287,7 @@ it.effect("t3_mcp_server_update refuses to keep a secret across a change of tran
   ),
 );
 
-it.effect("t3_mcp_server_update with projectId switches the environment's server there", () => {
+it.effect("l3_mcp_server_update with projectId switches the environment's server there", () => {
   const linear = {
     enabled: true,
     transport: {
@@ -300,7 +300,7 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
   return Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
     const result = yield* toolkit
-      .handle("t3_mcp_server_update", { projectId, name: "docs", server: { enabled: false } })
+      .handle("l3_mcp_server_update", { projectId, name: "docs", server: { enabled: false } })
       .pipe(Stream.unwrap, Stream.runCollect);
 
     expect(saved).toEqual([projectId, "docs", { enabled: false }]);

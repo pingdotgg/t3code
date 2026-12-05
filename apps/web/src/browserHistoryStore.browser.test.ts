@@ -1,10 +1,10 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@l3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { resetBrowserHistoryForTests, useBrowserHistoryStore } from "./browserHistoryStore";
 import { randomUUID } from "./lib/utils";
 
-const storageKey = "t3code:browser-history:v1";
+const storageKey = "l3code:browser-history:v1";
 const oldEntry = { url: "http://example.test/removed", lastVisitedAt: 1 };
 const otherEntry = { url: "http://example.test/other", lastVisitedAt: 2 };
 const page = { url: "http://localhost:3000/page", lastVisitedAt: 3, title: "Page" };

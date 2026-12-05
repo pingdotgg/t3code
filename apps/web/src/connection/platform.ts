@@ -3,7 +3,7 @@ import {
   ClientCapabilities,
   PlatformConnectionSource,
   Persistence,
-} from "@t3tools/client-runtime/platform";
+} from "@l3tools/client-runtime/platform";
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
@@ -19,11 +19,11 @@ import {
   PrimaryConnectionTarget,
   sshTargetKey,
   Wakeups,
-} from "@t3tools/client-runtime/connection";
-import { bootstrapRemoteBearerSession } from "@t3tools/client-runtime/authorization";
-import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
-import { EnvironmentRpcRequestObserver } from "@t3tools/client-runtime/rpc";
-import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
+} from "@l3tools/client-runtime/connection";
+import { bootstrapRemoteBearerSession } from "@l3tools/client-runtime/authorization";
+import { fetchRemoteEnvironmentDescriptor } from "@l3tools/client-runtime/environment";
+import { EnvironmentRpcRequestObserver } from "@l3tools/client-runtime/rpc";
+import { clearIssueCommentDraftsEnvironment } from "@l3tools/client-runtime/state/issues";
 import {
   AuthStandardClientScopes,
   type DesktopBridge,
@@ -32,7 +32,7 @@ import {
   type DesktopSshEnvironmentTarget,
   type EnvironmentId,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -318,7 +318,7 @@ const authenticateDesktopSshEnvironment = Effect.fn(
       return new ConnectionBlockedError({
         reason: "configuration",
         detail: m(
-          msg`${{ label: descriptor.label }} runs T3 Code ${{ serverVersion: descriptor.serverVersion }}, but this desktop is ${{ appVersion: APP_VERSION }}, and that server could not accept its pairing. Restart the T3 server on ${{ label: descriptor.label }} so it runs ${{ appVersion: APP_VERSION }}, then retry.`,
+          msg`${{ label: descriptor.label }} runs L3 Code ${{ serverVersion: descriptor.serverVersion }}, but this desktop is ${{ appVersion: APP_VERSION }}, and that server could not accept its pairing. Restart the L3 server on ${{ label: descriptor.label }} so it runs ${{ appVersion: APP_VERSION }}, then retry.`,
         ),
       });
     },

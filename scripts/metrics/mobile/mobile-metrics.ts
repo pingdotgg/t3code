@@ -10,7 +10,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
+import { fromJsonStringPretty } from "@l3tools/shared/schemaJson";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -112,7 +112,7 @@ const memorySample = Effect.fn("mobileMetrics.memory")(function* (
   label: string,
   out: string,
 ) {
-  const heap = yield* device.evaluate("__t3Behavior.heap()").pipe(
+  const heap = yield* device.evaluate("__l3Behavior.heap()").pipe(
     Effect.map((value) => {
       // Older probes return the byte count itself.
       if (typeof value === "number") return value;
@@ -168,7 +168,7 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
       ? SCROLL_HOME_THREAD_COUNT
       : 0,
     checkout: options.checkout,
-    metroEnv: options.renders ? { EXPO_PUBLIC_T3_RENDER_COUNTER: "1" } : {},
+    metroEnv: options.renders ? { EXPO_PUBLIC_L3_RENDER_COUNTER: "1" } : {},
     build: options.build,
     environment: {
       serverEnv: forge.env,
@@ -192,7 +192,7 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
     long: { id: session.longThread, title: session.longTitle },
   };
   const supported = yield* device
-    .evaluate("typeof __t3Behavior.perfStart")
+    .evaluate("typeof __l3Behavior.perfStart")
     .pipe(Effect.orElseSucceed(() => "undefined"));
   if (supported !== "function") {
     const reason = "this checkout's behavior probe has no perf window";
@@ -257,7 +257,7 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
     soak.push({ iteration, case: name, heapMB: at.heapMB, processMB: at.processMB });
     // What the app retains, so heap growth can be traced to atoms or mounted components.
     const retention = yield* device
-      .evaluate("__t3Behavior.retention()")
+      .evaluate("__l3Behavior.retention()")
       .pipe(Effect.orElseSucceed(() => null));
     if (typeof retention === "string")
       yield* Effect.promise(() =>

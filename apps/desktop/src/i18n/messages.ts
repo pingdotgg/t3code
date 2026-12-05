@@ -1,4 +1,4 @@
-import { resolveLocale } from "@t3tools/client-runtime/locales";
+import { resolveLocale } from "@l3tools/client-runtime/locales";
 import * as Effect from "effect/Effect";
 import { initializeGT, setLocale } from "gt-i18n";
 

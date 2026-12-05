@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./l3.ts";
 
 async function diskImage() {
   return runPromise(
@@ -24,9 +24,9 @@ async function diskImage() {
 test(
   "A disk image preview still opens a readable volume after an unreadable catalog",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("demo", { "installer.dmg": await diskImage() });
-    await t3.open();
+  async ({ l3, app, browser, screen }) => {
+    await l3.project("demo", { "installer.dmg": await diskImage() });
+    await l3.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
     await browser.keyboard.press("Control+p");
     await screen.getByPlaceholder("Search files…").fill("installer.dmg");

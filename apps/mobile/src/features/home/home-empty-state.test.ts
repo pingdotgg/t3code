@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@l3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { WorkspaceEnvironment, WorkspaceState } from "../../state/workspaceModel";

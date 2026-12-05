@@ -5,7 +5,7 @@ import {
   OrchestrationV2LinkedSender,
   OrchestratorMcpFailure,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -482,12 +482,12 @@ it.effect.each([
   {
     name: "a gateway error before the session starts",
     answers: [502],
-    says: [/answered HTTP 502 instead of T3 Code/, /The call did not run there/, /Retry once/],
+    says: [/answered HTTP 502 instead of L3 Code/, /The call did not run there/, /Retry once/],
   },
   {
     name: "a gateway error on the session's second request",
     answers: [200, 502],
-    says: [/answered HTTP 502 instead of T3 Code/, /The call did not run there/, /Retry once/],
+    says: [/answered HTTP 502 instead of L3 Code/, /The call did not run there/, /Retry once/],
   },
   {
     name: "a reply lost after the tool request left",
@@ -497,7 +497,7 @@ it.effect.each([
   {
     name: "a tunnel timeout on the tool request",
     answers: [200, 202, 524],
-    says: [/answered HTTP 524 instead of T3 Code/, /may still have run there/, /Retry a read once/],
+    says: [/answered HTTP 524 instead of L3 Code/, /may still have run there/, /Retry a read once/],
   },
 ] as const)("tells the agent what failed and whether to retry: $name", (failure) =>
   Effect.gen(function* () {

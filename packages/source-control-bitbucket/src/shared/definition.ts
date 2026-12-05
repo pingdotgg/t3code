@@ -3,7 +3,7 @@ import {
   SettingsSecretValue,
   SourceControlProviderKind,
   TrimmedString,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -16,8 +16,8 @@ import {
   parseCommitPath,
   repositoryUrlFromPagePath,
   projectChangeRequestHost,
-} from "@t3tools/source-control-core/shared/definition";
-import { parseUrl } from "@t3tools/shared/url";
+} from "@l3tools/source-control-core/shared/definition";
+import { parseUrl } from "@l3tools/shared/url";
 import { icon } from "./icon.ts";
 
 const safeShellArgument = /^[A-Za-z0-9._/@+=,-]+$/;
@@ -130,7 +130,7 @@ export const definition = defineSourceControl({
     headRepositoryNameWithOwner &&
     repositoryName.test(headRepositoryNameWithOwner) &&
     safeShellArgument.test(headBranch)
-      ? `git clone --single-branch --branch ${headBranch} https://bitbucket.org/${headRepositoryNameWithOwner}.git t3code-pr-${number}`
+      ? `git clone --single-branch --branch ${headBranch} https://bitbucket.org/${headRepositoryNameWithOwner}.git l3code-pr-${number}`
       : null,
   authorProfileUrl: () => null,
   reviewSummaryRequired: () => false,

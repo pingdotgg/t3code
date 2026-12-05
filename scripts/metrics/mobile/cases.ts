@@ -3,7 +3,7 @@
  * mobile:metrics' interactions. Each measured step opens a probe window, makes one real tap,
  * swipe or typed string through agent-device, waits until the app is quiet, and reads the window.
  */
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@l3tools/contracts";
 import * as Clock from "effect/Clock";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -59,12 +59,12 @@ const measure = Effect.fn("metrics.measure")(function* (
   options: { readonly thread?: string } = {},
 ) {
   const { device } = ctx;
-  yield* device.evaluate("__t3Behavior.perfStart()");
+  yield* device.evaluate("__l3Behavior.perfStart()");
   const acted = yield* Effect.result(act);
   const deadline = (yield* Clock.currentTimeMillis) + STEP_TIMEOUT_MS;
   let contentSince: number | null = null;
   while (acted._tag === "Success" && (yield* Clock.currentTimeMillis) < deadline) {
-    const peek = yield* device.evaluate("__t3Behavior.perfPeek()").pipe(
+    const peek = yield* device.evaluate("__l3Behavior.perfPeek()").pipe(
       Effect.flatMap((value) => decodePeek(value)),
       Effect.orElseSucceed(() => null),
     );
@@ -80,7 +80,7 @@ const measure = Effect.fn("metrics.measure")(function* (
     yield* Effect.sleep("250 millis");
   }
   const window = JSON.parse(
-    String(yield* device.evaluate("__t3Behavior.perfStop()")),
+    String(yield* device.evaluate("__l3Behavior.perfStop()")),
   ) as PerfWindow;
   if (acted._tag === "Failure")
     return yield* new CaseFailure({

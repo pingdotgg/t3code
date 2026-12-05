@@ -1,0 +1,17 @@
+{
+  "name": "@l3tools/mobile-terminal-native",
+  "version": "0.0.0",
+  "private": true,
+  "expo-module": {
+    "ios": {
+      "modules": [
+        "L3TerminalModule"
+      ]
+    },
+    "android": {
+      "modules": [
+        "expo.modules.l3terminal.L3TerminalModule"
+      ]
+    }
+  }
+}

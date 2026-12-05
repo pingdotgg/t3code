@@ -3,7 +3,7 @@ import type {
   ProviderApprovalDecision,
   ProviderApprovalOption,
   RuntimeRequestId,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import {
   type ApprovalTextPart,
   approvalTextParts,
@@ -11,7 +11,7 @@ import {
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
-} from "@t3tools/client-runtime/state/thread-requests";
+} from "@l3tools/client-runtime/state/thread-requests";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -44,16 +44,16 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const canRespond = props.approval.responseCapability === "live";
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
-  // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
+  // L3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
-      <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
+      <Text className="font-l3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
         <T>Approval needed</T>
       </Text>
-      <Text className="font-t3-bold text-lg text-foreground">
+      <Text className="font-l3-bold text-lg text-foreground">
         {pushHooks
           ? m(PUSH_HOOKS_APPROVAL_QUESTION)
           : (props.approval.appName ?? props.approval.requestKind)}
@@ -103,7 +103,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           accessibilityState={{ expanded: explanationOpen }}
           onPress={() => setExplanationOpen((open) => !open)}
         >
-          <Text className="font-t3-bold text-xs text-foreground-secondary underline">
+          <Text className="font-l3-bold text-xs text-foreground-secondary underline">
             {m(FULL_ACCESS_OVERRIDE_QUESTION)}
           </Text>
           {explanationOpen ? (

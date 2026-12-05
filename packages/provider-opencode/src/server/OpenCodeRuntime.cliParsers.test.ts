@@ -62,7 +62,7 @@ it.layer(NodeServices.layer)("toOpenCodeFileParts", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-opencode-attachment-" });
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "l3-opencode-attachment-" });
       const filePath = path.join(dir, "screenshot.jpg");
       yield* fileSystem.writeFile(
         filePath,

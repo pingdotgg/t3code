@@ -5,7 +5,7 @@ import {
   resolveEnvironmentMachineKind,
   type EnvironmentId,
   type ServerConfig,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";

@@ -1,6 +1,6 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./l3.ts";
 
 const CHAPTERS = String.raw`{\rtf1\ansi\pard Introduction\par
 {\pagebb}Chapter opening\par
@@ -9,9 +9,9 @@ Closing note\par}`;
 test(
   "An empty RTF formatting group does not start another page",
   WEB,
-  async ({ t3, app, screen, browser }) => {
-    await t3.project("demo", { "chapters.rtf": CHAPTERS });
-    await t3.open();
+  async ({ l3, app, screen, browser }) => {
+    await l3.project("demo", { "chapters.rtf": CHAPTERS });
+    await l3.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
     await browser.keyboard.press("Control+p");
     await screen.getByPlaceholder("Search files…").fill("chapters.rtf");

@@ -4,7 +4,7 @@ import type {
   PullRequestReaction,
   PullRequestReactionContent,
   PullRequestRef,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { SmilePlusIcon } from "lucide-react";
 import { useState } from "react";
@@ -25,7 +25,7 @@ import {
   pullRequestReactionTooltip,
   pullRequestReactionsSignature,
   retainPendingPullRequestReactions,
-} from "@t3tools/client-runtime/pull-request-reactions";
+} from "@l3tools/client-runtime/pull-request-reactions";
 
 const PILL_CLASS =
   "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";

@@ -3,10 +3,10 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { L3_HOME } from "../e2e.config.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { run } from "./shell.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./l3.ts";
 
 const decodePairing = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Struct({ credential: Schema.String })),
@@ -16,8 +16,8 @@ const repository = {
   ".git/config": '[remote "origin"]\nurl = https://example.com/team/repo.git\n',
 };
 
-test("A move can choose between projects on a linked machine", WEB, async ({ t3, app, screen }) => {
-  const source = await t3.project("Source checkout", repository);
+test("A move can choose between projects on a linked machine", WEB, async ({ l3, app, screen }) => {
+  const source = await l3.project("Source checkout", repository);
   const origin = app.baseUrl ?? "";
   const server = startSecondServer(origin);
   try {
@@ -28,7 +28,7 @@ test("A move can choose between projects on a linked machine", WEB, async ({ t3,
     await runPromise(
       Effect.gen(function* () {
         yield* run("git", ["fetch", "-u", source, "+main:main"], { cwd: second });
-        const primary = yield* rpcClient(T3_HOME, origin);
+        const primary = yield* rpcClient(L3_HOME, origin);
         const destination = yield* rpcClient(SECOND_HOME, host);
         for (const client of [primary, destination]) {
           yield* client["server.updateSettings"]({ patch: { linkedEnvironmentsEnabled: true } });
@@ -43,12 +43,12 @@ test("A move can choose between projects on a linked machine", WEB, async ({ t3,
       }).pipe(Effect.scoped),
     );
 
-    const thread = await t3.thread({
+    const thread = await l3.thread({
       project: source,
       title: "Ready to move",
       messages: ["Start"],
     });
-    await t3.open(thread);
+    await l3.open(thread);
     await screen.getByRole("button", "Thread actions for Ready to move").tap();
     await screen.getByRole("menuitem", "Continue on another machine…").tap();
     await screen.getByText(/Several projects there have this repository/).waitFor();

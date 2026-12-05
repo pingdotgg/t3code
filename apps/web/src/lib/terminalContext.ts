@@ -1,9 +1,9 @@
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@l3tools/contracts";
 import { msg } from "gt-react";
 import {
   formatComposerContextReference,
   toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
+} from "@l3tools/shared/composerContextReferences";
 import type { MessageResolver } from "~/i18n/messages";
 
 export interface TerminalContextSelection {

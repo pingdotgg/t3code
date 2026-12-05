@@ -15,12 +15,12 @@ import {
   type IssueState,
   type IssueViewerPermissions,
   type StandaloneIssueTrackerDescriptor,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import type {
   IssueTrackerError,
   StandaloneIssueTrackerApi,
   TrackerIssueSummary,
-} from "@t3tools/source-control-core/server/IssueTracker";
+} from "@l3tools/source-control-core/server/IssueTracker";
 
 import { adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
 import * as JiraApi from "./JiraApi.ts";

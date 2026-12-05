@@ -1,7 +1,7 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@l3tools/contracts";
 import { it as effectIt } from "@effect/vitest";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { PullRequestAnswerHandlers } from "@t3tools/client-runtime/state/pull-requests";
+import type { EnvironmentProject } from "@l3tools/client-runtime/state/shell";
+import type { PullRequestAnswerHandlers } from "@l3tools/client-runtime/state/pull-requests";
 import {
   EnvironmentId,
   ProjectId,
@@ -12,7 +12,7 @@ import {
   PullRequestOperationError,
   type PullRequestListResult,
   type PullRequestSummary,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -34,9 +34,9 @@ vi.mock("@effect/atom-react", async (importOriginal) => ({
   },
 }));
 vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: registry }));
-vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) => {
+vi.mock("@l3tools/client-runtime/state/pull-requests", async (importOriginal) => {
   const actual =
-    await importOriginal<typeof import("@t3tools/client-runtime/state/pull-requests")>();
+    await importOriginal<typeof import("@l3tools/client-runtime/state/pull-requests")>();
   return {
     ...actual,
     createPullRequestEnvironmentAtoms: (
@@ -320,11 +320,11 @@ describe("pull request list answers across a reload", () => {
       provider: SourceControlProviderKind.make("github"),
       host: "github.com",
       projectId: ProjectId.make("project-1"),
-      projectTitle: "t3code",
-      repository: "pingdotgg/t3code",
+      projectTitle: "l3code",
+      repository: "luinbytes/l3code",
       number,
       title: `Pull request ${number}`,
-      url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+      url: `https://github.com/luinbytes/l3code/pull/${number}`,
       author: { login: "octocat", name: null, avatarUrl: null },
       headBranch: `feat/branch-${number}`,
       baseBranch: "main",
@@ -352,9 +352,9 @@ describe("pull request list answers across a reload", () => {
           detail: null,
         },
       ],
-      errors: [{ projectId: ProjectId.make("project-1"), projectTitle: "t3code", message: "boom" }],
+      errors: [{ projectId: ProjectId.make("project-1"), projectTitle: "l3code", message: "boom" }],
       truncated: true,
-      nextCursors: { "pingdotgg/t3code": "cursor-1" },
+      nextCursors: { "luinbytes/l3code": "cursor-1" },
     }) as PullRequestListResult;
   const local = EnvironmentId.make("env-local");
   const remote = EnvironmentId.make("env-remote");
@@ -365,7 +365,7 @@ describe("pull request list answers across a reload", () => {
     ...listEntry(7),
     provider: SourceControlProviderKind.make("gitlab"),
     host: "gitlab.com",
-    url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/7",
+    url: "https://gitlab.com/luinbytes/l3code/-/merge_requests/7",
     workspaceRoot: "/repo",
     body: "",
     changedFiles: 1,
@@ -408,14 +408,14 @@ describe("pull request list answers across a reload", () => {
   const project: EnvironmentProject = {
     id: checkout.projectId,
     environmentId: gitlabEnvironment,
-    title: "t3code",
+    title: "l3code",
     workspaceRoot: "/repo",
     repositoryIdentity: {
-      canonicalKey: "gitlab.com/pingdotgg/t3code",
+      canonicalKey: "gitlab.com/luinbytes/l3code",
       locator: {
         source: "git-remote",
         remoteName: "origin",
-        remoteUrl: "https://gitlab.com/pingdotgg/t3code.git",
+        remoteUrl: "https://gitlab.com/luinbytes/l3code.git",
       },
       provider: openMergeRequest.provider,
     },
@@ -575,7 +575,7 @@ describe("pull request list answers across a reload", () => {
           ...github,
           provider: SourceControlProviderKind.make("bitbucket"),
           host: "bitbucket.org",
-          url: "https://bitbucket.org/pingdotgg/t3code/pull-requests/7",
+          url: "https://bitbucket.org/luinbytes/l3code/pull-requests/7",
           state: "open",
         } satisfies PullRequestListEntry;
         yield* observations.handlers!.list!(
@@ -649,7 +649,7 @@ describe("pull request list answers across a reload", () => {
     rememberPullRequestListAnswer(storage, { environmentId: local, input }, answer(rows));
     const searched = { ...input, query: "fix" };
     rememberPullRequestListAnswer(storage, { environmentId: local, input: searched }, answer(rows));
-    const continued = { ...input, cursors: { "pingdotgg/t3code": "cursor-1" } };
+    const continued = { ...input, cursors: { "luinbytes/l3code": "cursor-1" } };
     rememberPullRequestListAnswer(
       storage,
       { environmentId: local, input: continued },
@@ -854,13 +854,13 @@ describe("pull request list answers across a reload", () => {
 
   it("removes the composite snapshots it replaced", () => {
     const storage = makeStorage();
-    storage.held.set("t3.pullRequests.list:env-local,env-remote", "{}");
-    storage.held.set("t3.pullRequests.list:env-local", "{}");
-    storage.held.set("t3.other", "kept");
+    storage.held.set("l3.pullRequests.list:env-local,env-remote", "{}");
+    storage.held.set("l3.pullRequests.list:env-local", "{}");
+    storage.held.set("l3.other", "kept");
     rememberPullRequestListAnswer(storage, { environmentId: local, input }, answer([]));
     expect(
-      [...storage.held.keys()].filter((key) => key.startsWith("t3.pullRequests.list:")),
+      [...storage.held.keys()].filter((key) => key.startsWith("l3.pullRequests.list:")),
     ).toEqual([]);
-    expect(storage.held.get("t3.other")).toBe("kept");
+    expect(storage.held.get("l3.other")).toBe("kept");
   });
 });

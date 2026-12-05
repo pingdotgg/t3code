@@ -4,7 +4,7 @@ import {
   AuthPreviewOperateScope,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PreviewStreamHostSetup,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -267,7 +267,7 @@ const closeReason = (setup: PreviewStreamHostSetup) => {
   const reason = encodeHostSetup(setup);
   return Buffer.byteLength(reason) <= 123
     ? reason
-    : encodeHostSetup({ need: setup.need, command: "sudo npx t3 browser setup" });
+    : encodeHostSetup({ need: setup.need, command: "sudo npx l3 browser setup" });
 };
 
 // The request span already covers this download route.

@@ -9,7 +9,7 @@ import {
   type DevicePlatform,
   type DeviceSettings,
   type DeviceTextSize,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";

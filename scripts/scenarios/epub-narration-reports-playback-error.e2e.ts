@@ -2,7 +2,7 @@
 import { expect } from "e2e";
 import JSZip from "jszip";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./l3.ts";
 
 async function readAlongBook() {
   const sampleRate = 8_000;
@@ -47,10 +47,10 @@ async function readAlongBook() {
 test(
   "An EPUB narration decoding error after playback starts is shown in the preview",
   WEB,
-  async ({ t3, app, screen, browser }) => {
-    const project = await t3.project("demo", { "read-along.epub": await readAlongBook() });
-    const thread = await t3.thread({ project, title: "Read a book", messages: ["Start"] });
-    await t3.open(thread);
+  async ({ l3, app, screen, browser }) => {
+    const project = await l3.project("demo", { "read-along.epub": await readAlongBook() });
+    const thread = await l3.thread({ project, title: "Read a book", messages: ["Start"] });
+    await l3.open(thread);
     await screen.getByText("fixture turn complete", { exact: false }).waitFor();
     await browser.keyboard.press("Control+p");
     await screen.getByPlaceholder("Search files…").fill("read-along.epub");

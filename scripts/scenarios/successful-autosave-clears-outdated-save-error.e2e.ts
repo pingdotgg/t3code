@@ -2,14 +2,14 @@
 import { expect } from "e2e";
 import * as FileSystem from "effect/FileSystem";
 
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./l3.ts";
 
 test(
   "An older autosave error clears when the editor saves the current draft",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", { "notes.txt": "Original notes" });
-    const thread = await t3.thread({ project, title: "Edit notes", messages: ["Start"] });
+  async ({ l3, app, browser, screen }) => {
+    const project = await l3.project("demo", { "notes.txt": "Original notes" });
+    const thread = await l3.thread({ project, title: "Edit notes", messages: ["Start"] });
 
     const path = `${project}/notes.txt`;
     const chmod = (mode: number) =>
@@ -41,7 +41,7 @@ test(
       };
     });
 
-    await t3.open(thread);
+    await l3.open(thread);
     await screen
       .getByRole("button", "Fork from this response", { exact: true })
       .waitFor({ state: "attached" });

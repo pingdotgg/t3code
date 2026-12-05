@@ -16,10 +16,10 @@
   "ece7c59acc26a52f": "Deltas werden aufgelöst",
   "72ff7998c0bc5796": "Dateien werden ausgecheckt",
   "f999afca00c8768e": "Stockt",
-  "1c0b60942485e277": [["organization"], " verwaltet die Updates von T3 Code."],
-  "3790963245580be2": [
+  "af59861a03e64ba6": [["organization"], " verwaltet die Updates von L3 Code."],
+  "d832adc6c7dd2354": [
     ["organization"],
-    " verwaltet die Updates von T3 Code. Nur stabile Versionen können installiert werden."
+    " verwaltet die Updates von L3 Code. Nur stabile Versionen können installiert werden."
   ],
   "78f24f0bffc911e5": [["organization"], " beschränkt Threads auf „Beaufsichtigt“."],
   "3d01047596ba4f86": [
@@ -60,7 +60,7 @@
   "173fdc5b4643db9d": "Auf diesem Rechner nicht installiert.",
   "844111bf06abda7b": "Benötigt Zugriff auf den Schlüsselbund, um die Cookies zu lesen.",
   "5200d1e06ba2b6af": "Kein Verschlüsselungsschlüssel in deinem Schlüsselbund. Melde dich einmal in diesem Browser an und versuche es dann erneut.",
-  "5ca851d41763ed6e": "Gib T3 Code in Systemeinstellungen → Datenschutz & Sicherheit den Festplattenvollzugriff und versuche es dann erneut.",
+  "c6477512f0a6e89e": "Gib L3 Code in Systemeinstellungen → Datenschutz & Sicherheit den Festplattenvollzugriff und versuche es dann erneut.",
   "0014fd338f658c7e": "Beende zuerst den Browser, damit seine Cookie-Datenbank gelesen werden kann.",
   "a9c9b92f663fa340": "Der Import aus diesem Browser ist auf dieser Plattform nicht möglich.",
   "d8429a8868b599d8": "Auf den System-Schlüsselbund konnte nicht zugegriffen werden. Stelle sicher, dass der Schlüsselbund deines Desktops läuft und entsperrt ist, und versuche es dann erneut.",
@@ -233,235 +233,6 @@
   "1436d705d1050f37": "hat den Status geändert",
   "1076a1951e6b3b7a": "Zum Schreiben in diesen Tracker ist die Schreibberechtigung für die Versionskontrolle nötig.",
   "926484cbb3c88023": "Dieses Issue liegt außerhalb des Bereichs aller Projekte und ist hier daher schreibgeschützt.",
-  "9cc3c721b0c8d818": "Noch nicht bekannt, ob er verknüpft ist",
-  "e4a5c813644623b8": "Bereits verknüpft",
-  "925784e5630d12ab": "Diese App ist nicht damit verbunden",
-  "e4e3a0e32860a38a": "Deine Sitzung dort kann keine Kopplungscodes erstellen",
-  "82410ee7e0b0a43f": "Keine Adresse, die ein anderer Rechner erreichen kann",
-  "16dce40186d05bc8": [
-    ["target"],
-    " kann nicht zurückverknüpfen: Verknüpfte Umgebungen sind dort aus."
-  ],
-  "84ba1ade86e347d3": [
-    ["target"],
-    " kann nicht zurückverknüpfen: Deine Sitzung dort kann keine Verknüpfungen erstellen."
-  ],
-  "8568ddd1a91a3dc7": [
-    ["target"],
-    " kann nicht zurückverknüpfen: Deine Sitzung auf ",
-    ["source"],
-    " kann keine Kopplungscodes erstellen."
-  ],
-  "228db7a2da45aef5": [
-    ["target"],
-    " kann nicht zurückverknüpfen: Diese App kennt keine Adresse, unter der ",
-    ["source"],
-    " erreichbar ist."
-  ],
-  "4cc505ac3795d0e4": "Nicht erreichbar",
-  "9734646e5b74dc5a": "Kopplungscode abgelehnt",
-  "b85b2b5b53c9a874": "Eine andere Umgebung hat geantwortet",
-  "8e4409d2062d8f3d": "Dort konnte kein Kopplungscode erstellt werden",
-  "123b603bb41f3798": "Verknüpfen fehlgeschlagen",
-  "778771cda9fabf61": "einen Rechner",
-  "3286abe604774ebb": "Wartet auf eine Antwort im ursprünglichen Thread",
-  "c2214771bde36125": "Rechner verknüpft",
-  "2cf067643b7be5e5": [["target"], " verknüpft"],
-  "19b00cde38765136": ["Rechner verknüpft · ", ["access"]],
-  "e6555a3c44282e13": [["target"], " verknüpft · ", ["access"]],
-  "20f581223726cde5": "Verknüpfen fehlgeschlagen: Die andere Umgebung hat abgelehnt",
-  "d68415f421614d0b": ["Verknüpfen fehlgeschlagen: ", ["failure"]],
-  "008aed57fa05dfe6": "Anfrage beendet",
-  "27fa584b3d179633": "Die Anfrage konnte nicht beantwortet werden. Versuche es erneut.",
-  "19f516bedbfd712b": ["Dieser Thread konnte nicht über ", ["via"], " gelesen werden"],
-  "7f700cec3baf64a3": [
-    ["via"],
-    " braucht möglicherweise ein Update, bevor es verknüpfte Threads lesen kann."
-  ],
-  "7e59fcb08a09e02e": ["Verknüpfte Umgebungen ist auf ", ["via"], " deaktiviert"],
-  "568fddcf0fabb55d": [
-    "Aktiviere es in den Einstellungen → Labs von ",
-    ["via"],
-    ", um Threads auf den damit verknüpften Rechnern zu lesen."
-  ],
-  "8c390d604223f58f": [["via"], " ist nicht mehr mit ", ["label"], " verknüpft"],
-  "3a6f11d4be6c0bfe": [
-    "Verknüpfe es erneut in den Einstellungen → Verbindungen von ",
-    ["via"],
-    ", um seine Threads von hier aus zu lesen."
-  ],
-  "47719334d5ef34c0": ["Die Verknüpfung von ", ["via"], " zu ", ["label"], " ist abgelaufen"],
-  "35cbc86f31fe3919": [
-    "Verknüpfe es erneut in den Einstellungen → Verbindungen von ",
-    ["via"],
-    " mit einem neuen Kopplungscode."
-  ],
-  "f77fafdba4d1a4d0": [["label"], " hat das Lesen abgelehnt"],
-  "0d6574bb41b3c877": ["Dieser Thread ist nicht mehr auf ", ["label"]],
-  "c60676440f8e2566": "Möglicherweise wurde er dort gelöscht.",
-  "0127d42a4267b052": [["label"], " braucht ein Update"],
-  "f1db5aba0c2017ff": [["label"], " antwortet ", ["via"], " nicht"],
-  "961568ec31c542e9": [["first"], " und ", ["second"]],
-  "ece098da718ddc46": [["first"], " und ", ["last"]],
-  "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
-  "ecc6d3027eee509d": "Normal",
-  "4d4fa2e9cff279f9": [["label"], " an"],
-  "c3ebf54d06929c29": [["label"], " aus"],
-  "a4656c0da1840e7b": [
-    ["names"],
-    " erfordert ",
-    ["providerName"],
-    " ",
-    ["version"],
-    " oder neuer, aber der Homebrew-Cask claude-code hat nur ",
-    ["latestVersion"],
-    ". Wechsle zum Cask claude-code@latest: ",
-    ["command"]
-  ],
-  "20538d70a2b66a9f": [
-    [
-      "runtime",
-      "select",
-      {
-        "codex": [
-          ["names"],
-          " erfordert die Codex CLI ",
-          ["version"],
-          " oder neuer, aber diese Installation kann höchstens auf ",
-          ["latestVersion"],
-          " aktualisieren. Installiere die Codex CLI auf anderem Weg oder warte auf ein neueres Release."
-        ],
-        "other": [
-          ["names"],
-          " erfordert ",
-          ["providerName"],
-          " ",
-          ["version"],
-          " oder neuer, aber diese Installation kann höchstens auf ",
-          ["latestVersion"],
-          " aktualisieren. Installiere ",
-          ["providerName"],
-          " auf anderem Weg oder warte auf ein neueres Release."
-        ]
-      }
-    ]
-  ],
-  "0cf800d9fc9b0151": [
-    [
-      "runtime",
-      "select",
-      {
-        "codex": [
-          "Aktualisiere die Codex CLI auf ",
-          ["version"],
-          " oder neuer, um ",
-          ["names"],
-          " zu verwenden."
-        ],
-        "other": [
-          "Aktualisiere ",
-          ["providerName"],
-          " auf ",
-          ["version"],
-          " oder neuer, um ",
-          ["names"],
-          " zu verwenden."
-        ]
-      }
-    ]
-  ],
-  "59f4536684883ae6": [
-    "Kein Projekt in dieser Umgebung kann ",
-    ["host"],
-    "/",
-    ["repository"],
-    " lesen."
-  ],
-  "932382623564401f": "Füge die vollständige Pull-Request-URL ein. Dieser Thread hat kein Repository, in dem die Nummer aufgelöst werden kann.",
-  "5bff70a6466d1937": [
-    "Füge eine vollständige URL ein. Für den Host dieses Projekts ist kein ",
-    ["changeRequest"],
-    "-URL-Format bekannt."
-  ],
-  "9ce864da2f04844a": "Daumen hoch",
-  "2509339fe338e38f": "Daumen runter",
-  "4ab3f217246fe953": "Lachen",
-  "6b82a3a8c225b8ea": "Hurra",
-  "9bae66086b8f8021": "Verwirrt",
-  "36169bf1500b6eec": "Herz",
-  "15c880499b66f931": "Rakete",
-  "4bfa5e884d46125d": "Augen",
-  "59601915851e1f9c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " weitere Person"],
-        "other": [["count"], " weitere Personen"]
-      }
-    ]
-  ],
-  "8627a289f40dea43": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Person"],
-        "other": [["count"], " Personen"]
-      }
-    ]
-  ],
-  "ff4b7df4c8768bb9": [["names"], " hat mit „Daumen hoch“ reagiert"],
-  "08c7ad8e62cb1049": [["names"], " hat mit „Daumen runter“ reagiert"],
-  "c576ae38108ad78e": [["names"], " hat mit „Lachen“ reagiert"],
-  "28b1dbe7f0bc5e45": [["names"], " hat mit „Hurra“ reagiert"],
-  "1d9e702fc079d8e7": [["names"], " hat mit „Verwirrt“ reagiert"],
-  "6202b53c1fd879cc": [["names"], " hat mit „Herz“ reagiert"],
-  "3b19d691f2c79ea8": [["names"], " hat mit „Rakete“ reagiert"],
-  "b54f5b24c2e54e66": [["names"], " hat mit „Augen“ reagiert"],
-  "282ea8ade30077e7": "Du",
-  "fdd298e5952bda51": "Beantworte die Frage, um Nachrichten in der Warteschlange zu bearbeiten",
-  "84207cfdd492fd97": "Kontext, kein Code",
-  "79ffc779b271fe0b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Datei"],
-        "other": [["count"], " Dateien"]
-      }
-    ]
-  ],
-  "ea21c65daf87e2cb": "Gib einen Namen für diese Ansicht ein.",
-  "e904762129dd1de6": ["Verwende höchstens ", ["max"], " Zeichen."],
-  "171d2bd28d10fcc1": "Eine Ansicht mit diesem Namen existiert bereits.",
-  "e72bf3694ce42fdd": "ist gleich",
-  "128f0ff976464016": "ist ungleich",
-  "5b87f053a6eade85": "ist einer von",
-  "6423fe9168b2edb6": "beginnt mit",
-  "05c1655392b7b6f4": "existiert",
-  "6c14f01f5493a9d3": ["Verwende höchstens ", ["max"], " Filter."],
-  "bfb70041503745f6": [
-    "Filter ",
-    ["number"],
-    " braucht einen Pfad unter body, headers oder query."
-  ],
-  "997200b2ed842ff1": [
-    "Filter ",
-    ["number"],
-    " braucht einen Pfad unter body, headers oder query und mindestens einen Wert."
-  ],
-  "448bc0ed8f61f0f1": [
-    "Filter ",
-    ["number"],
-    " braucht einen Pfad unter body, headers oder query und einen Wert."
-  ],
-  "56bee13ecd65205d": "Sicher gespeichert, dem Agenten nie angezeigt",
-  "8e204ff0a93b163a": "Nicht im Chat, sondern in einer privaten Datei, die die Befehle dieses Agenten 24 Stunden lang lesen können",
-  "a378af4be3c2c500": "Nicht im Chat, sondern in privaten Dateien, die die Befehle dieses Agenten 24 Stunden lang lesen können",
-  "a5d0450a81e31cfa": "Geheimnis einfügen",
-  "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",
-  "383ec0d25615ca90": ["Verwende eine 1Password-Referenz wie ", ["example"], "."],
   "449bdf8b5897d197": [
     [
       "count",
@@ -2557,6 +2328,235 @@
       }
     ]
   ],
+  "9cc3c721b0c8d818": "Noch nicht bekannt, ob er verknüpft ist",
+  "e4a5c813644623b8": "Bereits verknüpft",
+  "925784e5630d12ab": "Diese App ist nicht damit verbunden",
+  "e4e3a0e32860a38a": "Deine Sitzung dort kann keine Kopplungscodes erstellen",
+  "82410ee7e0b0a43f": "Keine Adresse, die ein anderer Rechner erreichen kann",
+  "16dce40186d05bc8": [
+    ["target"],
+    " kann nicht zurückverknüpfen: Verknüpfte Umgebungen sind dort aus."
+  ],
+  "84ba1ade86e347d3": [
+    ["target"],
+    " kann nicht zurückverknüpfen: Deine Sitzung dort kann keine Verknüpfungen erstellen."
+  ],
+  "8568ddd1a91a3dc7": [
+    ["target"],
+    " kann nicht zurückverknüpfen: Deine Sitzung auf ",
+    ["source"],
+    " kann keine Kopplungscodes erstellen."
+  ],
+  "228db7a2da45aef5": [
+    ["target"],
+    " kann nicht zurückverknüpfen: Diese App kennt keine Adresse, unter der ",
+    ["source"],
+    " erreichbar ist."
+  ],
+  "4cc505ac3795d0e4": "Nicht erreichbar",
+  "9734646e5b74dc5a": "Kopplungscode abgelehnt",
+  "b85b2b5b53c9a874": "Eine andere Umgebung hat geantwortet",
+  "8e4409d2062d8f3d": "Dort konnte kein Kopplungscode erstellt werden",
+  "123b603bb41f3798": "Verknüpfen fehlgeschlagen",
+  "778771cda9fabf61": "einen Rechner",
+  "3286abe604774ebb": "Wartet auf eine Antwort im ursprünglichen Thread",
+  "c2214771bde36125": "Rechner verknüpft",
+  "2cf067643b7be5e5": [["target"], " verknüpft"],
+  "19b00cde38765136": ["Rechner verknüpft · ", ["access"]],
+  "e6555a3c44282e13": [["target"], " verknüpft · ", ["access"]],
+  "20f581223726cde5": "Verknüpfen fehlgeschlagen: Die andere Umgebung hat abgelehnt",
+  "d68415f421614d0b": ["Verknüpfen fehlgeschlagen: ", ["failure"]],
+  "008aed57fa05dfe6": "Anfrage beendet",
+  "27fa584b3d179633": "Die Anfrage konnte nicht beantwortet werden. Versuche es erneut.",
+  "19f516bedbfd712b": ["Dieser Thread konnte nicht über ", ["via"], " gelesen werden"],
+  "7f700cec3baf64a3": [
+    ["via"],
+    " braucht möglicherweise ein Update, bevor es verknüpfte Threads lesen kann."
+  ],
+  "7e59fcb08a09e02e": ["Verknüpfte Umgebungen ist auf ", ["via"], " deaktiviert"],
+  "568fddcf0fabb55d": [
+    "Aktiviere es in den Einstellungen → Labs von ",
+    ["via"],
+    ", um Threads auf den damit verknüpften Rechnern zu lesen."
+  ],
+  "8c390d604223f58f": [["via"], " ist nicht mehr mit ", ["label"], " verknüpft"],
+  "3a6f11d4be6c0bfe": [
+    "Verknüpfe es erneut in den Einstellungen → Verbindungen von ",
+    ["via"],
+    ", um seine Threads von hier aus zu lesen."
+  ],
+  "47719334d5ef34c0": ["Die Verknüpfung von ", ["via"], " zu ", ["label"], " ist abgelaufen"],
+  "35cbc86f31fe3919": [
+    "Verknüpfe es erneut in den Einstellungen → Verbindungen von ",
+    ["via"],
+    " mit einem neuen Kopplungscode."
+  ],
+  "f77fafdba4d1a4d0": [["label"], " hat das Lesen abgelehnt"],
+  "0d6574bb41b3c877": ["Dieser Thread ist nicht mehr auf ", ["label"]],
+  "c60676440f8e2566": "Möglicherweise wurde er dort gelöscht.",
+  "0127d42a4267b052": [["label"], " braucht ein Update"],
+  "f1db5aba0c2017ff": [["label"], " antwortet ", ["via"], " nicht"],
+  "961568ec31c542e9": [["first"], " und ", ["second"]],
+  "ece098da718ddc46": [["first"], " und ", ["last"]],
+  "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "ecc6d3027eee509d": "Normal",
+  "4d4fa2e9cff279f9": [["label"], " an"],
+  "c3ebf54d06929c29": [["label"], " aus"],
+  "a4656c0da1840e7b": [
+    ["names"],
+    " erfordert ",
+    ["providerName"],
+    " ",
+    ["version"],
+    " oder neuer, aber der Homebrew-Cask claude-code hat nur ",
+    ["latestVersion"],
+    ". Wechsle zum Cask claude-code@latest: ",
+    ["command"]
+  ],
+  "20538d70a2b66a9f": [
+    [
+      "runtime",
+      "select",
+      {
+        "codex": [
+          ["names"],
+          " erfordert die Codex CLI ",
+          ["version"],
+          " oder neuer, aber diese Installation kann höchstens auf ",
+          ["latestVersion"],
+          " aktualisieren. Installiere die Codex CLI auf anderem Weg oder warte auf ein neueres Release."
+        ],
+        "other": [
+          ["names"],
+          " erfordert ",
+          ["providerName"],
+          " ",
+          ["version"],
+          " oder neuer, aber diese Installation kann höchstens auf ",
+          ["latestVersion"],
+          " aktualisieren. Installiere ",
+          ["providerName"],
+          " auf anderem Weg oder warte auf ein neueres Release."
+        ]
+      }
+    ]
+  ],
+  "0cf800d9fc9b0151": [
+    [
+      "runtime",
+      "select",
+      {
+        "codex": [
+          "Aktualisiere die Codex CLI auf ",
+          ["version"],
+          " oder neuer, um ",
+          ["names"],
+          " zu verwenden."
+        ],
+        "other": [
+          "Aktualisiere ",
+          ["providerName"],
+          " auf ",
+          ["version"],
+          " oder neuer, um ",
+          ["names"],
+          " zu verwenden."
+        ]
+      }
+    ]
+  ],
+  "59f4536684883ae6": [
+    "Kein Projekt in dieser Umgebung kann ",
+    ["host"],
+    "/",
+    ["repository"],
+    " lesen."
+  ],
+  "932382623564401f": "Füge die vollständige Pull-Request-URL ein. Dieser Thread hat kein Repository, in dem die Nummer aufgelöst werden kann.",
+  "5bff70a6466d1937": [
+    "Füge eine vollständige URL ein. Für den Host dieses Projekts ist kein ",
+    ["changeRequest"],
+    "-URL-Format bekannt."
+  ],
+  "9ce864da2f04844a": "Daumen hoch",
+  "2509339fe338e38f": "Daumen runter",
+  "4ab3f217246fe953": "Lachen",
+  "6b82a3a8c225b8ea": "Hurra",
+  "9bae66086b8f8021": "Verwirrt",
+  "36169bf1500b6eec": "Herz",
+  "15c880499b66f931": "Rakete",
+  "4bfa5e884d46125d": "Augen",
+  "59601915851e1f9c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " weitere Person"],
+        "other": [["count"], " weitere Personen"]
+      }
+    ]
+  ],
+  "8627a289f40dea43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Person"],
+        "other": [["count"], " Personen"]
+      }
+    ]
+  ],
+  "ff4b7df4c8768bb9": [["names"], " hat mit „Daumen hoch“ reagiert"],
+  "08c7ad8e62cb1049": [["names"], " hat mit „Daumen runter“ reagiert"],
+  "c576ae38108ad78e": [["names"], " hat mit „Lachen“ reagiert"],
+  "28b1dbe7f0bc5e45": [["names"], " hat mit „Hurra“ reagiert"],
+  "1d9e702fc079d8e7": [["names"], " hat mit „Verwirrt“ reagiert"],
+  "6202b53c1fd879cc": [["names"], " hat mit „Herz“ reagiert"],
+  "3b19d691f2c79ea8": [["names"], " hat mit „Rakete“ reagiert"],
+  "b54f5b24c2e54e66": [["names"], " hat mit „Augen“ reagiert"],
+  "282ea8ade30077e7": "Du",
+  "fdd298e5952bda51": "Beantworte die Frage, um Nachrichten in der Warteschlange zu bearbeiten",
+  "84207cfdd492fd97": "Kontext, kein Code",
+  "79ffc779b271fe0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Datei"],
+        "other": [["count"], " Dateien"]
+      }
+    ]
+  ],
+  "ea21c65daf87e2cb": "Gib einen Namen für diese Ansicht ein.",
+  "e904762129dd1de6": ["Verwende höchstens ", ["max"], " Zeichen."],
+  "171d2bd28d10fcc1": "Eine Ansicht mit diesem Namen existiert bereits.",
+  "e72bf3694ce42fdd": "ist gleich",
+  "128f0ff976464016": "ist ungleich",
+  "5b87f053a6eade85": "ist einer von",
+  "6423fe9168b2edb6": "beginnt mit",
+  "05c1655392b7b6f4": "existiert",
+  "6c14f01f5493a9d3": ["Verwende höchstens ", ["max"], " Filter."],
+  "bfb70041503745f6": [
+    "Filter ",
+    ["number"],
+    " braucht einen Pfad unter body, headers oder query."
+  ],
+  "997200b2ed842ff1": [
+    "Filter ",
+    ["number"],
+    " braucht einen Pfad unter body, headers oder query und mindestens einen Wert."
+  ],
+  "448bc0ed8f61f0f1": [
+    "Filter ",
+    ["number"],
+    " braucht einen Pfad unter body, headers oder query und einen Wert."
+  ],
+  "56bee13ecd65205d": "Sicher gespeichert, dem Agenten nie angezeigt",
+  "8e204ff0a93b163a": "Nicht im Chat, sondern in einer privaten Datei, die die Befehle dieses Agenten 24 Stunden lang lesen können",
+  "a378af4be3c2c500": "Nicht im Chat, sondern in privaten Dateien, die die Befehle dieses Agenten 24 Stunden lang lesen können",
+  "a5d0450a81e31cfa": "Geheimnis einfügen",
+  "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",
+  "383ec0d25615ca90": ["Verwende eine 1Password-Referenz wie ", ["example"], "."],
   "5887433c45d03e78": "Thread kopiert",
   "f8dd92a3549f906f": "Thread konnte nicht kopiert werden",
   "86dc00963b0c0848": "PR-Link kopiert",
@@ -2612,19 +2612,19 @@
     ["host"],
     " zu verbinden."
   ],
-  "c74f5d4944999841": [
-    "Dieser Client benötigt einen neueren Server. Aktualisiere T3 Code auf ",
+  "efe2b21b0b02edd7": [
+    "Dieser Client benötigt einen neueren Server. Aktualisiere L3 Code auf ",
     ["host"],
     ", um dich zu verbinden."
   ],
   "061db4286660c980": "Dieses Gerät ist offline",
-  "48914c27b7c236c1": [["host"], " verwendet eine ältere T3-Code-Version"],
+  "09e6e59809dce8c8": [["host"], " verwendet eine ältere L3-Code-Version"],
   "0e7c41f9168ff3d4": "Dieses Gerät konnte die Verbindung nicht vorbereiten",
-  "51ae508ed80acee6": ["T3 Code auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
-  "0bdc021cb93821d7": ["T3 Code auf ", ["host"], " hat nicht geantwortet"],
-  "b3fb340aca1c3cf1": "Verbinde dieses Gerät mit dem Internet. T3 Code verbindet sich von selbst neu.",
-  "2cdb53a074eaf3e2": ["Aktualisiere T3 Code auf ", ["host"], "."],
-  "66be29976146fa46": "Starte T3 Code auf diesem Gerät neu.",
+  "570d90ee8c41d0b9": ["L3 Code auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
+  "0c6a7cb6c9495e70": ["L3 Code auf ", ["host"], " hat nicht geantwortet"],
+  "5d695b985a1b191f": "Verbinde dieses Gerät mit dem Internet. L3 Code verbindet sich von selbst neu.",
+  "74d79560d63e60d5": ["Aktualisiere L3 Code auf ", ["host"], "."],
+  "6ac3f6f013161982": "Starte L3 Code auf diesem Gerät neu.",
   "a06bdd94d9a766d7": [
     "Wenn es weiter fehlschlägt, entferne ",
     ["host"],
@@ -2637,10 +2637,10 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Stelle sicher, dass T3 Code auf ", ["host"], " läuft."],
+  "129d0acfb436a10e": ["Stelle sicher, dass L3 Code auf ", ["host"], " läuft."],
   "908211dc25baaa25": "Versuche es erneut. Wenn es weiter fehlschlägt, kopiere die Diagnosedaten.",
   "d794ec1b0592d85a": "Dieses Gerät",
-  "77cf0dd437e97fc8": ["T3 Code auf ", ["host"]],
+  "a48e048bf27a3e99": ["L3 Code auf ", ["host"]],
   "19525502f7f9d83d": "Ursache",
   "142615b813f083e3": "HTTP-Status",
   "5097e97ca9105f0b": "Versuche",
@@ -2654,8 +2654,8 @@
   "1a0b465bc6ae14a6": [["host"], " hat auf keiner gespeicherten Route geantwortet."],
   "f5ab5f07f6647836": ["Verbindungsprofil ", ["connectionId"], " ist nicht verfügbar."],
   "1b71a62f4551088c": ["Zugangsdaten der Verbindung ", ["connectionId"], " sind nicht verfügbar."],
-  "14c3786a3f156c23": [
-    "Unter dieser Adresse läuft jetzt eine andere T3 Code-Installation (",
+  "9de1bd968423a302": [
+    "Unter dieser Adresse läuft jetzt eine andere L3 Code-Installation (",
     ["actual"],
     ", nicht ",
     ["expected"],
@@ -2681,7 +2681,7 @@
     ],
     ")."
   ],
-  "c8b5aa11f271a13f": ["T3 Code auf ", ["host"], " war zu beschäftigt, um zu antworten."],
+  "dcb63d681d0bc9d9": ["L3 Code auf ", ["host"], " war zu beschäftigt, um zu antworten."],
   "8abbb805af80b2a5": "Die Kopplungsdaten sind ungültig.",
   "f0d1a3ad1f6a872f": [
     "Diese Adresse führt zu ",
@@ -2857,7 +2857,7 @@
   "805d4132c9755233": "Die Versionen wurden nicht geprüft. Verbinde den Host neu und prüfe die Versionen.",
   "ee8f10f9673d9aa2": "Update ausstehend. Die erforderlichen Tools werden bei der nächsten Verwendung automatisch installiert. Der Host braucht Netzwerkzugriff; eine ältere Installation wird nicht als Ersatz verwendet.",
   "97ecf466ac79272d": "Erforderliche Tools werden bei Bedarf automatisch installiert. Das Prüfen der Versionen installiert oder startet nichts.",
-  "6f99299bcc321604": "Der T3-Server dieser Umgebung wählt die Versionen der Geräte-Tools für sich und seine SSH-Hosts selbst. Aktualisiere diesen Server, um neuere Tool-Versionen zu erhalten; ein Update nur deines Browsers oder der mobilen App aktualisiert keinen Remote-Server.",
+  "e0d740dde62b8342": "Der L3-Server dieser Umgebung wählt die Versionen der Geräte-Tools für sich und seine SSH-Hosts selbst. Aktualisiere diesen Server, um neuere Tool-Versionen zu erhalten; ein Update nur deines Browsers oder der mobilen App aktualisiert keinen Remote-Server.",
   "80f2e896f90df81a": "Die Umgebung ist nicht verbunden.",
   "83297c79d5753217": "Diese Umgebung ist nicht verbunden.",
   "e97081b544864b59": "Committen",
@@ -3108,32 +3108,32 @@
   "94e485621988ab44": ["Pfad: ", ["path"]],
   "ff56417bdb195448": ["Umgebung: ", ["environment"]],
   "d4c2ae84e841347e": ["Dadurch werden ", ["count"], " gruppierte Projekteinträge entfernt."],
-  "883dcb0264d65bf1": "Diese Threads und alle archivierten Threads werden aus T3 Code gelöscht. Anbietersitzungen bleiben erhalten.",
-  "f8991a490732b907": "Alle archivierten Threads werden aus T3 Code gelöscht. Anbietersitzungen bleiben erhalten.",
+  "61e36dcae8e0fb32": "Diese Threads und alle archivierten Threads werden aus L3 Code gelöscht. Anbietersitzungen bleiben erhalten.",
+  "3733374ee5ac5df4": "Alle archivierten Threads werden aus L3 Code gelöscht. Anbietersitzungen bleiben erhalten.",
   "bebcd316dae945d9": "Dadurch werden nur die Projekteinträge entfernt, nicht die Dateien auf der Festplatte.",
   "35dbd4fa0d95b57e": "Andere Einträge in diesem gruppierten Projekt sind nicht betroffen.",
   "0e54bead1984a4c7": "Diese Aktion kann nicht rückgängig gemacht werden.",
-  "fc2ffe5f298d89fa": "Diese Umgebungssitzung ist nicht mehr gültig (invalid_credential). Lade die Seite neu oder beende T3 Code und öffne es erneut.",
+  "57e882658d2398f1": "Diese Umgebungssitzung ist nicht mehr gültig (invalid_credential). Lade die Seite neu oder beende L3 Code und öffne es erneut.",
   "f35ed412353e4761": "Die Umgebung hat nicht auf die PR-Anfrage geantwortet.",
   "fbd8f6c6e68baa18": "Die Umgebung wurde entfernt.",
   "d08ccb18ce9f350f": "Die HTTP-Verbindung der Umgebung ist nicht bereit.",
   "bc5b3e98befaf0e5": ["Umgebung ", ["environmentId"], " ist offline."],
   "a73d2c3ed489108b": ["Umgebung ", ["environmentId"], " ist blockiert."],
   "c1600e511e771dce": ["Umgebung ", ["environmentId"], " ist nicht verbunden."],
-  "90164b8a5bf68c9f": [
-    "Es konnte nicht bestätigt werden, dass der Server mit t3@",
+  "0ab177cb06a24221": [
+    "Es konnte nicht bestätigt werden, dass der Server mit l3@",
     ["version"],
     " weiterläuft. Verbinde dich erneut, um das Ergebnis des Updates zu prüfen."
   ],
-  "0c081aa150cccda2": [
-    "Das Update auf t3@",
+  "fca8de1e8a018ec5": [
+    "Das Update auf l3@",
     ["version"],
     " wurde beendet, bevor der Server den Neustart angenommen hat."
   ],
   "a21dc78925a16ea3": "Die Desktop-App wurde fortgesetzt, ohne das vorbereitete Update zu installieren.",
-  "a39fc2719a7760d6": ["Das Update auf t3@", ["version"], " wurde übernommen."],
-  "94a4108f41bb9fa7": ["Das Update auf t3@", ["version"], " wurde zurückgerollt."],
-  "b0e78051d0f50f7d": ["Das Update auf t3@", ["version"], " ist fehlgeschlagen."],
+  "2ee059b50a952c1b": ["Das Update auf l3@", ["version"], " wurde übernommen."],
+  "0530a6bdd6dbab1f": ["Das Update auf l3@", ["version"], " wurde zurückgerollt."],
+  "a911adf78a08ca2f": ["Das Update auf l3@", ["version"], " ist fehlgeschlagen."],
   "271334d88b8554f9": "Server-Update fehlgeschlagen.",
   "65a0c52354e19a48": [
     "Dieser ",
@@ -3353,7 +3353,7 @@
   "86fd5e56fce46f08": "Konfigurierter Hook",
   "983f531acc51c3c2": "Warum werde ich das gefragt?",
   "2f74dfe54d8347e3": "Vollzugriff überspringt Genehmigungen, aber eine Nachfrageregel in den Einstellungen des Agenten trifft auf diese Aktion zu, daher fragt er trotzdem. Entferne diese Regel oder schränke sie ein, um diese Nachfragen zu beenden.",
-  "ec72bcb7a2beb08b": "Vollzugriff überspringt Genehmigungen, aber der Agent hält trotzdem für einige eigene Sicherheitsprüfungen an, die keine Einstellung überspringen kann, etwa beim Löschen eines Pfads, den er nicht prüfen kann. T3 Code kann diese nicht abschalten. Prüfe also die Anfrage und genehmige sie, wenn sie deinen Erwartungen entspricht.",
+  "c00a8ef6b42bc15f": "Vollzugriff überspringt Genehmigungen, aber der Agent hält trotzdem für einige eigene Sicherheitsprüfungen an, die keine Einstellung überspringen kann, etwa beim Löschen eines Pfads, den er nicht prüfen kann. L3 Code kann diese nicht abschalten. Prüfe also die Anfrage und genehmige sie, wenn sie deinen Erwartungen entspricht.",
   "1c7d050a23500052": [
     [
       "count",
@@ -3562,122 +3562,6 @@
   "83d4b58f3b272668": "Sprachaufnahmen sind auf fünf Minuten begrenzt.",
   "e5dd1bc7e06d05c5": "Mikrofonaudio konnte nicht gesendet werden.",
   "2aa7bc5b038bc9b2": "Die Live-Transkription konnte nicht abgeschlossen werden.",
-  "35bce3e0c031e2f9": "Komprimieren des Kontexts fehlgeschlagen",
-  "e6f8df86f9a695b1": "Komprimieren des Kontexts gestoppt",
-  "9993eae2878cea04": "Kontext wird komprimiert",
-  "652d49a870f94e28": ["Kontext komprimiert: ", ["before"], " → ", ["after"], " Tokens"],
-  "16c02d4e869171fd": "Kontext komprimiert",
-  "72161971be7a78f6": "Befehl läuft",
-  "0ab0a23e9ef2d537": "Befehl fehlgeschlagen",
-  "f1a5c9265c6696b0": "Befehl abgelehnt",
-  "0e2fac3a29f00795": "Befehl gestoppt",
-  "88a050751d858e0e": "Befehl ausgeführt",
-  "c86bded629290a45": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Verknüpfte Pull Requests geprüft",
-        "other": ["Verknüpfte Pull Requests ", ["count"], "-mal geprüft"]
-      }
-    ]
-  ],
-  "79d29ded1c1edcd8": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Datei gelesen"],
-        "other": [["count"], " Dateien gelesen"]
-      }
-    ]
-  ],
-  "edfda0363ba491fd": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Datei geändert"],
-        "other": [["count"], " Dateien geändert"]
-      }
-    ]
-  ],
-  "cb21c831f0c34e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Befehl ausgeführt"],
-        "other": [["count"], " Befehle ausgeführt"]
-      }
-    ]
-  ],
-  "77c48c3c35e9fdd6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], "-mal im Web gesucht"],
-        "other": [["count"], "-mal im Web gesucht"]
-      }
-    ]
-  ],
-  "87c10abe82b4aaef": "Dateien durchsucht",
-  "7701f3e9568afec7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], "-mal im Code gesucht"],
-        "other": [["count"], "-mal im Code gesucht"]
-      }
-    ]
-  ],
-  "cccc94379e723aa9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Tool verwendet"],
-        "other": [["count"], " Tools verwendet"]
-      }
-    ]
-  ],
-  "5a7d7ce57f3fea7a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Update erhalten"],
-        "other": [["count"], " Updates erhalten"]
-      }
-    ]
-  ],
-  "55be5bf2ac6ed38e": [["first"], " und ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " und ", ["last"]],
-  "645318050ff9cf71": "Gedanke",
-  "fa44b4c161a9e427": ["Gedanke (×", ["count"], ")"],
-  "db156f54150910d9": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": ["Integration ", ["names"], " verwendet"],
-        "other": ["Integrationen ", ["names"], " verwendet"]
-      }
-    ]
-  ],
-  "46b0d70b1b7b9425": [["names"], " verwendet"],
-  "da4525efcb069c29": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " weitere Aktion ausgeführt"],
-        "other": [["count"], " weitere Aktionen ausgeführt"]
-      }
-    ]
-  ],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -4136,87 +4020,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "8366f5217052f227": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Threads erstellt",
-        "declined": "Erstellen von T3-Threads abgelehnt",
-        "failed": "T3-Threads konnten nicht erstellt werden",
-        "inProgress": "T3-Threads werden erstellt",
-        "other": "T3-Threads werden erstellt",
-        "stopped": "Erstellen von T3-Threads abgebrochen"
+        "completed": "L3-Threads erstellt",
+        "declined": "Erstellen von L3-Threads abgelehnt",
+        "failed": "L3-Threads konnten nicht erstellt werden",
+        "inProgress": "L3-Threads werden erstellt",
+        "other": "L3-Threads werden erstellt",
+        "stopped": "Erstellen von L3-Threads abgebrochen"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "09e6f4dc065ec3fe": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Thread gestartet",
-        "declined": "Starten eines T3-Threads abgelehnt",
-        "failed": "T3-Thread konnte nicht gestartet werden",
-        "inProgress": "T3-Thread wird gestartet",
-        "other": "T3-Thread wird gestartet",
-        "stopped": "Starten eines T3-Threads abgebrochen"
+        "completed": "L3-Thread gestartet",
+        "declined": "Starten eines L3-Threads abgelehnt",
+        "failed": "L3-Thread konnte nicht gestartet werden",
+        "inProgress": "L3-Thread wird gestartet",
+        "other": "L3-Thread wird gestartet",
+        "stopped": "Starten eines L3-Threads abgebrochen"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "0f79f64155e6a332": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Threads aufgelistet",
-        "declined": "Auflisten von T3-Threads abgelehnt",
-        "failed": "T3-Threads konnten nicht aufgelistet werden",
-        "inProgress": "T3-Threads werden aufgelistet",
-        "other": "T3-Threads werden aufgelistet",
-        "stopped": "Auflisten von T3-Threads abgebrochen"
+        "completed": "L3-Threads aufgelistet",
+        "declined": "Auflisten von L3-Threads abgelehnt",
+        "failed": "L3-Threads konnten nicht aufgelistet werden",
+        "inProgress": "L3-Threads werden aufgelistet",
+        "other": "L3-Threads werden aufgelistet",
+        "stopped": "Auflisten von L3-Threads abgebrochen"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "7967b0783acfd3da": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Thread gelesen",
-        "declined": "Lesen eines T3-Threads abgelehnt",
-        "failed": "T3-Thread konnte nicht gelesen werden",
-        "inProgress": "T3-Thread wird gelesen",
-        "other": "T3-Thread wird gelesen",
-        "stopped": "Lesen eines T3-Threads abgebrochen"
+        "completed": "L3-Thread gelesen",
+        "declined": "Lesen eines L3-Threads abgelehnt",
+        "failed": "L3-Thread konnte nicht gelesen werden",
+        "inProgress": "L3-Thread wird gelesen",
+        "other": "L3-Thread wird gelesen",
+        "stopped": "Lesen eines L3-Threads abgebrochen"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "37bd206015bc886f": [
     [
       "status",
       "select",
       {
-        "completed": "An einen T3-Thread gesendet",
-        "declined": "Senden an einen T3-Thread abgelehnt",
-        "failed": "Senden an einen T3-Thread fehlgeschlagen",
-        "inProgress": "Wird an einen T3-Thread gesendet",
-        "other": "Wird an einen T3-Thread gesendet",
-        "stopped": "Senden an einen T3-Thread abgebrochen"
+        "completed": "An einen L3-Thread gesendet",
+        "declined": "Senden an einen L3-Thread abgelehnt",
+        "failed": "Senden an einen L3-Thread fehlgeschlagen",
+        "inProgress": "Wird an einen L3-Thread gesendet",
+        "other": "Wird an einen L3-Thread gesendet",
+        "stopped": "Senden an einen L3-Thread abgebrochen"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "98608c8f595e5b54": [
     [
       "status",
       "select",
       {
-        "completed": "Auf einen T3-Thread gewartet",
-        "declined": "Warten auf einen T3-Thread abgelehnt",
-        "failed": "Warten auf einen T3-Thread fehlgeschlagen",
-        "inProgress": "Wartet auf einen T3-Thread",
-        "other": "Wartet auf einen T3-Thread",
-        "stopped": "Warten auf einen T3-Thread abgebrochen"
+        "completed": "Auf einen L3-Thread gewartet",
+        "declined": "Warten auf einen L3-Thread abgelehnt",
+        "failed": "Warten auf einen L3-Thread fehlgeschlagen",
+        "inProgress": "Wartet auf einen L3-Thread",
+        "other": "Wartet auf einen L3-Thread",
+        "stopped": "Warten auf einen L3-Thread abgebrochen"
       }
     ]
   ],
@@ -4248,17 +4132,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "e3e74c8ae851bef2": [
     [
       "status",
       "select",
       {
-        "completed": "Unterbrechung eines T3-Threads angefordert",
-        "declined": "Unterbrechen eines T3-Threads abgelehnt",
-        "failed": "T3-Thread konnte nicht unterbrochen werden",
-        "inProgress": "T3-Thread wird unterbrochen",
-        "other": "T3-Thread wird unterbrochen",
-        "stopped": "Unterbrechen eines T3-Threads abgebrochen"
+        "completed": "Unterbrechung eines L3-Threads angefordert",
+        "declined": "Unterbrechen eines L3-Threads abgelehnt",
+        "failed": "L3-Thread konnte nicht unterbrochen werden",
+        "inProgress": "L3-Thread wird unterbrochen",
+        "other": "L3-Thread wird unterbrochen",
+        "stopped": "Unterbrechen eines L3-Threads abgebrochen"
       }
     ]
   ],
@@ -4906,17 +4790,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "dac5349e9cbfdcfb": [
     [
       "status",
       "select",
       {
-        "completed": "Metadaten des T3-Threads aktualisiert",
-        "declined": "Aktualisieren der Metadaten des T3-Threads abgelehnt",
-        "failed": "Metadaten des T3-Threads konnten nicht aktualisiert werden",
-        "inProgress": "Metadaten des T3-Threads werden aktualisiert",
-        "other": "Metadaten des T3-Threads werden aktualisiert",
-        "stopped": "Aktualisieren der Metadaten des T3-Threads abgebrochen"
+        "completed": "Metadaten des L3-Threads aktualisiert",
+        "declined": "Aktualisieren der Metadaten des L3-Threads abgelehnt",
+        "failed": "Metadaten des L3-Threads konnten nicht aktualisiert werden",
+        "inProgress": "Metadaten des L3-Threads werden aktualisiert",
+        "other": "Metadaten des L3-Threads werden aktualisiert",
+        "stopped": "Aktualisieren der Metadaten des L3-Threads abgebrochen"
       }
     ]
   ],
@@ -5242,6 +5126,122 @@
       }
     ]
   ],
+  "35bce3e0c031e2f9": "Komprimieren des Kontexts fehlgeschlagen",
+  "e6f8df86f9a695b1": "Komprimieren des Kontexts gestoppt",
+  "9993eae2878cea04": "Kontext wird komprimiert",
+  "652d49a870f94e28": ["Kontext komprimiert: ", ["before"], " → ", ["after"], " Tokens"],
+  "16c02d4e869171fd": "Kontext komprimiert",
+  "72161971be7a78f6": "Befehl läuft",
+  "0ab0a23e9ef2d537": "Befehl fehlgeschlagen",
+  "f1a5c9265c6696b0": "Befehl abgelehnt",
+  "0e2fac3a29f00795": "Befehl gestoppt",
+  "88a050751d858e0e": "Befehl ausgeführt",
+  "c86bded629290a45": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Verknüpfte Pull Requests geprüft",
+        "other": ["Verknüpfte Pull Requests ", ["count"], "-mal geprüft"]
+      }
+    ]
+  ],
+  "79d29ded1c1edcd8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Datei gelesen"],
+        "other": [["count"], " Dateien gelesen"]
+      }
+    ]
+  ],
+  "edfda0363ba491fd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Datei geändert"],
+        "other": [["count"], " Dateien geändert"]
+      }
+    ]
+  ],
+  "cb21c831f0c34e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Befehl ausgeführt"],
+        "other": [["count"], " Befehle ausgeführt"]
+      }
+    ]
+  ],
+  "77c48c3c35e9fdd6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "-mal im Web gesucht"],
+        "other": [["count"], "-mal im Web gesucht"]
+      }
+    ]
+  ],
+  "87c10abe82b4aaef": "Dateien durchsucht",
+  "7701f3e9568afec7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "-mal im Code gesucht"],
+        "other": [["count"], "-mal im Code gesucht"]
+      }
+    ]
+  ],
+  "cccc94379e723aa9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Tool verwendet"],
+        "other": [["count"], " Tools verwendet"]
+      }
+    ]
+  ],
+  "5a7d7ce57f3fea7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Update erhalten"],
+        "other": [["count"], " Updates erhalten"]
+      }
+    ]
+  ],
+  "55be5bf2ac6ed38e": [["first"], " und ", ["second"]],
+  "b3b574a4fc90cc14": [["items"], " und ", ["last"]],
+  "645318050ff9cf71": "Gedanke",
+  "fa44b4c161a9e427": ["Gedanke (×", ["count"], ")"],
+  "db156f54150910d9": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": ["Integration ", ["names"], " verwendet"],
+        "other": ["Integrationen ", ["names"], " verwendet"]
+      }
+    ]
+  ],
+  "46b0d70b1b7b9425": [["names"], " verwendet"],
+  "da4525efcb069c29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " weitere Aktion ausgeführt"],
+        "other": [["count"], " weitere Aktionen ausgeführt"]
+      }
+    ]
+  ],
   "49b406b255637447": "Vorschau nur für Dateien unter 50 MB.",
   "ad271893f311ae30": "Dieses Archiv enthält mehr als 2.048 Einträge.",
   "81cddad25a0e45f4": "Ein Pfad im Archiv ist zu lang für die Vorschau.",
@@ -5295,38 +5295,6 @@
   "099eef32a2cf82a1": "Bildvorlage",
   "26916b8f5cd2d44b": "E-Mail-Vorlage",
   "06b52c7c27f85367": "Slack-Vorlage",
-  "a9fc75232c0c5868": [["ms"], " ms"],
-  "e52d745db2bfc09c": [["minutes"], " Min. ", ["seconds"], " s"],
-  "69643c4709fff61e": [["hours"], " Std. ", ["minutes"], " Min. ", ["seconds"], " s"],
-  "49be54dbb30869ff": [["hours"], " Std. ", ["seconds"], " s"],
-  "a0617ef433010e57": "PR",
-  "419f0d628cf40808": "Branch",
-  "ade9e61c4ba82bd0": "Projekt",
-  "bbb46141e6b2842e": "ID oder Link",
-  "b6696b946a92478c": [["name"], " (Setup, beim Erledigen)"],
-  "28876a1af0f91aaf": [["name"], " (Setup)"],
-  "88cabe9d3d76aa3c": [["name"], " (beim Erledigen)"],
-  "1d532ae8b2574e59": [
-    "Dieser Prompt ist länger als ",
-    ["maxLength"],
-    " Zeichen, daher hat T3 Code ihn nicht geöffnet."
-  ],
-  "6c259b0d84925fb1": "Dieser Prompt enthielt nur unsichtbare Zeichen und ist daher möglicherweise schädlich. T3 Code hat ihn nicht geöffnet.",
-  "5ce2e1997e265e92": "Dieser Link verweist auf einen Pull Request, den T3 Code nicht lesen kann.",
-  "7e2a2a42f64ae9aa": "Dieser Link enthält keinen Prompt.",
-  "a1c2c8fb58478ef7": "Dieser Link verweist auf ein Repository, das T3 Code nicht lesen kann.",
-  "f6dd82054d2c8b75": [
-    "Wenn du stoppst, sendet ",
-    ["environment"],
-    " die Aufnahme an OpenRouter. OpenRouter wählt aus, wer dein Modell ausführt. T3 fordert keine Datenspeicherung an; dein OpenRouter-Konto erlaubt möglicherweise eine Speicherung aus Sicherheitsgründen."
-  ],
-  "3dddfb8a85fbfab9": [
-    "Wenn du stoppst, sendet ",
-    ["environment"],
-    " deine Aufnahme und Vokabelhinweise, einschließlich Projektnamen, an ",
-    ["provider"],
-    "."
-  ],
   "dd12e4956281f080": "Pull Request verknüpfen",
   "ed7f90b692b42cde": "Pull Requests verknüpfen",
   "766eecc1c2a407e8": "Verknüpfung eines Pull Requests aufheben",
@@ -5363,15 +5331,15 @@
   "40c8e225eed10ca7": "Geplante Aufgabe aktualisieren",
   "0e50139ae52e8574": "Geplante Aufgabe löschen",
   "426e688beafeafb5": "Nach einem Geheimnis fragen",
-  "65c6ae1b8c479bd9": "T3-Threads erstellen",
-  "0bf893cf81f4d690": "T3-Thread starten",
-  "991645bf3b64de7e": "T3-Threads auflisten",
-  "fd3ad10da61be23e": "T3-Thread lesen",
-  "a4ec28193a956093": "An einen T3-Thread senden",
-  "aff5dac41c1f2c66": "Auf einen T3-Thread warten",
+  "2f2b6c0d7e9bea66": "L3-Threads erstellen",
+  "5ce068d1b440bf86": "L3-Thread starten",
+  "d543c878ef6362b5": "L3-Threads auflisten",
+  "d21547d003efae26": "L3-Thread lesen",
+  "c8ecfe36deb73932": "An einen L3-Thread senden",
+  "2cebad6b67b46cb3": "Auf einen L3-Thread warten",
   "6c0f36e93d8e8707": "Workflow stoppen",
   "ad9eee7524568002": "Hintergrund-Wartevorgänge aktualisieren",
-  "19b48fcc52328f1a": "T3-Thread unterbrechen",
+  "060c80aac32e0a6e": "L3-Thread unterbrechen",
   "c2df5bdda884d8bc": "Thread an einen Git-Worktree übergeben",
   "d27ed5407327d529": "Worktree-Status des Threads abrufen",
   "fc504215ae399b8d": "Status des Vorschaubrowsers abrufen",
@@ -5418,7 +5386,7 @@
   "b8f026420851a65e": "Thread-Inhalte durchsuchen",
   "5f92fd5ae0997594": "Thread-Übertragungen lesen",
   "51dba0dc3fafe4af": "Thread organisieren",
-  "aabc7679b1936396": "Metadaten des T3-Threads aktualisieren",
+  "294f3ccd7e11b503": "Metadaten des L3-Threads aktualisieren",
   "bfe15d7f26aa7012": "Branches des Arbeitsbereichs auflisten",
   "509b376752a0aaac": "Vorschau-Tabs auflisten",
   "289a225a6b746ff3": "Vorschau-Tab schließen",
@@ -5442,6 +5410,38 @@
   "80aef62df7099103": "Vorschau einer HTML-Seite anzeigen",
   "adc1435d48c7bf60": "HTML-Seite rendern",
   "badd5d18a9ce67c5": "Nachricht senden",
+  "a9fc75232c0c5868": [["ms"], " ms"],
+  "e52d745db2bfc09c": [["minutes"], " Min. ", ["seconds"], " s"],
+  "69643c4709fff61e": [["hours"], " Std. ", ["minutes"], " Min. ", ["seconds"], " s"],
+  "49be54dbb30869ff": [["hours"], " Std. ", ["seconds"], " s"],
+  "a0617ef433010e57": "PR",
+  "419f0d628cf40808": "Branch",
+  "ade9e61c4ba82bd0": "Projekt",
+  "bbb46141e6b2842e": "ID oder Link",
+  "b6696b946a92478c": [["name"], " (Setup, beim Erledigen)"],
+  "28876a1af0f91aaf": [["name"], " (Setup)"],
+  "88cabe9d3d76aa3c": [["name"], " (beim Erledigen)"],
+  "188ca10ba75f87aa": [
+    "Dieser Prompt ist länger als ",
+    ["maxLength"],
+    " Zeichen, daher hat L3 Code ihn nicht geöffnet."
+  ],
+  "46751c1936934a31": "Dieser Prompt enthielt nur unsichtbare Zeichen und ist daher möglicherweise schädlich. L3 Code hat ihn nicht geöffnet.",
+  "900b8702f0ac79ac": "Dieser Link verweist auf einen Pull Request, den L3 Code nicht lesen kann.",
+  "7e2a2a42f64ae9aa": "Dieser Link enthält keinen Prompt.",
+  "067636747f6ec225": "Dieser Link verweist auf ein Repository, das L3 Code nicht lesen kann.",
+  "827fbfb662e4873b": [
+    "Wenn du stoppst, sendet ",
+    ["environment"],
+    " die Aufnahme an OpenRouter. OpenRouter wählt aus, wer dein Modell ausführt. L3 fordert keine Datenspeicherung an; dein OpenRouter-Konto erlaubt möglicherweise eine Speicherung aus Sicherheitsgründen."
+  ],
+  "3dddfb8a85fbfab9": [
+    "Wenn du stoppst, sendet ",
+    ["environment"],
+    " deine Aufnahme und Vokabelhinweise, einschließlich Projektnamen, an ",
+    ["provider"],
+    "."
+  ],
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "c6fd2848c9e031cd": ["Lizenzeintrag ", ["number"], " ist kein Objekt."],
   "2b05c9878fcc5d2a": ["Lizenzeintrag ", ["number"], " hat eine ungültige Struktur."],
@@ -5802,7 +5802,7 @@
   "6d29eb163aa86dc7": ["Läuft in ", ["duration"], " ab"],
   "33097b99f6ffff3b": "Die Datei ist auf diesem Computer nicht verfügbar.",
   "5e082ee6394012c0": "Datei kann nicht gezogen werden",
-  "e053282fe38fdc95": "Versionskonflikt. Bringe Client und Server auf dieselbe T3-Code-Version.",
+  "143b1a990f035ea7": "Versionskonflikt. Bringe Client und Server auf dieselbe L3-Code-Version.",
   "5a9071da109c45cb": "Diese Design-Datei ist kein gültiges JSON.",
   "891e0ec4c7b45484": "VS-Code-Design",
   "a7bcc4ed3e4e3383": "Dieses VS-Code-Design hat keine Farbe „editor.background“, daher lässt sich keine Palette daraus erstellen.",
@@ -6129,7 +6129,7 @@
   "a3bf0c85c10be78d": "Nebenchats können keine Nebenchats starten.",
   "809d0e3585ae77f9": "Subagenten-Threads können keine Nebenchats starten.",
   "2bf8fbd744403f7e": "Nebenchats sind noch nicht bereit. Versuche es gleich noch einmal.",
-  "d8eefaa63f4e7c6d": "Aktualisiere den T3-Code-Server dieser Umgebung, um Nebenchats zu nutzen.",
+  "93e0a47f5e0f6c1a": "Aktualisiere den L3-Code-Server dieser Umgebung, um Nebenchats zu nutzen.",
   "04c97ae61f290b83": "Nebenchats sind nach der ersten Nachricht verfügbar.",
   "48b6684ebd5e0190": "Verfügbar, sobald der Worktree des Threads eingerichtet ist.",
   "f8abce94738017ae": "Kontext konnte nicht komprimiert werden.",
@@ -6195,7 +6195,7 @@
   "7ad1ff3a368cfe88": "Neuer Thread in...",
   "571ffaa4bc0b1432": "Neuer Thread ohne Projekt",
   "9a9813c9ac981d18": "Ein Issue einordnen",
-  "e11e974339bb75ad": "Ein Agent untersucht ein Problem mit T3 Code und hilft beim Erstellen eines Issues",
+  "c09a81d16b7f107d": "Ein Agent untersucht ein Problem mit L3 Code und hilft beim Erstellen eines Issues",
   "f6386ab1adfc0f0a": "Im aktuellen Thread suchen",
   "0a11016604287688": "Auf der Seite im Browser suchen",
   "1e4799a24780496c": "Prompt-Link kopieren",
@@ -6489,7 +6489,7 @@
   "2c7dd1701c1e4878": "Der Anbieter hat Dateiinhalt ohne Diff aufgezeichnet.",
   "7af7238975f15a8f": "Code wird geladen...",
   "0b9f7b7a24d4faf3": ["Rechner, ", ["label"]],
-  "6d1ddb14a32cd331": "T3-Code-Umgebung",
+  "176ef6cd8d3dd10d": "L3-Code-Umgebung",
   "6f06b922ea9c03e7": "Rechner nicht in dieser App",
   "ad68fc61081a248e": "Cloud-VM",
   "4d1054ac404cc03d": "Linux/WSL",
@@ -6886,7 +6886,7 @@
   "6e30afb274560bad": [["action"], " (", ["shortcut"], ")"],
   "f1dbe77128fab63a": [["name"], " konnte nicht importiert werden."],
   "4cd9e3c9e76dcc21": "Aktion konnte nicht importiert werden.",
-  "3988622e7c9694b3": "Importieren",
+  "dd9238c9266a3aa8": "Importieren",
   "3245c3d5a462059a": [["name"], " bearbeiten"],
   "4c40c9be772c27e6": "Projektskript hinzufügen",
   "f551cf1d56d50a62": "Aktion hinzufügen",
@@ -7134,7 +7134,7 @@
   "d71dae2d1974f886": ["Drücke ", ["shortcut"], " erneut zum Beenden"],
   "95edd468c7119d8f": "Ansicht konnte nicht wieder geöffnet werden",
   "158a785cabe10dda": "Arbeitsbereichspanel",
-  "bd64f274f3a7c225": "Browservorschauen sind nur in der T3-Code-Desktop-App verfügbar.",
+  "5315d4c9c1a6b364": "Browservorschauen sind nur in der L3-Code-Desktop-App verfügbar.",
   "0391227db64b87f9": "Terminals sind nur aus einem Projekt-Thread verfügbar.",
   "102c7f0fb471514a": "Dateien sind nur verfügbar, wenn ein Projekt geöffnet ist.",
   "f50dec606ae09c8d": "Diffs sind nur für Server-Threads in Git-Repositorys verfügbar.",
@@ -7793,7 +7793,7 @@
   "f49a87f1d9610d58": "Läuft, wenn ein Worktree-Thread startet und wenn sein Ordner wiederhergestellt wird",
   "98afc858aabb8604": "Läuft, wenn der Worktree eines Threads entfernt wird",
   "7e8476e7306acabe": "Darf dieses Projekt seine Worktree-Befehle ausführen?",
-  "eb50e9faa38ad9eb": [
+  "9287036355fcb960": [
     {
       "i": 1,
       "v": "v"
@@ -7802,7 +7802,7 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3.json"
+      "c": "l3.json"
     },
     " ein. Sie laufen auf dem Rechner dieser Umgebung mit deinen Berechtigungen, außerhalb jeder Agenten-Sandbox. Du wirst erneut gefragt, sobald sich ihr Text ändert."
   ],
@@ -7876,9 +7876,9 @@
   "d8b012879dd4aea8": ["Bildanhang, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Nicht verfügbarer Kontext, ", ["label"]],
   "37f1cbba3275d771": "Diese Installation verwendet die richtige Architektur.",
-  "0a9ab095e055f9f1": "Dieser Mac hat Apple Silicon, aber T3 Code läuft noch als Intel-Build unter Rosetta. Lade das verfügbare Update herunter, um zum nativen Apple-Silicon-Build zu wechseln.",
-  "f7fa423b8e364a86": "Dieser Mac hat Apple Silicon, aber T3 Code läuft noch als Intel-Build unter Rosetta. Starte neu, um den heruntergeladenen Apple-Silicon-Build zu installieren.",
-  "8f474b265b1c1c18": "Dieser Mac hat Apple Silicon, aber T3 Code läuft noch als Intel-Build unter Rosetta. Das nächste App-Update ersetzt ihn durch den nativen Apple-Silicon-Build.",
+  "f5c394892252593a": "Dieser Mac hat Apple Silicon, aber L3 Code läuft noch als Intel-Build unter Rosetta. Lade das verfügbare Update herunter, um zum nativen Apple-Silicon-Build zu wechseln.",
+  "5d9237ee9a2a5295": "Dieser Mac hat Apple Silicon, aber L3 Code läuft noch als Intel-Build unter Rosetta. Starte neu, um den heruntergeladenen Apple-Silicon-Build zu installieren.",
+  "113b3d00c2f772f2": "Dieser Mac hat Apple Silicon, aber L3 Code läuft noch als Intel-Build unter Rosetta. Das nächste App-Update ersetzt ihn durch den nativen Apple-Silicon-Build.",
   "58403ab5a809153d": [
     "Update ",
     ["version"],
@@ -7908,12 +7908,12 @@
   "da7dbb06eb0521bc": "Auf dem neuesten Stand",
   "1d45e88138b4a837": "Update bereit zum Herunterladen",
   "f44a122983fb1952": "Update bereit zum Installieren",
-  "3ac5c5f3a546423a": [
+  "9b8f1b415a9fc3df": [
     "Update ",
     ["version"],
-    " installieren und T3 Code neu starten?\n\nLaufende Aufgaben werden unterbrochen. Stelle sicher, dass du bereit bist, bevor du fortfährst."
+    " installieren und L3 Code neu starten?\n\nLaufende Aufgaben werden unterbrochen. Stelle sicher, dass du bereit bist, bevor du fortfährst."
   ],
-  "3675d866837f3ca0": "Update installieren und T3 Code neu starten?\n\nLaufende Aufgaben werden unterbrochen. Stelle sicher, dass du bereit bist, bevor du fortfährst.",
+  "01663c7845c2e203": "Update installieren und L3 Code neu starten?\n\nLaufende Aufgaben werden unterbrochen. Stelle sicher, dass du bereit bist, bevor du fortfährst.",
   "592fa6b64e637926": "Automatische Updates sind in diesem Build nicht verfügbar.",
   "21f3082feec7a4a3": "Updates nicht verfügbar",
   "785d723afe13e35d": "Nach Updates suchen",
@@ -8045,13 +8045,13 @@
     ["label"],
     ", einen anderen Rechner. Füge ihn stattdessen als eigene Umgebung hinzu."
   ],
-  "5931f5f876e1383d": [
+  "269952dcfcdc1df2": [
     ["label"],
-    " verwendet T3 Code ",
+    " verwendet L3 Code ",
     ["serverVersion"],
     ", dieser Desktop aber ",
     ["appVersion"],
-    ", und der Server konnte die Kopplung nicht annehmen. Starte den T3-Server auf ",
+    ", und der Server konnte die Kopplung nicht annehmen. Starte den L3-Server auf ",
     ["label"],
     " neu, damit er ",
     ["appVersion"],
@@ -8249,7 +8249,7 @@
     ["error"],
     " Es erscheint in der Seitenleiste, sobald dieser Client aufgeholt hat."
   ],
-  "d2c9a067a5175e4c": "T3 Code konnte das Projekt nicht hinzufügen.",
+  "d9e57045315ed377": "L3 Code konnte das Projekt nicht hinzufügen.",
   "fb68ae7ea4686b5e": "Verbinde die ausgewählte Umgebung und versuche es erneut.",
   "12c17fc60b42a941": ["Verbinde ", ["environment"], " und versuche es erneut."],
   "03a98c96b3759e56": [["title"], " in der aktuellen Umgebung"],
@@ -8288,7 +8288,7 @@
     ["command"],
     " in einem Terminal auf diesem Rechner aus."
   ],
-  "540d71acaee1e158": "T3 Code konnte keinen neuen Thread öffnen.",
+  "11b9a63d677f1d71": "L3 Code konnte keinen neuen Thread öffnen.",
   "6e01e12de3f3f856": "Dieser Rechner kann keine Threads ohne Projekt starten.",
   "2154e532c4f5d9e7": "Einordnung wird gestartet…",
   "73a5d7d37a9886ae": "Thread-Aktionen nicht verfügbar",
@@ -8516,7 +8516,7 @@
     " neu, um die Einstellungen zu ändern."
   ],
   "886648d451e3a22e": "Vorschau nur auf dem Desktop",
-  "5941315e5a7107f4": "Öffne T3 Code in der Desktop-App, um die App-Vorschau zu nutzen.",
+  "0ca750e0b518f345": "Öffne L3 Code in der Desktop-App, um die App-Vorschau zu nutzen.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -8549,8 +8549,8 @@
   "1b97c33e42a717f1": "Die Umgebung des Entwurfs ist für die Transkriptbereinigung nicht verfügbar.",
   "1db011556ef33d67": "Das ursprüngliche Transkript wurde eingefügt.",
   "6efe47ed9a984825": "Transkriptbereinigung fehlgeschlagen",
-  "148bdf408bc16284": "Der t3-Befehl ist nicht verfügbar.",
-  "1fd1fd941607f813": "Der Status des t3-Befehls konnte nicht geladen werden.",
+  "04bbc066597616e0": "Der l3-Befehl ist nicht verfügbar.",
+  "0d9670479b1705f4": "Der Status des l3-Befehls konnte nicht geladen werden.",
   "9b0bc9933df21dd0": "Netzwerkzugriff des Desktops ist nicht verfügbar.",
   "cd762e21e23327b2": "Der Freigabestatus des Desktop-Servers konnte nicht geladen werden.",
   "fdc822182cb2f080": "Die angebotenen Desktop-Endpunkte konnten nicht geladen werden.",
@@ -8671,13 +8671,13 @@
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
   "e9f4b93c4ec30453": "Anmeldecode",
-  "33194f3e1b80f838": [
-    "Hol dir einen über „T3 Code in einer anderen App verwenden (MCP)“, Einstellungen → Freigabe & Zugriff oder",
+  "81d4bce755952cb2": [
+    "Hol dir einen über „L3 Code in einer anderen App verwenden (MCP)“, Einstellungen → Freigabe & Zugriff oder",
     " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": "l3 auth pairing create"
     },
     " auf diesem Rechner."
   ],
@@ -9161,8 +9161,8 @@
   "2b36dc7c5be8ad4e": "Nächstes Medium",
   "49e543f73bb88d18": "Verbinde dich erneut mit dieser Umgebung und öffne das Medium noch einmal.",
   "d6b607cda6d4b09c": "Die Umgebung hat eine ungültige Medien-URL zurückgegeben.",
-  "40a7e6fe2f6fce24": "Feedback für das T3-Team",
-  "4e0710d19dfc2e7e": "Diesen Bericht an das T3-Team senden?",
+  "60a950f5df874ecf": "Feedback für das L3-Team",
+  "6be55f542547135c": "Diesen Bericht an das L3-Team senden?",
   "87d0ae0723ba75d1": "Das ist alles, was deinen Rechner verlässt. Erst wenn du auf Senden klickst, wird etwas gesendet.",
   "bf19826f81484328": "Unterhaltung mitsenden",
   "ddb7e6f8ce99e657": "Nur wer auf diesem Rechner Agenten ausführen kann, kann den Bericht senden oder ablehnen.",
@@ -9719,13 +9719,13 @@
   "0a390286be34ef82": "Wird gespeichert",
   "aa48b4d278b7fae5": "Wird im Eingabefeld bearbeitet",
   "49414ffb9aed57ab": "Aus der Warteschlange entfernen",
-  "de5c52c3f47ff209": "Von T3 Code gesendet",
+  "667b0b2a492a12bc": "Von L3 Code gesendet",
   "ded43a280aed9f20": "Thread öffnen",
   "7635dd64bbbe10ec": "Automatisierung öffnen",
   "6f0e108a57a89d78": "Pull Requests nicht verfügbar",
-  "41a63028636d3638": "Aktualisiere den T3-Code-Server dieser Umgebung, um Pull Requests zu durchsuchen.",
+  "39b3b6b004170251": "Aktualisiere den L3-Code-Server dieser Umgebung, um Pull Requests zu durchsuchen.",
   "9d4dd7d1d3c2c1bf": "Issues nicht verfügbar",
-  "c9036646186708d6": "Aktualisiere den T3-Code-Server dieser Umgebung, um Issues zu durchsuchen.",
+  "a59b3c17f934921c": "Aktualisiere den L3-Code-Server dieser Umgebung, um Issues zu durchsuchen.",
   "d11234c744676a1e": [["label"], " anzeigen"],
   "993dcd04611f9571": "Sicher speichern",
   "c4e024a0269050de": ["Nebenchat „", ["title"], "“ löschen?"],
@@ -9901,7 +9901,7 @@
   "2a38ecc77815d9a8": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt.",
   "b4d3e3d43fd03323": "Festplatte",
   "76e2fbdd0af19a6b": [["free"], " frei"],
-  "b1f5101e4ce5006d": "Wo T3 Code seine Daten und Worktrees speichert",
+  "284a20eea4d52afc": "Wo L3 Code seine Daten und Worktrees speichert",
   "8ab1235557b08956": "Wähle, was angezeigt wird",
   "f3e7ef7251a8e6f4": "Zum Eingabefeld hinzugefügt",
   "14f9582ca9470f21": "Die Aufgabe steht im Eingabefeld. Lies sie durch und sende sie dann.",
@@ -10480,7 +10480,7 @@
   "75cdbffdefbbae3a": "Ultrafast-Modus an",
   "79c3a186139f8c86": "Fast-Modus an",
   "a772b49a38a3db40": "Was ist schiefgelaufen?",
-  "0cb5a221e9e13a4e": "Der Agent liest hier die Logs und den Quellcode von T3 Code und fragt nach, bevor er eine Korrektur anwendet oder etwas veröffentlicht.",
+  "960e7d81dffd74fe": "Der Agent liest hier die Logs und den Quellcode von L3 Code und fragt nach, bevor er eine Korrektur anwendet oder etwas veröffentlicht.",
   "b29e1856c4aab31f": "Dieser Rechner",
   "275a97b4af3c6482": "Befehl für ein Terminal kopieren",
   "e7588632064e0364": "Kopiert",
@@ -11019,7 +11019,7 @@
   "be40f211fbbc30c2": "SSH-Verifizierungsabfrage fehlgeschlagen.",
   "525b4957642458df": "Diese SSH-Verifizierungsabfrage ist abgelaufen. Versuche erneut, dich zu verbinden.",
   "f76ea65218a25f9f": "SSH-Verifizierung erforderlich",
-  "cfbb06329c48922a": [
+  "99d5e2917fd5b4c8": [
     "Gib das Passwort oder den Verifizierungscode ein, den",
     " ",
     {
@@ -11030,7 +11030,7 @@
         "v": "v"
       }
     },
-    " verlangt. T3 Code gibt deine Antwort an den lokalen SSH-Prozess weiter und hält sie im Arbeitsspeicher, um sie für diesen Host wiederzuverwenden. T3 Code schreibt sie nicht auf die Festplatte."
+    " verlangt. L3 Code gibt deine Antwort an den lokalen SSH-Prozess weiter und hält sie im Arbeitsspeicher, um sie für diesen Host wiederzuverwenden. L3 Code schreibt sie nicht auf die Festplatte."
   ],
   "1c26f62937f27d39": "SSH-Schlüssel können ein Passwort ersetzen, aber dein Server kann trotzdem einen Verifizierungscode verlangen.",
   "542ef10ed251b050": "Zeitüberschreitung beim Faltbefehl.",
@@ -11990,7 +11990,7 @@
   "4c55f95d7bf70897": "Einstellungen konnten nicht gelesen werden",
   "a88b5d1676f9a308": "Verbindung wird noch hergestellt",
   "a57764994115b134": "Deine gespeicherten Einstellungen konnten nicht geladen werden.",
-  "ea18b97c64846a15": "T3 Code konnte diesen Arbeitsbereich nicht bestätigen.",
+  "1828ed0f508ecea2": "L3 Code konnte diesen Arbeitsbereich nicht bestätigen.",
   "cc423ba542c74378": "Neu laden",
   "d3552539c76d387a": "Suchlimit erreicht. Einige Projekte oder Unterhaltungen fehlen möglicherweise.",
   "27e2c59b9e59f246": "Diese Verbindung kann keine Projekte oder Thread-Verläufe importieren.",
@@ -12125,7 +12125,7 @@
     ]
   ],
   "e91952ce5869d80c": "jetzt",
-  "edf393ff951b533a": "Willkommen bei T3 Code",
+  "be2d4c8efb4d26c3": "Willkommen bei L3 Code",
   "85e54785ad23f0a9": [
     {
       "t": "span",
@@ -12151,8 +12151,8 @@
   "41c978af6006ea19": "Weitere Agenten in der ACP Registry",
   "2e2db5059c528f47": "Durchsuchen",
   "53d6f3510e1d2505": "Bring deine Projekte mit",
-  "01c6bbc1f4d6794d": [
-    "T3 Code kann deinen ",
+  "d6cf7fcbb3d50206": [
+    "L3 Code kann deinen ",
     {
       "i": 1,
       "v": "v"
@@ -12194,7 +12194,7 @@
     "in diesem Terminal aus."
   ],
   "9d9b9624c7bd95df": "Andere Ordner",
-  "cf0f6af764c149e2": [
+  "b8b16141233a6a1e": [
     "Zu ",
     {
       "i": 1,
@@ -12205,16 +12205,16 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "l3"
     },
     " zu verwenden."
   ],
-  "aa11fcec9c893353": [
+  "212157abaf16667c": [
     "Verwende ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "l3"
     },
     " in jedem Terminal. Fügt eine Zeile zu",
     " ",
@@ -12276,7 +12276,7 @@
   ],
   "ea8745cfdf25286d": "Cookies löschen",
   "2f7b5572591cd41e": "Cache leeren",
-  "08f60905277199d4": "Die Vorschau ist nur in der T3-Code-Desktop-App verfügbar.",
+  "b53561cdc2cf9492": "Die Vorschau ist nur in der L3-Code-Desktop-App verfügbar.",
   "4c3c081c81a78125": "Kopple diesen Client erneut mit Vorschauzugriff, um Browservorschauen zu steuern.",
   "62b5ae473fdf126c": [["url"], " aus dem Verlauf entfernen"],
   "88520f583bd9918c": "Details ausblenden",
@@ -12345,7 +12345,7 @@
   "b0a1af4e89b4e8f3": "Das ausgewählte Element konnte nicht erfasst werden",
   "41ac21fdaa637d6d": "Die Anmerkung wurde ohne Screenshot behalten.",
   "9549a160004549ab": "Die Seite wurde nicht geladen. Auswählen ist erst möglich, wenn die Seite gerendert ist",
-  "770d6036de8dbcb7": "Dieser Tab ist in der T3-Code-Desktop-App geöffnet.",
+  "445379eacbff3dea": "Dieser Tab ist in der L3-Code-Desktop-App geöffnet.",
   "f106196e1bc1a00a": "Vorschau kann nicht ausgelagert werden",
   "0e3e43dd1a4b9723": "Schwebende Browservorschau",
   "8e68e7854bab1b9f": "Ausgelagerte Vorschau schließen",
@@ -12386,7 +12386,7 @@
     " hier nicht anbietet, daher wird dessen Standardmodell verwendet."
   ],
   "4b20f4873b1cf837": "Keiner deiner Rechner kann gerade einen Thread ohne Projekt starten.",
-  "fb8af8e37b486a3b": "Dieser Rechner kann nicht über einen Link klonen. Aktualisiere T3 Code darauf oder klone das Repository über die Befehlspalette.",
+  "d92baf9616e467f5": "Dieser Rechner kann nicht über einen Link klonen. Aktualisiere L3 Code darauf oder klone das Repository über die Befehlspalette.",
   "d15324f768b3e25e": "Das Klonen wurde gestartet, aber das Projekt ist nicht erschienen.",
   "59be9c259fa76f57": [["repository"], " wird geklont"],
   "1fe57bd1a1dcff23": "Öffne diesen Link erneut, wenn das Klonen abgeschlossen ist.",
@@ -12404,18 +12404,18 @@
   "27642c7640321f3b": "Der verlinkte Prompt konnte nicht geöffnet werden",
   "261991dd979b4b5a": "Der Prompt-Link konnte nicht kopiert werden",
   "c677c4eeee78cf78": "Dieser Prompt enthielt versteckte Zeichen und ist möglicherweise bösartig",
-  "69ece49dd9a80d0f": [
+  "6b9b3809755b8a98": [
     [
       "count",
       "plural",
       {
         "one": [
-          "T3 Code hat ",
+          "L3 Code hat ",
           ["count"],
           " verstecktes Zeichen entfernt. Lies den Prompt, bevor du ihn sendest."
         ],
         "other": [
-          "T3 Code hat ",
+          "L3 Code hat ",
           ["count"],
           " versteckte Zeichen entfernt. Lies den Prompt, bevor du ihn sendest."
         ]
@@ -14006,7 +14006,7 @@
   "a29603c0eaad2794": "Pull Requests durchsuchen oder label:bug",
   "15ee8bc75c1646fe": "Wähle zuerst einen Pull Request",
   "73b5306b70c02abc": "Pull Requests werden geladen…",
-  "7b70b87449bbc2ac": "Aktualisiere deine T3-Code-Server, um Pull Requests zu durchsuchen.",
+  "65a60057bebdc46a": "Aktualisiere deine L3-Code-Server, um Pull Requests zu durchsuchen.",
   "afacf4f25b6a2a2a": [["error"], " Die zuletzt geladenen Pull Requests werden angezeigt."],
   "0dbb6316a2cd3f42": "Pull Requests werden aktualisiert",
   "46980a32845968e2": "Weitere werden geladen",
@@ -14413,7 +14413,7 @@
   "20f3cb39c1f669d7": "ACP-Anbieter konnte nicht deaktiviert werden",
   "47d6ece51d3ebbb2": "Abmelden vom ACP-Agenten fehlgeschlagen",
   "d625821545e3ae43": "Native Sitzungen",
-  "d92270ccb20ba9fd": "Unterhaltungen des Agenten als T3-Threads fortsetzen.",
+  "9a9919bfdddf694a": "Unterhaltungen des Agenten als L3-Threads fortsetzen.",
   "e516960215bf709e": "Füge ein Projekt hinzu, bevor du Sitzungen importierst.",
   "8b3cdd5bc557db66": "Wird abgemeldet",
   "5271f62a8c9e39ef": "Abmelden",
@@ -14463,10 +14463,10 @@
   "5cfe84c84ebab779": ["Mit ", ["environment"], " verbinden"],
   "92d06a062c5b5236": "Umgebung hinzufügen",
   "57523972fdd8efe5": "Kopple diesen Rechner erneut über eine andere Adresse, etwa seinen Tailscale-Namen. Er wird den vorhandenen Routen hinzugefügt, statt einen zweiten Rechner anzulegen.",
-  "063bcb497a48e505": [
+  "80e084efeb3f7b87": [
     "Erstelle auf ",
     ["environment"],
-    " einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `t3 auth pairing create`, und gib ihn hier ein."
+    " einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `l3 auth pairing create`, und gib ihn hier ein."
   ],
   "b8202934a70c3f04": "Eine weitere Umgebung mit diesem Client koppeln.",
   "6376c778fad07067": "Gib einen Backend-Host und einen Kopplungscode ein.",
@@ -14754,7 +14754,7 @@
   "5247ed94e26abd56": "Branch-Benennung auf Standard zurücksetzen",
   "9a835a956650e76e": "Benennung von Worktree-Branches",
   "74676ac4a7cd9524": "Branch-Präfix",
-  "19d337d9daa26d6c": "Zum Beispiel ergibt t3 oder t3/ den Namen t3/add-search. Leer lassen für kein Präfix.",
+  "5b99ea934e8a8f32": "Zum Beispiel ergibt l3 oder l3/ den Namen l3/add-search. Leer lassen für kein Präfix.",
   "d6f4fc131b68cf58": "Branch-Präfix auf Standard zurücksetzen",
   "b61b6fd318d4cd4c": "Kein Präfix",
   "ea59a37d51ad7dd7": "Anweisungen zur Branch-Benennung",
@@ -14777,8 +14777,8 @@
   "cd5e05a529847cb4": "Systemeinstellungen konnten nicht geöffnet werden. Versuche „Erlauben“ erneut.",
   "47fc369e9a4a7dd4": "Festplattenvollzugriff",
   "a7d90441942c4c42": ["Cookies von ", ["browser"], " für diesen Import lesen."],
-  "77251d338cdf52b3": "Der Zugriff ist weiterhin erforderlich. Beende T3 Code und öffne es erneut, falls du ihn gerade erlaubt hast, und wiederhole dann den Import.",
-  "21e392c4f60f319d": "Falls der Zugriff nach dem Erlauben nicht übernommen wird, beende T3 Code, öffne es erneut und wiederhole dann den Import.",
+  "089a369781bc5342": "Der Zugriff ist weiterhin erforderlich. Beende L3 Code und öffne es erneut, falls du ihn gerade erlaubt hast, und wiederhole dann den Import.",
+  "d110deef9097c2d1": "Falls der Zugriff nach dem Erlauben nicht übernommen wird, beende L3 Code, öffne es erneut und wiederhole dann den Import.",
   "e4955b221bd7c8ed": "Du hast das Profillimit erreicht. Wähle ein vorhandenes Profil für den Import.",
   "85ad4f28189b521f": "Von",
   "d61bde17529b8cf1": "Nach",
@@ -14854,21 +14854,21 @@
     " ist geöffnet, daher können seine Cookies noch nicht gelesen werden. Beende es und fahre dann fort."
   ],
   "33e46d95a6e43975": "Ich habe es beendet",
-  "9623c035979e93f8": [
-    "T3 Code die Cookies von ",
+  "274889d7322cefd0": [
+    "L3 Code die Cookies von ",
     {
       "i": 1,
       "v": "v"
     },
     " lesen lassen"
   ],
-  "a3129436abe86cbd": [
+  "0eb37d8f02b4f050": [
     "Um Cookies aus ",
     {
       "i": 1,
       "v": "v"
     },
-    " zu importieren, braucht T3 Code Festplattenvollzugriff. Aktiviere ihn in den Systemeinstellungen und kehre dann zurück, um den Import abzuschließen. Nach dem Import kannst du ihn wieder entziehen."
+    " zu importieren, braucht L3 Code Festplattenvollzugriff. Aktiviere ihn in den Systemeinstellungen und kehre dann zurück, um den Import abzuschließen. Nach dem Import kannst du ihn wieder entziehen."
   ],
   "defcbc970d66a405": [
     "Aus ",
@@ -14925,7 +14925,7 @@
   "23c1cb8450787fa4": "Änderungen werden vorbereitet…",
   "e5303c69b96c06dc": "Änderungen prüfen",
   "c2ab637b0bf64772": "Verbindung mit deinem Desktop…",
-  "a0b6b4d806b5ec1a": "Starte T3 Code neu, um die Einrichtung des Tastenkürzels abzuschließen.",
+  "f0743be3e7410082": "Starte L3 Code neu, um die Einrichtung des Tastenkürzels abzuschließen.",
   "85474a0da7454f91": "Verwende die Tastenkürzel-Einstellungsdatei deines Desktops. Ein eigenes --config oder NIRI_CONFIG kann ihren Ort ändern.",
   "b62fb1454a000d47": "Verwende die Tastenkürzel-Einstellungsdatei deines Desktops. Unter Omarchy verwende deine eigene Bindings-Datei, nicht die Standarddatei.",
   "1fea9b88e86bfcea": ["Sicherung: ", ["path"]],
@@ -14939,10 +14939,10 @@
   "256a718904049152": "Tastenkürzel",
   "8e69f303e7e62311": "Drücke dein Tastenkürzel. Esc bricht ab.",
   "8ab8ef3dc5c9ccbe": "Nur diese Änderungen werden gespeichert. Wir behalten eine Sicherung.",
-  "95e47bf4ef6fd9ca": "Erlaube T3 Code, deine Desktop-Einstellungen zu lesen. Du prüfst alle Änderungen hier, bevor sie gespeichert werden.",
+  "cd019df8c29100c6": "Erlaube L3 Code, deine Desktop-Einstellungen zu lesen. Du prüfst alle Änderungen hier, bevor sie gespeichert werden.",
   "0f3ce8b38a3b806f": "Fehlerbehebung",
   "b472a7b2482b54bf": "Einstellungsdatei",
-  "09015c1f17899798": "T3 Code liest auch alle Dateien, die diese Datei einbindet.",
+  "0b91d5432bad51ed": "L3 Code liest auch alle Dateien, die diese Datei einbindet.",
   "527020f2ae8b43af": [
     "Verknüpft mit ",
     {
@@ -14955,8 +14955,8 @@
   "e1fcc4b74faaae02": "Tastenkürzel entfernen…",
   "efa55bbb1d3aa45e": "Änderungen prüfen",
   "3e02b74615e20d82": "Manuelle Einrichtung",
-  "5d5c589966c37d41": [
-    "Deaktiviere die Aufnahme in T3 Code, um sie zu beenden. Entferne das Tastenkürzel aus ",
+  "f85b19f29a7bc867": [
+    "Deaktiviere die Aufnahme in L3 Code, um sie zu beenden. Entferne das Tastenkürzel aus ",
     {
       "i": 1,
       "v": "v"
@@ -14972,7 +14972,7 @@
   "647aa17e2ff223b1": "Verbindung entfernen",
   "182883a609f139c2": "Mit ChatGPT fortfahren",
   "6b9b6ebc5d641bc1": "Dein ChatGPT-Abo ist verbunden",
-  "8eadb8b01f860f30": "Berechtigte Nutzung in T3 Code läuft über dein ChatGPT-Abo. Verwalte deine geteilte Nutzung und Guthabeneinstellungen in ChatGPT.",
+  "11514bc28815011f": "Berechtigte Nutzung in L3 Code läuft über dein ChatGPT-Abo. Verwalte deine geteilte Nutzung und Guthabeneinstellungen in ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -14984,15 +14984,15 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "t3 konnte nicht installiert werden",
-  "53d25c6a8148e181": "t3 konnte nicht entfernt werden",
-  "c5e4d388ae5d901d": "t3 konnte nicht zu PATH hinzugefügt werden",
-  "c194e14b8355cfd1": [
-    "Ein anderes t3 unter ",
+  "ae233ecf102c20c4": "l3 konnte nicht installiert werden",
+  "4e5132a1e3eefeab": "l3 konnte nicht entfernt werden",
+  "940c061d31447368": "l3 konnte nicht zu PATH hinzugefügt werden",
+  "7bef57eeb0cde266": [
+    "Ein anderes l3 unter ",
     ["path"],
-    " wird in einem neuen Terminal zuerst ausgeführt. Entferne es, um das von T3 Code zu verwenden."
+    " wird in einem neuen Terminal zuerst ausgeführt. Entferne es, um das von L3 Code zu verwenden."
   ],
-  "003d296d65c98d09": "Die CLI von T3 Code als `t3` in jedem Terminal ausführen.",
+  "84ad8b693b9a26fc": "Die CLI von L3 Code als `l3` in jedem Terminal ausführen.",
   "497204e7b2dfae2d": [
     "Installiert unter ",
     ["path"],
@@ -15006,13 +15006,13 @@
     " zu PATH hinzugefügt. Öffne ein neues Terminal, um es zu verwenden."
   ],
   "0f4950bf5da43e32": ["Installiert unter ", ["path"], ", das noch nicht in deinem PATH ist."],
-  "06d1d1d6663b2bf2": [
+  "3399d9d7a1378f34": [
     "Installiert unter ",
     ["path"],
-    ", das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `t3` auszuführen."
+    ", das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `l3` auszuführen."
   ],
-  "9fcba6ab75be131d": "Entfernen",
-  "5a7141d30e272792": "Installieren",
+  "f9959e0d6f248acb": "Entfernen",
+  "6986324bbbf0e6da": "Installieren",
   "73076e4b1abe7154": "OpenRouter-Modell",
   "3dd684fce2f7fd48": "Transkriptionsmodelle durchsuchen",
   "d6a83a50104ff552": "Diese Änderung konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.",
@@ -15118,10 +15118,10 @@
   "73e395d4cb08ad28": "Codex wird installiert.",
   "2d911c334e9f2a0d": "Codex wird geprüft.",
   "cbbe7293960a5d6f": ["Verwendet dein installiertes Codex · v", ["version"], "."],
-  "8ab39dcbb580141d": ["Verwaltet von T3 Code · v", ["version"], "."],
+  "8c2a66754b785b43": ["Verwaltet von L3 Code · v", ["version"], "."],
   "ce84e0c74d921247": "Verwendet dein installiertes Codex.",
-  "971ac9e4c3a1fbad": "Verwaltet von T3 Code.",
-  "76b43259ce12e1d7": "T3 Code lädt Codex für dich herunter und verwaltet es.",
+  "6eb8acaf2dfbf49e": "Verwaltet von L3 Code.",
+  "717a2be763cb937f": "L3 Code lädt Codex für dich herunter und verwaltet es.",
   "66f98835467ce801": "Anmeldung wird abgeschlossen...",
   "222f13f4adfb81ed": ["Fahre bei OpenAI als ", ["email"], " fort."],
   "ba40572040ee5f0f": "Schließe die Anmeldung in deinem Browser ab.",
@@ -15141,7 +15141,7 @@
   "9556324c52e143d4": "Codex-Einrichtung",
   "564d9e9e3de4ea8d": "Der Einrichtungsstatus von Codex konnte nicht gelesen werden. Verbinde dich neu und versuche es erneut.",
   "9a12ec418f919ea5": "Programmpfad",
-  "1e1898a41b16669f": "Von T3 Code ausgewählt.",
+  "0c9f9a238945dd4f": "Von L3 Code ausgewählt.",
   "5154ad8f04662671": "Codex-Programmpfad",
   "3dade534f028d632": "Laufzeitpfad konnte nicht gelesen werden",
   "9fe8ab688d5a67b8": "CODEX_HOME-Pfad",
@@ -15167,11 +15167,11 @@
   "71adc93e24141120": "Wird geprüft...",
   "adb02e7b08c65a4a": "Mit ChatGPT fortfahren",
   "ad6392ce4488c5dc": "Vorhandene CLI verwenden",
-  "631ca7968ee42f73": "Wenn die Anmeldung nicht zu T3 Code zurückkehrt, füge die URL der letzten localhost-Seite ein.",
+  "0fa000001d21aebc": "Wenn die Anmeldung nicht zu L3 Code zurückkehrt, füge die URL der letzten localhost-Seite ein.",
   "90f46dbf8782cfde": "Verbinden",
   "2c2103f711ffceb5": "Anmeldung im Browser versuchen",
   "f2400365e53495c3": "Andere Verbindungswege",
-  "90ad13e5c4703e22": "T3 Desktop für automatische Rückkehr verwenden",
+  "66d57e3cc3919bab": "L3 Desktop für automatische Rückkehr verwenden",
   "ee07cdc25d1562d0": "Codex aktualisieren",
   "c4e68ca143d1cb28": "Konto wechseln",
   "d356add77d113720": "Trennen",
@@ -15272,7 +15272,7 @@
   "4b3ae2362abf9fda": "WSL-Backend",
   "40054beb65cb31c5": "(Standard)",
   "d239ed7c6e542da6": "Nur WSL",
-  "b9afdfa7a2a0bdc8": "Nur das WSL-Backend ausführen. T3 Code startet neu, wenn sich dies ändert.",
+  "a71f25e1e6c4690d": "Nur das WSL-Backend ausführen. L3 Code startet neu, wenn sich dies ändert.",
   "ba3bf51fa2a6ae22": "Nur WSL ausführen",
   "6a8d63ab52d247dd": "Tailscale Serve verwenden, um dieses Backend über eine MagicDNS-HTTPS-URL freizugeben.",
   "98d6a6eacdf5ff2b": "Tailscale HTTPS aktivieren",
@@ -15296,8 +15296,8 @@
   "a353886ba6693ab7": "Autorisierte Clients",
   "320abbac2c297ca3": "Netzwerkzugriff aktivieren?",
   "e3f8e8aa11137a18": "Netzwerkzugriff deaktivieren?",
-  "3b8f7de77090e308": "Lass deine anderen Geräte sich über das Netzwerk mit T3 Code verbinden. Kopple Geräte, um ihnen Zugriff zu geben. T3 Code wird neu gestartet.",
-  "d56e60dcdc872739": "Devices connected over your local network will disconnect. Existing tunnels, such as Tailscale HTTPS, keep working. T3 Code will restart.",
+  "5765223e18806749": "Lass deine anderen Geräte sich über das Netzwerk mit L3 Code verbinden. Kopple Geräte, um ihnen Zugriff zu geben. L3 Code wird neu gestartet.",
+  "2cd783f75878e92f": "Devices connected over your local network will disconnect. Existing tunnels, such as Tailscale HTTPS, keep working. L3 Code will restart.",
   "cbe80eca0e698d0a": "Neu starten und aktivieren",
   "2628614d596fcd69": "Neu starten und deaktivieren",
   "a2d5eb6f5a1d67ea": "WSL deaktivieren und zu Windows zurückwechseln?",
@@ -15306,12 +15306,12 @@
   "25514bc3306419ab": "WSL-Backend starten",
   "05274816cd0b8669": "Nur das WSL-Backend ausführen?",
   "c3e67c8230a47a12": "Windows-Backend wieder aktivieren?",
-  "3cc29418bc44d000": "T3 Code startet mit dem Windows-Backend neu. Threads und Projekte, die in WSL geöffnet wurden, bleiben sicher in der Distribution und sind wieder verfügbar, wenn du WSL erneut aktivierst.",
-  "fe18ba9e7509e759": "Das WSL-Backend wird gestoppt. Threads und Projekte, die in WSL geöffnet wurden, bleiben sicher in der Distribution, sind in T3 Code aber nicht verfügbar, bis du WSL erneut aktivierst.",
-  "fbf7274fe7a1fbfe": "T3 Code startet das WSL-Backend mit der neuen Distribution neu. Sitzungen, die noch in der aktuellen Distribution laufen, werden unterbrochen.",
+  "b0bae85095fcc4c4": "L3 Code startet mit dem Windows-Backend neu. Threads und Projekte, die in WSL geöffnet wurden, bleiben sicher in der Distribution und sind wieder verfügbar, wenn du WSL erneut aktivierst.",
+  "afad4daa8de3267a": "Das WSL-Backend wird gestoppt. Threads und Projekte, die in WSL geöffnet wurden, bleiben sicher in der Distribution, sind in L3 Code aber nicht verfügbar, bis du WSL erneut aktivierst.",
+  "3fc276e0bc05c9c0": "L3 Code startet das WSL-Backend mit der neuen Distribution neu. Sitzungen, die noch in der aktuellen Distribution laufen, werden unterbrochen.",
   "bf5ef5a44a36a059": "Das WSL-Backend neben dem Windows-Backend ausführen oder das Windows-Backend stoppen und nur WSL verwenden? Du kannst das später in den Einstellungen ändern.",
-  "0255a98cce960cf6": "T3 Code startet neu und startet nur das WSL-Backend. Deine Projekte auf der Windows-Seite sind nicht zugänglich, bis du dies wieder ausschaltest.",
-  "1014abcc6eb046f1": "T3 Code startet neu und bringt das Windows-Backend neben WSL wieder hoch.",
+  "3e13f0a1adea3204": "L3 Code startet neu und startet nur das WSL-Backend. Deine Projekte auf der Windows-Seite sind nicht zugänglich, bis du dies wieder ausschaltest.",
+  "bf03c1cd9f1e72b0": "L3 Code startet neu und bringt das Windows-Backend neben WSL wieder hoch.",
   "033c5775e5fb5b00": "Nur WSL verwenden",
   "c920939b5c6dd8af": "Beide Backends ausführen",
   "81c78109f4ae0e38": "Zu Windows wechseln",
@@ -15340,10 +15340,10 @@
   "5efa21c55ba2ac54": "Diese Verbindung kann Zugriffslinks erstellen, aber keine autorisierten Clients anzeigen.",
   "40335d08877bc746": "Wird angewendet…",
   "84fc63fcbcce915e": "Tailscale HTTPS deaktivieren?",
-  "ffc4349140138783": "T3 Code startet das lokale Backend ohne Tailscale Serve neu.",
+  "51ff055dd80b9bc0": "L3 Code startet das lokale Backend ohne Tailscale Serve neu.",
   "336b538d6e55ed78": "Wird neu gestartet…",
   "cd7ad8d91a063d09": "Tailscale HTTPS einrichten?",
-  "fba4061567111460": "T3 Code startet das lokale Backend mit aktiviertem Tailscale Serve neu und bittet Tailscale, HTTPS-Verkehr an dieses Backend weiterzuleiten.",
+  "177712a7c7276b0a": "L3 Code startet das lokale Backend mit aktiviertem Tailscale Serve neu und bittet Tailscale, HTTPS-Verkehr an dieses Backend weiterzuleiten.",
   "2a0148ea9068a814": "HTTPS-Port",
   "7f4f2ba57d3d1c76": "Gib einen Port von 1 bis 65535 ein.",
   "82af9c66caf2f40c": "HTTPS-Endpunkt",
@@ -15375,13 +15375,13 @@
   "60edca873aeab5aa": "Diese Datenbanken belegen noch Speicher, der durch die Verlaufsbereinigung frei wurde. Führe den Befehl auf jedem Rechner aus, um ihn zurückzugewinnen. Dabei wird der Hintergrunddienst neu gestartet. Beende zuerst die Desktop-App, falls sie die Umgebung hostet.",
   "63e94f9165c2d8be": [["amount"], " auf ", ["environment"]],
   "5e566004b35a229c": [["amount"], " auf ", ["environment"], " wird zurückgewonnen"],
-  "b1212aaa86cd9e37": [
-    "T3 Code wird dort neu gestartet und ist in etwa ",
+  "45bed6fa3e9a5b22": [
+    "L3 Code wird dort neu gestartet und ist in etwa ",
     ["minutes"],
     " Min. wieder da."
   ],
   "891e6a0042a5823d": ["Speicher auf ", ["environment"], " konnte nicht zurückgewonnen werden"],
-  "ef19ce3a31623053": ["Startet T3 Code dort neu. Es ist etwa ", ["minutes"], " Min. offline."],
+  "beb1c9561deaada4": ["Startet L3 Code dort neu. Es ist etwa ", ["minutes"], " Min. offline."],
   "127d03b4d22e1c7e": ["Der letzte Versuch ist fehlgeschlagen: ", ["reason"]],
   "2b083cdcf213ce2f": "Zurückgewinnen",
   "32441d85d8403ba4": "Befehl kopieren",
@@ -15397,8 +15397,8 @@
     },
     " zurückgewinnen?"
   ],
-  "40864ced7f2450e1": [
-    "T3 Code auf ",
+  "8a88fffc7f4d5ea6": [
+    "L3 Code auf ",
     {
       "i": 1,
       "v": "v"
@@ -15519,7 +15519,7 @@
   "e2ac02a6e1c73828": [["signal"], " konnte nicht gesendet werden."],
   "ce6972cd8f367f64": [["signal"], " konnte nicht gesendet werden"],
   "ffdd21efa04271ce": "Prozess wurde bereits beendet",
-  "9dc8e988e685158a": "Der Prozess ist kein Unterprozess des T3-Servers. Er wurde möglicherweise bereits beendet.",
+  "95ca91fe37276741": "Der Prozess ist kein Unterprozess des L3-Servers. Er wurde möglicherweise bereits beendet.",
   "ed33043f6024489c": "Verbinde eine Umgebung, um die Diagnose zu sehen.",
   "09dcfad3da6317c4": "Diagnosezugriff wird geprüft…",
   "3eb589386105b027": "Laufende Prozesse",
@@ -15534,7 +15534,7 @@
   "d489f6ab9a0ef0cd": "Ressourcenverlauf",
   "2f19f17367b3ab23": "Ressourcenverlauf aktualisieren",
   "cb4cf9fd738f6d4d": "CPU-Zeit",
-  "4721d7f4ca1f7953": "Ungefähre aktive CPU-Zeit des T3-Server-Stammprozesses und seiner Unterprozesse im gewählten Zeitraum. Sie wächst nur, solange erfasste Prozesse CPU nutzen, und ältere Messwerte fallen heraus, wenn sich das Zeitfenster verschiebt.",
+  "9ae6c1877504019f": "Ungefähre aktive CPU-Zeit des L3-Server-Stammprozesses und seiner Unterprozesse im gewählten Zeitraum. Sie wächst nur, solange erfasste Prozesse CPU nutzen, und ältere Messwerte fallen heraus, wenn sich das Zeitfenster verschiebt.",
   "683c45c1912cd9de": "Messwerte",
   "c3b9d0afcb711282": "Vom Server im Speicher gehaltene Prozessmesswerte. Der Server misst nur, solange die Diagnose geöffnet ist, und die Werte werden beim Neustart des Servers zurückgesetzt.",
   "6fc1033f8bf7f4ed": "Intervall",
@@ -16007,9 +16007,9 @@
   "82af8a0e0d14fc69": "Benutzerdefinierte Such-URL",
   "31d7676b713825e4": "Setze %s an die Stelle der Suchbegriffe.",
   "a34a786b38317a5a": "Gib eine http- oder https-URL mit %s ein. Bis dahin wird DuckDuckGo verwendet.",
-  "990d57f287b68a18": "Ein Klick auf einen Pull-Request-Link öffnet ihn in T3 Code. Schalte das aus, um Pull-Request-Links wie andere Links bei deinem Git-Host zu öffnen.",
-  "7db68e9926f245ec": "Pull Requests in T3 Code öffnen auf Standard zurücksetzen",
-  "90aa1603550454ad": "Pull Requests in T3 Code öffnen",
+  "7914ac13356e4480": "Ein Klick auf einen Pull-Request-Link öffnet ihn in L3 Code. Schalte das aus, um Pull-Request-Links wie andere Links bei deinem Git-Host zu öffnen.",
+  "2d42be5d5b0803c7": "Pull Requests in L3 Code öffnen auf Standard zurücksetzen",
+  "1e9b16705360a701": "Pull Requests in L3 Code öffnen",
   "62017ef7b25bf4cd": "Geräteeinstellungen nicht in allen Umgebungen gespeichert",
   "1fa14cc049b3d8bc": [["environments"], " konnte nicht aktualisiert werden."],
   "b54d5742ca89d371": "Aktualisieren",
@@ -16230,7 +16230,7 @@
   "0d1271defa812dae": "keybindings.json öffnen",
   "ba861fd9cbf4595e": "Verbinde eine Umgebung, um Tastenkürzel zu ändern.",
   "d2579ef5c9a5da83": "Diese Verbindung kann Tastenkürzel anzeigen, aber nicht ändern.",
-  "64b7e0256ef5677d": "T3 Code erkennt diese Bedingung noch nicht. Sie kann trotzdem gespeichert werden, greift aber möglicherweise nicht, sofern die Laufzeit sie nicht bereitstellt.",
+  "bc625b9c0dd84c91": "L3 Code erkennt diese Bedingung noch nicht. Sie kann trotzdem gespeichert werden, greift aber möglicherweise nicht, sofern die Laufzeit sie nicht bereitstellt.",
   "be1f3ea0fa490562": "Wenn beide Bedingungen zutreffen können, gewinnt die zuletzt passende Zuweisung.",
   "bc73d7a0c9ccc021": "Korrigiere den Ausdruck oben, um visuell weiterzubearbeiten.",
   "7189314b73d9fe61": "Nicht zugewiesen",
@@ -16241,9 +16241,9 @@
   "30744965b7824336": "Aus",
   "67b629d0f2dcabdb": "Wenn ich darum bitte",
   "7649181bd2173f19": "Automatisch",
-  "a0027242afc82925": "Agenten senden kein Feedback an das T3-Team.",
-  "a5660eb857f3a3e2": "Wenn du darum bittest, zeigen Agenten dir einen kurzen Bericht über T3 Code und senden ihn mit deiner Zustimmung an das T3-Team.",
-  "f3bab99c3035d8e4": "Agenten melden auch selbstständig Probleme mit T3 Code, auf die sie stoßen, etwa ein fehlgeschlagenes T3-Tool.",
+  "e89e916e8f20bd6a": "Agenten senden kein Feedback an das L3-Team.",
+  "37005ef7d499c1de": "Wenn du darum bittest, zeigen Agenten dir einen kurzen Bericht über L3 Code und senden ihn mit deiner Zustimmung an das L3-Team.",
+  "1fee14b0238826e7": "Agenten melden auch selbstständig Probleme mit L3 Code, auf die sie stoßen, etwa ein fehlgeschlagenes L3-Tool.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
@@ -16251,7 +16251,7 @@
   "6601877529f4e924": "Zweizeilige Ordnerzeilen",
   "8d64869059ad6f90": "Gastlinks",
   "1c1929d5704758d3": "Verknüpfte Umgebungen",
-  "612cd1682e2c6ea7": "Führe mehrstufige Workflows aus Dateien im Ordner workflows des T3-Home dieses Servers aus. Öffne sie über die Befehlspalette. Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist.",
+  "b217e36e0b807158": "Führe mehrstufige Workflows aus Dateien im Ordner workflows des L3-Home dieses Servers aus. Öffne sie über die Befehlspalette. Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist.",
   "b43641ed4dc3539a": "Workflows",
   "1740c3938dd7faa9": "Wie viele übersprungene Läufe jeder Workflow in seinem Verlauf behält. Ältere übersprungene Läufe werden gelöscht; Läufe, die etwas getan haben, bleiben immer erhalten.",
   "a8db80235fa5f820": "Behaltene übersprungene Läufe auf Standard zurücksetzen",
@@ -16260,7 +16260,7 @@
   "1fdf38562bbcf86e": "Nach einer Claude- oder Codex-Runde eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen. Tab übernimmt sie. Jede ist eine zusätzliche gecachte Anfrage in deinem Tarif. Erfordert Codex 0.165+. Claude-Threads werden nach einem Neustart aktualisiert.",
   "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
   "a9a30551ce8c448f": "Simlock-Geräte-Hosts",
-  "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
+  "0ffbdea67c7a8e57": "Auf einem Mac neue Worktrees aus einem im L3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "c883c4e2a030429c": "Die ausgewählten Rechner verwenden unterschiedliche Modi für Agenten-Feedback.",
   "81db114dcfa23e26": "Agenten-Feedback",
@@ -16275,7 +16275,7 @@
     },
     ". Solange es aus ist, startet nichts Neues über eine Verknüpfung; laufende Aufgaben werden beendet."
   ],
-  "ce6a3933a976ac7e": [
+  "e8527a2af715b8d8": [
     "Lass den Gerätebereich Simulatoren und Emulatoren aus deinem eigenen",
     " ",
     {
@@ -16291,7 +16291,7 @@
       "i": 2,
       "c": "Geräte"
     },
-    ". Eine Alpha-Version, die sich ändern oder kaputtgehen kann. T3 Code installiert Simlock nie."
+    ". Eine Alpha-Version, die sich ändern oder kaputtgehen kann. L3 Code installiert Simlock nie."
   ],
   "3836976622328d61": "Was Agenten von hier dort tun dürfen",
   "b20c269e7ad96f42": "Ein Agent bekommt dort nie mehr Zugriff als sein eigener Modus hier. Unterhalb von Vollzugriff kann er nur Threads ändern, die diese Verknüpfung gestartet hat, nicht die eigenen Threads, Projekte oder Einstellungen dieses Rechners.",
@@ -16378,7 +16378,7 @@
   "03860d65c4052ab5": "Es wird geprüft, welche Rechner bereits verknüpft sind…",
   "6ae265d3fb660da8": "Verknüpfte Umgebungen konnten nicht geladen werden",
   "0b6c86f601844b68": "Keine verknüpften Umgebungen",
-  "d50466100b38d76a": "Verknüpfe einen anderen Rechner mit T3 Code, etwa einen VPS, damit Agenten hier dort Threads starten und steuern können.",
+  "0592b22da288b00f": "Verknüpfe einen anderen Rechner mit L3 Code, etwa einen VPS, damit Agenten hier dort Threads starten und steuern können.",
   "193ef0f7d070bed2": [["via"], " konnte keinen Kopplungscode von ", ["target"], " abrufen"],
   "bd3cdefd7c725f7f": "Gib stattdessen die Adresse und einen Kopplungscode von dort ein.",
   "0e731b3862330fb5": "Umgebung konnte nicht verknüpft werden",
@@ -16392,7 +16392,7 @@
     ["target"],
     " verknüpft und holt daher den Kopplungscode. Kein Code zum Einfügen nötig."
   ],
-  "d7417ba9f3a49bf5": "Unter „Freigabe & Zugriff“ dort oder mit t3 pair",
+  "cf4d76e5b4147ccb": "Unter „Freigabe & Zugriff“ dort oder mit l3 pair",
   "6cb06b0b48367329": ["Auch ", ["target"], " zurück mit ", ["source"], " verknüpfen"],
   "0af6c0790a164197": [
     "Agenten auf ",
@@ -16408,8 +16408,8 @@
     " endet ebenfalls, wenn es antwortet."
   ],
   "0c2beb684fd0c722": [["label"], " hat nicht geantwortet"],
-  "17acf807aa38a29a": [
-    "Widerrufe „T3 Code · …“ unter „Freigabe & Zugriff“ auf ",
+  "ce51840372192991": [
+    "Widerrufe „L3 Code · …“ unter „Freigabe & Zugriff“ auf ",
     ["label"],
     ", um die Sitzung auch dort zu beenden."
   ],
@@ -16429,13 +16429,13 @@
   "0437f14dc850d81d": ["Lastpräferenz für ", ["environment"]],
   "a49a651079f9664d": "Neue Threads in gemeinsamen Projekten starten auf dem Rechner mit der meisten freien CPU und dem meisten freien Speicher, gewichtet nach der Präferenz jedes Rechners.",
   "eee9cceb562f819c": "Diese Einstellung konnte nicht geändert werden.",
-  "d05c902c7595fac6": "Agenten auf diesem Computer ausführen. Ausschalten, um T3 Code nur mit Remote-Umgebungen zu nutzen.",
+  "8ce25414602a932b": "Agenten auf diesem Computer ausführen. Ausschalten, um L3 Code nur mit Remote-Umgebungen zu nutzen.",
   "6dae9abc78e31699": "Ausgeschaltet. Agenten laufen nur in Remote-Umgebungen.",
   "c876a52d35e9bda6": "Lokale Umgebung",
   "98f22d2462790e6b": "Lokale Umgebung ausschalten?",
   "b0923967c1b81c03": "Lokale Umgebung einschalten?",
-  "7df5338e0ff40aa1": "T3 Code startet neu, ohne einen Server auf diesem Computer auszuführen. Hier laufende Agenten und Terminals werden beendet, und andere Geräte können sich nicht mehr mit diesem Computer verbinden. Deine Projekte, dein Verlauf und deine Remote-Umgebungen sind nicht betroffen.",
-  "e23483a27292247a": "T3 Code startet neu und führt wieder einen Server auf diesem Computer aus.",
+  "068487635e1155d4": "L3 Code startet neu, ohne einen Server auf diesem Computer auszuführen. Hier laufende Agenten und Terminals werden beendet, und andere Geräte können sich nicht mehr mit diesem Computer verbinden. Deine Projekte, dein Verlauf und deine Remote-Umgebungen sind nicht betroffen.",
+  "3d89ed2e3ea27095": "L3 Code startet neu und führt wieder einen Server auf diesem Computer aus.",
   "ad4c0dc7cb149010": "Neu starten und ausschalten",
   "6cf55bab5d92fa90": "Neu starten und einschalten",
   "cf6dd5eb5d624b4b": "Mikrofone, bevorzugte zuerst",
@@ -16461,13 +16461,13 @@
   "0be6b2546df12f66": "Stoppen",
   "7dbd7e8943e8931f": "Mikrofon wird geöffnet…",
   "efa31f38b611e912": "Diese Aufnahme konnte nicht abgespielt werden. Versuch erneut aufzunehmen.",
-  "3f2d35c74165d3fb": [
+  "814bd2ab2bb71b65": [
     "Wir raten davon ab, mehrere ",
     {
       "i": 1,
       "v": "v"
     },
-    "-Konten in T3 Code zu verwalten.",
+    "-Konten in L3 Code zu verwalten.",
     " ",
     {
       "t": "a",
@@ -16475,7 +16475,7 @@
       "c": "Mehr Infos"
     }
   ],
-  "b98758fde5f1896b": "Systembenachrichtigungen, wenn ein Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet. Gilt für dieses Gerät, solange T3 Code geöffnet ist.",
+  "83d5217163a3fb7d": "Systembenachrichtigungen, wenn ein Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet. Gilt für dieses Gerät, solange L3 Code geöffnet ist.",
   "8f3543ce0f2efc8f": "Benachrichtigungen erfordern einen unterstützten Browser über HTTPS oder die Desktop-App. Nur Ton ist weiterhin verfügbar.",
   "ef17f1556922239b": "Benachrichtigungen sind in diesem Browser nicht verfügbar. Nur Ton ist weiterhin verfügbar.",
   "9ee6f063bf6f5ed6": "Erlaube Benachrichtigungen in deinen Browser- oder Systemeinstellungen und wähle diese Option dann erneut. Nur Ton ist weiterhin verfügbar.",
@@ -16523,10 +16523,10 @@
   "1b183aaa62d2de13": "Befehle, die im Checkout dieses Projekts oder seinem Worktree laufen, mit optionalen Tastenkürzeln.",
   "ad1f1aefc728e522": "Unterschiedliche Aktionen in den Checkouts",
   "05cca2c86b13b183": "Grenze die Auswahl oben auf einen Checkout ein, um dessen Liste zu bearbeiten. Eine hier hinzugefügte Aktion wird jedem ausgewählten Checkout hinzugefügt.",
-  "90e03ca401b2b7cc": "t3.json ist ungültig",
-  "29095c755b4a1320": "In diesem Checkout gibt es eine t3.json, die sich nicht parsen lässt, daher werden alle darin deklarierten Aktionen und Symbole ignoriert. Prüfe die JSON-Syntax und die Symbolwerte.",
+  "ebe1078ba4ff8865": "l3.json ist ungültig",
+  "32aecff9018ebde0": "In diesem Checkout gibt es eine l3.json, die sich nicht parsen lässt, daher werden alle darin deklarierten Aktionen und Symbole ignoriert. Prüfe die JSON-Syntax und die Symbolwerte.",
   "df4cf566c6d08a4b": "Skripte importieren",
-  "2aaeffe4fe3d29d7": "Aus t3.json importieren",
+  "cc8ffede36c2ce97": "Aus l3.json importieren",
   "84f1752d64c3152e": "Von diesem Checkout deklarierte Aktionen hinzufügen, ohne sie vorher zu bearbeiten.",
   "3b893da0373ab50e": "Aktion hinzufügen",
   "7802c1a28d81ded4": "Dieser Anbieter ist in dieser Umgebung nicht verfügbar.",
@@ -16543,7 +16543,7 @@
   "0f9de8001f153304": "Automatisch (gemischt)",
   "3ce0179b0a9e5c69": "Keine Anbieter verfügbar",
   "aee9e20e0eff89be": "Wo neue Threads in diesem Projekt starten.",
-  "fe36b9c792852ca1": "Wo neue Threads starten. Projekte und ihre t3.json können das überschreiben.",
+  "cb78d21cf84466ce": "Wo neue Threads starten. Projekte und ihre l3.json können das überschreiben.",
   "7e8a1d4610743a59": "Standard-Arbeitsbereich auf Standard zurücksetzen",
   "8a0d63098b57730b": "Standard-Arbeitsbereich",
   "8c7ad7f810c97e18": "Nicht verfügbar",
@@ -16574,7 +16574,7 @@
   "2d16a9e7dc76fa4f": "Standard-Merge-Methode für Pull Requests",
   "6654edf7c3238f59": "Zuletzt ausgewählt",
   "79f4de2e5f7f5a95": "Wie neue Worktrees in diesem Projekt Git-Submodule befüllen.",
-  "f57d3bd76279358a": "Wie neue Worktrees Git-Submodule befüllen. Projekte und ihre t3.json können das überschreiben.",
+  "dcef9ac2834eba7b": "Wie neue Worktrees Git-Submodule befüllen. Projekte und ihre l3.json können das überschreiben.",
   "cd0d6666e9f8a577": "Worktree-Submodule auf Standard zurücksetzen",
   "c6cf90f7bf8cd51f": "Worktree-Submodule",
   "2c2b437431e4cd1d": "Keine Anbieter verfügbar",
@@ -16691,12 +16691,12 @@
   "010aab97503c9cb2": "Die Genehmigung konnte nicht widerrufen werden",
   "4a9a62174b3b0632": ["Genehmigung des Befehls ", ["kind"], " widerrufen"],
   "6bf1a44aeca7a170": ["Befehl ", ["kind"], " genehmigen"],
-  "f206891e124c77b0": [
+  "8a2c7582fa462303": [
     "Die ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3.json"
+      "c": "l3.json"
     },
     " dieses Projekts richtet Worktree-Threads mit eigenen Befehlen ein. Sie laufen auf dem Rechner dieser Umgebung mit deinen Berechtigungen und nur so, wie sie hier genehmigt wurden: Ändert sich der Text eines Befehls, muss er erneut genehmigt werden."
   ],
@@ -16937,7 +16937,7 @@
   "49c842ce00271970": "Pfad zur Kiro-CLI-Binärdatei.",
   "8c50f508a32ef536": "Pfad zur Muse-Code-Binärdatei in dieser Umgebung. Melde dich auf diesem Host mit muse login an.",
   "55c5e772a15a272b": "Pfad zur OpenCode-Binärdatei.",
-  "a52641d13d0ce376": "Leer lassen, damit T3 Code den Server bei Bedarf startet.",
+  "24516ac88b0d81c1": "Leer lassen, damit L3 Code den Server bei Bedarf startet.",
   "85ed7d87f9d82e97": "Wird separat auf dem Host gespeichert.",
   "05100e67460b0231": "Pfad zur Binärdatei des Pi-Coding-Agenten.",
   "0cd1d572e8d4d0de": "Zusätzliche CLI-Argumente, die beim Sitzungsstart an pi --mode rpc übergeben werden.",
@@ -16985,7 +16985,7 @@
   "e466d65f3252de93": [["provider"], " konnte nicht aktualisiert werden"],
   "f3d22b20bb1626fd": "Der Update-Befehl des Anbieters konnte nicht gestartet werden.",
   "bf8dc75bfb03ff52": "Anbieterinstanz konnte nicht aktualisiert werden",
-  "1e152e52e1854268": "Diese Umgebung unterstützt diese Einstellung nicht. Aktualisiere T3 Code dort.",
+  "95b9e9a1633876f1": "Diese Umgebung unterstützt diese Einstellung nicht. Aktualisiere L3 Code dort.",
   "169deb753849aaea": ["Die Anbieterinstanz ", ["provider"], " entfernen?"],
   "c7cbf68c5346e288": "Anbieterinstanz konnte nicht gelöscht werden",
   "e2b388715f77b641": "Anbieter gelöscht, aber verwaltete Dateien sind noch vorhanden",
@@ -17088,7 +17088,7 @@
   "400a0f9306c4cf67": "Renderer",
   "c087e1da0dc9378b": "Electron Utility",
   "3cbac41eddac50a5": "Monitor",
-  "82d18b1120d49c38": "T3-Prozess",
+  "445400bc526ae71b": "L3-Prozess",
   "addc78bb457301d6": "Speicher-Bytes",
   "dbcb24b060cb8669": "Logische Bytes",
   "002cdca641ce0cb6": "Alle I/O-Bytes",
@@ -17206,7 +17206,7 @@
   "cd6fd6913adfa373": "Anzahl",
   "4d05417a58dd4fc2": "Es wurden noch keine instrumentierten Anwendungs-I/O erfasst.",
   "ca04162de1fbce83": "Telemetrie-Snapshot aktualisieren",
-  "2b067fba95e3312b": "Systembedarf von T3",
+  "8cf56a966374e12c": "Systembedarf von L3",
   "68adbf70a881158a": "Native Live-Zähler für den Server, Anbieter, Terminals, Desktop-Prozesse und den Monitor selbst.",
   "d8aa38c63052c605": "Monitor erneut versuchen",
   "1486685f8451aff4": "Host-Zustand",
@@ -17223,14 +17223,14 @@
     }
   ],
   "e3f32bcf2e8f7f4e": "Logische Bytes nach Vorgang",
-  "1f9cf5bf4b81c465": "Native Zähler zeigen, welcher Prozess liest oder schreibt. Diese Zähler auf Anwendungsebene identifizieren bekannte T3-Vorgänge, sodass sich Prozessspitzen bestimmten Persistenz- und Logging-Pfaden zuordnen lassen.",
+  "c9bd770c4cb65081": "Native Zähler zeigen, welcher Prozess liest oder schreibt. Diese Zähler auf Anwendungsebene identifizieren bekannte L3-Vorgänge, sodass sich Prozessspitzen bestimmten Persistenz- und Logging-Pfaden zuordnen lassen.",
   "7df42b68a7c35187": ["Verbindung wird wiederhergestellt: ", ["error"]],
   "03c0131f9b8891fe": ["Verbindung fehlgeschlagen: ", ["error"]],
   "217b8df0fc8e3f8c": "Die Zwischenablage-API ist beim Kopieren der MCP-URL nicht verfügbar.",
   "1cd9f4b9279781b9": "Die MCP-URL konnte nicht in die Zwischenablage kopiert werden.",
   "874677ba5dd6e121": "MCP-URL kopiert",
-  "1c2db511899e1153": [
-    "Füge sie zu einem Agenten hinzu, z. B. claude mcp add --transport http t3 ",
+  "f9ac4bbc373d8f2c": [
+    "Füge sie zu einem Agenten hinzu, z. B. claude mcp add --transport http l3 ",
     ["url"]
   ],
   "2fb402f2177b704f": "MCP-URL konnte nicht kopiert werden",
@@ -17350,7 +17350,7 @@
   "4f24fa4f183c947d": "Ungültiges Intervall",
   "20ff7cde5d7004c3": "Gib ein Intervall von mindestens einer Minute ein.",
   "5e234c337a1af33b": "„Einmal“ ist hier nicht verfügbar",
-  "5c0fceefa6b12b2c": "Diese Umgebung verwendet eine ältere Version von T3 Code. Aktualisiere sie, um eine einmalige Aufgabe zu planen, oder wähle einen anderen Zeitplan.",
+  "adb14586ea484ad2": "Diese Umgebung verwendet eine ältere Version von L3 Code. Aktualisiere sie, um eine einmalige Aufgabe zu planen, oder wähle einen anderen Zeitplan.",
   "99799e968e7056d2": "Checkout-Pfad ist erforderlich",
   "cab08d42617e77cc": "Gib den Pfad des Checkouts ein, in dem die Aufgabe laufen soll.",
   "e9cb2528597b7ea5": "Geplante Aufgabe konnte nicht gespeichert werden",
@@ -17493,8 +17493,8 @@
   "64f4418aeb64d5dc": "Füge ein 1Password-Konto hinzu und wähle es dann als Quelle einer Anbietervariable.",
   "89f807b5e63060fe": "Kontosichtbarkeit umschalten",
   "c65abbd37077ac5b": ["Nicht unterstützter Anbieter (", ["kind"], ")"],
-  "4894cdf29cd39a41": [
-    "Aktualisiere T3 Code auf ",
+  "f32701ce662ce540": [
+    "Aktualisiere L3 Code auf ",
     {
       "i": 1,
       "v": "v"
@@ -17812,7 +17812,7 @@
   ],
   "f21837892a7c1322": "Sieh deine Agenten, importiere Projekte und richte dein Smartphone ein.",
   "4caaafb5bd6e5556": "Rechtliches",
-  "54519fa37a8ba2b2": "Hinweise zu Abhängigkeiten, Assets und optionalen Tools, die T3 Code verwendet.",
+  "2c286d8a36e10daf": "Hinweise zu Abhängigkeiten, Assets und optionalen Tools, die L3 Code verwendet.",
   "cbf6a6bbc17e75e1": "Einen Hinweis anzeigen, wenn ein anderer Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet, während die App aktiv ist.",
   "83ca942c7163904f": "Gleiche Repositorys aus verschiedenen Umgebungen zusammenfassen.",
   "609da998ca13521e": "Reihenfolge der Projekte in der Projektauswahl der Seitenleiste und in der Befehlspalette.",
@@ -18159,7 +18159,7 @@
   "7c4ba57761477cff": "Textaufnahme aus Apps konnte nicht erlaubt werden",
   "f39eb68f8fe1edc6": "Dieses Tastenkürzel konnte nicht geprüft werden.",
   "33de3826e1268c6a": "Drücke dein Tastenkürzel. Esc bricht ab.",
-  "fe5dae7423558ddf": ["T3 Code verwendet das bereits für „", ["command"], "“."],
+  "97e8d19b5a56498f": ["L3 Code verwendet das bereits für „", ["command"], "“."],
   "eb34ce091b425e55": "Tastenkürzel wird geprüft…",
   "8babdbdd84de9c84": "Bereit zum Speichern.",
   "3f6cbae9912730a2": "Versuch ein Tastenkürzel wie Ctrl+Shift+2.",
@@ -18198,7 +18198,7 @@
   "2d192f49e02b8859": "Zugriff",
   "17c269657b2c23a1": "Tastenkürzel",
   "1815b62081d354ef": "Erweiterung installieren",
-  "61012ca3fada17ac": "Mit der GNOME-Erweiterung von T3 Code kannst du andere Fenster aufnehmen und in deinen Entwurf übernehmen. Melde dich nach der Installation einmal ab.",
+  "3a059f9d4d1eea08": "Mit der GNOME-Erweiterung von L3 Code kannst du andere Fenster aufnehmen und in deinen Entwurf übernehmen. Melde dich nach der Installation einmal ab.",
   "08a52827eb121ee5": "Erweiterung installiert",
   "82803d4b15897dd5": "Speichere deine Arbeit und melde dich dann ab und wieder an. Deine Einrichtung wartet hier auf dich.",
   "7fa9827113b721e0": "Erweiterung aktualisieren",
@@ -18206,13 +18206,13 @@
   "c0b46f14d6e28750": "GNOME-Erweiterungen erlauben",
   "18d968335ebca0e2": "Öffne GNOME-Erweiterungen, schalte Erweiterungen ein und prüfe dann erneut.",
   "9f3f07294dea7d56": "Erweiterung aktivieren",
-  "d68983a388835743": "Aktiviere T3 Code SnapShots, um Fenster aufzunehmen.",
+  "ebfcc1e96536ef57": "Aktiviere L3 Code SnapShots, um Fenster aufzunehmen.",
   "a89203266254bb69": "Aufnahme ist bereit",
   "f9e09253d998c3a3": "Wähle als Nächstes dein Tastenkürzel.",
   "76a265aaea458a65": "Automatische Aufnahme ist nicht verfügbar",
   "a34017c7bb90d72b": "Verwende „Snapshot aufnehmen“ in der Befehlspalette, um ein Fenster zu wählen.",
   "9368ba432b822921": "Erweiterung konnte nicht eingerichtet werden",
-  "b699ae86604091ff": "Prüfe T3 Code SnapShots in GNOME-Erweiterungen und versuch es dann erneut.",
+  "1b9574436cdb0d0a": "Prüfe L3 Code SnapShots in GNOME-Erweiterungen und versuch es dann erneut.",
   "b330a212b79494e3": "Versuchen wir es noch einmal",
   "b2ade4e31e35e148": "Snapshots konnten nicht geprüft werden. Versuch es erneut, um fortzufahren.",
   "40ad1b4baf743921": "Aufnahmezugriff prüfen",
@@ -18221,7 +18221,7 @@
   "0cc7fef8947a1735": "Installiere das Aufnahme-Hilfsprogramm neu und prüfe dann erneut.",
   "09b4a36d585552d2": "Aufnahme-Hilfsprogramm aktualisieren",
   "b360e6afc4560223": "Snapshots erlauben",
-  "be40edef8eae1849": "Mit dem Aufnahme-Hilfsprogramm von T3 Code kannst du andere Apps aufnehmen und zu deinem Entwurf zurückkehren. Es ist in T3 Code enthalten.",
+  "76a681c3c880e915": "Mit dem Aufnahme-Hilfsprogramm von L3 Code kannst du andere Apps aufnehmen und zu deinem Entwurf zurückkehren. Es ist in L3 Code enthalten.",
   "1c17416799e52ded": "Jedes Mal ein Fenster wählen",
   "83c414f0c86928ae": "Dein Desktop unterstützt keine automatische Aufnahme. Du wählst stattdessen das aufzunehmende Fenster.",
   "f23678ed61f02362": "Dein Desktop fragt bei der ersten Aufnahme möglicherweise nach einer Berechtigung.",
@@ -18253,7 +18253,7 @@
   "065d4e8c98bf7fd1": "Hilfsprogramm neu installieren",
   "96f626130ea0ccc5": "Aufnahme erfordert Aufmerksamkeit. Geh zurück, um den Zugriff zu prüfen.",
   "435b1ca4e061c17d": "Dieser Schritt konnte nicht abgeschlossen werden. Versuch es erneut oder sieh unter „Erweitert“ nach Hilfe.",
-  "cb2d986e3d65b30a": "In T3 Code enthalten. Kein Download nötig.",
+  "6d6b278cc4e7cdfe": "In L3 Code enthalten. Kein Download nötig.",
   "e67452f247cc5272": "Erweiterung deaktivieren",
   "199401965e68b97b": "Aufnahme-Hilfsprogramm entfernen",
   "1da20f6040c60f86": [
@@ -18671,7 +18671,7 @@
   "4d6851557ad60082": "Nicht committete Änderungen",
   "768b9a26068535b1": "Bearbeitete versionierte Dateien",
   "80efb3b748eec039": [["counts"], " auf jedem Rechner"],
-  "a075d846d0c9faef": "Ordner, in dem neue Worktrees erstellt werden, auf einem beliebigen Laufwerk, etwa D:\\worktrees oder ~/worktrees. Bestehende Worktrees bleiben, wo sie sind. Leer lassen, um den T3-Home-Ordner zu verwenden.",
+  "28e67ce120a3103c": "Ordner, in dem neue Worktrees erstellt werden, auf einem beliebigen Laufwerk, etwa D:\\worktrees oder ~/worktrees. Bestehende Worktrees bleiben, wo sie sind. Leer lassen, um den L3-Home-Ordner zu verwenden.",
   "d8db23c37e3b4683": "Worktree-Speicherort auf Standard zurücksetzen",
   "06488e13efb35ebc": "Worktree-Speicherort",
   "95e2dbc011342486": [["label"], " verringern"],
@@ -19074,7 +19074,7 @@
   "2d5c2ae988aab0e2": "Diese Design-Datei ist ungültig.",
   "e0dba26c06830eb7": "Dateien auswählen",
   "7a0519cb192a9918": "Wird gelesen…",
-  "d9faaa2e9a656592": "T3-Code- oder VS-Code-.json-Dateien hier ablegen",
+  "1e7f84a42120431f": "L3-Code- oder VS-Code-.json-Dateien hier ablegen",
   "d9b33fc9ec6e71e5": "Design hinzufügen",
   "bd980445dcea2bc1": "oder eine Datei importieren",
   "00980f2deaad3a4c": "Design-JSON",
@@ -19499,7 +19499,7 @@
   "d0e96f3fe761fab8": "Eigener API-Endpunkt",
   "8666717172688da8": "Anbieterstatus wird geprüft",
   "e855a298a345f695": "Warte darauf, dass der Server Installations- und Authentifizierungsdetails meldet.",
-  "c0e943a50a58a9bf": "Dieser Anbieter ist installiert, aber in T3 Code für neue Sitzungen deaktiviert.",
+  "e29bfb2d3666774b": "Dieser Anbieter ist installiert, aber in L3 Code für neue Sitzungen deaktiviert.",
   "0e32cc7d63961210": "Nicht gefunden",
   "f07b905ec4f8c3cb": "CLI nicht im PATH gefunden.",
   "08edaeb8f59af541": ["Nicht authentifiziert · ", ["method"]],
@@ -19562,7 +19562,7 @@
   "ef28651b439c7ef2": "Auf diesem Gerät gespeichert. Wähle „Alle Projekte“, um sie zu ändern.",
   "4bec371d2bc40155": "Unterschiedlich in den ausgewählten Umgebungen",
   "3e5dfaef8d5cc08a": "Für dieses Projekt überschrieben",
-  "d8e7674da43f3186": "Aus der t3.json des Repositorys übernommen",
+  "24f8b2b72191a651": "Aus der l3.json des Repositorys übernommen",
   "c4477849dc0359c1": "Von der Umgebung übernommen",
   "84fa83b8efce4497": ["Von ", ["environment"], " übernommen"],
   "c57cf74f4032f4ac": "In der Umgebung festgelegt",
@@ -19689,7 +19689,7 @@
   "97da9f198299a802": "ausgewogen leistung akku sparen erweitert git fetch anbieter zustand aktualisieren host energie überwachen inaktiv richtlinie",
   "2daed4667c7dad3b": "standard arbeitsbereich modus entwurf lokal worktree",
   "bc2c491bd598d957": "Submodule",
-  "8eebb69fcd317398": "git submodule init rekursiv oberste ebene keine worktree t3.json",
+  "e31e6858704766e2": "git submodule init rekursiv oberste ebene keine worktree l3.json",
   "1e665270ce85b8a5": "Vom Remote starten",
   "67470327cb21eb7f": "neue worktrees starten remote origin neuester gefetchter branch lokal",
   "00c6864b8b2efc98": "„Projekt hinzufügen“ startet in",
@@ -19703,13 +19703,13 @@
   "95587883db335304": "verbessern umschreiben Entwurf Eingabefeld Prompt optimieren Modell Anbieter",
   "d503b7b5c884e329": "generierte thread-titel prompt benutzerdefiniert stil benennung umbenennen neu generieren",
   "4a586e2689f2d497": "info nach updates suchen herunterladen installieren upgrade version",
-  "57e546f4a6e5972e": "t3-Befehl",
+  "c33a16cc720a24aa": "l3-Befehl",
   "53950e7deed2d40e": "cli terminal shell pfad installieren kommandozeile",
   "85f5f7c3376675f8": "Willkommensseite",
   "52cc0414cbdbfbcf": "onboarding einrichtung erster start erste schritte agenten import projekte",
   "4a235d1b7925d25e": "OTel OTLP telemetrie export endpunkte logs traces metriken Grafana",
   "ed563ada609c0b4a": "logs traces prozesse ressourcenverlauf fehler spans cpu speicher",
-  "6d39b0ef101b8992": "bericht fehler problem t3 team senden feedback agenten tools automatisch wenn ich darum bitte",
+  "151694c78cda6562": "bericht fehler problem l3 team senden feedback agenten tools automatisch wenn ich darum bitte",
   "5201b8c26ff58c79": "tastenkürzel hotkeys befehle tastenzuweisungen json",
   "fd99201d73f2bd1d": "fenster aufnahme bildschirmfoto",
   "e3a45cb8f4591ace": "App-Text einbeziehen",
@@ -19757,7 +19757,7 @@
   "6dcb9d27a381bc78": "pull request pr geführtes review leitfaden tour beta experimentell",
   "e8e2f9a0ecbe0493": "pull request pr geführtes review leitfaden kurzfassung maintainer",
   "2188f8c4a49df39f": "pull request pr geführtes review leitfaden vorlieben geschmack prompt eigener",
-  "461a015c5a76d153": "befehle skripte setup ausführen dev-server checkout worktree t3.json import",
+  "62929b03b19eb323": "befehle skripte setup ausführen dev-server checkout worktree l3.json import",
   "fa837fdbe5649031": "verfolgte ordner multi repo arbeitsbereich code-workspace neu scannen ordner hinzufügen",
   "56530cce23d87a06": "Umgebungssymbol",
   "1101a5eddb2993e3": "rechner symbol seitenleiste mac mini studio laptop desktop server cloud vm",
@@ -19837,7 +19837,7 @@
   "5d79960ab601b701": "Tastenkürzel wählen",
   "2fbd421139ce3c29": "Zurück",
   "c4828c33d09ed09c": "Vorwärts",
-  "18600b36873c0a35": "T3-Code-Startseite",
+  "6df8732ec0b7e5c0": "L3-Code-Startseite",
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Nutzung",
   "aba2fe3ecdb4e1ed": [
@@ -19857,7 +19857,7 @@
   "559c03ba240f117f": "Der Server dieses Computers ist noch nicht verbunden",
   "4f9941ad8ed5c541": "Versuch es erneut, wenn er verbunden ist.",
   "9a31dcf7a4717ebd": ["„", ["name"], "“ konnte nicht hinzugefügt werden"],
-  "b77bc7ec08065beb": "T3 Code konnte den Pfad des Ordners nicht lesen.",
+  "87010999b74bdb47": "L3 Code konnte den Pfad des Ordners nicht lesen.",
   "975137f883225ea8": "Nur Ordner können als Projekte hinzugefügt werden",
   "b1334089f58d4000": "Lege Dateien auf einem Thread ab, um sie anzuhängen.",
   "ba96aa0a018ba351": "Ordner ablegen, um Projekte hinzuzufügen",
@@ -19875,10 +19875,10 @@
   "20de429f218cecde": [["name"], " ist überlastet"],
   "cc68f10e6c5a1150": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt, und reagieren eventuell nicht mehr. Den größten Agent zu stoppen hilft den übrigen.",
   "86bfd4007360f1b2": "Agents schlagen fehl, sobald die Festplatte voll ist. Entferne Worktrees, die du nicht mehr brauchst.",
-  "54088d2b7b56b87b": [
+  "fd9afc25f248c222": [
     "Noch ",
     ["free"],
-    " frei, wo T3 Code seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
+    " frei, wo L3 Code seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
   ],
   "79c1175191d93fb9": "Die Arbeit wartet die meiste Zeit auf eine freie CPU, daher laufen Agents und Builds langsam.",
   "a6932d527b6e3772": "Die Arbeit wartet die meiste Zeit auf Lese- und Schreibzugriffe der Festplatte, daher laufen Agents langsam.",
@@ -20099,13 +20099,13 @@
   "e7bc1ae8c3cc7ad1": [["step"], ", Schritt ", ["number"], ", ", ["summary"]],
   "714f828e9d55616b": [["step"], ", Schritt ", ["number"]],
   "8d802467f2a7f93b": "Agenten-Nutzung anzeigen?",
-  "7722abfa18e471c0": "T3 Code liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
+  "76f9ef1503ec5a53": "L3 Code liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
   "d0eb90f0a42166b7": "Nicht erlauben",
   "c23c1f8ee3808edb": "Erlauben",
   "bdce0ad68690fdc1": "Liest den Sitzungsverlauf und die Anmeldung, um Limits deinem Konto zuzuordnen und bei Anthropic deine Reset-Guthaben abzufragen.",
   "693a46777fff9c2c": "Liest die Nutzungsdatenbank und den Go-Schlüssel, um bei OpenCode deine Go-Limits abzufragen.",
   "53e3445f40979e50": "Liest den Gesprächsverlauf.",
-  "c28218a21b0c1bc4": "Fragt bei Grok Build die Nutzung deines Kontos ab, mit dem API-Schlüssel, den du T3 Code gegeben hast.",
+  "381c3f7120ff47a1": "Fragt bei Grok Build die Nutzung deines Kontos ab, mit dem API-Schlüssel, den du L3 Code gegeben hast.",
   "dd05e52097323d6a": "Liest den Sitzungsverlauf.",
   "7c9ec5cf59c9dbda": "Über dem Tempo: Verbrauch schneller als das Zeitfenster vergeht",
   "5c8b7faca2aff2b3": "Im Tempo des Zeitfensters",
@@ -20821,7 +20821,7 @@
   "16f1a3f1b6ae2035": "Diesen Thread gibt es nicht mehr.",
   "4963c6955bddfb92": "Thread wird geladen…",
   "11dd359b78813cb2": "Workflows-Breadcrumb",
-  "6dee991a67aeabcf": "Umgebung",
+  "d1cbeaf3daa2c774": "Umgebung",
   "1cc2901cea59419c": "Anzeige der Workflows",
   "5a91caa9e89d9378": "Definitionen",
   "97c2f81dfd3f97c7": "Workflows sind aus",

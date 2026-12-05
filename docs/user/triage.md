@@ -1,6 +1,6 @@
 # Triage an issue
 
-Let your own coding agent investigate a T3 Code problem—reading local logs/state, inspecting the source for your installed version, checking known issues, and helping draft a GitHub issue. The agent always asks before applying fixes or posting anything.
+Let your own coding agent investigate a L3 Code problem—reading local logs/state, inspecting the source for your installed version, checking known issues, and helping draft a GitHub issue. The agent always asks before applying fixes or posting anything.
 
 ## In the app
 
@@ -11,10 +11,10 @@ Open the command palette (`Cmd/Ctrl+K`) and run **Triage an issue**. A no-projec
 If the app won't start or in-app triage fails, run:
 
 ```sh
-npx t3 triage
+npx l3 triage
 # Or choose a specific CLI agent and model:
-npx t3 triage --agent codex --model <model-id>
-npx t3 triage --agent antigravity
+npx l3 triage --agent codex --model <model-id>
+npx l3 triage --agent antigravity
 ```
 
-Supports Claude Code, Codex, and standalone Antigravity (`agy` on `PATH` with its own sign-in; T3's managed ACP runtime does not include the standalone terminal CLI).
+Supports Claude Code, Codex, and standalone Antigravity (`agy` on `PATH` with its own sign-in; L3's managed ACP runtime does not include the standalone terminal CLI).

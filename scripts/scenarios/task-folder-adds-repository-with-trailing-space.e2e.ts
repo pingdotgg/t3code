@@ -3,9 +3,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { APP_DIR, T3_HOME } from "../e2e.config.ts";
+import { APP_DIR, L3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./l3.ts";
 
 const decodeLaunched = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
@@ -14,8 +14,8 @@ const decodeLaunched = Schema.decodeUnknownEffect(
 test(
   "A repository whose folder name ends in a space joins an existing task folder",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ l3, app, screen }) => {
+    const project = await l3.project("demo");
     const repository = async (folder: string) => {
       const git = (...args: ReadonlyArray<string>) => runPromise(run("git", args, { cwd: folder }));
       await runPromise(
@@ -53,7 +53,7 @@ test(
           "showcase",
           "--json",
           "--base-dir",
-          T3_HOME,
+          L3_HOME,
         ],
         { cwd: APP_DIR, env: { PATH: process.env.PATH, HOME: process.env.HOME } },
       ).pipe(Effect.flatMap(({ stdout }) => decodeLaunched(stdout))),
@@ -61,7 +61,7 @@ test(
     // Made only now, so the new worktree does not already hold it.
     await repository(`${project}/repo `);
 
-    await t3.open(started);
+    await l3.open(started);
     const details = screen.getByRole("button", "Toggle thread details panel", { exact: true });
     if ((await details.getAttribute("aria-pressed")) !== "true") await details.tap();
     await screen.getByRole("button", "Other repositories...", { exact: true }).tap();
@@ -69,6 +69,6 @@ test(
     await screen.getByRole("button", "Other repositories...", { exact: true }).waitFor();
     await app.screenshot("after-adding-repo");
     const row = screen.getByRole("group", { name: "Repository repo", exact: true });
-    await expect(row.getByText(/^t3\//)).toBeVisible();
+    await expect(row.getByText(/^l3\//)).toBeVisible();
   },
 );

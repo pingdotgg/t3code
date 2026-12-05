@@ -1,4 +1,4 @@
-import { isLocalEditorFileUrl, LOCAL_FILE_LINK_SCHEMES } from "@t3tools/contracts";
+import { isLocalEditorFileUrl, LOCAL_FILE_LINK_SCHEMES } from "@l3tools/contracts";
 import type { Root } from "hast";
 import { defaultSchema, sanitize, type Schema } from "hast-util-sanitize";
 
@@ -8,6 +8,7 @@ import {
   normalizeMarkdownLinkDestination,
   parseMarkdownSandboxFileLink,
 } from "./markdownLinks.ts";
+import { LEGACY_LINK_PROTOCOLS } from "./legacyT3.ts";
 import { THREAD_LINK_PROTOCOL } from "./threadLinks.ts";
 
 type MarkdownImageHastNode = {
@@ -170,7 +171,13 @@ export function rehypePreserveImageSourceMeta() {
   };
 }
 
-const IMAGE_SRC_PROTOCOLS = [...(defaultSchema.protocols?.src ?? []), "file", "t3-context"];
+const IMAGE_SRC_PROTOCOLS = [
+  ...(defaultSchema.protocols?.src ?? []),
+  "file",
+  "l3-context",
+  // Stored messages keep their pre-rename context links.
+  ...LEGACY_LINK_PROTOCOLS.filter((protocol) => protocol.endsWith("-context")),
+];
 const NORMALIZED_HREF_SCHEMES = new Set([...(defaultSchema.protocols?.href ?? []), "file"]);
 
 // The sanitizer compares schemes case-sensitively, so lowercase accepted link schemes first.
@@ -240,9 +247,11 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
       ...(defaultSchema.protocols?.href ?? []),
       "file",
       "sandbox",
-      "t3-citation",
-      "t3-context",
+      "l3-citation",
+      "l3-context",
       THREAD_LINK_PROTOCOL,
+      // Stored messages keep their pre-rename links.
+      ...LEGACY_LINK_PROTOCOLS,
       // Scheme only: the renderer's URL transform checks the rest of the link shape.
       ...LOCAL_FILE_LINK_SCHEMES,
     ],

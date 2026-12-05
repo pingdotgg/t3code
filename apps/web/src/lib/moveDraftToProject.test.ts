@@ -1,6 +1,6 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { scopeProjectRef } from "@l3tools/client-runtime/environment";
+import type { EnvironmentProject } from "@l3tools/client-runtime/state/shell";
+import { EnvironmentId, ProjectId } from "@l3tools/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";

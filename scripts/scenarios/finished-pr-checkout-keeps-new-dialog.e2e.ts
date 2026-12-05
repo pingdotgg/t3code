@@ -2,18 +2,18 @@
 import type {
   GitPreparePullRequestThreadResult,
   GitResolvePullRequestResult,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { expect } from "e2e";
 
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./l3.ts";
 
 test(
   "Finishing a checkout leaves another project's pull request dialog open",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const source = await t3.project("Source");
-    const destination = await t3.project("Destination");
+  async ({ l3, app, browser, screen }) => {
+    const source = await l3.project("Source");
+    const destination = await l3.project("Destination");
     for (const [name, cwd] of [
       ["source", source],
       ["destination", destination],
@@ -22,7 +22,7 @@ test(
         run("git", ["remote", "add", "origin", `https://github.com/example/${name}.git`], { cwd }),
       );
     }
-    const previous = await t3.thread({
+    const previous = await l3.thread({
       project: destination,
       title: "Destination work",
       messages: ["Start"],
@@ -89,7 +89,7 @@ test(
       { source, checkout },
     );
 
-    await t3.open(previous);
+    await l3.open(previous);
     await screen.getByRole("button", "New thread in Destination", { exact: true }).tap();
     const picker = browser.locator("[data-draft-project-trigger]");
     await picker.tap();

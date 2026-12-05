@@ -55,7 +55,7 @@
     "testflight": {
       "extends": "production",
       "env": {
-        "T3CODE_MOBILE_VERSION": "3.0.0"
+        "L3CODE_MOBILE_VERSION": "3.0.0"
       }
     },
     "production": {

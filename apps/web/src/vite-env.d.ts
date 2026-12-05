@@ -1,12 +1,12 @@
 /// <reference types="vite-plus/client" />
 
-import type { DesktopBridge, ThreadId } from "@t3tools/contracts";
+import type { DesktopBridge, ThreadId } from "@l3tools/contracts";
 
 interface ImportMetaEnv {
   readonly VITE_HTTP_URL: string;
   readonly VITE_WS_URL: string;
   readonly VITE_RELEASE_CHANNEL: string;
-  readonly T3CODE_DESKTOP_UPDATE_REPOSITORY: string;
+  readonly L3CODE_DESKTOP_UPDATE_REPOSITORY: string;
   readonly APP_VERSION: string;
 }
 
@@ -18,7 +18,7 @@ declare global {
   interface Window {
     desktopBridge?: DesktopBridge;
     /** Dev builds only, from DevReplayHost. Agents call these from the browser console. */
-    t3dev?: {
+    l3dev?: {
       readonly replayScenarios: () => ReadonlyArray<string>;
       readonly replay: (scenario?: string) => Promise<ThreadId>;
     };

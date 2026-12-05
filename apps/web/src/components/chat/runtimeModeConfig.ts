@@ -1,12 +1,12 @@
 import {
   managedRuntimeModeDenial,
   providerRuntimeModeLimitMessage,
-} from "@t3tools/client-runtime/contract-labels";
+} from "@l3tools/client-runtime/contract-labels";
 import type {
   ManagedPolicySummary,
   ProviderRuntimeModeLimit,
   RuntimeMode,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { msg, type Msg } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import {

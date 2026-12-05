@@ -1,5 +1,5 @@
-import type { OrchestrationV2Run, OrchestrationV2RunStatus, RunId } from "@t3tools/contracts";
-import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import type { OrchestrationV2Run, OrchestrationV2RunStatus, RunId } from "@l3tools/contracts";
+import { latestExecutedRun } from "@l3tools/shared/orchestrationV2ThreadError";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

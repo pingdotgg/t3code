@@ -5,15 +5,15 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@l3tools/contracts";
+import * as HostProcess from "@l3tools/shared/HostProcess";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   invalidateLatestProviderVersion,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+} from "@l3tools/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@l3tools/provider-core/server/ProviderLatestVersions";
+import * as ProviderHost from "@l3tools/provider-core/server/ProviderHost";
+import { makeManagedServerProvider } from "@l3tools/provider-core/server/managedProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";

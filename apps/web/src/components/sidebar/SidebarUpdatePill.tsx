@@ -1,6 +1,6 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
-import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
+import { thrownErrorMessage } from "@l3tools/client-runtime/errors";
+import { managedUpdatesDenial } from "@l3tools/client-runtime/contract-labels";
+import { type DesktopBridge, type DesktopUpdateState } from "@l3tools/contracts";
 import { TriangleAlertIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, useId, useRef, useState } from "react";

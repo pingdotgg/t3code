@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@l3tools/contracts";
 import {
   AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
   type AgentActivityAggregate,
@@ -15,7 +15,7 @@ function row(phase: Row["phase"], status: string): Row {
   return {
     environmentId: "env-1" as EnvironmentId,
     threadId: `thread-${phase}` as ThreadId,
-    projectTitle: "t3code",
+    projectTitle: "l3code",
     threadTitle: `Thread ${phase}`,
     modelTitle: "GPT-5.5",
     phase,
@@ -27,7 +27,7 @@ function row(phase: Row["phase"], status: string): Row {
 
 function aggregate(activities: ReadonlyArray<Row>): AgentActivityAggregate {
   return {
-    title: "T3 Code",
+    title: "L3 Code",
     subtitle: "Agent work in progress",
     activeCount: activities.length,
     updatedAt: "2026-10-18T09:59:00.000Z",

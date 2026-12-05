@@ -13,7 +13,7 @@ import {
   type IssueListResult,
   type IssueRef,
   type IssueScopeRef,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

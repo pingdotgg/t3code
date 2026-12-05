@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@l3tools/shared/HostProcess";
 import {
   OrchestratorMcpRequestSecretInput,
   ProjectId,
@@ -11,10 +11,10 @@ import {
   SecretRef,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
-import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import { defineSecretProvider } from "@t3tools/secret-provider-core/shared/definition";
+} from "@l3tools/contracts";
+import { defineSecretProviderDriver } from "@l3tools/secret-provider-core/server/driver";
+import * as SecretResolver from "@l3tools/secret-provider-core/server/SecretResolver";
+import { defineSecretProvider } from "@l3tools/secret-provider-core/shared/definition";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -390,7 +390,7 @@ it.effect("traces and counts a saved answer without ever recording the value", (
       Effect.map((snapshots) => {
         const found = snapshots.find(
           (snapshot) =>
-            snapshot.id === "t3_secret_refs_consumed_total" &&
+            snapshot.id === "l3_secret_refs_consumed_total" &&
             snapshot.attributes?.result === "used",
         );
         return found?.type === "Counter" ? Number(found.state.count) : 0;

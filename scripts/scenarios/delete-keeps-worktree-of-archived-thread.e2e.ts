@@ -1,14 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { CommandId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { CommandId, ProjectId, ProviderInstanceId, ThreadId } from "@l3tools/contracts";
 import { expect } from "e2e";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { L3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./l3.ts";
 
 const decodeThread = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
@@ -18,7 +18,7 @@ const uuid = Effect.flatMap(SecureRandom.SecureRandom, (random) => random.uuidV4
 /** Starts a second thread in `worktreePath` and archives the first one. */
 const shareThenArchive = Effect.fn("scenario.shareThenArchive")(
   function* (origin: string, archivedThreadId: string, worktreePath: string, model: string) {
-    const client = yield* rpcClient(T3_HOME, origin);
+    const client = yield* rpcClient(L3_HOME, origin);
     const archived = yield* client["orchestration.getThreadProjection"]({
       threadId: ThreadId.make(archivedThreadId),
     });
@@ -45,13 +45,13 @@ const shareThenArchive = Effect.fn("scenario.shareThenArchive")(
 test(
   "Deleting a thread keeps a worktree an archived thread still uses",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ l3, app, screen }) => {
+    const project = await l3.project("demo");
     const git = async (...args: string[]) =>
       (await runPromise(run("git", args, { cwd: project }))).stdout.trim();
     const start = (model: string) =>
       runPromise(
-        makeState(T3_HOME).cli([
+        makeState(L3_HOME).cli([
           "thread",
           "start",
           project,
@@ -93,7 +93,7 @@ test(
       ),
     );
 
-    await t3.open({ threadId: activeThreadId });
+    await l3.open({ threadId: activeThreadId });
     await screen.getByRole("button", "Thread actions for Active thread").tap();
     await screen.getByRole("menuitem", "Delete", { exact: true }).tap();
     const dialog = screen.getByRole("alertdialog");

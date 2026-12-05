@@ -1,6 +1,6 @@
 # L3 Code brand mark
 
-L3 Code is a personal hard fork of T3 Code. Its branding is deliberately unrelated to T3's: no rounded tile, no blue blueprint grid, no heavy sans "T3" letters.
+L3 Code is a personal hard fork of L3 Code. Its branding is deliberately unrelated to L3's: no rounded tile, no blue blueprint grid, no heavy sans "L3" letters.
 
 ![Contact sheet](preview.png)
 

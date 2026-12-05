@@ -7,7 +7,7 @@ import {
   OrchestrationV2ProviderSessionJson,
   StorageCleanupReportEntry,
   trimAsciiWhitespace,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -20,11 +20,12 @@ import type {
   StorageCleanupReport,
   TaskFolder,
   ThreadId,
-} from "@t3tools/contracts";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
-import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
-import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+} from "@l3tools/contracts";
+import { writeFileStringAtomically } from "@l3tools/shared/atomicWrite";
+import { resolveWorktreeCleanup } from "@l3tools/shared/projectSettings";
+import { resolveWorktreeL3Home } from "@l3tools/shared/devHome";
+import { legacyGitRef } from "@l3tools/shared/legacyT3";
+import { makeDrainableWorker } from "@l3tools/shared/DrainableWorker";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
@@ -67,9 +68,9 @@ import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import { isLinkedWorktree, removeLinkedWorktree } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { isNetworkPath } from "@t3tools/shared/path";
+import * as HostProcess from "@l3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@l3tools/shared/nodeSqliteClient";
+import { isNetworkPath } from "@l3tools/shared/path";
 
 const decodeCleanupThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
@@ -326,7 +327,7 @@ export class StorageCleanup extends Context.Service<
     readonly reports: Stream.Stream<StorageCleanupReport | null>;
     readonly drain: Effect.Effect<void>;
   }
->()("t3/storageCleanup") {}
+>()("l3/storageCleanup") {}
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -1049,7 +1050,8 @@ const make = Effect.gen(function* () {
             "--max-count=1",
             "HEAD",
             // Checkpoint refs hold workspace snapshots, not commits a user could lose.
-            "--exclude=refs/t3/*",
+            "--exclude=refs/l3/*",
+            `--exclude=${legacyGitRef("refs/l3/")}*`,
             "--all",
             "--reflog",
             "--not",
@@ -1245,7 +1247,7 @@ const make = Effect.gen(function* () {
     // A git worktree's dev home is seeded from real data, so its threads and any
     // copied settings can point at the developer's real worktrees.
     const isWorktreeDevHome =
-      (yield* resolveWorktreeT3Home(config.baseDir)) === path.resolve(config.baseDir);
+      (yield* resolveWorktreeL3Home(config.baseDir)) === path.resolve(config.baseDir);
     for (const directory of isWorktreeDevHome
       ? [config.worktreesDir]
       : managedWorktreesDirectories(
@@ -2077,7 +2079,7 @@ const make = Effect.gen(function* () {
   ) {
     if (days === null || !(yield* fs.exists(root))) return removed;
     const deletedThreadLogs = rotatedLogs ? yield* deletedThreadProviderLogs(root) : new Set();
-    // A symlinked parent (a linked T3 home) is fine; a symlinked folder is not.
+    // A symlinked parent (a linked L3 home) is fine; a symlinked folder is not.
     const realRoot = yield* fs.realPath(root);
     const realParent = yield* fs.realPath(path.dirname(root));
     if (realRoot !== path.join(realParent, path.basename(root))) return removed;
@@ -2150,8 +2152,8 @@ const make = Effect.gen(function* () {
     const targets = new Map<string, Set<string>>();
     for (const row of rows) {
       // Derive ownership from tombstones, never from absence in this database:
-      // another T3 home can own refs in the same Git repository.
-      const prefixes = [`refs/t3/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
+      // another L3 home can own refs in the same Git repository.
+      const prefixes = [`refs/l3/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
       if (row.scopeId !== null) {
         prefixes.push(
           (yield* checkpointRefForScopeOrdinal({
@@ -2165,7 +2167,12 @@ const make = Effect.gen(function* () {
         if (cwd === null) continue;
         const key = path.resolve(cwd);
         const owned = targets.get(key) ?? new Set<string>();
-        for (const prefix of prefixes) owned.add(prefix);
+        for (const prefix of prefixes) {
+          owned.add(prefix);
+          // Deleted threads may still own checkpoints captured before the rename.
+          const legacy = legacyGitRef(prefix);
+          if (legacy !== null) owned.add(legacy);
+        }
         targets.set(key, owned);
       }
     }
@@ -2199,7 +2206,9 @@ const make = Effect.gen(function* () {
         const patterns =
           prefixes.size <= 64
             ? [...prefixes].map((prefix) => prefix.slice(0, -1))
-            : ["refs/t3/checkpoints/", "refs/t3/orchestration-v2/checkpoints/"];
+            : ["refs/l3/checkpoints/", "refs/l3/orchestration-v2/checkpoints/"].flatMap(
+                (prefix) => [prefix, legacyGitRef(prefix) ?? prefix],
+              );
         const result = yield* git.execute({
           operation: "StorageCleanup.listCheckpointRefs",
           cwd,

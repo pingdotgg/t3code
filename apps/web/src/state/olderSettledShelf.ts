@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentThreadShell } from "@l3tools/client-runtime/state/models";
 import {
   isListedSettledThread,
   settledShelfFrontier,
@@ -7,8 +7,8 @@ import {
   unloadedOlderSettledCount,
   wantedOlderSettledPages,
   type OlderSettledScope,
-} from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+} from "@l3tools/client-runtime/state/threads";
+import type { EnvironmentId, ProjectId } from "@l3tools/contracts";
 import { useEffect, useState } from "react";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -38,7 +38,7 @@ export function useOlderSettledShelf(input: {
   }));
   const shelfKey = JSON.stringify(shelfScopes);
   const shelf = useAtomValue(olderSettledThreads.shelfAtom(shelfScopes));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the requested older settled pages into the thread family registry while shown
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- mounts the requested older settled pages into the thread family registry while shown
   useEffect(() => {
     const releases = (JSON.parse(shelfKey) as typeof shelfScopes).flatMap(({ scope, pages }) =>
       pages === 0
@@ -92,7 +92,7 @@ export function useOlderSettledShelfGrowth(
     visibleCount: shelf.visibleCount,
   });
   const { grow, pages } = shelf;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests more older settled pages when the listed threads cannot fill the visible count
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- requests more older settled pages when the listed threads cannot fill the visible count
   useEffect(() => {
     if (wanted !== pages) grow(wanted);
   }, [wanted, pages, grow]);

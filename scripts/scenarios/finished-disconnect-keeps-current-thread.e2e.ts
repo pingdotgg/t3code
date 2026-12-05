@@ -2,14 +2,14 @@
 import { expect } from "e2e";
 
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
-import { makeState, test, WEB } from "./t3.ts";
+import { makeState, test, WEB } from "./l3.ts";
 
 test(
   "Disconnecting an offline server keeps a thread opened on another server",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const localProject = await t3.project("Local project");
-    const local = await t3.thread({
+  async ({ l3, app, browser, screen }) => {
+    const localProject = await l3.project("Local project");
+    const local = await l3.thread({
       project: localProject,
       title: "Local work",
       messages: ["Resume my notes"],
@@ -49,7 +49,7 @@ test(
         };
       });
 
-      await t3.open("/settings/connections");
+      await l3.open("/settings/connections");
       await screen.getByRole("button", "Add environment").tap();
       const dialog = screen.getByRole("dialog", "Add Environment", { exact: true });
       await dialog.getByPlaceholder("backend.example.com").fill(host);

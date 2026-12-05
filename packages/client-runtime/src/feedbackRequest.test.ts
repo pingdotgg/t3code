@@ -39,7 +39,7 @@ describe("feedback preview", () => {
         {
           turn: 1,
           type: "tool" as const,
-          tool: "t3_thread_read",
+          tool: "l3_thread_read",
           outcome: "error" as const,
           durationMs: 1_500,
         },
@@ -49,7 +49,7 @@ describe("feedback preview", () => {
     expect(
       feedbackPreviewFields({
         kind: "bug",
-        subject: "t3_thread_read",
+        subject: "l3_thread_read",
         expected: "Items.",
         actual: "None.",
         workaround: "",
@@ -58,7 +58,7 @@ describe("feedback preview", () => {
     ).toEqual(["Kind", "About", "Expected", "Happened"]);
     expect(feedbackTraceLines(trace)).toEqual([
       { key: "0", line: "Turn 1 · You · 5 characters", text: "Hello" },
-      { key: "1", line: "Turn 1 · t3_thread_read · error · 1.5 s" },
+      { key: "1", line: "Turn 1 · l3_thread_read · error · 1.5 s" },
       { key: "2", line: "Turn 2 · You · 1 character", text: "y" },
     ]);
     // Text only in turn 4 of 5: the wording reaches back to it, not "the last turn".

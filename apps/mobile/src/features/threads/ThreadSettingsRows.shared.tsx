@@ -101,21 +101,21 @@ export function ModelRowContent(
         <View className="min-w-0 flex-1">
           <View className="flex-row items-center gap-2">
             <Text
-              className="min-w-0 shrink text-base font-t3-medium text-foreground"
+              className="min-w-0 shrink text-base font-l3-medium text-foreground"
               numberOfLines={props.labelNumberOfLines}
             >
               {props.option.label}
             </Text>
             {props.option.isDefault ? (
               <View className="rounded-md bg-subtle-strong px-1.5 py-0.5">
-                <Text className="text-3xs font-t3-bold text-foreground-muted">
+                <Text className="text-3xs font-l3-bold text-foreground-muted">
                   {gt({ context: "badge on the default model" })`Default`}
                 </Text>
               </View>
             ) : null}
             {props.option.isLegacy ? (
               <View className="rounded-md bg-subtle px-1.5 py-0.5">
-                <Text className="text-3xs font-t3-bold text-foreground-muted">
+                <Text className="text-3xs font-l3-bold text-foreground-muted">
                   {gt({ context: "badge on an older model" })`Legacy`}
                 </Text>
               </View>
@@ -202,7 +202,7 @@ export function ChoiceRowContent(props: ChoiceRowProps & RowSelectionProps) {
     >
       {props.leadingSelection}
       <View className={cn("min-w-0 flex-1 gap-0.5", props.disabled && "opacity-50")}>
-        <Text className="text-base font-t3-medium text-foreground">{props.label}</Text>
+        <Text className="text-base font-l3-medium text-foreground">{props.label}</Text>
         {props.description ? (
           <Text className="text-sm leading-5 text-foreground-muted">{props.description}</Text>
         ) : null}

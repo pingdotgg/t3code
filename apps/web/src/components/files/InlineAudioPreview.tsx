@@ -1,4 +1,4 @@
-import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import type { AssetResource, EnvironmentId } from "@l3tools/contracts";
 import { useEffect, useRef, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
@@ -24,7 +24,7 @@ export function InlineAudioPreview(props: {
   const src = visible ? (asset._tag === "Success" ? asset.url : props.src) : undefined;
   const failed = asset._tag === "Failure" || (src !== undefined && failedSrc === src);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- IntersectionObserver defers loading the audio until the element scrolls into view
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- IntersectionObserver defers loading the audio until the element scrolls into view
   useEffect(() => {
     const element = container.current;
     if (!element) return;

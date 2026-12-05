@@ -40,7 +40,7 @@ const writeFirefoxCookieDatabase = Effect.fnUntraced(function* (
   schemaVersion = 15,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-firefox-test-" });
+  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "l3code-firefox-test-" });
   const file = `${directory}/cookies.sqlite`;
   const database = new NodeSqlite.DatabaseSync(file);
   database.exec(`pragma user_version = ${schemaVersion}`);

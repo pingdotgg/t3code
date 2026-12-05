@@ -2,14 +2,14 @@ import {
   type ImprovePromptInput,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   TextGenerationError,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import {
   collectComposerChipSources,
   collectComposerPromptInlineTokens,
   restoreTrailingTokenSpace,
-} from "@t3tools/shared/composerInlineTokens";
-import { markdownMathRanges } from "@t3tools/shared/markdownMath";
-import { resolveDedicatedTextModelSelection } from "@t3tools/shared/serverSettings";
+} from "@l3tools/shared/composerInlineTokens";
+import { markdownMathRanges } from "@l3tools/shared/markdownMath";
+import { resolveDedicatedTextModelSelection } from "@l3tools/shared/serverSettings";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -122,7 +122,7 @@ export class PromptImprovement extends Context.Service<
       input: ImprovePromptInput,
     ) => Effect.Effect<{ readonly prompt: string }, TextGenerationError>;
   }
->()("t3/textGeneration/PromptImprovement") {}
+>()("l3/textGeneration/PromptImprovement") {}
 
 const make = Effect.gen(function* () {
   const settingsService = yield* ServerSettings.ServerSettingsService;
@@ -136,7 +136,7 @@ const make = Effect.gen(function* () {
         const settings = yield* settingsService.getSettings;
         const providers = yield* providerRegistry.getProviders;
         // Providers run in a working directory; rewriting a draft must not read a checkout.
-        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-prompt-improve-" });
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "l3-prompt-improve-" });
         const generated = yield* textGeneration.generateImprovedPrompt({
           cwd,
           prompt: buildPromptImprovementPrompt(input.prompt, yield* random.uuidV4()),

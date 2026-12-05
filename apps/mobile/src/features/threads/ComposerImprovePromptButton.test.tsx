@@ -3,7 +3,7 @@ import {
   type NavigationProp,
   type ParamListBase,
 } from "@react-navigation/native";
-import { EnvironmentId, TextGenerationError } from "@t3tools/contracts";
+import { EnvironmentId, TextGenerationError } from "@l3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { act } from "react";

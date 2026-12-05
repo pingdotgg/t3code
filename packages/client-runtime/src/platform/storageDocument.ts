@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@l3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
@@ -41,7 +41,7 @@ const LegacyCatalogDocument = Schema.Struct({
     Schema.Union([
       Schema.Struct({
         ...BearerConnectionProfile.fields,
-        authorization: Schema.Literal("t3-connect"),
+        authorization: Schema.Literal("l3-connect"),
       }),
       ConnectionProfile,
     ]),

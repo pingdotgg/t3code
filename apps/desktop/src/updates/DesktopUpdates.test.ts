@@ -35,15 +35,15 @@ const semver = requireFromUpdater("semver") as { parse: (version: string) => Run
 
 const releaseTitle = (version: string) =>
   version.includes("-nightly.")
-    ? `T3 Code Nightly ${version} (0123456789ab)`
-    : `T3 Code v${version}`;
+    ? `L3 Code Nightly ${version} (0123456789ab)`
+    : `L3 Code v${version}`;
 
 const releaseFeed = (...versions: ReadonlyArray<string>) =>
   parseXml(
     `<feed xmlns="http://www.w3.org/2005/Atom">${versions
       .map(
         (version) =>
-          `<entry><link rel="alternate" type="text/html" href="https://github.com/pingdotgg/t3code/releases/tag/v${version}"/><title>${releaseTitle(version)}</title><content type="html">&lt;ul&gt;&lt;li&gt;${version} change&lt;/li&gt;&lt;/ul&gt;</content></entry>`,
+          `<entry><link rel="alternate" type="text/html" href="https://github.com/luinbytes/l3code/releases/tag/v${version}"/><title>${releaseTitle(version)}</title><content type="html">&lt;ul&gt;&lt;li&gt;${version} change&lt;/li&gt;&lt;/ul&gt;</content></entry>`,
       )
       .join("")}</feed>`,
   );
@@ -95,8 +95,8 @@ describe("DesktopUpdates", () => {
   );
 
   it.effect("keeps the disabled reason available after configuration", () => {
-    const harness = makeHarness({ env: { T3CODE_DISABLE_AUTO_UPDATE: "true" } });
-    const reason = "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
+    const harness = makeHarness({ env: { L3CODE_DISABLE_AUTO_UPDATE: "true" } });
+    const reason = "Automatic updates are disabled by the L3CODE_DISABLE_AUTO_UPDATE setting.";
 
     return Effect.scoped(
       Effect.gen(function* () {
@@ -670,7 +670,7 @@ describe("DesktopUpdates", () => {
     { name: "failed check", republished: "1.2.4", checkFails: true, recovers: false },
     { name: "no offer", republished: null, checkFails: false, recovers: false },
   ])("recovers a deleted update download only at its version ($name)", (row) => {
-    const preparedFile = "/cache/pending/T3-Code-1.2.5-arm64.zip";
+    const preparedFile = "/cache/pending/L3-Code-1.2.5-arm64.zip";
     let published: string | null = "1.2.5";
     let downloadedVersion: string | null = null;
     let installedVersion: string | null = null;
@@ -691,7 +691,7 @@ describe("DesktopUpdates", () => {
       ),
       // A failed check leaves electron-updater downloading whatever the feed now serves.
       downloadUpdate: Effect.sync(() => {
-        const file = `/cache/pending/T3-Code-${published}-arm64.zip`;
+        const file = `/cache/pending/L3-Code-${published}-arm64.zip`;
         harness.deletedFiles.delete(file);
         downloadedVersion = published;
         harness.emit("update-downloaded", { version: published, downloadedFile: file });
@@ -1150,7 +1150,7 @@ describe("describeUpdateErrorCause", () => {
 });
 
 describe("DesktopUpdates under a managed policy", () => {
-  const message = "Example Corp manages T3 Code updates.";
+  const message = "Example Corp manages L3 Code updates.";
   const managed = (
     policy: Partial<DesktopUpdatePolicy.UpdatePolicy>,
   ): DesktopUpdatePolicy.UpdatePolicy => ({

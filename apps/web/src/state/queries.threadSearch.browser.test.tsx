@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, type OrchestrationV2SearchThreadsResult } from "@t3tools/contracts";
+import { EnvironmentId, type OrchestrationV2SearchThreadsResult } from "@l3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 

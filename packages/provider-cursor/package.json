@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/provider-cursor",
+  "name": "@l3tools/provider-cursor",
   "private": true,
   "type": "module",
   "exports": {
@@ -54,9 +54,9 @@
   },
   "dependencies": {
     "@cursor/sdk": "1.5.4",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@l3tools/contracts": "workspace:*",
+    "@l3tools/provider-core": "workspace:*",
+    "@l3tools/shared": "workspace:*",
     "effect": "catalog:",
     "jsonc-parser": "3.3.1",
     "yaml": "catalog:"
@@ -64,7 +64,7 @@
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
-    "@t3tools/provider-testing": "workspace:*",
+    "@l3tools/provider-testing": "workspace:*",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }

@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/source-control-definitions",
+  "name": "@l3tools/source-control-definitions",
   "private": true,
   "type": "module",
   "exports": {
@@ -12,14 +12,14 @@
     "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {
-    "@t3tools/source-control-azure-devops": "workspace:*",
-    "@t3tools/source-control-bitbucket": "workspace:*",
-    "@t3tools/source-control-core": "workspace:*",
-    "@t3tools/source-control-cursor-origin": "workspace:*",
-    "@t3tools/source-control-forgejo": "workspace:*",
-    "@t3tools/source-control-gitcafe": "workspace:*",
-    "@t3tools/source-control-github": "workspace:*",
-    "@t3tools/source-control-gitlab": "workspace:*",
-    "@t3tools/source-control-tanstack-source": "workspace:*"
+    "@l3tools/source-control-azure-devops": "workspace:*",
+    "@l3tools/source-control-bitbucket": "workspace:*",
+    "@l3tools/source-control-core": "workspace:*",
+    "@l3tools/source-control-cursor-origin": "workspace:*",
+    "@l3tools/source-control-forgejo": "workspace:*",
+    "@l3tools/source-control-gitcafe": "workspace:*",
+    "@l3tools/source-control-github": "workspace:*",
+    "@l3tools/source-control-gitlab": "workspace:*",
+    "@l3tools/source-control-tanstack-source": "workspace:*"
   }
 }

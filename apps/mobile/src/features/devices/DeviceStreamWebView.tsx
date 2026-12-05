@@ -1,5 +1,5 @@
 import { Button } from "../../components/ui/Button";
-import deviceStreamScript from "@t3tools/mobile-device-stream";
+import deviceStreamScript from "@l3tools/mobile-device-stream";
 import {
   useEffectEvent,
   useImperativeHandle,
@@ -8,11 +8,11 @@ import {
   useState,
   type Ref,
 } from "react";
-import { isMarked, type Marked } from "@t3tools/client-runtime/errors";
+import { isMarked, type Marked } from "@l3tools/client-runtime/errors";
 import { msg, useGT } from "gt-react-native";
 import { Platform, View } from "react-native";
 import { WebView } from "react-native-webview";
-import type { DeviceStreamStatus } from "@t3tools/client-runtime/device/stream";
+import type { DeviceStreamStatus } from "@l3tools/client-runtime/device/stream";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
@@ -133,7 +133,7 @@ function DeviceStreamDocumentView({
     failed.current = true;
     clearBootstrapTimer();
     void onInputConnected(false);
-    webView.current?.injectJavaScript("window.T3DeviceStream?.stop(); true;");
+    webView.current?.injectJavaScript("window.L3DeviceStream?.stop(); true;");
     setError(message);
     setStatus("error");
   };
@@ -142,7 +142,7 @@ function DeviceStreamDocumentView({
   );
   const resetInput = useEffectEvent(() => void onInputConnected(false));
   // The stream lives exactly as long as this view.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the bootstrap timeout and stops the WebView device stream when this view unmounts
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- starts the bootstrap timeout and stops the WebView device stream when this view unmounts
   useLayoutEffect(() => {
     active.current = true;
     resetInput();
@@ -152,7 +152,7 @@ function DeviceStreamDocumentView({
       if (bootstrapTimer.current !== null) clearTimeout(bootstrapTimer.current);
       bootstrapTimer.current = null;
       active.current = false;
-      view?.injectJavaScript("window.T3DeviceStream?.stop(); true;");
+      view?.injectJavaScript("window.L3DeviceStream?.stop(); true;");
       resetInput();
     };
   }, []);
@@ -166,7 +166,7 @@ function DeviceStreamDocumentView({
   };
   const command = (button: keyof DeviceStreamRef) => {
     webView.current?.injectJavaScript(
-      `window.T3DeviceStream?.command(${JSON.stringify(button)}); true;`,
+      `window.L3DeviceStream?.command(${JSON.stringify(button)}); true;`,
     );
   };
   useImperativeHandle(ref, () => ({

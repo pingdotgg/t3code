@@ -1,12 +1,12 @@
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
+import { offersLinkedEnvironments } from "@l3tools/client-runtime/link-request";
+import { sessionDeniesScope } from "@l3tools/client-runtime/state/session";
 import {
   AuthOrchestrationOperateScope,
   type AuthSessionState,
   type EnvironmentId,
   type ServerConfig,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { canShareWithGuest } from "../features/threads/guestShareAvailability";

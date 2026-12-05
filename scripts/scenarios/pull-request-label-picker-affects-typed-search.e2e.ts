@@ -3,22 +3,22 @@ import type {
   PullRequestFilterOptions,
   PullRequestListInput,
   PullRequestListResult,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { L3_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./l3.ts";
 
 test(
   "Selecting a label filters pull requests when the search already contains a label",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const workspaceRoot = await t3.project("demo");
+  async ({ l3, app, browser, screen }) => {
+    const workspaceRoot = await l3.project("demo");
     const projectId = await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(L3_HOME, app.baseUrl);
         const item = yield* client["orchestration.subscribeShell"]({}).pipe(Stream.runHead);
         if (item._tag !== "Some" || item.value.kind !== "snapshot") throw new Error("No snapshot");
         const project = item.value.snapshot.projects.find(
@@ -121,7 +121,7 @@ test(
       { projectId },
     );
 
-    await t3.open("/pull-requests");
+    await l3.open("/pull-requests");
     const search = screen.getByRole("searchbox", /Search pull requests/);
     await search.fill("label:bug");
     await search.press("Enter");

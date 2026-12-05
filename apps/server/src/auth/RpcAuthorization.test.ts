@@ -25,7 +25,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
   WS_METHODS,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

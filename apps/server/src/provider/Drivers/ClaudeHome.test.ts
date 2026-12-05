@@ -5,7 +5,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@l3tools/shared/HostProcess";
 
 import {
   claudeLocalSettingsDirectory,
@@ -21,7 +21,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const repo = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-local-" });
+      const repo = yield* fileSystem.makeTempDirectoryScoped({ prefix: "l3-claude-local-" });
       const worktree = path.join(repo, ".claude", "worktrees", "feature\u2028tools");
       const worktreeGitDir = path.join(repo, ".git", "worktrees", "feature\u2028tools");
       yield* fileSystem.makeDirectory(worktree, { recursive: true });
@@ -98,12 +98,12 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
   });
 
   it.effect(
-    "drops the launching Claude session and Electron's run-as-Node flag, and labels processes t3-code unless overridden, without reading settings while turned off",
+    "drops the launching Claude session and Electron's run-as-Node flag, and labels processes l3-code unless overridden, without reading settings while turned off",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
+        const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "l3-claude-home-" });
         const host = {
           CLAUDE_CODE_ENTRYPOINT: "claude-desktop",
           CLAUDECODE: "1",
@@ -121,7 +121,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         expect(
           yield* mergeClaudeProcessEnvironment({ homePath, enabled: true }, undefined, host),
         ).toEqual({
-          CLAUDE_CODE_ENTRYPOINT: "t3-code",
+          CLAUDE_CODE_ENTRYPOINT: "l3-code",
           KEEP: "1",
         });
         expect(

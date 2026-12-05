@@ -10,18 +10,19 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
-} from "@t3tools/shared/orchestrationV2DedupedBodies";
-import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
+} from "@l3tools/shared/orchestrationV2DedupedBodies";
+import { LEGACY_MCP_APP_OUTPUT_KEY } from "@l3tools/shared/legacyT3";
+import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@l3tools/shared/mcpApp";
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
   omitToolOutputImageData,
   toolOutputImages,
-} from "@t3tools/shared/toolOutput";
+} from "@l3tools/shared/toolOutput";
 
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;
@@ -247,8 +248,13 @@ function boundToolOutput(output: unknown): unknown {
   if (typeof output !== "object" || output === null || !("result" in output)) {
     return boundToolResult(output);
   }
+  // Stored outputs keep the key they had before the rename.
   const app =
-    MCP_APP_OUTPUT_KEY in output ? readMcpAppReference(output[MCP_APP_OUTPUT_KEY]) : undefined;
+    MCP_APP_OUTPUT_KEY in output
+      ? readMcpAppReference(output[MCP_APP_OUTPUT_KEY])
+      : LEGACY_MCP_APP_OUTPUT_KEY in output
+        ? readMcpAppReference(output[LEGACY_MCP_APP_OUTPUT_KEY])
+        : undefined;
   if (app === undefined) return boundToolResult(output);
   // The app receives this result, so its image data stays unless it is too large to send.
   const fits = boundDynamicValue(output.result) === output.result;

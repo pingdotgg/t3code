@@ -1,4 +1,4 @@
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { splitsSurrogatePair } from "@l3tools/shared/assistantCitations";
 
 const PREVIEW_LIMIT = 300;
 

@@ -1,4 +1,4 @@
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@l3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { composerTargetKey, DraftId } from "../../composerDraftStore";

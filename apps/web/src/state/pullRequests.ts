@@ -1,8 +1,8 @@
-import { findProjectOnChangeRequestHost } from "@t3tools/client-runtime/change-request-links";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { findProjectOnChangeRequestHost } from "@l3tools/client-runtime/change-request-links";
+import type { EnvironmentProject } from "@l3tools/client-runtime/state/shell";
+import { scopeProjectRef } from "@l3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@l3tools/client-runtime/source-control-clients";
 import {
   applyPullRequestSummaryEdits,
   comparePullRequestSummaries,
@@ -13,7 +13,7 @@ import {
   pullRequestPendingEditsFor,
   pullRequestHostAnswer,
   type PullRequestPendingEdit,
-} from "@t3tools/client-runtime/state/pull-requests";
+} from "@l3tools/client-runtime/state/pull-requests";
 
 export { newestPullRequestSummary };
 import {
@@ -33,12 +33,12 @@ import {
   type PullRequestSummary,
   type RepositoryIdentity,
   type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import {
   resolveThreadPullRequestBadge,
   threadPullRequestKeyOf,
   visibleThreadPullRequests,
-} from "@t3tools/client-runtime/thread-pull-requests";
+} from "@l3tools/client-runtime/thread-pull-requests";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -309,9 +309,9 @@ function snapshotStorage(): Storage | undefined {
 
 type ListAnswerStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 
-const LIST_SCOPE_INDEX_KEY = "t3.pullRequests.listScopes";
-const LIST_SCOPE_KEY_PREFIX = "t3.pullRequests.listScope:";
-const LEGACY_SNAPSHOT_KEY_PREFIX = "t3.pullRequests.list:";
+const LIST_SCOPE_INDEX_KEY = "l3.pullRequests.listScopes";
+const LIST_SCOPE_KEY_PREFIX = "l3.pullRequests.listScope:";
+const LEGACY_SNAPSHOT_KEY_PREFIX = "l3.pullRequests.list:";
 const LIST_ANSWER_MAX_ENTRIES = 99;
 /**
  * A scope holds a page of rows per environment, so only the scopes visited most recently are

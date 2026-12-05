@@ -20,10 +20,10 @@ import {
 import {
   mergeToolCallState,
   parseSessionUpdateEvent,
-} from "@t3tools/provider-acp/server/runtimeModel";
-import { acpToolCallDiffPatch } from "@t3tools/provider-acp/server/adapter";
-import { acpChangedPathsOfToolCall } from "@t3tools/provider-acp/server/clientPolicy";
-import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@t3tools/shared/toolOutput";
+} from "@l3tools/provider-acp/server/runtimeModel";
+import { acpToolCallDiffPatch } from "@l3tools/provider-acp/server/adapter";
+import { acpChangedPathsOfToolCall } from "@l3tools/provider-acp/server/clientPolicy";
+import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@l3tools/shared/toolOutput";
 
 const isSessionNotification = Schema.is(AcpWireSchema.SessionNotification);
 
@@ -798,7 +798,7 @@ describe("Antigravity tool results", () => {
     );
   });
 
-  it("keeps bounded screenshot bytes from T3 MCP tool results", () => {
+  it("keeps bounded screenshot bytes from L3 MCP tool results", () => {
     const png =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
     const tooLarge = "A".repeat(MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH + 4);
@@ -950,7 +950,7 @@ describe("Antigravity served reads", () => {
       },
     }).update;
 
-  it("credits a read T3 served before the agent announced it", () => {
+  it("credits a read L3 served before the agent announced it", () => {
     const reads = makeAntigravityReadRepair();
     reads.attempted("/repo/a.ts", true);
     const announced = reads.repair({
@@ -1016,15 +1016,15 @@ describe("Antigravity served reads", () => {
     });
   });
 
-  it("drops agy's toolSummary from T3 MCP call arguments only", () => {
-    const t3Call = normalizeAntigravityToolCall(
+  it("drops agy's toolSummary from L3 MCP call arguments only", () => {
+    const l3Call = normalizeAntigravityToolCall(
       parseToolUpdate(
         normalizeAntigravitySessionUpdate({
           sessionId: "session-1",
           update: {
             sessionUpdate: "tool_call",
-            toolCallId: "call_t3_send",
-            title: "Run mcp_t3-code_send_to_user",
+            toolCallId: "call_l3_send",
+            title: "Run mcp_l3-code_send_to_user",
             kind: "other",
             status: "in_progress",
             rawInput: { message: "Hello", toolSummary: "Send greeting" },
@@ -1032,16 +1032,16 @@ describe("Antigravity served reads", () => {
         }),
       ).toolCall,
     );
-    expect(t3Call.data.rawInput).toEqual({ message: "Hello" });
+    expect(l3Call.data.rawInput).toEqual({ message: "Hello" });
 
-    const proxiedT3Call = normalizeAntigravityToolCall(
+    const proxiedL3Call = normalizeAntigravityToolCall(
       parseToolUpdate(
         normalizeAntigravitySessionUpdate({
           sessionId: "session-1",
           update: {
             sessionUpdate: "tool_call",
-            toolCallId: "call_t3_proxy_send",
-            title: "Run mcp_t3-code_tool_call",
+            toolCallId: "call_l3_proxy_send",
+            title: "Run mcp_l3-code_tool_call",
             kind: "other",
             status: "in_progress",
             rawInput: {
@@ -1053,23 +1053,23 @@ describe("Antigravity served reads", () => {
         }),
       ).toolCall,
     );
-    expect(proxiedT3Call.data.rawInput).toEqual({
+    expect(proxiedL3Call.data.rawInput).toEqual({
       name: "send_to_user",
       arguments: { message: "Hello" },
     });
 
-    const callMcpProxiedT3Call = normalizeAntigravityToolCall(
+    const callMcpProxiedL3Call = normalizeAntigravityToolCall(
       parseToolUpdate(
         normalizeAntigravitySessionUpdate({
           sessionId: "session-1",
           update: {
             sessionUpdate: "tool_call",
-            toolCallId: "call_t3_call_mcp_proxy_send",
+            toolCallId: "call_l3_call_mcp_proxy_send",
             title: "MCP Tool tool_call",
             kind: "execute",
             status: "in_progress",
             rawInput: {
-              ServerName: "t3-code",
+              ServerName: "l3-code",
               ToolName: "tool_call",
               Arguments: {
                 name: "send_to_user",
@@ -1081,8 +1081,8 @@ describe("Antigravity served reads", () => {
         }),
       ).toolCall,
     );
-    expect(callMcpProxiedT3Call.data.rawInput).toEqual({
-      ServerName: "t3-code",
+    expect(callMcpProxiedL3Call.data.rawInput).toEqual({
+      ServerName: "l3-code",
       ToolName: "tool_call",
       Arguments: {
         name: "send_to_user",

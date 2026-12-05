@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { DEFAULT_TERMINAL_ID, TerminalOpenInput } from "@t3tools/contracts";
+import { DEFAULT_TERMINAL_ID, TerminalOpenInput } from "@l3tools/contracts";
 import * as Schema from "effect/Schema";
 import { mFallback } from "gt-i18n";
 import type { M } from "gt-i18n";

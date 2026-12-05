@@ -1,10 +1,10 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@l3tools/client-runtime/errors";
 import {
   promptImprovementFailureDetail,
   watchPromptImprovement,
-} from "@t3tools/client-runtime/prompt-improvement";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+} from "@l3tools/client-runtime/prompt-improvement";
+import { squashAtomCommandFailure } from "@l3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@l3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useFocusEffect } from "@react-navigation/native";

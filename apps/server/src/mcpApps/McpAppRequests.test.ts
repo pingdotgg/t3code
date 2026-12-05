@@ -7,7 +7,7 @@ import {
   type McpAppRequestError,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -15,7 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@l3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
@@ -173,7 +173,7 @@ describe("McpAppRequests", () => {
           annotations: { readOnlyHint: true },
         },
       });
-    }).pipe(Effect.provide(makeLayer({ item: appItem({ t3McpApp: app }), mcpApps }))),
+    }).pipe(Effect.provide(makeLayer({ item: appItem({ l3McpApp: app }), mcpApps }))),
   );
 
   it.effect("refuses tools hidden from apps or missing from the server", () =>
@@ -187,7 +187,7 @@ describe("McpAppRequests", () => {
         );
       }
       assert.equal(calls.length, before);
-    }).pipe(Effect.provide(makeLayer({ item: appItem({ t3McpApp: app }), mcpApps }))),
+    }).pipe(Effect.provide(makeLayer({ item: appItem({ l3McpApp: app }), mcpApps }))),
   );
 
   it.effect("reports a provider whose process has stopped as a stopped session", () =>
@@ -200,7 +200,7 @@ describe("McpAppRequests", () => {
     }).pipe(
       Effect.provide(
         makeLayer({
-          item: appItem({ t3McpApp: app }),
+          item: appItem({ l3McpApp: app }),
           mcpApps: {
             ...mcpApps,
             readResource: () =>
@@ -250,7 +250,7 @@ describe("McpAppRequests", () => {
       );
       yield* requests.updateModelContext(own);
       assert.isFalse(storedContext.has(`${threadId}/${itemId}`));
-    }).pipe(Effect.provide(makeLayer({ item: appItem({ t3McpApp: app }), live: false }))),
+    }).pipe(Effect.provide(makeLayer({ item: appItem({ l3McpApp: app }), live: false }))),
   );
 
   it.effect("stores a fork's model context under the fork, and refuses unrelated threads", () =>
@@ -283,6 +283,6 @@ describe("McpAppRequests", () => {
         content,
       });
       assert.isTrue(storedContext.has(`${deepForkId(70)}/${itemId}`));
-    }).pipe(Effect.provide(makeLayer({ item: appItem({ t3McpApp: app }), live: false }))),
+    }).pipe(Effect.provide(makeLayer({ item: appItem({ l3McpApp: app }), live: false }))),
   );
 });

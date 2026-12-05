@@ -1,17 +1,17 @@
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import { writeFakeCli } from "@l3tools/provider-testing/fakeCli";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { L3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./l3.ts";
 
 test(
   "Committing on a new branch keeps the starting branch as its base",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ l3, app, screen }) => {
+    const project = await l3.project("demo");
     const git = (...args: string[]) => runPromise(run("git", args, { cwd: project }));
     await git("config", "user.name", "Scenario");
     await git("config", "user.email", "scenario@example.invalid");
@@ -20,24 +20,24 @@ test(
     await git("switch", "main");
 
     const input = { project, title: "Commit work", messages: ["Start"] };
-    const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
+    const thread = await l3.thread({ ...input, model: "default" }).catch((error: unknown) => {
       if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
         throw error;
       }
-      return t3.thread(input);
+      return l3.thread(input);
     });
     await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) =>
         fs.writeFileString(`${project}/README.md`, "A local edit\n"),
       ),
     );
-    await t3.open(thread);
+    await l3.open(thread);
     await screen.getByRole("button", "Git action options").tap();
     await screen.getByRole("menuitem", "Commit", { exact: true }).tap();
     await screen.getByPlaceholder("Leave empty to auto-generate").fill("Add local notes");
 
     const shim = writeFakeCli({
-      directory: `${T3_HOME}/bin`,
+      directory: `${L3_HOME}/bin`,
       name: "git",
       source: `
         import { spawnSync } from "node:child_process";

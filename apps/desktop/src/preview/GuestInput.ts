@@ -35,7 +35,7 @@ const FOCUSED_CROSS_SITE_FRAME = `(() => {
 const EDITING_COMMANDS = new Set(["selectAll", "undo", "redo"]);
 
 /** The queued key's keydown watch, read once its key events have reached the page. */
-const KEY_DOWN = "globalThis.__t3PreviewKeyDown";
+const KEY_DOWN = "globalThis.__l3PreviewKeyDown";
 
 const editingCommands = (params: Record<string, unknown>) =>
   Array.isArray(params["commands"])
@@ -115,7 +115,7 @@ const evaluate = async (debuggee: Electron.Debugger, expression: string) => {
 };
 
 /** Host focus shared by the presses in flight in one window, so a later press keeps the field an earlier one saved. */
-const HOST_FOCUS = "globalThis.__t3PreviewFocus";
+const HOST_FOCUS = "globalThis.__l3PreviewFocus";
 
 /** A CDP pointer press focuses the guest's native view even with focus emulation enabled. */
 const sendPointerPress = async (

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { TextGenerationError } from "@t3tools/contracts";
+import { TextGenerationError } from "@l3tools/contracts";
 
 import { promptImprovementFailureDetail, watchPromptImprovement } from "./promptImprovement.ts";
 

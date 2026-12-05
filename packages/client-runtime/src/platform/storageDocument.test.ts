@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@l3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -279,7 +279,7 @@ describe("ConnectionCatalogDocument", () => {
       ],
       profiles: [
         BEARER_PROFILE,
-        { ...BEARER_PROFILE, connectionId: learnedId, learned: true, authorization: "t3-connect" },
+        { ...BEARER_PROFILE, connectionId: learnedId, learned: true, authorization: "l3-connect" },
       ],
       credentials: [
         { connectionId: BEARER_TARGET.connectionId, credential: BEARER_CREDENTIAL },

@@ -1,21 +1,21 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@l3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { L3_HOME } from "../e2e.config.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./l3.ts";
 
 test(
   "Opening a failed worktree thread shows checkout details",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("failed-checkout", {
-      "t3.json": JSON.stringify({ worktreeSparsePatternsPath: "missing-patterns.txt" }),
+  async ({ l3, app, browser, screen }) => {
+    const project = await l3.project("failed-checkout", {
+      "l3.json": JSON.stringify({ worktreeSparsePatternsPath: "missing-patterns.txt" }),
     });
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(L3_HOME, app.baseUrl);
         yield* client.subscribeServerConfig({}).pipe(
           Stream.filter((event) => {
             const providers =
@@ -35,7 +35,7 @@ test(
       }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
     );
     const { stdout } = await runPromise(
-      makeState(T3_HOME).cli(
+      makeState(L3_HOME).cli(
         [
           "thread",
           "start",
@@ -56,7 +56,7 @@ test(
     const thread = JSON.parse(stdout) as { threadId: string };
     const snapshot = await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(L3_HOME, app.baseUrl);
         return yield* client
           .subscribeWorktreeSetup({ threadId: ThreadId.make(thread.threadId) })
           .pipe(Stream.runHead);
@@ -67,9 +67,9 @@ test(
       snapshot.value?.phase !== "failed" ||
       snapshot.value.worktreePath !== null
     ) {
-      throw new Error("The checkout did not fail before T3 recorded a worktree");
+      throw new Error("The checkout did not fail before L3 recorded a worktree");
     }
-    await t3.open(thread);
+    await l3.open(thread);
     await screen.getByRole("button", "Retry", { exact: true }).waitFor();
     await app.screenshot("checkout-failure-on-open");
     await expect(

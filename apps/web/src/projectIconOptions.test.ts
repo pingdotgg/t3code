@@ -23,7 +23,7 @@ describe("projectIconOptions", () => {
   it("allows monograms of at most two characters", () => {
     for (const [text, valid] of [
       ["T", true],
-      ["T3", true],
+      ["L3", true],
       ["E\u0301E\u0301", true],
       ["\u1A20\u1A60\u1A20A", true],
       ["\u1A20\u1A60\u1A20AB", false],

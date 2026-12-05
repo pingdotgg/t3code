@@ -17,4 +17,4 @@ export const RECORDING_CONTROLLER_CHANNEL = "preview:recording-controller";
 export const THUMB_PRESS_CHANNEL = "preview:thumb-press";
 export const ANNOTATION_VOICE_EVENT_CHANNEL = "preview:annotation-voice-event";
 export const ANNOTATION_VOICE_STATE_CHANNEL = "preview:annotation-voice-state";
-export const PRIMARY_PASTE_DISABLED_ARGUMENT = "--t3code-preview-primary-paste-disabled";
+export const PRIMARY_PASTE_DISABLED_ARGUMENT = "--l3code-preview-primary-paste-disabled";

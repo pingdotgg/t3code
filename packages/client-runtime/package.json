@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/client-runtime",
+  "name": "@l3tools/client-runtime",
   "private": true,
   "type": "module",
   "exports": {
@@ -231,9 +231,9 @@
       "types": "./src/voice-input/index.ts",
       "default": "./src/voice-input/index.ts"
     },
-    "./t3ToolSummary": {
-      "types": "./src/t3ToolSummary.ts",
-      "default": "./src/t3ToolSummary.ts"
+    "./l3ToolSummary": {
+      "types": "./src/l3ToolSummary.ts",
+      "default": "./src/l3ToolSummary.ts"
     },
     "./state/revisionedQuery": {
       "types": "./src/state/revisionedQuery.ts",
@@ -689,21 +689,21 @@
     "test": "vp test run"
   },
   "dependencies": {
+    "@l3tools/contracts": "workspace:*",
+    "@l3tools/issue-tracker-linear": "workspace:*",
+    "@l3tools/provider-acp-registry": "workspace:*",
+    "@l3tools/provider-core": "workspace:*",
+    "@l3tools/provider-cursor": "workspace:*",
+    "@l3tools/provider-fx": "workspace:*",
+    "@l3tools/provider-kiro": "workspace:*",
+    "@l3tools/provider-muse": "workspace:*",
+    "@l3tools/provider-opencode": "workspace:*",
+    "@l3tools/provider-pi": "workspace:*",
+    "@l3tools/secret-provider-definitions": "workspace:*",
+    "@l3tools/shared": "workspace:*",
+    "@l3tools/source-control-core": "workspace:*",
+    "@l3tools/source-control-definitions": "workspace:*",
     "@pierre/diffs": "catalog:",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/issue-tracker-linear": "workspace:*",
-    "@t3tools/provider-acp-registry": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/provider-cursor": "workspace:*",
-    "@t3tools/provider-fx": "workspace:*",
-    "@t3tools/provider-kiro": "workspace:*",
-    "@t3tools/provider-muse": "workspace:*",
-    "@t3tools/provider-opencode": "workspace:*",
-    "@t3tools/provider-pi": "workspace:*",
-    "@t3tools/secret-provider-definitions": "workspace:*",
-    "@t3tools/shared": "workspace:*",
-    "@t3tools/source-control-core": "workspace:*",
-    "@t3tools/source-control-definitions": "workspace:*",
     "@zip.js/zip.js": "2.25.0",
     "effect": "catalog:",
     "gt-i18n": "2.0.0-samsara.15",

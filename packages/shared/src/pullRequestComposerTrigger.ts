@@ -4,7 +4,7 @@ import type {
   PullRequestFilterOptions,
   PullRequestReferenceCandidate,
   PullRequestReferenceSigil,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 
 import { replaceTextRange } from "./composerTrigger.ts";
 

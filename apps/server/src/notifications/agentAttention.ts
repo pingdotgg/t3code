@@ -3,20 +3,20 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2TurnItem,
   Project,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import {
   type AgentAwarenessState,
   type SubagentRequestAwareness,
   projectThreadAwarenessV2,
   turnItemCanChangeUserWait,
-} from "@t3tools/shared/agentAwareness";
-import { turnItemUpdateCanEndBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@l3tools/shared/agentAwareness";
+import { turnItemUpdateCanEndBackgroundWork } from "@l3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 
-// Where the server decides an agent needs the user's attention. It used to feed the T3 Connect
+// Where the server decides an agent needs the user's attention. It used to feed the L3 Connect
 // relay. A device notifier subscribes to `ThreadManagementService.streamDomainEvents`, keeps
 // events `affectsAgentAttention` accepts, and pushes `resolveAgentAttention` when its
 // `agentAttentionIdentity` changes. Start it beside the effect worker in serverRuntimeStartup.

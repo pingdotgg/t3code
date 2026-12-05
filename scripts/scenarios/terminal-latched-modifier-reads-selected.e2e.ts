@@ -1,23 +1,23 @@
 import { expect } from "e2e";
 
 import { MOBILE } from "../e2e.config.ts";
-import { environmentId, runPromise } from "./t3.ts";
-import { IOS, test } from "./t3-mobile.ts";
+import { environmentId, runPromise } from "./l3.ts";
+import { IOS, test } from "./l3-mobile.ts";
 
 test(
   "A latched terminal ctrl key reads as selected to iOS accessibility",
   IOS,
-  async ({ t3, app, screen, device }) => {
-    const project = await t3.project("demo");
-    const { threadId } = await t3.thread({ project, title: "Latched keys", messages: ["hello"] });
-    await t3.open();
+  async ({ l3, app, screen, device }) => {
+    const project = await l3.project("demo");
+    const { threadId } = await l3.thread({ project, title: "Latched keys", messages: ["hello"] });
+    await l3.open();
     await screen.getByText("Latched keys", { exact: false }).first().waitFor({ timeout: 120_000 });
 
     const environment = await runPromise(
       environmentId(`http://${MOBILE.host}:${MOBILE.serverPort}`),
     );
-    await device.openLink(`t3code-dev://threads/${environment}/${threadId}/terminal`, {
-      app: "com.t3tools.t3code.dev",
+    await device.openLink(`l3code-dev://threads/${environment}/${threadId}/terminal`, {
+      app: "com.l3tools.l3code.dev",
     });
     await device.alert("accept").catch(() => {});
 

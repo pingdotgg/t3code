@@ -1,4 +1,4 @@
-import type { SnapShotAccessibilityNode, SnapShotSource } from "@t3tools/contracts";
+import type { SnapShotAccessibilityNode, SnapShotSource } from "@l3tools/contracts";
 
 export function resizeSnapShotSource(
   source: SnapShotSource,

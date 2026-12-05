@@ -3,7 +3,7 @@ import type {
   ProviderInstanceId,
   ResolvedMcpServer,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import type * as Effect from "effect/Effect";
 
 /**
@@ -12,7 +12,7 @@ import type * as Effect from "effect/Effect";
  * keeps a fixed core set plus `tool_search` (with schemas) and `tool_call` (for clients that
  * freeze their toolbox per turn).
  */
-export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
+export const MCP_TOOL_EXPOSURE_HEADER = "l3-tool-exposure";
 
 export type McpToolExposureMode = "deferred" | "deferred-proxy";
 
@@ -25,7 +25,7 @@ export function parseMcpToolExposureMode(
 
 /**
  * The user's tools for one thread, resolved from settings and the thread's overrides when the
- * session is prepared. Adapters add the servers next to `t3-code` and hide
+ * session is prepared. Adapters add the servers next to `l3-code` and hide
  * the skills where their provider can.
  */
 export interface McpProviderSessionTools {

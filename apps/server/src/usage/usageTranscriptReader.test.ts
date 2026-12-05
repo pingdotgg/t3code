@@ -8,8 +8,8 @@ import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest";
-import { totalTokens, type TranscriptUsageFormat } from "@t3tools/provider-core/server/usage";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { totalTokens, type TranscriptUsageFormat } from "@l3tools/provider-core/server/usage";
+import * as HostProcess from "@l3tools/shared/HostProcess";
 import * as Schema from "effect/Schema";
 
 import { TEST_FORMATS } from "./usageTestFormats.ts";

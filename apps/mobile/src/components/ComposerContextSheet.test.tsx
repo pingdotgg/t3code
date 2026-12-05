@@ -1,7 +1,7 @@
 import { act, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
-import { ComposerContextId, EnvironmentId, type ComposerContextRecord } from "@t3tools/contracts";
+import { ComposerContextId, EnvironmentId, type ComposerContextRecord } from "@l3tools/contracts";
 
 import type { FilePreviewModalProps, FilePreviewViewerProps } from "./ui/FilePreviewModal.types";
 
@@ -50,7 +50,7 @@ vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => (
   useAppearancePreferences: () => ({ themeId: "default", themeAppearance: "dark" }),
 }));
 vi.mock("../features/terminal/terminalTheme", () => ({ getMobileTerminalTheme: () => ({}) }));
-vi.mock("@t3tools/client-runtime/source-control-clients", () => ({
+vi.mock("@l3tools/client-runtime/source-control-clients", () => ({
   sourceControlClients: { findByChangeRequestUrl: () => undefined, get: () => ({}) },
 }));
 vi.mock("../lib/changeRequestTerm", () => ({ changeRequestTermKind: () => "pull-request" }));

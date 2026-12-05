@@ -1,4 +1,4 @@
-// Agent steps in a linked environment: the same three operations, as that environment's T3 tools.
+// Agent steps in a linked environment: the same three operations, as that environment's L3 tools.
 import {
   type EnvironmentId,
   OrchestratorMcpFailure,
@@ -6,12 +6,12 @@ import {
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import {
   fileBasename,
   isWindowsDrivePath,
   normalizeProjectPathForComparison,
-} from "@t3tools/shared/path";
+} from "@l3tools/shared/path";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -35,7 +35,7 @@ import {
 // only ceiling on what it starts there is the access the link was paired with.
 const LIMITS = { runtimeMode: "full-access", interactionMode: "default" } as const;
 
-// T3 Connect's edge drops a request that is idle for about 100 s, so a wait goes out in pieces.
+// L3 Connect's edge drops a request that is idle for about 100 s, so a wait goes out in pieces.
 const WAIT_PIECE = Duration.seconds(50);
 
 /** The link is gone or the thread is: asking again cannot help. */
@@ -95,11 +95,11 @@ export const make = Effect.gen(function* () {
     const target = normalizeProjectPathForComparison(path);
     let cursor: number | null = 0;
     while (cursor !== null) {
-      const page: Schema.Schema.Type<typeof ProjectToolkit.tools.t3_project_list.successSchema> =
+      const page: Schema.Schema.Type<typeof ProjectToolkit.tools.l3_project_list.successSchema> =
         yield* call(
           environment,
-          "t3_project_list",
-          ProjectToolkit.tools.t3_project_list.successSchema,
+          "l3_project_list",
+          ProjectToolkit.tools.l3_project_list.successSchema,
           { cursor, limit: 100 },
         );
       const found = page.projects.find(
@@ -127,8 +127,8 @@ export const make = Effect.gen(function* () {
       : (path.split("/").findLast((part) => part.length > 0) ?? path);
     const created = yield* call(
       environment,
-      "t3_project_create",
-      ProjectToolkit.tools.t3_project_create.successSchema,
+      "l3_project_create",
+      ProjectToolkit.tools.l3_project_create.successSchema,
       { title, workspaceRoot: path },
     ).pipe(Effect.result);
     if (Result.isSuccess(created)) return created.success.id;
@@ -143,7 +143,7 @@ export const make = Effect.gen(function* () {
     let last: OrchestratorMcpThreadReadResult["items"][number] | undefined;
     let cursor: { beforePosition?: number; afterPosition?: number } = {};
     while (true) {
-      const read = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
+      const read = yield* call(environment, "l3_thread_read", OrchestratorMcpThreadReadResult, {
         threadId: turn.threadId,
         view: "messages",
         limit: 100,
@@ -173,7 +173,7 @@ export const make = Effect.gen(function* () {
     let text = last.text ?? "";
     let textOffset = last.textTruncated ? (last.nextTextOffset ?? null) : null;
     while (textOffset !== null) {
-      const rest = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
+      const rest = yield* call(environment, "l3_thread_read", OrchestratorMcpThreadReadResult, {
         threadId: turn.threadId,
         itemId: last.itemId,
         textOffset,
@@ -203,7 +203,7 @@ export const make = Effect.gen(function* () {
       input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };
     if (input.thread !== undefined) {
       if (input.launch !== undefined) return yield* launchOnContinue;
-      const sent = yield* call(environment, "t3_thread_send", OrchestratorMcpThreadSendResult, {
+      const sent = yield* call(environment, "l3_thread_send", OrchestratorMcpThreadSendResult, {
         threadId: input.thread,
         message: input.prompt,
         mode: "queue",
@@ -222,8 +222,8 @@ export const make = Effect.gen(function* () {
       : input.project;
     const launched = yield* call(
       environment,
-      "t3_thread_launch",
-      ProjectToolkit.tools.t3_thread_launch.successSchema,
+      "l3_thread_launch",
+      ProjectToolkit.tools.l3_thread_launch.successSchema,
       {
         projectId,
         title: input.title,
@@ -268,7 +268,7 @@ export const make = Effect.gen(function* () {
       let counted = turnId;
       while (true) {
         const piece = Math.min(left, Duration.toMillis(WAIT_PIECE));
-        const waited = yield* call(environment, "t3_thread_wait", OrchestratorMcpThreadWaitResult, {
+        const waited = yield* call(environment, "l3_thread_wait", OrchestratorMcpThreadWaitResult, {
           threadId: turn.threadId,
           runId: turnId,
           untilOutput: true,
@@ -279,7 +279,7 @@ export const make = Effect.gen(function* () {
         if (!waited.timedOut) return Option.none<Schema.Json>();
         left -= piece;
         if (left > 0) continue;
-        const read = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
+        const read = yield* call(environment, "l3_thread_read", OrchestratorMcpThreadReadResult, {
           threadId: turn.threadId,
           limit: 1,
           runLimit: 1,
@@ -292,7 +292,7 @@ export const make = Effect.gen(function* () {
       }
     });
     while (true) {
-      const waited = yield* call(environment, "t3_thread_wait", OrchestratorMcpThreadWaitResult, {
+      const waited = yield* call(environment, "l3_thread_wait", OrchestratorMcpThreadWaitResult, {
         threadId: turn.threadId,
         runId: turn.turnId,
         timeoutMs: Duration.toMillis(WAIT_PIECE),
@@ -300,7 +300,7 @@ export const make = Effect.gen(function* () {
       if (waited.timedOut) continue;
       // The wait follows restart continuations, so the run it names may be a later one.
       const turnId = waited.runId ?? turn.turnId;
-      const read = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
+      const read = yield* call(environment, "l3_thread_read", OrchestratorMcpThreadReadResult, {
         threadId: turn.threadId,
         limit: 1,
         runLimit: 50,
@@ -342,7 +342,7 @@ export const make = Effect.gen(function* () {
     runId?: string,
     options?: Parameters<Service["interrupt"]>[1],
   ) => {
-    const tool = "t3_thread_interrupt";
+    const tool = "l3_thread_interrupt";
     const request = callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
       threadId,
       ...(runId === undefined ? {} : { runId }),

@@ -35,8 +35,8 @@ vi.mock("expo-file-system", () => ({
 }));
 vi.mock("../../lib/atomic-file", () => ({ writeFileAtomically: mocks.write }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: mocks.uuid }));
-vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
-  const runtime = await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>();
+vi.mock("@l3tools/client-runtime/state/runtime", async (importOriginal) => {
+  const runtime = await importOriginal<typeof import("@l3tools/client-runtime/state/runtime")>();
   return {
     ...runtime,
     // Save gives the press handler no promise, so the test awaits the one save awaits.

@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@l3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import * as entities from "~/state/entities";

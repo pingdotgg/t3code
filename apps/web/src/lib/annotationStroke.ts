@@ -1,4 +1,4 @@
-import type { PreviewAnnotationPoint, PreviewAnnotationRect } from "@t3tools/contracts";
+import type { PreviewAnnotationPoint, PreviewAnnotationRect } from "@l3tools/contracts";
 
 // Same geometry as apps/desktop/src/preview/AnnotationStroke.ts: the preview preload bundle
 // must stay self-contained, so the browser Draw tool keeps its own copy.

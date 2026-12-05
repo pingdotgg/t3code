@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@l3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Nodes } from "mdast";
@@ -6,10 +6,13 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified, type Processor } from "unified";
 
-export const THREAD_LINK_PROTOCOL = "t3-thread";
+import { fromLegacyLink } from "./legacyT3.ts";
+
+export const THREAD_LINK_PROTOCOL = "l3-thread";
 const V1_PREFIX = `${THREAD_LINK_PROTOCOL}://v1/`;
 const V2_PREFIX = `${THREAD_LINK_PROTOCOL}://v2/`;
-const THREAD_HREF = String.raw`t3-thread:\/\/v[12]\/`;
+// [tl]3: also reads links stored before the rename (see legacyT3.ts).
+const THREAD_HREF = String.raw`[tl]3-thread:\/\/v[12]\/`;
 const BARE_SEGMENT = String.raw`[\w%:+-]+(?:\.+[\w%:+-]+)*`;
 const BARE_THREAD_ID = String.raw`${BARE_SEGMENT}(?:\/+${BARE_SEGMENT})*`;
 // Unescaped brackets end a label, so consecutive unclosed brackets cannot restart a long scan.
@@ -213,7 +216,8 @@ function parseEscapedThreadLink(href: string): ThreadLink | null {
   }
 }
 
-export function parseThreadLinkHref(href: string): ThreadLink | null {
+export function parseThreadLinkHref(storedHref: string): ThreadLink | null {
+  const href = fromLegacyLink(storedHref);
   if (href.startsWith(ESCAPED_V2_PREFIX)) return parseEscapedThreadLink(href);
   if (href.startsWith(V1_PREFIX)) {
     const threadId = Option.getOrNull(decodeThreadId(href.slice(V1_PREFIX.length)));
@@ -296,7 +300,7 @@ export function formatThreadLink(ref: ThreadLink, label?: string): string {
 }
 
 export function hasThreadLinks(markdown: string): boolean {
-  return markdown.includes(`${THREAD_LINK_PROTOCOL}://v`);
+  return /[tl]3-thread:\/\/v/.test(markdown);
 }
 
 /** Every thread the markdown's links can name, so their titles are keyed reads. */

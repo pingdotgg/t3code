@@ -1,15 +1,15 @@
 import {
   parseGitRemoteHost,
   unknownRemoteProvider,
-} from "@t3tools/source-control-core/shared/definition";
+} from "@l3tools/source-control-core/shared/definition";
 import {
   probeSourceControlProvider,
   refineUnknownRemoteProvider,
-} from "@t3tools/source-control-core/server/discovery";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
-import { processOutput } from "@t3tools/source-control-testing/TestSourceControlHost";
-import { VcsProcessSpawnError } from "@t3tools/contracts";
+} from "@l3tools/source-control-core/server/discovery";
+import * as HostProcess from "@l3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@l3tools/shared/shell";
+import { processOutput } from "@l3tools/source-control-testing/TestSourceControlHost";
+import { VcsProcessSpawnError } from "@l3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

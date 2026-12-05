@@ -1,15 +1,15 @@
 import * as NodeNet from "node:net";
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
-import { ThreadId } from "@t3tools/contracts";
+import { writeFakeCli } from "@l3tools/provider-testing/fakeCli";
+import { ThreadId } from "@l3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { L3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./l3.ts";
 
 const decodeThread = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ threadId: ThreadId })),
@@ -18,8 +18,8 @@ const decodeThread = Schema.decodeUnknownSync(
 test(
   "Continuing after stopping a recovery checkout hook initializes its submodule",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ l3, app, screen }) => {
+    const project = await l3.project("demo");
     const dependency = `${project}/../dependency`;
     const fs = await runPromise(FileSystem.FileSystem);
     const git = (cwd: string, ...args: string[]) => runPromise(run("git", args, { cwd }));
@@ -31,10 +31,10 @@ test(
     await git(dependency, ...author, "commit", "-m", "Dependency");
     await git(project, "-c", "protocol.file.allow=always", "submodule", "add", dependency, "dep");
     await git(project, ...author, "commit", "-m", "Add dependency");
-    const { cli } = makeState(T3_HOME);
+    const { cli } = makeState(L3_HOME);
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(L3_HOME, app.baseUrl);
         yield* client.subscribeServerConfig({}).pipe(
           Stream.filter((event) => {
             const providers =
@@ -72,7 +72,7 @@ test(
     const thread = decodeThread(started.stdout);
     const worktreePath = await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(L3_HOME, app.baseUrl);
         const { thread: projection } = yield* client["orchestration.getThreadProjection"](thread);
         if (!projection.worktreePath) throw new Error("The thread has no linked worktree");
         return projection.worktreePath;
@@ -112,7 +112,7 @@ test(
         connect(${address.port}, "127.0.0.1").resume();`,
     });
     const wrapper = writeFakeCli({
-      directory: `${T3_HOME}/bin`,
+      directory: `${L3_HOME}/bin`,
       name: "git",
       source: `
         import { spawnSync } from "node:child_process";
@@ -123,7 +123,7 @@ test(
       `,
     });
     try {
-      await t3.open(thread);
+      await l3.open(thread);
       const composer = screen.getByRole("textbox");
       await composer.fill("Continue here");
       await composer.press("Enter");

@@ -1,10 +1,10 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { errorDisplayMessage } from "@l3tools/client-runtime/errors";
+import { scopeProjectRef } from "@l3tools/client-runtime/environment";
+import { threadCanStartHandoff } from "@l3tools/client-runtime/state/peerLinks";
+import type { EnvironmentThreadShell } from "@l3tools/client-runtime/state/shell";
+import { squashAtomCommandFailure } from "@l3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ProjectId, ThreadId } from "@l3tools/contracts";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -50,7 +50,7 @@ export function MissingWorkspaceCard({
 
   return (
     <View className="mb-2 gap-2 rounded-2xl border border-warning-border bg-warning p-3">
-      <Text accessibilityRole="alert" className="font-t3-medium text-warning-foreground">
+      <Text accessibilityRole="alert" className="font-l3-medium text-warning-foreground">
         <T>Workspace folder missing</T>
       </Text>
       <Text className="font-mono text-xs text-warning-foreground">{workspace.path}</Text>
@@ -141,7 +141,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
       </Text>
       {mode === "project" && source ? (
         <View className="gap-1">
-          <Text className="font-t3-medium">
+          <Text className="font-l3-medium">
             <T>Current folder</T>
           </Text>
           <Text className="font-mono text-xs text-foreground-secondary">{source}</Text>
@@ -162,7 +162,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
                   : "rounded-xl border border-subtle-strong p-3"
               }
             >
-              <Text className="font-t3-medium">{project.title}</Text>
+              <Text className="font-l3-medium">{project.title}</Text>
               <Text className="font-mono text-xs text-foreground-secondary">
                 {project.workspaceRoot}
               </Text>
@@ -180,7 +180,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
                   : "rounded-xl border border-subtle-strong p-3"
               }
             >
-              <Text className="font-t3-medium">
+              <Text className="font-l3-medium">
                 <T>No project</T>
               </Text>
             </Pressable>

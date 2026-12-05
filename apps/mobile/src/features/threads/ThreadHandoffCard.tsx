@@ -3,9 +3,9 @@ import { StackActions, useIsFocused, useNavigation } from "@react-navigation/nat
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+} from "@l3tools/client-runtime/state/runtime";
+import { threadAwaitsAdoption } from "@l3tools/client-runtime/state/peerLinks";
+import type { EnvironmentThreadShell } from "@l3tools/client-runtime/state/shell";
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { View } from "react-native";
@@ -50,7 +50,7 @@ function AdoptMovedThread(props: {
   };
   return (
     <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
-      <Text className="text-sm font-t3-bold text-foreground">
+      <Text className="text-sm font-l3-bold text-foreground">
         {gt`This thread was moved here over a limited link`}
       </Text>
       <Text className="text-sm text-foreground-secondary">
@@ -117,7 +117,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     followTried.add(moved.environmentId);
     void connection.connect();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a move the server reports takes the screen to the thread it continues as, pairing over the network first
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- a move the server reports takes the screen to the thread it continues as, pairing over the network first
   useEffect(() => {
     if (movedId !== undefined) follow(connectedThere, screenFocused);
   }, [movedId, connectedThere, screenFocused]);
@@ -181,7 +181,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
       <Text
         className={cn(
-          "text-sm font-t3-bold",
+          "text-sm font-l3-bold",
           handoff.state === "failed" ? "text-danger-foreground" : "text-foreground",
         )}
       >

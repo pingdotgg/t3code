@@ -1,11 +1,11 @@
 /// <reference lib="dom" />
-import { WS_METHODS, type ServerSettings } from "@t3tools/contracts";
+import { WS_METHODS, type ServerSettings } from "@l3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { L3_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./l3.ts";
 
 function matchingActions(settings: ServerSettings) {
   return Object.values(settings.projectSettingsOverrides)
@@ -17,7 +17,7 @@ const readConfig = (origin: string) =>
   runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, origin);
+        const client = yield* rpcClient(L3_HOME, origin);
         return yield* client[WS_METHODS.serverGetConfig]({});
       }),
     ),
@@ -26,9 +26,9 @@ const readConfig = (origin: string) =>
 test(
   "Retrying a shortcut file error saves the shortcut for the original action",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Project work", messages: ["Start"] });
+  async ({ l3, app, browser, screen }) => {
+    const project = await l3.project("demo");
+    const thread = await l3.thread({ project, title: "Project work", messages: ["Start"] });
     const origin = app.baseUrl ?? "";
     const { keybindingsConfigPath } = await readConfig(origin);
     const original = await runPromise(
@@ -42,7 +42,7 @@ test(
       );
 
     await browser.setViewport({ width: 1920, height: 1000 });
-    await t3.open(thread);
+    await l3.open(thread);
     await screen.getByRole("button", "Add project script", { exact: true }).tap();
     await browser.locator("#script-name").fill("Run smoke checks");
     await browser.locator("#script-command").fill("echo checks");

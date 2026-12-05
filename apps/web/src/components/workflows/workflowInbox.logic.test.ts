@@ -1,4 +1,4 @@
-import type { WorkflowRunsSnapshot } from "@t3tools/contracts";
+import type { WorkflowRunsSnapshot } from "@l3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

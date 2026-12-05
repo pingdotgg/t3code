@@ -4,8 +4,8 @@ import * as NodePath from "node:path";
 
 import { expect } from "e2e";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { L3_HOME } from "../e2e.config.ts";
+import { makeState, runPromise, test, WEB } from "./l3.ts";
 
 const COMPLETION = "The background command printed DONE.";
 const ACP = `
@@ -50,11 +50,11 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "Hermes sends its background completion reply when launched through a wrapper",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ l3, app, screen }) => {
+    const project = await l3.project("demo");
     const script = NodePath.join(project, "hermes-acp.mjs");
     const gate = NodePath.join(project, "process-exited");
-    const settingsPath = NodePath.join(T3_HOME, "userdata/settings.json");
+    const settingsPath = NodePath.join(L3_HOME, "userdata/settings.json");
     const originalSettings = await NodeFSP.readFile(settingsPath, "utf8");
     const settings = JSON.parse(originalSettings);
     await NodeFSP.writeFile(script, ACP);
@@ -70,7 +70,7 @@ test(
     };
     try {
       await NodeFSP.writeFile(settingsPath, JSON.stringify(settings));
-      const { cli } = makeState(T3_HOME);
+      const { cli } = makeState(L3_HOME);
       // The watcher reloads settings asynchronously. Retry only before a thread was created.
       let threadId: string | undefined;
       for (let attempt = 0; attempt < 8 && threadId === undefined; attempt++) {
@@ -111,7 +111,7 @@ test(
       }
       if (threadId === undefined) throw new Error("Could not start the Hermes foreground turn.");
 
-      await t3.open({ threadId });
+      await l3.open({ threadId });
       await screen
         .getByText("Started it in the background.", { exact: true })
         .waitFor({ timeout: 60_000 });
