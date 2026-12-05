@@ -4006,6 +4006,24 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         source: "manual",
       });
       assert.deepEqual(yield* sources(), ["2:manual", "3:manual", "4:manual", "1:manual"]);
+      const sequenceBeforeBatchUnlink = (yield* orchestrator.getThreadSnapshot(threadId))
+        .snapshotSequence;
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.unlink-many",
+        commandId: CommandId.make("branch-pr-unlink-many"),
+        threadId,
+        pullRequests: [
+          { host: "github.com", repository: "pingdotgg/t3code", number: 1 },
+          { host: "github.com", repository: "pingdotgg/t3code", number: 2 },
+          { host: "github.com", repository: "pingdotgg/t3code", number: 3 },
+        ],
+      });
+      // Batch unlinking commits one atomic event while keeping tombstones for branch PRs.
+      assert.strictEqual(
+        (yield* orchestrator.getThreadSnapshot(threadId)).snapshotSequence,
+        sequenceBeforeBatchUnlink + 1,
+      );
+      assert.deepEqual(yield* sources(), ["4:manual", "1:stack-dismissed"]);
       for (const [index, route] of ["pull", "pulls"].entries()) {
         yield* orchestrator.dispatch({
           type: "thread.pull-request.link",

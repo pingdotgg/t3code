@@ -460,6 +460,21 @@ it.effect("rejects a write in a read-only transaction", () =>
   ),
 );
 
+it.effect("configures reader workers with in-memory temp_store and larger cache_size", () =>
+  withReaderClient((sql) =>
+    Effect.gen(function* () {
+      const [tempStore] = yield* sql<{ readonly temp_store: number }>`PRAGMA temp_store`.pipe(
+        SqliteClient.readOnly,
+      );
+      const [cacheSize] = yield* sql<{ readonly cache_size: number }>`PRAGMA cache_size`.pipe(
+        SqliteClient.readOnly,
+      );
+      assert.equal(tempStore?.temp_store, 2);
+      assert.equal(cacheSize?.cache_size, -16384);
+    }),
+  ),
+);
+
 it.effect("keeps read-only work inside a write transaction on the writer", () =>
   withReaderClient((sql) =>
     sql.withTransaction(

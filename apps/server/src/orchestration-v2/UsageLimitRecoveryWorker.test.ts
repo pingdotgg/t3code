@@ -57,15 +57,25 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
       // Eleven idle ticks before the recorded wake time, then the wake tick itself.
       yield* TestClock.adjust("60 seconds");
       assert.equal(yield* Queue.take(queries), 60_000);
-      yield* Queue.offer(events, {
-        type: "turn-item.updated",
-        payload: { type: "assistant_message" },
-      } as never);
+      for (const ignored of [
+        { type: "turn-item.updated", payload: { type: "assistant_message" } },
+        { type: "thread.pull-request-synced" },
+        { type: "thread.pull-request-link-updated" },
+        { type: "thread.issue-synced" },
+        { type: "thread.visited" },
+        { type: "thread.visit-recorded" },
+        { type: "thread.pinned" },
+      ]) {
+        yield* Queue.offer(events, ignored as never);
+      }
       yield* TestClock.adjust("30 seconds");
       yield* Queue.offer(events, { type: "run.updated", payload: { status: "failed" } } as never);
       yield* TestClock.adjust("5 seconds");
-      // A streaming item at 90s does not wake it; the failed run does on the 95s tick.
+      // Streaming items and unrelated thread metadata do not wake it; the failed run does on the 95s tick.
       assert.equal(yield* Queue.take(queries), 95_000);
+      yield* Queue.offer(events, { type: "thread.unsnoozed" } as never);
+      yield* TestClock.adjust("5 seconds");
+      assert.equal(yield* Queue.take(queries), 100_000);
     }).pipe(Effect.provide(layer));
   }),
 );

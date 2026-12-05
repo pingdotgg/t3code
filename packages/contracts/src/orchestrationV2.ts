@@ -3653,6 +3653,12 @@ export const OrchestrationV2Command = Schema.Union([
     ...ThreadPullRequestKey.fields,
   }),
   Schema.Struct({
+    type: Schema.Literal("thread.pull-request.unlink-many"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    pullRequests: Schema.Array(ThreadPullRequestKey),
+  }),
+  Schema.Struct({
     type: Schema.Literal("thread.pull-request-link.sync"),
     commandId: CommandId,
     threadId: ThreadId,

@@ -20,6 +20,7 @@ import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
+  threadPullRequestKeyOf,
   threadPullRequestKeysEqual,
   legacyThreadPullRequestKey,
 } from "../sourceControl/threadPullRequests.ts";
@@ -40,6 +41,7 @@ import {
   type OrchestrationV2LimitRecoveryUpdate,
   type OrchestrationV2Notification,
   type OrchestrationV2ServerCommand,
+  type ThreadPullRequestKey,
   type ThreadPullRequestLink,
   type ThreadPullRequestWatch,
   type PullRequestWatchUntil,
@@ -721,6 +723,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.metadata.update":
     case "thread.pull-request.link":
     case "thread.pull-request.unlink":
+    case "thread.pull-request.unlink-many":
     case "thread.pull-request-link.sync":
     case "thread.issue.link":
     case "thread.issue.unlink":
@@ -1020,6 +1023,89 @@ export function foldDuplicatesInto(
     links: links.flatMap((link) =>
       link === existing ? [survivor] : duplicates.includes(link) ? [] : [link],
     ),
+  };
+}
+
+function unlinkThreadPullRequests(
+  thread: OrchestrationV2AppThread,
+  keys: ReadonlyArray<ThreadPullRequestKey>,
+  now: DateTime.Utc,
+): OrchestrationV2AppThread {
+  if (keys.length === 0) return thread;
+  const targetKeyIds = new Set(keys.map((key) => threadPullRequestKeyOf(key)));
+  const links = threadPullRequestsOf(thread);
+  const matchedGroups = new Map<string, Array<ThreadPullRequestLink>>();
+  for (const link of links) {
+    const keyId = threadPullRequestKeyOf(link);
+    if (!targetKeyIds.has(keyId)) continue;
+    const group = matchedGroups.get(keyId);
+    if (group === undefined) matchedGroups.set(keyId, [link]);
+    else group.push(link);
+  }
+  if (matchedGroups.size === 0) return thread;
+
+  const branchKeyId =
+    thread.branchPullRequest != null
+      ? threadPullRequestKeyOf(legacyThreadPullRequestKey(thread.branchPullRequest))
+      : null;
+  const stackReferencedKeyIds = new Set<string>();
+  for (const link of links) {
+    if (link.stack === null) continue;
+    const normalized = normalizeThreadPullRequestKey(link);
+    for (const layer of link.stack.layers) {
+      stackReferencedKeyIds.add(
+        threadPullRequestKeyOf({
+          host: normalized.host,
+          repository: normalized.repository,
+          number: layer.number,
+        }),
+      );
+    }
+  }
+
+  const emittedKeys = new Set<string>();
+  const pullRequests: Array<ThreadPullRequestLink> = [];
+  for (const link of links) {
+    const keyId = threadPullRequestKeyOf(link);
+    const group = matchedGroups.get(keyId);
+    if (group === undefined) {
+      pullRequests.push(link);
+      continue;
+    }
+    if (emittedKeys.has(keyId)) continue;
+    emittedKeys.add(keyId);
+    const existing = group[0]!;
+    // Clients show the branch's pull request when nothing is linked, so it needs a
+    // tombstone too, or unlinking it brings it straight back.
+    const keepsTombstone =
+      branchKeyId === keyId ||
+      existing.source === "stack" ||
+      existing.stack !== null ||
+      group.some((entry) => entry.source === "stack-dismissed") ||
+      stackReferencedKeyIds.has(keyId);
+    if (!keepsTombstone) continue;
+    const kept = group.find((entry) => entry.source !== "stack-dismissed") ?? existing;
+    const watch = kept.watch ?? group.find((entry) => entry.watch !== undefined)?.watch;
+    const survivor = watch === kept.watch ? kept : withPullRequestWatch(kept, watch);
+    pullRequests.push({
+      ...withPullRequestWatch(survivor, undefined),
+      source: "stack-dismissed" as const,
+    });
+  }
+
+  return {
+    ...thread,
+    pullRequests,
+    linkedPullRequest:
+      thread.linkedPullRequest &&
+      pullRequests.some(
+        (link) =>
+          link.source !== "stack-dismissed" &&
+          threadPullRequestKeysEqual(link, legacyThreadPullRequestKey(thread.linkedPullRequest!)),
+      )
+        ? thread.linkedPullRequest
+        : null,
+    updatedAt: now,
   };
 }
 
@@ -4709,6 +4795,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.workspace.move"
           | "thread.pull-request.link"
           | "thread.pull-request.unlink"
+          | "thread.pull-request.unlink-many"
           | "thread.pull-request-link.sync"
           | "thread.issue.link"
           | "thread.issue.unlink"
@@ -5606,8 +5693,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
           };
         }
-        case "thread.pull-request.link":
         case "thread.pull-request.unlink":
+          return unlinkThreadPullRequests(thread, [command], now);
+        case "thread.pull-request.unlink-many":
+          return unlinkThreadPullRequests(thread, command.pullRequests, now);
+        case "thread.pull-request.link":
         case "thread.pull-request-link.sync": {
           // A sync's url is the host's address for the link it names, not part of that key.
           const key = normalizeThreadPullRequestKey(
@@ -5683,40 +5773,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ...links.filter((entry) => !threadPullRequestKeysEqual(entry, key)),
               link,
             ];
-          } else if (command.type === "thread.pull-request.unlink") {
-            if (!existing) return thread;
-            // Clients show the branch's pull request when nothing is linked, so it needs a
-            // tombstone too, or unlinking it brings it straight back.
-            const isBranchPullRequest =
-              thread.branchPullRequest != null &&
-              threadPullRequestKeysEqual(legacyThreadPullRequestKey(thread.branchPullRequest), key);
-            const keepsTombstone =
-              isBranchPullRequest ||
-              existing.source === "stack" ||
-              existing.stack !== null ||
-              links.some(
-                (link) =>
-                  link.source === "stack-dismissed" && threadPullRequestKeysEqual(link, key),
-              ) ||
-              links.some(
-                (link) =>
-                  normalizeThreadPullRequestKey(link).host === key.host &&
-                  normalizeThreadPullRequestKey(link).repository === key.repository &&
-                  link.stack?.layers.some((layer) => layer.number === key.number),
-              );
-            const folded = foldDuplicatesInto(existing, links);
-            pullRequests = folded.links.flatMap((link) =>
-              link !== folded.existing
-                ? [link]
-                : keepsTombstone
-                  ? [
-                      {
-                        ...withPullRequestWatch(link, undefined),
-                        source: "stack-dismissed" as const,
-                      },
-                    ]
-                  : [],
-            );
           } else {
             if (!existing) return thread;
             const folded = foldDuplicatesInto(existing, links);
@@ -6049,6 +6105,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.metadata-updated" as const;
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
+        case "thread.pull-request.unlink-many":
         case "thread.pull-request.watch":
         case "thread.pull-request.sync":
           return "thread.pull-request-synced" as const;
@@ -17218,6 +17275,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.mark-unread":
       case "thread.pull-request.link":
       case "thread.pull-request.unlink":
+      case "thread.pull-request.unlink-many":
       case "thread.pull-request-link.sync":
       case "thread.issue.link":
       case "thread.issue.unlink":

@@ -79,14 +79,31 @@ export function limitRecoveryCommand(
   };
 }
 
-// Events that can make a thread a candidate or change its command; streaming items cannot.
-const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
-  event.type.startsWith("thread.") ||
-  event.type === "run.created" ||
-  event.type === "run.updated" ||
-  event.type === "runtime-request.updated" ||
-  event.type.startsWith("provider-session.") ||
-  (event.type === "turn-item.updated" && event.payload.type === "error");
+// Events that can make a thread a candidate or change its command; streaming and unrelated thread metadata cannot.
+const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) => {
+  switch (event.type) {
+    case "thread.archived":
+    case "thread.unarchived":
+    case "thread.deleted":
+    case "thread.settled":
+    case "thread.unsettled":
+    case "thread.snoozed":
+    case "thread.unsnoozed":
+    case "thread.metadata-updated":
+    case "thread.provider-switched":
+    case "run.created":
+    case "run.updated":
+    case "runtime-request.updated":
+    case "provider-session.attached":
+    case "provider-session.updated":
+    case "provider-session.detached":
+      return true;
+    case "turn-item.updated":
+      return event.payload.type === "error";
+    default:
+      return false;
+  }
+};
 
 const makeSweep = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
