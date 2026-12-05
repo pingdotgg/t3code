@@ -711,8 +711,46 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
       );
 
       expect(result).toBeNull();
-      expect(probed).toEqual(["sub\\tool.EXE", "sub\\tool.exe"]);
+      expect(probed).toEqual(["sub\\tool.EXE", "sub\\tool.exe", "sub"]);
     }),
+  );
+
+  it.effect.each(["My Tool", "Claude (Work)"])(
+    "finds the listed spelling at an explicit path for %s in a case-sensitive directory",
+    (launcher) =>
+      Effect.gen(function* () {
+        const directory = "C:\\tools";
+        const entries: Record<string, "File" | "Directory"> = { [`${launcher}.Cmd`]: "File" };
+        const missing = FileSystem.makeNoop({});
+        const resolved = yield* resolveCommandPath(`${directory}\\${launcher}`, {
+          env: { PATHEXT: ".EXE;.CMD" },
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(CommandResolutionCache, new Map()),
+          Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
+          Effect.provideService(
+            FileSystem.FileSystem,
+            FileSystem.makeNoop({
+              stat: (filePath) => {
+                const type =
+                  filePath === directory
+                    ? "Directory"
+                    : entries[filePath.slice(directory.length + 1)];
+                return type === undefined
+                  ? missing.stat(filePath)
+                  : Effect.succeed({
+                      type,
+                      // @effect-diagnostics-next-line globalDate:off
+                      mtime: Option.some(new Date(0)),
+                    } as FileSystem.File.Info);
+              },
+              readDirectory: () => Effect.succeed(Object.keys(entries)),
+            }),
+          ),
+        );
+
+        expect(resolved).toBe(`${directory}\\${launcher}.Cmd`);
+      }),
   );
 
   const recordProbes = (env: NodeJS.ProcessEnv) =>
@@ -780,6 +818,25 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
           expect(resolved).toBe(executable);
         }
       }),
+  );
+
+  it.effect("returns the listed casing of a Windows executable found by case folding", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-listed-casing-" });
+      const executable = path.join(cwd, "audit-command.cmd");
+      yield* fs.writeFileString(executable, "@echo off\n");
+
+      const resolved = yield* resolveCommandPath("audit-command", {
+        env: { PATH: cwd, PATHEXT: ".CMD" },
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(CommandResolutionCache, new Map()),
+        Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
+      );
+      expect(resolved).toBe(executable);
+    }),
   );
 
   // Seconds; the tests below run their clock a minute later, past the window in which a listing is not kept.
