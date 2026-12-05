@@ -2,6 +2,9 @@ export const COMPOSER_ATTACHMENT_DIRECTORY = "t3-composer-attachments";
 
 const UUID_PATTERN = "[a-f\\d]{8}-[a-f\\d]{4}-[a-f\\d]{4}-[a-f\\d]{4}-[a-f\\d]{12}";
 const GENERATED_FILE_NAME = new RegExp(`^${UUID_PATTERN}-`, "i");
+const DOCUMENT_PICKER_DIRECTORY = "DocumentPicker";
+// Expo stages extensionless files with a trailing dot (`<uuid>.`) on both iOS and Android.
+const DOCUMENT_PICKER_FILE_NAME = new RegExp(`^${UUID_PATTERN}(?:\\.[^/]*)?$`, "i");
 const IOS_DOCUMENTS_PATH = new RegExp(
   `^(.*/Containers/Data/Application/)${UUID_PATTERN}/Documents$`,
   "i",
@@ -98,4 +101,24 @@ export function resolveOwnedComposerAttachmentFileUri(
   const resolved = new URL(documentDirectoryUri);
   resolved.pathname = `${resolved.pathname.replace(/\/+$/, "")}/${COMPOSER_ATTACHMENT_DIRECTORY}/${encodeURIComponent(location.name)}`;
   return resolved.href;
+}
+
+export function resolveOwnedDocumentPickerCacheFileUri(
+  uri: string,
+  cacheDirectoryUri: string,
+): string | null {
+  const path = fileUriPath(uri);
+  const cachePath = fileUriPath(cacheDirectoryUri)?.replace(/\/+$/, "");
+  if (!path || !cachePath) {
+    return null;
+  }
+  const prefix = `${cachePath}/${DOCUMENT_PICKER_DIRECTORY}/`;
+  if (!path.startsWith(prefix)) {
+    return null;
+  }
+  const name = path.slice(prefix.length);
+  if (!name || name.includes("/") || !DOCUMENT_PICKER_FILE_NAME.test(name)) {
+    return null;
+  }
+  return uri;
 }

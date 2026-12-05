@@ -229,13 +229,18 @@ const makeAvailable = Effect.gen(function* () {
                 await transaction.runAsync(
                   `DELETE FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'
                    AND cache_key IN (
+                     WITH sizes AS MATERIALIZED (
+                       SELECT cache_key, updated_at, octet_length(payload) AS nbytes
+                       FROM client_cache
+                       WHERE environment_id = ? AND kind = 'pull-request'
+                     )
                      SELECT cache_key FROM (
                        SELECT cache_key, updated_at,
                          ROW_NUMBER() OVER (ORDER BY updated_at DESC, cache_key) AS position,
-                         SUM(LENGTH(CAST(payload AS BLOB))) OVER (
+                         SUM(nbytes) OVER (
                            ORDER BY updated_at DESC, cache_key
                          ) AS total_bytes
-                       FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'
+                       FROM sizes
                      ) WHERE position > 256 OR total_bytes > 33554432 OR updated_at < ?
                    )`,
                   environmentId,
