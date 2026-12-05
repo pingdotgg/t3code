@@ -68,6 +68,7 @@ const unusedProfileDirectory = "antigravity-profile-unused";
 // flavor, whose hooks read no real files that TestClock deadlines would outrun.
 const withoutProfileHooks = ({
   watchPromptOutcome: _watchPromptOutcome,
+  readPromptHistoryEpoch: _readPromptHistoryEpoch,
   subagentsOutlivingPrompt: _subagentsOutlivingPrompt,
   toolMayChangeOutlivingSubagents: _toolMayChangeOutlivingSubagents,
   readSubagentTranscript: _readSubagentTranscript,

@@ -4,6 +4,7 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  t3AcpInstructionsText,
   t3AcpPromptWithInstructions,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
@@ -112,5 +113,28 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+  });
+
+  it("exports t3AcpInstructionsText matching the exact body injected by t3AcpPromptWithInstructions", () => {
+    const cases = [
+      { state: { interactionMode: "default", hasT3Mcp: false, hasDeviceTools: false } as const },
+      { state: { interactionMode: "plan", hasT3Mcp: true, hasDeviceTools: false } as const },
+      {
+        state: {
+          interactionMode: "default",
+          hasT3Mcp: true,
+          hasDeviceTools: true,
+          toolExposure: "deferred-proxy",
+        } as const,
+        provider: "antigravity",
+      },
+    ];
+    for (const testCase of cases) {
+      const text = t3AcpInstructionsText(testCase);
+      assert.equal(
+        t3AcpPromptWithInstructions({ prompt: "Hello.", ...testCase }),
+        `<t3_code_instructions>\n${text}\n</t3_code_instructions>\n\n<user_request>\nHello.\n</user_request>`,
+      );
+    }
   });
 });

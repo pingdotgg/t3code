@@ -1309,6 +1309,16 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
 );
 export type OrchestrationV2PendingBackgroundTask = typeof OrchestrationV2PendingBackgroundTask.Type;
 
+export const OrchestrationV2AcpPromptDelivery = Schema.Struct({
+  historyEpoch: TrimmedNonEmptyString,
+  stepCursor: NonNegativeInt,
+  historyDigest: TrimmedNonEmptyString,
+  instructionsDigest: Schema.optional(TrimmedNonEmptyString),
+  runtimeInstructionsDigest: Schema.optional(TrimmedNonEmptyString),
+  appContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+});
+export type OrchestrationV2AcpPromptDelivery = typeof OrchestrationV2AcpPromptDelivery.Type;
+
 export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   cursorStoreCwd: Schema.optional(TrimmedNonEmptyString),
   modelSelection: Schema.optional(ModelSelection),
@@ -1321,6 +1331,7 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   ),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  acpPromptDelivery: Schema.optional(OrchestrationV2AcpPromptDelivery),
 });
 export type OrchestrationV2ProviderThreadNativeMetadata =
   typeof OrchestrationV2ProviderThreadNativeMetadata.Type;

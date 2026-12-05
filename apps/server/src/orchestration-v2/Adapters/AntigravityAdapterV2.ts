@@ -45,7 +45,10 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
-import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
+import {
+  readAntigravityPromptHistoryEpoch,
+  watchAntigravityPromptOutcome,
+} from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
   antigravitySwarmAddChildSessionId,
@@ -337,6 +340,10 @@ export function makeAntigravityAcpAdapterFlavor(
           watchPromptOutcome: (sessionId, turnStart) =>
             runtimeState.pipe(
               Effect.flatMap((state) => watchAntigravityPromptOutcome(state, sessionId, turnStart)),
+            ),
+          readPromptHistoryEpoch: (sessionId, mode) =>
+            runtimeState.pipe(
+              Effect.flatMap((state) => readAntigravityPromptHistoryEpoch(state, sessionId, mode)),
             ),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
             readAntigravityChildrenAtWork({
