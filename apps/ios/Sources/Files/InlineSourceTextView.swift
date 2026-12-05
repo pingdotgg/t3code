@@ -4,6 +4,7 @@ struct SourcePosition: Codable, Sendable, Equatable {
     let selection: NSRange
     let anchor: Int
     let distance: CGFloat
+    var showsCaret: Bool?
 }
 
 final class InlineSourceTextView: UITextView {
@@ -11,6 +12,10 @@ final class InlineSourceTextView: UITextView {
     private var labels: [UILabel] = []
     private var numberFont = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
     private weak var keys: SourceKeys?
+    private var lastSize = CGSize.zero
+    private var caretWasVisible = false
+    private var revealCaret = false
+    private var reading: SourcePosition?
 
     init() {
         // UITextView's class factory can bypass Swift subclass initialization.
@@ -39,12 +44,45 @@ final class InlineSourceTextView: UITextView {
         return row.bottom
     }
 
+    func updateKeyboard() { keys?.update() }
+
+    func revealInsertionOnLayout() {
+        reading = nil
+        revealCaret = true
+        setNeedsLayout()
+    }
+
+    func rememberReadingPosition() {
+        let saved = isEditable ? sourcePosition : nil
+        reading = saved?.showsCaret == false ? saved : nil
+    }
+
+    // Reattaching a focused editor can animate back to the caret after layout.
+    func finishAutomaticScroll() {
+        guard isFirstResponder, !isTracking, !isDecelerating,
+              let reading, reading.selection == selectedRange else { return }
+        showAnchor(reading)
+    }
+
+    func beginReadingScroll() { reading = nil }
+
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        reading = nil
+        return super.accessibilityScroll(direction)
+    }
+
+    private var insertion: CGRect? {
+        guard let range = selectedTextRange, range.isEmpty else { return nil }
+        return caretRect(for: range.start)
+    }
+
     var sourcePosition: SourcePosition? {
         guard bounds.width > 0, bounds.height > 0, selectedRange.location != NSNotFound else { return nil }
         let top = bounds.minY + adjustedContentInset.top
         guard let first = closestPosition(to: CGPoint(x: textContainerInset.left, y: top)) else { return nil }
         return SourcePosition(selection: selectedRange, anchor: offset(from: beginningOfDocument, to: first),
-                              distance: caretRect(for: first).minY - top)
+                              distance: caretRect(for: first).minY - top,
+                              showsCaret: insertion.map { bounds.intersects($0) })
     }
 
     func restore(_ saved: SourcePosition) {
@@ -58,11 +96,18 @@ final class InlineSourceTextView: UITextView {
               valid(NSMaxRange(range)), valid(saved.anchor), saved.distance.isFinite else { return }
         selectedRange = range
         layoutIfNeeded()
+        showAnchor(saved)
+        reading = saved.showsCaret == false ? saved : nil
+        if saved.showsCaret == true { revealInsertionOnLayout() }
+    }
+
+    private func showAnchor(_ saved: SourcePosition) {
         guard let anchor = position(from: beginningOfDocument, offset: saved.anchor) else { return }
         let minimum = -adjustedContentInset.top
         let maximum = contentSize.height - bounds.height + adjustedContentInset.bottom
         let y = caretRect(for: anchor).minY - saved.distance + minimum
-        contentOffset.y = max(minimum, min(y, maximum))
+        let target = max(minimum, min(y, maximum))
+        if abs(contentOffset.y - target) > 0.5 { contentOffset.y = target }
     }
 
     // If the reader scrolled away from an empty caret, start editing where they are reading.
@@ -117,11 +162,32 @@ final class InlineSourceTextView: UITextView {
         setNeedsLayout()
     }
 
+    // The coding keys can shorten the editor after UIKit scrolls to the caret.
+    private func keepPosition() {
+        guard isEditable, isFirstResponder, bounds.height > 0, let caret = insertion else {
+            caretWasVisible = false
+            return
+        }
+        if reading?.selection != selectedRange { reading = nil }
+        let resized = lastSize != bounds.size
+        let follow = revealCaret || (resized && caretWasVisible)
+        revealCaret = false
+        lastSize = bounds.size
+        if resized, let reading {
+            showAnchor(reading)
+        } else if follow, !isDragging, !isDecelerating,
+                  caret.minY < bounds.minY || caret.maxY > bounds.maxY {
+            let y = caret.minY < bounds.minY ? caret.minY - 6 : caret.maxY + 6 - bounds.height
+            contentOffset.y = max(0, min(y, contentSize.height - bounds.height))
+        }
+        caretWasVisible = bounds.intersects(caret)
+    }
+
     // Ask TextKit for the first caret on each visible logical line. A wrapped
     // line gets one number, even when its first fragment has scrolled away.
     override func layoutSubviews() {
         super.layoutSubviews()
-        keys?.update()
+        keepPosition()
         var used = 0
         defer { for label in labels.dropFirst(used) { label.isHidden = true } }
         guard !lineStarts.isEmpty, bounds.height > 0, bounds.width > 0 else { return }

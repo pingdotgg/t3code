@@ -4,6 +4,56 @@ import XCTest
 @testable import T3Code
 
 final class SourceInputTests: XCTestCase {
+    @MainActor
+    func testKeyboardRowKeepsTheInsertionVisibleUnlessTheReaderScrolledAway() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        let editor = InlineSourceTextView()
+        editor.inputView = UIView(frame: .zero)
+        editor.frame = CGRect(x: 0, y: 0, width: 430, height: 300)
+        host.view.addSubview(editor)
+        window.makeKeyAndVisible()
+        defer {
+            editor.resignFirstResponder()
+            window.isHidden = true
+            previous?.makeKey()
+        }
+        editor.font = .monospacedSystemFont(ofSize: 15, weight: .regular)
+        editor.text = String(repeating: "let value = 1\n", count: 180) + "// Fold notes: abcdefghijklmnopqrstuvwxyzabcdefghijklm"
+        XCTAssertTrue(editor.becomeFirstResponder())
+        editor.selectedRange = NSRange(location: editor.textStorage.length, length: 0)
+        editor.layoutIfNeeded()
+        func caret() -> CGRect { editor.caretRect(for: editor.endOfDocument) }
+        editor.contentOffset.y = caret().maxY - editor.bounds.height + 2
+        editor.layoutIfNeeded()
+        XCTAssertTrue(editor.bounds.contains(caret()))
+
+        editor.frame.size.height -= 44
+        editor.layoutIfNeeded()
+        XCTAssertTrue(editor.bounds.contains(caret()))
+
+        editor.contentOffset.y = 450
+        editor.layoutIfNeeded()
+        editor.rememberReadingPosition()
+        let reading = try XCTUnwrap(editor.sourcePosition)
+        XCTAssertEqual(reading.showsCaret, false)
+        editor.frame.size.height += 44
+        editor.layoutIfNeeded()
+        XCTAssertFalse(editor.bounds.intersects(caret()))
+        editor.contentOffset.y = 0
+        editor.restore(reading)
+        XCTAssertEqual(editor.contentOffset.y, 450, accuracy: 1)
+        editor.contentOffset.y = caret().maxY - editor.bounds.height
+        editor.finishAutomaticScroll()
+        XCTAssertEqual(editor.contentOffset.y, 450, accuracy: 1)
+        editor.revealInsertionOnLayout()
+        editor.layoutIfNeeded()
+        XCTAssertTrue(editor.bounds.contains(caret()))
+    }
+
     private final class Draft: NSObject, UITextViewDelegate {
         var text: String?
         func textViewDidChange(_ textView: UITextView) { text = textView.text }

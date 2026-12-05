@@ -201,6 +201,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        text.updateKeyboard()
         let available = floor(text.bounds.width - text.textContainerInset.left - text.textContainerInset.right - 10)
         if available > 0, width != available {
             width = available
@@ -619,6 +620,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     func textViewDidChange(_ textView: UITextView) {
         guard edit != nil, !saving else { return }
+        text.revealInsertionOnLayout()
         restoredPosition = nil
         if showingRecovery { hideNotice() }
         edit?.text = textView.text
@@ -631,11 +633,24 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if changed { persist() }
     }
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { text.beginReadingScroll() }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { text.finishAutomaticScroll() }
+
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate, changed { persist() }
+        if !decelerate { finishedReadingScroll() }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        finishedReadingScroll()
+    }
+
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        finishedReadingScroll()
+    }
+
+    private func finishedReadingScroll() {
+        text.rememberReadingPosition()
         if changed { persist() }
     }
 
