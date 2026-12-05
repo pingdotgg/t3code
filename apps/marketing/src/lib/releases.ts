@@ -9,6 +9,13 @@ const LIST_API_URL = `https://api.github.com/repos/${REPO}/releases?per_page=10`
 
 export type ReleaseChannel = "stable" | "nightly";
 
+export function withChannel(href: string, channel: ReleaseChannel): string {
+  const url = new URL(href, "https://t3.codes");
+  if (channel === "nightly") url.searchParams.set("channel", "nightly");
+  else url.searchParams.delete("channel");
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 export interface ReleaseAsset {
   name: string;
   browser_download_url: string;
@@ -61,4 +68,18 @@ export async function fetchLatestRelease(channel: ReleaseChannel = "stable"): Pr
   }
 
   return data;
+}
+
+// A load superseded by a newer one resolves undefined, even for the same channel.
+export function createLatestReleaseLoader() {
+  let latest = 0;
+  return async (channel: ReleaseChannel): Promise<Release | undefined> => {
+    const load = ++latest;
+    try {
+      const release = await fetchLatestRelease(channel);
+      return load === latest ? release : undefined;
+    } catch (error) {
+      if (load === latest) throw error;
+    }
+  };
 }
