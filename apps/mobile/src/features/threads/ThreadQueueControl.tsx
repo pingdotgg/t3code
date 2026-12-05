@@ -35,6 +35,7 @@ import { Menu } from "../../components/ui/Menu";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
+import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -135,6 +136,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const gt = useGT();
   const m = useMessages();
   const workflow = useThreadQueueWorkflow(target);
+  const workspaceMissing = useMissingWorkspace(useQuietThreadShell(target)) !== null;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
   const editing = useQueuedRunEdit(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
@@ -202,6 +204,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       return;
     }
     if (action !== "steer" && action !== "remove") return;
+    if (action === "steer" && workspaceMissing) return;
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
@@ -247,9 +250,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           </Text>
           <Button
             label={gt`Resume queue`}
-            disabled={resuming || busyRunId !== null}
+            disabled={workspaceMissing || resuming || busyRunId !== null}
             onPress={async () => {
-              if (busyRef.current) return;
+              if (workspaceMissing || busyRef.current) return;
               busyRef.current = true;
               setResuming(true);
               const result = await resumeHeldQueue({
@@ -283,10 +286,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           busy: busyRunId !== null,
           // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
           canPromoteToSteer:
+            !workspaceMissing &&
             (workflow?.canPromoteToSteer ?? false) &&
             !queuedRuns[index]!.stopBlocksPromotion &&
             (run.freshContext !== true || workflow?.promoteSkipsCompaction === true),
-          canSendNow: workflow?.canSendNow ?? false,
+          canSendNow: !workspaceMissing && workflow?.canSendNow === true,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
           isGuestMessage: context?.guest !== undefined,

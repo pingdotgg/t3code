@@ -121,6 +121,18 @@ describe("price table edits", () => {
     ).toBe("Map to a different model.");
   });
 
+  it("clears a mapping across mapped and automatically priced environments", () => {
+    const mapped = target("Env A", {}, { example: "example-model" });
+    const plain = target("Env B", {});
+    const edits = [{ ...draft({}), alias: "" }];
+
+    expect(usagePriceTableErrors([mapped, plain], edits)).toEqual(new Map());
+    expect(usagePriceTableChanges(mapped, edits).changes).toEqual([
+      { model: "example", alias: null },
+    ]);
+    expect(usagePriceTableChanges(plain, edits).changes).toEqual([]);
+  });
+
   it("requires clearing a mapping before a price edit can apply to every environment", () => {
     const mapped = target("mapped", {}, { example: "example-model" });
     const priced = target("priced", { example: price });

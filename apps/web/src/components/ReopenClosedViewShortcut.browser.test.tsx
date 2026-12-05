@@ -742,4 +742,27 @@ describe("root reopen shortcut", () => {
       ),
     );
   });
+
+  it("waits to reopen a closed tab while a confirmation dialog is open", async () => {
+    setup();
+    const id = useClosedViewStore.getState().remember({
+      kind: "panel-tab",
+      threadRef: ref,
+      surface: { kind: "files", id: "files" },
+    });
+    await using view = await renderShortcut();
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "alertdialog");
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    dialog.append(cancel);
+    view.append(dialog);
+    cancel.focus();
+
+    const event = await act(() => press(cancel));
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(state.navigate).not.toHaveBeenCalled();
+    expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([id]);
+  });
 });

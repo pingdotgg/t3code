@@ -1,8 +1,13 @@
+// @effect-diagnostics globalTimers:off - Queues an abort as a separate task, as a UI event would be.
 import * as NodeZlib from "node:zlib";
 import * as DateTime from "effect/DateTime";
-import JSZip from "jszip";
-import { describe, expect, it } from "vite-plus/test";
+import type JSZipType from "jszip";
+// @ts-expect-error -- jszip does not ship declaration files for its dist subpath
+import JSZipBrowser from "jszip/dist/jszip.min.js";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { boundedZip } from "./boundedZip.ts";
+
+const JSZip = JSZipBrowser as typeof JSZipType;
 
 // Writes each name as raw bytes with no UTF-8 flag, as legacy and macOS archivers do.
 async function zipWithRawNames(entries: ReadonlyArray<readonly [number[], string]>) {
@@ -23,6 +28,65 @@ async function zipWithRawNames(entries: ReadonlyArray<readonly [number[], string
 const ascii = (text: string) => Array.from(text, (char) => char.charCodeAt(0));
 
 describe("boundedZip", () => {
+  it("rejects an unencrypted ZIP with an already-aborted signal", async () => {
+    const bytes = await new JSZip().file("a.txt", "hello").generateAsync({ type: "arraybuffer" });
+    const controller = new AbortController();
+    const reason = new Error("cancelled");
+    controller.abort(reason);
+
+    await expect(boundedZip(bytes, undefined, { signal: controller.signal })).rejects.toBe(reason);
+  });
+
+  it("keeps an unencrypted ZIP entry paused when aborted before JSZip's deferred resume", async () => {
+    const bytes = await new JSZip()
+      .file("a.txt", "hello".repeat(10_000))
+      .generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
+    const zip = await JSZip.loadAsync(bytes);
+    const entry = zip.files["a.txt"] as JSZipType.JSZipObject & {
+      internalStream(type: "uint8array"): JSZipType.JSZipStreamHelper<Uint8Array> & {
+        _worker: { isPaused: boolean; resume(): boolean };
+      };
+    };
+    const stream = entry.internalStream("uint8array");
+    const workerResume = stream._worker.resume.bind(stream._worker);
+    const { promise: resumed, resolve } = Promise.withResolvers<void>();
+    using _resume = vi.spyOn(stream._worker, "resume").mockImplementation(() => {
+      const result = workerResume();
+      resolve();
+      return result;
+    });
+    const controller = new AbortController();
+    const reason = new Error("cancelled");
+    using _internalStream = vi.spyOn(entry, "internalStream").mockImplementation(() => {
+      queueMicrotask(() => controller.abort(reason));
+      return stream;
+    });
+    using _loadAsync = vi.spyOn(JSZip, "loadAsync").mockResolvedValue(zip);
+
+    await expect(
+      boundedZip(bytes, undefined, { ratioFloor: 50_000, signal: controller.signal }),
+    ).rejects.toBe(reason);
+    await resumed;
+    expect(stream._worker.isPaused).toBe(true);
+  });
+
+  it("lets an abort from another task land when setImmediate is a microtask, as in React Native", async () => {
+    const bytes = await new JSZip()
+      .file("a.txt", "hello".repeat(10_000))
+      .generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
+    vi.stubGlobal("setImmediate", (callback: () => void) => queueMicrotask(callback));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    let now = 0;
+    using _now = vi.spyOn(Date, "now").mockImplementation(() => (now += 1_000));
+    const controller = new AbortController();
+    const reason = new Error("cancelled");
+    setTimeout(() => controller.abort(reason));
+
+    await expect(
+      boundedZip(bytes, undefined, { ratioFloor: 50_000, signal: controller.signal }),
+    ).rejects.toBe(reason);
+  });
+
   it("decodes unflagged names as UTF-8, else CP437, without merging entries", async () => {
     const files = await boundedZip(
       await zipWithRawNames([

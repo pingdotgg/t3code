@@ -129,6 +129,8 @@ it("keeps a fading shared tooltip in place when the combobox list scrolls", asyn
   const tooltip = page.getByText("Project path");
   await expect.element(tooltip).toBeVisible();
   const popup = tooltip.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
+  // toBeVisible passes during the fade-in; a scroll then would fade out from near zero opacity.
+  await vi.waitFor(() => expect(getComputedStyle(popup).opacity).toBe("1"));
   const opened = popup.getBoundingClientRect().top;
 
   // A few pixels keep the pointer over the trigger, so only the scroll closes the tooltip.
@@ -217,12 +219,52 @@ it("opens a shared tooltip in place the first time", async () => {
   // Focus opens it at once, while a position transition would still be running.
   await userEvent.keyboard("{Tab}");
   await expect.element(page.getByText("Description")).toBeVisible();
-  const moving = document
+  expect(positionTransitions()).toEqual([]);
+});
+
+function positionTransitions() {
+  return document
     .getAnimations()
     .filter((animation) => animation instanceof CSSTransition)
     .map((transition) => transition.transitionProperty)
     .filter((property) => ["top", "left", "right", "bottom", "transform"].includes(property));
-  expect(moving).toEqual([]);
+}
+
+it("jumps between a row's side card and its button's tooltip instead of sliding across the row", async () => {
+  await using screen = await render(
+    <div className="p-40">
+      <SharedTooltipProvider>
+        <SharedTooltipTrigger
+          label="Thread details"
+          side="right"
+          align="start"
+          variant="glass"
+          render={<div className="flex w-60 items-center justify-between p-2" />}
+        >
+          <span>Thread title</span>
+          <SharedTooltipTrigger label="Snooze thread" render={<button type="button" />}>
+            Snooze
+          </SharedTooltipTrigger>
+        </SharedTooltipTrigger>
+      </SharedTooltipProvider>
+    </div>,
+  );
+  // The popup switches anchors while open, so a sliding positioner would cross the row.
+  const slides = () =>
+    getComputedStyle(document.querySelector("[data-slot=tooltip-positioner]")!)
+      .transitionProperty.split(", ")
+      .some((property) => ["top", "left", "transform"].includes(property));
+
+  await userEvent.hover(screen.getByText("Thread title"));
+  await expect.element(page.getByText("Thread details")).toBeVisible();
+
+  await userEvent.hover(screen.getByRole("button", { name: "Snooze" }));
+  await expect.element(page.getByText("Snooze thread")).toBeVisible();
+  expect(slides()).toBe(false);
+
+  await userEvent.hover(screen.getByText("Thread title"));
+  await expect.element(page.getByText("Thread details")).toBeVisible();
+  expect(slides()).toBe(false);
 });
 
 it("closes the shared tooltip when its open trigger is removed", async () => {
@@ -389,4 +431,114 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
 
   await userEvent.hover(screen.getByRole("button", { name: "Outside" }));
   await expect.element(page.getByText("Settle thread")).not.toBeInTheDocument();
+});
+
+it("keeps a shared hover card open during diagonal travel across a lower sibling row", async () => {
+  const onSelectBottom = vi.fn();
+  await using screen = await render(
+    <div className="p-2">
+      <SharedTooltipProvider>
+        <div className="flex w-36 flex-col gap-1">
+          <SharedTooltipTrigger
+            side="right"
+            align="start"
+            sideOffset={4}
+            variant="glass"
+            label={<div>Top row details</div>}
+            render={<div className="flex h-12 items-center justify-between px-2" />}
+          >
+            <span>Top row</span>
+            <SharedTooltipTrigger
+              side="right"
+              align="start"
+              sideOffset={0}
+              variant="glass"
+              label={
+                <div className="flex w-44 flex-col gap-2 py-2">
+                  <div>PR #7583</div>
+                  <div className="h-32" />
+                  <button type="button" onClick={onSelectBottom}>
+                    PR #7580
+                  </button>
+                </div>
+              }
+              render={<button type="button">+5</button>}
+            />
+          </SharedTooltipTrigger>
+          <SharedTooltipTrigger
+            side="right"
+            align="start"
+            sideOffset={4}
+            variant="glass"
+            label={<div>Second row details</div>}
+            render={<div className="flex h-12 items-center px-2" />}
+          >
+            Second row
+          </SharedTooltipTrigger>
+        </div>
+      </SharedTooltipProvider>
+    </div>,
+  );
+
+  const badge = screen.getByRole("button", { name: "+5" });
+  await userEvent.hover(badge);
+  const bottomLink = page.getByRole("button", { name: "PR #7580" });
+  await expect.element(bottomLink).toBeVisible();
+
+  const popup = bottomLink.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
+  const badgeRect = badge.element().getBoundingClientRect();
+  const secondRow = screen.getByText("Second row").element();
+  const secondRect = secondRow.getBoundingClientRect();
+  const bottomRect = bottomLink.element().getBoundingClientRect();
+
+  const startX = badgeRect.left + badgeRect.width / 2;
+  const startY = badgeRect.bottom + 2;
+  const midX = (startX + bottomRect.left) / 2;
+  const midY = secondRect.top + secondRect.height / 2;
+
+  {
+    using _timers = fakeTimers();
+    badge.element().dispatchEvent(
+      new PointerEvent("pointerout", {
+        bubbles: true,
+        clientX: startX,
+        clientY: startY,
+        relatedTarget: secondRow,
+      }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(15));
+    secondRow.dispatchEvent(
+      new PointerEvent("pointerover", {
+        bubbles: true,
+        pointerType: "mouse",
+        clientX: midX,
+        clientY: midY,
+        relatedTarget: badge.element(),
+      }),
+    );
+    document.dispatchEvent(
+      new PointerEvent("pointermove", {
+        bubbles: true,
+        pointerType: "mouse",
+        clientX: midX,
+        clientY: midY,
+      }),
+    );
+
+    expect(page.getByText("Second row details").query()).toBeNull();
+    expect(bottomLink.element().isConnected).toBe(true);
+
+    await act(() => vi.advanceTimersByTimeAsync(15));
+    popup.dispatchEvent(
+      new MouseEvent("mouseover", {
+        bubbles: true,
+        clientX: bottomRect.left + 8,
+        clientY: bottomRect.top + 4,
+        relatedTarget: secondRow,
+      }),
+    );
+  }
+
+  await userEvent.click(bottomLink);
+  expect(onSelectBottom).toHaveBeenCalledOnce();
 });

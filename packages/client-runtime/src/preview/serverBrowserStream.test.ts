@@ -91,6 +91,14 @@ describe("preview stream control", () => {
     client.stop();
   });
 
+  it("acks an empty message, which times the link, without painting it", () => {
+    const { client, socket, onFrame } = connect();
+    socket.message(new ArrayBuffer(0));
+    expect(onFrame).not.toHaveBeenCalled();
+    expect(socket.sent).toEqual(['{"type":"ack"}']);
+    client.stop();
+  });
+
   it("revokes input immediately on release and exposes pending dialog state", () => {
     const { client, socket, onControl } = connect();
     const owned = {
