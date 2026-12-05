@@ -247,7 +247,7 @@ type DiffModel = {
   readonly sourceFileStats: ReadonlyMap<string, ReturnType<typeof getDiffLineStat>>;
   /** The head of the page each file arrived on. */
   readonly fileHeadShas: ReadonlyMap<string, string | undefined>;
-  /** Each file's unfiltered diff, so a whitespace toggle does not count as a change. */
+  /** Each paged file's unfiltered diff, so a whitespace toggle does not count as a change. */
   readonly sourceFileVersions: ReadonlyMap<string, number>;
 };
 const diffModels = new WeakMap<ReadonlyArray<DiffSlice>, Map<string, DiffModel>>();
@@ -283,8 +283,11 @@ function diffModel(
     sourceFileVersions: new Map(
       parsedSlices.flatMap((parsed) =>
         parsed?.kind === "files"
-          ? parsed.sourceFiles.map(
-              (file) => [resolveFileDiffPath(file), buildFileDiffContentVersion(file)] as const,
+          ? parsed.sourceFiles.flatMap((file) =>
+              // A withheld file's placeholder has no hunks and fingerprints the same across pushes.
+              file.hunks.length === 0
+                ? []
+                : [[resolveFileDiffPath(file), buildFileDiffContentVersion(file)] as const],
             )
           : [],
       ),
