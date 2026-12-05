@@ -514,10 +514,11 @@ private constructor(
     ): RenderedDocument {
       if (markdown.isEmpty()) return EMPTY_DOCUMENT
       val key = cacheKey(styleJson, linksJson, density, markdown)
-      renderedCache.get(key)?.let { return it }
+      // A render with placeholders is not reused by a view that can wait for the images: it renders
+      // again, which asks for them (another view of the same text may be the one waiting so far).
+      renderedCache.get(key)?.let { if (!it.missingImages || onImageLoaded == null) return it }
       val built = renderMarkdown(markdown, style, links, density, onImageLoaded)
-      // A prewarm cannot wait for images: what it drew as placeholders is rendered again on bind.
-      if (onImageLoaded != null || !built.missingImages) renderedCache.put(key, built)
+      renderedCache.put(key, built)
       return built
     }
 
