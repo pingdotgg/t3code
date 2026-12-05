@@ -1,10 +1,6 @@
 /**
- * context-agent's status probe: the app itself answers over its HTTP API
- * (`GET /api/models`, `GET /api/auth`), so no CLI runs for this. The probe
- * also learns which T3 model slug maps to which engine selection, which the
- * adapter's model application posts back per session.
- *
- * @module provider-context-agent/server/status
+ * The app answers its own status over HTTP (`GET /api/models?provider=…`, `GET /api/auth`).
+ * The probe also keeps which T3 model slug is which engine selection, for the adapter.
  */
 import type { ServerProviderAuth, ServerProviderModel } from "@t3tools/contracts";
 import type { ContextAgentSettings } from "../settings.ts";
@@ -63,11 +59,12 @@ const EngineModelsResponseSchema = Schema.fromJsonString(
 type EngineCatalogResponse = typeof EngineModelsResponseSchema.Type;
 const decodeEngineModelsResponse = Schema.decodeUnknownOption(EngineModelsResponseSchema);
 
-/** `GET /api/auth` answers a flat JSON string: one of the app's sign-in states. */
+/** `GET /api/auth` answers the sign-in state of the provider the app currently runs on. */
+const EngineAuthStateSchema = Schema.Literals(["signed-out", "pending", "signed-in", "error"]);
+type EngineAuthState = typeof EngineAuthStateSchema.Type;
 const EngineAuthResponseSchema = Schema.fromJsonString(
-  Schema.Literals(["signed-out", "pending", "signed-in", "error"]),
+  Schema.Struct({ _tag: EngineAuthStateSchema, provider: Schema.String }),
 );
-type EngineAuthState = typeof EngineAuthResponseSchema.Type;
 const decodeEngineAuthResponse = Schema.decodeUnknownOption(EngineAuthResponseSchema);
 
 /** The engine selection a T3 model slug maps to, taken from the `/api/models` probe. */
@@ -83,14 +80,12 @@ export type ContextAgentEngineCatalog = ReadonlyMap<string, ContextAgentEngineMo
 
 /** Body of `POST /api/sessions/:id/model`: the engine selection, or null to follow the app. */
 export type ContextAgentSessionModel = {
-  readonly model:
-    | null
-    | {
-        readonly provider: string;
-        readonly model: string;
-        readonly reasoningEffort?: string;
-        readonly account?: string;
-      };
+  readonly model: null | {
+    readonly provider: string;
+    readonly model: string;
+    readonly reasoningEffort?: string;
+    readonly account?: string;
+  };
 };
 
 const REQUEST_TIMEOUT = "30 seconds";
@@ -109,14 +104,43 @@ const fetchText = Effect.fn("contextAgent.fetchText")(function* (
   ).pipe(Effect.timeout(REQUEST_TIMEOUT));
 });
 
-/** The engine's model catalog, or none when the app is unreachable or answered unusable JSON. */
+/** The providers the app can run on; `GET /api/models` lists one provider's models at a time. */
+const ENGINE_PROVIDERS = ["openai", "anthropic", "openai-compatible"] as const;
+
+/** One provider's catalog, or none when it is signed out, unreachable or answered unusable JSON. */
+const fetchProviderModels = (
+  httpClient: HttpClient.HttpClient,
+  appUrl: string,
+  provider: string,
+): Effect.Effect<Option.Option<EngineCatalogResponse>> =>
+  fetchText(
+    httpClient,
+    `${normalizeAppUrl(appUrl)}/api/models?provider=${encodeURIComponent(provider)}`,
+  ).pipe(
+    Effect.map((text) => decodeEngineModelsResponse(text)),
+    Effect.catchCause(() => Effect.succeedNone),
+  );
+
+/** Every signed-in provider's models as one catalog, or none when no provider answered. */
 const fetchEngineModels = (
   httpClient: HttpClient.HttpClient,
   appUrl: string,
 ): Effect.Effect<Option.Option<EngineCatalogResponse>> =>
-  fetchText(httpClient, `${normalizeAppUrl(appUrl)}/api/models`).pipe(
-    Effect.map((text) => decodeEngineModelsResponse(text)),
-    Effect.catchCause(() => Effect.succeedNone),
+  Effect.forEach(
+    ENGINE_PROVIDERS,
+    (provider) => fetchProviderModels(httpClient, appUrl, provider),
+    { concurrency: "unbounded" },
+  ).pipe(
+    Effect.map((answers) => {
+      const catalogs = answers.flatMap((answer) => (Option.isSome(answer) ? [answer.value] : []));
+      return catalogs.length === 0
+        ? Option.none()
+        : Option.some({
+            models: catalogs.flatMap((catalog) => catalog.models),
+            // The selection is the app's one global choice; every catalog repeats it.
+            selected: catalogs.find((catalog) => catalog.selected != null)?.selected ?? null,
+          });
+    }),
   );
 
 /** The app's sign-in state, or none when it is unreachable or answered unusable JSON. */
@@ -125,7 +149,7 @@ const fetchEngineAuth = (
   appUrl: string,
 ): Effect.Effect<Option.Option<EngineAuthState>> =>
   fetchText(httpClient, `${normalizeAppUrl(appUrl)}/api/auth`).pipe(
-    Effect.map((text) => decodeEngineAuthResponse(text)),
+    Effect.map((text) => Option.map(decodeEngineAuthResponse(text), (auth) => auth._tag)),
     Effect.catchCause(() => Effect.succeedNone),
   );
 
@@ -262,19 +286,17 @@ export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProvi
       yield* Ref.set(
         engineCatalog,
         new Map(
-          catalog.models.map(
-            (model): readonly [string, ContextAgentEngineModel] => [
-              model.id,
-              {
-                provider: model.provider,
-                model: model.id,
-                ...(model.account === undefined ? {} : { account: model.account }),
-                ...(model.defaultReasoningEffort === undefined
-                  ? {}
-                  : { defaultReasoningEffort: model.defaultReasoningEffort }),
-              } satisfies ContextAgentEngineModel,
-            ],
-          ),
+          catalog.models.map((model): readonly [string, ContextAgentEngineModel] => [
+            model.id,
+            {
+              provider: model.provider,
+              model: model.id,
+              ...(model.account === undefined ? {} : { account: model.account }),
+              ...(model.defaultReasoningEffort === undefined
+                ? {}
+                : { defaultReasoningEffort: model.defaultReasoningEffort }),
+            } satisfies ContextAgentEngineModel,
+          ]),
         ),
       );
     }

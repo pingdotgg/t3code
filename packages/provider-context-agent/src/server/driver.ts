@@ -105,21 +105,21 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
     const engineCatalog = yield* Ref.make<ContextAgentEngineCatalog>(new Map());
     const resolveMaintenance = () => Effect.succeed(MAINTENANCE);
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
-    const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<ContextAgentSettings>>(
-      {
-        resolveMaintenance,
-        getSettings: snapshotSettings.getSettings,
-        streamSettings: snapshotSettings.streamSettings,
-        haveSettingsChanged: haveProviderSnapshotSettingsChanged,
-        initialSnapshot: (settings) =>
-          buildInitialContextAgentSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
-        checkProvider: checkContextAgentProviderStatus(
-          effectiveConfig,
-          httpClient,
-          engineCatalog,
-        ).pipe(Effect.map(stampIdentity)),
-      },
-    ).pipe(
+    const snapshot = yield* makeManagedServerProvider<
+      ProviderSnapshotSettings<ContextAgentSettings>
+    >({
+      resolveMaintenance,
+      getSettings: snapshotSettings.getSettings,
+      streamSettings: snapshotSettings.streamSettings,
+      haveSettingsChanged: haveProviderSnapshotSettingsChanged,
+      initialSnapshot: (settings) =>
+        buildInitialContextAgentSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
+      checkProvider: checkContextAgentProviderStatus(
+        effectiveConfig,
+        httpClient,
+        engineCatalog,
+      ).pipe(Effect.map(stampIdentity)),
+    }).pipe(
       Effect.mapError(
         (cause) =>
           new ProviderDriverError({
