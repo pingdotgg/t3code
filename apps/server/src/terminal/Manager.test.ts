@@ -4169,4 +4169,108 @@ it.layer(
         ]);
       }),
   );
+
+  it.effect(
+    "reports a terminal as having a running subprocess after a write until a post-write poll clears it",
+    () =>
+      Effect.gen(function* () {
+        let inspections = 0;
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          subprocessPollIntervalMs: 1_000,
+          processKillGraceMs: 0,
+          subprocessInspector: () =>
+            Effect.sync(() => {
+              inspections += 1;
+              return { hasRunningSubprocess: false, childCommand: null, processIds: [] };
+            }),
+        });
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        yield* manager.open(openInput());
+
+        const busyNotified = yield* Deferred.make<void>();
+        const idleNotified = yield* Deferred.make<void>();
+        const exitedNotified = yield* Deferred.make<void>();
+        let sawBusy = false;
+        const observedBusy: boolean[] = [];
+        const unsubscribe = yield* manager.subscribeMetadata((event) =>
+          Effect.gen(function* () {
+            if (event.type !== "upsert" || event.terminal.threadId !== target.threadId) return;
+            observedBusy.push(event.terminal.hasRunningSubprocess);
+            if (event.terminal.status === "exited") {
+              yield* Deferred.succeed(exitedNotified, undefined);
+              return;
+            }
+            if (event.terminal.hasRunningSubprocess) {
+              sawBusy = true;
+              yield* Deferred.succeed(busyNotified, undefined);
+            } else if (sawBusy) {
+              yield* Deferred.succeed(idleNotified, undefined);
+            }
+          }),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
+
+        yield* manager.write({ ...target, data: "echo hi\r" });
+
+        expect(inspections).toBe(0);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+        yield* Deferred.await(busyNotified);
+
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(idleNotified);
+
+        expect(inspections).toBe(1);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
+        expect(observedBusy).toEqual([true, false]);
+
+        // Exiting before the next poll also clears the post-write reservation.
+        yield* manager.write({ ...target, data: "exit\r" });
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+        ptyAdapter.processes[0]!.emitExit({ exitCode: 0, signal: null });
+        yield* Deferred.await(exitedNotified);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "does not clear the post-write busy reservation using an inspection that started before the write",
+    () =>
+      Effect.gen(function* () {
+        const inspectStarted = yield* Deferred.make<void>();
+        const releaseInspect = yield* Deferred.make<void>();
+        let inspections = 0;
+        const { manager } = yield* createManager(5, {
+          subprocessPollIntervalMs: 1_000,
+          processKillGraceMs: 0,
+          subprocessInspector: () =>
+            Effect.gen(function* () {
+              inspections += 1;
+              if (inspections === 1) {
+                yield* Deferred.succeed(inspectStarted, undefined);
+                yield* Deferred.await(releaseInspect);
+              }
+              return { hasRunningSubprocess: false, childCommand: null, processIds: [] };
+            }),
+        });
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        yield* manager.open(openInput());
+
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(inspectStarted);
+
+        yield* manager.write({ ...target, data: "sleep 1\r" });
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+
+        yield* Deferred.succeed(releaseInspect, undefined);
+        yield* Effect.yieldNow;
+        expect(inspections).toBe(1);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(true);
+
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(2);
+        expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
 });
