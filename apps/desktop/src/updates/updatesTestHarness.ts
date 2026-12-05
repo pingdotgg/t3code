@@ -1,14 +1,14 @@
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import * as NodeOS from "node:os";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as PlatformError from "effect/PlatformError";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
@@ -195,30 +195,33 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         : [stubBackendInstance]),
   );
 
-  const testHome = join(tmpdir(), `t3-desktop-updates-test-${process.pid}`);
-  const layerEnvironment = DesktopEnvironment.layer({
-    dirname: "/repo/apps/desktop/src",
-    homeDirectory: join(tmpdir(), `t3-desktop-updates-home-${process.pid}`),
-    platform: options.platform ?? "darwin",
-    processArch: "x64",
-    appVersion: options.appVersion ?? "1.2.3",
-    appPath: "/repo",
-    isPackaged: true,
-    resourcesPath: "/missing/resources",
-    runningUnderArm64Translation: false,
-  }).pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        NodeServices.layer,
-        DesktopConfig.layerTest({
-          T3CODE_HOME: testHome,
-          T3CODE_DESKTOP_MOCK_UPDATES: "true",
-          T3CODE_DESKTOP_MOCK_UPDATE_SERVER_PORT: "4141",
-          ...options.env,
-        }),
-      ),
-    ),
-  );
+  const layerConfig = Layer.unwrap(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      return DesktopConfig.layerTest({
+        T3CODE_HOME: path.join(NodeOS.tmpdir(), `t3-desktop-updates-test-${process.pid}`),
+        T3CODE_DESKTOP_MOCK_UPDATES: "true",
+        T3CODE_DESKTOP_MOCK_UPDATE_SERVER_PORT: "4141",
+        ...options.env,
+      });
+    }),
+  ).pipe(Layer.provide(NodeServices.layer));
+  const layerEnvironment = Layer.unwrap(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      return DesktopEnvironment.layer({
+        dirname: "/repo/apps/desktop/src",
+        homeDirectory: path.join(NodeOS.tmpdir(), `t3-desktop-updates-home-${process.pid}`),
+        platform: options.platform ?? "darwin",
+        processArch: "x64",
+        appVersion: options.appVersion ?? "1.2.3",
+        appPath: "/repo",
+        isPackaged: true,
+        resourcesPath: "/missing/resources",
+        runningUnderArm64Translation: false,
+      });
+    }),
+  ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, layerConfig)));
 
   let testSettings: DesktopAppSettings.DesktopSettings = {
     ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
@@ -334,14 +337,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     Layer.provideMerge(layerSshEnvironment),
     Layer.provideMerge(DesktopState.layer),
     Layer.provideMerge(layerSettings),
-    Layer.provideMerge(
-      DesktopConfig.layerTest({
-        T3CODE_HOME: testHome,
-        T3CODE_DESKTOP_MOCK_UPDATES: "true",
-        T3CODE_DESKTOP_MOCK_UPDATE_SERVER_PORT: "4141",
-        ...options.env,
-      }),
-    ),
+    Layer.provideMerge(layerConfig),
     Layer.provideMerge(layerEnvironment),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
