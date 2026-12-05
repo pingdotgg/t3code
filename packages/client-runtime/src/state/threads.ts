@@ -330,6 +330,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const announceRequests = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
   const remember = Effect.gen(function* () {
     const current = yield* SubscriptionRef.get(state);
+    if (confirmedDeletionRecovery && current.status === "deleted") return;
     const sequence = yield* SubscriptionRef.get(lastSequence);
     // Only a synchronized projection from the scope that owns the thread is
     // authoritative: a cached one can predate a request the user already has
@@ -520,6 +521,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
   // A 404 can arrive before the thread exists, so a miss asks HTTP again while mounted.
   let httpMisses = 0;
+  let confirmedDeletionRecovery = false;
   let recheckingConfirmedDeletion = false;
   let allowSocketRecheck = false;
   let reloadQueuedForAttempt = false;
@@ -534,6 +536,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         reason.error.threadId === threadId,
     );
   const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* () {
+    confirmedDeletionRecovery = false;
     recheckingConfirmedDeletion = false;
     allowSocketRecheck = false;
     yield* Ref.set(awaitingCompletion, false);
@@ -737,6 +740,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
 
     if (item.kind === "snapshot") {
+      confirmedDeletionRecovery = false;
       recheckingConfirmedDeletion = false;
       allowSocketRecheck = false;
       httpMisses = 0;
@@ -952,63 +956,66 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const pages = held.splice(0);
         const waiting = yield* Ref.get(awaitingCompletion);
         const result = yield* applyLock.withPermits(1)(
-          SubscriptionRef.modify(
-            state,
-            (
-              latest,
-            ): readonly [
-              ThreadHistoryController.ThreadHistoryLoadEarlierResult,
-              EnvironmentThreadState,
-            ] => {
-              if (!isCurrent(latest)) return [staleResult(latest), latest];
-              if (Option.isNone(latest.data) || latest.status === "deleted")
-                return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
-              let projection = latest.data.value;
-              let history = latest.history;
-              let pageCursor = requestCursor;
-              for (const entry of pages) {
-                const placed = fromGap || entry.detached === true;
-                history =
-                  workAnchorId !== undefined
-                    ? { ...history, expanded: true }
-                    : placed
-                      ? {
-                          ...applyHistoryRangeMeta(
-                            history,
-                            projection.visibleTurnItems,
-                            entry,
-                            pageCursor,
-                          ),
-                          loading: keepPaging,
-                        }
-                      : { ...applyHistoryPageMeta(history, entry), loading: keepPaging };
-                projection = mergeOlderSubagentsIntoProjection(
-                  mergeOlderHistoryIntoProjection(
-                    projection,
-                    entry.items,
-                    workAnchorId === undefined
-                      ? undefined
-                      : { anchorId: workAnchorId, nextCursor: entry.nextCursor },
-                    placed,
-                  ),
-                  entry.subagents,
-                );
-                pageCursor = entry.nextCursor ?? pageCursor;
-              }
-              return [
-                { _tag: "loaded" },
-                {
-                  ...latest,
-                  data: Option.some(projection),
-                  status: workAnchorId === undefined && waiting ? "synchronizing" : latest.status,
-                  history,
-                },
-              ];
-            },
-          ),
+          Effect.gen(function* () {
+            const loaded = yield* SubscriptionRef.modify(
+              state,
+              (
+                latest,
+              ): readonly [
+                ThreadHistoryController.ThreadHistoryLoadEarlierResult,
+                EnvironmentThreadState,
+              ] => {
+                if (!isCurrent(latest)) return [staleResult(latest), latest];
+                if (Option.isNone(latest.data) || latest.status === "deleted")
+                  return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
+                let projection = latest.data.value;
+                let history = latest.history;
+                let pageCursor = requestCursor;
+                for (const entry of pages) {
+                  const placed = fromGap || entry.detached === true;
+                  history =
+                    workAnchorId !== undefined
+                      ? { ...history, expanded: true }
+                      : placed
+                        ? {
+                            ...applyHistoryRangeMeta(
+                              history,
+                              projection.visibleTurnItems,
+                              entry,
+                              pageCursor,
+                            ),
+                            loading: keepPaging,
+                          }
+                        : { ...applyHistoryPageMeta(history, entry), loading: keepPaging };
+                  projection = mergeOlderSubagentsIntoProjection(
+                    mergeOlderHistoryIntoProjection(
+                      projection,
+                      entry.items,
+                      workAnchorId === undefined
+                        ? undefined
+                        : { anchorId: workAnchorId, nextCursor: entry.nextCursor },
+                      placed,
+                    ),
+                    entry.subagents,
+                  );
+                  pageCursor = entry.nextCursor ?? pageCursor;
+                }
+                return [
+                  { _tag: "loaded" },
+                  {
+                    ...latest,
+                    data: Option.some(projection),
+                    status: workAnchorId === undefined && waiting ? "synchronizing" : latest.status,
+                    history,
+                  },
+                ];
+              },
+            );
+            if (loaded._tag === "loaded") yield* remember;
+            return loaded;
+          }),
         );
         if (result._tag !== "loaded") return result;
-        yield* applyLock.withPermits(1)(remember);
         if (!keepPaging || page.nextCursor === null) return { _tag: "loaded" } as const;
         if (nextBudget !== null) continuationBudget = nextBudget;
         requestCursor = fetchCursor = page.nextCursor;
@@ -1229,6 +1236,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           switch (httpResult._tag) {
             case "present": {
               httpMisses = 0;
+              confirmedDeletionRecovery = false;
               recheckingConfirmedDeletion = false;
               allowSocketRecheck = false;
               if (canLoadHistory && httpResult.history !== undefined) {
@@ -1336,6 +1344,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   history: EMPTY_THREAD_HISTORY_META,
                   sequence: yield* SubscriptionRef.get(lastSequence),
                 };
+                confirmedDeletionRecovery = true;
                 yield* SubscriptionRef.set(state, nextState);
                 committed = {
                   state: nextState,
