@@ -981,7 +981,11 @@ function stripBoldMarkers(text: string): string {
         const next = paragraph[i + run.length] ?? "";
         if (/[/\\]/.test(prev) && /[/\\]/.test(next)) return run;
         const closes = open && /\S/.test(prev);
-        const nextOk = /[/\\]/.test(prev) ? /[\p{L}\p{N}]/u.test(next) : !/[\s/\\]/.test(next);
+        const nextOk = /[/\\]/.test(prev)
+          ? /[\p{L}\p{N}]/u.test(next)
+          : !/[\s/\\]/.test(next) ||
+            // A bold path like `**/usr/bin**` closes within the path; a glob like `**/*.ts` does not.
+            (!open && /^[/\\][^\s*]*[^\s*/\\]\*\*(?!\*)/.test(paragraph.slice(i + run.length)));
         const opens = !closes && !/[A-Za-z0-9)\]]/.test(prev) && nextOk;
         if (!closes && !opens) return run;
         open = opens;
@@ -992,7 +996,9 @@ function stripBoldMarkers(text: string): string {
 }
 
 export function liveThoughtLine(markdown: string): string {
-  const heading = /^\s*\*\*(?![/\\])([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
+  const heading = /^\s*\*\*(?![/\\][^*\r\n]*[/\\]\*\*)([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(
+    markdown,
+  )?.[1];
   const cleaned = (heading ?? markdown)
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "")

@@ -48,6 +48,8 @@ describe("liveThoughtLine", () => {
       "Compute 2**3 = 8, (a+b)**(n-1), arr[i]**2, and 2 ** 3.",
     ],
     ["Redacted ****1234", "Redacted ****1234"],
+    ["**/usr/bin**\n\nInspect the executable.", "/usr/bin"],
+    ["Check **/usr/bin** now.", "Check /usr/bin now."],
     ["Check **the `**/*.ts` glob** now.", "Check the **/*.ts glob now."],
     ["**Exploring apps/web/**\n\nI need to look at the timeline rows.", "Exploring apps/web/"],
     [
