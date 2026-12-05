@@ -530,6 +530,7 @@ describe("ChatMarkdown details", () => {
     await expect.element(screen.getByRole("button", { name: "First" })).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     await expect.element(hiddenOne).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "First" })).toHaveFocus();
 
     const second = screen.getByRole("button", { name: "Second" });
     await vi.waitFor(() => {

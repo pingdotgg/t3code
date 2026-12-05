@@ -19,6 +19,7 @@ const TEST_EXCLUDE = [
 const TEST_CONFIG_PACKAGES = [
   "apps/desktop",
   "apps/mobile",
+  "apps/mobile-nitro",
   "apps/server",
   "apps/web",
   "apps/web-effect",
@@ -212,6 +213,8 @@ export default defineConfig({
       "apps/mobile/modules/t3-highlights/Vendor/**",
       "apps/mobile/modules/t3-highlights/cpp/generated/**",
       "apps/mobile/modules/t3-highlights/nitrogen/generated/**",
+      "apps/mobile-nitro/Modules/T3Highlights/lexer/Vendor/**",
+      "apps/mobile-nitro/Modules/T3Highlights/lexer/generated/**",
       "*.icon/**",
     ],
     sortPackageJson: {},
@@ -634,6 +637,7 @@ export default defineConfig({
           "apps/web/src/**",
           "apps/web-effect/src/**",
           "apps/mobile/src/**",
+          "apps/mobile-nitro/src/**",
           "packages/client-runtime/src/**",
         ],
         excludeFiles: [

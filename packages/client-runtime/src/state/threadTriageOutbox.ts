@@ -152,9 +152,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
 
   // The live shell is the server's state: it wins over a change made against an older one.
   // Returns true when the shell moved past a read of the host, so the replay runs again.
-  const replayOnce = Effect.fn("ThreadTriageOutbox.replay")(function* (
-    environmentId: EnvironmentId,
-  ) {
+  // Untraced: it runs on every shell status of every environment, mostly to read an empty store,
+  // and a traced call captures a stack each time.
+  const replayOnce = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
     for (const entry of yield* read) {
       if (entry.environmentId !== environmentId) continue;
       const find = (rows: OrchestrationV2ThreadFamily | null | undefined) =>

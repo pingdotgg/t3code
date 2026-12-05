@@ -205,6 +205,23 @@ describe("serializeRenderedMarkdownFragment", () => {
     });
   });
 
+  it.each([
+    ["H1", [new FakeText("one\ntwo")], "# one two", "one two"],
+    ["H2", [new FakeText("a"), new FakeElement("BR"), new FakeText("b")], "## a b", "a b"],
+    ["H3", [new FakeText("a"), new FakeElement("BR"), new FakeText("#")], "### a \\#", "a #"],
+  ])("keeps a multi-line %s as one copied heading", (tag, children, copied, text) => {
+    const heading = new FakeElement(tag).append(...children);
+    const markdown = serializeRenderedMarkdownFragment(
+      asNode(new FakeElement("DIV").append(heading)),
+    );
+    const tree = markdownTree(markdown);
+
+    expect({ markdown, blocks: elementsOf(tree).map(inline) }).toEqual({
+      markdown: copied,
+      blocks: [[tag.toLowerCase(), text]],
+    });
+  });
+
   it("copies the complete quote, source, and comment instead of the comment-only chip label", () => {
     const citation = {
       version: 1 as const,
@@ -360,7 +377,7 @@ describe("serializeRenderedMarkdownFragment", () => {
     );
     const expectedTable = "| - col | # col |\n| --- | --- |\n| - cell | 1. cell |";
     for (const [node, expected] of [
-      [el("DIV", el("H2", "Title", el("BR"), "- x")), "## Title\n\\- x"],
+      [el("DIV", el("H2", "Title", el("BR"), "- x")), "## Title - x"],
       [el("BODY", "- item"), "\\- item"],
       [
         el("DIV", el("DL", el("DT", "Term"), el("DD", "\n", el("UL", el("LI", "item"))))),

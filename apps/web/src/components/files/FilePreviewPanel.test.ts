@@ -421,6 +421,10 @@ O, then {\up0 level} again.}
   it.each([
     '<a href="a.xhtml#target"><img src="dot.svg" alt="Opening scene"/></a>',
     '<a href="a.xhtml#target" title="Opening scene"><img src="dot.svg" alt=""/></a>',
+    '<a href="a.xhtml#target" aria-label="Opening scene"><img src="dot.svg" alt=""/></a>',
+    '<a href="a.xhtml#target" aria-label="Opening scene" title="Not the label"><img src="dot.svg" alt=""/></a>',
+    '<a href="a.xhtml#target" aria-label=" Opening   scene ">Not the label</a>',
+    '<a href="a.xhtml#target" aria-label=" ">Opening scene</a>',
     '<a href="a.xhtml#target"><span><img src="dot.svg" alt=" " title="Opening"/></span> scene</a>',
   ])("keeps image-labeled EPUB contents: %s", async (link) => {
     const archive = new JSZip()
@@ -1700,6 +1704,18 @@ Third}`;
     await expect(openDocument(archive, "odt")).rejects.toMatchObject({
       code: "rendered-too-large",
     });
+  });
+
+  it("keeps ODT footnote citations inline on styled paragraphs", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P1" style:family="paragraph"><style:text-properties fo:font-weight="normal" fo:font-style="normal"/></style:style></office:automatic-styles><office:body><office:text><text:p>Body<text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p text:style-name="P1">Note</text:p></text:note-body></text:note></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p>Body<sup>1</sup></p><hr><p data-odf-normal-weight data-odf-normal-style><sup>1</sup>Note</p>",
+    );
   });
 
   it("keeps OpenDocument image descriptions in image alt text", async () => {

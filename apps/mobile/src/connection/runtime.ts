@@ -44,6 +44,7 @@ const serverConfigOptions = {
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,
   providerStatusDeltas: true,
+  modelCapabilityProfiles: true,
 };
 
 // client-runtime's sync engines, one per environment or thread, shared by every atom over them.

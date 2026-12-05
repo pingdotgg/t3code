@@ -896,6 +896,7 @@ const serverConfigOptions = {
   usageLimitSources: true,
   hostPressure: true,
   usageLimitsCommand: true,
+  modelCapabilityProfiles: true,
 };
 
 export const layer = Layer.merge(

@@ -1566,7 +1566,7 @@ const linkDraftFor = (
   source: EnvironmentId,
   offer: Extract<FleetLinkOffer, { kind: "link" }> | null,
 ): typeof LinkDraft.Type => ({
-  url: offer?.target.kind === "address" ? (offer.target.address ?? "") : "",
+  url: offer?.target.kind === "address" ? (offer.target.addresses[0] ?? "") : "",
   pairingCode: "",
   access: "approval-required",
   choice:
