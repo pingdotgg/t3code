@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -22,6 +23,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -114,7 +116,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     val controller = content as? HybridViewController ?: return
     mainHandler.post {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
-      activeSheet?.dismiss()
+      dismissActiveSheet()
 
       val density = activity.resources.displayMetrics.density
       val dp = { value: Int -> (value * density).toInt() }
@@ -191,7 +193,26 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
       val contentView = controller.rootState.view
       (contentView.parent as? ViewGroup)?.removeView(contentView)
-      val host = FrameLayout(activity)
+      // BottomSheetBehavior hands drags to its first scrolling child only and takes the rest for
+      // itself, so a second list (the model picker's, beside its provider rail) never scrolled.
+      val host = object : FrameLayout(activity) {
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+          when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+              val lists = ArrayList<View>()
+              collectScrollingChildren(this, lists)
+              val touched = lists.firstOrNull { list ->
+                val bounds = Rect()
+                list.getGlobalVisibleRect(bounds) &&
+                  bounds.contains(event.rawX.toInt(), event.rawY.toInt())
+              }
+              dialog.behavior.isDraggable = touched == null || touched === lists.first()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dialog.behavior.isDraggable = true
+          }
+          return super.dispatchTouchEvent(event)
+        }
+      }
       host.addView(
         contentView,
         FrameLayout.LayoutParams(
@@ -217,7 +238,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         }
       }
       dialog.setOnDismissListener {
-        (contentView.parent as? ViewGroup)?.removeView(contentView)
+        // A stale sheet can dismiss after a newer one has taken the content.
+        if (contentView.parent === host) host.removeView(contentView)
         if (activeSheet === dialog) activeSheet = null
         onDismiss.callAndForget()
       }
@@ -226,11 +248,28 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
-  override fun dismissSheet() {
-    mainHandler.post {
-      activeSheet?.dismiss()
-      activeSheet = null
+  // In the order BottomSheetBehavior searches, so the first is the one it lets scroll.
+  private fun collectScrollingChildren(view: View, into: MutableList<View>) {
+    if (view.visibility != View.VISIBLE) return
+    if (view.isNestedScrollingEnabled) {
+      into.add(view)
+      return
     }
+    if (view is ViewGroup) {
+      for (index in 0 until view.childCount) collectScrollingChildren(view.getChildAt(index), into)
+    }
+  }
+
+  override fun dismissSheet() {
+    mainHandler.post { dismissActiveSheet() }
+  }
+
+  // A sheet left open across an activity recreation (a theme change) has lost its window, and
+  // dismissing it then throws.
+  private fun dismissActiveSheet() {
+    val sheet = activeSheet ?: return
+    activeSheet = null
+    runCatching { sheet.dismiss() }
   }
 
   override fun installComposeTab(
