@@ -1,4 +1,4 @@
-import type { CodeViewScrollTarget, SelectionSide } from "@pierre/diffs";
+import { parsePatchFiles, type CodeViewScrollTarget, type SelectionSide } from "@pierre/diffs";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createCodeViewFileReveal } from "./useCodeViewFileReveal";
@@ -148,6 +148,44 @@ describe("createCodeViewFileReveal", () => {
     expect(deleted.scrolls).toEqual([
       { type: "range", id: "d", range: removedRange, align: "center" },
     ]);
+  });
+
+  it("expands to the unchanged old line just above an insertion-only hunk", () => {
+    const [file] = parsePatchFiles(
+      [
+        "diff --git a/lines.txt b/lines.txt",
+        "--- a/lines.txt",
+        "+++ b/lines.txt",
+        "@@ -1000,0 +1001 @@",
+        "+insert",
+        "@@ -2000 +2001 @@",
+        "-old",
+        "+new",
+        "",
+      ].join("\n"),
+    )[0]!.files;
+    const reveal = createCodeViewFileReveal();
+    const view = viewer(["a"]);
+    let partial = true;
+    const expanded: unknown[] = [];
+    const instance = {
+      getDiffForSearch: () => ({ ...file!, isPartial: partial }),
+      expandHunk: (...args: unknown[]) => expanded.push(args),
+      revealLine: () => false,
+      getLinePosition: () => ({ top: 100, height: 20 }),
+    };
+    reveal.attach({
+      ...view,
+      getInstance: () => ({ getRenderedItems: () => [{ id: "a", instance }] }),
+    });
+
+    const range = { start: 1000, end: 1000, side: "deletions" } as const;
+    reveal.request("a", range);
+    expect(expanded).toEqual([[0, "down", 11]]);
+    expect(view.scrolls).toEqual([]);
+    partial = false;
+    reveal.flush();
+    expect(view.scrolls).toEqual([{ type: "range", id: "a", range, align: "center" }]);
   });
 
   it("positions a removed line without expanding the unchanged lines below its hunk", () => {

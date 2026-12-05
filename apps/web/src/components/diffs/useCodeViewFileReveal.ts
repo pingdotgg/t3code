@@ -2,6 +2,7 @@ import type {
   CodeViewScrollTarget,
   SelectedLineRange,
   FileDiffMetadata,
+  Hunk,
   SelectionSide,
 } from "@pierre/diffs";
 import { useState } from "react";
@@ -29,11 +30,10 @@ interface FileRevealHandle {
 
 // Mirrors the viewer's `revealLine`, which reads distances from the edges of the collapsed gap.
 function expandPartialDiffToLine(
-  diff: FileDiffMetadata,
+  hunks: readonly Hunk[],
   line: number,
   expandHunk: (hunkIndex: number, direction: "up" | "down", lineCount: number) => void,
 ): boolean {
-  const { hunks } = diff;
   if (
     hunks.some(
       (hunk) => line >= hunk.additionStart && line < hunk.additionStart + hunk.additionCount,
@@ -53,6 +53,14 @@ function expandPartialDiffToLine(
 }
 
 const REVEAL_CONTEXT_LINES = 10;
+
+// A side with no lines in a hunk names the line before it, so its first line follows that one.
+const hunkBoundaries = (hunks: readonly Hunk[]) =>
+  hunks.map((hunk) => ({
+    ...hunk,
+    additionStart: hunk.additionStart + (hunk.additionCount === 0 ? 1 : 0),
+    deletionStart: hunk.deletionStart + (hunk.deletionCount === 0 ? 1 : 0),
+  }));
 
 /**
  * Scrolls a code view to a file. `attach` is the viewer's ref and `flush` its post-render
@@ -85,10 +93,11 @@ export function createCodeViewFileReveal() {
         return;
       }
       const diff = rendered.instance.getDiffForSearch?.();
+      const hunks = hunkBoundaries(diff?.hunks ?? []);
       const additionLine = (line: number, side: SelectionSide | undefined) => {
-        if (side !== "deletions" || !diff) return line;
-        const next = diff.hunks.find((hunk) => line < hunk.deletionStart + hunk.deletionCount);
-        const last = diff.hunks.at(-1);
+        if (side !== "deletions") return line;
+        const next = hunks.find((hunk) => line < hunk.deletionStart + hunk.deletionCount);
+        const last = hunks.at(-1);
         return next
           ? line + next.additionStart - next.deletionStart
           : last
@@ -120,7 +129,7 @@ export function createCodeViewFileReveal() {
             ...(removed(range.end, range.endSide ?? range.side) ? [] : [endLine]),
           ]),
         ];
-        const opened = outside.map((line) => expandPartialDiffToLine(diff, line, expandHunk));
+        const opened = outside.map((line) => expandPartialDiffToLine(hunks, line, expandHunk));
         if (opened.some(Boolean)) {
           pending.loadingFile = true;
           return;
