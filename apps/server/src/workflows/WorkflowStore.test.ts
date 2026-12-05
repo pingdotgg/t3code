@@ -537,6 +537,22 @@ it.effect("one buffered signal goes to one wait, and a claimed wait keeps what w
         (yield* store.mailNext([{ workflow: "gate", channel: "ready" }]))?.sender,
         sender,
       );
+      // A wait on a channel takes the oldest signal, sent to the channel or straight to the wait.
+      yield* store.mailPut({
+        signalId: "later",
+        address: { runId: "r1", wait: "go" },
+        valueJson: '"no"',
+        expiresAt: "2999-01-01T00:00:00.000Z",
+        sender,
+      });
+      const oldest = yield* store.mailNext([
+        { runId: "r1", wait: "go" },
+        { workflow: "gate", channel: "ready" },
+      ]);
+      assert.deepStrictEqual(
+        [oldest?.signalId, oldest?.address],
+        ["s1", { workflow: "gate", channel: "ready" }],
+      );
       const woke = { expired: false, value: "yes" };
       assert.equal(yield* store.mailDeliver("s1", "r1", "go", woke), "delivered");
       // The second wait finds the signal gone and stays open for the next one.

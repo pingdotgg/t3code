@@ -2503,6 +2503,42 @@ describe("MessagesTimeline citations", () => {
       await session.send("Emulation.setEmulatedMedia", { features: [] });
     }
   });
+
+  it("shows Scroll to end when opening a remembered scrolled-up thread", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-remount-${Math.random().toString(36).slice(2)}`;
+    const entries = Array.from({ length: 16 }, (_, index) => [
+      message(`Question ${index}`, {}, `remount-user-${index}`),
+      message(`Answer ${index}`, { role: "assistant" }, `remount-assistant-${index}`),
+    ]).flat();
+    rememberTimelinePosition(
+      routeThreadKey,
+      { rowId: "entry-remount-user-4", offsetWithinRow: 0, scrollOffset: 0, atEnd: false },
+      false,
+    );
+    await using screen = await renderElement(
+      <CitationFollowTimeline
+        entries={entries}
+        routeThreadKey={routeThreadKey}
+        citationRequest={null}
+      />,
+    );
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await vi.waitFor(() => {
+      const row = screen.container.querySelector('[data-timeline-row-id="entry-remount-user-4"]');
+      expect(row).not.toBeNull();
+      expect(
+        Math.abs(row!.getBoundingClientRect().top - viewport.getBoundingClientRect().top),
+      ).toBeLessThanOrEqual(2);
+      expect(screen.button("Next turn")).not.toBeDisabled();
+    });
+    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+
+    viewport.scrollTop = viewport.scrollHeight;
+    await expect
+      .element(screen.getByRole("button", { name: "Scroll to end" }))
+      .not.toBeInTheDocument();
+  });
 });
 
 describe("MessagesTimeline automation prompts", () => {
@@ -3161,6 +3197,50 @@ describe("MessagesTimeline attachments", () => {
         )?.className,
       ).not.toContain("invisible"),
     );
+  });
+
+  it("shows a viewed image once when its Read output holds the same image", async () => {
+    setup();
+    stubbedAsset.url =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    environmentQuery.error = null;
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+      environmentQuery.data = null;
+    });
+    const fields = {
+      id: "read-shot",
+      runId: null,
+      toolName: "Read",
+      input: { file_path: "/repo/shot.png" },
+      viewedImagePath: "/repo/shot.png",
+      updatedAt: DateTime.makeUnsafe(CREATED_AT),
+    };
+    const fetched = v2Item("dynamic_tool", {
+      ...fields,
+      output: {
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/png", sizeBytes: 68 } },
+        ],
+        structuredContent: {
+          type: "image",
+          file: { type: "image/png", originalSize: 68, sizeBytes: 68 },
+        },
+      },
+    }) as { item: unknown };
+    environmentQuery.data = { item: fetched.item };
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [v2Item("dynamic_tool", { ...fields, outputOmitted: true })],
+        optimisticMessages: [],
+      }),
+      { workspaceRoot: "/repo" },
+    );
+    await click(screen.button(/^Read/));
+    await vi.waitFor(() => expect(screen.text()).toContain("/repo/shot.png"));
+    expect(screen.container.querySelector('img[alt="Tool output image"]')).toBeNull();
+    expect(screen.text()).not.toContain("originalSize");
+    expect(screen.text()).not.toContain("No output.");
   });
 
   it("opens an image from an expanded tool row as a gallery of the turn's viewed images", async () => {
