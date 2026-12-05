@@ -715,12 +715,14 @@ export function WorkflowInbox({
   /** Shows `row` in the one run tab; the tabs the last run opened beside it close. */
   const show = (row: WorkflowInboxRow | null) => {
     if (row?.key !== current?.key) keepFocusInQueue(row);
-    if (row !== null && siblingTabs.length > 0) {
-      openedFrom.current = null;
-      onPaneChange({ environmentId: row.environmentId, runId: row.runId }, {});
-    }
     setPicked(row);
-    setNamed(null);
+    // An address naming a run follows the pick, so reload and Back reopen what shows.
+    if (row !== null && (siblingTabs.length > 0 || selectedRun !== null)) {
+      const target = { environmentId: row.environmentId, runId: row.runId };
+      openedFrom.current = null;
+      setNamed(target);
+      onPaneChange(target, {});
+    } else setNamed(null);
     setArmed(null);
   };
 

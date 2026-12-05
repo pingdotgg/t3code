@@ -315,6 +315,7 @@ function QueueWithPane({
       <button type="button" onClick={() => setRunId(linkTo)}>
         Follow link
       </button>
+      <output aria-label="Address run">{runId}</output>
       <WorkflowInbox
         environmentIds={[environmentId]}
         header={null}
@@ -453,6 +454,15 @@ describe("WorkflowInbox linked items", () => {
     await expect
       .element(screen.getByRole("textbox", { name: /Reason for/ }))
       .toHaveValue("half-written reason");
+    // The address keeps naming the shown run once no tab is left to close, so reload reopens it.
+    await userEvent.keyboard("j");
+    await expect
+      .element(screen.getByRole("status", { name: "Address run" }))
+      .toHaveTextContent("b");
+    await userEvent.keyboard("k");
+    await expect
+      .element(screen.getByRole("status", { name: "Address run" }))
+      .toHaveTextContent("a");
 
     // Opened from the run's own link, the return bar's way back gives the link focus again.
     const link = screen.getByRole("button", { name: "#101", exact: true }).element();
