@@ -1,0 +1,31 @@
+# Upstream repo name and its PR/issue/release links: R1 rule 1 rewrites pingdotgg/t3code to the fork.
+pingdotgg/t3code
+# Upstream maintainer forks the vendored tarballs were built from (provenance, not a hosted service).
+pingdotgg/(react-native-screens|enriched-markdown|pierre)
+# Test, eval and fixture data use "pingdotgg" as a sample GitHub owner; no network calls.
+^([^:]*/)?[^:/]*\.(test|browser\.test|e2e)\.tsx?:[0-9]+:.*pingdotgg
+^[^:]*/(testkit|test|fixtures)/[^:]*:[0-9]+:.*pingdotgg
+^evals/[^:]*:[0-9]+:.*pingdotgg
+^apps/web/src/components/settings/sidebarRowPreviewThreads\.ts:[0-9]+:.*pingdotgg
+# False positives: SSH runner file name matches t3\.sh, Android package id matches t3tools\.com.
+run-t3\.sh
+com\.t3tools\.
+# False positives: a palette search word in a test, and minified "clerk" text inside a vendor patch.
+^packages/shared/src/paletteSearch\.test\.ts:[0-9]+:.*"posthog"
+^patches/@cursor__sdk@
+# Expo's published GraphQL schema documents its own u.expo.dev endpoints.
+^apps/server/schema/expo\.graphql:
+# Mobile app identity (Clerk passkey relying party, universal-link host, EAS owner, legal URLs, podspec metadata): M1 owns it.
+^apps/mobile/app\.config\.ts:
+^apps/mobile/modules/[^:]*\.podspec:
+^apps/mobile/src/features/settings/lib/legal-document-url\.ts:
+# Desktop package maintainer and homepage metadata: U1 owns the release build.
+^scripts/build-desktop-artifact\.ts:
+# Repo docs and policies keep upstream text until X1 rewrites them.
+^docs/
+^(README|SECURITY|TRADEMARK|AGENTS|CONTRIBUTING)\.md:
+^\.github/SECURITY\.md:
+# Marketing and docs sites: unassigned in DECISIONS #6, not built by the fork.
+^apps/(marketing|docs)/
+# Upstream maintainer skills, kept as reference.
+^\.agents/skills/

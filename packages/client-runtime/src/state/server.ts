@@ -386,7 +386,7 @@ function serverUpdateFailureMessage(error: unknown, resolve: M = mFallback): str
 }
 
 /** The failed state's `message` and, when the text is ours, its marked text. */
-export function serverUpdateFailure(error: unknown): {
+function serverUpdateFailure(error: unknown): {
   readonly message: string;
   readonly i18nMessage?: MarkedText;
 } {
@@ -398,7 +398,7 @@ export function serverUpdateFailure(error: unknown): {
 }
 
 /** Marked text for a desktop app whose build track differs from its saved update track. */
-export function desktopTrackMismatchText(mismatch: {
+function desktopTrackMismatchText(mismatch: {
   readonly buildChannel: DesktopUpdateChannel;
   readonly savedChannel: DesktopUpdateChannel;
 }): string | Msg {
@@ -432,7 +432,7 @@ export function desktopTrackMismatchText(mismatch: {
 const isServerSelfUpdateError = Schema.is(ServerSelfUpdateError);
 
 /** Gives a host's track mismatch marked text; older hosts send only the English `reason`. */
-export function localizeServerSelfUpdateError<E>(error: E): E {
+function localizeServerSelfUpdateError<E>(error: E): E {
   if (!isServerSelfUpdateError(error) || error.trackMismatch === undefined) return error;
   return withI18nMessage(
     error,

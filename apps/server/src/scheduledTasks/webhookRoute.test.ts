@@ -95,28 +95,6 @@ describe("webhook route", () => {
     }),
   );
 
-  it.live("trusts no relay delivery headers", () =>
-    Effect.gen(function* () {
-      const received: Array<WebhookTriggerRequest> = [];
-      const { handler, dispose } = handlerFor((request) => {
-        received.push(request);
-        return Effect.succeed({ _tag: "not_found" });
-      });
-      const receivedAt = "2026-10-04T10:00:00.000Z";
-      yield* Effect.promise(() =>
-        handler(
-          post("/api/hooks/id/tok", "{}", {
-            "x-t3-relay-delivery-id": "relay-1",
-            "x-t3-relay-received-at": receivedAt,
-            "x-t3-relay-delivery": "proof",
-          }),
-        ),
-      );
-      yield* Effect.promise(() => dispose());
-      expect(received[0]?.relayDeliveryId).toBeUndefined();
-    }),
-  );
-
   it("keeps a browser's session cookie out of the request a task reads", async () => {
     const received: Array<WebhookTriggerRequest> = [];
     const { handler, dispose } = handlerFor((request) => {

@@ -123,11 +123,6 @@ export const webhookDeliveryDuration = Metric.timer("t3_webhook_delivery_duratio
   description: "Time to verify, log, and enqueue one webhook request.",
 });
 
-export const webhookHeldDelay = Metric.timer("t3_webhook_held_delay", {
-  description:
-    "Time between the relay receiving a webhook request and the environment handling it.",
-});
-
 export const webhookRunsTotal = Metric.counter("t3_webhook_runs_total", {
   description: "Runs started from webhook deliveries, by outcome.",
   incremental: true,
