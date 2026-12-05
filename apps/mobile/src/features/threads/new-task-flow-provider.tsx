@@ -98,6 +98,7 @@ import {
   resolveEnvironmentProjectMatch,
   workspaceFolderName,
 } from "./new-task-project-selection";
+import { type AutoBalanceStatus, useNewTaskAutoBalance } from "./use-new-task-auto-balance";
 import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
 import { resolveNewThreadRuntimeMode } from "./thread-settings-options";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
@@ -208,6 +209,14 @@ type NewTaskFlowContextValue = {
   readonly selectEnvironment: (environmentId: EnvironmentId) => void;
   readonly switchEnvironment: (environmentId: EnvironmentId) => Promise<boolean>;
   readonly switchingToEnvironmentId: EnvironmentId | null;
+  /** Auto balance is on and the draft's project is on several machines. */
+  readonly canAutoBalance: boolean;
+  /** Null while the draft's machine is the user's own choice. */
+  readonly autoBalanceStatus: AutoBalanceStatus | null;
+  /** Hands the draft back to Auto balance. Returns false when it must stay put. */
+  readonly selectAutoBalance: () => boolean;
+  /** Keeps the draft on its current machine, as if the user had picked it. */
+  readonly keepCurrentEnvironment: () => void;
   readonly setSelectedModelKey: (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
@@ -247,6 +256,8 @@ export function NewTaskFlowProvider(
     /** Identifies the draft route this flow serves; a new key starts a fresh flow. */
     flowKey?: string;
     routeDraftId?: string;
+    /** False when the route ties the draft to a machine. */
+    autoBalance?: boolean;
   }>,
 ) {
   const projects = useProjects();
@@ -613,6 +624,7 @@ export function NewTaskFlowProvider(
       draftKey: carryDraftContentTo(project),
       environmentId: project.environmentId,
       projectKey: scopedProjectKey(project.environmentId, project.id),
+      loadBalancedEnvironmentId: null,
     });
   };
 
@@ -639,7 +651,11 @@ export function NewTaskFlowProvider(
     null,
   );
   const latestSwitchRef = useRef<object | null>(null);
+  const keepCurrentEnvironment = () => {
+    updateFlow({ environmentSelection: "manual", loadBalancedEnvironmentId: null });
+  };
   const switchEnvironment = async (environmentId: EnvironmentId): Promise<boolean> => {
+    keepCurrentEnvironment();
     if (environmentId === selectedEnvironmentId) {
       latestSwitchRef.current = null;
       setSwitchingToEnvironmentId(null);
@@ -688,6 +704,22 @@ export function NewTaskFlowProvider(
     }
     return false;
   };
+
+  const { canAutoBalance, autoBalanceStatus, selectAutoBalance } = useNewTaskAutoBalance({
+    allowed: props.active !== false && props.autoBalance === true && !isScratchDraft,
+    flow: flowState,
+    projectScopes,
+    selectedProject,
+    draftKey: selectedProjectDraftKey,
+    draft: selectedProjectDraft,
+    linkedEnvironments,
+    selectedModel,
+    selectedProviderDriver:
+      selectedProviderStatus?.driver ?? selectedModelOption?.providerDriver ?? null,
+    readFlow,
+    updateFlow,
+    carryDraftContentTo,
+  });
 
   const setWorkspaceMode = (mode: WorkspaceMode) => {
     if (!selectedProjectDraftKey) {
@@ -993,6 +1025,10 @@ export function NewTaskFlowProvider(
     selectEnvironment,
     switchEnvironment,
     switchingToEnvironmentId,
+    canAutoBalance,
+    autoBalanceStatus,
+    selectAutoBalance,
+    keepCurrentEnvironment,
     setSelectedModelKey,
     setWorkspaceMode,
     selectBranch,
