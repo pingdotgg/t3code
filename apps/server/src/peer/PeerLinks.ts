@@ -508,7 +508,8 @@ const make = Effect.gen(function* () {
     const matching = checked.flatMap((result) =>
       Result.isSuccess(result) ? [result.success] : [],
     );
-    const first = matching[0];
+    // Sign in over https wherever an address offers it.
+    const first = matching.find((found) => found.origin.startsWith("https:")) ?? matching[0];
     if (first === undefined) {
       const failures = checked.flatMap((result) =>
         Result.isFailure(result) ? [result.failure] : [],
@@ -547,7 +548,7 @@ const make = Effect.gen(function* () {
     const urls = [input.url, ...(input.alternateUrls ?? [])];
     // The user picked a machine: link through the addresses that answer as
     // it, so one that now answers as another never receives the pairing code.
-    const { primary, peer, origins } =
+    const answering =
       input.expectedEnvironmentId === undefined
         ? yield* answeringAt(urls)
         : yield* answeringAs(
@@ -555,6 +556,11 @@ const make = Effect.gen(function* () {
             input.expectedEnvironmentId,
             input.expectedLabel ?? input.expectedEnvironmentId,
           );
+    const { primary, peer } = answering;
+    // A token issued over https is never sent over plain http afterwards.
+    const origins = primary.startsWith("https:")
+      ? answering.origins.filter((origin) => origin.startsWith("https:"))
+      : answering.origins;
     const row = yield* readRow(peer.environmentId);
     const stored = Option.isSome(row) ? yield* toLink(row.value) : undefined;
     const current =

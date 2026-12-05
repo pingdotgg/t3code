@@ -207,6 +207,8 @@ export const make = Effect.gen(function* () {
   yield* Effect.forkDetach(onCloudVm);
 
   const tailnet = yield* Ref.make<TailnetState>({ magicDnsName: null, servedUrl: null });
+  // Refreshes overlap; only the latest one started may store what it found.
+  const latestRefresh = yield* Ref.make(0);
 
   const boundEndpoints = Effect.fn("DirectEndpoints.boundEndpoints")(function* (
     magicDnsName: string | null,
@@ -240,6 +242,7 @@ export const make = Effect.gen(function* () {
 
   /** Rereads Tailscale: its MagicDNS name, and whether Serve answers as this server. */
   const refreshTailnet = Effect.gen(function* () {
+    const refresh = yield* Ref.updateAndGet(latestRefresh, (count) => count + 1);
     const listensOnTailnet = (yield* boundEndpoints(null)).some(
       (endpoint) => endpoint.kind === "tailnet",
     );
@@ -265,7 +268,9 @@ export const make = Effect.gen(function* () {
       }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
       if (reachable) servedUrl = httpBaseUrl;
     }
-    yield* Ref.set(tailnet, { magicDnsName, servedUrl });
+    if ((yield* Ref.get(latestRefresh)) === refresh) {
+      yield* Ref.set(tailnet, { magicDnsName, servedUrl });
+    }
   });
 
   return DirectEndpoints.of({

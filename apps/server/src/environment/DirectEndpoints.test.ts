@@ -313,4 +313,43 @@ describe("DirectEndpoints Tailscale Serve", () => {
         expect(yield* service.resolveAvailable()).toEqual([bound]);
       }),
   );
+
+  effectIt.effect("keeps what the latest check found when an earlier one finishes after it", () =>
+    Effect.gen(function* () {
+      const probes = yield* Ref.make(0);
+      const firstProbeStarted = yield* Deferred.make<void>();
+      const finishFirstProbe = yield* Deferred.make<void>();
+      const service = yield* DirectEndpoints.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerServeConfig("192.168.1.10"),
+            NodeFileSystem.layer,
+            layerTailscaleUp,
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Ref.updateAndGet(probes, (count) => count + 1).pipe(
+                  Effect.flatMap((count) =>
+                    count === 1
+                      ? Deferred.succeed(firstProbeStarted, undefined).pipe(
+                          Effect.andThen(Deferred.await(finishFirstProbe)),
+                          Effect.as(serveProbeResponse(request, 200)),
+                        )
+                      : Effect.succeed(serveProbeResponse(request, 502)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      const bound = [{ kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" }];
+      const first = yield* Effect.forkScoped(service.resolve());
+      yield* Deferred.await(firstProbeStarted);
+      expect(yield* service.resolve()).toEqual(bound);
+      yield* Deferred.succeed(finishFirstProbe, undefined);
+      yield* Fiber.join(first);
+      expect(yield* service.resolveAvailable()).toEqual(bound);
+    }),
+  );
 });
