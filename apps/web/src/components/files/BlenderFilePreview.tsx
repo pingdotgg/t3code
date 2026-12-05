@@ -59,7 +59,10 @@ const isBlenderRequestError = Schema.is(BlenderRequestError);
 const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 /** Match the model viewer's phone layout and its narrower layout beside a file tree. */
 const COMPACT_MAX_WIDTH = 480;
-const NARROW_MAX_WIDTH = 360;
+/** Below this, as in the web's phone-width panel, a running render's dock cannot also name
+ * Camera Render. */
+const TIGHT_MAX_WIDTH = 380;
+const NARROW_MAX_WIDTH = 340;
 
 type Gt = ReturnType<typeof useGT>;
 
@@ -106,6 +109,7 @@ function useCompact() {
   return {
     ref,
     compact: width !== null && width < COMPACT_MAX_WIDTH,
+    tight: width !== null && width < TIGHT_MAX_WIDTH,
     // Narrower than a phone, as beside an open file tree, the dock has no room for the switch.
     narrow: width !== null && width < NARROW_MAX_WIDTH,
   };
@@ -176,17 +180,21 @@ function BlenderDisabled(
       hash="blender"
       className={cn(
         "inline-flex items-center justify-center font-medium whitespace-nowrap text-muted-foreground hover:text-foreground",
-        compact ? "h-10 grow basis-32 rounded-lg bg-input text-sm" : "h-7 px-2 text-xs",
+        compact
+          ? "h-10 min-w-0 shrink grow basis-32 rounded-lg bg-input px-2 text-sm"
+          : "h-7 px-2 text-xs",
       )}
     >
-      {gt({ context: "link to the Labs page of Settings" })`Settings → Labs`}
+      <span className="truncate">
+        {gt({ context: "link to the Labs page of Settings" })`Settings → Labs`}
+      </span>
     </Link>
   );
   const enableButton = (
     <Button
       variant="default"
       size={compact ? "lg" : "dock"}
-      className={compact ? "grow basis-32" : undefined}
+      className={compact ? "min-w-0 shrink grow basis-32" : undefined}
       disabled={!canEnable || enabling}
       title={
         canEnable
@@ -195,7 +203,9 @@ function BlenderDisabled(
       }
       onClick={() => void enable()}
     >
-      {compact ? gt`Enable previews` : gt`Enable Blender previews`}
+      <span className="truncate">
+        {compact ? gt`Enable previews` : gt`Enable Blender previews`}
+      </span>
     </Button>
   );
   return (
@@ -323,7 +333,7 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
   });
   const cancelJob = useAtomCommand(serverEnvironment.blenderCancelJob, { reportFailure: false });
   const createAssetUrl = useAssetUrlCreator(environmentId);
-  const { ref, compact, narrow } = useCompact();
+  const { ref, compact, tight, narrow } = useCompact();
   const [opened, setOpened] = useState<Opened>({ request: 0, job: undefined, error: undefined });
   const [mode, setMode] = useState<"viewport" | "render">("viewport");
   const [renderError, setRenderError] = useState<string | null>(null);
@@ -455,6 +465,10 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
       .finally(() => setSending(false));
   };
 
+  // A running render's progress and Cancel take the room Camera Render's label needs.
+  const renderLabelShown =
+    mode === "render" &&
+    !(tight && latestRender !== undefined && !isBlenderJobTerminal(latestRender));
   const switcher = (compact: boolean) => (
     <div className="flex items-center gap-0.5 rounded-(--dock-radius) p-0.5">
       {/* The viewport's dock is full, so both modes are icons there; Camera Render names itself,
@@ -471,13 +485,13 @@ function BlenderScene(props: Parameters<typeof BlenderFilePreview>[0]) {
           : null}
       </Toggle>
       <Toggle
-        size={mode === "render" ? "dock-label" : "dock"}
+        size={renderLabelShown ? "dock-label" : "dock"}
         pressed={mode === "render"}
         onPressedChange={(pressed) => pressed && setMode("render")}
         aria-label={gt`Camera Render`}
       >
         <ApertureIcon />
-        {mode === "render" ? gt`Camera Render` : null}
+        {renderLabelShown ? gt`Camera Render` : null}
       </Toggle>
     </div>
   );
