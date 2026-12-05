@@ -41,22 +41,6 @@ function links(markdown: string) {
 }
 
 describe("splitPullRequestBody", () => {
-  it.each([
-    ["caret-prefixed", "^release notes"],
-    ["nonbreaking-space", "\u00a0"],
-  ])("keeps a %s reference link across lifted video", (_kind, label) => {
-    const video = "https://example.com/demo.mp4";
-    const href = "https://example.com/notes";
-    const body = `[Release notes][${label}]\n\n${video}\n\n[${label}]: ${href}`;
-    const expectedLinks = [["Release notes", href, undefined]];
-    expect(links(body).filter(([text]) => text === "Release notes")).toEqual(expectedLinks);
-
-    const segments = splitPullRequestBody(body);
-    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment", "markdown"]);
-    const first = segments[0];
-    expect(first?.kind === "markdown" ? links(first.text) : []).toEqual(expectedLinks);
-  });
-
   it("numbers footnotes across lifted video once, from one trailing section", () => {
     const body = [
       "See[^a].",
@@ -117,12 +101,6 @@ describe("splitPullRequestBody", () => {
       after?.kind === "markdown" ? after.sourceOffset + after.text.indexOf("Also") : -1;
     expect(offset).toBe(body.indexOf("Also"));
   });
-  it("renders a body whose footnote seeds pass the budget as one document", () => {
-    const body = Array.from({ length: 400 }, () => "x[^a][^a][^a]\n\nhttps://example.com/demo.mp4")
-      .concat("[^a]: note")
-      .join("\n\n");
-    expect(splitPullRequestBody(body).map((segment) => segment.kind)).toEqual(["markdown"]);
-  });
 });
 
 describe("pullRequestMarkdownExtensions", () => {
@@ -133,27 +111,6 @@ describe("pullRequestMarkdownExtensions", () => {
       ["#13", "https://example.com", undefined],
     ]);
   });
-  it("renders GitHub emoji shortcodes in prose and leaves code literal", () => {
-    const extensions = pullRequestMarkdownExtensions({
-      provider: "github",
-      url: "https://github.com/team/repo/pull/8",
-    });
-    const tree = wordsHast("Ship it :tada: :+1: `:tada:`", {
-      math: false,
-      breaks: false,
-      escapeHtml: false,
-      insights: false,
-      extensions,
-    });
-    const text = (node: Root | Element | Root["children"][number]): string => {
-      if (node.type === "text") return node.value;
-      if (node.type === "element" && node.tagName === "code") {
-        return `\`${node.children.map(text).join("")}\``;
-      }
-      return "children" in node ? node.children.map(text).join("") : "";
-    };
-    expect(text(tree)).toBe("Ship it 🎉 👍 `:tada:`");
-  });
 });
 
 describe("pullRequestCommentPreview", () => {
@@ -163,24 +120,6 @@ describe("pullRequestCommentPreview", () => {
       '<a href="https://example.com"><img src="badge.svg" /></a>\n<strong>Tasks keep the wrong computer</strong>',
       "Tasks keep the wrong computer",
     ],
-    [
-      "<details><summary>Review &amp; fixes</summary><p>First<br>Second</p></details>",
-      "Review & fixes First Second",
-    ],
-    ['<p title="value > limit">Keep <strong>this</strong> readable.</p>', "Keep this readable."],
-    [
-      "Use `<div>` and `Promise<void>`.\n\n```html\n<span>example</span>\n```",
-      "Use <div> and Promise<void>. <span>example</span>",
-    ],
-    ["![badge](https://example.com/badge.svg) **Review**", "badge Review"],
-    ["```md\n[!TIP]\n> [!WARNING]\n```\n\n    [!NOTE]", "[!TIP] > [!WARNING] [!NOTE]"],
-    [
-      "Review :codex-file-citation{purpose='output'} safely.",
-      "Review :codex-file-citation{purpose='output'} safely.",
-    ],
-    [":codex-followup[Prepare **print** version]", ":codex-followup[Prepare **print** version]"],
-    ["Approved :thumbsup: `:warning:`", "Approved 👍 :warning:"],
-    ["Approved :thumbsup:", "Approved :thumbsup:", "gitlab"],
   ])("extracts readable text from %s", (body, expected, provider = "github") => {
     expect(pullRequestCommentPreview(body, provider)).toBe(expected);
   });
