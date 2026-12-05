@@ -1,0 +1,165 @@
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
+import {
+  AuthTerminalOperateScope,
+  AuthTerminalReadScope,
+  EnvironmentId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { useGT, useMessages } from "gt-react-native";
+import { View } from "react-native";
+
+import { AppBar } from "../../components/ui/AppBar";
+import { ListRow } from "../../components/ui/ListRow";
+import { ListSection } from "../../components/ui/ListSection";
+import { ScreenContent } from "../../components/ui/ScreenContent";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { useThreadDevicePreviewCount } from "../../state/device";
+import { useThreadServerBrowserTabCount } from "../../state/preview";
+import { useEnvironmentPresentation } from "../../state/presentation";
+import { useEnvironmentQuery } from "../../state/query";
+import { environmentSession, useEnvironmentScope } from "../../state/session";
+import { useThreadSelection } from "../../state/use-thread-selection";
+import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
+import { vcsEnvironment } from "../../state/vcs";
+import { useOpenThreadInspector } from "./thread-inspector-navigation";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+
+export function ThreadWorkspaceRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly environmentId: string; readonly threadId: string }>) {
+  const navigation = useNavigation();
+  const gt = useGT();
+  const messages = useMessages();
+  const environmentId = EnvironmentId.make(route.params.environmentId);
+  const threadId = ThreadId.make(route.params.threadId);
+  const target = { environmentId, threadId };
+  const {
+    selectedThread,
+    selectedThreadProject,
+    selectedEnvironmentRuntime,
+    selectedEnvironmentConnection,
+  } = useThreadSelection();
+  const { selectedThreadCwd } = useSelectedThreadWorktree();
+  const environment = useEnvironmentPresentation(environmentId);
+  const session = useEnvironmentQuery(environmentSession.sessionStateAtom(environmentId));
+  const canReadFiles = resolveFilesystemReadAccess(
+    {
+      isCatalogReady: environment.isReady,
+      connection: environment.presentation?.connection ?? null,
+      session: session.data,
+      sessionError: session.error,
+    },
+    messages,
+  ).canReadFiles;
+  const canReadTerminal = useEnvironmentScope(environmentId, AuthTerminalReadScope);
+  const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
+  const gitStatus = useEnvironmentQuery(
+    selectedThread !== null && selectedThreadCwd !== null
+      ? vcsEnvironment.status({ environmentId, input: { cwd: selectedThreadCwd } })
+      : null,
+  );
+  const openInspector = useOpenThreadInspector();
+  const connected = selectedEnvironmentRuntime?.connectionState === "connected";
+  const browserEnabled =
+    selectedEnvironmentRuntime?.serverConfig?.environment.capabilities.serverBrowser === true;
+  const browserTabCount = useThreadServerBrowserTabCount({
+    environmentId,
+    threadId,
+    enabled: browserEnabled,
+  });
+  const devicePreviewCount = useThreadDevicePreviewCount(environmentId, threadId);
+  const subtitle = [
+    selectedThreadProject?.title,
+    selectedEnvironmentConnection?.environmentLabel,
+    selectedThread?.branch,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const hasWorkspace = selectedThread !== null && selectedThreadCwd !== null;
+  const hasRepositories =
+    gitStatus.data?.isRepo === true || (selectedThreadProject?.trackedFolders?.length ?? 0) > 0;
+  const canOpenWorkspace = connected && hasWorkspace && canReadFiles;
+  const openDevice = () => {
+    if (!openInspector(target, { type: "device", ...target }))
+      navigation.navigate("ThreadDevicePreview", target);
+  };
+
+  return (
+    <View className="flex-1 bg-screen">
+      <AppBar
+        title={gt("Workspace")}
+        subtitle={subtitle}
+        onBack={() => navigation.goBack()}
+        hideBottomBorder
+      />
+      <ScreenContent surface="screen">
+        <NativeScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerClassName="gap-4 px-4 py-4"
+        >
+          <ListSection>
+            <ListRow
+              label={gt("Files", { $context: "screen title, workspace files" })}
+              icon="folder"
+              disabled={!canOpenWorkspace}
+              onPress={() => navigation.navigate("ThreadFiles", target)}
+            />
+            <ListRow
+              label={gt("Terminal")}
+              icon="terminal"
+              disabled={
+                !connected ||
+                !selectedThreadProject?.workspaceRoot ||
+                !(canReadTerminal || canOperateTerminal)
+              }
+              onPress={() => navigation.navigate("ThreadTerminal", target)}
+            />
+            <ListRow
+              label={gt("Review changes")}
+              icon="text.bubble"
+              disabled={!canOpenWorkspace || !hasRepositories}
+              onPress={() => navigation.navigate("ThreadReview", target)}
+            />
+            <ListRow
+              label={gt("Source control")}
+              icon="point.topleft.down.curvedto.point.bottomright.up"
+              disabled={!canOpenWorkspace}
+              onPress={() => navigation.navigate("GitOverview", target)}
+            />
+            <ListRow
+              label={gt("Browser")}
+              icon="globe"
+              disabled={!connected || !browserEnabled || browserTabCount === 0}
+              onPress={() => navigation.navigate("ThreadBrowserPreview", target)}
+            />
+            <ListRow
+              label={gt("Device previews")}
+              icon="iphone"
+              disabled={!connected || devicePreviewCount === 0}
+              onPress={openDevice}
+            />
+            <ListRow
+              label={gt("Pull requests")}
+              icon={PullRequestGlyph.pullRequest}
+              disabled={!selectedThread}
+              onPress={() => navigation.navigate("ThreadPullRequests", target)}
+            />
+            <ListRow
+              label={gt("Agents")}
+              icon="person.2"
+              disabled={!selectedThread}
+              onPress={() => navigation.navigate("ThreadAgents", target)}
+            />
+            <ListRow
+              label={gt("Background work")}
+              icon="terminal"
+              disabled={!selectedThread}
+              onPress={() => navigation.navigate("ThreadBackgroundWork", target)}
+            />
+          </ListSection>
+        </NativeScrollView>
+      </ScreenContent>
+    </View>
+  );
+}

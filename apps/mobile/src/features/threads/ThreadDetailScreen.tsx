@@ -212,6 +212,9 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ModelSwitcherBackdrop } from "./ModelSwitcherBackdrop";
+import { ThreadChangesPill } from "./ThreadChangesPill";
+import type { ThreadChangeSummary } from "./thread-changes-summary";
+import { setReviewSelectedSectionId } from "../review/reviewState";
 import { useHardwareBack } from "../../lib/backHandler";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
@@ -241,6 +244,7 @@ export interface ThreadDetailScreenProps {
   readonly selectedThread: EnvironmentThreadShell;
   /** Use this for detail reads; it stays null until queued creation reaches the server. */
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
+  readonly changeSummary?: ThreadChangeSummary | null;
   readonly contentPresentation: ThreadContentPresentation;
   readonly screenTone: StatusTone;
   readonly connectionError: string | null;
@@ -504,6 +508,16 @@ function ThreadDetailBody(
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+  const changeSummary = props.changeSummary;
+  const openChangeReview = () => {
+    if (!changeSummary) return;
+    Keyboard.dismiss();
+    setReviewSelectedSectionId(selectedThreadKey, changeSummary.sectionId);
+    navigation.navigate("ThreadReview", {
+      environmentId: props.environmentId,
+      threadId: props.selectedThread.id,
+    });
+  };
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -1934,6 +1948,14 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
+                      {changeSummary &&
+                      !props.draftMode &&
+                      props.activePendingApproval === null &&
+                      props.queuedRunEdit === null &&
+                      !showModelSwitcher &&
+                      contentPresentationKind === "ready" ? (
+                        <ThreadChangesPill summary={changeSummary} onPress={openChangeReview} />
+                      ) : null}
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}

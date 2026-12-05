@@ -1,4 +1,5 @@
 import { useGT, useMessages } from "gt-react-native";
+import { useNavigation } from "@react-navigation/native";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
@@ -25,12 +26,26 @@ export function ThreadHeader(props: {
   readonly onOpenFilesInspector: () => void;
 }) {
   const gt = useGT();
+  const navigation = useNavigation();
   const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
   const { layout, toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
+  const workspaceItem =
+    !props.draft && props.gitControls.environmentId && props.gitControls.threadId
+      ? {
+          id: "workspace",
+          title: gt("Workspace"),
+          icon: "square.grid.2x2",
+          onPress: () =>
+            navigation.navigate("ThreadWorkspace", {
+              environmentId: props.gitControls.environmentId,
+              threadId: props.gitControls.threadId,
+            }),
+        }
+      : null;
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = props.hasThreadCwd
     ? [
@@ -53,6 +68,7 @@ export function ThreadHeader(props: {
             title: gt("More actions"),
             icon: "ellipsis",
             items: [
+              ...(workspaceItem ? [workspaceItem] : []),
               ...actions.map((action) => ({
                 id: "files",
                 title: action.accessibilityLabel,
@@ -87,7 +103,15 @@ export function ThreadHeader(props: {
           : undefined
       }
       actions={layout.usesSplitView ? actions : undefined}
-      menus={layout.usesSplitView ? menus : compactMenus}
+      menus={
+        layout.usesSplitView
+          ? menus.map((menu) =>
+              menu === gitMenu && workspaceItem
+                ? { ...menu, items: [...menu.items, workspaceItem] }
+                : menu,
+            )
+          : compactMenus
+      }
       hideBottomBorder
     />
   );

@@ -983,6 +983,16 @@ function isEmptyMessage(entry: RawThreadFeedEntry): boolean {
   );
 }
 
+function activityNeedsAttention(activity: ThreadFeedActivity): boolean {
+  const item = activity.projectedItem.item;
+  return (
+    activity.status === "failure" ||
+    activity.lifecycleStatus === "declined" ||
+    item.type === "approval_request" ||
+    item.type === "user_input_request"
+  );
+}
+
 /**
  * `onRestart` hears each entry after which no group is open, with the grouped
  * length so far: the entries before it group the same whatever follows.
@@ -1052,6 +1062,7 @@ function groupAdjacentActivities(
 
     const isStandaloneActivity =
       entry.activity.workEntry.questionAnswer !== undefined ||
+      activityNeedsAttention(entry.activity) ||
       entry.activity.projectedItem.item.type === "compaction" ||
       entry.activity.projectedItem.item.type === "handoff" ||
       entry.activity.projectedItem.item.type === "notification";
@@ -1513,6 +1524,7 @@ function staysOutOfFold(entry: ThreadFeedEntry): boolean {
       entry.activities.some(
         (activity) =>
           activity.prominent ||
+          activityNeedsAttention(activity) ||
           activity.workEntry.questionAnswer !== undefined ||
           activity.projectedItem.item.type === "notification" ||
           activity.projectedItem.item.type === "handoff" ||
@@ -1587,6 +1599,7 @@ function zenKeepsActivity(activity: ThreadFeedActivity): boolean {
   const item = activity.projectedItem.item;
   return (
     activity.prominent ||
+    activityNeedsAttention(activity) ||
     activity.workEntry.questionAnswer !== undefined ||
     item.type === "compaction" ||
     item.type === "handoff" ||
@@ -1604,7 +1617,8 @@ function activityGroupForVisibility(
   const activities = entry.activities.filter((activity) =>
     visibility === "zen"
       ? zenKeepsActivity(activity)
-      : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility),
+      : activityNeedsAttention(activity) ||
+        !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility),
   );
   const group =
     activities.length === 0
@@ -2205,17 +2219,23 @@ function appendActivityGroupRows(
 ): void {
   const groupAnchorIdByActivityId = new Map<string, string>();
   let groupAnchorId: string | null = null;
+  let groupCategory: string | null = null;
   for (const activity of entry.activities) {
     const item = activity.projectedItem.item;
-    if (activity.prominent || (item.type === "error" && item.status === "failed")) {
+    if (activity.prominent || activityNeedsAttention(activity) || item.type === "notification") {
       groupAnchorId = null;
+      groupCategory = null;
       continue;
     }
+    const category = activityGroupCategory(activity);
+    if (category !== groupCategory) groupAnchorId = null;
+    groupCategory = category;
     groupAnchorId ??= activity.id;
     groupAnchorIdByActivityId.set(activity.id, groupAnchorId);
   }
   const activities = entry.activities.filter(
     (activity) =>
+      activityNeedsAttention(activity) ||
       threadFeedActivityIsVisible(activity) ||
       (isWorking && activity.lifecycleStatus === "inProgress" && activity.runId === activeRunId),
   );
@@ -2252,8 +2272,13 @@ function appendActivityGroupRows(
   };
   for (const activity of activities) {
     const item = activity.projectedItem.item;
-    const severeProviderError = item.type === "error" && item.status === "failed";
-    if (!activity.prominent && !severeProviderError && item.type !== "notification") {
+    if (!activity.prominent && !activityNeedsAttention(activity) && item.type !== "notification") {
+      if (
+        groupableRun.length > 0 &&
+        activityGroupCategory(groupableRun[0]!) !== activityGroupCategory(activity)
+      ) {
+        flushGroupableRun(false);
+      }
       groupableRun.push(activity);
       continue;
     }
@@ -2267,6 +2292,15 @@ function appendActivityGroupRows(
     });
   }
   flushGroupableRun(true);
+}
+
+function activityGroupCategory(activity: ThreadFeedActivity): string {
+  if (activity.workEntry.itemType === "reasoning") return "reasoning";
+  const action = toolGroupAction(activity.workEntry);
+  if (action === "read") return "read";
+  if (action === "search" || action === "code-search") return "search";
+  if (action === "command" || action === "edit") return action;
+  return "other";
 }
 
 function appendToolGroupRows(

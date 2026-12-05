@@ -26,6 +26,7 @@ import { useGT, useMessages } from "gt-react-native";
 import * as Option from "effect/Option";
 import {
   AuthOrchestrationOperateScope,
+  AuthFilesystemReadScope,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   DEFAULT_SERVER_SETTINGS,
@@ -122,6 +123,7 @@ import {
   threadRouteOpensDraft,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { resolveThreadChangeSummary } from "./thread-changes-summary";
 import { resumeThread } from "./resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -382,6 +384,10 @@ function ThreadRouteContent(
     selectedThread?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
+  const canReadThreadFiles = useEnvironmentScope(
+    selectedThread?.environmentId ?? null,
+    AuthFilesystemReadScope,
+  );
   const canReadTerminal = useEnvironmentScope(
     selectedThread?.environmentId ?? null,
     AuthTerminalReadScope,
@@ -567,6 +573,15 @@ function ThreadRouteContent(
         })
       : null,
   );
+  const checkpoints = selectedThreadDetail?.checkpoints;
+  const checkpointScopes = selectedThreadDetail?.checkpointScopes;
+  const changeSummary =
+    routeConnectionState === "connected" && canReadThreadFiles
+      ? resolveThreadChangeSummary(
+          gitStatus.error === null && !gitStatus.isPending ? gitStatus.data : null,
+          checkpoints && checkpointScopes ? { checkpoints, checkpointScopes } : null,
+        )
+      : null;
   const { sessions: knownTerminalSessions } = useKnownTerminalSessions({
     environmentId: selectedThread?.environmentId ?? null,
     threadId: selectedThread?.id ?? null,
@@ -1065,6 +1080,7 @@ function ThreadRouteContent(
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
+        changeSummary={changeSummary}
         contentPresentation={contentPresentation}
         screenTone={connectionTone(
           routeConnectionState,
