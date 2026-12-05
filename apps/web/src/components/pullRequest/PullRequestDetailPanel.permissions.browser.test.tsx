@@ -14,6 +14,7 @@ import appCss from "~/index.css?inline";
 import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
 import { ToastProvider } from "~/components/ui/toast";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { isMacPlatform } from "~/lib/utils";
 import { act, fakeTimers, render } from "../../../test/render";
 
@@ -456,10 +457,14 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
   await vi.waitFor(() => {
     expect(prepareThread).toHaveBeenCalledTimes(1);
   });
+  const waitingSend = readPendingWorkspaceDefault(checkoutDraftId);
+  expect(waitingSend).not.toBeNull();
   await userEvent.click(toast.getByText("Preparing the pull request checkout..."));
   await expect.element(toast).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   await expect.element(toast).not.toBeInTheDocument();
+  await expect(waitingSend).resolves.toBe(false);
+  expect(readPendingWorkspaceDefault(checkoutDraftId)).toBeNull();
 
   await act(async () => {
     prepared.resolve({
@@ -483,4 +488,72 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
       "",
     );
   });
+});
+
+it("closes the base-branch freshness popover when scrolling swaps the header", async () => {
+  setup();
+  const staleDetail: PullRequestDetailView = {
+    ...detail,
+    number: 42,
+    url: "https://github.com/owner/repo/pull/42",
+    mergeability: "mergeable",
+    baseComparison: "behind",
+    behindBy: 3,
+    body: Array.from({ length: 80 }, (_, line) => `Line ${line}`).join("\n\n"),
+    capabilities: { ...detail.capabilities, updateMethods: ["merge"] },
+    viewerPermissions: { ...detail.viewerPermissions, updateMethods: ["merge"] },
+  };
+  shown.detail = staleDetail;
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  await using screen = await render(
+    <div className="flex h-[600px] flex-col">{panel(false, staleDetail)}</div>,
+  );
+  const triggers = screen.getByRole("button", {
+    name: "This branch is out-of-date with main by 3 commits.",
+  });
+  const condensedTrigger = triggers.nth(0);
+  const expandedTrigger = triggers.nth(1);
+  await expect.element(expandedTrigger).toBeVisible();
+  const expandedButton = expandedTrigger.element();
+  const condensedButton = condensedTrigger.element();
+  await expect.element(screen.getByText("Line 79")).toBeInTheDocument();
+  let scroller = screen.getByText("Line 79").element().parentElement;
+  while (scroller && getComputedStyle(scroller).overflowY !== "auto") {
+    scroller = scroller.parentElement;
+  }
+  const popover = page.getByText("Changes can be cleanly merged.");
+  const scrollTo = (top: number) =>
+    act(() => {
+      scroller!.scrollTop = top;
+    });
+
+  await userEvent.click(expandedTrigger);
+  await expect.element(popover).toBeVisible();
+
+  await scrollTo(scroller!.scrollHeight);
+  await vi.waitFor(() => expect(expandedButton.closest("[inert]")).not.toBeNull());
+  await expect.element(popover).not.toBeInTheDocument();
+  await userEvent.hover(screen.getByText("Line 79"));
+
+  await scrollTo(0);
+  await vi.waitFor(() => expect(expandedButton.closest("[inert]")).toBeNull());
+  await expect.element(popover).not.toBeInTheDocument();
+
+  await scrollTo(scroller!.scrollHeight);
+  await vi.waitFor(() => expect(condensedButton.closest("[inert]")).toBeNull());
+  await expect.element(condensedTrigger).toBeVisible();
+  await userEvent.click(condensedTrigger);
+  await expect.element(popover).toBeVisible();
+
+  await scrollTo(0);
+  await vi.waitFor(() => expect(condensedButton.closest("[inert]")).not.toBeNull());
+  await expect.element(popover).not.toBeInTheDocument();
+  await userEvent.hover(screen.getByText("Line 0"));
+
+  await scrollTo(scroller!.scrollHeight);
+  await vi.waitFor(() => expect(condensedButton.closest("[inert]")).toBeNull());
+  await expect.element(popover).not.toBeInTheDocument();
 });

@@ -27,10 +27,12 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import { useClosedViewStore } from "~/closedViewStore";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { resetConfirmDialogForTests } from "~/confirmDialog";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "~/diffPanelStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import stylesheet from "~/index.css?inline";
@@ -1878,4 +1880,55 @@ it("choice-only pending question keeps keyboard focus in the composer", async ()
       screen.container.querySelector('[data-pending-user-input-toggle="expanded"]'),
     ),
   );
+});
+
+it("deleting a side chat with its Delete button does not add it to Reopen Closed Tab history", async () => {
+  await page.viewport(1400, 900);
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const thread = threadWithHistory("side-delete-reopen", 1);
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  resetConfirmDialogForTests();
+  using _confirmDialog = { [Symbol.dispose]: resetConfirmDialogForTests };
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  useRightPanelStore.setState({ byThreadKey: {} });
+  useClosedViewStore.setState({ entries: [] });
+  using _closedViews = { [Symbol.dispose]: () => useClosedViewStore.setState({ entries: [] }) };
+  useClosedViewStore.getState().remember({
+    kind: "panel-tab",
+    threadRef: parentRef,
+    surface: { kind: "diff", id: "diff" },
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+  await userEvent.click(editor);
+  await insertText("/side check this");
+  await userEvent.keyboard("{Enter}");
+
+  const deleteButton = screen.getByRole("button", { name: "Delete side chat", exact: true });
+  await expect.element(deleteButton).toBeEnabled();
+  await userEvent.click(deleteButton);
+  await userEvent.click(page.getByRole("button", { name: "Confirm", exact: true }));
+
+  await expect.element(screen.getByTestId("side-thread-pane")).not.toBeInTheDocument();
+  expect(
+    useClosedViewStore
+      .getState()
+      .entries.map((entry) => (entry.kind === "panel-tab" ? entry.surface.id : entry.kind)),
+  ).toEqual(["diff"]);
 });
