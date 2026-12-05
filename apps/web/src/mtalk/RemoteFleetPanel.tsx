@@ -274,15 +274,16 @@ export function RemoteFleetPanel() {
 
   if (!primaryEnvironmentId) return null;
 
-  const connectedIdSet = new Set(
-    connectedEnvironments
-      .filter((e) => e.connection.phase === "connected")
-      .map((e) => e.environmentId),
-  );
+  const connectedIdSet = new Set(connectedEnvironments.map((e) => e.environmentId));
   const remoteDiscovered = profile?.environments ?? [];
   const connectedRemoteIds = remoteDiscovered
     .filter(
-      (env) => env.environmentId !== primaryEnvironmentId && connectedIdSet.has(env.environmentId),
+      (env) =>
+        env.environmentId !== primaryEnvironmentId &&
+        connectedEnvironments.some(
+          (entry) =>
+            entry.environmentId === env.environmentId && entry.connection.phase === "connected",
+        ),
     )
     .map((env) => env.environmentId);
 

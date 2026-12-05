@@ -62,6 +62,7 @@ export function GitHubFleetSection(props: {
     DEFAULT_GITHUB_CLIENT_ID.length === 0,
   );
   const [profile, setProfile] = useState<CachedMobileProfile | null>(null);
+  const [credentialsLoaded, setCredentialsLoaded] = useState(false);
   const [tokens, setTokens] = useState<GitHubAuthTokens | null>(null);
   const [deviceAuth, setDeviceAuth] = useState<GitHubDeviceCodeResponse | null>(null);
   const [busy, setBusy] = useState(false);
@@ -135,7 +136,10 @@ export function GitHubFleetSection(props: {
           setTokens(JSON.parse(rawTokens) as GitHubAuthTokens);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setCredentialsLoaded(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -347,6 +351,8 @@ export function GitHubFleetSection(props: {
     }
   };
 
+  if (!credentialsLoaded) return null;
+
   return (
     <View collapsable={false} className="gap-3">
       <View collapsable={false} className="gap-4 rounded-[26px] bg-grouped-card p-5">
@@ -525,8 +531,7 @@ export function GitHubFleetSection(props: {
             ) : (
               <View className="gap-2">
                 {profile.environments.map((env) => {
-                  const isConnected =
-                    presentations.get(env.environmentId)?.connection.phase === "connected";
+                  const isSaved = props.connectedEnvironmentIds?.has(env.environmentId) === true;
                   return (
                     <View
                       key={env.environmentId}
@@ -539,13 +544,7 @@ export function GitHubFleetSection(props: {
                         </Text>
                         <FleetUsage environmentId={env.environmentId} writerId={writerId} />
                       </View>
-                      {isConnected ? (
-                        <View className="rounded-full border border-border-subtle px-3 py-1.5">
-                          <Text className="text-xs font-t3-medium text-foreground-muted">
-                            <T>Connected</T>
-                          </Text>
-                        </View>
-                      ) : (
+                      {isSaved ? null : (
                         <Pressable
                           disabled={connectingAll || connectingEnvId === env.environmentId}
                           onPress={() => void handleConnectEnvironment(env)}

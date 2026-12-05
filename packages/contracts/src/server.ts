@@ -786,6 +786,7 @@ export const ServerConfig = Schema.Struct({
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
   mtalkUsageDetection: Schema.optionalKey(Schema.Boolean),
   mtalkUsageHost: Schema.optionalKey(Schema.Unknown),
+  mtalkUsageHostWritable: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**
@@ -876,6 +877,7 @@ export type ServerConfigProviderStatusDeltasPayload =
 
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
   mtalkUsageHost: Schema.optionalKey(Schema.Unknown),
+  mtalkUsageHostWritable: Schema.optionalKey(Schema.Boolean),
   settings: ServerSettings,
 });
 export type ServerConfigSettingsUpdatedPayload = typeof ServerConfigSettingsUpdatedPayload.Type;

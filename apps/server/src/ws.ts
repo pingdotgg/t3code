@@ -1,3 +1,4 @@
+import { usageHostConfigUpdates } from "./mtalk/usage/hostConfigStream.ts";
 import { makeUsageDetection } from "./mtalk/usage/usageDetection.ts";
 import {
   AgentToolsListError,
@@ -2079,10 +2080,9 @@ export const layerWsRpc = (
           secretReferences: true,
           secretRequestReferences: true,
           mtalkUsageDetection: true,
-          mtalkUsageHost: yield* withProfile((profile) => profile.status()).pipe(
-            Effect.map((status) => status.usageHost ?? null),
-            Effect.orElseSucceed(() => null),
-          ),
+          ...(yield* withProfile((profile) => profile.usageHostState).pipe(
+            Effect.orElseSucceed(() => ({ mtalkUsageHost: null, mtalkUsageHostWritable: false })),
+          )),
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
             tanstackSource: featureFlags.tanstackSource,
@@ -3968,20 +3968,12 @@ export const layerWsRpc = (
               const hostUpdates = Option.match(profileServiceOption, {
                 onNone: () => Stream.empty,
                 onSome: (profile) =>
-                  profile.usageHostChanges.pipe(
-                    Stream.mapEffect((mtalkUsageHost) =>
-                      serverSettings.getSettings.pipe(
-                        Effect.map((settings) => ({
-                          version: 1 as const,
-                          type: "settingsUpdated" as const,
-                          payload: {
-                            settings: ServerSettings.redactServerSettingsForClient(
-                              settings,
-                              settingsClient,
-                            ),
-                            mtalkUsageHost,
-                          },
-                        })),
+                  usageHostConfigUpdates(
+                    profile.usageHostChanges,
+                    config,
+                    serverSettings.getSettings.pipe(
+                      Effect.map((settings) =>
+                        ServerSettings.redactServerSettingsForClient(settings, settingsClient),
                       ),
                     ),
                   ),

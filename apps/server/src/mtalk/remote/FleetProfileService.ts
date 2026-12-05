@@ -46,6 +46,7 @@ import {
   type UsageHostChoice,
   decodeUsageHostChoice,
 } from "@t3tools/contracts";
+import type { UsageHostReport } from "../usage/hostConfigStream.ts";
 import { readUsageHost, saveUsageHost, usageHostRecord } from "../usage/hostFile.ts";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -172,7 +173,8 @@ export type OwnerTokenVerificationResult =
     };
 
 export interface FleetProfileServiceShape {
-  readonly usageHostChanges: Stream.Stream<UsageHostChoice | null>;
+  readonly usageHostState: Effect.Effect<UsageHostReport>;
+  readonly usageHostChanges: Stream.Stream<UsageHostReport>;
   readonly setUsageHost: (
     environmentId: EnvironmentId | null,
   ) => Effect.Effect<UsageHostChoice, MtalkRemoteError>;
@@ -263,7 +265,6 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
   });
 
   const toStatus = (state: PersistedMtalkProfileState, hasToken: boolean): MtalkProfileStatus => ({
-    usageHost: hasToken && state.configRepo && !state.lastSyncError ? state.usageHost : null,
     signedIn: hasToken && state.ownerGithubId !== null,
     githubClientId: state.githubClientId,
     githubAppSlug: state.githubAppSlug,
@@ -277,6 +278,18 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
     localEnvironmentId,
     environments: state.environments,
   });
+
+  const usageHostReport = (
+    state: PersistedMtalkProfileState,
+    hasToken: boolean,
+  ): UsageHostReport => {
+    const writable =
+      hasToken &&
+      state.ownerGithubId !== null &&
+      state.configRepo !== null &&
+      state.lastSyncError === null;
+    return { mtalkUsageHost: writable ? state.usageHost : null, mtalkUsageHostWritable: writable };
+  };
 
   const collectLocalEndpoints = Effect.fn("FleetProfileService.collectLocalEndpoints")(
     function* (): Effect.fn.Return<ReadonlyArray<MtalkPublishedEndpoint>> {
@@ -381,7 +394,6 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
         configRepo: synced.selectedRepo,
         environments: synced.environments,
         usageHost:
-          prev.usageHost !== state.usageHost &&
           prev.configRepo?.fullName === synced.selectedRepo?.fullName &&
           prev.usageHost &&
           (!synced.usageHost ||
@@ -521,11 +533,18 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
     "FleetProfileService.setUsageHost",
   )(function* (environmentId) {
     const accessToken = yield* getValidAccessToken();
-    const state = yield* SubscriptionRef.get(stateRef);
+    let state = yield* SubscriptionRef.get(stateRef);
     if (!accessToken || !state.configRepo)
       return yield* new MtalkRemoteError({
         message: "Sign in to GitHub and select a config repository first.",
       });
+    if (
+      environmentId !== null &&
+      !state.environments.some((entry) => entry.environmentId === environmentId)
+    ) {
+      yield* syncNow();
+      state = yield* SubscriptionRef.get(stateRef);
+    }
     const environment = state.environments.find((entry) => entry.environmentId === environmentId);
     if (environmentId !== null && !environment)
       return yield* new MtalkRemoteError({ message: "Sync the fleet before choosing this Mac." });
@@ -655,11 +674,14 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
     mintRemotePairing,
     verifyOwnerToken,
     setUsageHost,
+    usageHostState: SubscriptionRef.get(stateRef).pipe(
+      Effect.flatMap((state) =>
+        readStoredTokens().pipe(Effect.map((tokens) => usageHostReport(state, tokens !== null))),
+      ),
+    ),
     usageHostChanges: SubscriptionRef.changes(stateRef).pipe(
       Stream.mapEffect((state) =>
-        readStoredTokens().pipe(
-          Effect.map((tokens) => toStatus(state, tokens !== null).usageHost ?? null),
-        ),
+        readStoredTokens().pipe(Effect.map((tokens) => usageHostReport(state, tokens !== null))),
       ),
       Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
     ),

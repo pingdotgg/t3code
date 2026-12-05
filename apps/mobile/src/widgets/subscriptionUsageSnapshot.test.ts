@@ -1,3 +1,4 @@
+import { selectUsageHost } from "@t3tools/shared/mtalk/usage/host";
 import {
   EnvironmentId,
   ProviderDriverKind,
@@ -335,4 +336,9 @@ it("widget limits follow the fleet host and fall back to connected Macs when it 
   expect(buildSubscriptionUsageSnapshot(fleet, deepLink).providers[0]?.windows[0]?.remaining).toBe(
     30,
   );
+  fleet.set(cedar, mac("cedar@example.com", 20));
+  for (const [id, presentation] of fleet)
+    fleet.set(id, { ...presentation, connection: { phase: "disconnected" } });
+  expect(buildSubscriptionUsageSnapshot(fleet, deepLink).providers).toEqual([]);
+  expect(selectUsageHost(fleet).reason).toBe("unreachable");
 });

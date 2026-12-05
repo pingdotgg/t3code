@@ -189,7 +189,12 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
   `usage-host.json`, sync every five minutes, and travel on the existing config stream. Conflicting
   writes retry once. Limits and the widget use the newest host choice, fall back with a reason if it
   is disconnected or has no readable hub account, and preserve direct-sign-in precedence. A manual
-  Usage environment selection overrides the host. Thread usage and per-Mac polling remain local.
+  Usage environment selection overrides the host. Retained host choices survive disconnects; without
+  a host, manual selection preserves retained readings. Connected hosts wait for source-stream
+  initialization before fallback. A separate optional writable flag prevents routing saves through
+  signed-out or failed-sync Macs, and web prefers its primary Mac. Config pushes suppress replayed
+  initial reports and reuse equal host objects. Server sync/restart/concurrency tests cover the
+  production profile service with a fake GitHub contents transport. Thread usage and polling remain local.
   Add probes once. Both clients show scan progress; scan and write failures are separate.
   Account rows are compact, with a disclosure only for the full error. Hub per-model header readings
   are not carried or displayed, and undated headers emit no windows. Ownership notices remain keyed

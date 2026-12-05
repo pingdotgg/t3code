@@ -78,3 +78,20 @@ describe("independent usage host file", () => {
     expect(network).toHaveBeenCalledTimes(4);
   });
 });
+
+it.each([null, EnvironmentId.make("birch")])(
+  "can replace a hand-edited invalid savedAt on set or clear: %s",
+  async (environmentId) => {
+    const network = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(file({ ...choice, savedAt: "invalid" }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ content: { sha: "new" } })));
+    const saved = await saveUsageHost(
+      repo,
+      usageHostRecord(environmentId, environmentId ? "Birch Mac" : null, choice.savedAt),
+      network,
+    );
+    expect(saved.environmentId).toBe(environmentId);
+    expect(Number.isFinite(Date.parse(saved.savedAt))).toBe(true);
+  },
+);

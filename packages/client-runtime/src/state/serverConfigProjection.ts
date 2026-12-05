@@ -170,16 +170,23 @@ export function applyServerConfigProjection(
     case "settingsUpdated":
       return Option.map(current, (projection) => {
         const settings = reuseUnchanged(projection.config.settings, event.payload.settings);
+        const mtalkUsageHost =
+          event.payload.mtalkUsageHost === undefined
+            ? projection.config.mtalkUsageHost
+            : reuseUnchanged(projection.config.mtalkUsageHost, event.payload.mtalkUsageHost);
+        const mtalkUsageHostWritable =
+          event.payload.mtalkUsageHostWritable ?? projection.config.mtalkUsageHostWritable;
         return {
           config:
-            settings === projection.config.settings && event.payload.mtalkUsageHost === undefined
+            settings === projection.config.settings &&
+            mtalkUsageHost === projection.config.mtalkUsageHost &&
+            mtalkUsageHostWritable === projection.config.mtalkUsageHostWritable
               ? projection.config
               : {
                   ...projection.config,
                   settings,
-                  ...(event.payload.mtalkUsageHost === undefined
-                    ? {}
-                    : { mtalkUsageHost: event.payload.mtalkUsageHost }),
+                  ...(mtalkUsageHost === undefined ? {} : { mtalkUsageHost }),
+                  ...(mtalkUsageHostWritable === undefined ? {} : { mtalkUsageHostWritable }),
                 },
           latestEvent: event,
           source: "live",

@@ -29,7 +29,7 @@ export function FleetUsage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const writer = presentations.get(writerId)?.serverConfig;
-  const supported = writer?.mtalkUsageHost !== undefined;
+  const supported = writer?.mtalkUsageHostWritable === true;
   const host = choice?.environmentId === environmentId;
   const save = async (clear: boolean) => {
     setBusy(true);

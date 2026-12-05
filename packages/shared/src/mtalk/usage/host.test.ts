@@ -148,3 +148,64 @@ describe("usage host selection", () => {
     ]);
   });
 });
+
+it("retains the host choice from offline configs and returns empty limits plus the unreachable reason when every Mac disconnects", () => {
+  const all = new Map(
+    [...fleet()].map(([id, presentation]) => [
+      id,
+      { ...presentation, connection: { phase: "disconnected" } },
+    ]),
+  );
+  expect(latestUsageHost(all)).toEqual(choice);
+  expect(selectUsageHost(all).reason).toBe("unreachable");
+  expect(collectLimitAccounts(all)).toEqual([]);
+  all.set(second, {
+    ...all.get(second)!,
+    connection: { phase: "connected" },
+    serverConfig: { ...all.get(second)!.serverConfig!, mtalkUsageHost: undefined },
+  });
+  expect(latestUsageHost(all)).toEqual(choice);
+  expect(selectUsageHost(all).reason).toBe("unreachable");
+  expect(collectLimitAccounts(all).map((row) => row.email ?? row.displayName)).toEqual([
+    "birch@example.com",
+    "birch Mac",
+  ]);
+});
+it("manual selection preserves disconnected Macs' retained readings without a host", () => {
+  const all = new Map(
+    [...fleet(null)].map(([id, presentation]) => [
+      id,
+      { ...presentation, connection: { phase: "disconnected" } },
+    ]),
+  );
+  const selected = selectUsageHost(all, true);
+  expect(selected.reason).toBeNull();
+  expect(collectLimitAccounts(selected.presentations)).toHaveLength(4);
+});
+it("waits for a connected host's source stream before choosing fallback or showing a notice", () => {
+  const all = new Map(fleet());
+  all.set(first, { ...all.get(first)!, serverConfig: { providers: [], mtalkUsageHost: choice } });
+  const pending = selectUsageHost(all);
+  expect(pending.choice).toBeNull();
+  expect(pending.reason).toBeNull();
+  expect(collectLimitAccounts(pending.presentations)).toEqual([]);
+  all.set(first, {
+    ...all.get(first)!,
+    serverConfig: { ...all.get(first)!.serverConfig!, usageLimitSources: [] },
+  });
+  expect(selectUsageHost(all).reason).toBe("unreadable");
+  expect(collectLimitAccounts(all)).toHaveLength(2);
+});
+it.each(["invalid", "+999999-01-01T00:00:00Z"])(
+  "ignores an invalid savedAt without letting it beat valid choices: %s",
+  (savedAt) => {
+    const invalid = { ...choice, savedAt };
+    expect(latestUsageHost(fleet(invalid))).toBeNull();
+    const all = new Map(fleet());
+    all.set(second, {
+      ...all.get(second)!,
+      serverConfig: { ...all.get(second)!.serverConfig!, mtalkUsageHost: invalid },
+    });
+    expect(latestUsageHost(all)).toEqual(choice);
+  },
+);

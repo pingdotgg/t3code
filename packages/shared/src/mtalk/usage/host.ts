@@ -17,7 +17,6 @@ export function latestUsageHost(
 ): UsageHostChoice | null {
   let latest: UsageHostChoice | null = null;
   for (const presentation of presentations.values()) {
-    if (presentation.connection && presentation.connection.phase !== "connected") continue;
     const choice = Option.getOrNull(
       decodeUsageHostChoice(presentation.serverConfig?.mtalkUsageHost),
     );
@@ -40,7 +39,8 @@ export function selectUsageHost(
   choice: UsageHostChoice | null;
   reason: "unreachable" | "unreadable" | null;
 } {
-  const choice = manualEnvironmentOverride ? null : latestUsageHost(presentations);
+  const configuredHost = latestUsageHost(presentations);
+  const choice = manualEnvironmentOverride ? null : configuredHost;
   if (!choice?.environmentId && !manualEnvironmentOverride)
     return { presentations, choice, reason: null };
   const host = choice?.environmentId ? presentations.get(choice.environmentId) : null;
@@ -48,6 +48,7 @@ export function selectUsageHost(
     host &&
     (!host.connection || host.connection.phase === "connected") &&
     host.serverConfig !== null;
+  const pending = connected && host.serverConfig?.usageLimitSources === undefined;
   const readable =
     connected &&
     host.serverConfig?.usageLimitSources?.some(
@@ -61,7 +62,7 @@ export function selectUsageHost(
     ? null
     : !connected
       ? ("unreachable" as const)
-      : !readable
+      : !readable && !pending
         ? ("unreadable" as const)
         : null;
   const selected = new Map(
@@ -81,6 +82,7 @@ export function selectUsageHost(
                     usageLimitSources: presentation.serverConfig.usageLimitSources?.filter(
                       (source) =>
                         source.kind === "http" ||
+                        !configuredHost?.environmentId ||
                         ((!presentation.connection ||
                           presentation.connection.phase === "connected") &&
                           (!choice?.environmentId ||
@@ -92,5 +94,5 @@ export function selectUsageHost(
         ] as const,
     ),
   );
-  return { presentations: selected, choice, reason };
+  return { presentations: selected, choice: pending ? null : choice, reason };
 }

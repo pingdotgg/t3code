@@ -1,5 +1,4 @@
 import * as Schema from "effect/Schema";
-import { UsageHostChoice } from "./usage/host.ts";
 
 import { EnvironmentId, NonNegativeInt, TrimmedNonEmptyString } from "../baseSchemas.ts";
 
@@ -118,7 +117,6 @@ export const MtalkConfigRepoRef = Schema.Struct({
 export type MtalkConfigRepoRef = typeof MtalkConfigRepoRef.Type;
 
 export const MtalkProfileStatus = Schema.Struct({
-  usageHost: Schema.optionalKey(Schema.NullOr(UsageHostChoice)),
   signedIn: Schema.Boolean,
   githubClientId: Schema.NullOr(Schema.String),
   githubAppSlug: Schema.NullOr(Schema.String),

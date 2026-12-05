@@ -63,6 +63,24 @@ it("applies a host push even when settings are unchanged, carries it through ord
     }),
   );
   expect(Option.getOrThrow(pushed).config.mtalkUsageHost).toEqual(choice);
+  const same = applyServerConfigProjection(
+    pushed,
+    decodeEvent({
+      version: 1,
+      type: "settingsUpdated",
+      payload: { settings: {}, mtalkUsageHost: { ...choice } },
+    }),
+  );
+  expect(Option.getOrThrow(same).config).toBe(Option.getOrThrow(pushed).config);
+  const eligibility = applyServerConfigProjection(same, {
+    version: 1,
+    type: "settingsUpdated",
+    payload: { settings: config.settings, mtalkUsageHostWritable: false },
+  });
+  expect(Option.getOrThrow(eligibility).config.mtalkUsageHostWritable).toBe(false);
+  expect(Option.getOrThrow(eligibility).config.mtalkUsageHost).toBe(
+    Option.getOrThrow(pushed).config.mtalkUsageHost,
+  );
   const ordinary = applyServerConfigProjection(pushed, {
     version: 1,
     type: "settingsUpdated",
