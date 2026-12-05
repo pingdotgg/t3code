@@ -432,6 +432,23 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
     }),
   );
 
+  it.effect("keeps a trailing escaped space in locked Codex launch arguments", () =>
+    Effect.gen(function* () {
+      const launchArgs = "--cloud-skills-snapshot /tmp/skills.json\\ ";
+      const policy = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Acme",
+          limits: { providers: { instances: { codex: { locked: true, launchArgs } } } },
+        }),
+      );
+      const effective = policy.providers.applyLimits(DEFAULT_SERVER_SETTINGS);
+      assert.deepEqual(effective.providerInstances[ProviderInstanceId.make("codex")]?.config, {
+        launchArgs,
+      });
+    }),
+  );
+
   it.effect("refuses provider limits it cannot enforce", () =>
     Effect.gen(function* () {
       const withProviders = (providers: unknown) =>

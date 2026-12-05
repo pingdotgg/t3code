@@ -6,7 +6,7 @@ import { lazy, Suspense, useImperativeHandle, type RefObject } from "react";
 
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
-import { useFullFileMarkdown, useFullFileText } from "./fullFileText";
+import { countLineBreaks, useFullFileMarkdown, useFullFileText } from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import SourceFilePreview from "./ReadOnlySourcePreview";
 
@@ -45,9 +45,7 @@ const HIGHLIGHT_MAX_LINES = DEFAULT_TOKENIZE_MAX_LENGTH;
 
 /** Estimates the whole file's lines from the preview, so highlighting is decided once. */
 function estimatedLines(preview: string, sizeBytes: number): number {
-  let lines = 1;
-  for (let index = preview.indexOf("\n"); index !== -1; index = preview.indexOf("\n", index + 1))
-    lines += 1;
+  const lines = 1 + countLineBreaks(preview);
   return (lines / Math.max(1, new TextEncoder().encode(preview).length)) * sizeBytes;
 }
 
