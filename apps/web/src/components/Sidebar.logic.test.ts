@@ -1122,8 +1122,29 @@ describe("Working shelf (beta)", () => {
       expect(resolveSidebarDropVerb("active", "working")).toBeNull();
     });
 
+    it("pins a Working thread where it is dropped in Pinned", () => {
+      const target = resolveSidebarDropTarget(items, "w1", "p1");
+      expect(target?.section).toBe("pinned");
+      const plan = planSidebarThreadDrop({
+        activeKey: "w1",
+        activeSection: "working",
+        target: target!,
+        pinnedOrder: ["p1"],
+        pinnedKeysById: new Map([["p1", "m"]]),
+        activeOrder: ["a1", "a2"],
+        activeKeysById: new Map([
+          ["a1", "f"],
+          ["a2", "t"],
+        ]),
+        activeTimeOrdered: true,
+      });
+      expect(plan.kind).toBe("pin");
+      if (plan.kind !== "pin") return;
+      expect(plan.order).toEqual(target!.pinnedOrder);
+      expect(plan.orderKey).toBeDefined();
+    });
+
     it.each([
-      ["pinned", "p1"],
       ["active", "a2"],
       ["settled", "s1"],
     ] as const)(
