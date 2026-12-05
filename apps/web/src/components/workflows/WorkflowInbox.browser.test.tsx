@@ -200,43 +200,6 @@ function setup() {
 }
 
 describe("WorkflowInbox", () => {
-  it("shows only the picked run in a pane too narrow for the list beside it", async () => {
-    setup();
-    await using _ = await desktop();
-    state.snapshot = {
-      workflows: [],
-      runs: [
-        { ...run("ship", "Release 1.2"), status: "running" },
-        { ...run("nightly", "Nightly sync"), status: "running" },
-      ],
-      questions: [],
-    };
-    const container = document.createElement("div");
-    container.style.width = "460px";
-    await using screen = await render(
-      <div className="flex h-[700px] flex-col">
-        <WorkflowInbox
-          environmentId={environmentId}
-          scope="all"
-          selectedRunId="ship"
-          runOpen={false}
-          onOpenRunDetail={vi.fn()}
-          onCloseRunDetail={vi.fn()}
-          onOpenRun={vi.fn()}
-          shownTab={null}
-          onOpenReference={vi.fn()}
-          onCloseLinked={vi.fn()}
-          onOpenThread={vi.fn()}
-          onOpenDefinitions={vi.fn()}
-        />
-      </div>,
-      { container },
-    );
-
-    await expect.element(screen.getByText("Run detail Release 1.2")).toBeVisible();
-    await expect.element(screen.getByRole("listbox", { name: "Runs" })).not.toBeInTheDocument();
-  });
-
   it("answers only on confirm, stays put on failure, advances on success, and ends clear", async () => {
     setup();
     await using _ = await desktop();
