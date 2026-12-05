@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type PeerLinkSummary } from "@t3tools/contracts";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import * as DateTime from "effect/DateTime";
 import { Option } from "effect";
@@ -10,7 +10,12 @@ import { act, render } from "../../../test/render";
 import { AppRouteModal } from "../AppRouteModal";
 import { EnvironmentsMap } from "./EnvironmentsMap";
 import { FleetDetails } from "./EnvironmentsMapDetails";
-import { buildFleetGraph, type FleetEnvironmentInput, fleetStacks } from "./environmentsMap.logic";
+import {
+  buildFleetGraph,
+  type FleetEnvironmentInput,
+  fleetEnvironmentNodeId,
+  fleetStacks,
+} from "./environmentsMap.logic";
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 // One linked machine on the map, so a search can reach a node that is not this browser.
@@ -45,6 +50,17 @@ vi.mock(import("../../state/environments"), async (original) => ({
 }));
 
 const linkedAt = DateTime.makeUnsafe("2026-11-19T12:00:00.000Z");
+const hubLinks: ReadonlyArray<PeerLinkSummary> = Array.from({ length: 10 }, (_, index) => ({
+  environmentId: EnvironmentId.make(`vm-${index + 1}`),
+  label: `vm-${index + 1}`,
+  urls: [],
+  access: "approval-required",
+  linkedAt,
+  expiresAt: DateTime.makeUnsafe("2027-01-01T00:00:00.000Z"),
+  lastReachedAt: null,
+  lastError: null,
+  status: "reachable",
+}));
 const hub: FleetEnvironmentInput = {
   environmentId: EnvironmentId.make("hub"),
   label: "hub",
@@ -57,20 +73,7 @@ const hub: FleetEnvironmentInput = {
   offersLinks: true,
   canWriteAccess: true,
   hasLinkAddress: true,
-  outgoing: {
-    state: "loaded",
-    links: Array.from({ length: 10 }, (_, index) => ({
-      environmentId: EnvironmentId.make(`vm-${index + 1}`),
-      label: `vm-${index + 1}`,
-      urls: [],
-      access: "approval-required",
-      linkedAt,
-      expiresAt: DateTime.makeUnsafe("2027-01-01T00:00:00.000Z"),
-      lastReachedAt: null,
-      lastError: null,
-      status: "reachable",
-    })),
-  },
+  outgoing: { state: "loaded", links: hubLinks },
 };
 
 const renderSettingsMap = () =>
@@ -205,6 +208,51 @@ describe("EnvironmentsMap", () => {
     await expect.element(filter).toHaveValue("");
     await userEvent.keyboard("{Escape}");
     await expect.element(settings).not.toBeInTheDocument();
+  });
+
+  it("adds a machine known only through a link as that machine, at its address", async () => {
+    const vm = EnvironmentId.make("vm-1");
+    const graph = buildFleetGraph({
+      clientLabel: "This browser",
+      environments: [
+        {
+          ...hub,
+          outgoing: {
+            state: "loaded",
+            links: [{ ...hubLinks[0]!, urls: ["https://vm.example.ts.net"] }],
+          },
+        },
+      ],
+      connectMachines: [],
+      now: linkedAt,
+    });
+    const onAddEnvironment = vi.fn();
+    await using _screen = await render(
+      <FleetDetails
+        graph={graph}
+        stacks={fleetStacks(graph, new Set())}
+        environments={[]}
+        connectProblem={null}
+        selection={{ kind: "node", id: fleetEnvironmentNodeId(vm) }}
+        found={null}
+        onSelect={() => {}}
+        onLinkFrom={() => {}}
+        onLinkBack={() => {}}
+        onToggleStack={() => {}}
+        renderSavedEnvironment={() => null}
+        renderConnectMachine={() => null}
+        onAddEnvironment={onAddEnvironment}
+      />,
+    );
+
+    await page.getByRole("button", { name: "Add environment" }).click();
+
+    // The pairing code goes only to an address that still answers as this machine.
+    expect(onAddEnvironment).toHaveBeenCalledWith({
+      environmentId: vm,
+      label: "vm-1",
+      host: "https://vm.example.ts.net",
+    });
   });
 
   it("keeps the map search on Escape and Enter that belong to an IME", async () => {

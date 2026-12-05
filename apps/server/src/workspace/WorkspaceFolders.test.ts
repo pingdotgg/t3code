@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO.
+import * as NodeChildProcess from "node:child_process";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -167,6 +170,19 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           "",
         ].join("\n"),
       );
+      // Workspace files sorted first that list no folders do not hide the valid one.
+      yield* fileSystem.writeFileString(
+        path.join(root, "old.code-workspace"),
+        "{ this file is incomplete",
+      );
+      yield* fileSystem.writeFileString(
+        path.join(root, "settings.code-workspace"),
+        '{ "settings": {} }',
+      );
+      // A FIFO with no writer is skipped instead of blocking the scan.
+      if (!(yield* HostProcess.isWindows)) {
+        NodeChildProcess.execFileSync("mkfifo", [path.join(root, "pipe.code-workspace")]);
+      }
       yield* fileSystem.writeFileString(
         path.join(root, "team.code-workspace"),
         `{
@@ -340,10 +356,35 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
 
       assert.deepEqual(found, []);
       assert.deepEqual(
-        probed.filter((target) => target !== workspaceRoot),
+        probed.filter(
+          (target) => target !== workspaceRoot && target !== path.join(workspaceRoot, "t3.json"),
+        ),
         [],
       );
     }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "skips a FIFO t3.json or .gitmodules instead of blocking discovery",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const workspaceRoot = yield* makeTempDir;
+        yield* fileSystem.makeDirectory(path.join(workspaceRoot, "api", ".git"), {
+          recursive: true,
+        });
+        for (const name of ["t3.json", ".gitmodules"]) {
+          NodeChildProcess.execFileSync("mkfifo", [path.join(workspaceRoot, name)]);
+        }
+
+        const found = yield* WorkspaceFolders.discoverFolders(workspaceRoot);
+
+        assert.deepEqual(
+          found.map((folder) => folder.path),
+          [path.join(workspaceRoot, "api")],
+        );
+      }),
   );
 
   it.effect("keeps the folders someone added when a project holds more than fit", () =>

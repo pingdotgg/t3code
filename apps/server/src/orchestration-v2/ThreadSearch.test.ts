@@ -7,6 +7,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
@@ -75,6 +76,14 @@ const thread = (
     readonly deletedAt?: DateTime.Utc;
     readonly subagentOf?: ThreadId;
     readonly sideChatOf?: ThreadId;
+    readonly workflowStep?: boolean;
+    readonly delegatedFrom?: {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly title: string;
+    };
+    readonly departed?: boolean;
+    readonly createdBy?: "user" | "agent" | "system";
     readonly title?: string;
     readonly settledAt?: DateTime.Utc;
     readonly linkedPullRequest?: ThreadLinkedPullRequest;
@@ -87,8 +96,8 @@ const thread = (
   providerInstanceId,
   occurredAt: at(0),
   payload: {
-    createdBy: "user",
-    creationSource: "web",
+    createdBy: overrides.createdBy ?? "user",
+    creationSource: overrides.createdBy === "agent" ? "mcp" : "web",
     id: threadId,
     projectId,
     title: overrides.title ?? threadId,
@@ -101,6 +110,18 @@ const thread = (
     linkedPullRequest: overrides.linkedPullRequest ?? null,
     branchPullRequest: overrides.branchPullRequest ?? null,
     activeProviderThreadId: null,
+    ...(overrides.delegatedFrom === undefined ? {} : { delegatedFrom: overrides.delegatedFrom }),
+    ...(overrides.departed === true
+      ? {
+          handoff: {
+            handoffId: "handoff-1",
+            state: "departed" as const,
+            environmentId: EnvironmentId.make("env-target"),
+            label: "Target",
+            threadId: ThreadId.make(`moved:${threadId}`),
+          },
+        }
+      : {}),
     lineage: overrides.subagentOf
       ? {
           parentThreadId: overrides.subagentOf,
@@ -114,7 +135,12 @@ const thread = (
             rootThreadId: overrides.sideChatOf,
             sideChat: true,
           }
-        : { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        : {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: threadId,
+            ...(overrides.workflowStep === true ? { workflowStep: true } : {}),
+          },
     forkedFrom: null,
     createdAt: at(0),
     updatedAt: at(0),
@@ -136,6 +162,7 @@ const message = (
     readonly streaming?: boolean;
     readonly createdBy?: "user" | "agent";
     readonly runId?: RunId;
+    readonly scheduledTaskId?: string;
   } = {},
 ): OrchestrationV2DomainEvent => ({
   id: EventId.make(`message:${id}`),
@@ -146,6 +173,9 @@ const message = (
   payload: {
     createdBy: options.createdBy ?? (role === "user" ? "user" : "agent"),
     creationSource: role === "user" ? "web" : "provider",
+    ...(options.scheduledTaskId === undefined
+      ? {}
+      : { scheduledTaskId: ScheduledTaskId.make(options.scheduledTaskId) }),
     id: MessageId.make(id),
     threadId,
     runId: options.runId ?? null,
@@ -291,31 +321,33 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       for (const match of ['"needle"', null]) {
-        const plan = yield* sql<{
-          readonly detail: string;
-        }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
-        assert.isFalse(
-          plan.some((row) => row.detail.includes("TEMP B-TREE")),
-          plan.map((row) => row.detail).join("\n"),
-        );
-        if (match !== null) {
-          assert.lengthOf(
-            plan.filter((row) =>
-              row.detail.startsWith("SEARCH messages USING INTEGER PRIMARY KEY"),
+        for (const beforeRowid of [undefined, 500]) {
+          const plan = yield* sql<{
+            readonly detail: string;
+          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
+          assert.isFalse(
+            plan.some((row) => row.detail.includes("TEMP B-TREE")),
+            plan.map((row) => row.detail).join("\n"),
+          );
+          if (match !== null) {
+            assert.lengthOf(
+              plan.filter((row) =>
+                row.detail.startsWith("SEARCH messages USING INTEGER PRIMARY KEY"),
+              ),
+              1,
+              plan.map((row) => row.detail).join("\n"),
+            );
+          }
+          // A cancelled run can hold tens of thousands of items; scanning them per hit took 50 s.
+          assert.isTrue(
+            plan.some(
+              (row) =>
+                row.detail.includes("orchestration_v2_projection_turn_items_message_ordinal_idx") &&
+                row.detail.includes("<expr>=?"),
             ),
-            1,
             plan.map((row) => row.detail).join("\n"),
           );
         }
-        // A cancelled run can hold tens of thousands of items; scanning them per hit took 50 s.
-        assert.isTrue(
-          plan.some(
-            (row) =>
-              row.detail.includes("orchestration_v2_projection_turn_items_message_ordinal_idx") &&
-              row.detail.includes("<expr>=?"),
-          ),
-          plan.map((row) => row.detail).join("\n"),
-        );
       }
     }),
   );
@@ -584,6 +616,9 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const project = ProjectId.make("project:search-index-writes");
       const parent = ThreadId.make("thread:index-parent");
       const subagent = ThreadId.make("thread:index-subagent");
+      const remoteDelegate = ThreadId.make("thread:index-remote-delegate");
+      const workflowStep = ThreadId.make("thread:index-workflow-step");
+      const departed = ThreadId.make("thread:index-departed");
       yield* createProject(project);
       yield* Effect.forEach(
         [
@@ -591,6 +626,18 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           message(parent, "index-parent", "assistant", "parent answer"),
           thread(subagent, project, { subagentOf: parent }),
           message(subagent, "index-subagent", "assistant", "subagent answer"),
+          thread(remoteDelegate, project, {
+            delegatedFrom: {
+              environmentId: EnvironmentId.make("env-origin"),
+              threadId: parent,
+              title: "Parent",
+            },
+          }),
+          message(remoteDelegate, "index-remote-delegate", "assistant", "remote delegate answer"),
+          thread(workflowStep, project, { workflowStep: true }),
+          message(workflowStep, "index-workflow-step", "assistant", "workflow step answer"),
+          thread(departed, project, { departed: true }),
+          message(departed, "index-departed", "assistant", "departed answer"),
         ],
         projections.apply,
         { discard: true },
@@ -600,8 +647,22 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         FROM orchestration_v2_message_search AS search
         INNER JOIN orchestration_v2_projection_messages AS messages
           ON messages.rowid = search.rowid
-        WHERE messages.thread_id IN (${parent}, ${subagent})
+        WHERE messages.thread_id IN (${parent}, ${subagent}, ${remoteDelegate}, ${workflowStep}, ${departed})
       `.pipe(Effect.map((rows) => rows.map((row) => row.threadId)));
+      assert.deepEqual(yield* indexedThreads, [parent]);
+
+      // Archiving removes the thread from FTS5; unarchiving restores it.
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET archived_at = '2026-09-27T02:00:00.000Z'
+        WHERE thread_id = ${parent}
+      `;
+      assert.deepEqual(yield* indexedThreads, []);
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET archived_at = NULL
+        WHERE thread_id = ${parent}
+      `;
       assert.deepEqual(yield* indexedThreads, [parent]);
 
       // total_changes counts trigger writes, so 1 means the index was untouched.
@@ -616,6 +677,86 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       `;
       assert.strictEqual((yield* changes) - before, 1);
       assert.deepEqual(yield* indexedThreads, [parent]);
+    }),
+  );
+
+  it.effect(
+    "excludes remote delegates, workflow steps, and departed moves from message and title search",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const project = ProjectId.make("project:search-excluded-kinds");
+        const listed = ThreadId.make("thread:listed-pelican");
+        const delegate = ThreadId.make("thread:delegate-pelican");
+        const workflow = ThreadId.make("thread:workflow-pelican");
+        const departed = ThreadId.make("thread:departed-pelican");
+        yield* createProject(project);
+        yield* Effect.forEach(
+          [
+            thread(listed, project, { title: "Pelican rollout" }),
+            message(listed, "listed-pelican", "assistant", "pelican payload ready"),
+            thread(delegate, project, {
+              title: "Pelican rollout",
+              delegatedFrom: {
+                environmentId: EnvironmentId.make("env-origin"),
+                threadId: listed,
+                title: "Pelican rollout",
+              },
+            }),
+            message(delegate, "delegate-pelican", "assistant", "pelican payload ready"),
+            thread(workflow, project, { title: "Pelican step", workflowStep: true }),
+            message(workflow, "workflow-pelican", "assistant", "pelican payload ready"),
+            thread(departed, project, { title: "Pelican rollout", departed: true }),
+            message(departed, "departed-pelican", "assistant", "pelican payload ready"),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+        assert.deepEqual(
+          (yield* search.search({ query: "pelican" })).matches.map((m) => m.threadId),
+          [listed],
+        );
+        assert.deepEqual(
+          (yield* search.searchThreads({ query: "pelican" })).matches.map((m) => m.threadId),
+          [listed],
+        );
+      }),
+  );
+
+  it.effect("demotes untouched user-created scheduled threads below normal threads", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:scheduled-demotion");
+      const regular = ThreadId.make("thread:regular-plover");
+      const scheduled = ThreadId.make("thread:scheduled-plover");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(regular, project),
+          message(regular, "regular-plover", "assistant", "We updated plover routing.", {
+            minute: 2,
+          }),
+          // User-created scheduled task stamps createdBy: "user" + scheduledTaskId on prompt.
+          thread(scheduled, project, { createdBy: "user" }),
+          message(scheduled, "sched-prompt", "user", "Run nightly check", {
+            minute: 5,
+            createdBy: "user",
+            scheduledTaskId: "task-nightly",
+          }),
+          message(scheduled, "sched-plover", "assistant", "Nightly plover check passed.", {
+            minute: 6,
+          }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const { matches } = yield* search.search({ query: "plover" });
+      assert.deepEqual(
+        matches.map((m) => m.threadId),
+        [regular, scheduled],
+      );
     }),
   );
 });
@@ -1251,6 +1392,71 @@ it.effect.each([true, false])(
         search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
       assert.deepEqual(yield* threadIds("ошибка в"), [older]);
       assert.deepEqual(yield* threadIds("fermée ec"), [olderFrench]);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([true, false])(
+  "ThreadSearch reads accents stored inside words as their letters (indexed: %s)",
+  (indexed) =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:inner-accents");
+      const short = ThreadId.make("thread:inner-accent-short");
+      const resume = ThreadId.make("thread:inner-accent-resume");
+      const marks = ThreadId.make("thread:inner-accent-marks");
+      const kept = ThreadId.make("thread:inner-accent-kept");
+      const unrelated = ThreadId.make("thread:inner-accent-unrelated");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(short, project),
+          message(short, "inner-accent-short", "user", "Then a\u0301n install"),
+          thread(resume, project),
+          message(resume, "inner-accent-resume", "user", "re\u0301sume\u0301 draft"),
+          thread(marks, project),
+          message(marks, "inner-accent-marks", "user", "re\u0301\u0301\u0301\u0301sume draft"),
+          // SQLite's index keeps this mark, so search never reads through it.
+          thread(kept, project),
+          message(kept, "inner-accent-kept", "user", "a\u1ab0bc draft"),
+          thread(unrelated, project),
+          message(unrelated, "inner-accent-unrelated", "user", "re\u0301view notes"),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      if (!indexed) {
+        yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
+        yield* sql`DROP TRIGGER orchestration_v2_message_search_update`;
+        yield* sql`DROP TRIGGER orchestration_v2_message_search_delete`;
+        yield* sql`DROP TABLE orchestration_v2_message_search`;
+        // A scan reads every message, so one whose accent is all it shares with the
+        // query must not take a candidate slot from an older match.
+        const substrings = JSON.stringify(
+          ["resume", "draft"].map((token) => ({
+            token,
+            accentInsensitive: `*${token}*`,
+            accented: false,
+          })),
+        );
+        const candidates = yield* sql<{
+          readonly threadId: string;
+        }>`${ThreadSearch.messageHitsQuery(sql, {
+          match: null,
+          substrings,
+          shortSpellings: "[]",
+          hitLimit: 2000,
+          projectIds: null,
+          excludedThreadIds: "[]",
+        })}`;
+        assert.deepEqual(new Set(candidates.map((row) => row.threadId)), new Set([resume, marks]));
+      }
+      const threadIds = (query: string) =>
+        search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
+      assert.deepEqual(yield* threadIds('"an install"'), [short]);
+      assert.deepEqual(new Set(yield* threadIds('"resume draft"')), new Set([resume, marks]));
+      assert.deepEqual(yield* threadIds('"abc draft"'), []);
     }).pipe(Effect.provide(layerTest)),
 );
 

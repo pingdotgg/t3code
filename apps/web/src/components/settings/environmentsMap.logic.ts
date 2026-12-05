@@ -622,7 +622,15 @@ export type FleetLinkOffer =
         /** A machine the client has no entry for: only an address another host uses. */
         | {
             readonly kind: "address";
-            readonly address: string | null;
+            /** The source's own saved addresses when it links there already, else another host's. */
+            readonly addresses: ReadonlyArray<string>;
+            /** The addresses are the source's own, so a code from any path links at them. */
+            readonly saved: boolean;
+            /**
+             * The machine the addresses must answer as. Only set when the source's links are
+             * known, so naming it never lets a link the source already has move elsewhere.
+             */
+            readonly expected?: { readonly environmentId: EnvironmentId; readonly label: string };
             /** The linked machine itself, and the one that can get a pairing code from it. */
             readonly through?: {
               readonly viaEnvironmentId: EnvironmentId;
@@ -646,19 +654,23 @@ export function fleetLinkOffer(
   if (source.linking !== "ready") {
     return { kind: "unavailable", reason: `source-${source.linking}` as const };
   }
-  const renews = graph.edges.some(
-    (edge) =>
-      edge.kind === "link" &&
-      edge.from === source.id &&
-      edge.to === target.id &&
-      edge.health.kind !== "expired",
+  const own = graph.edges.find(
+    (edge): edge is FleetLinkEdge =>
+      edge.kind === "link" && edge.from === source.id && edge.to === target.id,
   );
-  const base = { kind: "link", sourceEnvironmentId: source.environmentId, renews } as const;
+  const base = {
+    kind: "link",
+    sourceEnvironmentId: source.environmentId,
+    renews: own !== undefined && own.health.kind !== "expired",
+  } as const;
   if (target.kind === "target") {
+    const known = source.outgoing === "loaded";
     // Only a full-access link may mint a code there, and only a session that manages access on
     // the machine holding that link may ask it to.
+    // A code got through a link always names the machine, so it too needs the source's links.
     const via = graph.edges.find(
       (edge): edge is FleetLinkEdge =>
+        known &&
         edge.kind === "link" &&
         edge.to === target.id &&
         edge.from !== source.id &&
@@ -672,12 +684,19 @@ export function fleetLinkOffer(
             node.canWriteAccess,
         ),
     );
+    // A link the source has keeps its own addresses, even if the client thinks it expired.
+    const ownUrls = own?.link.urls.filter((url) => url.trim() !== "") ?? [];
     return {
       ...base,
       path: via === undefined ? "pairing-code" : "through-link",
       target: {
         kind: "address",
-        address: target.address,
+        addresses: own !== undefined ? ownUrls : target.address === null ? [] : [target.address],
+        saved: ownUrls.length > 0,
+        // A link the source has without an address of its own names no machine at another's.
+        ...(known && (own === undefined || ownUrls.length > 0)
+          ? { expected: { environmentId: target.environmentId, label: target.label } }
+          : {}),
         ...(via === undefined
           ? {}
           : {
@@ -1800,12 +1819,17 @@ export function fleetLinkAction(
   return offer.kind === "link" ? { kind: "single", sourceEnvironmentId, offer } : null;
 }
 
+const searchKey = (text: string) => text.normalize("NFC").toLocaleLowerCase();
+
+export function fleetNameMatches(label: string, query: string): boolean {
+  const needle = searchKey(query.trim());
+  return needle !== "" && searchKey(label).includes(needle);
+}
+
 /** Machines whose name holds the query, drawn or folded, in name order. */
 export function fleetSearch(graph: FleetGraph, query: string): string[] {
-  const needle = query.trim().toLocaleLowerCase();
-  if (needle === "") return [];
   return graph.nodes
-    .filter((node) => node.kind !== "client" && node.label.toLocaleLowerCase().includes(needle))
+    .filter((node) => node.kind !== "client" && fleetNameMatches(node.label, query))
     .toSorted((left, right) => labelOrder.compare(left.label, right.label))
     .map((node) => node.id);
 }

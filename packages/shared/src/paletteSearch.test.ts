@@ -4,6 +4,7 @@ import {
   findSearchTokenRanges,
   foldSearchQuery,
   pickedQuery,
+  projectSearchPathTerm,
   rankMessageMatches,
   rankSearchGroups,
   rankSearchItems,
@@ -714,6 +715,46 @@ describe("rankMessageMatches", () => {
       ),
     ).toEqual(["quiet", "busy"]);
   });
+
+  it("ranks user-authored message matches ahead of verbose assistant mentions", () => {
+    const subjects = new Map([
+      ["user-asked", thread("Search notes", { activityAt: NOW - DAY })],
+      ["agent-chatty", thread("Codebase tour", { activityAt: NOW - DAY })],
+    ]);
+    const matches = [
+      { key: "agent-chatty", source: "assistant" as const, quality: 1, hits: 2 },
+      { key: "user-asked", source: "user" as const, quality: 1, hits: 1 },
+    ];
+    expect(
+      rankMessageMatches(matches, (match) => subjects.get(match.key), "search", NOW).map(
+        (match) => match.key,
+      ),
+    ).toEqual(["user-asked", "agent-chatty"]);
+  });
+});
+
+describe("lifecycle, automated-thread demotion, and project path helpers", () => {
+  it("demotes untouched automated threads and breaks equal ties by pinned and settled state", () => {
+    expect(
+      rankTitles("triage", [
+        thread("Daily triage run", { activityAt: NOW, untouchedAutomated: true }),
+        thread("Triage older settled", { activityAt: NOW - 2 * DAY, settled: true }),
+        thread("Triage active", { activityAt: NOW - 2 * DAY }),
+        thread("Triage pinned", { activityAt: NOW - 2 * DAY, pinned: true }),
+      ]),
+    ).toEqual(["Triage pinned", "Triage active", "Triage older settled", "Daily triage run"]);
+  });
+
+  it("trims home directory prefixes from project search paths without leaking usernames or dropping middle folders", () => {
+    expect(projectSearchPathTerm("/Users/theo/code/t3code")).toBe("code/t3code");
+    expect(projectSearchPathTerm("/Users/theo")).toBe("");
+    expect(projectSearchPathTerm("/home/theo/t3code")).toBe("t3code");
+    expect(projectSearchPathTerm("/home/theo")).toBe("");
+    expect(projectSearchPathTerm("/var/home/theo/app")).toBe("app");
+    expect(projectSearchPathTerm("/mnt/c/Users/theo/app")).toBe("app");
+    expect(projectSearchPathTerm("C:\\Users\\theo\\dev\\app\\")).toBe("dev/app");
+    expect(projectSearchPathTerm("/work/acme/clients/api")).toBe("work/acme/clients/api");
+  });
 });
 
 describe("rankSearchGroups", () => {
@@ -1129,6 +1170,33 @@ describe("scoreMessageMatch", () => {
       { start: 0, end: 8 },
     ]);
     expect(scoreMessageMatch("Open APIE\u0301DITEUR", '"open api"')).toBeNull();
+    // Accents stored inside a word read as its letters, in phrases, single words and highlights.
+    for (const [text, query, expected, ranges] of [
+      ["résumé draft", '"resume draft"', { quality: 1.25, offset: 0 }, [[0, 14]]],
+      ["résumé draft", '"résumé draft"', { quality: 1.25, offset: 0 }, [[0, 14]]],
+      [
+        "résumé draft",
+        "resume draft",
+        { quality: 1.25, offset: 0 },
+        [
+          [0, 7],
+          [9, 14],
+        ],
+      ],
+      ["Open résumé", '"resume"', { quality: 1, offset: 5 }, [[5, 12]]],
+      ["Open résumé", "résumé", { quality: 1, offset: 5 }, [[5, 12]]],
+      ["résumés draft", '"resume draft"', null, []],
+      ["résumés", '"resume"', null, []],
+      ["résumés", "resume", { quality: 0.8, offset: 0 }, [[0, 7]]],
+      ["ré́́́sume draft", '"resume draft"', { quality: 1.25, offset: 0 }, [[0, 16]]],
+      // The server's index keeps this mark, so search does not read through it either.
+      ["a᪰bc draft", '"abc draft"', null, []],
+    ] as const) {
+      expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
+      expect(findSearchTokenRanges(text, query), `${query} in ${text}`).toEqual(
+        ranges.map(([start, end]) => ({ start, end })),
+      );
+    }
     // A word of only a mark matches no phrase across a run of marks.
     expect(
       scoreMessageMatch(`${"\u0301".repeat(64)} unrelated install`, '"\u0301 install"'),
