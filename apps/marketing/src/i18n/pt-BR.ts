@@ -42,7 +42,6 @@ export const ptBR: Messages = {
     harnessBody:
       "O T3 Code não revende tokens. Conecte Claude Code, Codex, Antigravity, OpenCode ou Grok Build com as credenciais que você já tem. Nós orquestramos, você mantém seu plano.",
     googleSignIn: "Login com Google",
-    browserSignIn: "Login pelo navegador",
     harnessPoints: [
       "Sem revenda de chaves. Sem limite de cota.",
       "Troque de modelo no meio da thread.",

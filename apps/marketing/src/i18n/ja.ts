@@ -42,7 +42,6 @@ export const ja: Messages = {
     harnessBody:
       "T3 Code はトークンの上乗せ販売を行いません。すでにお持ちの認証情報で、Claude Code、Codex、Antigravity、OpenCode、Grok Build をつなぐだけ。T3 Code は制御プレーンのみを提供。プランは今のままで。",
     googleSignIn: "Google でサインイン",
-    browserSignIn: "ブラウザでサインイン",
     harnessPoints: [
       "キーの再販なし。使用量の上限なし。",
       "スレッドの途中でモデルを切り替え。",

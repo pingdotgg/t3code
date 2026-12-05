@@ -42,7 +42,6 @@ export const de: Messages = {
     harnessBody:
       "T3 Code verkauft keine Tokens weiter. Verbinde Claude Code, Codex, Antigravity, OpenCode oder Grok Build mit den Zugangsdaten, die du schon hast. Wir orchestrieren sie, du behältst dein Abo.",
     googleSignIn: "Google-Anmeldung",
-    browserSignIn: "Browser-Anmeldung",
     harnessPoints: [
       "Keine weiterverkauften Keys. Keine Kontingentgrenzen.",
       "Modell mitten im Thread wechseln.",

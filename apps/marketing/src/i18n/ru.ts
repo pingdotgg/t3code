@@ -41,7 +41,6 @@ export const ru: Messages = {
     harnessBody:
       "T3 Code не перепродаёт токены. Подключайте Claude Code, Codex, Antigravity, OpenCode или Grok Build с учётными данными, которые у вас уже есть. Мы управляем агентами, тариф остаётся вашим.",
     googleSignIn: "Вход через Google",
-    browserSignIn: "Вход через браузер",
     harnessPoints: [
       "Никакой перепродажи ключей. Никаких лимитов.",
       "Меняйте модель прямо посреди треда.",

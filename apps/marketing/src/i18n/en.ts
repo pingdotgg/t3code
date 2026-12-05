@@ -41,7 +41,6 @@ export const en = {
     harnessBody:
       "T3 Code doesn't resell tokens. Plug in Claude Code, Codex, Antigravity, OpenCode, or Grok Build with the credentials you already have. We orchestrate them, you keep your plan.",
     googleSignIn: "Google sign-in",
-    browserSignIn: "Browser sign-in",
     harnessPoints: [
       "No keys resold. No quota caps.",
       "Switch models mid-thread.",
