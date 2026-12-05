@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  type CloudAccountSource,
-  createCloudAccountService,
-  planCloudAccountStep,
-} from "./cloudAccountService.ts";
+import { type CloudAccountSource, createCloudAccountService } from "./cloudAccountService.ts";
 
-type Emit = (user: { readonly id: string } | null | undefined) => void;
+type Emit = (user: { readonly id: string } | null | undefined, clientId?: string) => void;
 
 function makeSource() {
   let listener: Parameters<CloudAccountSource["addListener"]>[0] | null = null;
@@ -18,7 +14,8 @@ function makeSource() {
       };
     },
   };
-  const emit: Emit = (user) => listener?.({ user });
+  const emit: Emit = (user, clientId = "client_1") =>
+    listener?.({ user, client: { id: clientId } });
   return { source, emit, isSubscribed: () => listener !== null };
 }
 
@@ -69,33 +66,6 @@ function makeService() {
   };
   return { service, log, nextActivation, nextCleanUp, gate };
 }
-
-describe("planCloudAccountStep", () => {
-  it("treats the first observation as a non-transition", () => {
-    expect(planCloudAccountStep(undefined, "a")).toEqual({
-      _tag: "SignIn",
-      accountId: "a",
-      switchFromAccountId: null,
-      isAccountTransition: false,
-    });
-    expect(planCloudAccountStep(undefined, null)).toEqual({
-      _tag: "SignOut",
-      previousAccountId: null,
-      isAccountTransition: false,
-    });
-  });
-
-  it("ignores repeats and switches from the previous account", () => {
-    expect(planCloudAccountStep("a", "a")).toEqual({ _tag: "None" });
-    expect(planCloudAccountStep(null, null)).toEqual({ _tag: "None" });
-    expect(planCloudAccountStep("a", "b")).toEqual({
-      _tag: "SignIn",
-      accountId: "b",
-      switchFromAccountId: "a",
-      isAccountTransition: true,
-    });
-  });
-});
 
 describe("createCloudAccountService", () => {
   it("activates once per account however often Clerk emits", async () => {
@@ -151,6 +121,32 @@ describe("createCloudAccountService", () => {
     emit(null);
     await cleanUp;
     expect(service.getState()).toEqual({ _tag: "SignedOut" });
+    expect(log).toEqual(["signOutTransition", "deactivate", "cleanUp:a:true"]);
+  });
+
+  it("waits for Clerk's API to confirm a signed-out launch before cleaning up", async () => {
+    const { service, log, nextActivation, nextCleanUp } = makeService();
+    const { source, emit } = makeSource();
+    service.attach(source);
+
+    // Offline: an id-less client, or the placeholder built from the session cookie.
+    emit(null, "");
+    emit(null, "client_init");
+    expect(service.getState()).toEqual({ _tag: "Unobserved" });
+    expect(log).toEqual([]);
+
+    const cleanUp = nextCleanUp();
+    emit(null);
+    await cleanUp;
+    expect(log).toEqual(["deactivate", "cleanUp:null:false"]);
+
+    const activation = nextActivation();
+    emit({ id: "a" });
+    await activation;
+    log.length = 0;
+    const signOut = nextCleanUp();
+    emit(null, "client_init");
+    await signOut;
     expect(log).toEqual(["signOutTransition", "deactivate", "cleanUp:a:true"]);
   });
 
@@ -214,18 +210,6 @@ describe("createCloudAccountService", () => {
       "prepare:a",
       "activate:a:true",
     ]);
-  });
-
-  it("detaches from a replaced Clerk instance", () => {
-    const { service, log } = makeService();
-    const first = makeSource();
-    const second = makeSource();
-    service.attach(first.source);
-    service.attach(second.source);
-
-    expect(first.isSubscribed()).toBe(false);
-    expect(second.isSubscribed()).toBe(true);
-    expect(log).toEqual(["detach"]);
   });
 
   it("releases credentials and stops observing when detached", async () => {

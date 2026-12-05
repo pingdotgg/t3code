@@ -25,6 +25,7 @@ github:chuks-qua
 -github:coygeek Filed over 270 automated issues, about 50 a day at peak, far past what maintainers can triage
 github:cursoragent
 github:D3OXY
+github:danshapiro
 github:dbalders
 github:eggfriedrice24
 github:esthor
@@ -45,6 +46,7 @@ github:jamesx0416
 github:jappyjan
 github:jasonLaster
 github:JoeEverest
+github:jschachter
 github:justsomelegs
 github:kridaydave
 github:lgwacker
@@ -62,6 +64,8 @@ github:myacoub91
 github:naMqe-h
 github:nateEc
 github:naveed949
+github:navidnadali
+-github:ndycode GitHub flagged the account on Actions, so CI cannot run on its PRs and none can be merged
 github:nexxeln
 github:nmggithub
 github:Noojuno

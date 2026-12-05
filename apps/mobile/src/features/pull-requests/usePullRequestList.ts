@@ -2,10 +2,15 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   editHeldPullRequestListEntries,
   pullRequestHostAnswer,
+  pullRequestPendingEditsAtom,
   pullRequestPendingEditsFor,
 } from "@t3tools/client-runtime/state/pull-requests";
 import { RegistryContext, useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
-import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  executeAtomQuery,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestDiffStat, PullRequestListInput } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -26,8 +31,8 @@ import {
   nextPullRequestListInput,
   patchPullRequestListEntry,
   pullRequestListHead,
+  readPullRequestStat,
   shownPullRequestListPages,
-  pullRequestStatKey as statKey,
   scopedPullRequestListKey,
   withShownPullRequestStats,
   type EnvironmentPullRequestListEntry,
@@ -57,6 +62,9 @@ const sourcesFamily = Atom.family((key: string) => {
   return Atom.make((get) =>
     targets.map((target) => {
       const pages = currentPages(get, target);
+      // Per-row edit atoms cost a key and a subscription each, so rows skip them while the
+      // environment has no write in flight; this read still re-derives the list when one starts.
+      const editing = get(pullRequestPendingEditsAtom(target.environmentId)).length > 0;
       return {
         target,
         result: get(composerPullRequests.list(target)),
@@ -66,7 +74,7 @@ const sourcesFamily = Atom.family((key: string) => {
             : {
                 ...pages,
                 entries: editHeldPullRequestListEntries(target.input, pages.entries, (entry) =>
-                  get(pullRequestPendingEditsFor(target.environmentId, entry)),
+                  editing ? get(pullRequestPendingEditsFor(target.environmentId, entry)) : [],
                 ),
               },
         stats: get(pullRequestListStatsFamily(target.environmentId)),
@@ -102,21 +110,22 @@ async function loadNextPages(
       );
       if (signal.aborted) return;
       if (response._tag === "Failure") throw squashAtomCommandFailure(response);
-      if (response.value.errors.length)
-        throw new Error(response.value.errors.map((error) => error.message).join("\n"));
       const pagesAtom = pullRequestListPagesFamily(pullRequestListPagesKey(target));
       const next = appendPullRequestListPage(
         currentPages((atom) => registry.get(atom), target) ?? pages,
         response.value,
         input,
       );
+      const sameAsSent =
+        JSON.stringify(Object.entries(input.cursors ?? pages.nextCursors).sort()) ===
+        JSON.stringify(Object.entries(next.nextCursors).sort());
+      if (response.value.errors.length) {
+        if (response.value.entries.length || !sameAsSent || next.truncated !== pages.truncated)
+          registry.set(pagesAtom, next);
+        throw new Error(response.value.errors.map((error) => error.message).join("\n"));
+      }
       registry.set(pagesAtom, next);
-      if (
-        input.cursors &&
-        Object.keys(next.nextCursors).length &&
-        JSON.stringify(Object.entries(input.cursors).sort()) ===
-          JSON.stringify(Object.entries(next.nextCursors).sort())
-      )
+      if (input.cursors && Object.keys(next.nextCursors).length && sameAsSent)
         throw new Error(m(msg("Couldn't advance the list. Try again.")));
     }),
   );
@@ -130,10 +139,12 @@ async function refreshHeads(
 ) {
   const responses = await Promise.allSettled(
     targets.map(async (target) => {
-      await composerPullRequests.invalidate.run(registry, {
-        environmentId: target.environmentId,
-        input: {},
-      });
+      await runAtomCommand(
+        registry,
+        composerPullRequests.invalidate,
+        { environmentId: target.environmentId, input: {} },
+        { reportFailure: false },
+      );
       if (signal.aborted) return;
       const response = await executeAtomQuery(
         registry,
@@ -235,7 +246,7 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
                   pages: {
                     ...pages,
                     entries: pages.entries.map((entry) => {
-                      const stat = stats.stats.get(statKey(entry));
+                      const stat = readPullRequestStat(stats.stats, entry);
                       return stat
                         ? { ...entry, additions: stat.additions, deletions: stat.deletions }
                         : entry;

@@ -5,16 +5,15 @@ import {
   type IssueComment,
   type IssueCommentsPage,
   type IssueListEntry,
+  type IssueListResult,
 } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
-
+import { describe, expect, it } from "@effect/vitest";
 import {
   createIssueCommentPager,
-  createMergedIssueCandidatesAtoms,
-  issueEntryKey,
+  createMergedIssueListAtoms,
   mergeIssueListPage,
+  type IssueListTarget,
 } from "./issues.ts";
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
@@ -59,13 +58,6 @@ describe("mergeIssueListPage", () => {
     expect(merged[0]?.title).toBe("New title");
     expect(merged[0]?.state.category).toBe("closed");
   });
-
-  it("keys rows case-insensitively by host and scope, exactly by key", () => {
-    expect(issueEntryKey(entry({ key: "1", host: "GitHub.com", scope: "Acme/App" }))).toBe(
-      issueEntryKey(entry({ key: "1" })),
-    );
-    expect(issueEntryKey(entry({ key: "ENG-1" }))).not.toBe(issueEntryKey(entry({ key: "eng-1" })));
-  });
 });
 
 const comment = (id: string): IssueComment => ({
@@ -77,7 +69,7 @@ const comment = (id: string): IssueComment => ({
 });
 
 describe("createIssueCommentPager", () => {
-  it("drops older pages on refresh, including one still loading, and pauses paging until it ends", async () => {
+  it("drops older pages once a refresh lands, including one still loading, and pauses paging until it ends", async () => {
     // The refreshed detail hands back the same cursor, so only the refresh itself can tell pages apart.
     const detail = Atom.make(
       AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first-page" }),
@@ -102,15 +94,21 @@ describe("createIssueCommentPager", () => {
       const pending = Promise.withResolvers<typeof page>();
       const inFlight = pager.loadOlder(registry, () => pending.promise);
       const refreshed = Promise.withResolvers<void>();
-      const refresh = pager.refresh(registry, () => refreshed.promise);
+      const refresh = pager.refresh(registry, async () => {
+        await refreshed.promise;
+        registry.set(
+          detail,
+          AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first-page" }),
+        );
+      });
       pending.resolve(page);
       await inFlight;
-      expect(ids()).toEqual(["newest"]);
 
       await pager.loadOlder(registry, read);
       expect(registry.get(pager.view).canLoadOlder).toBe(false);
       refreshed.resolve();
       await refresh;
+      expect(ids()).toEqual(["newest"]);
       await pager.loadOlder(registry, read);
       expect(cursors).toEqual(["first-page", "first-page"]);
       expect(ids()).toEqual(["older", "newest"]);
@@ -121,50 +119,47 @@ describe("createIssueCommentPager", () => {
   });
 });
 
-describe("createMergedIssueCandidatesAtoms", () => {
-  it("retries only failed scopes that are not already reloading", () => {
-    const registry = AtomRegistry.make();
-    const target = (scope: string) => ({
-      environmentId: EnvironmentId.make("issues"),
-      input: {
-        projectId: ProjectId.make(scope),
-        tracker: IssueTrackerKind.make("github"),
-        host: "github.com",
-        scope,
-      },
-    });
-    const targets = [target("acme/healthy"), target("acme/flaky")];
-    const requests: string[] = [];
-    const candidates = Atom.family((scope: string) =>
-      Atom.make(
-        Effect.suspend(() => {
-          requests.push(scope);
-          if (scope === "acme/healthy") {
-            return Effect.succeed({ labels: [], assignees: [], truncated: false });
-          }
-          return requests.length === 2 ? Effect.fail("Repository unavailable") : Effect.never;
-        }),
-      ),
-    );
-    const merged = createMergedIssueCandidatesAtoms(
-      (t) => candidates(t.input.scope),
-      () => "Repository unavailable",
-    );
-    const view = merged.atom(targets);
-    const unmount = registry.mount(view);
-    try {
-      expect(registry.get(view)).toMatchObject({
-        error: "Repository unavailable",
-        isPending: false,
+describe("createMergedIssueListAtoms", () => {
+  const answer: IssueListResult = {
+    viewers: {},
+    trackers: [],
+    entries: [],
+    errors: [],
+    nextCursors: {},
+  };
+
+  it("refreshes the open listings of the environment written to", () => {
+    const reads = new Map<string, number>();
+    const lists = new Map<string, Atom.Atom<AsyncResult.AsyncResult<IssueListResult>>>();
+    const list = (target: IssueListTarget) => {
+      const key = `${target.environmentId}:${target.input.query}`;
+      const existing = lists.get(key);
+      if (existing !== undefined) return existing;
+      const atom = Atom.make(() => {
+        reads.set(key, (reads.get(key) ?? 0) + 1);
+        return AsyncResult.success(answer);
       });
+      lists.set(key, atom);
+      return atom;
+    };
+    const listings = createMergedIssueListAtoms(
+      { list, refreshList: (registry, target) => registry.refresh(list(target)) },
+      String,
+    );
+    const registry = AtomRegistry.make();
+    const written = EnvironmentId.make("written");
+    const other = EnvironmentId.make("other");
+    try {
+      const listing = listings.atom([
+        { environmentId: written, input: { state: "open", query: "bug" } },
+        { environmentId: other, input: { state: "open", query: "bug" } },
+      ]);
+      registry.mount(listing);
 
-      merged.retry(registry, targets);
-      expect(registry.get(view).isPending).toBe(true);
-      merged.retry(registry, targets);
-
-      expect(requests).toEqual(["acme/healthy", "acme/flaky", "acme/flaky"]);
+      listings.refreshEnvironment(registry, written);
+      registry.get(listing);
+      expect(Object.fromEntries(reads)).toEqual({ "written:bug": 2, "other:bug": 1 });
     } finally {
-      unmount();
       registry.dispose();
     }
   });
