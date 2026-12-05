@@ -212,7 +212,13 @@ function RetentionControl({
         event.preventDefault();
         event.stopPropagation();
         edited.current = false;
-        setDraft(String(value ?? DEFAULT_RETENTION_DAYS));
+        const saved = String(value ?? DEFAULT_RETENTION_DAYS);
+        // The restored age is selected, so the next key replaces it.
+        if (input.current && event.target === input.current) {
+          input.current.value = saved;
+          input.current.select();
+        }
+        setDraft(saved);
         if (value === null) setCustomRequested(false);
       }}
     >

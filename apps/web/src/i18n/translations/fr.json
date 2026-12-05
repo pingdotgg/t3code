@@ -18707,7 +18707,6 @@
   "99fa02dff9a66a37": "Exécutable sur cet environnement. Pour les agents du registre, il remplace l’exécutable de la distribution tout en conservant ses arguments et son environnement.",
   "1bcc50cc8d8214f3": "ID facultatif de la méthode d’authentification ACP. Par défaut, la première méthode gérée par l’agent est sélectionnée.",
   "cea6169a06d7fac8": "Chemin du binaire fx. Toutes les instances fx de cette machine partagent sa connexion fx.",
-  "402ea76cc48ce536": "Chemin du binaire de la CLI Grok.",
   "49c842ce00271970": "Chemin du binaire de la CLI Kiro.",
   "8c50f508a32ef536": "Chemin du binaire Muse Code sur cet environnement. Connectez-vous avec muse login sur cet hôte.",
   "55c5e772a15a272b": "Chemin du binaire OpenCode.",
@@ -23419,7 +23418,6 @@
   "cd4d7b3556bc9fdf": "L’image collée n’a pas fini d’être copiée. Collez-la à nouveau dans un instant.",
   "36c7621ada1896ee": "Éléments de navigation",
   "6dc60d2bf74253b3": "Afficher tous les éléments de navigation",
-  "16e1ad980b8f2122": ["Afficher ", ["entry"], " dans la navigation"],
   "e164e8883d084536": "Choisissez les liens de la barre latérale. Les paramètres restent toujours visibles. Enregistré sur cet appareil.",
   "39194bef4bf64ce3": "masquer afficher barre latérale onglets pull requests tickets utilisation",
   "735721dc1728e03f": [
@@ -23551,5 +23549,310 @@
   "1cc2901cea59419c": "Affichage des workflows",
   "5a91caa9e89d9378": "Définitions",
   "bf25ea7a59cfa33d": "Vous attendent",
-  "ff20ebd6cbe36638": "Toutes les exécutions"
+  "ff20ebd6cbe36638": "Toutes les exécutions",
+  "f9365a94ba556723": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["label"], ", ", ["count"], " couche de pile jusqu’à #", ["number"]],
+        "other": [["label"], ", ", ["count"], " couches de pile jusqu’à #", ["number"]]
+      }
+    ]
+  ],
+  "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
+  "a033a865a7861bfe": ["Authentifié en tant que ", ["account"], " · ", ["detail"]],
+  "c0012a8eed24d513": ["Authentifié en tant que ", ["account"]],
+  "2dd1b3ac133792fd": ["Authentifié · ", ["detail"]],
+  "c00323370f90cbca": ["Disponible. ", ["hint"]],
+  "42ea98e35c9634c1": ["Tous les hôtes ", ["provider"], " sont désactivés."],
+  "b614bcadc63db44f": [
+    "Non authentifié sur ce serveur. Connectez-vous avec l’outil ",
+    ["tool"],
+    " sur l’hôte du serveur ou enregistrez un jeton ici."
+  ],
+  "98ab3de98919a4ea": ["Impossible de vérifier ", ["provider"], ". ", ["detail"]],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Serveurs MCP vérifiés ", ["count"], " fois"],
+        "other": ["Serveurs MCP vérifiés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"],
+        "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " serveur MCP configuré"],
+        "other": ["", ["count"], " serveurs MCP configurés"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de configuration de ", ["count"], " serveur MCP"],
+        "other": ["Tentative de configuration de ", ["count"], " serveurs MCP"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " serveur MCP retiré"],
+        "other": ["", ["count"], " serveurs MCP retirés"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de retrait de ", ["count"], " serveur MCP"],
+        "other": ["Tentative de retrait de ", ["count"], " serveurs MCP"]
+      }
+    ]
+  ],
+  "7c3356f5c9b20257": "<1 min",
+  "be0b1613de92e6ea": [["count"], " min"],
+  "2623428ac6566efa": [["count"], " h"],
+  "0494da6b334ce1dc": [["count"], " j"],
+  "99176868269d7231": "Plus",
+  "d45dc451f6f567a2": "Organiser",
+  "768276567a03861e": "Clore",
+  "9d8419ae066f8832": "Réordonner",
+  "a0e3354bdf2fe7d5": "Épingler",
+  "08a29ac62ed7b44d": "Désépingler",
+  "912fa18b4e5bb780": "Rouvrir",
+  "1fd83569bffef27c": "Annuler le report",
+  "710b4429b8e77959": "Vous êtes hors ligne",
+  "73ae933280f91012": "Synchronisation des fils...",
+  "4b1d10bc052bf149": "Chargement des fils...",
+  "b657e8b493467eb8": ["Reconnexion à ", ["environment"]],
+  "d4efac8239be04b7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Reconnexion de ", ["count"], " environnement"],
+        "other": ["Reconnexion de ", ["count"], " environnements"]
+      }
+    ]
+  ],
+  "5bd53cc3c8ecec50": "Chargement des environnements",
+  "06a6837ef2355d03": "Vérification des environnements enregistrés sur cet appareil.",
+  "e5739bec88e46560": "Ajoutez un environnement pour charger des projets et démarrer des sessions de code.",
+  "a1b1ad7638c27b05": "L’environnement enregistré est hors ligne. Vérifiez l’URL ou démarrez l’environnement, puis réessayez.",
+  "4232ec1946495fe2": "Chargement des fils",
+  "45309e4e87cd56db": "Connexion à l’environnement",
+  "552e6bb504844616": "Chargement des projets et des fils depuis l’environnement enregistré.",
+  "78ae0b1006dcefe8": "Aucun projet trouvé",
+  "f5fc4bc69775b43d": "L’environnement connecté n’a signalé aucun projet.",
+  "7c2012f984145017": "Créez une tâche pour démarrer un nouvel environnement de code dans l’un de vos projets connectés.",
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Serveurs MCP listés",
+        "declined": "Liste des serveurs MCP refusée",
+        "failed": "Impossible de lister les serveurs MCP",
+        "inProgress": "Liste des serveurs MCP en cours",
+        "other": "Liste des serveurs MCP en cours",
+        "stopped": "Liste des serveurs MCP arrêtée"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Serveur MCP configuré",
+        "declined": "Configuration d'un serveur MCP refusée",
+        "failed": "Impossible de configurer un serveur MCP",
+        "inProgress": "Configuration d'un serveur MCP",
+        "other": "Configuration d'un serveur MCP",
+        "stopped": "Configuration d'un serveur MCP arrêtée"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Serveur MCP retiré",
+        "declined": "Retrait d'un serveur MCP refusé",
+        "failed": "Impossible de retirer un serveur MCP",
+        "inProgress": "Retrait d'un serveur MCP",
+        "other": "Retrait d'un serveur MCP",
+        "stopped": "Retrait d'un serveur MCP arrêté"
+      }
+    ]
+  ],
+  "7e2c9d593ebbeb07": [["path"], " et ", ["count"], " de plus"],
+  "812f4df4864ba0f4": "Commande",
+  "e2927f34730718d0": "Interruption demandée",
+  "dd4c9171aa1932db": "Contexte transféré",
+  "93518930036bf744": "Fil dupliqué",
+  "680804065f42e3a9": "Fil créé",
+  "804788512db53b4b": ["Associer ", ["target"]],
+  "91fd96002f12aebc": "Plan mis à jour",
+  "f43267cdde770d6a": "Message de l’assistant",
+  "9e04b82c3fc2dbe5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fichier modifié"],
+        "other": [["count"], " fichiers modifiés"]
+      }
+    ]
+  ],
+  "1b8bff3c6b607a41": [["completed"], "/", ["total"], " terminées"],
+  "91c3bfc16eff1f65": "Recherche de fichiers",
+  "1f04bb13e0cc55da": "Outil",
+  "58f82f7100dc158f": ["Vous avez arrêté après ", ["duration"]],
+  "78c7ab410041fdc3": "Vous avez arrêté cette réponse",
+  "dcfb78b72269e855": ["A continué pendant ", ["duration"]],
+  "01d648b9b0fedad7": "A continué",
+  "5ede12d8455e7071": "Travail antérieur",
+  "97c5edf5963a188d": "Lister les serveurs MCP",
+  "eb9a5eca00ab1289": "Configurer un serveur MCP",
+  "8c543c73a3b7c3f5": "Retirer un serveur MCP",
+  "eafabd7f251f7a5b": [
+    "Nouvel appareil connecté à ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " environnement"],
+        "other": [["count"], " environnements"]
+      }
+    ]
+  ],
+  "f52e87345a345e4a": [["server"], " nécessite une connexion dans T3 Code"],
+  "40444c5493b45927": "L'agent a besoin de cette connexion pour utiliser le serveur. Vous la terminerez dans votre navigateur.",
+  "a12ba629b93d7100": ["Détails de ", ["label"]],
+  "4674823505f89562": "Les agents accèdent aux serveurs MCP HTTP via T3 Code, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
+  "889c35cc22f62748": "Passerelle MCP",
+  "46d479d1b152442f": [["server"], " enregistré"],
+  "d4a54e392cc7b9aa": [["server"], " ajouté"],
+  "f59c4eab59b5c8dd": "Ajouter un serveur MCP",
+  "d3262164682ff1f5": ["Modifier ", ["server"]],
+  "66436082d2f0231b": ["Ajouter ", ["server"], " à T3 Code"],
+  "8c7e8e15a62e2dea": "Comment T3 Code le joint",
+  "b9c4c7d3dfe7987e": "Enregistrement du client",
+  "e97d4e7821636f8b": "Enregistré. Saisissez une valeur pour le remplacer.",
+  "29dd981bf838aad1": "Seulement si le client en a un",
+  "a09e9567c6f08d66": ["T3 Code ne conserve pas ces réglages : ", ["settings"], "."],
+  "be21b2f58d2e4c60": "Nom de l’en-tête",
+  "1894118c5ac15892": "Nom de la variable",
+  "3bcdb4aa83c99ebf": "Valeur",
+  "427ae6ae4b00ea39": ["Valeur de l’en-tête ", ["name"]],
+  "9d81377ebcc1ad8c": ["Valeur de ", ["name"]],
+  "305dbd9eab931373": "Retirer l’en-tête",
+  "a8f1086a51ee475d": "Retirer la variable",
+  "6c0859dc1af3b156": "Chaque agent le reçoit de T3 Code. La configuration propre de l’agent reste inchangée.",
+  "c6441dec648218e1": "Chaque agent de cet environnement le reçoit.",
+  "dc634d8a4725cea7": "URL",
+  "4b38d6d240fa28ea": "Arguments, un par ligne",
+  "6447d18e36447191": "En-têtes",
+  "9cdd790f59a62a8e": "Variables d’environnement",
+  "c9ecf66bcd100d79": "Ajouter un en-tête",
+  "51084dc8b78ed141": [
+    "Écrivez ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "${NAME}"
+    },
+    " pour lire une valeur dans les variables de l’environnement au lieu de l’enregistrer ici."
+  ],
+  "8bc4b2121710b2ea": "Enregistrement du client",
+  "5f35cdb6701a255d": "Automatique",
+  "503855211a14e0ae": "Manuel",
+  "f119b08bc6441449": "Utilisez un client enregistré auprès du serveur, pour les serveurs comme ceux de Google qui ne laissent pas T3 Code en enregistrer un.",
+  "86e96d05466345ab": "T3 Code enregistre lui-même un client quand le serveur se connecte avec OAuth et le permet.",
+  "43c1f0f9ff920a00": "ID client",
+  "c684ff9c409fc8c0": "Secret client",
+  "2645be659a9140fb": "Émetteur, s’il n’est pas celui du serveur",
+  "7cdd2d273988c65d": "Point de terminaison des jetons, s’il n’est pas à l’adresse de l’émetteur",
+  "27b44316eab62b46": "Ajouter un serveur",
+  "47ad995f980033f7": "T3 Code a déjà un serveur portant ce nom.",
+  "d5ae1220fef464ca": "Utilisez des lettres minuscules, des chiffres, - et _, en commençant par une lettre.",
+  "b8f689eb90bde889": "Saisissez la commande qui démarre le serveur.",
+  "5997d8db800cf069": "Saisissez l’URL du serveur.",
+  "eed34bc76fe74838": "Saisissez une URL http:// ou https://.",
+  "7c9b0b2119661b39": "Saisissez l’ID client que vous avez enregistré.",
+  "c2ac0eee8da337ef": "Donnez-lui un nom sans espaces.",
+  "25a4a012dd886310": "Ce nom est déjà utilisé plus haut.",
+  "00d8e3b4b0df9b81": "Saisissez une valeur ou retirez-la.",
+  "5528dc2da8d80128": "Secret",
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
+  "66029954dc3532cb": "Serveurs MCP",
+  "f0636125267e255b": ["Impossible de se déconnecter de ", ["server"]],
+  "7f29049c25857579": ["Déconnecté de ", ["server"]],
+  "50c4ca8304c74866": ["Impossible de retirer ", ["server"]],
+  "e63d54d19bfab6c5": [["server"], " retiré"],
+  "3945df5ce3096fc9": ["Se déconnecter de ", ["server"]],
+  "ca1bdac0c5379462": ["Revérifier ", ["server"]],
+  "4f9386d0bebc066a": ["Plus d’options pour ", ["server"]],
+  "68175de4e6df4d1d": ["Retirer ", ["server"], " ?"],
+  "ed16b7112186fcee": "Trouvés dans vos agents",
+  "ac0e43322ffe0fa7": "Afficher les serveurs de",
+  "7146ffd6532f52e0": ["Déjà dans T3 Code. Depuis ", ["agents"], "."],
+  "2df577e0378886e8": ["Utilise SSE, que T3 Code ne prend pas en charge. Depuis ", ["agents"], "."],
+  "79f1be4f3baf28e9": ["Depuis ", ["agents"], "."],
+  "d7bf7c4fdd617190": "Vérification de vos serveurs MCP…",
+  "0b5843cf39b250c2": "Impossible de vérifier vos serveurs MCP",
+  "91024f68f8908901": "Aucun serveur MCP",
+  "cdbde8a55afbeccc": "Ajoutez-en un ici, ou depuis les serveurs de vos agents ci-dessous.",
+  "ce3e67b64d87bb9c": "Déconnexion…",
+  "b8754f7527d78d38": "Les agents ne le reçoivent plus de T3 Code, et T3 Code s’y déconnecte.",
+  "e1c877654d08f0ac": "Les agents ne le reçoivent plus de T3 Code.",
+  "e9527838e38b52d1": "Désactivé dans les paramètres. T3 Code conserve sa connexion.",
+  "3c68f10b11e4853c": "Désactivé dans les paramètres.",
+  "17362e8085667426": "S'exécute sur cette machine ; les agents le lancent eux-mêmes.",
+  "03e5beb5c9f04c32": "HTTP non chiffré vers une autre machine ; T3 Code n'y enverra pas de connexion.",
+  "473f599abfbde3ca": "Connecté. Activez Labs → Passerelle MCP pour que les agents l'utilisent.",
+  "541922f7002fad01": "Activez Labs → Passerelle MCP pour vous connecter ici.",
+  "3813b5c58b2276b0": "Connecté. Chaque agent y accède via T3 Code.",
+  "b693502ec1a40dde": "Se connecte avec OAuth. Connectez-vous une fois et chaque agent pourra l’utiliser.",
+  "42c76af5160f47ba": "Impossible de le joindre pour vérifier s’il demande une connexion.",
+  "eda816c2b93ad4bc": "Utilise les en-têtes définis ici. Chaque agent le reçoit.",
+  "881e38e7ede78c94": "Aucune connexion requise. Chaque agent le reçoit.",
+  "a50daba49bf3deeb": "Serveurs que vos agents chargent depuis leur propre configuration. Ajoutez-en un à T3 Code et chaque agent le reçoit, avec une seule connexion conservée par T3 Code. La configuration propre de l’agent reste inchangée.",
+  "7d15dc75ec276b91": "Lecture des configurations de vos agents…",
+  "14f96c8b70800339": "Impossible de lire les configurations de vos agents",
+  "afa0931235ed3081": "Aucun serveur MCP trouvé",
+  "4002187b09b9de57": "Ni Claude, ni Codex, ni Grok Build, ni Kiro, ni Antigravity, ni fx n’en nomme dans sa configuration.",
+  "3a47c1420ef44a91": "Tous les agents",
+  "11d647aba8edc375": "Ajouter à T3 Code",
+  "6d094f19f872ffda": "Outils",
+  "68cb5aca87d53d1d": "bêta mcp serveur passerelle gateway connexion oauth jeton claude codex connecteur proxy",
+  "d0a704131bf21945": "outils tools mcp serveur ajouter modifier retirer connexion déconnexion oauth passerelle connecteur jeton révoquer",
+  "152ac21fae301582": "importer mcp serveurs claude codex grok cursor kiro antigravity configuration",
+  "ec7b0cdfbad3781b": "Recherches récentes",
+  "864ca44018ff0359": "Effacer l'historique de recherche"
 }

@@ -249,7 +249,7 @@ function itemSummary({
   return <span>{toolVersion ?? <T>Available</T>}</span>;
 }
 
-export function DiscoveryItemRow({
+function DiscoveryItemRow({
   item,
   offered,
   children,

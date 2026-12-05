@@ -145,7 +145,7 @@ export function DraftHeroHeadline({
     }
     pendingScratchRef.current = null;
     if (!moveDraftToProject(draftId, project)) {
-      void openProjectDraft(scopeProjectRef(project.environmentId, project.id));
+      return openProjectDraft(scopeProjectRef(project.environmentId, project.id));
     }
   };
   const startScratch = async (): Promise<boolean> => {
@@ -160,7 +160,7 @@ export function DraftHeroHeadline({
       return false;
     }
     pendingScratchRef.current = null;
-    selectProject(project);
+    await selectProject(project);
     return true;
   };
 
@@ -175,7 +175,7 @@ export function DraftHeroHeadline({
   );
   const chooseEntry = (entry: (typeof menuEntries)[number]) => {
     if (entry.group.projectKey === activeProjectKey && !isScratchDraft) return;
-    selectProject(entry.targetProject);
+    void selectProject(entry.targetProject);
   };
   const noProjectShortcut = shortcutLabelForCommand(keybindings, "chat.newWithoutProject");
 
@@ -299,7 +299,13 @@ export function DraftHeroHeadline({
             label={gt`No project`}
             detail={gt`Its own folder, no git`}
             shortcut={noProjectShortcut}
-            onSelect={() => void startScratch()}
+            onSelect={() =>
+              void startScratch().then((started) => {
+                if (started) {
+                  document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
+                }
+              })
+            }
           />
         )}
         <DraftProjectRow
@@ -354,6 +360,8 @@ export function DraftProjectRow(props: {
       <button
         type="button"
         aria-current={props.selected ? "true" : undefined}
+        // The selected row stands for the draft's project picker: opening the thread keeps focus here.
+        data-draft-project-trigger={props.selected ? "" : undefined}
         onClick={props.onSelect}
         className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left outline-none"
       >
