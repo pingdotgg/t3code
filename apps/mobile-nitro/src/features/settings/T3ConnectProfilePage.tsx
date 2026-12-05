@@ -11,11 +11,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
-import type {
-  RelayClientEnvironmentRecord,
-  RelayHostRequest,
-  RelayHostRequestStatus,
-} from "@t3tools/contracts/relay";
+import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@t3tools/contracts/relay";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -103,10 +99,10 @@ function HostRequestRows() {
   const sheetOpen = useAtomValue(accountSheetOpenAtom);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const pending = useRef(false);
-  const previousStatusesRef = useRef<{
+  const refreshedLinkedIdsRef = useRef<{
     readonly accountId: string | null;
-    readonly statuses: ReadonlyMap<string, RelayHostRequestStatus>;
-  }>({ accountId: null, statuses: new Map() });
+    readonly ids: Set<string>;
+  }>({ accountId: null, ids: new Set() });
   const open = (requests.data ?? []).filter(
     (request) => request.status === "pending" || request.status === "approved",
   );
@@ -132,24 +128,23 @@ function HostRequestRows() {
   useEffect(() => {
     const accountId = requests.accountId;
     if (accountId === null || requests.data === null) {
-      if (previousStatusesRef.current.accountId !== accountId) {
-        previousStatusesRef.current = { accountId, statuses: new Map() };
+      if (refreshedLinkedIdsRef.current.accountId !== accountId) {
+        refreshedLinkedIdsRef.current = { accountId, ids: new Set() };
       }
       return;
     }
-    const previous =
-      previousStatusesRef.current.accountId === accountId
-        ? previousStatusesRef.current.statuses
-        : new Map<string, RelayHostRequestStatus>();
-    const justLinked = requests.data.some((request) => {
-      const prior = previous.get(request.requestId);
-      return request.status === "linked" && (prior === "pending" || prior === "approved");
-    });
-    previousStatusesRef.current = {
-      accountId,
-      statuses: new Map(requests.data.map((request) => [request.requestId, request.status])),
-    };
-    if (justLinked) {
+    if (refreshedLinkedIdsRef.current.accountId !== accountId) {
+      refreshedLinkedIdsRef.current = { accountId, ids: new Set() };
+    }
+    const seen = refreshedLinkedIdsRef.current.ids;
+    let sawNewLinked = false;
+    for (const request of requests.data) {
+      if (request.status === "linked" && !seen.has(request.requestId)) {
+        seen.add(request.requestId);
+        sawNewLinked = true;
+      }
+    }
+    if (sawNewLinked) {
       managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
       void runAtomCommand(
         appAtomRegistry,

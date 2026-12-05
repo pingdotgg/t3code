@@ -13,7 +13,12 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { CLOUD_LINKED_USER_ID } from "./config.ts";
+import {
+  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_LINKED_USER_ID,
+  CLOUD_MINT_PUBLIC_KEY,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+} from "./config.ts";
 import * as EnvironmentKeys from "./environmentKeys.ts";
 import * as HostEnrollment from "./HostEnrollment.ts";
 
@@ -167,6 +172,22 @@ it.effect("keeps retrying when linking fails after approval or during recovery r
     });
     relay.state.status = "linked";
     relay.state.relinkChallenge = true;
+    // Partial local config (user ID without relay credential and runtime config) must NOT mark
+    // the request linked when the relay still offers a recovery challenge.
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user_partial"));
+    assert.isFalse(yield* HostEnrollment.hasCompletedLocalCloudLink(true));
+    assert.isTrue(yield* HostEnrollment.stepHostEnrollment(failing));
+    assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "approved");
+
+    // Once all required local secrets are present, completion is recognized.
+    yield* secrets.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("t3env_ok"));
+    yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, new TextEncoder().encode("mint-pk"));
+    assert.isTrue(yield* HostEnrollment.hasCompletedLocalCloudLink(false));
+    assert.isFalse(yield* HostEnrollment.hasCompletedLocalCloudLink(true));
+    yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, new TextEncoder().encode("{}"));
+    assert.isTrue(yield* HostEnrollment.hasCompletedLocalCloudLink(true));
+
     assert.isFalse(yield* HostEnrollment.stepHostEnrollment(() => Effect.void));
     assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "linked");
 
@@ -212,6 +233,11 @@ it.effect("stops for good when the request is rejected or cancelled", () => {
     });
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user_other"));
+    yield* secrets.set(
+      RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+      new TextEncoder().encode("t3env_other"),
+    );
+    yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, new TextEncoder().encode("mint-pk"));
     assert.isFalse(yield* HostEnrollment.stepHostEnrollment(never));
     assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "cancelled");
     assert.strictEqual(relay.state.status, "cancelled");

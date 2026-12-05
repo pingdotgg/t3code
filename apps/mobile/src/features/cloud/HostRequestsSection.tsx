@@ -4,7 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { RelayHostRequest, RelayHostRequestStatus } from "@t3tools/contracts/relay";
+import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { AppState, Pressable, Text, View } from "react-native";
@@ -45,10 +45,10 @@ export function HostRequestsSection() {
   });
   const [pending, setPending] = useState<string | null>(null);
   const pendingRef = useRef(false);
-  const previousStatusesRef = useRef<{
+  const refreshedLinkedIdsRef = useRef<{
     readonly accountId: string | null;
-    readonly statuses: ReadonlyMap<string, RelayHostRequestStatus>;
-  }>({ accountId: null, statuses: new Map() });
+    readonly ids: Set<string>;
+  }>({ accountId: null, ids: new Set() });
 
   const open = (requests.data ?? []).filter(
     (request) => request.status === "pending" || request.status === "approved",
@@ -72,27 +72,26 @@ export function HostRequestsSection() {
     };
   }, [requests.accountId]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes external environment queries after observing a request commit to linked
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes external environment queries once per newly observed linked request (including first-seen linked)
   useEffect(() => {
     if (!requests.accountId || !requests.data) {
-      if (previousStatusesRef.current.accountId !== requests.accountId) {
-        previousStatusesRef.current = { accountId: requests.accountId, statuses: new Map() };
+      if (refreshedLinkedIdsRef.current.accountId !== requests.accountId) {
+        refreshedLinkedIdsRef.current = { accountId: requests.accountId, ids: new Set() };
       }
       return;
     }
-    const previous =
-      previousStatusesRef.current.accountId === requests.accountId
-        ? previousStatusesRef.current.statuses
-        : new Map<string, RelayHostRequestStatus>();
-    const justLinked = requests.data.some((request) => {
-      const prior = previous.get(request.requestId);
-      return request.status === "linked" && (prior === "pending" || prior === "approved");
-    });
-    previousStatusesRef.current = {
-      accountId: requests.accountId,
-      statuses: new Map(requests.data.map((request) => [request.requestId, request.status])),
-    };
-    if (justLinked) {
+    if (refreshedLinkedIdsRef.current.accountId !== requests.accountId) {
+      refreshedLinkedIdsRef.current = { accountId: requests.accountId, ids: new Set() };
+    }
+    const seen = refreshedLinkedIdsRef.current.ids;
+    let sawNewLinked = false;
+    for (const request of requests.data) {
+      if (request.status === "linked" && !seen.has(request.requestId)) {
+        seen.add(request.requestId);
+        sawNewLinked = true;
+      }
+    }
+    if (sawNewLinked) {
       refreshManagedRelayEnvironments();
       void refreshRelayEnvironments();
     }

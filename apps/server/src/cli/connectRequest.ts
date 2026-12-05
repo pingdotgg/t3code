@@ -11,9 +11,7 @@ import { Command, Flag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
 import packageJson from "../../package.json" with { type: "json" };
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
-import { CLOUD_LINK_REVOKED, CLOUD_LINKED_USER_ID } from "../cloud/config.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as HostEnrollment from "../cloud/HostEnrollment.ts";
 import { hasCloudPublicConfig, relayUrlConfig } from "../cloud/publicConfig.ts";
@@ -121,16 +119,12 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
 }) {
   if (!hasCloudPublicConfig) return yield* fail("T3 Connect is unavailable in this build.");
   yield* requireConnectAllowed;
-  const secrets = yield* ServerSecretStore.ServerSecretStore;
   const statusCommand = yield* resolveHostCliHint("connect request status", flags.baseDir);
   const print = (record: HostEnrollment.LocalHostRequest, text: string) =>
     Console.log(flags.json ? formatResultJson(record) : text);
 
   // An already linked machine keeps its link. Unlinking first is an explicit choice.
-  const linked =
-    Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID)) &&
-    Option.isNone(yield* secrets.get(CLOUD_LINK_REVOKED));
-  if (linked) {
+  if (yield* HostEnrollment.hasCompletedLocalCloudLink(false)) {
     return yield* Console.log(flags.json ? ALREADY_LINKED_JSON : ALREADY_LINKED);
   }
 
@@ -241,10 +235,12 @@ const requestStatusCommand = Command.make("status", {
         if (HostEnrollment.isActiveHostRequestStatus(record.status)) {
           // Refresh from the relay when it answers; the stored state is the fallback.
           // Only the background service links, so any challenge in this answer is ignored.
-          const linkedLocally = yield* HostEnrollment.hasLocalCloudLink;
+          const completedLocally = yield* HostEnrollment.hasCompletedLocalCloudLink(
+            record.managedTunnelsEnabled,
+          );
           const polled = yield* HostEnrollment.pollHostRequest(record).pipe(
             Effect.provide(layerSigningKey),
-            Effect.map((fresh) => HostEnrollment.localUpdateForRelayView(fresh, linkedLocally)),
+            Effect.map((fresh) => HostEnrollment.localUpdateForRelayView(fresh, completedLocally)),
             Effect.catchTags({
               HostEnrollmentRefusedError: (error) =>
                 error.code === "host_request_rate_limited"
@@ -296,10 +292,22 @@ const requestCancelCommand = Command.make("cancel", {
       Effect.gen(function* () {
         const record = yield* requireRecord;
         let next = record;
+        let linkedRemotelyPendingInstall = false;
         if (HostEnrollment.isActiveHostRequestStatus(record.status)) {
+          const completedLocally = yield* HostEnrollment.hasCompletedLocalCloudLink(
+            record.managedTunnelsEnabled,
+          );
           const cancelled = yield* HostEnrollment.cancelHostRequest(record).pipe(
             Effect.provide(layerSigningKey),
-            Effect.map((view) => ({ status: view.status, expiresAt: view.expiresAt })),
+            Effect.map((view) => {
+              // Keep the local request active when the relay already linked but this host has not
+              // finished installing its credentials yet, so recovery can still complete.
+              if (view.status === "linked" && !completedLocally) {
+                linkedRemotelyPendingInstall = true;
+                return { status: "approved" as const, expiresAt: view.expiresAt };
+              }
+              return { status: view.status, expiresAt: view.expiresAt };
+            }),
             Effect.catchTags({
               HostEnrollmentRefusedError: (error) =>
                 error.code === "host_request_not_found"
@@ -318,7 +326,9 @@ const requestCancelCommand = Command.make("cancel", {
             ? formatResultJson(next)
             : next.status === "cancelled"
               ? "Request cancelled. It cannot be approved now."
-              : `The request was already ${next.status}.`,
+              : linkedRemotelyPendingInstall
+                ? "The request was already linked on T3 Connect and could not be cancelled; waiting for this machine to finish connecting."
+                : `The request was already ${next.status}.`,
         );
       }),
       { quietLogs: true },

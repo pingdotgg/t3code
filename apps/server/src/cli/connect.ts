@@ -489,15 +489,14 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
 export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (options: {
   readonly clearAuthorization: boolean;
 }) {
-  const pendingHostRequest = yield* HostEnrollment.readLocalHostRequest;
   yield* CliState.setCliDesiredCloudLink(false);
   const liveResult = yield* runLiveCloudUnlink();
+  const removedHostRequest = yield* HostEnrollment.removeLocalHostRequest();
   if (
-    liveResult.status !== "succeeded" &&
-    pendingHostRequest !== null &&
-    HostEnrollment.isActiveHostRequestStatus(pendingHostRequest.status)
+    removedHostRequest !== null &&
+    HostEnrollment.isActiveHostRequestStatus(removedHostRequest.status)
   ) {
-    yield* HostEnrollment.cancelHostRequest(pendingHostRequest).pipe(
+    yield* HostEnrollment.cancelHostRequest(removedHostRequest).pipe(
       Effect.provide(EnvironmentKeys.layer.pipe(Layer.provide(NodeCrypto.layer))),
       Effect.timeout("5 seconds"),
       Effect.ignore,

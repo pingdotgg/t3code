@@ -28,7 +28,14 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { CLOUD_HOST_REQUEST_SECRET, CLOUD_LINK_REVOKED, CLOUD_LINKED_USER_ID } from "./config.ts";
+import {
+  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_HOST_REQUEST_SECRET,
+  CLOUD_LINK_REVOKED,
+  CLOUD_LINKED_USER_ID,
+  CLOUD_MINT_PUBLIC_KEY,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+} from "./config.ts";
 import { EnvironmentSigningKey } from "./environmentKeys.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 
@@ -86,29 +93,44 @@ const APPROVAL_INACTIVE_MESSAGE =
 export const isActiveHostRequestStatus = (status: RelayHostRequestStatus): boolean =>
   status === "pending" || status === "approved";
 
-export const hasLocalCloudLink = Effect.gen(function* () {
-  const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const [linkedUser, revoked] = yield* Effect.all([
-    secrets.get(CLOUD_LINKED_USER_ID),
-    secrets.get(CLOUD_LINK_REVOKED),
-  ]);
-  return Option.isSome(linkedUser) && Option.isNone(revoked);
-});
+/**
+ * True only after `CloudLink.applyRelayConfig` has persisted every secret needed for a usable
+ * link (including managed tunnel runtime config when requested), never after partial writes.
+ */
+export const hasCompletedLocalCloudLink = Effect.fn("cloud.host_enrollment.has_completed_link")(
+  function* (requireManagedTunnelConfig: boolean) {
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    const [linkedUser, credential, mintKey, revoked, runtimeConfig] = yield* Effect.all([
+      secrets.get(CLOUD_LINKED_USER_ID),
+      secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+      secrets.get(CLOUD_MINT_PUBLIC_KEY),
+      secrets.get(CLOUD_LINK_REVOKED),
+      requireManagedTunnelConfig ? secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG) : Effect.succeedNone,
+    ]);
+    return (
+      Option.isSome(linkedUser) &&
+      Option.isSome(credential) &&
+      Option.isSome(mintKey) &&
+      Option.isNone(revoked) &&
+      (!requireManagedTunnelConfig || Option.isSome(runtimeConfig))
+    );
+  },
+);
 
 /**
  * Maps a relay view to the local record update. Local state never becomes `linked` unless
- * credentials are actually installed locally.
+ * completed local config is installed on this host.
  */
 export const localUpdateForRelayView = (
   view: Pick<RelayHostRequestHostView, "status" | "expiresAt" | "challenge">,
-  linkedLocally: boolean,
+  completedLocally: boolean,
 ): {
   readonly status: RelayHostRequestStatus;
   readonly expiresAt: string;
   readonly lastError?: string | null;
 } => {
   if (view.status === "linked") {
-    if (linkedLocally) return { status: "linked", expiresAt: view.expiresAt, lastError: null };
+    if (completedLocally) return { status: "linked", expiresAt: view.expiresAt, lastError: null };
     if (view.challenge !== null) return { status: "approved", expiresAt: view.expiresAt };
     return {
       status: "expired",
@@ -309,29 +331,35 @@ export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(funct
   const signingKey = yield* EnvironmentSigningKey;
   const thumbprint = hostKeyThumbprint(signingKey.publicKey);
   if (thumbprint === null) return yield* Effect.die("environment signing key is not SPKI PEM");
-  const proof = yield* signHostProof(input.relayUrl, {
-    action: "create",
-    address,
-    inviteDigest: inviteCode === null ? null : hostInviteDigest(inviteCode),
-    managedTunnelsEnabled: true,
-    reported: input.reported,
-  });
-  const view = yield* postHostProof(`${input.relayUrl}/v1/host-requests`, proof);
-  const record: LocalHostRequest = {
-    requestId: view.requestId,
-    relayUrl: input.relayUrl,
-    environmentId: yield* (yield* ServerEnvironment.ServerEnvironmentIdentity).getEnvironmentId,
-    hostKeyThumbprint: thumbprint,
-    words: hostRequestWords({ requestId: view.requestId, hostKeyThumbprint: thumbprint }),
-    maskedAddress: maskHostRequestAddress(address),
-    managedTunnelsEnabled: true,
-    status: view.status,
-    expiresAt: view.expiresAt,
-    updatedAt: DateTime.formatIso(yield* DateTime.now),
-    lastError: null,
-  };
-  yield* withHostRequestLock(writeLocalHostRequestUnlocked(record));
-  return record;
+  // Hold the cross-process lock across relay creation and local persistence so out-of-order
+  // replies cannot overwrite a newer request or recreate one after disconnect.
+  return yield* withHostRequestLock(
+    Effect.gen(function* () {
+      const proof = yield* signHostProof(input.relayUrl, {
+        action: "create",
+        address,
+        inviteDigest: inviteCode === null ? null : hostInviteDigest(inviteCode),
+        managedTunnelsEnabled: true,
+        reported: input.reported,
+      });
+      const view = yield* postHostProof(`${input.relayUrl}/v1/host-requests`, proof);
+      const record: LocalHostRequest = {
+        requestId: view.requestId,
+        relayUrl: input.relayUrl,
+        environmentId: yield* (yield* ServerEnvironment.ServerEnvironmentIdentity).getEnvironmentId,
+        hostKeyThumbprint: thumbprint,
+        words: hostRequestWords({ requestId: view.requestId, hostKeyThumbprint: thumbprint }),
+        maskedAddress: maskHostRequestAddress(address),
+        managedTunnelsEnabled: true,
+        status: view.status,
+        expiresAt: view.expiresAt,
+        updatedAt: DateTime.formatIso(yield* DateTime.now),
+        lastError: null,
+      };
+      yield* writeLocalHostRequestUnlocked(record);
+      return record;
+    }),
+  );
 });
 
 export const pollHostRequest = Effect.fn("cloud.host_enrollment.poll")(function* (
@@ -394,7 +422,7 @@ export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(functi
   if (record === null || !isActiveHostRequestStatus(record.status)) return false;
   // If another flow already linked this machine while a request was still pending, cancel the
   // stale request so a mistyped or forgotten address can never approve it later.
-  if (record.status === "pending" && (yield* hasLocalCloudLink)) {
+  if (record.status === "pending" && (yield* hasCompletedLocalCloudLink(false))) {
     yield* cancelHostRequest(record).pipe(Effect.ignore);
     yield* updateLocalHostRequest(record, { status: "cancelled", lastError: null });
     return false;
@@ -417,7 +445,10 @@ export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(functi
   );
   if (view === null) return keepPollingAfterRefusal;
   if (view.challenge === null) {
-    const mapped = localUpdateForRelayView(view, yield* hasLocalCloudLink);
+    const mapped = localUpdateForRelayView(
+      view,
+      yield* hasCompletedLocalCloudLink(record.managedTunnelsEnabled),
+    );
     yield* updateLocalHostRequest(record, mapped);
     return isActiveHostRequestStatus(mapped.status);
   }

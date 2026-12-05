@@ -418,7 +418,7 @@ describe("EnvironmentLinker", () => {
         expect(upsertCalls).toBe(0);
         expect(confirmedGenerations).toEqual([]);
         expect(cleanupCalls).toEqual([
-          { tunnelId: null, generation: null, requireNoActiveLink: false },
+          { tunnelId: null, generation: null, requireNoActiveLink: true },
           { tunnelId: "fresh-tunnel-2", generation: 2, requireNoActiveLink: true },
         ]);
 

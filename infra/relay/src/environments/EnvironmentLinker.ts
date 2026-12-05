@@ -342,6 +342,7 @@ const make = Effect.gen(function* () {
           ...key,
           target: leftover,
           forceDisconnect: true,
+          requireNoActiveLink: true,
         });
         if (!removed) {
           return yield* new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
