@@ -709,9 +709,25 @@ export const layer: Layer.Layer<
           .filter((transfer) => transfer.type === "subagent_result")
           .map((transfer) => transfer.id),
       );
+      const forkTransferIds = new Set(
+        projection.contextTransfers
+          .filter(
+            (transfer) => transfer.type === "fork" && transfer.targetThreadId === input.threadId,
+          )
+          .map((transfer) => transfer.id),
+      );
+      // Rewinding a fork to its start can swap in an empty native session, losing the turn that
+      // carried the source thread's history. Delivery skips a session that already holds it.
+      const isForkHistoryOfRewoundRun = (handoff: OrchestrationV2ContextHandoff) =>
+        handoff.transferId != null &&
+        forkTransferIds.has(handoff.transferId) &&
+        projection.runs.some(
+          (source) => source.id === handoff.targetRunId && source.status === "rolled_back",
+        );
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
         handoff.status === "ready" &&
         (handoff.targetRunId === run.id ||
+          isForkHistoryOfRewoundRun(handoff) ||
           ((anyProviderThread || handoff.toProviderThreadId === run.providerThreadId) &&
             projection.runs.some(
               (source) =>
