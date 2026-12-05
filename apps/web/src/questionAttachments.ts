@@ -6,15 +6,21 @@ import {
   resolvedQuestionDraftKeys,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
-import type {
-  EnvironmentId,
-  RuntimeRequestId,
-  ScopedThreadRef,
-  ThreadContextRecord,
-  ThreadId,
+import {
+  type EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type RuntimeRequestId,
+  type ScopedThreadRef,
+  type ThreadContextRecord,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { create } from "zustand";
-import { type ComposerThreadTarget, DraftId, useComposerDraftStore } from "./composerDraftStore";
+import {
+  type ComposerThreadTarget,
+  composerTargetKey,
+  DraftId,
+  useComposerDraftStore,
+} from "./composerDraftStore";
 import {
   cancelPreparingComposerImages,
   countPreparingComposerImages,
@@ -155,24 +161,42 @@ export function moveDraftAttachments(
   return attachments.filter(({ id }) => arrived.has(id)).map(({ id }) => id);
 }
 
+/** The files and images `draft` holds or is still compressing; each takes a send slot. */
+function countDraftAttachments(draft: ComposerThreadTarget): number {
+  const current = useComposerDraftStore.getState().getComposerDraft(draft);
+  return (
+    (current?.images.length ?? 0) +
+    (current?.files.length ?? 0) +
+    countPreparingComposerImages(composerTargetKey(draft))
+  );
+}
+
 /**
- * An option replaced the question's custom answer, so what was attached to that answer leaves
- * the question for `target` with its text; left behind, it would be sent with the option.
- * Images still compressing land in the thread's own draft.
+ * An option replaced the question's custom answer, which can be attachments alone, so they
+ * leave the question for `target`; left behind, they would be sent with the option.
+ * Images still compressing land in the thread's own draft. A destination without room for
+ * all of them would release the rest, so then nothing moves and the result is null.
  */
 export function setQuestionAttachmentsAside(
   key: DraftId,
   target: ComposerThreadTarget,
   thread: ScopedThreadRef,
-): string[] {
-  if (countPreparingComposerImages(key) > 0) {
-    movePreparingComposerImagesToThread(key, thread);
-    useQuestionAttachmentPreparation.setState(({ counts }) => {
-      const next = { ...counts };
-      delete next[key];
-      return { counts: next };
-    });
+): string[] | null {
+  const moving = countDraftAttachments(key);
+  if (
+    [target, thread].some(
+      (draft) => countDraftAttachments(draft) + moving > PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+    )
+  ) {
+    return null;
   }
+  if (countPreparingComposerImages(key) > 0) movePreparingComposerImagesToThread(key, thread);
+  // Downloads in flight hold this slot too; without it they no longer land on the question.
+  useQuestionAttachmentPreparation.setState(({ counts }) => {
+    const next = { ...counts };
+    delete next[key];
+    return { counts: next };
+  });
   return moveDraftAttachments(key, target);
 }
 

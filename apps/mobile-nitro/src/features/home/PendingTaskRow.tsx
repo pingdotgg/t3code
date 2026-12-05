@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
@@ -75,7 +76,7 @@ async function openTask(task: PendingTask, environmentLabel: string | null) {
 }
 
 /** apps/mobile's "Unsent" divider above the first pending task. */
-function UnsentDivider() {
+function UnsentDivider(props: { readonly sidebarPane: boolean }) {
   const theme = useTheme();
   const m = useMessages();
   return (
@@ -90,10 +91,17 @@ function UnsentDivider() {
         paddingRight: 20,
       }}
     >
-      <Text fontSize={13} fontWeight="medium" color={theme.tertiary}>
+      <Text
+        fontSize={13}
+        fontWeight="medium"
+        color={props.sidebarPane ? theme.drawerForegroundMuted : theme.tertiary}
+      >
         {m(msg({ context: "section of tasks not yet sent" })`Unsent`)}
       </Text>
-      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
+      <View
+        layout={{ flex: 1, height: 1 }}
+        style={{ background: props.sidebarPane ? theme.drawerBorder : theme.border }}
+      />
     </View>
   );
 }
@@ -107,6 +115,8 @@ export function PendingTaskRow(props: {
   readonly showDivider: boolean;
   readonly environmentLabel: string | null;
   readonly machine: EnvironmentMachineKind | undefined;
+  /** Projects whose icons the row tries, in order, when its own checkout has none. */
+  readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
   /** On the split view's drawer surface: an inset rounded card, like the thread rows. */
   readonly sidebarPane?: boolean;
 }) {
@@ -159,6 +169,9 @@ export function PendingTaskRow(props: {
                 faviconPath={project.faviconPath}
                 projectIcon={project.projectIcon}
                 size={PROJECT_ICON_SIZE}
+                {...(props.projectIconFallbacks === undefined
+                  ? {}
+                  : { fallbackProjects: props.projectIconFallbacks })}
               />
             </View>
           )}
@@ -224,7 +237,7 @@ export function PendingTaskRow(props: {
 
   return (
     <View>
-      {props.showDivider ? <UnsentDivider /> : null}
+      {props.showDivider ? <UnsentDivider sidebarPane={sidebarPane} /> : null}
       <SwipeActions
         actions={[
           {

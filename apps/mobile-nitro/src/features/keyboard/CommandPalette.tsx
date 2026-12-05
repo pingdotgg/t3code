@@ -5,12 +5,12 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   claimThreadOpen,
+  filterSearchableThreads,
   nextShownOrder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import {
   type EnvironmentId,
   type ScopedThreadRef,
@@ -20,6 +20,7 @@ import {
   foldSearchQuery,
   PALETTE_MESSAGE_LIMIT,
   pickedQuery,
+  projectSearchPathTerm,
   rankMessageMatches,
   threadRecentUse,
 } from "@t3tools/shared/paletteSearch";
@@ -107,6 +108,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   addProject: "folder.badge.plus",
   settings: "gearshape",
   appearance: "paintbrush",
+  threadRows: "text.alignleft",
   environments: "desktopcomputer",
   scheduledTasks: "clock",
   usage: "chart.bar.xaxis",
@@ -388,6 +390,22 @@ function CommandPaletteContent() {
         run: () => openAppLink({ kind: "settings", screen: { name: "Appearance" } }),
       },
       {
+        key: "threadRows",
+        kind: "action",
+        title: m(msg("Thread rows")),
+        searchTerms: [
+          "customize",
+          "layout",
+          "sidebar",
+          "card",
+          "branch",
+          "worktree",
+          "environment",
+          "row height",
+        ],
+        run: () => openAppLink({ kind: "settings", screen: { name: "ThreadRows" } }),
+      },
+      {
         key: "environments",
         kind: "action",
         title: m(msg("Manage environments")),
@@ -514,59 +532,51 @@ function CommandPaletteContent() {
 
     const projectItems: CommandPaletteItem[] = projects
       .filter((project) => project.archivedAt == null)
-      .map((project) => ({
-        key: `project:${scopedKey(project.environmentId, project.id)}`,
-        kind: "project",
-        project,
-        title: project.title,
-        detail: m(
-          msg`New thread · ${{ environment: labelByEnvironmentId.get(project.environmentId) ?? project.environmentId }}`,
-        ),
-        searchTerms: [project.workspaceRoot, "new thread", "project"],
-        run: () => {
-          beginNewChat();
-          selectNewChatProject(project.environmentId, project.id);
-          openNewChatWithDraft();
-        },
-      }));
-
-    const delegatedUnderParent = new Set<string>();
-    const threadItems: CommandPaletteItem[] = threads
-      .filter(
-        (thread) =>
-          thread.archivedAt === null &&
-          !isShownUnderParent(
-            { environmentId: thread.environmentId, threadId: thread.id },
-            thread.lineage,
-            delegatedUnderParent,
-          ),
-      )
-      .map((thread) => {
-        const project = projectByKey.get(scopedKey(thread.environmentId, thread.projectId));
-        const environment =
-          labelByEnvironmentId.get(thread.environmentId) ?? String(thread.environmentId);
+      .map((project) => {
+        const pathTerm = projectSearchPathTerm(project.workspaceRoot);
         return {
-          key: scopedKey(thread.environmentId, thread.id),
-          kind: "thread",
-          title: thread.title || m(msg("Untitled thread")),
-          detail: [project?.title, environment].filter(Boolean).join(" · "),
-          searchTerms: [],
-          threadSearch: threadSearchSubject(
-            thread,
-            project?.title,
-            presentations.length > 1 ? environment : null,
+          key: `project:${scopedKey(project.environmentId, project.id)}`,
+          kind: "project",
+          project,
+          title: project.title,
+          detail: m(
+            msg`New thread · ${{ environment: labelByEnvironmentId.get(project.environmentId) ?? project.environmentId }}`,
           ),
-          ...(thread.environmentId === activeThread?.environmentId && thread.id === activeThread.id
-            ? { secondary: true }
-            : {}),
-          run: () =>
-            openAppLink({
-              kind: "thread",
-              environmentId: thread.environmentId,
-              threadId: thread.id,
-            }),
+          searchTerms: [...(pathTerm ? [pathTerm] : []), "new thread", "project"],
+          run: () => {
+            beginNewChat();
+            selectNewChatProject(project.environmentId, project.id);
+            openNewChatWithDraft();
+          },
         };
       });
+
+    const threadItems: CommandPaletteItem[] = filterSearchableThreads(threads).map((thread) => {
+      const project = projectByKey.get(scopedKey(thread.environmentId, thread.projectId));
+      const environment =
+        labelByEnvironmentId.get(thread.environmentId) ?? String(thread.environmentId);
+      return {
+        key: scopedKey(thread.environmentId, thread.id),
+        kind: "thread",
+        title: thread.title || m(msg("Untitled thread")),
+        detail: [project?.title, environment].filter(Boolean).join(" · "),
+        searchTerms: [],
+        threadSearch: threadSearchSubject(
+          thread,
+          project?.isScratch ? null : project?.title,
+          presentations.length > 1 ? environment : null,
+        ),
+        ...(thread.environmentId === activeThread?.environmentId && thread.id === activeThread.id
+          ? { secondary: true }
+          : {}),
+        run: () =>
+          openAppLink({
+            kind: "thread",
+            environmentId: thread.environmentId,
+            threadId: thread.id,
+          }),
+      };
+    });
 
     threadItems.sort(
       (left, right) =>
@@ -609,6 +619,7 @@ function CommandPaletteContent() {
     search.query,
     rankedMessageKeys,
     PALETTE_MESSAGE_LIMIT,
+    { locked: selection !== null || search.isSettled },
   );
   if (messageOrder !== shownOrder) setShownOrder(messageOrder);
 

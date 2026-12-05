@@ -1,4 +1,4 @@
-import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
+import { THREAD_LIST_SETTLED_PAGE_COUNT } from "@t3tools/client-runtime/state/thread-list";
 import { msg, plural, part } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -15,7 +15,7 @@ const SHELF_LABELS = {
   settled: msg({ context: "thread list section" })`Settled`,
 } as const;
 
-/** apps/mobile's ThreadListV2ShelfHeader: a label, a rule, and a disclosure chevron. */
+/** apps/mobile's ThreadListV2ShelfHeader: a label, the shelf's count, and a disclosure chevron. */
 export function ShelfHeader(props: {
   readonly kind: keyof typeof SHELF_LABELS;
   readonly count: number;
@@ -26,51 +26,31 @@ export function ShelfHeader(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const sidebarPane = props.sidebarPane === true;
-  const snoozed = props.kind === "snoozed";
-  const label = m(SHELF_LABELS[props.kind]);
+  const color = props.sidebarPane === true ? theme.drawerForegroundMuted : theme.muted;
   return (
     <Pressable
       onPress={props.onToggle}
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 10,
-        marginTop: 16,
-        marginBottom: 6,
+        gap: 8,
+        minHeight: 32,
         paddingLeft: 20,
         paddingRight: 20,
       }}
     >
-      <Text
-        fontSize={13}
-        fontWeight="medium"
-        color={
-          sidebarPane ? theme.drawerForegroundMuted : snoozed ? theme.secondary : theme.tertiary
-        }
-      >
-        {props.expanded ? label : m(msg`${{ label }} (${{ count: props.count }})`)}
+      <Text fontSize={13} fontWeight="medium" color={color} numberOfLines={1} layout={{ flex: 1 }}>
+        {m(SHELF_LABELS[props.kind])}
       </Text>
-      <View
-        layout={{ flex: 1, height: 1 }}
-        style={{
-          background: sidebarPane
-            ? theme.drawerBorder
-            : snoozed
-              ? themeColorWithAlpha(theme.primary, 0.2)
-              : theme.border,
-        }}
-      />
-      <Icon
-        name={props.expanded ? "chevron.up" : "chevron.down"}
-        size={10}
-        color={sidebarPane ? theme.drawerForegroundMuted : snoozed ? theme.iconMuted : theme.muted}
-      />
+      <Text fontSize={13} color={color}>
+        {String(props.count)}
+      </Text>
+      <Icon name={props.expanded ? "chevron.down" : "chevron.right"} size={12} color={color} />
     </Pressable>
   );
 }
 
-/** apps/mobile's ThreadListV2ShowMoreRow under the Settled shelf. */
+/** apps/mobile's ThreadListV2ShowMoreRow under the Settled shelf: the next page of settled rows. */
 export function ShowMoreRow(props: {
   readonly hiddenCount: number;
   readonly onPress: () => void;
@@ -78,27 +58,24 @@ export function ShowMoreRow(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const sidebarPane = props.sidebarPane === true;
+  const color = props.sidebarPane === true ? theme.drawerForegroundMuted : theme.muted;
+  const count = Math.min(props.hiddenCount, THREAD_LIST_SETTLED_PAGE_COUNT);
   return (
     <Pressable
       onPress={props.onPress}
       layout={{
-        marginLeft: 16,
-        marginRight: 16,
-        marginTop: 8,
-        paddingTop: 10,
-        paddingBottom: 10,
+        flexDirection: "row",
         alignItems: "center",
+        gap: 10,
+        minHeight: 36,
+        paddingLeft: 20,
+        paddingRight: 20,
       }}
-      style={{ cornerRadius: 8, borderColor: sidebarPane ? theme.drawerBorder : theme.border }}
     >
-      <Text
-        fontSize={13}
-        fontWeight="medium"
-        color={sidebarPane ? theme.drawerForegroundMuted : theme.muted}
-      >
+      <Icon name="chevron.down" size={14} color={color} />
+      <Text fontSize={14} color={color} layout={{ flex: 1 }}>
         {m(
-          msg`${plural({ count: props.hiddenCount }, { one: part`Show more (${{ count: props.hiddenCount }} settled hidden)`, other: part`Show more (${{ count: props.hiddenCount }} settled hidden)` })}`,
+          msg`${plural({ count }, { one: part`Show ${{ count }} more`, other: part`Show ${{ count }} more` })}`,
         )}
       </Text>
     </Pressable>
