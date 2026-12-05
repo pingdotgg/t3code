@@ -11,7 +11,7 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon, GlobeIcon, PlusIcon, TerminalIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -31,6 +31,7 @@ import {
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -110,13 +111,11 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         />
       </SettingsSection>
       {canManage ? (
-        <SettingsSection id="agent-mcp-servers" title={gt`Found in your agents`}>
-          <AgentMcpServerRows
-            environmentId={environmentId}
-            configs={configs}
-            onImport={servers.importServer}
-          />
-        </SettingsSection>
+        <AgentMcpServerRows
+          environmentId={environmentId}
+          configs={configs}
+          onImport={servers.importServer}
+        />
       ) : null}
       {servers.dialog}
     </SettingsPageContainer>
@@ -464,24 +463,42 @@ function AgentMcpServerRows({
     serverEnvironment.agentMcpServers({ environmentId, input: {} }),
     useMessages(),
   );
+  const [agentFilter, setAgentFilter] = useState<string>("all");
+  const section = (children: ReactNode, filter?: ReactNode) => (
+    <SettingsSection
+      id="agent-mcp-servers"
+      title={gt`Found in your agents`}
+      description={
+        <T>
+          Servers your agents load from their own configs. Add one to T3 Code and every agent gets
+          it, with one sign-in kept by T3 Code. The agent's own config stays as it is.
+        </T>
+      }
+      headerAction={filter}
+    >
+      {children}
+    </SettingsSection>
+  );
   if (query.data === null) {
-    return query.error === null ? (
-      <SettingsRow
-        title={<T>Reading your agents' configs…</T>}
-        role="status"
-        aria-live="polite"
-        aria-busy="true"
-      />
-    ) : (
-      <SettingsRow
-        title={<T>Couldn't read your agents' configs</T>}
-        description={<span role="alert">{query.error}</span>}
-        control={
-          <Button variant="outline" size="sm" onClick={() => query.refresh()}>
-            <T>Try again</T>
-          </Button>
-        }
-      />
+    return section(
+      query.error === null ? (
+        <SettingsRow
+          title={<T>Reading your agents' configs…</T>}
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+        />
+      ) : (
+        <SettingsRow
+          title={<T>Couldn't read your agents' configs</T>}
+          description={<span role="alert">{query.error}</span>}
+          control={
+            <Button variant="outline" size="sm" onClick={() => query.refresh()}>
+              <T>Try again</T>
+            </Button>
+          }
+        />
+      ),
     );
   }
   const names = new Set(Object.keys(configs));
@@ -498,20 +515,58 @@ function AgentMcpServerRows({
         mcpServerTransportSummary(config.transport) === summary,
     );
   };
-  const servers = [...query.data.servers].sort(
-    (left, right) => Number(inT3(left)) - Number(inT3(right)),
-  );
+  // The agents found, once each, in the order they first appear.
+  const agents = [
+    ...new Map(
+      query.data.servers
+        .flatMap((server) => server.sources)
+        .map((source) => [source.driver, source]),
+    ).values(),
+  ];
+  const shown = agents.some((source) => source.driver === agentFilter) ? agentFilter : "all";
+  const servers = query.data.servers
+    .filter((server) => shown === "all" || server.sources.some((source) => source.driver === shown))
+    .toSorted((left, right) => Number(inT3(left)) - Number(inT3(right)));
   if (servers.length === 0) {
-    return (
+    return section(
       <SettingsRow
         title={<T>No MCP servers found</T>}
         description={
           <T>None of Claude, Codex, Grok Build, Kiro, Antigravity or fx names one in its config.</T>
         }
-      />
+      />,
     );
   }
-  return servers.map((server) => {
+  const filter =
+    agents.length < 2 ? undefined : (
+      <Select
+        value={shown}
+        onValueChange={(value) => {
+          if (value !== null) setAgentFilter(value);
+        }}
+      >
+        <SelectTrigger aria-label={gt`Show servers from`} className="min-w-40" size="sm">
+          <SelectValue>
+            {shown === "all" ? (
+              <T>All agents</T>
+            ) : (
+              <AgentOption source={agents.find((source) => source.driver === shown)} />
+            )}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectPopup>
+          <SelectItem value="all">
+            <T>All agents</T>
+          </SelectItem>
+          {agents.map((source) => (
+            <SelectItem key={source.driver} value={source.driver}>
+              <AgentOption source={source} />
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+    );
+  const rows = servers.map((server) => {
     const sources = server.sources
       .map((source) =>
         source.project === undefined ? source.agent : `${source.agent} · ${source.project}`,
@@ -557,6 +612,7 @@ function AgentMcpServerRows({
       />
     );
   });
+  return section(rows, filter);
 }
 
 /** A server's name with its icon: the one it advertises or its site's, else what kind it is. */
@@ -597,6 +653,22 @@ function AgentIcons({ sources }: { readonly sources: ReadonlyArray<AgentMcpServe
           iconClassName="size-3.5"
         />
       ))}
+    </span>
+  );
+}
+
+/** An agent with its logo, as the filter lists it. */
+function AgentOption({ source }: { readonly source: AgentMcpServerSource | undefined }) {
+  if (source === undefined) return null;
+  return (
+    <span className="inline-flex items-center gap-2">
+      <ProviderInstanceIcon
+        driverKind={source.driver}
+        displayName={source.agent}
+        badgeContent="none"
+        iconClassName="size-3.5"
+      />
+      {source.agent}
     </span>
   );
 }

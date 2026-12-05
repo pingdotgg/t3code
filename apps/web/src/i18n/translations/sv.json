@@ -22376,5 +22376,8 @@
   "5f35cdb6701a255d": "Automatisk",
   "503855211a14e0ae": "Manuell",
   "f119b08bc6441449": "Använd en klient du registrerat hos servern, för servrar som Googles som inte låter T3 Code registrera en.",
-  "86e96d05466345ab": "T3 Code registrerar själv en klient när servern loggar in med OAuth och tillåter det."
+  "86e96d05466345ab": "T3 Code registrerar själv en klient när servern loggar in med OAuth och tillåter det.",
+  "ac0e43322ffe0fa7": "Visa servrar från",
+  "a50daba49bf3deeb": "Servrar som dina agenter läser in från sina egna konfigurationer. Lägg till en i T3 Code så får alla agenter den, med en enda inloggning som T3 Code håller. Agentens egen konfiguration förblir som den är.",
+  "3a47c1420ef44a91": "Alla agenter"
 }

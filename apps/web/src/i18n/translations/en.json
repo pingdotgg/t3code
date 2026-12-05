@@ -22231,5 +22231,8 @@
   "5f35cdb6701a255d": "Automatic",
   "503855211a14e0ae": "Manual",
   "f119b08bc6441449": "Use a client you registered with the server, for servers such as Google's that don't let T3 Code register one.",
-  "86e96d05466345ab": "T3 Code registers a client itself when the server signs in with OAuth and allows it."
+  "86e96d05466345ab": "T3 Code registers a client itself when the server signs in with OAuth and allows it.",
+  "ac0e43322ffe0fa7": "Show servers from",
+  "a50daba49bf3deeb": "Servers your agents load from their own configs. Add one to T3 Code and every agent gets it, with one sign-in kept by T3 Code. The agent's own config stays as it is.",
+  "3a47c1420ef44a91": "All agents"
 }

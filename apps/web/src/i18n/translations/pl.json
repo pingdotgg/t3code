@@ -24140,5 +24140,8 @@
   "5f35cdb6701a255d": "Automatyczna",
   "503855211a14e0ae": "Ręczna",
   "f119b08bc6441449": "Użyj klienta zarejestrowanego na serwerze, dla serwerów takich jak Google, które nie pozwalają T3 Code zarejestrować własnego.",
-  "86e96d05466345ab": "T3 Code sam rejestruje klienta, gdy serwer loguje przez OAuth i na to pozwala."
+  "86e96d05466345ab": "T3 Code sam rejestruje klienta, gdy serwer loguje przez OAuth i na to pozwala.",
+  "ac0e43322ffe0fa7": "Pokaż serwery z",
+  "a50daba49bf3deeb": "Serwery, które Twoi agenci wczytują z własnej konfiguracji. Dodaj jeden do T3 Code, a dostanie go każdy agent, z jednym logowaniem przechowywanym przez T3 Code. Własna konfiguracja agenta pozostaje bez zmian.",
+  "3a47c1420ef44a91": "Wszyscy agenci"
 }

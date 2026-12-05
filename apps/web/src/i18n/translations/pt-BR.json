@@ -22539,5 +22539,8 @@
   "5f35cdb6701a255d": "Automático",
   "503855211a14e0ae": "Manual",
   "f119b08bc6441449": "Use um cliente que você registrou no servidor, para servidores como os do Google que não deixam o T3 Code registrar um.",
-  "86e96d05466345ab": "O T3 Code registra um cliente sozinho quando o servidor faz login com OAuth e permite isso."
+  "86e96d05466345ab": "O T3 Code registra um cliente sozinho quando o servidor faz login com OAuth e permite isso.",
+  "ac0e43322ffe0fa7": "Mostrar servidores de",
+  "a50daba49bf3deeb": "Servidores que seus agentes carregam da própria configuração. Adicione um ao T3 Code e todo agente o recebe, com um único login mantido pelo T3 Code. A configuração do próprio agente continua como está.",
+  "3a47c1420ef44a91": "Todos os agentes"
 }
