@@ -19236,7 +19236,6 @@
   "99fa02dff9a66a37": "Plik wykonywalny na tym środowisku. Dla agentów z rejestru nadpisuje to plik wykonywalny dystrybucji, zachowując jego argumenty i środowisko.",
   "1bcc50cc8d8214f3": "Opcjonalny identyfikator metody uwierzytelniania ACP. Domyślnie wybierana jest pierwsza metoda zarządzana przez agenta.",
   "cea6169a06d7fac8": "Ścieżka do pliku binarnego fx. Wszystkie instancje fx na tym komputerze współdzielą jego logowanie fx.",
-  "402ea76cc48ce536": "Ścieżka do pliku binarnego Grok CLI.",
   "49c842ce00271970": "Ścieżka do pliku binarnego Kiro CLI.",
   "8c50f508a32ef536": "Ścieżka do pliku binarnego Muse Code na tym środowisku. Zaloguj się przez muse login na tym hoście.",
   "55c5e772a15a272b": "Ścieżka do pliku binarnego OpenCode.",

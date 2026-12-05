@@ -17719,7 +17719,6 @@
   "99fa02dff9a66a37": "Körbar fil i den här miljön. För agenter från registret åsidosätter den distributionens körbara fil men behåller dess argument och miljö.",
   "1bcc50cc8d8214f3": "Valfritt ID för ACP-autentiseringsmetod. Som standard väljs den första metoden som agenten hanterar.",
   "cea6169a06d7fac8": "Sökväg till fx-binären. Alla fx-instanser på den här datorn delar dess fx-inloggning.",
-  "402ea76cc48ce536": "Sökväg till Grok CLI-binären.",
   "49c842ce00271970": "Sökväg till Kiro CLI-binären.",
   "8c50f508a32ef536": "Sökväg till Muse Code-binären i den här miljön. Logga in med muse login på den värden.",
   "55c5e772a15a272b": "Sökväg till OpenCode-binären.",
