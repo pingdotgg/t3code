@@ -11,6 +11,7 @@ import type { ContextMenuSource, EnvironmentId, ScopedThreadRef } from "@t3tools
 import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useGT } from "gt-react";
 import { FolderIcon } from "lucide-react";
+import { create } from "zustand";
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { readLocalApi } from "../../localApi";
@@ -19,6 +20,7 @@ import { shouldOpenMarkdownFileLinkInEditor } from "../../markdown-links";
 import type { markdownFileCopyPaths } from "../../markdownFileHostPath";
 import { documentChipKindForFileName } from "../../pierre-icons";
 import { ContextChip } from "../ContextChip";
+import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SharedTooltipTrigger, useSharedTooltip, withSharedTooltip } from "../ui/shared-tooltip";
 import { FileTagChipContent } from "./FileTagChip";
@@ -44,7 +46,7 @@ interface MarkdownFileLinkProps {
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
   onOpen?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
-  onOpenInPanel: (panelPath: string, line: number | undefined) => void;
+  onOpenInPanel: (panelPath: string, line: number | undefined) => Promise<void> | void;
   resolveDragPath: () => Promise<string>;
   resolveCopyPaths: () => Promise<ReturnType<typeof markdownFileCopyPaths>>;
   openInEditorMenuLabel: string;
@@ -56,6 +58,27 @@ interface MarkdownFileLinkProps {
 }
 
 const MARKDOWN_FILE_LINK_CLASS_NAME = "chat-markdown-file-link";
+const PENDING_OPEN_INDICATOR_DELAY_MS = 150;
+
+const usePendingPanelOpen = create<{ owner: symbol | null; targetPath: string | null }>(() => ({
+  owner: null,
+  targetPath: null,
+}));
+let latestPanelOpen = 0;
+
+function trackPanelOpen(owner: symbol, targetPath: string, open: Promise<void> | void) {
+  const id = ++latestPanelOpen;
+  usePendingPanelOpen.setState({ owner: null, targetPath: null });
+  if (!open) return;
+  const timer = setTimeout(() => {
+    if (latestPanelOpen === id) usePendingPanelOpen.setState({ owner, targetPath });
+  }, PENDING_OPEN_INDICATOR_DELAY_MS);
+  const settle = () => {
+    clearTimeout(timer);
+    if (latestPanelOpen === id) usePendingPanelOpen.setState({ owner: null, targetPath: null });
+  };
+  void open.then(settle, settle);
+}
 
 export const MarkdownFileLink = memo(function MarkdownFileLink({
   environmentId,
@@ -84,6 +107,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const gt = useGT();
   const nativeDrag = useNativeFileDrag(environmentId, resolveDragPath);
   const isDirectory = useFileMetadata(environmentId, iconPath)?.kind === "directory";
+  const [pendingOwner] = useState(() => Symbol("markdown-file-link"));
+  const isOpenPending = usePendingPanelOpen(
+    (state) => state.owner === pendingOwner && state.targetPath === targetPath,
+  );
   const handleOpenInEditor = () => {
     if (!onOpen) {
       return;
@@ -124,7 +151,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 
   const handleOpenInFilePreview = () => {
     if (threadRef && panelPath) {
-      onOpenInPanel(panelPath, line);
+      trackPanelOpen(pendingOwner, targetPath, onOpenInPanel(panelPath, line));
       return;
     }
     if (onOpenMedia) {
@@ -358,6 +385,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       dir="ltr"
       render={<a href={href} />}
       className={MARKDOWN_FILE_LINK_CLASS_NAME}
+      aria-busy={isOpenPending || undefined}
       data-markdown-copy={copyMarkdown}
       onClick={(event) => {
         event.preventDefault();
@@ -381,7 +409,11 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     >
       <FileTagChipContent
         icon={
-          isAppBundle ? <AppBundleIcon environmentId={environmentId} path={iconPath} /> : undefined
+          isOpenPending ? (
+            <Spinner />
+          ) : isAppBundle ? (
+            <AppBundleIcon environmentId={environmentId} path={iconPath} />
+          ) : undefined
         }
         path={iconPath}
         environmentId={environmentId}

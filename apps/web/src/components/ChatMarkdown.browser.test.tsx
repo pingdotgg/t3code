@@ -781,6 +781,104 @@ describe("ChatMarkdown workspace file opens", () => {
       });
     }
   });
+
+  const fileFound = AsyncResult.success({ entries: [{ kind: "file" }] });
+
+  it.each([
+    ["a click", (link: HTMLElement) => userEvent.click(link)],
+    [
+      "the keyboard",
+      async (link: HTMLElement) => {
+        link.focus();
+        await userEvent.keyboard("{Enter}");
+      },
+    ],
+  ])("shows a file link as loading while its path resolves after %s", async (_, activate) => {
+    setup();
+    const metadata = Promise.withResolvers<typeof fileFound>();
+    filesystemMetadata.mockReturnValueOnce(metadata.promise);
+    await using screen = await renderText("[State](packages/state/filesystem.ts)", {
+      cwd: "/repo",
+      threadRef,
+    });
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    const link = screen.container.querySelector("a")!;
+
+    await activate(link);
+    await expect.element(link).toHaveAttribute("aria-busy", "true");
+    await expect.element(page.elementLocator(link).getByRole("status")).toBeVisible();
+    expect(openFile).not.toHaveBeenCalled();
+
+    await act(async () => metadata.resolve(fileFound));
+
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(
+      threadRef,
+      "packages/state/filesystem.ts",
+      undefined,
+    );
+    await expect.element(link).not.toHaveAttribute("aria-busy");
+    expect(link.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("moves the loading state to a newer file link and opens only that link", async () => {
+    setup();
+    const first = Promise.withResolvers<typeof fileFound>();
+    const second = Promise.withResolvers<typeof fileFound>();
+    filesystemMetadata.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await using screen = await renderText("[A](packages/a.ts) and [B](packages/b.ts)", {
+      cwd: "/repo",
+      threadRef,
+    });
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    const [a, b] = screen.container.querySelectorAll("a");
+
+    await userEvent.click(a!);
+    await expect.element(a!).toHaveAttribute("aria-busy", "true");
+    await userEvent.click(b!);
+    await expect.element(b!).toHaveAttribute("aria-busy", "true");
+    expect(a).not.toHaveAttribute("aria-busy");
+
+    await act(async () => first.resolve(fileFound));
+    expect(openFile).not.toHaveBeenCalled();
+    expect(b).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => second.resolve(fileFound));
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "packages/b.ts", undefined);
+    await expect.element(b!).not.toHaveAttribute("aria-busy");
+    expect(screen.container.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("opens direct and quickly resolved file links without a loading state", async () => {
+    setup();
+    filesystemMetadata.mockResolvedValue(fileFound);
+    await using screen = await renderText(
+      "[Other](/elsewhere/b.md:9) and [State](packages/state/filesystem.ts)",
+      { cwd: "/repo", threadRef },
+    );
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    const busyChanges: MutationRecord[] = [];
+    const observer = new MutationObserver((records) => busyChanges.push(...records));
+    observer.observe(screen.container, {
+      attributes: true,
+      attributeFilter: ["aria-busy"],
+      subtree: true,
+    });
+    using _observer = { [Symbol.dispose]: () => observer.disconnect() };
+    const [other, state] = screen.container.querySelectorAll("a");
+
+    await act(async () => other!.click());
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "/elsewhere/b.md", 9);
+    await act(async () => state!.click());
+    await vi.waitFor(() =>
+      expect(openFile).toHaveBeenLastCalledWith(
+        threadRef,
+        "packages/state/filesystem.ts",
+        undefined,
+      ),
+    );
+
+    expect([...busyChanges, ...observer.takeRecords()]).toEqual([]);
+  });
 });
 
 describe("ChatMarkdown skill chips", () => {
