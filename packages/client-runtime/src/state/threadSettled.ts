@@ -3,8 +3,8 @@ import * as DateTime from "effect/DateTime";
 import { DEFAULT_SNOOZE_PRESETS, type SnoozePresetSetting } from "@t3tools/contracts/settings";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 interface SettlementRunLike {
   readonly turnId?: unknown;
@@ -93,7 +93,7 @@ function pendingQuestionAt(shell: ThreadSnoozeShell): string | null {
  * a snoozed long-running thread keeps waking itself for background work and stays hidden
  * until its timer.
  */
-export function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
+function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
   const request = shell.source?.pendingRuntimeRequest;
   if (shell.hasPendingApprovals || (request != null && request.kind !== "user_input")) return true;
   const questionAt = pendingQuestionAt(shell);
@@ -209,6 +209,13 @@ const WEEKDAY_INDEX = {
   saturday: 6,
 } as const;
 
+/** A wake so far out it never comes; the thread stays snoozed until woken by hand. */
+const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
+
+export function isIndefiniteSnooze(snoozedUntil: string): boolean {
+  return Date.parse(snoozedUntil) >= Date.parse(INDEFINITE_SNOOZE_UNTIL);
+}
+
 export interface SnoozePreset {
   readonly id: string;
   readonly label: string;
@@ -222,8 +229,11 @@ export interface SnoozePresetOptions {
   readonly locale?: string | undefined;
 }
 
+// toLocaleTimeString builds a new ICU formatter per call, which is slow on Hermes.
+let timeOfDayFormat: Intl.DateTimeFormat | undefined;
 function snoozeTimeOfDayLabel(date: Date): string {
-  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  timeOfDayFormat ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  return timeOfDayFormat.format(date);
 }
 
 // Calendar-day advance instead of adding DAY_MS: fixed millisecond offsets
@@ -236,23 +246,37 @@ function addSnoozeDays(base: Date, days: number): Date {
 }
 
 /** "In 3 hours", "In 90 minutes", "In 2 days": the largest unit that divides evenly. */
-function snoozeDurationLabel(minutes: number, resolve: MFunctionType): string {
+function snoozeDurationLabel(minutes: number, resolve: M): string {
   if (minutes % (24 * 60) === 0) {
     return resolve(
-      msg("{count, plural, one {In {count} day} other {In {count} days}}", {
-        count: minutes / (24 * 60),
-      }),
+      msg`${plural(
+        { count: minutes / (24 * 60) },
+        {
+          one: part`In ${{ count: minutes / (24 * 60) }} day`,
+          other: part`In ${{ count: minutes / (24 * 60) }} days`,
+        },
+      )}`,
     );
   }
   if (minutes % 60 === 0) {
     return resolve(
-      msg("{count, plural, one {In {count} hour} other {In {count} hours}}", {
-        count: minutes / 60,
-      }),
+      msg`${plural(
+        { count: minutes / 60 },
+        {
+          one: part`In ${{ count: minutes / 60 }} hour`,
+          other: part`In ${{ count: minutes / 60 }} hours`,
+        },
+      )}`,
     );
   }
   return resolve(
-    msg("{count, plural, one {In {count} minute} other {In {count} minutes}}", { count: minutes }),
+    msg`${plural(
+      { count: minutes },
+      {
+        one: part`In ${{ count: minutes }} minute`,
+        other: part`In ${{ count: minutes }} minutes`,
+      },
+    )}`,
   );
 }
 
@@ -286,11 +310,7 @@ function snoozePresetDaysAhead(
 }
 
 /** Labels follow the actual day gap, so a Monday option on a Sunday reads "Tomorrow". */
-function snoozePresetLabel(
-  setting: SnoozePresetSetting,
-  daysAhead: number,
-  resolve: MFunctionType,
-): string {
+function snoozePresetLabel(setting: SnoozePresetSetting, daysAhead: number, resolve: M): string {
   if (setting.kind === "after") return snoozeDurationLabel(setting.minutes, resolve);
   if (daysAhead === 0) {
     const hour = Number(setting.time.slice(0, 2));
@@ -316,7 +336,7 @@ export function resolveSnoozePreset(
   setting: SnoozePresetSetting,
   now: Date,
   formatTime: (date: Date) => string = snoozeTimeOfDayLabel,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
   locale?: string,
 ): SnoozePreset | null {
   let wake: Date;
@@ -349,7 +369,7 @@ export function resolveSnoozePreset(
 export function resolveSnoozePresets(
   now: Date,
   options: SnoozePresetOptions = {},
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<SnoozePreset> {
   // By minute, so a duration (which keeps the clock's seconds) and a set time in the same
   // minute tie, and the stable sort keeps whichever comes first in settings.
@@ -368,6 +388,12 @@ export function resolveSnoozePresets(
         seen.add(wakeMinute(preset));
         return true;
       })
+      .concat({
+        id: "indefinite",
+        label: resolve(msg({ context: "snooze until woken by hand" })`Indefinitely`),
+        whenLabel: "",
+        snoozedUntil: INDEFINITE_SNOOZE_UNTIL,
+      })
   );
 }
 
@@ -382,7 +408,7 @@ export function pickSnoozePreset(input: {
   readonly presets?: ReadonlyArray<SnoozePresetSetting>;
   readonly formatTime?: (date: Date) => string;
   readonly locale?: string | undefined;
-  readonly resolve?: MFunctionType;
+  readonly resolve?: M;
 }): SnoozePreset | undefined {
   const original = input.shown.find((preset) => preset.id === input.id);
   const ahead =
@@ -400,20 +426,21 @@ export function pickSnoozePreset(input: {
 export function snoozeWakeLabel(
   snoozedUntil: string,
   options: { readonly now: string },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
+  if (isIndefiniteSnooze(snoozedUntil)) return "∞";
   const wakeMs = Date.parse(snoozedUntil);
   const nowMs = Date.parse(options.now);
-  const now = () => resolve(msg("now", { $context: "a snoozed thread wakes now" }));
+  const now = () => resolve(msg({ context: "a snoozed thread wakes now" })`now`);
   if (Number.isNaN(wakeMs) || Number.isNaN(nowMs)) return now();
   if (wakeMs <= nowMs) return now();
   // Count clock minutes: callers pass a minute-floored or live `now`, and durations keep seconds.
   const minutes = Math.max(1, Math.floor(wakeMs / 60_000) - Math.floor(nowMs / 60_000));
-  if (minutes < 60) return resolve(msg("{minutes}m", { minutes: String(minutes) }));
+  if (minutes < 60) return resolve(msg`${{ minutes: String(minutes) }}m`);
   if (minutes < 24 * 60) {
-    return resolve(msg("{hours}h", { hours: String(Math.ceil(minutes / 60)) }));
+    return resolve(msg`${{ hours: String(Math.ceil(minutes / 60)) }}h`);
   }
-  return resolve(msg("{days}d", { days: String(Math.ceil(minutes / (24 * 60))) }));
+  return resolve(msg`${{ days: String(Math.ceil(minutes / (24 * 60))) }}d`);
 }
 
 export type CustomSnoozeInput =

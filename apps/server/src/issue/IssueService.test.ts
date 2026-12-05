@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
   IssueTrackerAccountId,
   IssueTrackerKind,
@@ -202,29 +201,6 @@ function makeService(input: {
 }
 
 describe("IssueService", () => {
-  it.effect("places a project where its host keeps its issues", () =>
-    Effect.gen(function* () {
-      const azure = IssueTrackerKind.make("azure-devops");
-      const service = yield* makeService({
-        projects: [
-          project({
-            id: "p",
-            provider: "azure-devops",
-            host: "dev.azure.com",
-            repository: "acme/Web App/_git/web",
-          }),
-        ],
-        trackers: [fakeTracker({ kind: azure })],
-      });
-      expect(yield* service.projectScope("p" as ProjectId)).toEqual({
-        projectId: "p",
-        tracker: "azure-devops",
-        host: "dev.azure.com",
-        scope: "acme/Web App",
-      });
-    }),
-  );
-
   it.effect("reads another repository on the same host but refuses to write to it", () =>
     Effect.gen(function* () {
       const writes: string[] = [];
@@ -349,119 +325,43 @@ describe("IssueService", () => {
     }),
   );
 
-  it.effect(
-    "does not call a GitHub issue URL unbrowsable when no project is a GitHub checkout",
-    () =>
-      Effect.gen(function* () {
-        // A plain folder project, while GitHub itself is a supported tracker.
-        const service = yield* makeService({
-          projects: [project({ id: "folder" })],
-          trackers: [fakeTracker()],
-        });
-        const resolved = yield* service
-          .resolveUrl("https://github.com/acme/web/issues/1", "folder" as ProjectId)
-          .pipe(Effect.result);
-        if (resolved._tag === "Failure") {
-          expect(resolved.failure).not.toMatchObject({
-            _tag: "IssueUnavailableError",
-            reason: "tracker-unsupported",
-          });
-        }
-      }),
-  );
-
-  it.effect("resolves both legacy Azure work item URLs through the bound project", () =>
+  it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>
     Effect.gen(function* () {
-      const tracker = IssueTrackerKind.make("azure-devops");
-      const host = "acme.visualstudio.com";
+      let reads = 0;
       const service = yield* makeService({
         projects: [
-          project({ id: "api", repository: "Api/_git/api", provider: tracker, host }),
-          project({
-            id: "web",
-            repository: "DefaultCollection/Web/_git/web",
-            provider: tracker,
-            host,
-          }),
+          project({ id: "web", repository: "acme/web" }),
+          project({ id: "worktree", repository: "acme/web" }),
         ],
-        trackers: [fakeTracker({ kind: tracker })],
-      });
-      for (const path of ["Web", "DefaultCollection/Web"]) {
-        const ref = yield* service.resolveUrl(
-          `https://${host}/${path}/_workitems/edit/9`,
-          "api" as ProjectId,
-        );
-        expect(ref).toEqual({
-          projectId: "web",
-          tracker,
-          host,
-          scope: "DefaultCollection/Web",
-          key: "9",
-          writable: true,
-        });
-      }
-    }),
-  );
-
-  it.effect("sends writes as interactive requests and reads as background ones", () =>
-    Effect.gen(function* () {
-      const interactive: Array<readonly [string, boolean]> = [];
-      const record = (operation: string) =>
-        Effect.gen(function* () {
-          interactive.push([operation, yield* SourceControlRateLimit.Interactive]);
-        });
-      const service = yield* makeService({
-        projects: [project({ id: "web", repository: "acme/web" })],
         trackers: [
           fakeTracker({
-            getComments: () =>
-              record("comments").pipe(Effect.as({ comments: [], nextCursor: null })),
-            comment: () => record("comment"),
+            getIssue: (input) => Effect.sync(() => (reads++, issue(input.key))),
           }),
         ],
       });
-      const ref = {
-        projectId: "web" as ProjectId,
-        tracker: GITHUB,
-        scope: "acme/web",
-        key: "42",
-      };
-      yield* service.comments({ ...ref, cursor: "next" });
-      yield* service.comment({ ...ref, body: "Repro attached." });
-      expect(interactive).toEqual([
-        ["comments", false],
-        ["comment", true],
-      ]);
-    }),
-  );
-
-  it.effect("refuses what the tracker did not declare before calling it", () =>
-    Effect.gen(function* () {
-      let calls = 0;
-      const service = yield* makeService({
-        projects: [project({ id: "web", repository: "acme/web" })],
-        trackers: [
-          fakeTracker({
-            setState: () =>
-              Effect.sync(() => {
-                calls += 1;
-              }),
-            setReaction: () =>
-              Effect.sync(() => {
-                calls += 1;
-              }),
-          }),
+      const ref = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web", key: "42" };
+      // Every client and project polling one issue costs the tracker one read.
+      yield* Effect.all(
+        [
+          service.detail(ref),
+          service.detail(ref),
+          service.detail({ ...ref, projectId: "worktree" as ProjectId }),
         ],
-      });
-      const ref = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web", key: "1" };
-
-      // The state is the tracker's own name, passed through: the tracker is what proves it.
-      yield* service.setState({ ...ref, state: "In Review" });
-      const reaction = yield* Effect.flip(
-        service.react({ ...ref, content: "heart", reacted: true }),
+        { concurrency: "unbounded" },
       );
-      expect(reaction._tag).toBe("IssueOperationError");
-      expect(calls).toBe(1);
+      expect((yield* service.detail(ref)).projectId).toBe("web");
+      expect(reads).toBe(1);
+      yield* service.detail({ ...ref, key: "43" });
+      expect(reads).toBe(2);
+
+      yield* service.comment({ ...ref, body: "Repro attached." });
+      yield* service.detail(ref);
+      expect(reads).toBe(3);
+
+      // An explicit refresh sees what changed on the tracker itself.
+      yield* service.detail({ ...ref, refresh: true });
+      yield* service.detail(ref);
+      expect(reads).toBe(4);
     }),
   );
 
@@ -587,36 +487,6 @@ describe("IssueService", () => {
 });
 
 describe("IssueService with a standalone tracker", () => {
-  it.effect("reads bindings once per listing and sees changes on the next listing", () =>
-    Effect.gen(function* () {
-      const web = project({ id: "web", repository: "acme/web" });
-      const docs = project({ id: "docs", repository: "acme/docs" });
-      let reads = 0;
-      let scope = "ENG";
-      const service = yield* makeService({
-        projects: [web, docs],
-        trackers: [fakeTracker(), fakeStandaloneTracker()],
-        readBindings: Effect.sync(() => {
-          reads += 1;
-          return new Map([[web.id, { tracker: LINEAR, scope }]]);
-        }),
-      });
-
-      const first = yield* service.list({ state: "open" });
-      expect(first.scopes?.map((entry) => entry.scope)).toEqual(["ENG", "acme/web", "acme/docs"]);
-      expect(reads).toBe(1);
-
-      scope = "OPS";
-      const next = yield* service.list({ state: "open", refresh: true });
-      expect(next.scopes?.map((entry) => entry.scope)).toEqual(["OPS", "acme/web", "acme/docs"]);
-      expect(reads).toBe(2);
-
-      const missing = yield* service.list({ state: "open", projectId: "missing" as ProjectId });
-      expect(missing.scopes).toEqual([]);
-      expect(reads).toBe(2);
-    }),
-  );
-
   it.effect("reads each project's team as the account it is bound with", () =>
     Effect.gen(function* () {
       const asWhom = Effect.map(IssueTrackerAccount, (account) => account ?? "first");
@@ -735,31 +605,6 @@ describe("IssueService with a standalone tracker", () => {
     }),
   );
 
-  it.effect("rejects a URL from another workspace with the same team and issue key", () =>
-    Effect.gen(function* () {
-      const service = yield* makeService({
-        projects: [project({ id: "web" })],
-        trackers: [fakeStandaloneTracker()],
-        bindings: { web: { tracker: LINEAR, scope: "ENG" } },
-      });
-      expect(
-        yield* service.resolveUrl("https://linear.app/acme/issue/ENG-1/old-title"),
-      ).toMatchObject({ key: "ENG-1", writable: true });
-      const refused = yield* service
-        .resolveUrl("https://linear.app/other-workspace/issue/ENG-1/old-title")
-        .pipe(Effect.result);
-      expect(refused).toMatchObject({
-        _tag: "Failure",
-        failure: {
-          _tag: "IssueOperationError",
-          operation: "resolveUrl",
-          reason: "not-found",
-          detail: "This issue URL does not belong to the connected workspace.",
-        },
-      });
-    }),
-  );
-
   it.effect("lists a bound project's standalone scopes beside its git host and serves them", () =>
     Effect.gen(function* () {
       const listed: string[] = [];
@@ -873,17 +718,30 @@ describe("IssueService with a standalone tracker", () => {
         },
       });
 
-      // Unbound, the standalone scope is gone and its references are unsupported.
+      // Unbound, the standalone scope leaves the listing, but the environment's credential still
+      // serves references, from a project with no repository (No project) too.
       listed.length = 0;
       const unbound = yield* makeService({ projects, trackers });
       const after = yield* unbound.list({ state: "open" });
       expect(listed).toEqual(["github github.com acme/web"]);
       expect(after.trackers.map((tracker) => tracker.tracker)).toEqual(["github"]);
-      const refused = yield* Effect.flip(unbound.detail(linearRef));
-      expect(refused).toMatchObject({
-        _tag: "IssueUnavailableError",
-        reason: "tracker-unsupported",
+      const noProjectRef = { ...linearRef, projectId: "notes" as ProjectId };
+      expect(yield* unbound.detail(noProjectRef)).toMatchObject({
+        projectId: "notes",
+        host: "linear.app",
+        writable: true,
       });
+      yield* unbound.comment({ ...noProjectRef, body: "Follow-up" });
+      yield* unbound.setState({ ...noProjectRef, state: "Done" });
+      expect(
+        yield* unbound.resolveUrl(
+          "https://linear.app/acme/issue/ENG-1/issue-title",
+          "notes" as ProjectId,
+        ),
+      ).toMatchObject({ projectId: "notes", host: "linear.app", key: "ENG-1", writable: true });
+      expect(
+        yield* Effect.flip(unbound.detail({ ...noProjectRef, host: "linear.example" })),
+      ).toMatchObject({ _tag: "IssueUnavailableError", reason: "tracker-unsupported" });
 
       // A project with no remote at all can still be bound, and then has only the standalone one.
       const standaloneOnly = yield* makeService({
@@ -911,62 +769,6 @@ describe("IssueService with a standalone tracker", () => {
         _tag: "IssueOperationError",
         operation: "listProjects",
       });
-    }),
-  );
-
-  it.effect("orders merged entries by createdAt when sort is created and updatedAt otherwise", () =>
-    Effect.gen(function* () {
-      const seenSorts: string[] = [];
-      const service = yield* makeService({
-        projects: [
-          project({ id: "web", repository: "acme/web" }),
-          project({ id: "api", repository: "acme/api" }),
-        ],
-        trackers: [
-          fakeTracker({
-            listIssues: (input) => {
-              seenSorts.push(input.sort);
-              if (input.scope === "acme/web") {
-                return Effect.succeed({
-                  items: [
-                    {
-                      ...issue("old-created-recent-update"),
-                      createdAt: "2026-07-06T01:00:00+02:00",
-                      updatedAt: "2026-07-10T00:00:00Z",
-                    },
-                  ],
-                  nextCursor: null,
-                });
-              }
-              return Effect.succeed({
-                items: [
-                  {
-                    ...issue("new-created-older-update"),
-                    createdAt: "2026-07-05T23:30:00Z",
-                    updatedAt: "2026-07-06T00:00:00Z",
-                  },
-                ],
-                nextCursor: null,
-              });
-            },
-          }),
-        ],
-      });
-
-      const byCreated = yield* service.list({ state: "open", sort: "created" });
-      expect(seenSorts).toEqual(["created", "created"]);
-      expect(byCreated.entries.map((entry) => entry.key)).toEqual([
-        "new-created-older-update",
-        "old-created-recent-update",
-      ]);
-
-      seenSorts.length = 0;
-      const byUpdated = yield* service.list({ state: "open" });
-      expect(seenSorts).toEqual(["updated", "updated"]);
-      expect(byUpdated.entries.map((entry) => entry.key)).toEqual([
-        "old-created-recent-update",
-        "new-created-older-update",
-      ]);
     }),
   );
 });

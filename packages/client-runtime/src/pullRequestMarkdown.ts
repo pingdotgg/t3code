@@ -1,3 +1,7 @@
+import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
+import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import * as Effect from "effect/Effect";
+import { Atom } from "effect/reactivity";
 import { GITHUB_EMOJI_ALIASES } from "./githubEmojiAliases.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 
@@ -18,6 +22,7 @@ export type PullRequestBodySegment =
       readonly kind: "attachment";
       readonly url: string;
       readonly media: "video" | "image" | "unknown";
+      readonly label?: string;
     }
   | {
       readonly id: string;
@@ -32,7 +37,17 @@ type PullRequestBodyTableCell = {
 
 // `.` stops at the `\r` of a CRLF body, which is how GitHub stores one written in its web editor.
 // The marker is the whole run, so a line that is no fence is given up on in one pass.
-const FENCE_PATTERN = /^\s{0,3}(`{3,}(?!`)|~{3,}(?!~))(.*)\r?$/u;
+// A fence may open right after a list marker: `- ```ts` starts code inside the item.
+const FENCE_PATTERN = /^\s{0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})?(`{3,}(?!`)|~{3,}(?!~))(.*)\r?$/u;
+const LIST_ITEM_PATTERN = /^\s{0,3}(?:[-+*]|(\d{1,9})[.)]) /u;
+
+/** Tabs advance to the next multiple of four, as Markdown measures indentation. */
+function indentColumns(line: string): number {
+  let column = 0;
+  for (const char of /^[ \t]*/u.exec(line)![0]) column += char === "\t" ? 4 - (column % 4) : 1;
+  return column;
+}
+
 /**
  * How far a `<video>` tag may reach for its closing tag. Real embeds are one to three lines,
  * and the bound keeps an unclosed tag from making each one rescan the rest of the body.
@@ -41,13 +56,32 @@ const VIDEO_TAG_MAX_LINES = 8;
 
 // A tab after up to three spaces still reaches the fourth column.
 const INDENTED_CODE_PATTERN = /^(?: {4}| {0,3}\t)/u;
+const HTML_COMMENT_START_PATTERN = /^ {0,3}<!--/u;
+const HTML_PRE_START_PATTERN = /^ {0,3}<pre(?=[ \t>]|\r?$)/iu;
+const HTML_PRE_END_PATTERN = /<\/pre>/iu;
 const BARE_URL_PATTERN = /^<?(https?:\/\/\S+?)>?$/u;
-const IMAGE_EXTENSION_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg)(?:$|[?#])/iu;
-const MARKDOWN_LINK_PATTERN = /^\[[^\]]*\]\((https?:\/\/[^\s)]+)\)$/u;
-const VIDEO_EXTENSION_PATTERN = /\.(?:mp4|webm|mov|m4v|ogv)(?:$|[?#])/iu;
+const IMAGE_EXTENSION_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg)$/iu;
+// A destination unescapes backslashed ASCII punctuation and decodes character references
+// (`&amp;`); a link with a reference stays Markdown so its parser decodes it.
+const MARKDOWN_DESTINATION_TOKEN_PATTERN =
+  /\\([!-/:-@[-`{-~])|&(?:#\d{1,7}|#[xX][\da-fA-F]{1,6}|[A-Za-z][A-Za-z\d]{1,31});/gu;
+const VIDEO_EXTENSION_PATTERN = /\.(?:mp4|webm|mov|m4v|ogv)$/iu;
 
 // Stops at the next `<`, so matching stays linear in the length of the line.
-const VIDEO_TAG_SRC_PATTERN = /<(?:video|source)\b[^<>]*\bsrc\s*=\s*["']([^"']+)["']/iu;
+const VIDEO_SOURCE_TAG_PATTERN = /<(?:video|source)(?=[\s/>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/giu;
+const HTML_ATTRIBUTE_PATTERN = /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/gu;
+const HTML_AMPERSAND_REFERENCE_PATTERN = /&(?:amp|AMP|#0*38|#[xX]0*26);/gu;
+
+function videoTagSource(html: string): string | undefined {
+  for (const tag of html.matchAll(VIDEO_SOURCE_TAG_PATTERN)) {
+    for (const attribute of tag[1]!.matchAll(HTML_ATTRIBUTE_PATTERN)) {
+      if (attribute[1]!.toLowerCase() !== "src") continue;
+      const value = attribute[2] ?? attribute[3] ?? attribute[4];
+      if (value) return value.replace(HTML_AMPERSAND_REFERENCE_PATTERN, "&");
+    }
+  }
+  return undefined;
+}
 
 const STANDALONE_VIDEO_TAG_PATTERN = /^\s*<video\b/iu;
 const VIDEO_TAG_END_PATTERN = /<\/video>\s*$/iu;
@@ -68,26 +102,162 @@ const TABLE_STRUCTURE_TAG_PATTERN =
 /** Rows are laid out independently, so a spanning cell would shift the cells after it. */
 const CELL_SPAN_PATTERN = /\b(?:col|row)span\b/iu;
 
-function isWebUrl(url: string): boolean {
+function webUrl(url: string): URL | null {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Index just past the code span opened at `start`, or past the backtick run when none closes it. */
+function codeSpanEnd(text: string, start: number): number {
+  let open = start;
+  while (text[open] === "`") open += 1;
+  for (let index = open; index < text.length;) {
+    if (text[index] !== "`") {
+      index += 1;
+      continue;
+    }
+    let close = index;
+    while (text[close] === "`") close += 1;
+    if (close - index === open - start) return close;
+    index = close;
+  }
+  return open;
+}
+
+/**
+ * How many lines a code span is followed back and ahead of a media line. Bounded like
+ * `VIDEO_TAG_MAX_LINES`, so a run of media lines never rescans the whole paragraph each.
+ */
+const CODE_SPAN_MAX_LINES = 16;
+// Only spaces and tabs make a Markdown blank line; a no-break space is paragraph text.
+const BLANK_LINE_PATTERN = /^[ \t]*\r?$/u;
+// An HTML tag, comment or autolink with a backtick before its `>`.
+const TAG_WITH_BACKTICK_PATTERN = /<[A-Za-z/!?][^<>`]*`[^<>]*>/u;
+
+/**
+ * Whether a backtick run on an earlier line of `lines[index]`'s paragraph closes after that line
+ * starts. `first` is the earliest line still pending as Markdown. Runs pair as Markdown pairs
+ * them, so a paragraph whose code spans all closed costs no parse and keeps its media.
+ */
+function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: number): boolean {
+  let start = index;
+  const earliest = Math.max(first, index - CODE_SPAN_MAX_LINES);
+  while (start > earliest && !BLANK_LINE_PATTERN.test(lines[start - 1]!)) start -= 1;
+  const before = lines.slice(start, index).join("\n");
+  if (!before.includes("`")) return false;
+  // Raw HTML, autolinks and link destinations or titles consume their backticks, which the
+  // pairing below cannot see, so a backtick inside one is left to the parse.
+  if (TAG_WITH_BACKTICK_PATTERN.test(before)) return true;
+  const destination = markdownLinkDestinationScanner(before);
+  for (let at = before.indexOf("]("); at >= 0; at = before.indexOf("](", at + 2)) {
+    const link = destination(at + 1);
+    if (link !== null && before.slice(at + 1, link.end).includes("`")) return true;
+  }
+  let end = index + 1;
+  const latest = Math.min(lines.length, end + CODE_SPAN_MAX_LINES);
+  while (end < latest && !BLANK_LINE_PATTERN.test(lines[end]!)) end += 1;
+  const text = `${before}\n${lines.slice(index, end).join("\n")}`;
+  // Each backtick run as its start and the index just past it.
+  const runs: Array<readonly [start: number, end: number]> = [];
+  for (let at = text.indexOf("`"); at >= 0;) {
+    let runEnd = at + 1;
+    while (text[runEnd] === "`") runEnd += 1;
+    runs.push([at, runEnd]);
+    at = text.indexOf("`", runEnd);
+  }
+  // The run that closes each one: the next of its length, or one shorter when a backslash
+  // escapes its first backtick.
+  const closers: Array<number | undefined> = [];
+  const nearest = new Map<number, number>();
+  for (let run = runs.length - 1; run >= 0; run -= 1) {
+    const [at, runEnd] = runs[run]!;
+    let slashes = 0;
+    while (text[at - 1 - slashes] === "\\") slashes += 1;
+    closers[run] = nearest.get(runEnd - at - (slashes % 2));
+    nearest.set(runEnd - at, run);
+  }
+  for (let run = 0; run < runs.length && runs[run]![0] < before.length;) {
+    const closer = closers[run];
+    if (closer === undefined) run += 1;
+    else if (runs[closer]![0] > before.length) return true;
+    else run = closer + 1;
+  }
+  return false;
+}
+
+function standaloneMarkdownLink(trimmed: string): { label: string; url: string } | null {
+  if (!trimmed.startsWith("[")) return null;
+  // A label may nest balanced brackets; an escaped `\]` or one inside a code span never closes it.
+  let closeBracket = -1;
+  for (let index = 1, depth = 0; index < trimmed.length && closeBracket < 0; index += 1) {
+    const character = trimmed[index];
+    if (character === "\\") index += 1;
+    else if (character === "`") index = codeSpanEnd(trimmed, index) - 1;
+    else if (character === "[") depth += 1;
+    else if (character === "]" && depth-- === 0) closeBracket = index;
+  }
+  if (closeBracket < 0 || trimmed[closeBracket + 1] !== "(") return null;
+  const destination = markdownLinkDestinationScanner(trimmed)(closeBracket + 1);
+  if (destination === null || destination.end !== trimmed.length) return null;
+  let hasCharacterReference = false;
+  const url = trimmed
+    .slice(destination.hrefStart, destination.hrefEnd)
+    .replace(MARKDOWN_DESTINATION_TOKEN_PATTERN, (token, escaped: string | undefined) => {
+      if (escaped !== undefined) return escaped;
+      hasCharacterReference = true;
+      return token;
+    });
+  return url && !hasCharacterReference ? { label: trimmed.slice(1, closeBracket), url } : null;
 }
 
 function attachmentFromLine(
   line: string,
-): { url: string; media: "video" | "image" | "unknown" } | null {
-  const url =
-    BARE_URL_PATTERN.exec(line.trim())?.[1] ?? MARKDOWN_LINK_PATTERN.exec(line.trim())?.[1];
-  if (url === undefined || !isWebUrl(url)) return null;
-  if (VIDEO_EXTENSION_PATTERN.test(url) || sourceControlClients.mediaUrl(url)?.kind === "video") {
-    return { url, media: "video" };
-  }
-  if (IMAGE_EXTENSION_PATTERN.test(url)) return { url, media: "image" };
-  return null;
+): Omit<Extract<PullRequestBodySegment, { kind: "attachment" }>, "id" | "kind"> | null {
+  const trimmed = line.trim();
+  const link = standaloneMarkdownLink(trimmed);
+  const url = link?.url ?? BARE_URL_PATTERN.exec(trimmed)?.[1];
+  if (url === undefined) return null;
+  // Only the path names the file: `report?file=demo.mp4` is a page, not a video.
+  const path = webUrl(url)?.pathname;
+  if (path === undefined) return null;
+  const media = VIDEO_EXTENSION_PATTERN.test(path)
+    ? "video"
+    : IMAGE_EXTENSION_PATTERN.test(path)
+      ? "image"
+      : sourceControlClients.mediaUrl(url)?.kind;
+  if (media === undefined) return null;
+  const label = link?.label.trim();
+  return label ? { url, media, label } : { url, media };
+}
+
+export function makePullRequestMediaKindAtom(
+  fetchMedia: (
+    url: string,
+    options: { headers: Record<string, string>; signal: AbortSignal },
+  ) => Promise<Pick<Response, "ok" | "headers" | "body">>,
+) {
+  return Atom.family((url: string | null) =>
+    Atom.make(
+      Effect.promise(async (signal) => {
+        if (url === null) return null;
+        try {
+          const response = await fetchMedia(url, { headers: { Range: "bytes=0-0" }, signal });
+          void response.body?.cancel().catch(() => undefined);
+          if (!response.ok) return null;
+          const type = response.headers.get("content-type")?.trim().toLowerCase();
+          if (type?.startsWith("image/")) return "image" as const;
+          if (type?.startsWith("video/")) return "video" as const;
+          return null;
+        } catch {
+          return null;
+        }
+      }),
+    ),
+  );
 }
 
 type TableRows = ReadonlyArray<ReadonlyArray<PullRequestBodyTableCell>>;
@@ -190,10 +360,11 @@ function withDefinitions(
     };
   }
   if (!segment.text.includes("[")) return segment;
+  const bomLength = segment.sourceOffset === 0 && segment.text.startsWith("\uFEFF") ? 1 : 0;
   return {
     ...segment,
-    text: definitions + segment.text,
-    sourceOffset: segment.sourceOffset - definitions.length,
+    text: definitions + segment.text.slice(bomLength),
+    sourceOffset: segment.sourceOffset + bomLength - definitions.length,
   };
 }
 
@@ -231,7 +402,7 @@ export function splitPullRequestBody(
   const leading = `${definitions.join("\n")}\n\n`;
   // Past the budget the body renders as one document: its media stays links, its references resolve.
   if (leading.length * segmentsWithReferences(segments) > DEFINITIONS_MAX_ADDED_LENGTH) {
-    const text = body.replace(/^(?:\r?\n)+/u, "");
+    const text = body.replace(/^(?:\r|\n)+/u, "");
     return [
       {
         id: "markdown:0",
@@ -249,7 +420,14 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   const segments: PullRequestBodySegment[] = [];
   const markdown: string[] = [];
   let markdownStart = 0;
-  let openFence: { readonly marker: string; readonly flushLeft: boolean } | null = null;
+  let openFence: {
+    readonly marker: string;
+    readonly flushLeft: boolean;
+    /** Columns of a list item the fence opened in; a less indented line ends the item and fence. */
+    readonly itemIndent: number;
+  } | null = null;
+  let openComment = false;
+  let openPre = false;
 
   // Blank lines around a run are dropped, but never leading spaces: four of them open an
   // indented code block, so trimming a run would silently turn code into prose.
@@ -268,20 +446,64 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     }
   };
 
-  const lines = body.split("\n");
+  const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
+  let flowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
     const line = lines[index]!;
     if (markdown.length === 0) markdownStart = lineStart;
+    if (openPre) {
+      openPre = !HTML_PRE_END_PATTERN.test(line);
+      markdown.push(line);
+      continue;
+    }
+    if (openComment) {
+      if (line.includes("-->")) {
+        openComment = false;
+      }
+      markdown.push(line);
+      continue;
+    }
+    if (
+      openFence !== null &&
+      openFence.itemIndent > 0 &&
+      line.trim() &&
+      indentColumns(line) < openFence.itemIndent
+    ) {
+      openFence = null;
+    }
     const fenceMatch = FENCE_PATTERN.exec(line);
+    if (openFence === null && fenceMatch !== null) {
+      const ordered = LIST_ITEM_PATTERN.exec(line)?.[1];
+      const canBeProse = ordered !== undefined && ordered !== "1";
+      const canBeIndentedCode = INDENTED_CODE_PATTERN.test(
+        index === 0 ? line.replace(/^\uFEFF/u, "") : line,
+      );
+      if (canBeProse || canBeIndentedCode) {
+        const kind = (flowLine ??= markdownFlowLineLookup(body))(index + 1);
+        if (
+          (canBeProse && (kind === "paragraph" || kind === "inline-code")) ||
+          (canBeIndentedCode && kind === "indented-code")
+        ) {
+          markdown.push(line);
+          continue;
+        }
+      }
+    }
     // ```` ```npm test``` ```` is a code span, not an opener that would flip every later fence.
     // A span that runs past this line is left an opener, so its lines stay out of media.
     const isInlineCode =
       openFence === null &&
       fenceMatch?.[1]![0] === "`" &&
       (fenceMatch[2]!.match(/`+/gu) ?? []).some((run) => run.length === fenceMatch[1]!.length);
-    if (fenceMatch !== null && !isInlineCode) {
+    // A backtick fence's info string cannot hold a backtick; on a list marker that is item text.
+    const isListText =
+      openFence === null &&
+      fenceMatch?.[1]![0] === "`" &&
+      fenceMatch[2]!.includes("`") &&
+      LIST_ITEM_PATTERN.test(line);
+    if (fenceMatch !== null && !isInlineCode && !isListText) {
       const fence = fenceMatch[1]!;
       // A fence closes only on the same marker, at least as long as the one that opened it,
       // and with nothing after it: `~~~` cannot end a ``` block, and ```` ```ts ```` is an
@@ -292,9 +514,16 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
         fence[0] === openFence.marker[0] &&
         fence.length >= openFence.marker.length &&
         fenceMatch[2]!.trim().length === 0 &&
-        !(openFence.flushLeft && INDENTED_CODE_PATTERN.test(line));
+        !LIST_ITEM_PATTERN.test(line) &&
+        !(openFence.flushLeft && INDENTED_CODE_PATTERN.test(line)) &&
+        // A closer may sit at most three columns past its list item's content.
+        !(openFence.itemIndent > 0 && indentColumns(line) > openFence.itemIndent + 3);
       if (openFence === null) {
-        openFence = { marker: fence, flushLeft: line.startsWith(fence) };
+        openFence = {
+          marker: fence,
+          flushLeft: line.startsWith(fence),
+          itemIndent: LIST_ITEM_PATTERN.test(line) ? line.indexOf(fence) : 0,
+        };
       } else if (closes) {
         openFence = null;
       }
@@ -302,6 +531,16 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       continue;
     }
     if (openFence !== null || INDENTED_CODE_PATTERN.test(line)) {
+      markdown.push(line);
+      continue;
+    }
+    if (HTML_COMMENT_START_PATTERN.test(line)) {
+      openComment = !line.includes("-->");
+      markdown.push(line);
+      continue;
+    }
+    if (HTML_PRE_START_PATTERN.test(index === 0 ? line.replace(/^\uFEFF/u, "") : line)) {
+      openPre = !HTML_PRE_END_PATTERN.test(line);
       markdown.push(line);
       continue;
     }
@@ -318,13 +557,24 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     }
 
     const bareAttachment = attachmentFromLine(line);
+    const isVideoTag = STANDALONE_VIDEO_TAG_PATTERN.test(line);
+    // Media inside a code span that opened on an earlier line is part of the example. The parse
+    // settles it; past its budget the line is lifted as before.
+    if (
+      (bareAttachment !== null || isVideoTag) &&
+      mayStartInCodeSpan(lines, index - markdown.length, index) &&
+      (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "inline-code"
+    ) {
+      markdown.push(line);
+      continue;
+    }
     if (bareAttachment !== null) {
       flushMarkdown();
       segments.push({ id: `attachment:${segments.length}`, kind: "attachment", ...bareAttachment });
       continue;
     }
 
-    if (!STANDALONE_VIDEO_TAG_PATTERN.test(line)) {
+    if (!isVideoTag) {
       markdown.push(line);
       continue;
     }
@@ -334,9 +584,9 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       cursor += 1;
     }
     const source = VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
-      ? VIDEO_TAG_SRC_PATTERN.exec(lines.slice(index, cursor + 1).join("\n"))?.[1]
+      ? videoTagSource(lines.slice(index, cursor + 1).join("\n"))
       : undefined;
-    if (source !== undefined && isWebUrl(source)) {
+    if (source !== undefined && webUrl(source) !== null) {
       flushMarkdown();
       segments.push({
         id: `attachment:${segments.length}`,

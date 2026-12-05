@@ -1,5 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 
@@ -18,11 +18,14 @@ export function PullRequestMoreReplies({
     <div className="flex flex-wrap items-baseline gap-2 py-1 text-xs text-muted-foreground">
       <span>
         {moreReplies > 0
-          ? gt("{count, plural, one {{formatted} more reply} other {{formatted} more replies}}", {
-              count: moreReplies,
-              formatted: moreReplies.toLocaleString(),
-            })
-          : gt("More replies")}
+          ? gt`${plural(
+              { count: moreReplies },
+              {
+                one: part`${{ formatted: moreReplies.toLocaleString() }} more reply`,
+                other: part`${{ formatted: moreReplies.toLocaleString() }} more replies`,
+              },
+            )}`
+          : gt`More replies`}
       </span>
       {url ? (
         <a
