@@ -174,7 +174,7 @@ Packaged macOS builds, including Preview, use bundle ID `io.github.ymsaki.t3code
    This setting also configures Electron/macOS passkeys.
 4. Check `https://<frontend-api>/.well-known/apple-app-site-association`. Its
    `webcredentials.apps` must include `<TEAM_ID>.io.github.ymsaki.t3codejp`.
-5. Configure signing as described in the [release runbook](./release.md#2-apple-signing--notarization-setup-macos).
+5. Configure signing as described in the [release runbook](./release.md#apple-signing--notarization-setup-macos).
 
 Local signed builds additionally use:
 

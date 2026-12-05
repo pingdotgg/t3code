@@ -1,6 +1,6 @@
 name: Release desktop build
 
-# One desktop platform/arch build, called once per target from release.yml so
+# One desktop platform/arch build, called once per target from fork-release.yml so
 # each target is its own job with its own `needs`. The JS bundle (server, web
 # client, Electron main) comes from the `js-bundle` artifact that build_bundle
 # produced; this job only packages it, builds the native helpers, and, where
@@ -404,7 +404,7 @@ jobs:
         shell: bash
         env:
           # The executable bundles the server again, so it needs the same stamp
-          # as release.yml's JS bundle.
+          # as fork-release.yml's JS bundle.
           T3CODE_TELEMETRY_CHANNEL: ${{ github.repository == 'pingdotgg/t3code' && inputs.release_channel || 'dev' }}
           T3CODE_WEB_ROUTER_URL: ${{ github.repository == 'YmSaki/t3codeJP' && vars.T3CODE_WEB_ROUTER_URL || '' }}
           T3CODE_WEB_LATEST_DOMAIN: ${{ github.repository == 'YmSaki/t3codeJP' && vars.T3CODE_WEB_LATEST_DOMAIN || '' }}
