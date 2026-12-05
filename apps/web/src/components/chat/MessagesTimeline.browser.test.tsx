@@ -100,6 +100,22 @@ vi.mock(import("~/state/query"), async (original) => ({
   })) as never,
 }));
 
+const userRowRenders = vi.hoisted(() => new Map<string, number>());
+vi.mock(import("./TimelineUserMessageRow"), async (original) => {
+  const actual = await original();
+  const { use } = await import("react");
+  const { TimelineRowCtx } = await import("./timelineRowContext");
+  return {
+    ...actual,
+    // Reads the row context too, so a new context value counts as a render of the row.
+    UserMessageRow: (props: Parameters<typeof actual.UserMessageRow>[0]) => {
+      use(TimelineRowCtx);
+      userRowRenders.set(props.row.id, (userRowRenders.get(props.row.id) ?? 0) + 1);
+      return actual.UserMessageRow(props);
+    },
+  };
+});
+
 const stubbedAsset = vi.hoisted(() => ({ url: "", failed: false }));
 vi.mock(import("~/assets/assetUrls"), async (original) => {
   const actual = await original();
@@ -631,6 +647,52 @@ describe("MessagesTimeline work rows", () => {
 });
 
 describe("MessagesTimeline messages", () => {
+  it("leaves mounted rows alone while a turn streams in new rows", async () => {
+    const props = baseProps();
+    const entries = Array.from({ length: 6 }, (_, index) =>
+      message(`Prompt ${index}`, { role: index % 2 === 0 ? "user" : "assistant" }, `m-${index}`),
+    );
+    const turn = (count: number) => entries.slice(0, count);
+    const timeline = (entries: Entry[], isWorking: boolean) => (
+      <MessagesTimeline {...props} isWorking={isWorking} timelineEntries={entries} />
+    );
+    await using screen = await renderElement(timeline(turn(4), false));
+    await vi.waitFor(() => expect(screen.text()).toContain("Prompt 2"));
+    const settled = new Map(userRowRenders);
+    expect(settled.get("entry-m-0")).toBeGreaterThan(0);
+
+    await screen.rerender(timeline(turn(4), true));
+    await screen.rerender(timeline(turn(5), true));
+    await screen.rerender(timeline(turn(6), true));
+    await vi.waitFor(() => expect(screen.text()).toContain("Prompt 5"));
+    await screen.rerender(timeline(turn(6), false));
+
+    expect(userRowRenders.get("entry-m-0")).toBe(settled.get("entry-m-0"));
+    expect(userRowRenders.get("entry-m-2")).toBe(settled.get("entry-m-2"));
+  });
+
+  it("tracks the minimap's current turn and end as the timeline scrolls", async () => {
+    const entries = Array.from({ length: 16 }, (_, index) => [
+      message(`Question ${index}\n\n${"line\n\n".repeat(20)}`, {}, `minimap-user-${index}`),
+      message(`Answer ${index}`, { role: "assistant" }, `minimap-assistant-${index}`),
+    ]).flat();
+    await using screen = await renderTimeline(entries);
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await vi.waitFor(() => {
+      expect(screen.button("Next turn")).toBeDisabled();
+      expect(screen.button("Previous turn")).not.toBeDisabled();
+    });
+
+    await act(() => {
+      viewport.scrollTop = 0;
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+    await vi.waitFor(() => {
+      expect(screen.button("Previous turn")).toBeDisabled();
+      expect(screen.button("Next turn")).not.toBeDisabled();
+    });
+  });
+
   it("settles when equally long messages have very different rendered heights", async () => {
     const props = baseProps();
     const tall = message("a\n\n".repeat(6000), { role: "assistant" }, "tall");
