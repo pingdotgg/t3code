@@ -104,8 +104,9 @@ const PRESET_LABELS = {
 
 /** Below this width the dock folds Fit into the camera preset menu so it never wraps. */
 const COMPACT_DOCK_MAX_WIDTH = 480;
-/** Narrower still, as beside an open file tree, Capture view keeps only its camera icon. */
-const NARROW_DOCK_MAX_WIDTH = 360;
+/** Narrower than the web's phone-width panel, as beside an open file tree, Capture view keeps
+ * only its camera icon. */
+const NARROW_DOCK_MAX_WIDTH = 340;
 const ORBIT_STEP = Math.PI / 12;
 /** A press that moves farther than this is an orbit, not a pin. */
 const CLICK_SLOP = 4;

@@ -343,7 +343,7 @@ describe("model notes", () => {
         expect(rect.right).toBeLessThanOrEqual(bounds.right);
       }
       // Only a roomy dock spells the action out.
-      expect(capture.element().textContent).toBe(width < 360 ? "" : "Capture view");
+      expect(capture.element().textContent).toBe(width < 340 ? "" : "Capture view");
     }
   });
 
