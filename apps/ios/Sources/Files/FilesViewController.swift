@@ -62,16 +62,32 @@ struct WorkspaceFiles {
             || path.dropFirst().hasPrefix(":/") || path.dropFirst().hasPrefix(":\\")
     }
 
-    @MainActor func open(path: String, line: Int?, resumeEdit: Bool = false, from source: UIViewController) {
+    fileprivate enum Destination {
+        case preview(String)
+        case reader(SourceFileViewController)
+    }
+
+    @MainActor fileprivate func destination(path: String, line: Int?, resumeEdit: Bool) -> Destination {
         let prefix = cwd + (cwd.hasSuffix("/") ? "" : "/")
         let relative = path.utf8.starts(with: prefix.utf8) ? String(path.dropFirst(prefix.count)) : path
         let ext = (relative as NSString).pathExtension.lowercased()
         if !resumeEdit, let type = UTType(filenameExtension: ext),
             [.image, .audiovisualContent, .pdf, .archive].contains(where: type.conforms(to:))
         {
-            AttachmentPreview.presentWorkspaceFile(relative, files: self, from: source)
-        } else {
-            let reader = SourceFileViewController(files: self, path: relative, line: line, resumeEdit: resumeEdit)
+            return .preview(relative)
+        }
+        return .reader(SourceFileViewController(files: self, path: relative, line: line, resumeEdit: resumeEdit))
+    }
+
+    @MainActor func open(path: String, line: Int?, resumeEdit: Bool = false, from source: UIViewController) {
+        open(destination(path: path, line: line, resumeEdit: resumeEdit), from: source)
+    }
+
+    @MainActor fileprivate func open(_ destination: Destination, from source: UIViewController) {
+        switch destination {
+        case .preview(let path):
+            AttachmentPreview.presentWorkspaceFile(path, files: self, from: source)
+        case .reader(let reader):
             source.navigationController?.pushViewController(reader, animated: true)
         }
     }
@@ -91,7 +107,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     private var editsRequest: Task<Void, Never>?
     private var unsaved: [String] = []
     private var emptyState: UIContentUnavailableConfiguration?
-    private var pendingPath: (String, Int?, Bool)?
+    private var pending: WorkspaceFiles.Destination?
     private var appeared = false
 
     convenience init(rpc: RPCClient, environment: SavedEnvironment, cwd: String) {
@@ -159,12 +175,19 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         refresh()
     }
 
+    func initialStack() -> [UIViewController] {
+        // A reader can start above Files. A modal preview needs Files on screen first.
+        guard case .reader(let reader) = pending else { return [self] }
+        pending = nil
+        return [self, reader]
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         appeared = true
-        if let (path, line, resumeEdit) = pendingPath {
-            pendingPath = nil
-            open(path: path, line: line, resumeEdit: resumeEdit)
+        if let pending {
+            self.pending = nil
+            files.open(pending, from: self)
         }
     }
 
@@ -361,10 +384,11 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
 
     func open(path: String, line: Int? = nil, resumeEdit: Bool = false) {
         guard files.environment.permissions.contains("filesystem:read") else { return }
+        let destination = files.destination(path: path, line: line, resumeEdit: resumeEdit)
         guard appeared, let source = navigationController?.topViewController, source.viewIfLoaded?.window != nil else {
-            pendingPath = (path, line, resumeEdit)
+            pending = destination
             return
         }
-        files.open(path: path, line: line, resumeEdit: resumeEdit, from: source)
+        files.open(destination, from: source)
     }
 }

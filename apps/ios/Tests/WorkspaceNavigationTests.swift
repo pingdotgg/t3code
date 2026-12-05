@@ -464,6 +464,10 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertNil(second.switchControl)
             workspace.closeInspector()
             try await focusSidebarSearch(workspace)
+            let primary = try XCTUnwrap(workspace.sidebar.navigationController)
+            XCTAssertFalse(primary.isNavigationBarHidden)
+            XCTAssertFalse(primary.navigationBar.isHidden)
+            XCTAssertNotNil(primary.navigationBar.window)
         }
     }
 

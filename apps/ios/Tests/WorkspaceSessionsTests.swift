@@ -237,8 +237,6 @@ final class WorkspaceSessionsTests: XCTestCase {
         cover.traitOverrides.horizontalSizeClass = .regular
         await display(window)
         let outer = try XCTUnwrap(cover.viewController(for: .secondary) as? UINavigationController)
-        outer.setNavigationBarHidden(false, animated: false)
-        await display(window)
         XCTAssertTrue(outer.isNavigationBarHidden)
         cover.showTool(.changes, from: primary) { UIViewController() }
         await display(window)

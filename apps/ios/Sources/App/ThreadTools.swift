@@ -62,7 +62,13 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         }
         if let selected, selected != action { saved[selected] = viewControllers }
         let previous = saved.removeValue(forKey: action)
-        let next = replacing ? [make()] : previous ?? [make()]
+        let next: [UIViewController]
+        if let previous, !replacing {
+            next = previous
+        } else {
+            let root = make()
+            next = (root as? FilesViewController)?.initialStack() ?? [root]
+        }
         selected = action
         if let root = next.first { configureNavigation(root) }
         updateButtons()

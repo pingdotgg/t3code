@@ -305,8 +305,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         wireSidebar()
         primaryNavigation.setViewControllers([sidebar], animated: false)
         setViewController(primaryNavigation, for: .primary)
-        setViewController(detailNavigation, for: .secondary)
         showPlaceholder()
+        setViewController(detailNavigation, for: .secondary)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -369,7 +369,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func splitViewController(_ svc: UISplitViewController, topColumnForCollapsingToProposedTopColumn proposed: Column) -> Column {
-        chat == nil && columns == nil ? .primary : .secondary
+        // UIKit moves the detail item into the sidebar stack during collapse.
+        // Let both bars participate, then hide the one above the paired panes.
+        if columns != nil { secondaryNavigation.setNavigationBarHidden(false, animated: false) }
+        return chat == nil && columns == nil ? .primary : .secondary
     }
 
     func splitViewController(_ svc: UISplitViewController, displayModeForExpandingToProposedDisplayMode proposed: DisplayMode) -> DisplayMode {
@@ -389,8 +392,17 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         sessions?.restorePairIfNeeded()
     }
 
-    func splitViewControllerDidCollapse(_ svc: UISplitViewController) { displayColumns() }
-    func splitViewControllerDidExpand(_ svc: UISplitViewController) { displayColumns() }
+    func splitViewControllerDidCollapse(_ svc: UISplitViewController) {
+        if columns != nil { secondaryNavigation.setNavigationBarHidden(true, animated: false) }
+        displayColumns()
+    }
+
+    func splitViewControllerDidExpand(_ svc: UISplitViewController) {
+        // The sidebar can inherit the hidden bar when UIKit separates the stacks.
+        primaryNavigation.setNavigationBarHidden(false, animated: false)
+        if columns != nil { secondaryNavigation.setNavigationBarHidden(true, animated: false) }
+        displayColumns()
+    }
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
         if let child = presentationController.presentedViewController as? WorkspaceController {
@@ -732,8 +744,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         columns = pair
         lastUsed = active
         updateSidebar()
-        secondaryNavigation.setNavigationBarHidden(true, animated: false)
         secondaryNavigation.setViewControllers([pair], animated: false)
+        secondaryNavigation.setNavigationBarHidden(true, animated: false)
         pair.main.setViewControllers(pages, animated: false)
         displayColumns()
         revealChat()
