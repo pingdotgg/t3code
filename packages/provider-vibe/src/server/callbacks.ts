@@ -1,5 +1,7 @@
 import type {
   OrchestrationV2UserInputQuestion,
+  ProviderApprovalOption,
+  ProviderRequestKind,
   ProviderUserInputAnswers,
 } from "@t3tools/contracts";
 
@@ -10,6 +12,14 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
 
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? value : undefined;
+
+const approvalChoices = new Map<string, ProviderApprovalOption>([
+  ["approve", { decision: "accept", label: "Allow once" }],
+  ["approve_for_session", { decision: "acceptForSession", label: "Allow for this session" }],
+  ["approve_permanently", { decision: "acceptAlways", label: "Always allow" }],
+  ["deny", { decision: "decline", label: "Deny" }],
+  ["cancel_turn", { decision: "cancel", label: "Cancel turn" }],
+]);
 
 export function refuseVibeCallback(params: unknown) {
   const callbackId = text(record(record(params)?.["callback"])?.["callbackId"]);
@@ -51,12 +61,37 @@ export function vibeCallback(params: unknown) {
   }
   const sessionId = text(callback?.["sessionId"]) ?? text(request?.["sessionId"]);
   const turnId = text(callback?.["turnId"]);
+  const effect = record(detail?.["effect"]);
+  const input = record(effect?.["input"]);
+  const command = text(input?.["command"]);
+  const filePath = text(input?.["filePath"]);
+  const approvalKind: ProviderRequestKind =
+    effect?.["kind"] === "shell"
+      ? "command"
+      : effect?.["kind"] === "file_read"
+        ? "file-read"
+        : effect?.["kind"] === "file_edit" || effect?.["kind"] === "file_write"
+          ? "file-change"
+          : "permission";
+  const display = record(effect?.["display"]);
+  const prompt = command ?? filePath ?? text(display?.["message"]) ?? text(effect?.["toolName"]);
+  const reason = text(detail?.["reason"]);
+  const choices = detail?.["choices"];
+  const options = Array.isArray(choices)
+    ? choices.flatMap((choice: unknown) => {
+        const option = typeof choice === "string" ? approvalChoices.get(choice) : undefined;
+        return option ? [option] : [];
+      })
+    : undefined;
   return {
     callbackId,
     ...(sessionId === undefined ? {} : { sessionId }),
     ...(turnId === undefined ? {} : { turnId }),
-    kind: kind === "user_input" ? ("user_input" as const) : ("permission" as const),
+    kind: kind === "user_input" ? ("user_input" as const) : approvalKind,
     questions,
+    ...(kind === "approval" && prompt !== undefined ? { prompt } : {}),
+    ...(kind === "approval" && reason !== undefined ? { reason } : {}),
+    ...(kind === "approval" && options !== undefined ? { options } : {}),
   };
 }
 

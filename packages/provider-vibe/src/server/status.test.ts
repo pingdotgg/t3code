@@ -67,4 +67,17 @@ describe("vibeTurnFailure", () => {
     expect(failure?.class).toBe("provider_error");
     expect(failure?.message).toBe("Vibe turn failed.");
   });
+
+  it("reports a dropped model connection without exposing the raw provider response", () => {
+    expect(
+      vibeTurnFailure({
+        code: "model_stream_failed",
+        message: "raw provider error",
+        details: { exceptionType: "RemoteProtocolError" },
+      }),
+    ).toMatchObject({
+      class: "transport_error",
+      message: "Vibe lost its connection to the model. Check the connection and try again.",
+    });
+  });
 });

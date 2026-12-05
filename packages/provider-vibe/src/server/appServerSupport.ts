@@ -111,6 +111,15 @@ export const DEFAULT_VIBE_MODEL = "mistral-medium-3.5";
 /** Mistral Vibe's application rate-limit code, outside the JSON-RPC reserved range. */
 export const MISTRAL_VIBE_RATE_LIMITED = -31001;
 
+export class VibeSignInRequiredError extends Schema.TaggedError<VibeSignInRequiredError>()(
+  "VibeSignInRequiredError",
+  {},
+) {
+  override get message(): string {
+    return "Sign in to Mistral Vibe on the T3 Code host, then try again.";
+  }
+}
+
 export class VibeModelUnavailableError extends Schema.TaggedError<VibeModelUnavailableError>()(
   "VibeModelUnavailableError",
   {

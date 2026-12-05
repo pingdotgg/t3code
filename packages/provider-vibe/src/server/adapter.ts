@@ -56,6 +56,7 @@ import {
   stripT3PromptInstructions,
   vibeMcpServers,
   VIBE_PROVIDER,
+  VibeSignInRequiredError,
   buildVibeSpawnInput,
   resolveVibeModelId,
   vibeAgentForRuntimeMode,
@@ -174,6 +175,7 @@ export interface VibeAdapterV2Options {
     client: VibeClient,
     getSessionId: () => string | undefined,
   ) => Effect.Effect<void, never, Scope.Scope>;
+  readonly onSessionAuthenticationRequired?: Effect.Effect<void>;
 }
 
 const decodeNativeSessionState = Schema.decodeUnknownOption(VibeAppServer.PublicSessionState);
@@ -224,7 +226,30 @@ function entryText(entry: unknown): string {
 
 /** `-31001` is Vibe's rate-limit code. */
 export function vibeTurnFailure(error: unknown): ReturnType<typeof makeProviderFailure> {
-  const code = asRecord(error)?.["code"];
+  const nativeError = asRecord(error);
+  const code = nativeError?.["code"];
+  const details = asRecord(nativeError?.["details"]);
+  if (code === "invalid_api_key" || details?.["apiErrorCode"] === "invalid_api_key") {
+    return makeProviderFailure({
+      message: new VibeSignInRequiredError().message,
+      class: "provider_error",
+      code: "invalid_api_key",
+    });
+  }
+  const exception = str(details?.["exceptionType"]);
+  if (
+    code === "model_stream_failed" &&
+    exception !== undefined &&
+    ["ConnectError", "ConnectTimeout", "ReadError", "ReadTimeout", "RemoteProtocolError"].includes(
+      exception,
+    )
+  ) {
+    return makeProviderFailure({
+      message: "Vibe lost its connection to the model. Check the connection and try again.",
+      class: "transport_error",
+      code,
+    });
+  }
   const rateLimited = code === MISTRAL_VIBE_RATE_LIMITED || code === "rate_limit";
   return makeProviderFailure({
     message: rateLimited ? "Vibe usage limit reached." : "Vibe turn failed.",
@@ -271,6 +296,7 @@ interface AdapterState {
       }
     | undefined;
   turnOrdinals: Map<string, number>;
+  childSessions: Set<string>;
   observedTurns: Map<
     string,
     { readonly turn: OrchestrationV2ProviderTurn; readonly run: RunIdentity | undefined }
@@ -294,8 +320,12 @@ interface AdapterState {
     RuntimeRequestId,
     {
       readonly callbackId: string;
+      readonly sessionId: string;
       readonly runtimeRequest: OrchestrationV2RuntimeRequest;
-      readonly turnItem?: Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>;
+      readonly turnItem: Extract<
+        OrchestrationV2TurnItem,
+        { type: "user_input_request" | "approval_request" }
+      >;
     }
   >;
 }
@@ -373,12 +403,56 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     const emit = (event: ProviderAdapter.ProviderAdapterV2Event) =>
       Effect.asVoid(PubSub.publish(events, event));
 
+    const cancelCallback = Effect.fnUntraced(function* (
+      requestId: RuntimeRequestId,
+      resolvedAt: DateTime.Utc,
+    ) {
+      const pending = state.callbackByRequest.get(requestId);
+      if (!pending) return;
+      state.callbackByRequest.delete(requestId);
+      yield* emit({
+        type: "turn_item.updated",
+        driver: VIBE_PROVIDER,
+        turnItem: {
+          ...pending.turnItem,
+          status: "cancelled",
+          completedAt: resolvedAt,
+          updatedAt: resolvedAt,
+        },
+      });
+      yield* emit({
+        type: "runtime_request.updated",
+        driver: VIBE_PROVIDER,
+        threadId: input.threadId,
+        runtimeRequest: { ...pending.runtimeRequest, status: "cancelled", resolvedAt },
+      });
+    });
+
     const projectHistoryEntry = Effect.fn("VibeAdapterV2.projectHistoryEntry")(function* (
       entry: Record<string, unknown>,
       nativeItemId: string,
       threadId: ThreadId,
     ) {
       if (!state.thread) return;
+      if (entry["type"] === "callback") {
+        const status = asRecord(entry["state"])?.["status"];
+        if (status === "expired" || status === "cancelled") {
+          const callbackId = entry["callbackId"];
+          for (const [requestId, pending] of state.callbackByRequest) {
+            if (
+              pending.callbackId === callbackId &&
+              (entry["sessionId"] === undefined || entry["sessionId"] === pending.sessionId)
+            ) {
+              yield* cancelCallback(
+                requestId,
+                entryTime(entry, "updatedAt") ?? (yield* DateTime.now),
+              );
+              break;
+            }
+          }
+        }
+        return;
+      }
       const nativeTurnId = str(entry["turnId"]);
       const observed =
         nativeTurnId === undefined ? undefined : state.observedTurns.get(nativeTurnId);
@@ -492,6 +566,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       thread: undefined,
       activeTurn: undefined,
       turnOrdinals: new Map(),
+      childSessions: new Set(),
       observedTurns: new Map(),
       startingRun: undefined,
       adoptingThread: undefined,
@@ -527,15 +602,30 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       const record = asRecord(params) ?? {};
       const notificationSessionId = str(record["sessionId"]);
       const currentSessionId = sessionIdOf();
+      const childSession =
+        notificationSessionId !== undefined && state.childSessions.has(notificationSessionId);
       if (
         notificationSessionId !== undefined &&
         currentSessionId !== undefined &&
         notificationSessionId !== currentSessionId
       ) {
+        const entryId = str(record["entryId"]);
+        const entry =
+          method === "history/entryAdded"
+            ? asRecord(record["entry"])
+            : method === "history/entryUpdated" && entryId
+              ? state.entries.get(entryId)
+              : undefined;
+        if (!childSession || entry?.["type"] !== "callback") return;
+      }
+      if (method === "session/childSessionUpdated") {
+        const childId = str(asRecord(record["childSession"])?.["id"]);
+        if (childId && notificationSessionId === currentSessionId) state.childSessions.add(childId);
         return;
       }
       const eventId = record["eventId"];
       if (
+        !childSession &&
         typeof eventId === "number" &&
         state.historyWatermark &&
         eventId <= state.historyWatermark.eventId
@@ -650,19 +740,9 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         });
         for (const [requestId, { runtimeRequest }] of state.callbackByRequest) {
           if (runtimeRequest.providerTurnId !== providerTurnId) continue;
-          state.callbackByRequest.delete(requestId);
           // The ingestor cancels questions and their timeline cards together.
-          if (runtimeRequest.kind === "user_input") continue;
-          yield* emit({
-            type: "runtime_request.updated",
-            driver: VIBE_PROVIDER,
-            threadId: input.threadId,
-            runtimeRequest: {
-              ...runtimeRequest,
-              status: "cancelled",
-              resolvedAt: yield* DateTime.now,
-            },
-          });
+          if (runtimeRequest.kind === "user_input") state.callbackByRequest.delete(requestId);
+          else yield* cancelCallback(requestId, completedAt);
         }
         state.activeTurn = undefined;
         yield* updateThread({ status: "idle" });
@@ -755,12 +835,20 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     const projectCallback = Effect.fn("VibeAdapterV2.projectCallback")(function* (
       callback: NonNullable<ReturnType<typeof vibeCallback>>,
     ) {
-      const { callbackId, kind, questions, sessionId, turnId } = callback;
-      if (sessionId !== undefined && sessionId !== sessionIdOf()) return false;
+      const { callbackId, kind, questions, sessionId, turnId, prompt, reason, options } = callback;
+      const rootSessionId = sessionIdOf();
+      const nativeSessionId = sessionId ?? rootSessionId;
+      if (!nativeSessionId) return false;
       const turn = state.activeTurn;
-      if (turnId !== undefined && turnId !== turn?.nativeTurnId) return false;
+      if (nativeSessionId === rootSessionId) {
+        if (turnId !== undefined && turnId !== turn?.nativeTurnId) return false;
+      } else if (!turn || !state.childSessions.has(nativeSessionId)) {
+        return false;
+      }
       if (
-        [...state.callbackByRequest.values()].some((request) => request.callbackId === callbackId)
+        [...state.callbackByRequest.values()].some(
+          (request) => request.callbackId === callbackId && request.sessionId === nativeSessionId,
+        )
       ) {
         return true;
       }
@@ -773,31 +861,42 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         .pipe(Effect.orElseSucceed(() => undefined));
       if (requestId === undefined) return false;
       const createdAt = yield* DateTime.now;
-      const turnItem: Extract<OrchestrationV2TurnItem, { type: "user_input_request" }> | undefined =
+      const itemBase = {
+        threadId: input.threadId,
+        runId: turn?.run?.runId ?? null,
+        nodeId: turn?.providerTurn.nodeId ?? null,
+        providerThreadId: state.thread?.id ?? null,
+        providerTurnId: turn?.providerTurn.id ?? null,
+        nativeItemRef: nativeRef(callbackId),
+        parentItemId: null,
+        ordinal: 0,
+        status: "waiting" as const,
+        title: null,
+        startedAt: createdAt,
+        completedAt: null,
+        updatedAt: createdAt,
+        requestId,
+      };
+      const turnItem: OrchestrationV2TurnItem =
         kind === "user_input"
           ? {
+              ...itemBase,
               id: idAllocator.derive.turnItemFromProviderItem({
                 driver: VIBE_PROVIDER,
                 nativeItemId: callbackId,
               }),
-              threadId: input.threadId,
-              runId: turn?.run?.runId ?? null,
-              nodeId: turn?.providerTurn.nodeId ?? null,
-              providerThreadId: state.thread?.id ?? null,
-              providerTurnId: turn?.providerTurn.id ?? null,
-              nativeItemRef: nativeRef(callbackId),
-              parentItemId: null,
-              ordinal: 0,
-              status: "waiting",
-              title: null,
-              startedAt: createdAt,
-              completedAt: null,
-              updatedAt: createdAt,
               type: "user_input_request",
-              requestId,
               questions,
             }
-          : undefined;
+          : {
+              ...itemBase,
+              id: idAllocator.derive.approvalTurnItem({ requestId }),
+              type: "approval_request",
+              requestKind: kind,
+              ...(prompt === undefined ? {} : { prompt }),
+              ...(reason === undefined ? {} : { reason }),
+              ...(options === undefined ? {} : { options }),
+            };
       const runtimeRequest: OrchestrationV2RuntimeRequest = {
         id: requestId,
         nodeId: turn?.providerTurn.nodeId ?? NodeId.make(`vibe-request-${requestId}`),
@@ -811,10 +910,11 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       };
       state.callbackByRequest.set(requestId, {
         callbackId,
+        sessionId: nativeSessionId,
         runtimeRequest,
-        ...(turnItem ? { turnItem } : {}),
+        turnItem,
       });
-      if (turnItem) yield* emit({ type: "turn_item.updated", driver: VIBE_PROVIDER, turnItem });
+      yield* emit({ type: "turn_item.updated", driver: VIBE_PROVIDER, turnItem });
       yield* emit({
         type: "runtime_request.updated",
         driver: VIBE_PROVIDER,
@@ -887,6 +987,21 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           return yield* outsideWorkspace();
         }
         if (method === "clientTool/readTextFile") {
+          const line = record["line"] ?? 1;
+          const limit = record["limit"];
+          if (
+            typeof line !== "number" ||
+            !Number.isSafeInteger(line) ||
+            line < 1 ||
+            (limit != null &&
+              (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1))
+          ) {
+            return yield* new VibeAppServerError.VibeAppServerRequestError({
+              method,
+              code: "invalid_params",
+              detail: "line and limit must be positive integers.",
+            });
+          }
           const content = yield* fileSystem.readFileString(resolved).pipe(
             Effect.mapError(
               (cause) =>
@@ -898,7 +1013,10 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
                 }),
             ),
           );
-          return { content };
+          if (line === 1 && limit == null) return { content };
+          const firstIndex = line - 1;
+          const endIndex = limit == null ? undefined : firstIndex + limit;
+          return { content: content.split(/\r?\n/).slice(firstIndex, endIndex).join("\n") };
         }
         const content = record["content"];
         if (typeof content !== "string") {
@@ -1181,6 +1299,11 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           });
       const started = yield* open.pipe(
         Effect.tapError((cause) =>
+          cause._tag === "VibeAppServerRequestError" && cause.code === "unauthorized"
+            ? (options.onSessionAuthenticationRequired ?? Effect.void)
+            : Effect.void,
+        ),
+        Effect.tapError((cause) =>
           Effect.sync(() => {
             if (cause._tag !== "VibeAppServerRequestError" || cause.code === "terminated") {
               const previousSessionId =
@@ -1193,7 +1316,13 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             }
           }),
         ),
-        Effect.mapError(protocolError),
+        Effect.mapError((cause) =>
+          protocolError(
+            cause._tag === "VibeAppServerRequestError" && cause.code === "unauthorized"
+              ? new VibeSignInRequiredError()
+              : cause,
+          ),
+        ),
       );
       attached.attachedSessionId = undefined;
       const nativeThreadId = started.state.session.id;
@@ -1213,7 +1342,12 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       if (!sameNativeSession) {
         state.activeTurn = undefined;
         state.observedTurns.clear();
+        state.childSessions.clear();
         state.deferredTerminal = undefined;
+      }
+      for (const child of started.state.childSessions ?? []) {
+        const childId = str(asRecord(child)?.["id"]);
+        if (childId) state.childSessions.add(childId);
       }
       const thread: OrchestrationV2ProviderThread = {
         ...(ensureInput.existingProviderThread ?? {
@@ -1566,17 +1700,27 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             detail: "The Vibe runtime request is no longer pending.",
           });
         }
-        const { callbackId, runtimeRequest } = pending;
+        const { callbackId, sessionId, runtimeRequest } = pending;
         const requestKind = runtimeRequest.kind;
         // An answer-only response (no decision) on a user_input callback must still deliver the
         // answers; defaulting to cancel here would discard them.
         const decision =
           responseInput.decision ?? (requestKind === "user_input" ? undefined : "cancel");
+        if (
+          pending.turnItem.type === "approval_request" &&
+          pending.turnItem.options !== undefined &&
+          !pending.turnItem.options.some((option) => option.decision === decision)
+        ) {
+          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+            driver: VIBE_PROVIDER,
+            detail: "Vibe did not offer this approval response.",
+          });
+        }
         // vibe-app-server CallbackOutput contract: approvals and user input have distinct envelopes.
         const output =
           requestKind === "user_input"
             ? vibeQuestionResult(
-                pending.turnItem?.questions ?? [],
+                pending.turnItem.type === "user_input_request" ? pending.turnItem.questions : [],
                 responseInput.answers ?? {},
                 decision === "cancel",
               )
@@ -1599,24 +1743,22 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         yield* Effect.gen(function* () {
           yield* connection.client
             .callbackResult({
-              sessionId: nativeSessionId,
+              sessionId,
               callbackId,
               result: output,
             })
             .pipe(Effect.timeout("15 seconds"), Effect.mapError(protocolError));
           const resolvedAt = yield* DateTime.now;
-          if (pending.turnItem) {
-            yield* emit({
-              type: "turn_item.updated",
-              driver: VIBE_PROVIDER,
-              turnItem: {
-                ...pending.turnItem,
-                status: decision === "cancel" ? "cancelled" : "completed",
-                completedAt: resolvedAt,
-                updatedAt: resolvedAt,
-              },
-            });
-          }
+          yield* emit({
+            type: "turn_item.updated",
+            driver: VIBE_PROVIDER,
+            turnItem: {
+              ...pending.turnItem,
+              status: decision === "cancel" ? "cancelled" : "completed",
+              completedAt: resolvedAt,
+              updatedAt: resolvedAt,
+            },
+          });
           yield* emit({
             type: "runtime_request.updated",
             driver: VIBE_PROVIDER,

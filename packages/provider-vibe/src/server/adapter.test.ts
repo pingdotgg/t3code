@@ -24,6 +24,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as FileSystem from "effect/FileSystem";
 import * as TestClock from "effect/testing/TestClock";
@@ -328,10 +329,13 @@ describe("Vibe adapter against an in-memory app-server", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const methods: string[] = [];
+        let configFails = true;
         const { spawner } = yield* fakeVibeProcess((method) => {
           methods.push(method);
           if (method === "config/read") {
-            return { error: { code: "internal_error", message: "Configuration unavailable" } };
+            return configFails
+              ? { error: { code: "internal_error", message: "Configuration unavailable" } }
+              : { result: { config: {} } };
           }
           return undefined;
         });
@@ -353,10 +357,16 @@ describe("Vibe adapter against an in-memory app-server", () => {
         expect(status).toMatchObject({
           installed: true,
           version: "3.1.0",
-          status: "ready",
+          status: "warning",
           auth: { status: "unknown" },
           showInteractionModeToggle: false,
         });
+        configFails = false;
+        const healthy = yield* checkVibeProviderStatus(settings, {}, process.cwd()).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        expect(healthy).toMatchObject({ status: "ready", auth: { status: "unknown" } });
+        expect(methods).toEqual(["initialize", "config/read", "initialize", "config/read"]);
       }),
     ),
   );
@@ -365,11 +375,16 @@ describe("Vibe adapter against an in-memory app-server", () => {
     Effect.scoped(
       Effect.gen(function* () {
         let usage: number | undefined = 25;
+        let accountResponse: "unavailable" | "no-budget" | undefined;
+        let signInRequired = true;
         const accountReads: unknown[] = [];
         let sessionStarts = 0;
         let configReads = 0;
         const { spawner } = yield* fakeVibeProcess((method, params) => {
-          if (method === "session/start") sessionStarts++;
+          if (method === "session/start") {
+            if (signInRequired) return { error: { code: "unauthorized", message: "Missing key" } };
+            sessionStarts++;
+          }
           if (method === "config/read") {
             configReads++;
             return { result: { config: {} } };
@@ -377,6 +392,12 @@ describe("Vibe adapter against an in-memory app-server", () => {
           if (method === "session/history/list") return { result: { items: [] } };
           if (method === "account/read") {
             accountReads.push(params["sessionId"]);
+            if (accountResponse === "unavailable") {
+              return { result: { account: { status: "unavailable" } } };
+            }
+            if (accountResponse === "no-budget") {
+              return { result: { account: { status: "ready", budget: null } } };
+            }
             return usage === undefined
               ? { error: { code: "internal_error", message: "Account temporarily unavailable" } }
               : { result: { account: { status: "ready", budget: { usagePercentage: usage } } } };
@@ -429,13 +450,25 @@ describe("Vibe adapter against an in-memory app-server", () => {
                 Stream.runHead,
                 Effect.forkScoped({ startImmediately: true }),
               );
-            const firstSample = yield* awaitUsage(25);
+            const signedOutSnapshot = yield* snapshot.streamChanges.pipe(
+              Stream.filter((provider) => provider.auth.status === "unauthenticated"),
+              Stream.runHead,
+              Effect.forkScoped({ startImmediately: true }),
+            );
             const runtime = yield* orchestrationAdapter!.openSession({
               threadId,
               providerSessionId: ProviderSessionId.make("session"),
               modelSelection,
               runtimePolicy,
             });
+            const rejected = yield* Effect.flip(
+              runtime.ensureThread({ threadId, modelSelection, runtimePolicy }),
+            );
+            expect(knownProviderFailureMessage(rejected)).toContain("Sign in to Mistral Vibe");
+            expect(Option.isSome(yield* Fiber.join(signedOutSnapshot))).toBe(true);
+
+            signInRequired = false;
+            const firstSample = yield* awaitUsage(25);
             const providerThread = yield* runtime.ensureThread({
               threadId,
               modelSelection,
@@ -461,6 +494,12 @@ describe("Vibe adapter against an in-memory app-server", () => {
             usage = undefined;
             yield* snapshot.refreshUsage!;
             expect(yield* readUsage).toBe(55);
+            for (const response of ["unavailable", "no-budget"] as const) {
+              accountResponse = response;
+              yield* snapshot.refreshUsage!;
+              expect(yield* readUsage).toBe(55);
+              expect((yield* snapshot.getSnapshot).auth.status).toBe("authenticated");
+            }
           }),
         );
         const readsBeforeRefresh = accountReads.length;
@@ -1120,13 +1159,24 @@ describe("Vibe adapter against an in-memory app-server", () => {
     ),
   );
 
-  it.effect("cancels a turn's pending approval when Vibe interrupts the turn", () =>
+  it.effect.each(["interrupt", "expiry"] as const)("cancels a Vibe approval on %s", (mode) =>
     Effect.scoped(
       Effect.gen(function* () {
         const vibe = yield* openFakeVibe();
         const turn = { id: "interrupted-turn" };
         yield* vibe.notify("turn/started", { turn });
         yield* vibe.takeEvent("provider_turn.updated");
+        if (mode === "expiry") {
+          yield* vibe.notify("history/entryAdded", {
+            entry: {
+              id: "approval-entry",
+              callbackId: "approval",
+              turnId: turn.id,
+              type: "callback",
+              state: { status: "open" },
+            },
+          });
+        }
         yield* vibe.send({
           jsonrpc: "2.0",
           id: 100,
@@ -1136,18 +1186,61 @@ describe("Vibe adapter against an in-memory app-server", () => {
             callback: {
               callbackId: "approval",
               turnId: turn.id,
-              detail: { kind: "approval" },
+              detail: {
+                kind: "approval",
+                effect: {
+                  kind: "shell",
+                  toolName: "bash",
+                  input: { command: "git status --short" },
+                },
+                reason: "Confirm the command before running it.",
+                choices: ["approve", "deny"],
+              },
             },
           },
         });
+        const approvalEvent = yield* vibe.takeNextEvent;
+        expect(approvalEvent).toMatchObject({
+          type: "turn_item.updated",
+          turnItem: {
+            type: "approval_request",
+            requestKind: "command",
+            prompt: "git status --short",
+            reason: "Confirm the command before running it.",
+            options: [{ decision: "accept" }, { decision: "decline" }],
+            status: "waiting",
+          },
+        });
+        if (approvalEvent.type !== "turn_item.updated") throw new Error("Missing approval item");
+        const { turnItem } = approvalEvent;
         const { runtimeRequest } = yield* vibe.takeEvent("runtime_request.updated");
-        yield* vibe.notify("turn/interrupted", { turn });
-        yield* vibe.takeEvent("provider_turn.updated");
+        expect(turnItem).toMatchObject({ requestId: runtimeRequest.id });
+        expect(runtimeRequest.kind).toBe("command");
+        const invalid = yield* Effect.flip(
+          vibe.runtime.respondToRuntimeRequest({
+            requestId: runtimeRequest.id,
+            decision: "acceptForSession",
+          }),
+        );
+        expect(invalid).toMatchObject({ detail: "Vibe did not offer this approval response." });
+        if (mode === "interrupt") {
+          yield* vibe.notify("turn/interrupted", { turn });
+          yield* vibe.takeEvent("provider_turn.updated");
+        } else {
+          yield* vibe.notify("history/entryUpdated", {
+            entryId: "approval-entry",
+            patch: [{ op: "replace", path: "/state", value: { status: "expired" } }],
+          });
+        }
+        expect(yield* vibe.takeNextEvent).toMatchObject({
+          type: "turn_item.updated",
+          turnItem: { id: turnItem.id, status: "cancelled" },
+        });
         expect(yield* vibe.takeNextEvent).toMatchObject({
           type: "runtime_request.updated",
           runtimeRequest: { id: runtimeRequest.id, status: "cancelled" },
         });
-        yield* vibe.takeEvent("turn.terminal");
+        if (mode === "interrupt") yield* vibe.takeEvent("turn.terminal");
         const error = yield* Effect.flip(
           vibe.runtime.respondToRuntimeRequest({
             requestId: runtimeRequest.id,
@@ -1155,6 +1248,72 @@ describe("Vibe adapter against an in-memory app-server", () => {
           }),
         );
         expect(error).toMatchObject({ detail: "The Vibe runtime request is no longer pending." });
+      }).pipe(Effect.provide(layerTest)),
+    ),
+  );
+
+  it.effect("answers a registered child session's approval through that session", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const vibe = yield* openFakeVibe();
+        yield* vibe.notify("turn/started", { turn: { id: "parent-turn" } });
+        const { providerTurn } = yield* vibe.takeEvent("provider_turn.updated");
+        yield* vibe.notify("session/childSessionUpdated", {
+          childSession: { id: "child-session" },
+        });
+        yield* vibe.send({
+          jsonrpc: "2.0",
+          id: 100,
+          method: "callback/call",
+          params: {
+            callback: {
+              callbackId: "child-approval",
+              sessionId: "child-session",
+              turnId: "child-turn",
+              detail: { kind: "approval" },
+            },
+          },
+        });
+        expect((yield* Queue.take(vibe.responses))["result"]).toEqual({
+          callbackId: "child-approval",
+          accepted: true,
+        });
+        const { runtimeRequest } = yield* vibe.takeEvent("runtime_request.updated");
+        expect(runtimeRequest.providerTurnId).toBe(providerTurn.id);
+        yield* vibe.runtime.respondToRuntimeRequest({
+          requestId: runtimeRequest.id,
+          decision: "accept",
+        });
+        expect(yield* vibe.takeRequest("callback/result")).toMatchObject({
+          sessionId: "child-session",
+          result: { callbackId: "child-approval" },
+        });
+      }).pipe(Effect.provide(layerTest)),
+    ),
+  );
+
+  it.effect("returns the requested line range to Vibe's file reader", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const host = yield* ProviderHost.ProviderHost;
+        const fs = yield* FileSystem.FileSystem;
+        const fixture = yield* fs.makeTempFileScoped({ directory: host.paths.baseDir });
+        yield* fs.writeFileString(fixture, "one\ntwo\nthree\nfour\n");
+        const { send, responses } = yield* openFakeVibe().pipe(
+          Effect.provideService(ProviderHost.ProviderHost, {
+            ...host,
+            paths: { ...host.paths, cwd: host.paths.baseDir },
+          }),
+        );
+        yield* send({
+          jsonrpc: "2.0",
+          id: 100,
+          method: "clientTool/readTextFile",
+          params: { sessionId: "native-session", path: fixture, line: 2, limit: 2 },
+        });
+        expect(yield* Queue.take(responses)).toMatchObject({
+          result: { content: "two\nthree" },
+        });
       }).pipe(Effect.provide(layerTest)),
     ),
   );

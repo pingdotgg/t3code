@@ -300,7 +300,7 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
       installed: probe.installed,
       version: probe.version,
       // Only a live session can check sign-in. Keep Vibe selectable so it can open that session.
-      status: probe.installed ? "ready" : "error",
+      status: !probe.installed ? "error" : probe.message ? "warning" : "ready",
       auth: probe.auth,
       ...(probe.message ? { message: probe.message } : {}),
       ...(probe.usageLimits ? { usageLimits: probe.usageLimits } : {}),

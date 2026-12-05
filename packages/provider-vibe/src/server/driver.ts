@@ -128,6 +128,7 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
     );
 
     const account = yield* Ref.make<VibeAccountStatus | undefined>(undefined);
+    const providerScope = yield* Effect.scope;
     const attachedSessions = new Map<VibeAppServerClient["Service"], () => string | undefined>();
     const accountReadLock = yield* Semaphore.make(1);
     const readLiveAccount = Effect.fn("VibeDriver.readLiveAccount")(function* () {
@@ -138,12 +139,22 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
           Effect.timeoutOption("5 seconds"),
           Effect.orElseSucceed(() => undefined),
         );
-        if (status?._tag !== "Some") return undefined;
+        if (status?._tag !== "Some" || status.value.auth.status === "unknown") continue;
         if (attachedSessions.get(client) !== getSessionId || getSessionId() !== sessionId) {
           return undefined;
         }
-        yield* Ref.set(account, status.value);
-        return status.value;
+        const previous = yield* Ref.get(account);
+        const keepAllowance =
+          status.value.auth.status === "authenticated" &&
+          status.value.usageLimits?.unavailable?.reason === "unsupported" &&
+          previous?.auth.status === "authenticated" &&
+          previous.auth.label === status.value.auth.label &&
+          (previous.usageLimits?.windows.length ?? 0) > 0;
+        const sample = keepAllowance
+          ? { ...status.value, usageLimits: previous?.usageLimits }
+          : status.value;
+        yield* Ref.set(account, sample);
+        return sample;
       }
       return undefined;
     }, accountReadLock.withPermits(1));
@@ -201,6 +212,10 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       instanceId,
       settings: effectiveConfig,
       environment: processEnv,
+      onSessionAuthenticationRequired: Ref.set(account, {
+        auth: { status: "unauthenticated", type: "vibe", label: "Vibe" },
+        usageLimits: undefined,
+      }).pipe(Effect.andThen(snapshot.refresh.pipe(Effect.forkIn(providerScope))), Effect.asVoid),
       onSessionAttached: Effect.fn("VibeDriver.onSessionAttached")(
         function* (client, getSessionId) {
           if (attachedSessions.has(client)) {

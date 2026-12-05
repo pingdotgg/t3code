@@ -251,40 +251,40 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
     ) {
       const id = nextId++;
       const deferred = yield* Deferred.make<unknown, VibeError.VibeAppServerRequestError>();
-      pending.set(id, deferred);
-      yield* enqueueOutgoing({
-        jsonrpc: "2.0",
-        id,
-        method,
-        ...(params !== undefined ? { params } : {}),
-      });
       // Race the response against termination so a dead server cannot suspend callers forever.
-      const result = yield* Effect.mapError(
-        Effect.raceFirst(
-          Deferred.await(deferred),
-          Deferred.await(termination).pipe(
-            Effect.mapError(
-              (error) =>
-                new VibeError.VibeAppServerRequestError({
-                  method,
-                  code: "terminated",
-                  detail: error.message,
-                }),
+      return yield* Effect.gen(function* () {
+        pending.set(id, deferred);
+        yield* enqueueOutgoing({
+          jsonrpc: "2.0",
+          id,
+          method,
+          ...(params !== undefined ? { params } : {}),
+        });
+        return yield* Effect.mapError(
+          Effect.raceFirst(
+            Deferred.await(deferred),
+            Deferred.await(termination).pipe(
+              Effect.mapError(
+                (error) =>
+                  new VibeError.VibeAppServerRequestError({
+                    method,
+                    code: "terminated",
+                    detail: error.message,
+                  }),
+              ),
             ),
           ),
-        ),
-        (error) =>
-          error.method.length === 0
-            ? new VibeError.VibeAppServerRequestError({
-                method,
-                code: error.code,
-                detail: error.detail,
-                ...(error.data !== undefined ? { data: error.data } : {}),
-              })
-            : error,
-      );
-      pending.delete(id);
-      return result;
+          (error) =>
+            error.method.length === 0
+              ? new VibeError.VibeAppServerRequestError({
+                  method,
+                  code: error.code,
+                  detail: error.detail,
+                  ...(error.data !== undefined ? { data: error.data } : {}),
+                })
+              : error,
+        );
+      }).pipe(Effect.ensuring(Effect.sync(() => void pending.delete(id))));
     });
 
     const notify = (method: string, params?: unknown) =>
