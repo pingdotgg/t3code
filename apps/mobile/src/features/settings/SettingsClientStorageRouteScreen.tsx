@@ -10,6 +10,7 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import {
@@ -20,6 +21,8 @@ import {
 import { useServerConfigs } from "../../state/entities";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { composerDraftsAtom, composerDraftsLoadedAtom } from "../../state/use-composer-drafts";
+import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { formatBytes } from "../../lib/formatBytes";
@@ -27,6 +30,11 @@ import { formatBytes } from "../../lib/formatBytes";
 export function SettingsClientStorageRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const draftsLoaded = useAtomValue(composerDraftsLoadedAtom);
+  const drafts = useAtomValue(composerDraftsAtom);
+  const draftCount = Object.values(drafts).filter(
+    (draft) => draft.text.trim().length > 0 || draft.attachments.length > 0,
+  ).length;
   const summaryResult = useAtomValue(clientCacheSummaryAtom);
   const clearResult = useAtomValue(clearClientCacheAtom);
   const clearCache = useAtomSet(clearClientCacheAtom);
@@ -73,7 +81,7 @@ export function SettingsClientStorageRouteScreen() {
   };
 
   return (
-    <SettingsScreen title={gt("Client Storage")}>
+    <SettingsScreen title={gt("Data & Storage")}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -81,6 +89,18 @@ export function SettingsClientStorageRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        <SettingsSection title={gt("Conversations")}>
+          <SettingsRow icon="archivebox" label={gt("Archive")} target="SettingsArchive" />
+          {draftsLoaded ? (
+            <View className="border-t border-border-subtle">
+              <ListRowLayout
+                icon="text.bubble"
+                label={gt("Unsent drafts")}
+                detail={String(draftCount)}
+              />
+            </View>
+          ) : null}
+        </SettingsSection>
         <SettingsSection title={gt("Environment caches")}>
           {AsyncResult.isFailure(summaryResult) ? (
             <View className="items-center gap-2 px-6 py-8">

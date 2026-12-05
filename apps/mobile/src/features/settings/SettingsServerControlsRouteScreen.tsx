@@ -46,10 +46,11 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 
-type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
+type SettingsPage = "threads" | "permissions" | "source-control" | "worktrees" | "maintenance";
 
 const PAGE_TITLES: Record<SettingsPage, string> = {
   threads: msg("Threads", { $context: "settings page title" }),
+  permissions: msg("Permissions"),
   "source-control": msg("Source control & issues"),
   worktrees: msg("Worktrees"),
   maintenance: msg("Maintenance"),
@@ -64,6 +65,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
   ],
+  permissions: ["defaultRuntimeMode"],
   "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
   worktrees: [
     "newWorktreesStartFromOrigin",
@@ -169,6 +171,10 @@ function planServerSettingsWrites(
 
 export function SettingsThreadsRouteScreen() {
   return <ServerSettingsDetail page="threads" />;
+}
+
+export function SettingsPermissionsRouteScreen() {
+  return <ServerSettingsDetail page="permissions" />;
 }
 
 export function SettingsEnvironmentSourceControlRouteScreen() {
@@ -293,6 +299,30 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         key as (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number],
       ));
 
+  const permissionsSection = (
+    <SettingsSection
+      title={gt("Default permissions")}
+      footer={managed("defaultRuntimeMode")}
+      trailing={
+        pendingWrites === 0 && uniform("defaultRuntimeMode") === null ? (
+          <MixedValuesLabel projectSelected={projectSelected} />
+        ) : null
+      }
+    >
+      {runtimeModeChoices.map((choice, index) => (
+        <SettingsChoiceRow
+          key={choice.mode}
+          label={m(choice.label)}
+          description={choice.disabledReason ?? m(choice.description)}
+          selected={uniform("defaultRuntimeMode") === choice.mode}
+          separated={index > 0}
+          disabled={disabledFor("defaultRuntimeMode") || choice.disabledReason !== undefined}
+          onPress={() => write({ defaultRuntimeMode: choice.mode })}
+        />
+      ))}
+    </SettingsSection>
+  );
+
   return (
     <SettingsScreen title={m(PAGE_TITLES[props.page])} menus={[environmentMenu]}>
       <ScrollView
@@ -322,6 +352,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 onClear={clearProjectOverrides}
               />
             ) : null}
+            {props.page === "permissions" ? permissionsSection : null}
             {props.page === "threads" ? (
               <>
                 <SettingsSection
@@ -350,29 +381,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   ))}
                 </SettingsSection>
-                <SettingsSection
-                  title={gt("Default permissions")}
-                  footer={managed("defaultRuntimeMode")}
-                  trailing={
-                    pendingWrites === 0 && uniform("defaultRuntimeMode") === null ? (
-                      <MixedValuesLabel projectSelected={projectSelected} />
-                    ) : null
-                  }
-                >
-                  {runtimeModeChoices.map((choice, index) => (
-                    <SettingsChoiceRow
-                      key={choice.mode}
-                      label={m(choice.label)}
-                      description={choice.disabledReason ?? m(choice.description)}
-                      selected={uniform("defaultRuntimeMode") === choice.mode}
-                      separated={index > 0}
-                      disabled={
-                        disabledFor("defaultRuntimeMode") || choice.disabledReason !== undefined
-                      }
-                      onPress={() => write({ defaultRuntimeMode: choice.mode })}
-                    />
-                  ))}
-                </SettingsSection>
+                {permissionsSection}
                 <SettingsSection
                   title={gt("Response streaming")}
                   footer={managed("responseStreamingMode")}

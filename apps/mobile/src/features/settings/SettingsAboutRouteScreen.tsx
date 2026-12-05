@@ -57,7 +57,7 @@ function AppSettingsSection() {
   // Match app.config.ts's production fallback to avoid mislabeling builds as development.
   const variant = (Constants.expoConfig?.extra?.appVariant as string | undefined) ?? "production";
   const variantLabel = variant === "production" ? "" : capitalize(variant);
-  // EAS assigns build numbers remotely; only the installed binary knows its own.
+  // The installed binary carries the release build number.
   const build = Application.nativeBuildVersion;
   const versionWithBuild = build ? `${version} (${build})` : version;
   const versionLabel = variantLabel ? `${versionWithBuild} · ${variantLabel}` : versionWithBuild;
@@ -129,18 +129,6 @@ function AppSettingsSection() {
 
   return (
     <SettingsSection title={gt("App", { $context: "settings section about this mobile app" })}>
-      <SettingsRow
-        icon="internaldrive"
-        label={gt("Client Storage")}
-        target="SettingsClientStorage"
-      />
-      <SettingsRow icon="stethoscope" label={gt("Diagnostics")} target="SettingsDiagnostics" />
-      <SettingsRow
-        icon="doc.on.doc"
-        label={gt("Open source licenses")}
-        target="SettingsOpenSourceLicenses"
-      />
-      <SettingsRow icon="doc.text" label={gt("Legal")} fullScreenTarget="SettingsLegal" />
       {updateCheckAvailable ? (
         <Pressable
           accessibilityLabel={gt("Version {version}", { version: versionLabel })}
@@ -153,6 +141,12 @@ function AppSettingsSection() {
       ) : (
         versionRow
       )}
+      <SettingsRow
+        icon="doc.on.doc"
+        label={gt("Open source licenses")}
+        target="SettingsOpenSourceLicenses"
+      />
+      <SettingsRow icon="doc.text" label={gt("Legal")} fullScreenTarget="SettingsLegal" />
     </SettingsSection>
   );
 }

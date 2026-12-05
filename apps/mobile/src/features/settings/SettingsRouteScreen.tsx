@@ -133,12 +133,6 @@ function ConfiguredSettingsRouteScreen() {
           onPress: () => navigation.navigate("SettingsAuth"),
         },
         environmentsRow(gt("Environments"), Object.keys(savedConnectionsById).length),
-        {
-          id: "SettingsNotifications",
-          icon: "bell.badge",
-          label: gt("Notifications"),
-          target: "SettingsNotifications",
-        },
       ]}
     />
   );
@@ -171,23 +165,16 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   // UIKit's scroll-edge material takes the scroll view's own color; like the chat list, match
   // the sidebar's surface so the bar doesn't darken over content at rest.
   // Grouped cards only lift off the screen surface; the drawer is as dark as they are.
-  const listSurface = use(SettingsSidebarContext) ? "bg-drawer" : "bg-screen";
+  const sidebar = use(SettingsSidebarContext);
+  const listSurface = sidebar ? "bg-drawer" : "bg-screen";
   const insets = useSafeAreaInsets();
   // UIKit insets the scroll view by its column's safe area, which this context can report as 0.
   const bottomSafeArea = useNativeColumnLayoutMetrics()?.safeArea.bottom ?? insets.bottom;
   const workspace = useWorkspaceTabs();
   const query = workspace?.state.tabs.settings.query ?? "";
   const overflowRows = useOverflowRows();
-  const indexSections = useSettingsIndexSections();
-  const sections = filterSettingsSections(
-    [
-      { rows: overflowRows },
-      { title: gt("Connections"), rows: props.connections },
-      ...indexSections,
-    ],
-    query,
-    m,
-  );
+  const indexSections = useSettingsIndexSections(props.connections);
+  const sections = filterSettingsSections([{ rows: overflowRows }, ...indexSections], query, m);
 
   return (
     <View collapsable={false} className="flex-1">
@@ -209,8 +196,13 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
         {sections.length ? (
           sections.map((section, index) => (
             <SettingsSection key={section.title ?? `untitled-${index}`} title={section.title}>
-              {section.rows.map(({ id, ...row }) => (
-                <SettingsRow key={id} {...row} />
+              {section.rows.map(({ id, ...row }, rowIndex) => (
+                <View key={id}>
+                  {!sidebar && rowIndex > 0 ? (
+                    <View className="ml-14 border-t border-border-subtle" />
+                  ) : null}
+                  <SettingsRow {...row} />
+                </View>
               ))}
             </SettingsSection>
           ))
@@ -226,7 +218,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   );
 }
 
-function useSettingsIndexSections(): SettingsListSection[] {
+function useSettingsIndexSections(connections: readonly SettingsListRow[]): SettingsListSection[] {
   const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
@@ -253,31 +245,33 @@ function useSettingsIndexSections(): SettingsListSection[] {
   ): SettingsListRow => ({ id: target, icon, label, target, ...extra });
   const serverPage = (target: SettingsPageTarget, icon: SettingsListRow["icon"], label: string) =>
     page(target, icon, label, { disabled: noServerTargets });
-  // The same pages and groups as Settings on web, minus what mobile has no setting for.
   return [
     {
       rows: [
-        page("SettingsOrganization", "gearshape", gt("General")),
         page("SettingsAppearance", "paintbrush", gt("Appearance")),
-        page("SettingsFollowUp", "bubble.left.and.bubble.right", gt("Chat")),
-        ...(navigationCustomizationAvailable()
-          ? [page("SettingsNavigation", "line.3.horizontal", gt("Navigation tabs"))]
-          : []),
-        page("SettingsKeyboard", "keyboard", gt("Keyboard")),
+        page("SettingsFollowUp", "bubble.left.and.bubble.right", gt("Conversations")),
+        page("SettingsModelSwitcher", "slider.horizontal.3", gt("Model Switcher")),
         page("SettingsVoice", "mic", gt("Voice")),
+      ],
+    },
+    {
+      title: gt("Connections"),
+      rows: [
+        ...connections,
+        serverPage("SettingsProviderAccounts", "person.crop.circle", gt("Providers")),
       ],
     },
     {
       title: gt("Agents"),
       rows: [
-        serverPage("SettingsProviderAccounts", "person.crop.circle", gt("Providers")),
-        page("SettingsModelSwitcher", "slider.horizontal.3", gt("Model Switcher")),
-        serverPage("SettingsThreads", "text.bubble", gt("Threads")),
-        page("SettingsScheduledTasks", "clock", gt("Scheduled tasks")),
+        page("SettingsPermissions", "exclamationmark.shield", gt("Permissions")),
+        page("SettingsNotifications", "bell.badge", gt("Notifications")),
+        page("SettingsScheduledTasks", "clock", gt("Automations")),
+        page("SettingsUsage", "chart.bar.xaxis", gt("Usage")),
       ],
     },
     {
-      title: gt("Code"),
+      title: gt("Workspace"),
       rows: [
         page(
           "SettingsProjectOverview",
@@ -295,10 +289,18 @@ function useSettingsIndexSections(): SettingsListSection[] {
     },
     {
       rows: [
-        serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt("Maintenance")),
-        page("SettingsLabs", "flask", gt("Labs")),
+        page("SettingsOrganization", "gearshape", gt("General")),
+        page("SettingsKeyboard", "keyboard", gt("Keyboard")),
+        ...(navigationCustomizationAvailable()
+          ? [page("SettingsNavigation", "line.3.horizontal", gt("Navigation tabs"))]
+          : []),
+        page("SettingsClientStorage", "internaldrive", gt("Data & Storage")),
+      ],
+    },
+    {
+      rows: [
+        page("SettingsAdvanced", "wrench.and.screwdriver", gt("Advanced")),
         page("SettingsAbout", "info.circle", gt("About")),
-        page("SettingsArchive", "archivebox", gt("Archive")),
       ],
     },
   ];

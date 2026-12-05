@@ -115,6 +115,7 @@ import { SettingsModelSwitcherRouteScreen } from "./features/settings/SettingsMo
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import {
   SettingsEnvironmentMaintenanceRouteScreen,
+  SettingsPermissionsRouteScreen,
   SettingsThreadsRouteScreen,
   SettingsWorktreesRouteScreen,
   SettingsEnvironmentSourceControlRouteScreen,
@@ -144,6 +145,7 @@ import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { AgentActivityRouteScreen } from "./features/agent-awareness/AgentActivityRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
+import { SettingsAdvancedRouteScreen } from "./features/settings/SettingsAdvancedRouteScreen";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
@@ -189,6 +191,8 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
   SettingsThreads: msg("Threads"),
+  SettingsPermissions: msg("Permissions"),
+  SettingsAdvanced: msg("Advanced"),
   SettingsAbout: msg("About"),
   SettingsEnvironmentNew: msg("Add Environment"),
   SettingsArchive: msg("Archive", { $context: "noun, settings page of archived threads" }),
@@ -200,7 +204,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsProjectOverview: msg("Projects"),
   SettingsKeyboard: msg("Keyboard"),
   SettingsVoice: msg("Voice"),
-  SettingsFollowUp: msg("Chat", { $context: "noun, settings page title" }),
+  SettingsFollowUp: msg("Conversations"),
   SettingsModelSwitcher: msg("Model Switcher"),
   SettingsScheduledTasks: msg("Automations"),
   AgentActivity: msg("Agent activity"),
@@ -208,7 +212,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
   SettingsScheduledTaskBranch: msg("Base branch"),
   SettingsScheduledTaskThread: msg("Destination"),
-  SettingsClientStorage: msg("Client Storage"),
+  SettingsClientStorage: msg("Data & Storage"),
   SettingsDiagnostics: msg("Diagnostics"),
   SettingsUsageAccount: msg("Account"),
   SettingsOpenSourceLicenses: msg("Open source licenses"),
@@ -313,6 +317,16 @@ const SETTINGS_SCREENS = {
   SettingsThreads: createNativeStackScreen({
     screen: SettingsThreadsRouteScreen,
     linking: "settings/thread-preferences",
+    options: settingsPage(),
+  }),
+  SettingsPermissions: createNativeStackScreen({
+    screen: SettingsPermissionsRouteScreen,
+    linking: "settings/permissions",
+    options: settingsPage(),
+  }),
+  SettingsAdvanced: createNativeStackScreen({
+    screen: SettingsAdvancedRouteScreen,
+    linking: "settings/advanced",
     options: settingsPage(),
   }),
   SettingsAbout: createNativeStackScreen({

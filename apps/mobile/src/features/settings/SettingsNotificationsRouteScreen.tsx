@@ -25,7 +25,6 @@ import { Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { m as resolveMessage } from "../../i18n/messages";
 
-import { AppText as Text } from "../../components/ui/AppText";
 import {
   createEnvironmentCommand,
   isAtomCommandInterrupted,
@@ -135,7 +134,14 @@ function canManageConnect(
   );
 }
 
-type NotificationStatus = "checking" | "enabled" | "disabled" | "unsupported";
+type NotificationStatus =
+  | "checking"
+  | "enabled"
+  | "disabled"
+  | "quiet"
+  | "undetermined"
+  | "unavailable"
+  | "unsupported";
 type LiveActivityStatus = "checking" | "enabled" | "disabled" | "signed-out" | "linking";
 
 const notificationStatusAtom = makePermissionStatusAtom<NotificationStatus>({
@@ -146,9 +152,12 @@ const notificationStatusAtom = makePermissionStatusAtom<NotificationStatus>({
     const result = await settlePromise(() => Notifications.getPermissionsAsync());
     if (result._tag === "Failure") {
       reportAtomCommandResult(result, { label: "notification permission refresh" });
-      return "disabled";
+      return "unavailable";
     }
-    return result.value.granted ? "enabled" : "disabled";
+    if (result.value.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL)
+      return "quiet";
+    if (result.value.granted) return "enabled";
+    return result.value.status === "undetermined" ? "undetermined" : "disabled";
   },
 });
 
@@ -187,18 +196,83 @@ function useNotificationsReady(): boolean {
   );
 }
 
+function DeviceNotificationPermissionSection() {
+  const gt = useGT();
+  const status = useAtomValue(notificationStatusAtom);
+  const setStatus = useAtomSet(notificationStatusAtom);
+  const [requesting, setRequesting] = useState(false);
+  const requestInFlight = useRef(false);
+  const label =
+    status === "checking"
+      ? gt("Checking…")
+      : status === "enabled"
+        ? gt("Enabled")
+        : status === "quiet"
+          ? gt("Allowed quietly")
+          : status === "disabled"
+            ? gt("Disabled")
+            : status === "undetermined"
+              ? gt("Not requested")
+              : gt("Unavailable");
+
+  const openPermission = async () => {
+    if (status === "undetermined") {
+      if (requestInFlight.current) return;
+      requestInFlight.current = true;
+      setRequesting(true);
+      const result = await settleAsyncResult(() =>
+        runtime.runPromiseExit(requestAgentNotificationPermission),
+      );
+      requestInFlight.current = false;
+      setRequesting(false);
+      if (result._tag === "Failure") {
+        setStatus("unavailable");
+        Dialog.alert(
+          gt("Notifications unavailable"),
+          gt("Could not request notification permission."),
+        );
+      } else {
+        setStatus(
+          result.value.type === "granted"
+            ? "enabled"
+            : result.value.type === "unsupported"
+              ? "unsupported"
+              : "disabled",
+        );
+      }
+      return;
+    }
+    const opened = await settlePromise(() => Linking.openSettings());
+    if (opened._tag === "Failure") {
+      Dialog.alert(gt("Couldn't open Settings"), gt("Open Settings to manage notifications."));
+    }
+  };
+
+  return (
+    <SettingsSection title={gt("Device notifications")}>
+      <SettingsRow
+        icon="bell.badge"
+        label={gt("Notification permission")}
+        value={label}
+        disabled={status === "unsupported" || requesting}
+        onPress={() => void openPermission()}
+      />
+    </SettingsSection>
+  );
+}
+
 export function SettingsNotificationsRouteScreen() {
   const gt = useGT();
+  const insets = useSafeAreaInsets();
   if (!hasCloudPublicConfig()) {
     return (
       <SettingsScreen title={gt("Notifications")}>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerClassName="px-5 pt-4"
+          contentContainerClassName="gap-6 px-5 pt-4"
+          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
         >
-          <Text className="text-base text-foreground-muted">
-            {gt("Notifications require {product} in this app build.", { product: "T3 Connect" })}
-          </Text>
+          <DeviceNotificationPermissionSection />
         </ScrollView>
       </SettingsScreen>
     );
@@ -562,7 +636,8 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           paddingBottom: Math.max(insets.bottom, 18) + 18,
         }}
       >
-        <SettingsSection title={gt("Agent activity")}>
+        <DeviceNotificationPermissionSection />
+        <SettingsSection title="T3 Connect">
           <SettingsSwitchRow
             icon="bell.badge"
             label={gt("Device Notifications")}
@@ -574,7 +649,9 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             }
             subtitle={agentAwarenessSubtitle}
             value={
-              agentAwarenessPushAvailable && notificationStatus === "enabled" && notificationsReady
+              agentAwarenessPushAvailable &&
+              (notificationStatus === "enabled" || notificationStatus === "quiet") &&
+              notificationsReady
             }
             onValueChange={handleDeviceNotificationsChange}
           />
