@@ -675,6 +675,16 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /**
+   * The underlying failure, kept in diagnostics: the error agents get is a wire error, which
+   * carries only its sanitized detail.
+   */
+  const signOutFailed = (
+    server: string,
+    stage: "before-save" | "after-save",
+    cause: McpClientOAuth.McpClientOAuthError,
+  ) => Effect.logWarning("mcp-sign-in.sign-out-failed", { server, stage, cause });
+
   const beforeServerSaved = Effect.fn("McpSignIn.beforeServerSaved")(function* (input: {
     readonly current: ServerSettingsValue;
     readonly name: string;
@@ -689,13 +699,12 @@ const make = Effect.gen(function* () {
     if (yield* projectUses(input.current, input.name, after)) return;
     const [added] = yield* expanded([{ name: input.name, transport: after }]);
     if (added === undefined || !(yield* oauth.value.holdsToken(added))) return;
-    yield* oauth.value
-      .signOut(added)
-      .pipe(
-        Effect.mapError((error) =>
-          fail(input.name, `Couldn't clear an old sign-in for this address: ${error.detail}`),
-        ),
-      );
+    yield* oauth.value.signOut(added).pipe(
+      Effect.tapError((error) => signOutFailed(input.name, "before-save", error)),
+      Effect.mapError((error) =>
+        fail(input.name, `Couldn't clear an old sign-in for this address: ${error.detail}`),
+      ),
+    );
   });
 
   const serverSaved = Effect.fn("McpSignIn.serverSaved")(function* (input: {
@@ -715,16 +724,15 @@ const make = Effect.gen(function* () {
       const [previous] = yield* expanded([{ name: input.name, transport: before }]);
       // A project's own server at the old address still uses the grant.
       if (previous !== undefined && !(yield* projectUses(input.current, input.name, before))) {
-        yield* oauth.value
-          .signOut(previous)
-          .pipe(
-            Effect.mapError((error) =>
-              fail(
-                input.name,
-                `Saved, but T3 Code couldn't sign out of the old address: ${error.detail}`,
-              ),
+        yield* oauth.value.signOut(previous).pipe(
+          Effect.tapError((error) => signOutFailed(input.name, "after-save", error)),
+          Effect.mapError((error) =>
+            fail(
+              input.name,
+              `Saved, but T3 Code couldn't sign out of the old address: ${error.detail}`,
             ),
-          );
+          ),
+        );
       }
       if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.name);
     }
