@@ -862,13 +862,18 @@ function ChatsContent() {
   useEffect(() => {
     if (!focused || !hasAnyThreads) return;
     // Android keeps Environment/Project filters in the header's funnel menu like apps/mobile.
+    // A recalled search has no other visible sign, so its chip shows on Android too.
+    const shownChips =
+      Platform.OS === "android"
+        ? listChips.slice(0, listChips.length - chipGroups.length)
+        : listChips;
     const chips =
-      Platform.OS !== "android" && environmentCount > 0
+      environmentCount > 0 && shownChips.length > 0
         ? [
             {
               type: "chips" as const,
               key: `chips:${recalledQuery ?? ""}:${chipsKey}`,
-              data: { groups: listChips },
+              data: { groups: shownChips },
             },
           ]
         : [];
@@ -957,6 +962,7 @@ function ChatsContent() {
     hasAnyThreads,
     environmentCount,
     chipsKey,
+    chipGroups,
     listChips,
     recalledQuery,
     items,

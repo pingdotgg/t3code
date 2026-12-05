@@ -54,6 +54,13 @@ function decodeDataUriComponent(content: string): string {
   });
 }
 
+// A `#` inside the markup is a colour or a reference; only one after the last tag is a fragment.
+function withoutTrailingFragment(payload: string): string {
+  const markupEnd = Math.max(payload.lastIndexOf(">"), payload.toLowerCase().lastIndexOf("%3e"));
+  const fragment = payload.indexOf("#", Math.max(markupEnd, 0));
+  return fragment === -1 ? payload : payload.slice(0, fragment);
+}
+
 /** Decodes a `data:image/...` URI directly into encoded bytes without relying on `fetch("data:...")`. */
 export function decodeDataImageUri(url: string): ArrayBuffer | null {
   const match = DATA_URL.exec(url);
@@ -64,7 +71,7 @@ export function decodeDataImageUri(url: string): ArrayBuffer | null {
     const decoded = decodeBase64ToBytes(decodeURIComponent(payload.split("#", 1)[0]!));
     return decoded.buffer.slice(decoded.byteOffset, decoded.byteOffset + decoded.byteLength);
   }
-  const bytes = new TextEncoder().encode(decodeDataUriComponent(payload));
+  const bytes = new TextEncoder().encode(decodeDataUriComponent(withoutTrailingFragment(payload)));
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 }
 
