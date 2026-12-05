@@ -1,10 +1,11 @@
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
-import { ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Button } from "../../components/ui/Button";
-import { IconButton } from "../../components/ui/IconButton";
+import { CompactBrandTitle } from "../../components/CompactBrandTitle";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
 import { openSettings } from "../settings/settings-navigation";
 import { T3ConnectComputerPicker } from "./T3ConnectComputerPicker";
 
@@ -24,12 +25,23 @@ export function WelcomeRouteScreen() {
       className="flex-1 bg-screen"
       style={{ paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) }}
     >
-      <View className="h-12 flex-row items-center justify-end px-4">
-        <IconButton
+      {/* The brand sits where Home's header has it, so closing reads as one surface. */}
+      <View className="h-[44px] flex-row items-center justify-between pl-[16px] pr-[15px]">
+        <CompactBrandTitle accessibilityLabel="T3 Code" />
+        <Pressable
+          accessibilityRole="button"
           accessibilityLabel={gt`Close`}
-          icon="xmark"
+          hitSlop={8}
           onPress={() => navigation.goBack()}
-        />
+          className="size-[34px] items-center justify-center rounded-full bg-grouped-card active:opacity-70"
+        >
+          <SymbolView
+            name="xmark"
+            size={12}
+            weight="bold"
+            tintColorClassName="accent-foreground-muted"
+          />
+        </Pressable>
       </View>
       <ScrollView
         showsVerticalScrollIndicator={false}
@@ -37,13 +49,13 @@ export function WelcomeRouteScreen() {
         className="flex-1"
         contentContainerStyle={{
           flexGrow: 1,
-          justifyContent: "center",
           alignItems: "center",
-          paddingHorizontal: 24,
-          paddingVertical: 16,
+          paddingHorizontal: 16,
+          paddingTop: 24,
+          paddingBottom: 4,
         }}
       >
-        <View className="w-full max-w-[430px]">
+        <View className="w-full max-w-[430px] grow justify-center">
           <T3ConnectComputerPicker
             variant="landing"
             active={focused}
@@ -54,16 +66,15 @@ export function WelcomeRouteScreen() {
           />
         </View>
       </ScrollView>
-      <View className="px-6">
-        <Button
-          tone="text"
-          fullWidth
-          label={gt`Advanced`}
-          accessibilityHint={gt`Pair directly with a QR code or address`}
-          // A reset: the pairing form replaces this screen instead of opening under it.
-          onPress={() => openSettings(navigation, "SettingsEnvironmentNew", { mode: "direct" })}
-        />
-      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint={gt`Pair directly with a QR code or address`}
+        // A reset: the pairing form replaces this screen instead of opening under it.
+        onPress={() => openSettings(navigation, "SettingsEnvironmentNew", { mode: "direct" })}
+        className="h-11 items-center justify-center active:opacity-70"
+      >
+        <Text className="text-sm font-t3-medium text-foreground-muted">{gt`Advanced`}</Text>
+      </Pressable>
     </View>
   );
 }

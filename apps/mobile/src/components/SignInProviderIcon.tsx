@@ -15,10 +15,11 @@ export type SignInProviderIconName =
   | "oauth_google"
   | "oauth_microsoft";
 
-/** Brand mark for a sign-in provider. Apple and GitHub take the text color; the rest keep theirs. */
+/** Brand mark for a sign-in provider. Apple and GitHub take the tint; the rest keep their colors. */
 export function SignInProviderIcon(props: {
   readonly provider: SignInProviderIconName;
   readonly size: number;
+  readonly tintColorClassName: string;
 }) {
   const { provider, size } = props;
   if (provider === "oauth_google") {
@@ -57,7 +58,7 @@ export function SignInProviderIcon(props: {
     <Svg width={size} height={size} viewBox="0 0 24 24">
       <ThemedPath
         d={MONOCHROME_PATHS[provider]}
-        colorClassName="accent-foreground"
+        colorClassName={props.tintColorClassName}
         fill="currentColor"
       />
     </Svg>

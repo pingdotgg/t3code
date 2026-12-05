@@ -15,7 +15,6 @@ import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "rea
 import { Image } from "expo-image";
 import { AppState, Pressable, View } from "react-native";
 
-import { T3_CODE_BRAND_MARK_SOURCE } from "../../components/brandAssets";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -276,35 +275,17 @@ function ConfiguredT3ConnectComputerPicker({
   }
 
   if (!isSignedIn) {
-    const landing = variant === "landing";
     return (
-      <View collapsable={false} className="w-full gap-7">
-        <View collapsable={false} className={cn("gap-2", landing ? "items-center" : "px-1")}>
-          {landing ? (
-            <>
-              <Image
-                source={T3_CODE_BRAND_MARK_SOURCE}
-                accessibilityIgnoresInvertColors
-                style={{ width: 64, height: 64, borderRadius: 15, marginBottom: 12 }}
-              />
-              <Text textRole="largeTitle" className="text-center font-t3-bold text-foreground">
-                {gt`Sign in to ${{ product: "T3 Code" }}`}
-              </Text>
-            </>
-          ) : null}
-          <Text
-            textRole="body"
-            className={cn("leading-normal text-foreground-muted", landing && "text-center")}
-          >
-            <T>Use the same account as on your computer.</T>
-          </Text>
-        </View>
-
+      // First run fills the screen and sets the sign-in step on its bottom edge, in reach.
+      <View
+        collapsable={false}
+        className={cn("w-full gap-3", variant === "landing" && "grow justify-end")}
+      >
         <ConnectSignInButtons
+          variant={variant}
           onOpenFullSignIn={openSignIn}
           onOpenLegal={() => navigation.navigate("SettingsLegal")}
         />
-
         {onAdvanced === undefined ? null : (
           <Button
             tone="text"
@@ -348,18 +329,18 @@ function ConfiguredT3ConnectComputerPicker({
   }
 
   const hasNoComputers = computers.length === 0 && !isInitialLoading;
+  const landing = variant === "landing";
 
   return (
-    <View collapsable={false} className="w-full gap-5">
-      <AccountRow
-        accountLabel={accountLabel}
-        authMethod={authMethod}
-        imageUrl={user?.imageUrl ?? null}
-        switching={isSwitchingAccount}
-        onSwitch={handleSwitchAccount}
-      />
-
-      <Text textRole="largeTitle" className="px-1 font-t3-bold text-foreground">
+    // First run fills the screen and sets this step on its bottom edge, like the sign-in step.
+    <View collapsable={false} className={cn("w-full gap-5", landing && "grow justify-end")}>
+      <Text
+        textRole={landing ? undefined : "largeTitle"}
+        className={cn(
+          "px-1 font-t3-bold text-foreground",
+          landing && "pb-2 text-[36px] leading-[40px] tracking-[-1px]",
+        )}
+      >
         {hasNoComputers && !controller.relayDiscovery.error
           ? gt`Set up your computer`
           : computers.length === 1
@@ -478,6 +459,13 @@ function ConfiguredT3ConnectComputerPicker({
         </View>
       )}
 
+      <AccountRow
+        accountLabel={accountLabel}
+        authMethod={authMethod}
+        imageUrl={user?.imageUrl ?? null}
+        switching={isSwitchingAccount}
+        onSwitch={handleSwitchAccount}
+      />
       {onAdvanced === undefined ? null : (
         <Button
           tone="text"
