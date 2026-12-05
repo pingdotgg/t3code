@@ -629,6 +629,20 @@ export function NewTaskDraftScreen(props: {
     }
     const draft = getComposerDraftSnapshot(draftKey);
     if (appAtomRegistry.get(composerContextImportsAtom)[draftKey]) return null;
+    if (flow.autoBalanceStatus === "checking") {
+      Dialog.alert(
+        gt`Checking machine resources`,
+        gt`Resource checks are still running. You can choose a machine in the composer.`,
+      );
+      return null;
+    }
+    if (flow.autoBalanceStatus === "unavailable") {
+      Dialog.alert(
+        gt`Choose a machine to continue`,
+        gt`No eligible machine has available resources. Choose a machine in the composer to override.`,
+      );
+      return null;
+    }
     const modelSelection =
       resolveSelectableModelSelection(
         selectedEnvironmentServerConfig,
@@ -771,10 +785,19 @@ export function NewTaskDraftScreen(props: {
     navigation.navigate(routeName);
   };
 
+  const autoBalanceLabel =
+    flow.autoBalanceStatus === null
+      ? null
+      : flow.autoBalanceStatus === "checking"
+        ? gt`Checking machines…`
+        : flow.autoBalanceStatus === "unavailable"
+          ? gt`Auto balance unavailable`
+          : gt`Auto balance`;
   const environmentControl = (
     <DraftEnvironmentControl
       connectionState={connectionState}
       label={selectedEnvironmentLabel}
+      autoBalanceLabel={autoBalanceLabel}
       machineKind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
       disabled={isComposerInteractionLocked}
       onChooseEnvironment={() => openContextPicker("NewTaskEnvironment")}
@@ -887,6 +910,7 @@ export function NewTaskDraftScreen(props: {
   const contextProjectLabel = flow.isScratchDraft
     ? gt`No project`
     : (selectedProjectLabel ?? selectedProject.title);
+  const environmentControlLabel = autoBalanceLabel ?? selectedEnvironmentLabel;
   const contextControls = (
     <View className="flex-row items-center gap-1 px-2">
       <View className="min-w-0 shrink">
@@ -905,8 +929,8 @@ export function NewTaskDraftScreen(props: {
         <ComposerInlineControl
           accessibilityLabel={
             connectionState === "connected"
-              ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
-              : gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
+              ? gt`Choose environment, ${{ label: environmentControlLabel }}, Connected`
+              : gt`Choose environment, ${{ label: environmentControlLabel }}, Offline`
           }
           chevronDirection="right"
           disabled={isComposerInteractionLocked}
@@ -917,7 +941,7 @@ export function NewTaskDraftScreen(props: {
               tintColorClassName="accent-icon-muted"
             />
           )}
-          label={selectedEnvironmentLabel}
+          label={environmentControlLabel}
           maxWidth="100%"
           onPress={() => openContextPicker("NewTaskEnvironment")}
           suffix={
