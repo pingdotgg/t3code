@@ -251,12 +251,53 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
     Both apps' `src/i18n/translations/*.json` carry the fleet controls and host/fallback copy.
   - Fork-only implementations and tests: `*/src/mtalk/usage/`, the existing fleet panels,
     `FleetProfileService.ts`, and `packages/shared/src/mtalk/githubApp.ts` (reuse file transport).
-- **On conflict:** keep upstream's readings, merge, pooled totals and thread usage behavior. Reapply
-  only the optional account-state field and display mounts, detection RPC and default-off agy
+- **On conflict:** keep upstream's readings, merge and thread usage behavior. On Limits, keep the
+  account cards and text totals for Claude/Codex/Gemini; keep pooled segment cards for other providers.
+  Reapply only the optional account-state field and display mounts, detection RPC and default-off agy
   hooks. Detection takes a port only and reads fixed server-side key locations; never add a
   client-supplied key-file path or expose a discovered key in responses. Keep the host file separate
   from owner metadata; keep host filtering out of polling and thread-local consumers. Older servers
   and clients omit or ignore the optional host field.
-- **Still works when:** the fork's usage tests pass, off/error states leave existing readings and
-  pools unchanged, adding/removing a detected hub works on both clients, and switching agy off
+- **Still works when:** the fork's usage tests pass, off/error states leave shared readings and
+  pooling calculations unchanged while off cards show no bars or reset controls,
+  adding/removing a detected hub works on both clients, and switching agy off
   restores the instance's private sign-in. Host merge, file-conflict, access-scope and widget tests pass.
+
+### Limits account cards and build identity (Outcome D)
+
+- **What it does:** Limits groups Claude, Codex and Gemini into text totals and full-email account
+  cards with remaining-quota bars, pace, reset times and reset-credit confirmation. Off accounts
+  never expose bars or credits. JSON hub errors show the inner human message and keep raw text in
+  Full error. About identifies mobile and Mac builds; the Mac’s authorized-client list records a
+  phone’s last connected version/commit without resetting the session’s connection start time.
+- **Upstream files touched:**
+  - `apps/web/src/components/usage/UsageLimitsPooled.tsx` and
+    `apps/mobile/src/features/usage/UsageLimitsPooled.tsx`: filter only the three redesigned
+    providers out of segment-card rendering and mount the card view with its remaining-quota note.
+    `apps/web/src/components/usage/UsageLimitsPooled.browser.test.tsx` covers off-account guards,
+    reset confirmation, remaining-quota copy, pace accessibility and other providers’ popovers.
+  - `apps/server/src/auth/SessionStore.ts`, `persistence/AuthSessions.ts`, `ws.ts` and their
+    `SessionStore.test.ts`/`ws.test.ts` tests: persist authenticated clientAppVersion in the existing
+    session column, update the version on every connect, and update last_connected_at only when
+    the session was disconnected. SessionStore owns the shared version-length limit.
+  - `packages/contracts/src/auth.ts` and `server.ts`: optional client appVersion and local About
+    build stamp. Older clients/servers must continue to omit or ignore these fields.
+  - `apps/web/src/components/settings/AboutVersionTitle.tsx` and its browser test: show the Mac’s
+    commit/date from config; `AuthorizedClientsSettings.tsx`: show the last recorded device version.
+  - `apps/mobile/app.config.ts`, `src/lib/authClientMetadata.ts`, `src/connection/platform.ts`,
+    `src/features/triage/usePrepareTriage.ts`, `src/features/settings/SettingsAboutRouteScreen.tsx`,
+    and `scripts/update-mtalk-ios.sh`: embed commit/date, show it in About, send commit in the
+    existing version metadata, and verify the stamp on incremental iOS updates too.
+  - Both apps’ `src/i18n/translations/*.json`: account-card totals, pace and remaining-quota note.
+    Fork-only logic/UI lives in the apps’ and client-runtime’s `src/mtalk/` directories; build
+    stamping is in `scripts/mtalk/mobile-build-info.ts`.
+- **On conflict:** retain the three-provider filters while preserving upstream pooled views for
+  all other providers. Keep raw shared readings and thread/widget usage semantics. Reuse the pool’s
+  blocked-session adjustment for card windows. Keep full emails confined to Limits, disabled-state
+  guards, reset confirmation and raw-error disclosure. Keep version persistence and wire fields
+  optional. Read the About stamp once per server process from its running bundle only; source runs
+  show dev. Preserve the updater’s pre-existing installed-app fallback independently of About.
+- **Still works when:** shared row/message tests, off/error and reset browser tests, SessionStore
+  version/connection-time tests and the real WebSocket version-forwarding fixture pass; About and
+  incremental Expo config tests pass; other providers still open segment popovers; check:mtalk
+  reports no violations.

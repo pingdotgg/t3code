@@ -105,7 +105,7 @@ export type RevokeAuthSessionsByProofKeyInput = typeof RevokeAuthSessionsByProof
 
 export const SetAuthSessionLastConnectedAtInput = Schema.Struct({
   sessionId: AuthSessionId,
-  lastConnectedAt: Schema.DateTimeUtcFromString,
+  lastConnectedAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
   appVersion: Schema.optionalKey(Schema.String),
 });
 export type SetAuthSessionLastConnectedAtInput = typeof SetAuthSessionLastConnectedAtInput.Type;
@@ -350,7 +350,7 @@ export const make = Effect.gen(function* () {
     execute: ({ sessionId, lastConnectedAt, appVersion }) =>
       sql`
         UPDATE auth_sessions
-        SET last_connected_at = ${lastConnectedAt},
+        SET last_connected_at = COALESCE(${lastConnectedAt ?? null}, last_connected_at),
             client_app_version = COALESCE(${appVersion ?? null}, client_app_version)
         WHERE session_id = ${sessionId}
           AND revoked_at IS NULL

@@ -20,6 +20,7 @@ import {
   isUsageCardDriver,
   usageRowLimits,
   usageRowStatus,
+  usageRowMessage,
   formatUsageNumber,
 } from "./rows.ts";
 
@@ -585,7 +586,11 @@ it.each(["codex", "claudeAgent"] as const)(
         {
           ...source.accounts[0]!,
           driver: ProviderDriverKind.make(driver),
-          usageLimits: { checkedAt: source.checkedAt, windows: [session, week] },
+          usageLimits: {
+            checkedAt: source.checkedAt,
+            windows: [session, week],
+            resetCredits: { availableCount: 1, nextCreditId: "test-credit" },
+          },
         },
       ],
     });
@@ -599,22 +604,15 @@ it.each(["codex", "claudeAgent"] as const)(
       resetsAt: week.resetsAt,
       windowDurationMins: undefined,
     });
-    expect(
-      usageRowLimits(
-        {
-          ...row,
-          state: {
-            id: "off",
-            driver: "codex",
-            disabled: true,
-            unavailable: false,
-            priority: 0,
-            windows: [],
-          },
-        },
-        now,
-      ).windows,
-    ).toEqual([]);
+    const off = usageRowLimits(
+      {
+        ...row,
+        state: { id: "off", driver, disabled: true, unavailable: false, priority: 0, windows: [] },
+      },
+      now,
+    );
+    expect(off.windows).toEqual([]);
+    expect(off.resetCredits).toBeUndefined();
     expect(row.account?.limits.windows[0]?.usedPercent).toBe(20);
     expect(
       usageRowLimits(
@@ -636,3 +634,35 @@ it.each(["codex", "claudeAgent"] as const)(
     ).toBe(100);
   },
 );
+
+it.each([
+  [
+    '{"type":"error","error":{"type":"rate_limit_error","message":"Try again later."},"request_id":"test-request"}',
+    "Try again later.",
+  ],
+  ['{"message":"Sign in again."}', "Sign in again."],
+  ['{"error":{"message":42},"message":"Top-level message"}', "Top-level message"],
+  ['{"error":{"message":"  Nested message  "},"message":"Other"}', "Nested message"],
+  ['{"error":{"message":""}}', '{"error":{"message":""}}'],
+  ['{"error":', '{"error":'],
+  ["Plain text error", "Plain text error"],
+  ["null", "null"],
+  ['"JSON string"', '"JSON string"'],
+])("summarizes hub status %s without losing its raw error", (raw, expected) => {
+  const state = {
+    id: "account",
+    driver: "codex" as const,
+    disabled: false,
+    unavailable: true,
+    priority: 0,
+    windows: [],
+    statusMessage: raw,
+  };
+  const result = usageRowMessage(state);
+  expect(result.message).toBe(expected);
+  expect(result.fullError).toBe(expected === raw ? undefined : raw);
+  expect(usageRowMessage({ ...state, errorText: raw }).fullError).toBe(raw);
+  expect(usageRowMessage({ ...state, errorText: "Extra diagnostics" }).fullError).toBe(
+    expected === raw ? "Extra diagnostics" : `${raw}\n\nExtra diagnostics`,
+  );
+});

@@ -22185,5 +22185,6 @@
   "0917c826a5fdee5a": "on pace",
   "6cd96f5df77bdddd": "under pace",
   "ed3d33ec5b19a162": ["+", ["percent"], "% in ", ["duration"]],
-  "5e11ff0d5ef8c6e4": "Bars show what is left."
+  "5e11ff0d5ef8c6e4": "Bars show what is left.",
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]]
 }

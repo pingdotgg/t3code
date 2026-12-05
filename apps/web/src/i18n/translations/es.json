@@ -22485,5 +22485,6 @@
   "0917c826a5fdee5a": "al ritmo",
   "6cd96f5df77bdddd": "por debajo del ritmo",
   "ed3d33ec5b19a162": ["+", ["percent"], "% en ", ["duration"]],
-  "5e11ff0d5ef8c6e4": "Las barras muestran lo que queda."
+  "5e11ff0d5ef8c6e4": "Las barras muestran lo que queda.",
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]]
 }

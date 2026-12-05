@@ -6,6 +6,7 @@ import {
   usagePaceLabel,
   usageRowLimits,
   usageRowStatus,
+  usageRowMessage,
   formatUsageNumber,
   type UsageAccountRow,
 } from "@t3tools/client-runtime/mtalk/usage/rows";
@@ -51,8 +52,11 @@ function CompactWindow({
       : resetsIn
         ? gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
         : gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left`;
+  const accessibilitySummary = pace
+    ? gt`${{ summary }}, ${{ paceLabel: usagePaceLabel(pace, m) }}`
+    : summary;
   return (
-    <div className="space-y-1" role="img" aria-label={summary}>
+    <div className="space-y-1" role="img" aria-label={accessibilitySummary}>
       <div className="flex items-baseline justify-between gap-2 text-2xs">
         <span className="break-words text-muted-foreground">{window.label}</span>
         <span className="shrink-0 tabular-nums">{gt`${{ remaining }}% left`}</span>
@@ -87,6 +91,7 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
   const clockMinute = useNowMinute();
   const rowNow = Math.max(now, Date.parse(`${clockMinute}:00Z`));
   const state = row.state;
+  const { message, fullError } = usageRowMessage(state);
   const email = row.driver === "antigravity" ? undefined : (state?.email ?? row.account?.email);
   const plan = row.account?.plan ?? state?.plan;
   const limits = usageRowLimits(row, rowNow);
@@ -126,7 +131,7 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
                   : "text-xs break-words text-destructive"
               }
             >
-              {status === "off" ? statusLabel : state?.statusMessage || statusLabel}
+              {status === "off" ? statusLabel : message || statusLabel}
             </p>
           ) : null}
           <p className="text-3xs text-muted-foreground">
@@ -160,14 +165,14 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
       {state?.cooldownUntil && Date.parse(state.cooldownUntil) > rowNow ? (
         <p className="mt-1 text-xs text-destructive">{gt`Cooling down until ${{ time: formatUpcomingTimestamp(state.cooldownUntil, timestampFormat, rowNow, undefined, m) }}`}</p>
       ) : null}
-      {state?.errorText ? (
+      {fullError ? (
         <Collapsible>
           <CollapsibleTrigger render={<Button size="micro" variant="ghost" />}>
             <T>Full error</T>
           </CollapsibleTrigger>
           <CollapsiblePanel>
             <pre className="py-2 text-xs select-text whitespace-pre-wrap break-words text-destructive [overflow-wrap:anywhere]">
-              {state.errorText}
+              {fullError}
             </pre>
           </CollapsiblePanel>
         </Collapsible>

@@ -24102,5 +24102,6 @@
   "0917c826a5fdee5a": "w tempie",
   "6cd96f5df77bdddd": "poniżej tempa",
   "ed3d33ec5b19a162": ["+", ["percent"], "% za ", ["duration"]],
-  "5e11ff0d5ef8c6e4": "Paski pokazują pozostały limit."
+  "5e11ff0d5ef8c6e4": "Paski pokazują pozostały limit.",
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]]
 }

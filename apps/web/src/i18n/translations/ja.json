@@ -21484,5 +21484,6 @@
   "0917c826a5fdee5a": "適正なペース",
   "6cd96f5df77bdddd": "ペース以下",
   "ed3d33ec5b19a162": [["duration"], "後に+", ["percent"], "%"],
-  "5e11ff0d5ef8c6e4": "バーは残りの使用量を示します。"
+  "5e11ff0d5ef8c6e4": "バーは残りの使用量を示します。",
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]]
 }

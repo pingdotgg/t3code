@@ -1,5 +1,7 @@
 import {
   EnvironmentId,
+  UsageLimitSourceId,
+  type UsageLimitSourceSnapshot,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -153,6 +155,10 @@ it("keeps a full email inside a narrow account card and confirms its reset witho
   const card = screen.container.querySelector("article")!;
   expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
   await expect.element(screen.getByText("under pace", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("img", { name: /Session: 80% left.*under pace/ }))
+    .toBeVisible();
+  await expect.element(screen.getByText("Bars show what is left.", { exact: true })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: /Segment/ })).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Use reset", exact: true }).click();
   await expect.element(page.getByRole("alertdialog")).toBeVisible();
@@ -187,4 +193,98 @@ it("retains other providers' pooled segments", async () => {
   await expect.element(screen.getByRole("heading", { name: /grok/i })).toBeVisible();
   await screen.getByRole("button", { name: "Personal: 80% left", exact: true }).click();
   await expect.element(page.getByText("Signed in", { exact: true })).toBeVisible();
+});
+
+function hubSnapshot(): UsageLimitSourceSnapshot {
+  return {
+    id: UsageLimitSourceId.make("hub"),
+    kind: "cliproxy",
+    label: "Hub",
+    endpoint: "http://127.0.0.1:8317",
+    checkedAt,
+    accounts: [
+      {
+        id: "account",
+        driver: ProviderDriverKind.make("codex"),
+        email: "account@example.com",
+        usageLimits: {
+          checkedAt,
+          windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 20 }],
+          resetCredits: { availableCount: 1, nextCreditId: "test-credit" },
+        },
+      },
+    ],
+    hubAccountStates: [
+      {
+        id: "account",
+        driver: "codex",
+        email: "account@example.com",
+        disabled: true,
+        unavailable: false,
+        priority: 0,
+        windows: [],
+        statusMessage: "Previous hub message",
+      },
+    ],
+  };
+}
+
+it("labels an off hub account Off despite its message and matching reading, without bars or reset credits", async () => {
+  commands.consume.mockReset();
+  const presentations = new Map([
+    [
+      EnvironmentId.make("desk"),
+      {
+        entry: { target: { label: "Desk" } },
+        serverConfig: { providers: [], usageLimitSources: [hubSnapshot()] },
+      },
+    ],
+  ]);
+  await using screen = await render(
+    <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+  );
+  await expect.element(screen.getByText("account@example.com", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Off", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByText("Previous hub message", { exact: true }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("img", { name: /Session/ })).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Use reset", exact: true }))
+    .not.toBeInTheDocument();
+});
+
+it("shows a human status message and keeps the raw JSON in Full error", async () => {
+  const snapshot = hubSnapshot();
+  const raw = JSON.stringify({
+    type: "error",
+    error: { type: "rate_limit_error", message: "Try again later." },
+    request_id: "test-request",
+  });
+  const source = {
+    ...snapshot,
+    hubAccountStates: snapshot.hubAccountStates!.map((state) => ({
+      ...state,
+      disabled: false,
+      unavailable: true,
+      status: "error",
+      statusMessage: raw,
+    })),
+  };
+  const presentations = new Map([
+    [
+      EnvironmentId.make("desk"),
+      {
+        entry: { target: { label: "Desk" } },
+        serverConfig: { providers: [], usageLimitSources: [source] },
+      },
+    ],
+  ]);
+  await using screen = await render(
+    <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+  );
+  await expect.element(screen.getByText("Try again later.", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText(raw, { exact: true })).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Full error", exact: true }).click();
+  await expect.element(screen.getByText(raw, { exact: true })).toBeVisible();
 });

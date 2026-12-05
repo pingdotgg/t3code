@@ -43,6 +43,8 @@ import {
   resolveSessionCookieName,
 } from "./utils.ts";
 
+export const MAX_CLIENT_APP_VERSION_LENGTH = 64;
+
 export interface IssuedSession {
   readonly sessionId: AuthSessionId;
   readonly token: string;
@@ -653,7 +655,8 @@ const make = Effect.gen(function* () {
 
   const markConnected: SessionStore["Service"]["markConnected"] = (sessionId, appVersion) => {
     const version = appVersion?.trim();
-    const validVersion = version && version.length <= 64 ? version : undefined;
+    const validVersion =
+      version && version.length <= MAX_CLIENT_APP_VERSION_LENGTH ? version : undefined;
     return Ref.modify(connectedSessionsRef, (current) => {
       const next = new Map(current);
       const wasDisconnected = !next.has(sessionId);
@@ -666,7 +669,7 @@ const make = Effect.gen(function* () {
               Effect.flatMap((lastConnectedAt) =>
                 authSessions.setLastConnectedAt({
                   sessionId,
-                  lastConnectedAt,
+                  ...(wasDisconnected ? { lastConnectedAt } : {}),
                   ...(validVersion ? { appVersion: validVersion } : {}),
                 }),
               ),

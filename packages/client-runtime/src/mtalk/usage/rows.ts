@@ -215,3 +215,34 @@ export function usagePoolSummary(window: LimitPoolWindow, now: number, resolve: 
     );
   return parts.join(" · ");
 }
+
+export function usageRowMessage(state: UsageHubAccountState | undefined) {
+  const raw = state?.statusMessage;
+  let message = raw;
+  if (raw) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed !== null && typeof parsed === "object") {
+        const error = "error" in parsed ? parsed.error : undefined;
+        const nested =
+          error !== null && typeof error === "object" && "message" in error
+            ? error.message
+            : undefined;
+        const top = "message" in parsed ? parsed.message : undefined;
+        message =
+          typeof nested === "string" && nested.trim()
+            ? nested.trim()
+            : typeof top === "string" && top.trim()
+              ? top.trim()
+              : raw;
+      }
+    } catch {
+      // Hubs also send plain text and incomplete JSON; display those unchanged.
+    }
+  }
+  const fullError =
+    message !== raw
+      ? [...new Set([raw, state?.errorText].filter((text) => text))].join("\n\n")
+      : state?.errorText;
+  return { message, fullError };
+}

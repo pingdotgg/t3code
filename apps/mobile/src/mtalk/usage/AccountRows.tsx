@@ -5,6 +5,7 @@ import {
   usagePoolSummary,
   usageRowLimits,
   usageRowStatus,
+  usageRowMessage,
   formatUsageNumber,
   type UsageAccountRow,
 } from "@t3tools/client-runtime/mtalk/usage/rows";
@@ -32,6 +33,7 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
   const clockNow = useNowMinuteMs();
   const rowNow = Math.max(now, clockNow);
   const state = row.state;
+  const { message, fullError } = usageRowMessage(state);
   const email = row.driver === "antigravity" ? undefined : (state?.email ?? row.account?.email);
   const plan = row.account?.plan ?? state?.plan;
   const limits = usageRowLimits(row, rowNow);
@@ -76,7 +78,7 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
             status === "off" ? "text-xs text-foreground-muted" : "text-xs text-danger-foreground"
           }
         >
-          {status === "off" ? statusLabel : state?.statusMessage || statusLabel}
+          {status === "off" ? statusLabel : message || statusLabel}
         </Text>
       ) : null}
       <View className="gap-3">
@@ -100,7 +102,7 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
       {state?.cooldownUntil && Date.parse(state.cooldownUntil) > rowNow ? (
         <Text className="text-xs text-danger-foreground">{gt`Cooling down until ${{ time: formatTime(state.cooldownUntil, rowNow) }}`}</Text>
       ) : null}
-      {state?.errorText ? (
+      {fullError ? (
         <Button
           tone="text"
           label={gt`Full error`}
@@ -109,9 +111,9 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
           onPress={() => setErrorOpen(!errorOpen)}
         />
       ) : null}
-      {errorOpen && state?.errorText ? (
+      {errorOpen && fullError ? (
         <Text selectable className="font-mono text-xs text-danger-foreground">
-          {state.errorText}
+          {fullError}
         </Text>
       ) : null}
     </View>

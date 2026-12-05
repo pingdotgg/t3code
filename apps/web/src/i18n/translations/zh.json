@@ -20951,5 +20951,6 @@
   "0917c826a5fdee5a": "持平",
   "6cd96f5df77bdddd": "低于进度",
   "ed3d33ec5b19a162": [["duration"], "后补充 ", ["percent"], "%"],
-  "5e11ff0d5ef8c6e4": "进度条显示剩余额度。"
+  "5e11ff0d5ef8c6e4": "进度条显示剩余额度。",
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]]
 }

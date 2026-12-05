@@ -1,4 +1,4 @@
-import { readBundledBuildInfo } from "./mtalk/remote/MtalkUpdateService.ts";
+import { readAboutBuildInfo } from "./mtalk/remote/MtalkUpdateService.ts";
 import { usageHostConfigUpdates } from "./mtalk/usage/hostConfigStream.ts";
 import { makeUsageDetection } from "./mtalk/usage/usageDetection.ts";
 import {
@@ -321,6 +321,8 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
+
+const mtalkBuild = readAboutBuildInfo();
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
@@ -839,7 +841,6 @@ const isClientConnectionMethod = Schema.is(ClientConnectionMethod);
 const isClientDeviceType = Schema.is(ClientDeviceType);
 const isClientOs = Schema.is(ClientOs);
 const isClientWebDeployment = Schema.is(ClientWebDeployment);
-const MAX_CLIENT_APP_VERSION_LENGTH = 64;
 const MAX_CLIENT_BROWSER_LENGTH = 64;
 const MAX_CLIENT_DEVICE_MODEL_LENGTH = 80;
 
@@ -890,7 +891,7 @@ function readClientAnalyticsProps(request: HttpServerRequest.HttpServerRequest) 
 
   return {
     ...(isClientSurface(surface) ? { surface } : {}),
-    ...(appVersion !== "" && appVersion.length <= MAX_CLIENT_APP_VERSION_LENGTH
+    ...(appVersion !== "" && appVersion.length <= SessionStore.MAX_CLIENT_APP_VERSION_LENGTH
       ? { appVersion, clientAppVersion: appVersion }
       : {}),
     ...(isClientOs(os)
@@ -1966,8 +1967,6 @@ export const layerWsRpc = (
           ),
         );
 
-      const { commit, builtAt } = readBundledBuildInfo();
-      const mtalkBuild = { commit, builtAt };
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (options: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;

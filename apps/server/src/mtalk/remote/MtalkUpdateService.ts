@@ -57,6 +57,30 @@ function canSelfUpdateMacApp(platform: string): boolean {
   }
 }
 
+export function readAboutBuildInfo() {
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const packagedResources = import.meta.url.match(
+    /^(file:\/\/.*\.app\/Contents\/Resources)\//,
+  )?.[1];
+  const path = resourcesPath?.trim()
+    ? NodePath.join(resourcesPath, MTALK_BUILD_INFO_FILENAME)
+    : packagedResources
+      ? decodeURIComponent(new URL(`${packagedResources}/${MTALK_BUILD_INFO_FILENAME}`).pathname)
+      : null;
+  let raw: RawBuildInfoFile | null = null;
+  if (path) {
+    try {
+      raw = JSON.parse(NodeFS.readFileSync(path, "utf8")) as RawBuildInfoFile;
+    } catch {
+      // About identifies only this running bundle, never an installed fallback.
+    }
+  }
+  return {
+    commit: typeof raw?.commit === "string" && raw.commit.trim() ? raw.commit.trim() : null,
+    builtAt: typeof raw?.builtAt === "string" && raw.builtAt.trim() ? raw.builtAt.trim() : null,
+  };
+}
+
 export function readBundledBuildInfo(): BundledMtalkBuildInfo {
   const platform = HostProcess.Platform.defaultValue();
   const arch = normalizeArch(HostProcess.Architecture.defaultValue());
@@ -65,12 +89,9 @@ export function readBundledBuildInfo(): BundledMtalkBuildInfo {
   if (typeof resourcesPath === "string" && resourcesPath.trim()) {
     candidates.push(NodePath.join(resourcesPath, MTALK_BUILD_INFO_FILENAME));
   }
-  const packagedResources = import.meta.url.match(
-    /^(file:\/\/.*\.app\/Contents\/Resources)\//,
-  )?.[1];
-  if (candidates.length === 0 && packagedResources) {
+  if (platform === "darwin") {
     candidates.push(
-      decodeURIComponent(new URL(`${packagedResources}/${MTALK_BUILD_INFO_FILENAME}`).pathname),
+      NodePath.join(MAC_APP_PATH, "Contents", "Resources", MTALK_BUILD_INFO_FILENAME),
     );
   }
 
@@ -90,26 +111,11 @@ export function readBundledBuildInfo(): BundledMtalkBuildInfo {
     process.env.MTALK_RELEASE_REPO?.trim() ||
     DEFAULT_MTALK_RELEASE_REPO;
 
-  let installedClientId: string | null = null;
-  if (!raw && platform === "darwin") {
-    try {
-      const installed = JSON.parse(
-        NodeFS.readFileSync(
-          NodePath.join(MAC_APP_PATH, "Contents", "Resources", MTALK_BUILD_INFO_FILENAME),
-          "utf8",
-        ),
-      ) as RawBuildInfoFile;
-      installedClientId =
-        typeof installed.githubClientId === "string" ? installed.githubClientId : null;
-    } catch {
-      // Source runs may reuse the installed OAuth client, never its build identity.
-    }
-  }
   const githubClientId =
     process.env.MTALK_GITHUB_CLIENT_ID?.trim() ||
     (typeof raw?.githubClientId === "string" && raw.githubClientId.trim()
       ? raw.githubClientId.trim()
-      : installedClientId);
+      : null);
 
   return {
     releaseTag:
