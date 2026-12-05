@@ -671,14 +671,16 @@ const reportOutcome = (state: string | undefined) =>
         ? ("cancelled" as const)
         : ("unknown" as const);
 
+// OpenCode 2.4 renamed the report's <subagent> tag to <background-result kind="subagent">.
 const subagentOutput = (text: string) =>
-  /^<subagent\b[^>]*>\n?([\s\S]*?)\n?<\/subagent>$/.exec(text.trim())?.[1] ?? text;
+  /^<(subagent|background-result)\b[^>]*>\n?([\s\S]*?)\n?<\/\1>$/.exec(text.trim())?.[2] ?? text;
 
 // When the child goes idle with its own background work still running, OpenCode keeps "completed"
 // in the report's metadata, says "running" only in the tag's state attribute (the description
 // attribute after it is not escaped) and appends the list of that work to the body.
 const reportsRunningWork = (text: string) =>
-  /^<subagent\s[^>]*?\sstate="([^"]*)"/.exec(text.trimStart())?.[1] === "running";
+  /^<(?:subagent|background-result)\s[^>]*?\sstate="([^"]*)"/.exec(text.trimStart())?.[1] ===
+  "running";
 
 const STILL_RUNNING = "\n\nBackground work still running:\n";
 // OpenCode's report body for a run that ended without text.
@@ -2378,6 +2380,28 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
+    // Fail every attached call so earlier background calls cannot leave phantom work,
+    // regardless of which call joined last or is still foreground.
+    const failChild = Effect.fnUntraced(function* (
+      state: ThreadState,
+      message: string | undefined,
+    ) {
+      for (const attached of callsAttachedTo(state)) {
+        yield* settleCall(attached, "failed", message);
+      }
+      // OpenCode reports the failure to the caller, which usually reacts at once (a retry, a
+      // "continue"); idle kept subagents above are released only if it stays idle.
+      const caller = state.subagent?.call.state;
+      if (caller !== undefined) {
+        yield* Effect.forkIn(
+          Effect.sleep(FAILED_CHILD_GRACE).pipe(
+            Effect.andThen(lock.withPermit(releaseQuiet(caller))),
+          ),
+          sessionScope,
+        );
+      }
+    });
+
     const startChildTurn = Effect.fnUntraced(function* (child: ThreadState) {
       const subagent = child.subagent;
       if (subagent === undefined || child.active !== undefined) return;
@@ -2582,23 +2606,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* settleCall(call, terminal.status);
         }
         if (terminal.status === "failed") {
-          // Background calls settle when the parent reads a report; failed children have no report.
-          // Fail every attached call so earlier background calls cannot leave phantom work,
-          // regardless of which call joined last or is still foreground.
-          for (const attached of callsAttachedTo(state)) {
-            yield* settleCall(attached, terminal.status, terminal.failure.message);
-          }
-          // OpenCode reports the failure to the caller, which usually reacts at once (a retry, a
-          // "continue"); idle kept subagents above are released only if it stays idle.
-          const caller = state.subagent?.call.state;
-          if (caller !== undefined) {
-            yield* Effect.forkIn(
-              Effect.sleep(FAILED_CHILD_GRACE).pipe(
-                Effect.andThen(lock.withPermit(releaseQuiet(caller))),
-              ),
-              sessionScope,
-            );
-          }
+          yield* failChild(state, terminal.failure.message);
         } else if (
           terminal.status === "completed" &&
           turn.answer === undefined &&
@@ -3758,11 +3766,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (turn === undefined) {
         if (started && state.subagent === undefined) return yield* onWake(state);
         // A subagent busy period that began while the stream was down ends without a turn here.
-        if (
-          state.subagent !== undefined &&
-          (event.type === "session.execution.succeeded" ||
-            event.type === "session.execution.failed")
-        ) {
+        if (state.subagent !== undefined && event.type === "session.execution.failed") {
+          const { message, status, response } = event.data.error;
+          return yield* failChild(
+            state,
+            readableProviderErrorMessage(message, status, response?.body),
+          );
+        }
+        if (state.subagent !== undefined && event.type === "session.execution.succeeded") {
           return yield* releaseQuiet(state);
         }
         return;
@@ -3956,6 +3967,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const active = { ...(yield* client.session.active()) };
       for (const sessionId of busy) if (!(sessionId in active)) busy.delete(sessionId);
+      // A subagent busy period that began while the stream was down still holds the calls above it.
+      for (const sessionId in active) {
+        if (threads.get(sessionId)?.subagent !== undefined) busy.add(sessionId);
+      }
       for (const state of threads.values()) {
         if (state.unsettled && !(state.sessionId in active)) state.unsettledStarted = true;
       }
@@ -4001,10 +4016,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           .withPermit(recoverImages(state).pipe(Effect.timeout(INVENTORY_TIMEOUT)))
           .pipe(Effect.ignore({ log: true }));
       }
-      // OpenCode's running jobs below a kept call other than subagents (shells, Code Mode scripts,
-      // images): it also lists stored subagent jobs it never closed, and subagents count by their
-      // sessions. A read that fails or misses the shared deadline counts as none.
-      const jobsBelow = new Map<string, number>();
+      // OpenCode's running jobs below a kept call. It also lists stored subagent jobs it never
+      // closed, so a subagent job counts only while its session is active; that also covers
+      // subagents started while the stream was down, which this adapter never attached. A read
+      // that fails or misses the shared deadline counts as none.
+      const jobsBelow = new Map<string, ReadonlyArray<{ kind: string; childSessionID?: string }>>();
       if (
         compareSemverVersions(connection.version, "2.2.6") >= 0 &&
         connection.runningJobs !== undefined
@@ -4035,7 +4051,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               if (call.reported !== undefined && call.child !== undefined) {
                 // Its child already reported; only a session or job still running below it keeps it.
                 const working =
-                  (jobsBelow.get(call.child.sessionId) ?? 0) > 0 ||
+                  (jobsBelow.get(call.child.sessionId) ?? []).some(
+                    (job) =>
+                      job.kind !== "subagent" ||
+                      (job.childSessionID !== undefined && job.childSessionID in active),
+                  ) ||
                   sessionsOf(call.child).some(
                     (session) => session.sessionId in active || runsJobs(session),
                   );

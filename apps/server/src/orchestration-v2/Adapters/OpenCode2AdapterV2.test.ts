@@ -1507,7 +1507,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         item: {
           type: "synthetic",
           payload: {
-            text: `<subagent sessionID="${CHILD}" state="${tag}" description="${description}">\n${text}\n</subagent>`,
+            text: `<background-result kind="subagent" sessionID="${CHILD}" state="${tag}" description="${description}">\n${text}\n</background-result>`,
             description,
             // OpenCode tags a report "running" only in the text; its metadata still says completed.
             metadata: {
@@ -1789,7 +1789,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     childStep(2),
     childSaid("TESTS_PASSED", 2),
     event("session.execution.succeeded", { sessionID: CHILD }),
-    { ...childReport("msg_report_2", "TESTS_PASSED"), ...(labelled ? { label: "final" } : {}) },
+    {
+      ...childReport("msg_report_2", "TESTS_PASSED", 'Review state="running" fix'),
+      ...(labelled ? { label: "final" } : {}),
+    },
   ];
 
   it.effect(
@@ -1819,36 +1822,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect(
-    "settles a subagent kept by a running report when its next busy period writes nothing",
-    () =>
-      Effect.gen(function* () {
-        const gate = makeProviderReplayGate(["idle"]);
-        const { runtime, thread } = yield* resumed(
-          [
-            ...reportedRunning,
-            event("session.execution.started", { sessionID: CHILD }),
-            event("session.execution.succeeded", { sessionID: CHILD }, "idle"),
-          ],
-          { replayGate: gate },
-        );
-        const watch = yield* watchCalls(runtime, thread);
-        yield* runtime.startTurn(withLineage(thread));
-        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("idle")));
-        yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:2`) === "running");
-        assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
-        gate.release("idle");
-        yield* watch.until(
-          () =>
-            watch.calls.get("Sleep")?.status === "completed" && watch.state.roster?.length === 0,
-        );
-        assert.deepEqual(watch.calls.get("Sleep"), {
-          status: "completed",
-          result: "TESTS_STARTED",
-        });
-      }),
-  );
-
   const reconnectedWithChildActive = [
     { type: "runtime_exit", status: "success" } as const,
     out("event.subscribe"),
@@ -1859,28 +1832,48 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     out("session.form.list", { sessionID: CHILD }),
     replyData("session.form.list", []),
   ];
+  const quietEnd = event("session.execution.succeeded", { sessionID: CHILD });
+  const kept = { status: "completed", result: "TESTS_STARTED" };
   it.effect.each([
     {
-      name: "spans a reconnect",
+      name: "writes nothing",
+      replay: [event("session.execution.started", { sessionID: CHILD }), quietEnd],
+      result: kept,
+    },
+    {
+      name: "writes nothing across a reconnect",
       replay: [
         event("session.execution.started", { sessionID: CHILD }),
         ...reconnectedWithChildActive,
+        quietEnd,
       ],
+      result: kept,
     },
-    { name: "starts while the stream is down", replay: reconnectedWithChildActive },
-  ])("settles a kept subagent whose quiet busy period $name", ({ replay }) =>
+    {
+      name: "starts while the stream is down and writes nothing",
+      replay: [...reconnectedWithChildActive, quietEnd],
+      result: kept,
+    },
+    {
+      name: "starts while the stream is down and fails",
+      replay: [
+        ...reconnectedWithChildActive,
+        event("session.execution.failed", {
+          sessionID: CHILD,
+          error: { type: "unknown", message: "Cursor stream aborted" },
+        }),
+      ],
+      result: { status: "failed", result: "Cursor stream aborted" },
+    },
+  ])("settles a kept subagent whose busy period $name", ({ replay, result }) =>
     Effect.gen(function* () {
-      const { runtime, thread } = yield* resumed([
-        ...reportedRunning,
-        ...replay,
-        event("session.execution.succeeded", { sessionID: CHILD }),
-      ]);
+      const { runtime, thread } = yield* resumed([...reportedRunning, ...replay]);
       const watch = yield* watchCalls(runtime, thread);
       yield* runtime.startTurn(withLineage(thread));
       yield* watch.until(
         () => settled(watch.calls.get("Sleep")?.status) && watch.state.roster?.length === 0,
       );
-      assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "TESTS_STARTED" });
+      assert.deepEqual(watch.calls.get("Sleep"), result);
     }),
   );
 
@@ -1944,24 +1937,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       });
       yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
       assert.equal(watch.calls.get("Sleep")?.status, "interrupted");
-    }),
-  );
-
-  it.effect("settles a completed report whose description quotes a running state", () =>
-    Effect.gen(function* () {
-      const { runtime, thread } = yield* resumed([
-        ...launchedAndRunning,
-        childSaid("DONE"),
-        event("session.execution.succeeded", { sessionID: CHILD }),
-        event("session.execution.succeeded", { sessionID: SESSION }),
-        childReport("msg_report_1", "DONE", 'Review state="running" fix'),
-      ]);
-      const watch = yield* watchCalls(runtime, thread);
-      yield* runtime.startTurn(withLineage(thread));
-      yield* watch.until(
-        () => settled(watch.calls.get("Sleep")?.status) && watch.state.roster?.length === 0,
-      );
-      assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "DONE" });
     }),
   );
 
@@ -2174,42 +2149,54 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     },
   });
   it.effect(
-    "releases a subagent a reconnect kept for a grandchild whose own call had settled",
+    "keeps a subagent until a grandchild that runs again while the stream is down ends",
     () =>
       Effect.gen(function* () {
-        const { runtime, thread } = yield* resumed([
-          ...keptChain,
-          event("session.inbox.enqueued", {
-            inboxID: "msg_grand_final",
-            sessionID: CHILD,
-            item: {
-              type: "synthetic",
-              payload: {
-                text: `<subagent sessionID="${GRAND}" state="completed" description="Grand">\nGRAND_DONE\n</subagent>`,
-                description: "Grand",
-                metadata: {
-                  source: "subagent",
-                  childID: GRAND,
-                  agent: "General",
-                  state: "completed",
+        const gate = makeProviderReplayGate(["grand-end"]);
+        const { runtime, thread } = yield* resumed(
+          [
+            ...keptChain,
+            event("session.inbox.enqueued", {
+              inboxID: "msg_grand_final",
+              sessionID: CHILD,
+              item: {
+                type: "synthetic",
+                payload: {
+                  text: `<subagent sessionID="${GRAND}" state="completed" description="Grand">\nGRAND_DONE\n</subagent>`,
+                  description: "Grand",
+                  metadata: {
+                    source: "subagent",
+                    childID: GRAND,
+                    agent: "General",
+                    state: "completed",
+                  },
                 },
+                delivery: "steer",
               },
-              delivery: "steer",
-            },
-          }),
-          event("session.execution.started", { sessionID: GRAND }),
-          { type: "runtime_exit", status: "success" } as const,
-          out("event.subscribe"),
-          out("session.active"),
-          replyData("session.active", { [GRAND]: { type: "running" } }),
-          out("permission.list", { sessionID: GRAND }),
-          replyData("permission.list", []),
-          out("session.form.list", { sessionID: GRAND }),
-          replyData("session.form.list", []),
-          event("session.execution.succeeded", { sessionID: GRAND }),
-        ]);
+            }),
+            { type: "runtime_exit", status: "success" } as const,
+            out("event.subscribe"),
+            out("session.active"),
+            replyData("session.active", { [GRAND]: { type: "running" } }),
+            out("permission.list", { sessionID: GRAND }),
+            replyData("permission.list", []),
+            out("session.form.list", { sessionID: GRAND }),
+            replyData("session.form.list", []),
+            event("session.execution.started", { sessionID: CHILD }),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            // Events run in order, so once this starts the quiet end before it has been judged.
+            event("session.execution.started", { sessionID: CHILD }),
+            event("session.execution.succeeded", { sessionID: CHILD }, "grand-end"),
+            event("session.execution.succeeded", { sessionID: GRAND }),
+          ],
+          { replayGate: gate },
+        );
         const watch = yield* watchCalls(runtime, thread);
         yield* runtime.startTurn(withLineage(thread));
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("grand-end")));
+        yield* watch.until(() => watch.childTurns.has(`${CHILD}:turn:4`));
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+        gate.release("grand-end");
         yield* watch.until(
           () => settled(watch.calls.get("Sleep")?.status) && watch.state.roster?.length === 0,
         );
@@ -2220,7 +2207,9 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  const jobsBelow = (...jobs: ReadonlyArray<{ kind: string; status: string }>) => ({
+  const jobsBelow = (
+    ...jobs: ReadonlyArray<{ kind: string; status: string; childSessionID?: string }>
+  ) => ({
     data: jobs.map((job, index) => ({ ...job, id: `job_${index}`, sessionID: CHILD })),
   });
   it.effect.each([
@@ -2237,8 +2226,14 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     },
     {
       name: "OpenCode lists only a stored subagent job below it",
-      listed: jobsBelow({ kind: "subagent", status: "running" }),
+      listed: jobsBelow({ kind: "subagent", status: "running", childSessionID: GRAND }),
       result: "TESTS_STARTED",
+    },
+    {
+      name: "a subagent it started while the stream was down still runs",
+      listed: jobsBelow({ kind: "subagent", status: "running", childSessionID: GRAND }),
+      active: { [GRAND]: { type: "running" } },
+      result: "TESTS_PASSED",
     },
     {
       name: "OpenCode's job list can't be read",
@@ -2247,7 +2242,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     },
   ])(
     "after a reconnect, judges a kept subagent by OpenCode's jobs when $name",
-    ({ listed, result, cut = false }) =>
+    ({ listed, active = {}, result, cut = false }) =>
       Effect.gen(function* () {
         const { runtime, thread } = yield* resumed(
           [
@@ -2264,7 +2259,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             out("job.list", { sessionID: CHILD, kind: "shell", descendants: "true" }),
             reply("job.list", { data: [] }),
             out("session.active"),
-            replyData("session.active", {}),
+            replyData("session.active", active),
             ...(cut
               ? [
                   out("message.list", { sessionID: CHILD, order: "desc", limit: "50" }),
@@ -2296,58 +2291,26 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect(
-    "after a reconnect, settles a kept subagent whose session holds only an unread report",
-    () =>
-      Effect.gen(function* () {
-        const { runtime, thread } = yield* resumed([
-          ...reportedRunning,
-          event("session.inbox.enqueued", {
-            inboxID: "msg_grand_report",
-            sessionID: CHILD,
-            item: {
-              type: "synthetic",
-              payload: {
-                text: `<subagent sessionID="${GRAND}" state="completed" description="Grand">\nGRAND_OK\n</subagent>`,
-                description: "Grand",
-                metadata: {
-                  source: "subagent",
-                  childID: GRAND,
-                  agent: "General",
-                  state: "completed",
-                },
-              },
-              delivery: "steer",
-            },
-          }),
-          { type: "runtime_exit", status: "success" } as const,
-          out("event.subscribe"),
-          out("session.active"),
-          replyData("session.active", {}),
-        ]);
-        const watch = yield* watchCalls(runtime, thread);
-        yield* runtime.startTurn(withLineage(thread));
-        yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
-        assert.deepEqual(watch.calls.get("Sleep"), {
-          status: "completed",
-          result: "TESTS_STARTED",
-        });
-      }),
-  );
-
   it.effect.each([
     { name: "nothing runs below it", active: {}, result: "TESTS_STARTED" },
+    {
+      name: "its session holds only an unread report",
+      before: [grandReport],
+      active: {},
+      result: "TESTS_STARTED",
+    },
     {
       name: "its child runs again",
       active: { [CHILD]: { type: "running" } },
       result: "TESTS_PASSED",
     },
   ])(
-    "after a reconnect, settles a subagent kept by a running report only when $name",
-    ({ active, result }) =>
+    "after a reconnect, judges a kept subagent by its sessions when $name",
+    ({ before = [], active, result }) =>
       Effect.gen(function* () {
         const { runtime, thread } = yield* resumed([
           ...reportedRunning,
+          ...before,
           { type: "runtime_exit", status: "success" } as const,
           out("event.subscribe"),
           out("session.active"),
