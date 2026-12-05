@@ -1337,7 +1337,9 @@ function ScheduledTaskDestination({
   // Mounts older settled threads matching the query, which shells may leave out.
   useThreadSearch(open && projectId ? [environmentId] : [], query, {
     titlesOnly: true,
-    projectIds: [projectId as ProjectId],
+    ...(projectId
+      ? { projectIdsByEnvironment: { [environmentId]: [projectId as ProjectId] } }
+      : {}),
   });
   const threads = scheduledTaskDestinationThreads(shells, {
     environmentId,
