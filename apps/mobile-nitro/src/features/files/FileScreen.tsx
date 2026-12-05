@@ -1,4 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  filePreviewResponseSize,
+  FULL_FILE_TEXT_MAX_BYTES,
+  readFullFileTextResponse,
+  selectableSourceHtml,
+} from "@t3tools/client-runtime/file-preview";
+import { ANDROID_CLIPBOARD_MAX_CHARS } from "@t3tools/client-runtime/media-actions";
 import { ProjectReadFileError, type AssetResource, type ScopedThreadRef } from "@t3tools/contracts";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
@@ -12,6 +19,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 
@@ -24,7 +32,7 @@ import {
 } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { refreshAssetUrl, useAssetUrl } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -32,7 +40,11 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
+import { resolveCodeSurfaceMetrics } from "../../state/preferences.logic.ts";
+import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { alert, confirm, shareFileFromUrl } from "../../ui/uikit.ts";
+import { WebView } from "../../ui/WebView.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
@@ -268,6 +280,16 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   );
 }
 
+async function readFullFileText(url: string): Promise<string | null> {
+  const response = await fetch(url, { headers: { "Cache-Control": "no-cache" } });
+  if (typeof response.body?.getReader === "function") return readFullFileTextResponse(response);
+  // Without body streams the whole body is buffered, so only a declared size is trusted.
+  const size = filePreviewResponseSize(response);
+  return response.status === 200 && size !== undefined && size <= FULL_FILE_TEXT_MAX_BYTES
+    ? response.text()
+    : null;
+}
+
 /** A text file as highlighted source, Markdown, CSV/TSV table, or SVG vector preview. */
 function TextFile(
   props: FileProps & { readonly kind: "text" | "markdown" | "svg"; readonly line?: number },
@@ -275,8 +297,11 @@ function TextFile(
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right");
+  const codeMetrics = resolveCodeSurfaceMetrics(useAppearanceTypography().appearance.codeFontSize);
   const { threadRef, cwd, path } = props;
   const [rendered, setRendered] = useState(props.line === undefined);
+  // Source rows and rendered Markdown are separate native texts; this text shows as one page.
+  const [selectableText, setSelectableText] = useState<string | null>(null);
   const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
@@ -309,6 +334,54 @@ function TextFile(
         })()
       : null;
 
+  // Workspace-file URLs serve only previewable types; an attachment download serves any file.
+  const downloadUrl = () =>
+    refreshAssetUrl(threadRef.environmentId, {
+      _tag: "media-file",
+      threadId: threadRef.threadId,
+      path: absolutePath,
+      disposition: "attachment",
+    }).catch(() => null);
+  const hasFullText =
+    file !== null && (!file.truncated || file.byteLength <= FULL_FILE_TEXT_MAX_BYTES);
+  /** The whole file where it fits the full-text cap, else the 1 MB preview; null when it fails. */
+  const loadText = async () => {
+    if (file === null) return null;
+    if (!file.truncated || !hasFullText) return file.contents;
+    const url = await downloadUrl();
+    if (url === null) return null;
+    return readFullFileText(url).catch(() => null);
+  };
+  const saveOrShare = async () => {
+    const url = await downloadUrl();
+    const shared =
+      url !== null &&
+      (await shareFileFromUrl(url, props.title).then(
+        () => true,
+        () => false,
+      ));
+    if (!shared) alert(m(msg("Could not share file")), m(msg("Try again.")));
+  };
+  const copyContents = async () => {
+    const text = await loadText();
+    if (
+      text !== null &&
+      (Platform.OS !== "android" || text.length <= ANDROID_CLIPBOARD_MAX_CHARS)
+    ) {
+      copyText(text);
+      return;
+    }
+    const share = await confirm({
+      title: m(msg("Could not copy")),
+      message: m(msg("The clipboard could not take this file. Save or share it instead.")),
+      confirmText: m(msg("Save or share")),
+    });
+    if (share) await saveOrShare();
+  };
+  const selectText = async () => {
+    if (file !== null) setSelectableText((await loadText()) ?? file.contents);
+  };
+
   const menu: MenuItem[] = [
     ...(hasRenderedView
       ? [
@@ -317,14 +390,20 @@ function TextFile(
             title: m(msg({ context: "file view mode" })`Preview`),
             icon: "eye",
             selected: rendered,
-            onPress: () => setRendered(true),
+            onPress: () => {
+              setSelectableText(null);
+              setRendered(true);
+            },
           },
           {
             id: "source",
             title: m(msg({ context: "file view mode, raw source text" })`Source`),
             icon: "doc.text",
             selected: !rendered,
-            onPress: () => setRendered(false),
+            onPress: () => {
+              setSelectableText(null);
+              setRendered(false);
+            },
           },
         ]
       : []),
@@ -349,9 +428,26 @@ function TextFile(
       : [
           {
             id: "copy-contents",
-            title: file.truncated ? m(msg("Copy preview")) : m(msg("Copy contents")),
+            title: hasFullText ? m(msg("Copy contents")) : m(msg("Copy preview")),
             icon: "doc.on.doc",
-            onPress: () => copyText(file.contents),
+            onPress: () => void copyContents(),
+          },
+          ...(hasRenderedView && rendered && props.kind !== "markdown"
+            ? []
+            : [
+                {
+                  id: "select-text",
+                  title: selectableText === null ? m(msg("Select text")) : m(msg("Done selecting")),
+                  icon: "character.cursor.ibeam",
+                  onPress: () =>
+                    selectableText === null ? void selectText() : setSelectableText(null),
+                },
+              ]),
+          {
+            id: "save",
+            title: m(msg("Save or share")),
+            icon: "square.and.arrow.up",
+            onPress: () => void saveOrShare(),
           },
         ]),
   ];
@@ -368,6 +464,26 @@ function TextFile(
       );
     }
     if (file === null) return <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />;
+    if (selectableText !== null) {
+      return (
+        <View layout={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right }}>
+          <WebView
+            layout={{ flex: 1 }}
+            source={{
+              html: selectableSourceHtml(selectableText, {
+                foreground: theme.foreground,
+                selection: theme.primary,
+                fontSize: codeMetrics.fontSize,
+                rowHeight: codeMetrics.rowHeight,
+                wordBreak: wordWrap,
+              }),
+            }}
+            // Android pastes copied HTML as styled text with collapsed whitespace, so copy plain text.
+            injectedScript={`addEventListener("copy",(event)=>{event.clipboardData.setData("text/plain",getSelection().toString());event.preventDefault();});`}
+          />
+        </View>
+      );
+    }
     if (props.kind === "svg" && rendered) {
       return <SvgFilePreview svg={file.contents} />;
     }
@@ -410,7 +526,12 @@ function TextFile(
   return (
     <View
       layout={{ flex: 1 }}
-      style={{ background: showsSource && file !== null ? theme.codeBackground : theme.screen }}
+      style={{
+        background:
+          (showsSource || selectableText !== null) && file !== null
+            ? theme.codeBackground
+            : theme.screen,
+      }}
     >
       <NavigationBar
         title={{ text: props.title, subtitle: props.subtitle }}
