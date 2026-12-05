@@ -106,15 +106,20 @@ const applyContextAgentModelSelection = Effect.fn("applyContextAgentModelSelecti
     modelSelection,
     CONTEXT_AGENT_EFFORT_CONFIG_ID,
   );
+  // The app refuses a selection without an effort, and one the model does not list.
   const effort =
-    requestedEffort === undefined || requestedEffort.length === 0
-      ? entry.defaultReasoningEffort
-      : requestedEffort;
+    requestedEffort !== undefined && entry.supportedReasoningEfforts.includes(requestedEffort)
+      ? requestedEffort
+      : (entry.defaultReasoningEffort ?? entry.supportedReasoningEfforts[0]);
+  if (effort === undefined) {
+    yield* postModelSelection(options, sessionId, { model: null });
+    return undefined;
+  }
   yield* postModelSelection(options, sessionId, {
     model: {
       provider: entry.provider,
       model: entry.model,
-      ...(effort === undefined ? {} : { reasoningEffort: effort }),
+      reasoningEffort: effort,
       ...(entry.account === undefined ? {} : { account: entry.account }),
     },
   });
