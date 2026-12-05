@@ -105,7 +105,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     refs: { "t3.codes": 1 },
     reason: HOSTED,
   },
-  { file: "apps/server/package.json", refs: { "pingdotgg/t3code": 1 }, reason: REPOSITORY },
   {
     file: "apps/server/scripts/acp-mock-agent.ts",
     refs: { "t3.codes": 5, "pingdotgg/t3code": 1 },
@@ -143,13 +142,8 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     tracking: ["#57"],
   },
   {
-    file: "infra/relay/src/mobileTelemetry/monitoring.ts",
-    refs: { "pingdotgg/t3code": 1 },
-    reason: REPOSITORY,
-  },
-  {
     file: "infra/relay/src/monitoring.ts",
-    refs: { "pingdotgg/t3code": 1, "relay.t3.codes": 1 },
+    refs: { "relay.t3.codes": 1 },
     reason: HOSTED,
     tracking: ["#77"],
   },
