@@ -1,6 +1,7 @@
 import {
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
+  type ReviewDiffPreviewSource,
   VcsUnsupportedOperationError,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -128,6 +129,7 @@ export function createReviewEnvironmentAtoms<R, E>(
   } = {},
 ) {
   const patchReads = Semaphore.makeUnsafe(4);
+  const patchReadStartedAt = new WeakMap<ReviewDiffPreviewSource, number>();
   const diffFileScheduler = createAtomCommandScheduler();
   const diffPreview = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:review:diff-preview",
@@ -174,7 +176,7 @@ export function createReviewEnvironmentAtoms<R, E>(
   const previewRevision = (
     target: Parameters<typeof diffPreview>[0],
     file: NonNullable<ReviewDiffPreviewInput["file"]>,
-    patch: Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>,
+    patch: Atom.Atom<AsyncResult.AsyncResult<ReviewDiffPreviewSource, unknown>>,
   ) => {
     // Held outside the node so a swept and rebuilt node does not report a revision change.
     const states = new WeakMap<AtomRegistry.AtomRegistry, PreviewRevisionState>();
@@ -201,13 +203,14 @@ export function createReviewEnvironmentAtoms<R, E>(
       if (previous !== undefined && key !== null && key !== previous.key) {
         const since = requestedAt ?? previous.requestedAt;
         const read = get.once(patch);
-        // Only a settled read at/after `since` is known to reflect a key change; an in-flight read
-        // may hold pre-edit content, except when cold load establishes the first baseline key.
-        const fresh =
-          since !== undefined &&
-          !read.waiting &&
-          read._tag === "Success" &&
-          read.timestamp >= since;
+        // Only a settled read started at/after `since` is known to reflect a key change; an
+        // in-flight or pre-refresh read may hold pre-edit content, except when cold load
+        // establishes the first baseline key.
+        const startedAt =
+          !read.waiting && read._tag === "Success"
+            ? (patchReadStartedAt.get(read.value) ?? read.timestamp)
+            : undefined;
+        const fresh = since !== undefined && startedAt !== undefined && startedAt >= since;
         const initialColdRead =
           previous.key === null && previous.initialLoad && read._tag === "Initial" && read.waiting;
         if (!fresh && !initialColdRead) revision = previous.revision + 1;
@@ -241,23 +244,34 @@ export function createReviewEnvironmentAtoms<R, E>(
         /** The preview this patch belongs to; its revisions refresh the patch. */
         preview?: ReviewDiffPreviewInput;
       }) =>
-        request(WS_METHODS.reviewGetDiffPreview, input.request).pipe(
-          patchReads.withPermit,
-          Effect.flatMap((result) => {
-            const source = result.sources.find(
-              (source) => source.kind === input.request.file.sourceKind,
-            );
-            return source
-              ? Effect.succeed(source)
-              : Effect.fail(
+        patchReads
+          .withPermit(
+            Effect.suspend(() => {
+              // @effect-diagnostics-next-line globalDateInEffect:off - Compared with `requestedAt` (`Date.now`) in `previewRevision`.
+              const startedAt = Date.now();
+              return request(WS_METHODS.reviewGetDiffPreview, input.request).pipe(
+                Effect.map((result) => ({ result, startedAt })),
+              );
+            }),
+          )
+          .pipe(
+            Effect.flatMap(({ result, startedAt }) => {
+              const source = result.sources.find(
+                (source) => source.kind === input.request.file.sourceKind,
+              );
+              if (!source) {
+                return Effect.fail(
                   new VcsUnsupportedOperationError({
                     operation: "review.diffFilePatch",
                     kind: "git",
                     detail: "Diff no longer available. Refresh the comparison.",
                   }),
                 );
-          }),
-        ),
+              }
+              patchReadStartedAt.set(source, startedAt);
+              return Effect.succeed(source);
+            }),
+          ),
     }),
     diffFileContents: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:review:diff-file-contents",

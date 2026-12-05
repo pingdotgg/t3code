@@ -5083,6 +5083,90 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         ),
     );
 
+    it.effect(
+      "changes working-tree fingerprints when .gitattributes or common info/attributes changes and omits them if an attribute file exceeds budget",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "doc.txt", "before\n");
+          yield* writeTextFile(cwd, "nested/child.txt", "before\n");
+          yield* git(cwd, ["add", "doc.txt", "nested/child.txt"]);
+          yield* git(cwd, ["commit", "-m", "Add attribute test files"]);
+
+          const identLine = "$Id: 0123456789abcdef0123456789abcdef01234567$\n";
+          yield* writeTextFile(cwd, "doc.txt", identLine);
+          yield* writeTextFile(cwd, "nested/child.txt", identLine);
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const readFp = (targetCwd: string, filePath: string) =>
+            driver
+              .getReviewDiffPreview({
+                cwd: targetCwd,
+                sourceKind: "working-tree",
+                metadataOnly: true,
+                includeFileFingerprints: true,
+              })
+              .pipe(
+                Effect.map(
+                  (preview) =>
+                    preview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint,
+                ),
+              );
+
+          // Without attribute files, fingerprints stay stable and use the plain wt-<hash> form.
+          const beforeDoc = yield* readFp(cwd, "doc.txt");
+          const beforeDocRepeat = yield* readFp(cwd, "doc.txt");
+          const beforeChild = yield* readFp(cwd, "nested/child.txt");
+          assert.isDefined(beforeDoc);
+          assert.equal(beforeDocRepeat, beforeDoc);
+          assert.match(beforeDoc!, /:wt-[0-9a-f]{16}:M$/);
+          assert.isDefined(beforeChild);
+
+          // Adding nested/.gitattributes changes nested/child.txt without busting root doc.txt.
+          yield* writeTextFile(cwd, "nested/.gitattributes", "* ident\n");
+          const docAfterNested = yield* readFp(cwd, "doc.txt");
+          const childAfterNested = yield* readFp(cwd, "nested/child.txt");
+          assert.equal(docAfterNested, beforeDoc);
+          assert.isDefined(childAfterNested);
+          assert.notEqual(childAfterNested, beforeChild);
+          assert.match(childAfterNested!, /:wt-[0-9a-f]{16}-[0-9a-f]{16}:M$/);
+
+          // Adding root .gitattributes without touching doc.txt's disk bytes changes its fingerprint.
+          yield* writeTextFile(cwd, ".gitattributes", "* ident\n");
+          const docWithIdent = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithIdent);
+          assert.notEqual(docWithIdent, beforeDoc);
+          assert.match(docWithIdent!, /:wt-[0-9a-f]{16}-[0-9a-f]{16}:M$/);
+
+          // Updating root .gitattributes again changes the fingerprint again.
+          yield* writeTextFile(cwd, ".gitattributes", "* -ident\n");
+          const docWithNoIdent = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithNoIdent);
+          assert.notEqual(docWithNoIdent, docWithIdent);
+
+          // Linked worktrees resolve info/attributes through commondir.
+          const worktreeParent = yield* makeTmpDir();
+          const linkedCwd = NodePath.join(worktreeParent, "linked");
+          yield* git(cwd, ["worktree", "add", "-b", "attrs-wt", linkedCwd]);
+          yield* writeTextFile(linkedCwd, "doc.txt", identLine);
+          const linkedBeforeInfo = yield* readFp(linkedCwd, "doc.txt");
+          assert.isDefined(linkedBeforeInfo);
+          assert.match(linkedBeforeInfo!, /:wt-[0-9a-f]{16}:M$/);
+
+          yield* writeTextFile(cwd, ".git/info/attributes", "* ident\n");
+          const linkedAfterInfo = yield* readFp(linkedCwd, "doc.txt");
+          assert.isDefined(linkedAfterInfo);
+          assert.notEqual(linkedAfterInfo, linkedBeforeInfo);
+          assert.match(linkedAfterInfo!, /:wt-[0-9a-f]{16}-[0-9a-f]{16}:M$/);
+
+          // An attribute file exceeding the per-file byte budget omits wt- fingerprints cleanly.
+          yield* writeTextFile(cwd, ".gitattributes", `${"#".repeat(130 * 1024)}\n`);
+          const docWithOversizedAttrs = yield* readFp(cwd, "doc.txt");
+          assert.isUndefined(docWithOversizedAttrs);
+        }),
+    );
+
     it.effect("propagates patch failures instead of reporting an empty complete diff", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

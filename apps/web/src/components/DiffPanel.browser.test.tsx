@@ -122,7 +122,24 @@ vi.mock("~/editorPreferences", () => ({
 }));
 vi.mock("~/fileContextMenu", () => ({ useFileContextMenuHandler: () => () => {} }));
 vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => async () => {} }));
-vi.mock("./diffs/DiffCommentAnnotation", () => ({ DiffCommentAnnotation: () => null }));
+vi.mock("./diffs/DiffCommentAnnotation", () => ({
+  DiffCommentAnnotation: ({
+    kind,
+    text,
+    onTextChange,
+  }: {
+    kind: "draft" | "comment";
+    text: string;
+    onTextChange?: (text: string) => void;
+  }) =>
+    kind === "draft" ? (
+      <textarea
+        aria-label="Draft review comment"
+        value={text}
+        onChange={(event) => onTextChange?.(event.target.value)}
+      />
+    ) : null,
+}));
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
   useAssetUrlState: (
@@ -1120,4 +1137,113 @@ it("defers listRefs queries until the base-ref picker is opened", async () => {
   await expect.element(page.getByRole("option", { name: /origin\/orphan/ })).toBeVisible();
   expect(localRefReads).toBeGreaterThan(0);
   expect(remoteRefReads).toBeGreaterThan(0);
+});
+
+it("preserves unsaved annotation drafts across hide and reopen without reading while hidden", async () => {
+  using context = setup("origin/orphan");
+  const path = "annotated.ts";
+  const metadata = preview();
+  const source = {
+    ...metadata.sources[0]!,
+    files: [{ path, previousPath: null, additions: 1, deletions: 1 }],
+  };
+  let previewReads = 0;
+  let patchReads = 0;
+  state.previews.set(
+    "main",
+    Atom.readable(() => {
+      previewReads += 1;
+      return AsyncResult.success({ ...metadata, sources: [source] });
+    }),
+  );
+  state.patch = Atom.readable(() => {
+    patchReads += 1;
+    return AsyncResult.success({
+      ...source,
+      diff: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+after\n`,
+    });
+  });
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId="mut-1" visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+
+  const addedLine = screen.getByText("after", { exact: true });
+  await expect.element(addedLine).toBeVisible();
+  await userEvent.hover(addedLine);
+  const gutterButton = await vi.waitFor(() => {
+    const button = screen.container
+      .querySelector("diffs-container")
+      ?.shadowRoot?.querySelector<HTMLButtonElement>("[data-utility-button]");
+    expect(button).not.toBeNull();
+    return button!;
+  });
+  await userEvent.click(gutterButton);
+
+  const draftBox = screen.getByRole("textbox", { name: "Draft review comment", exact: true });
+  await expect.element(draftBox).toBeVisible();
+  await userEvent.fill(draftBox, "Keep this unsaved comment");
+  await expect.element(draftBox).toHaveValue("Keep this unsaved comment");
+
+  const previewReadsBeforeHide = previewReads;
+  const patchReadsBeforeHide = patchReads;
+
+  await screen.rerender(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId="mut-1"
+          visible={false}
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await screen.rerender(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId="mut-2"
+          visible={false}
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+
+  expect(previewReads).toBe(previewReadsBeforeHide);
+  expect(patchReads).toBe(patchReadsBeforeHide);
+
+  await screen.rerender(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId="mut-2" visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(draftBox).toBeVisible();
+  await expect.element(draftBox).toHaveValue("Keep this unsaved comment");
+
+  // Changing scope while hidden must drop the previous scope's retained preview instead of reusing it.
+  await screen.rerender(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId="mut-2"
+          visible={false}
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await act(() => {
+    useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
+  });
+  await expect.element(draftBox).not.toBeInTheDocument();
 });

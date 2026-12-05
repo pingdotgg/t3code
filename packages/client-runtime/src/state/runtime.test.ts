@@ -500,6 +500,151 @@ it.effect(
 );
 
 it.effect(
+  "refreshes a file patch started before a preview refresh even if it completes after the refresh starts",
+  () =>
+    Effect.gen(function* () {
+      let now = 0;
+      using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+      const patch1Started = yield* Deferred.make<void>();
+      const releasePatch1 = yield* Deferred.make<void>();
+      const preview2Started = yield* Deferred.make<void>();
+      const releasePreview2 = yield* Deferred.make<void>();
+      let previewReads = 0;
+      let patchReads = 0;
+      let fileVersion = "v1";
+      const rpcSession = {
+        client: {
+          [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+            Effect.gen(function* () {
+              if (input.file) {
+                const attempt = ++patchReads;
+                const readVersion = fileVersion;
+                if (attempt === 1) {
+                  yield* Deferred.succeed(patch1Started, undefined);
+                  yield* Deferred.await(releasePatch1);
+                }
+                return {
+                  cwd: input.cwd,
+                  generatedAt: DateTime.makeUnsafe(attempt),
+                  sources: [
+                    {
+                      id: "working-tree",
+                      kind: "working-tree" as const,
+                      title: "Uncommitted",
+                      baseRef: "HEAD",
+                      headRef: null,
+                      diff: `diff-${readVersion}`,
+                      diffHash: readVersion,
+                      truncated: false,
+                      files: [
+                        {
+                          path: "a.ts",
+                          previousPath: null,
+                          additions: 1,
+                          deletions: 0,
+                          fingerprint: readVersion,
+                        },
+                      ],
+                    },
+                  ],
+                };
+              }
+              const attempt = ++previewReads;
+              if (attempt === 2) {
+                yield* Deferred.succeed(preview2Started, undefined);
+                yield* Deferred.await(releasePreview2);
+              }
+              return {
+                cwd: input.cwd,
+                generatedAt: DateTime.makeUnsafe(attempt),
+                sources: [
+                  {
+                    id: "working-tree",
+                    kind: "working-tree" as const,
+                    title: "Uncommitted",
+                    baseRef: "HEAD",
+                    headRef: null,
+                    diff: "",
+                    diffHash: fileVersion,
+                    truncated: false,
+                    patchesDeferred: true,
+                    files: [
+                      {
+                        path: "a.ts",
+                        previousPath: null,
+                        additions: 1,
+                        deletions: 0,
+                        fingerprint: fileVersion,
+                      },
+                    ],
+                  },
+                ],
+              };
+            }),
+        },
+      } as unknown as RpcSession.RpcSession;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+      const review = createReviewEnvironmentAtoms(harness.runtime);
+      const previewInput = {
+        cwd: "/project",
+        sourceKind: "working-tree",
+        metadataOnly: true,
+      } as const;
+      const preview = review.diffPreview({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: previewInput,
+      });
+      const registry = yield* mountEnvironmentQuery(preview);
+      yield* readEnvironmentQuery(registry, preview);
+
+      // Patch #1 starts at now = 1 capturing "v1".
+      now = 1;
+      const patch = review.diffFilePatch({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: {
+          request: {
+            cwd: "/project",
+            sourceKind: "working-tree",
+            file: { sourceKind: "working-tree", path: "a.ts", previousPath: null },
+          },
+          cacheKey: "a.ts",
+          preview: previewInput,
+        },
+      });
+      registry.mount(patch);
+      yield* Deferred.await(patch1Started);
+
+      // File edits to "v2" and preview refresh starts at now = 2 (since = 2).
+      fileVersion = "v2";
+      now = 2;
+      registry.refresh(preview);
+      yield* Deferred.await(preview2Started);
+
+      // Patch #1 finishes at now = 3 (completion timestamp 3 >= 2, but startedAt 1 < 2).
+      now = 3;
+      yield* Deferred.succeed(releasePatch1, undefined);
+      const stale = yield* readEnvironmentQuery(registry, patch);
+      expect(stale.diff).toBe("diff-v1");
+      expect(patchReads).toBe(1);
+
+      // Preview #2 finishes at now = 4 with "v2"; patch must refresh to "v2" instead of staying stale.
+      now = 4;
+      yield* Deferred.succeed(releasePreview2, undefined);
+      yield* readEnvironmentQuery(registry, preview);
+      const settled = yield* readEnvironmentQuery(registry, patch);
+      expect(settled.diff).toBe("diff-v2");
+      expect(patchReads).toBe(2);
+
+      // A later unchanged preview keeps "v2" cached.
+      now = 5;
+      registry.refresh(preview);
+      yield* readEnvironmentQuery(registry, preview);
+      yield* readEnvironmentQuery(registry, patch);
+      expect(patchReads).toBe(2);
+    }),
+);
+
+it.effect(
   "does not double-read file patches mounted simultaneously with an initial diff preview",
   () =>
     Effect.gen(function* () {
