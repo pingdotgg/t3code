@@ -235,6 +235,10 @@ Lead with the verdict and reviewed HEAD. For each actionable finding give the co
 
 On a new HEAD, inspect the additional diff and apply the original failure condition to the revised path. Check callers affected by the fix and record which findings the new evidence resolves. Before posting or opening an issue, read existing reviews and tracking links so another reviewer's work is reused. Immediately before merging into `main`, confirm that the PR is open and ready, the current HEAD is the reviewed SHA, required checks have passed, blockers are resolved, and a review of that HEAD reached the Accept verdict. Bind the merge to that SHA. If it changes, review the new revision before merging.
 
+### Corrections
+
+Correct a posted review, finding, verdict, or comment only by adding a new comment or review. Link the original post, name the part being corrected, and give the corrected content with its reasoning. Never rewrite or delete the original text; an edit to an existing post may only add or remove strikethrough. Anyone reading later must be able to trace who decided what, on what basis, and how that decision was corrected.
+
 ## Documentation
 
 Most code changes do not need an internal documentation change. Agents can read the code.
