@@ -169,6 +169,68 @@ describe("ExpoPushSender", () => {
     }).pipe(Effect.provide(testLayer), Effect.scoped);
   });
 
+  it.effect("splits a batch Expo refuses for mixing projects and forgets the refused one", () => {
+    const ours = ["ExponentPushToken[ours-1]", "ExponentPushToken[ours-2]"];
+    const foreign = "ExponentPushToken[foreign]";
+    const { sent, removed, logs, testLayer } = harness({
+      respond: ({ body }) => {
+        const to = (body as ReadonlyArray<{ readonly to: string }>).map((entry) => entry.to);
+        if (to.length === 3) {
+          return Response.json(
+            {
+              errors: [
+                {
+                  code: "PUSH_TOO_MANY_EXPERIENCE_IDS",
+                  message: `Found these projects: ${to.join(", ")}`,
+                  details: { "@l3/app": ours, "@someone/else": [foreign] },
+                },
+              ],
+            },
+            { status: 400 },
+          );
+        }
+        return to.includes(foreign)
+          ? Response.json({ errors: [{ code: "FORBIDDEN", message: foreign }] }, { status: 403 })
+          : tickets(to.map((_, index) => ({ status: "ok", id: `ticket-${index}` })));
+      },
+    });
+    return Effect.gen(function* () {
+      const sender = yield* ExpoPushSender;
+      yield* sender.send([message(ours[0]!), message(foreign), message(ours[1]!)]);
+      expect(
+        sent.map(({ body }) => (body as ReadonlyArray<{ readonly to: string }>).map((m) => m.to)),
+      ).toEqual([[ours[0], foreign, ours[1]], ours, [foreign]]);
+      expect(removed).toEqual([[foreign]]);
+      expect(logs.join("\n")).not.toContain("ExponentPushToken");
+    }).pipe(Effect.provide(testLayer), Effect.scoped);
+  });
+
+  it.effect("forgets no project when Expo refuses every one of them", () => {
+    const { removed, testLayer } = harness({
+      respond: ({ body }) => {
+        const to = (body as ReadonlyArray<{ readonly to: string }>).map((entry) => entry.to);
+        return to.length === 2
+          ? Response.json(
+              {
+                errors: [
+                  {
+                    code: "PUSH_TOO_MANY_EXPERIENCE_IDS",
+                    details: { "@a/app": [to[0]], "@b/app": [to[1]] },
+                  },
+                ],
+              },
+              { status: 400 },
+            )
+          : new Response("bad request", { status: 400 });
+      },
+    });
+    return Effect.gen(function* () {
+      const sender = yield* ExpoPushSender;
+      yield* sender.send([message("ExponentPushToken[a]"), message("ExponentPushToken[b]")]);
+      expect(removed).toEqual([]);
+    }).pipe(Effect.provide(testLayer), Effect.scoped);
+  });
+
   it.effect("gives up on a request Expo never answers without failing the caller", () => {
     const { logs, testLayer } = harness({ respond: () => Effect.never });
     return Effect.gen(function* () {

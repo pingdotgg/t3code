@@ -140,7 +140,6 @@ import Migration0126 from "./Migrations/126_ScheduledTaskPendingOutcome.ts";
 import Migration0127 from "./Migrations/127_ScheduledRunPromptIndex.ts";
 import Migration0128 from "./Migrations/128_RunRestartContinuationIndex.ts";
 import Migration0129 from "./Migrations/129_PendingSettleScripts.ts";
-import Migration0130 from "./Migrations/130_MobilePushDevices.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -273,7 +272,6 @@ const migrationEntries = [
   [127, "ScheduledRunPromptIndex", Migration0127],
   [128, "RunRestartContinuationIndex", Migration0128],
   [129, "PendingSettleScripts", Migration0129],
-  [130, "MobilePushDevices", Migration0130],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -334,6 +332,32 @@ const assertV2MigrationsCanRun = Effect.fn("assertV2MigrationsCanRun")(function*
 
 const latestMigrationId = Math.max(...migrationEntries.map(([id]) => id));
 
+// A fork migration this build once recorded in the ledger shared with upstream. Its table now
+// lives outside the ledger, and the id belongs to upstream's next migration.
+const STALE_FORK_MIGRATION = { id: 130, name: "MobilePushDevices" } as const;
+const staleForkMigrationIsForeign =
+  new Map<number, string>(migrationManifest).get(STALE_FORK_MIGRATION.id) !==
+  STALE_FORK_MIGRATION.name;
+
+const forgetStaleForkMigration = Effect.fn("forgetStaleForkMigration")(function* () {
+  if (!staleForkMigrationIsForeign) return;
+  const sql = yield* SqlClient.SqlClient;
+  const ledger = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
+  `;
+  if (ledger.length === 0) return;
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const removed = yield* sql`
+        DELETE FROM effect_sql_migrations
+        WHERE migration_id = ${STALE_FORK_MIGRATION.id} AND name = ${STALE_FORK_MIGRATION.name}
+        RETURNING migration_id
+      `;
+      if (removed.length > 0) yield* sql`DROP TABLE IF EXISTS mobile_push_devices`;
+    }),
+  );
+});
+
 // Mirrors the Migrator, which runs only ids above the highest recorded, plus the V2-preview reconciliation.
 export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -341,14 +365,24 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
   if (tables.length === 0) return true;
-  const rows = yield* sql<{ readonly latestId: number | null; readonly previewRows: number }>`
+  const rows = yield* sql<{
+    readonly latestId: number | null;
+    readonly previewRows: number;
+    readonly staleForkRows: number;
+  }>`
     SELECT
       MAX(migration_id) AS latestId,
-      SUM(name = 'OrchestrationV2' AND migration_id IN (53, 54)) AS previewRows
+      SUM(name = 'OrchestrationV2' AND migration_id IN (53, 54)) AS previewRows,
+      SUM(migration_id = ${STALE_FORK_MIGRATION.id} AND name = ${STALE_FORK_MIGRATION.name})
+        AS staleForkRows
     FROM effect_sql_migrations
   `;
   const row = rows[0];
-  return (row?.latestId ?? 0) < latestMigrationId || (row?.previewRows ?? 0) > 0;
+  return (
+    (row?.latestId ?? 0) < latestMigrationId ||
+    (row?.previewRows ?? 0) > 0 ||
+    (staleForkMigrationIsForeign && (row?.staleForkRows ?? 0) > 0)
+  );
 });
 
 const run = Migrator.make({});
@@ -363,7 +397,10 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
   // The desktop waits past its readiness budget until the finished line follows this one.
   const hasPending = yield* hasPendingMigrations();
-  if (hasPending) yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
+  if (hasPending) {
+    yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
+    yield* forgetStaleForkMigration();
+  }
   const includesV2 =
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
