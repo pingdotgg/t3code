@@ -96,8 +96,8 @@ export interface McpAppHostOptions {
     readonly arguments: Record<string, unknown>;
     readonly requestApproval: (title: string, details: string) => Promise<boolean>;
   }) => Promise<McpAppCallToolResult>;
-  readonly onToolApprovalChanged: (approval: McpAppToolApproval | null) => void;
-  readonly toolGrants: {
+  readonly onToolApprovalChanged?: (approval: McpAppToolApproval | null) => void;
+  readonly toolGrants?: {
     readonly has: (name: string) => boolean;
     readonly allow: (name: string) => void;
   };
@@ -188,6 +188,7 @@ const errorMessage = (error: unknown) =>
       : "Request failed.";
 
 export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
+  const { onToolApprovalChanged, toolGrants } = options;
   let initialized = false;
   let disposed = false;
   let toolCall:
@@ -210,16 +211,16 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
     toolApprovalsClosed = true;
     if (toolApprovals.length === 0) return;
     for (const { resolve } of toolApprovals.splice(0)) resolve(false);
-    options.onToolApprovalChanged(null);
+    onToolApprovalChanged?.(null);
   };
 
   const requestApproval = (name: string, title: string, details: string) =>
     new Promise<boolean>((resolve) => {
-      if (toolApprovalsClosed) {
+      if (toolApprovalsClosed || onToolApprovalChanged === undefined || toolGrants === undefined) {
         resolve(false);
         return;
       }
-      if (options.toolGrants.has(name)) {
+      if (toolGrants.has(name)) {
         resolve(true);
         return;
       }
@@ -231,18 +232,18 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
           toolApprovals.shift();
           resolve(decision !== "deny");
           if (decision === "conversation") {
-            options.toolGrants.allow(name);
+            toolGrants.allow(name);
             toolApprovals = toolApprovals.filter((pending) => {
               if (pending.name !== name) return true;
               pending.resolve(true);
               return false;
             });
           }
-          options.onToolApprovalChanged(toolApprovals[0]?.approval ?? null);
+          onToolApprovalChanged(toolApprovals[0]?.approval ?? null);
         },
       };
       toolApprovals.push({ name, approval, resolve });
-      if (toolApprovals.length === 1) options.onToolApprovalChanged(approval);
+      if (toolApprovals.length === 1) onToolApprovalChanged(approval);
     });
 
   const post = (message: unknown) => {

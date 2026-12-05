@@ -52,8 +52,6 @@ function setup(overrides: Partial<Parameters<typeof makeMcpAppHost>[0]> = {}) {
     post: (message) => sent.push(message as Record<string, unknown>),
     hostContext: () => context(theme, mode),
     callTool: async (input) => ({ content: [{ type: "text", text: `called ${input.name}` }] }),
-    onToolApprovalChanged: () => undefined,
-    toolGrants: { has: () => false, allow: () => undefined },
     readResource: async () => ({ contents: [] }),
     openLink: async () => undefined,
     sendMessage: async () => undefined,
@@ -77,11 +75,29 @@ function setup(overrides: Partial<Parameters<typeof makeMcpAppHost>[0]> = {}) {
 }
 
 describe("makeMcpAppHost", () => {
+  it("declines queued approval when the client has no approval UI", async () => {
+    const { host, sent } = setup({
+      callTool: async ({ name, requestApproval }) => {
+        if (!(await requestApproval(name, "{}"))) {
+          throw new McpAppHostRefusal({ message: "Approval declined." });
+        }
+        return { content: [] };
+      },
+    });
+    host.receive({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "edit" } });
+    await flush();
+
+    expect(sent).toEqual([
+      { jsonrpc: "2.0", id: 1, error: { code: -32000, message: "Approval declined." } },
+    ]);
+  });
+
   it("clears pending tool approvals when the app is disposed", async () => {
     const approvals: Array<McpAppToolApproval | null> = [];
     const executed: Array<string> = [];
     const { host } = setup({
       onToolApprovalChanged: (approval) => approvals.push(approval),
+      toolGrants: { has: () => false, allow: () => undefined },
       callTool: async ({ name, requestApproval }) => {
         if (await requestApproval(name, "{}")) executed.push(name);
         return { content: [] };
