@@ -404,6 +404,81 @@ describe("ChatMarkdown workspace file opens", () => {
   });
 });
 
+describe("ChatMarkdown inline code selection", () => {
+  it("selects the whole line on triple-click beside a favicon link or a file chip", async () => {
+    setup();
+    await using screen = await renderText(
+      "Before [docs](https://example.com/docs) after words\n\nBefore [App.tsx](/tmp/project/src/App.tsx) after words",
+    );
+    const tripleClickWord = async (paragraph: HTMLElement, word: string) => {
+      const text = [...paragraph.childNodes].find((node) => node.textContent?.includes(word))!;
+      const range = document.createRange();
+      range.setStart(text, text.textContent!.indexOf(word));
+      range.setEnd(text, text.textContent!.indexOf(word) + word.length);
+      const wordBox = range.getBoundingClientRect();
+      const paragraphBox = paragraph.getBoundingClientRect();
+      window.getSelection()?.removeAllRanges();
+      await userEvent.tripleClick(paragraph, {
+        position: {
+          x: wordBox.left - paragraphBox.left + wordBox.width / 2,
+          y: wordBox.top - paragraphBox.top + wordBox.height / 2,
+        },
+      });
+      return window.getSelection()?.toString().trim();
+    };
+
+    const paragraphs = screen.container.querySelectorAll("p");
+    expect(paragraphs).toHaveLength(2);
+    const selections = [];
+    const lines = [];
+    for (const paragraph of paragraphs) {
+      lines.push(paragraph.textContent?.trim(), paragraph.textContent?.trim());
+      selections.push(
+        await tripleClickWord(paragraph, "Before"),
+        await tripleClickWord(paragraph, "after"),
+      );
+    }
+    expect(selections).toEqual(lines);
+  });
+
+  it("selects the whole line on triple-click beside a desktop-draggable inline-code file chip", async () => {
+    setup();
+    // Desktop on macOS and Windows makes local file chips draggable for native file drags.
+    nativeFileDrag.enabled = true;
+    filesystemMetadata.mockResolvedValue(AsyncResult.success({ entries: [{ kind: "file" }] }));
+    await using screen = await renderText(
+      "The template (`config/app.yaml.example`) and two docs still say 5 fps.",
+      {
+        threadRef: {
+          environmentId: EnvironmentId.make("workspace"),
+          threadId: ThreadId.make("thread"),
+        },
+      },
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector("a.chat-markdown-file-link")?.getAttribute("draggable"),
+      ).toBe("true"),
+    );
+    const paragraph = screen.container.querySelector("p")!;
+    const text = [...paragraph.childNodes].find((node) =>
+      node.textContent?.includes("and two docs"),
+    )!;
+    const range = document.createRange();
+    range.setStart(text, text.textContent!.indexOf("and"));
+    range.setEnd(text, text.textContent!.indexOf("and") + 3);
+    const wordBox = range.getBoundingClientRect();
+    const paragraphBox = paragraph.getBoundingClientRect();
+    await userEvent.tripleClick(paragraph, {
+      position: {
+        x: wordBox.left - paragraphBox.left + wordBox.width / 2,
+        y: wordBox.top - paragraphBox.top + wordBox.height / 2,
+      },
+    });
+    expect(window.getSelection()?.toString().trim()).toBe(paragraph.textContent?.trim());
+  });
+});
+
 describe("ChatMarkdown copy", () => {
   it("copies part of inline code without prose escapes", async () => {
     setup();

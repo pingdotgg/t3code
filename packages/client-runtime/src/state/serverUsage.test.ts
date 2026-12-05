@@ -265,6 +265,34 @@ function waitForCost<E>(
   );
 }
 
+it.effect("restarts a pending usage read after a price change", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const interrupted = yield* Deferred.make<void>();
+    const harness = yield* makeHarness((request) =>
+      request === 1
+        ? Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+          )
+        : Effect.void,
+    );
+    const summary = harness.summary();
+    const unmount = harness.registry.mount(summary);
+    yield* Deferred.await(started);
+    yield* harness.updateSettings({
+      ...DEFAULT_SERVER_SETTINGS,
+      usagePriceOverrides: {
+        "custom-model": { inputCostPerMillionTokens: 5, outputCostPerMillionTokens: 10 },
+      },
+    });
+    yield* waitForCost(harness.registry, summary, 5);
+    yield* Deferred.await(interrupted);
+    expect(harness.requests()).toBe(2);
+    unmount();
+  }),
+);
+
 it.effect("keeps the cached usage summary when the awaited refresh fails", () =>
   Effect.gen(function* () {
     const harness = yield* makeRefreshingHarness(

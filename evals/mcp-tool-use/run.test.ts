@@ -1,5 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
@@ -22,6 +25,7 @@ import {
   shellRequest,
   summarize,
   t3SystemAppend,
+  withDevices,
 } from "./run.ts";
 import { briefRoute, gradeDevice } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
@@ -830,3 +834,47 @@ it("leaves errored samples out of pass rates and lists them in the summary", () 
   // Errored samples' tokens still count: 3 rows of 10 input tokens each.
   assert.include(summary, "input 30");
 });
+
+it.effect("fleet case worlds survive decoding and reach the product-backed runner", () =>
+  Effect.gen(function* () {
+    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    for (const id of ["DISC-01", "SESS-01", "ACC-01", "CAP-01", "OWN-01"]) {
+      const c = deviceCases().find((c) => c.id === id)!;
+      const sample = makeSample(c, base);
+      yield* withDevices(sample);
+      const tools = sample.devices!;
+      const first = c.setup.world!.devices![0]!;
+      const target = { hostId: first.hostId, deviceId: first.id };
+      if (id === "DISC-01") {
+        const listed = JSON.parse((yield* tools.call("device_list", {})).text);
+        assert.equal(listed.hostStatuses[first.hostId].status, "failed");
+        assert.include(listed.hostStatuses[first.hostId].detail, "Device list failed:");
+        assert.equal(listed.devices.length, 1);
+        assert.equal(listed.devices[0].name, "Acme Spare iPhone");
+        continue;
+      }
+      const opened = yield* tools.call("device_open", target);
+      if (id === "ACC-01") {
+        assert.isTrue(opened.isError);
+        assert.include(opened.text, "Agent device access is turned off for this environment.");
+        continue;
+      }
+      assert.isFalse(opened.isError);
+      if (id === "CAP-01") {
+        const result = JSON.parse((yield* tools.call("device_screenshot", target)).text);
+        assert.equal(result.screenshot.width, 0);
+        assert.equal(result.screenshot.height, 0);
+        continue;
+      }
+      const agent = JSON.parse(opened.text).agentDevice;
+      const command = [
+        agent.command,
+        id === "OWN-01" ? "open com.acme.app" : "screenshot /tmp/acme.png",
+        ...(agent.targetArgs ?? []),
+      ].join(" ");
+      const error = tools.sessionError(sample.shell, command) ?? "";
+      assert.include(error, id === "OWN-01" ? "DEVICE_IN_USE" : "SESSION_NOT_FOUND");
+      if (id === "OWN-01") assert.equal(tools.owners[0]!.session, "t3-a062c547ef0b6bf8ee839b67");
+    }
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);

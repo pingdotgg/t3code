@@ -6,6 +6,7 @@ import { ProviderInstanceId, ProviderSetupError, type ProviderAuthState } from "
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -329,6 +330,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       assert.equal(harness.forwarded(), 0);
       assert.equal((yield* phase(harness.auth, "waiting")).authorizationUrl, authorizationUrl);
       yield* harness.auth.controller.cancel(owner, state.flowId!);
+    }),
+  );
+
+  it.effect("fails the flow when delivery fails after the requesting client disconnects", () =>
+    Effect.gen(function* () {
+      const deliveryGate = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        forwardCallback: Deferred.await(deliveryGate).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new ProviderSetupError({
+                instanceId,
+                operation: "complete",
+                detail: "loopback refused",
+              }),
+            ),
+          ),
+        ),
+      });
+      const state = yield* harness.auth.controller.start(owner);
+      yield* phase(harness.auth, "waiting");
+      const request = yield* harness.auth.controller
+        .complete(owner, { flowId: state.flowId!, callbackUrl })
+        .pipe(Effect.forkScoped);
+      yield* phase(harness.auth, "verifying");
+      yield* Fiber.interrupt(request);
+      yield* Deferred.succeed(deliveryGate, undefined);
+      const failed = yield* phase(harness.auth, "failed");
+      assert.include(failed.message ?? "", "Could not deliver");
+      yield* Deferred.await(harness.closed);
     }),
   );
 

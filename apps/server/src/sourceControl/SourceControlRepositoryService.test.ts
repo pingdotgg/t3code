@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import { ChildProcessSpawner } from "effect/process";
 
 import {
@@ -555,6 +556,38 @@ it.effect("redacts query tokens and userinfo containing '@' from reported URLs",
     }).pipe(Effect.provide(layer({})));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect("preserves destination probe failures instead of treating them as missing paths", () => {
+  const fileSystemCause = PlatformError.systemError({
+    _tag: "PermissionDenied",
+    module: "FileSystem",
+    method: "exists",
+    pathOrDescriptor: "/restricted/t3code",
+  });
+
+  return Effect.gen(function* () {
+    const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+    const error = yield* Effect.flip(
+      service.cloneRepository({
+        remoteUrl: CLONE_URLS.sshUrl,
+        destinationPath: "/restricted/t3code",
+      }),
+    );
+
+    assert.strictEqual(error.provider, "unknown");
+    assert.strictEqual(error.operation, "cloneRepository");
+    assert.strictEqual(error.cause, fileSystemCause);
+  }).pipe(
+    Effect.provide(
+      layer({
+        fileSystem: FileSystem.makeNoop({
+          exists: () => Effect.fail(fileSystemCause),
+          makeDirectory: () => Effect.void,
+        }),
+      }),
+    ),
+  );
+});
 
 it.effect("publishes to the remote name returned by ensureRemote", () => {
   const pushCalls: Array<{ cwd: string; remoteName: string | null | undefined }> = [];

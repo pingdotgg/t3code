@@ -1,4 +1,6 @@
 import "~/index.css";
+
+import { RegistryProvider } from "@effect/atom-react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -85,4 +87,25 @@ it("unassigns a default shortcut and restores its condition when one is assigned
       });
     },
   );
+});
+
+it("re-enables Save when a When editor closes on an expression it could not parse", async () => {
+  await using screen = await render(
+    <RegistryProvider>
+      <KeybindingsSettingsPanel />
+    </RegistryProvider>,
+  );
+  const whenTrigger = screen.getByRole("button", { name: "Edit when clause for Terminal: Toggle" });
+  const expression = screen.getByRole("textbox", { name: "When expression" });
+
+  await whenTrigger.click();
+  await userEvent.type(expression, "terminalFocus");
+  await userEvent.type(expression, " &&");
+  await expect.element(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+  await userEvent.keyboard("{Escape}");
+  await whenTrigger.click();
+
+  await expect.element(expression).toHaveValue("terminalFocus");
+  await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
