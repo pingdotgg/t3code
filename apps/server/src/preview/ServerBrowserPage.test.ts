@@ -357,6 +357,18 @@ describe("server browser element refs", () => {
     );
   });
 
+  it("fails a click on a target that matches nothing without waiting out its timeout", async () => {
+    await page.setContent(`<button id="real">Real button</button>`);
+    const outcome = await Promise.race([
+      ServerBrowserPage.click(page, { selector: "#does-not-exist", timeoutMs: 60_000 }).then(
+        () => "clicked",
+        (cause: unknown) => ServerBrowserPage.toOperationError(cause).message,
+      ),
+      page.waitForTimeout(3_000).then(() => "still waiting"),
+    ]);
+    expect(outcome).toContain('No element matches "#does-not-exist"');
+  });
+
   it("gives a late target only the click's remaining time, not a fresh timeout", async () => {
     await page.setContent(`<script>
       setTimeout(() => document.body.insertAdjacentHTML("beforeend",
