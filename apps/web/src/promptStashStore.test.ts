@@ -115,16 +115,17 @@ describe("promptStashStore", () => {
     expect(usePromptStashStore.getState().takeEntry("citation-stash").entry).toBeNull();
   });
 
-  it("evicts the oldest entry past the cap and returns it", () => {
+  it("refuses a new entry when full instead of discarding the oldest", () => {
     const store = usePromptStashStore.getState();
     for (let index = 0; index < MAX_STASH_ENTRIES; index += 1) {
-      expect(store.stashEntry(makeEntry({ id: `entry-${index}` })).evicted).toBeNull();
+      expect(store.stashEntry(makeEntry({ id: `entry-${index}` })).written).toBe(true);
     }
-    const { evicted } = store.stashEntry(makeEntry({ id: "overflow" }));
-    expect(evicted?.id).toBe("entry-0");
+    const result = store.stashEntry(makeEntry({ id: "overflow" }));
+    expect(result).toEqual({ full: true, written: false, durable: false });
     const entries = usePromptStashStore.getState().entries;
     expect(entries).toHaveLength(MAX_STASH_ENTRIES);
-    expect(entries[0]?.id).toBe("overflow");
+    expect(entries.map((entry) => entry.id)).not.toContain("overflow");
+    expect(entries.map((entry) => entry.id)).toContain("entry-0");
   });
 
   // regression: #4787 stashed prompts were lost when switching providers
@@ -286,6 +287,29 @@ describe("promptStashStore", () => {
           (entry: PromptStashEntry) => entry.id === "encoding-image",
         )?.attachments,
       ).toEqual(finalized);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  // regression: #40518 an open tab's stash list missed what another tab stashed
+  it("shows an entry another tab stashed without this tab writing first", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.resetModules();
+    try {
+      const thisTab = await import("./promptStashStore");
+      sharedStorage.setItem(
+        PROMPT_STASH_STORAGE_KEY,
+        JSON.stringify({ version: 2, state: { entries: [makeEntry({ id: "other-tab" })] } }),
+      );
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+
+      expect(thisTab.usePromptStashStore.getState().entries.map((entry) => entry.id)).toEqual([
+        "other-tab",
+      ]);
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();

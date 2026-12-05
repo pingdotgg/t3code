@@ -58,6 +58,12 @@ describe("readImageDimensions", () => {
       width: 3024,
       height: 4032,
     });
+    // A one-component frame with its component descriptor, followed by APP1 and a scan.
+    const frame = bytes([0xff, 0xc0], u16(11), 8, u16(3024), u16(4032), [1, 1, 0x11, 0]);
+    expect(readImageDimensions(bytes([0xff, 0xd8], [...frame], [...app1], [0xff, 0xda]))).toEqual({
+      width: 3024,
+      height: 4032,
+    });
     const xmp = bytes([0xff, 0xe1], u16(2 + 29), "http://ns.adobe.com/xap/1.0/\0");
     expect(readImageDimensions(bytes([0xff, 0xd8], [...app1], [...xmp], [...sof0]))).toEqual({
       width: 3024,

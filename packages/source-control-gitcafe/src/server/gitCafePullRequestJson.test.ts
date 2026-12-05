@@ -489,6 +489,22 @@ describe("toDiff", () => {
     assert.include(patch, 'diff --git "a/two\\nlines\\tname.ts" "b/two\\nlines\\tname.ts"');
     assert.notInclude(patch, "two\nlines");
   });
+
+  it("keeps a trailing space that distinguishes two file names", () => {
+    const diff = decodeDiff({
+      items: [
+        { path: "report.txt", status: "added" },
+        { path: "report.txt ", oldPath: "old\tname.txt", status: "renamed" },
+      ],
+    });
+    assert.deepStrictEqual(
+      diff.items.map((file) => file.path),
+      ["report.txt", "report.txt "],
+    );
+    const lines = GitCafePullRequestJson.toDiff(diff).patch.split("\n");
+    assert.include(lines, 'diff --git "a/old\\tname.txt" "b/report.txt "');
+    assert.include(lines, 'rename to "report.txt "');
+  });
 });
 
 describe("toChecks", () => {

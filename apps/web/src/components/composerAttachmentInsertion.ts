@@ -13,14 +13,45 @@ import {
 } from "../lib/composerContextReferences";
 import { markAsClipboardEdit } from "../composer-undo-grouping";
 
-export function captureComposerAttachmentInsertion(editor: Editor) {
+const INSERTION_ORDER_META = "composerAttachmentInsertionOrder";
+let nextInsertionOrder = 0;
+
+export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey: () => string) {
+  const order = nextInsertionOrder++;
+  const draftKey = readDraftKey();
   let { from, to } = editor.state.selection;
   let lost = false;
+  let doc = editor.state.doc;
+  // Switching threads swaps the draft without a transaction, so positions follow only this
+  // draft's edits and carry across a swap back through its unchanged Markdown.
+  const followDraft = (current: typeof doc) => {
+    if (readDraftKey() !== draftKey) return false;
+    if (current === doc) return true;
+    const before = serializeEditorDoc(doc);
+    const after = serializeEditorDoc(current);
+    const carry = (pos: number) =>
+      flatToPm(after, markdownToFlat(after, flatToMarkdown(before, pmToFlat(before, pos))));
+    lost ||= before.value !== after.value;
+    from = carry(from);
+    to = carry(to);
+    doc = current;
+    return true;
+  };
   const track = ({ transaction, appendedTransactions }: EditorEvents["transaction"]) => {
-    // Keep the attachment before text typed at the paste point while its image is preparing.
     for (const tr of [transaction, ...appendedTransactions]) {
-      const start = tr.mapping.mapResult(from, -1);
-      const end = tr.mapping.mapResult(to, -1);
+      if (!followDraft(tr.before)) continue;
+      doc = tr.doc;
+      // Stay before text typed at the paste point, but after an earlier capture's references.
+      const insertion: { order: number; from: number; end: number } | undefined =
+        tr.getMeta(INSERTION_ORDER_META);
+      const followsEarlier = insertion !== undefined && insertion.order < order;
+      const start = tr.mapping.mapResult(from, followsEarlier ? 1 : -1);
+      const end = tr.mapping.mapResult(to, followsEarlier ? 1 : -1);
+      // Replacing the following space maps its start left regardless of association.
+      if (followsEarlier && from === to && from === insertion.from) {
+        from = to = insertion.end;
+        continue;
+      }
       // A replacement spanning the paste point (such as a controlled setContent) leaves no
       // position to keep, so the caller falls back to the current caret.
       lost ||= start.deletedAcross || end.deletedAcross;
@@ -35,7 +66,8 @@ export function captureComposerAttachmentInsertion(editor: Editor) {
   return {
     insert: (references: ReadonlyArray<ComposerContextReference>): boolean => {
       dispose();
-      if (lost || editor.isDestroyed || references.length === 0) return false;
+      if (editor.isDestroyed || !followDraft(editor.state.doc)) return false;
+      if (lost || references.length === 0) return false;
       const nodeType = editor.schema.nodes["composer-context-reference"];
       if (!nodeType) return false;
       const map = serializeEditorDoc(editor.state.doc);
@@ -56,12 +88,15 @@ export function captureComposerAttachmentInsertion(editor: Editor) {
           ])
         : [editor.schema.text(edit.text)];
       if (acceptsReference && edit.text.startsWith(" ")) content.unshift(editor.schema.text(" "));
-      const tr = editor.state.tr.replaceWith(
-        from,
-        flatToPm(map, markdownToFlat(map, edit.end)),
-        content,
+      const replaceEnd = flatToPm(map, markdownToFlat(map, edit.end));
+      const tr = editor.state.tr.replaceWith(from, replaceEnd, content);
+      editor.view.dispatch(
+        markAsClipboardEdit(tr, "paste").setMeta(INSERTION_ORDER_META, {
+          order,
+          from,
+          end: tr.mapping.map(replaceEnd, 1),
+        }),
       );
-      editor.view.dispatch(markAsClipboardEdit(tr, "paste"));
       return true;
     },
     dispose,

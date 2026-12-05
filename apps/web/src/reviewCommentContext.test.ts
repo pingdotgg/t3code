@@ -6,6 +6,7 @@ import {
   buildDiffReviewComment,
   buildFileReviewComment,
   buildReviewCommentRenderablePatch,
+  diffReviewSelectionId,
   formatReviewCommentFence,
   resolveDiffReviewAnchor,
   resolveDiffReviewPosition,
@@ -74,6 +75,59 @@ describe("review comment context parsing", () => {
         fenceLanguage: "diff",
       }),
     );
+    const ids = (
+      [
+        { start: 2, end: 2, side: "deletions" },
+        { start: 2, end: 2, side: "additions" },
+        { start: 2, end: 2, side: "deletions", endSide: "additions" },
+      ] as const
+    ).map((range) => diffReviewSelectionId("src/app.ts", range));
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("falls back to a line-count label when mixed diff-side line numbers decrease", () => {
+    const [fileDiff] = parsePatchFiles(
+      [
+        "diff --git a/notes.txt b/notes.txt",
+        "--- a/notes.txt",
+        "+++ b/notes.txt",
+        "@@ -1,3 +1,6 @@",
+        "+added A",
+        "+added B",
+        "+added C",
+        " line 1",
+        " line 2",
+        " line 3",
+        "@@ -8,4 +11,3 @@",
+        " line 8",
+        " line 9",
+        " line 10",
+        "-line 11",
+      ].join("\n"),
+      { cacheKeyPrefix: "review-comment-test" },
+    )[0]!.files;
+
+    const comment = buildDiffReviewComment({
+      id: "comment-inverted",
+      sectionId: "turn:2",
+      sectionTitle: "Turn 2",
+      filePath: "notes.txt",
+      fileDiff: fileDiff!,
+      range: {
+        start: 13,
+        side: "additions",
+        end: 11,
+        endSide: "deletions",
+      },
+      text: "Check this deletion.",
+    });
+
+    expect(comment).toEqual(
+      expect.objectContaining({
+        rangeLabel: "2 lines",
+        diff: "@@ -10,2 +13,1 @@\n line 10\n-line 11",
+      }),
+    );
   });
 
   it("keeps a selection's trailing blank line and whitespace in the rendered excerpt", () => {
@@ -108,6 +162,87 @@ describe("review comment context parsing", () => {
     );
   });
 
+  it("starts a new hunk header where a selection skips unloaded lines", () => {
+    const fileDiff = parsePatchFiles(
+      [
+        "diff --git a/notes.txt b/notes.txt",
+        "--- a/notes.txt",
+        "+++ b/notes.txt",
+        "@@ -1,3 +1,3 @@",
+        " Line 1",
+        "-Line 2",
+        "+First change",
+        " Line 3",
+        "@@ -21,3 +21,3 @@",
+        " Line 21",
+        "-Line 22",
+        "+Second change",
+        " Line 23",
+      ].join("\n"),
+      { cacheKeyPrefix: "review-comment-across-hunks" },
+    )[0]!.files[0]!;
+    const comment = buildDiffReviewComment({
+      id: "comment-hunks",
+      sectionId: "turn:1",
+      sectionTitle: "Turn 1",
+      filePath: "notes.txt",
+      fileDiff,
+      range: { start: 2, side: "additions", end: 22, endSide: "additions" },
+      text: "Review both.",
+    });
+
+    expect(comment?.diff).toBe(
+      [
+        "@@ -3,1 +2,2 @@",
+        "+First change",
+        " Line 3",
+        "@@ -21,2 +21,2 @@",
+        " Line 21",
+        "-Line 22",
+        "+Second change",
+      ].join("\n"),
+    );
+  });
+
+  it("splits zero-context hunks on either side and keeps their boundaries", () => {
+    const fileDiff = parsePatchFiles(
+      [
+        "diff --git a/notes.txt b/notes.txt",
+        "--- a/notes.txt",
+        "+++ b/notes.txt",
+        "@@ -5,0 +6,1 @@",
+        "+inserted",
+        "@@ -20,1 +20,0 @@",
+        "-line 20",
+        "@@ -32,1 +32,1 @@",
+        "-line 32",
+        "+changed 32",
+      ].join("\n"),
+      { cacheKeyPrefix: "review-comment-zero-context" },
+    )[0]!.files[0]!;
+    const comment = buildDiffReviewComment({
+      id: "comment-zero-context",
+      sectionId: "turn:1",
+      sectionTitle: "Turn 1",
+      filePath: "notes.txt",
+      fileDiff,
+      range: { start: 6, side: "additions", end: 32, endSide: "additions" },
+      text: "Review all three.",
+    });
+
+    expect(comment?.diff).toBe(
+      [
+        "@@ -5,0 +6,1 @@",
+        "+inserted",
+        "@@ -20,1 +20,0 @@",
+        "-line 20",
+        "@@ -32,1 +32,1 @@",
+        "-line 32",
+        "+changed 32",
+      ].join("\n"),
+    );
+  });
+
   it("restores Pierre line selections from persisted diff comment row indexes", () => {
     const fileDiff = parsePatchFiles(
       [
@@ -134,6 +269,38 @@ describe("review comment context parsing", () => {
 
     expect(comment).not.toBeNull();
     expect(restoreDiffReviewCommentRange(fileDiff, comment!)).toEqual({
+      start: 2,
+      side: "deletions",
+      end: 2,
+      endSide: "additions",
+    });
+
+    const upwardSameSide = buildDiffReviewComment({
+      id: "comment-upward-same",
+      sectionId: "turn:6",
+      sectionTitle: "Turn 6",
+      filePath: "src/app.ts",
+      fileDiff,
+      range: { start: 3, side: "additions", end: 1, endSide: "additions" },
+      text: "Check lines 1-3.",
+    });
+    expect(restoreDiffReviewCommentRange(fileDiff, upwardSameSide!)).toEqual({
+      start: 1,
+      side: "additions",
+      end: 3,
+      endSide: "additions",
+    });
+
+    const upwardCrossSide = buildDiffReviewComment({
+      id: "comment-upward-cross",
+      sectionId: "turn:6",
+      sectionTitle: "Turn 6",
+      filePath: "src/app.ts",
+      fileDiff,
+      range: { start: 2, side: "additions", end: 2, endSide: "deletions" },
+      text: "Keep both sides upward.",
+    });
+    expect(restoreDiffReviewCommentRange(fileDiff, upwardCrossSide!)).toEqual({
       start: 2,
       side: "deletions",
       end: 2,

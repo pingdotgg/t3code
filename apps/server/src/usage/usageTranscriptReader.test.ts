@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - resume coverage writes, appends
 // to, and truncates real transcript files byte-exactly, mirroring the reader's
 // own deliberate node:fs usage.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -8,6 +9,7 @@ import * as NodeZlib from "node:zlib";
 
 import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest";
 import { totalTokens, type TranscriptUsageFormat } from "@t3tools/provider-core/server/usage";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Schema from "effect/Schema";
 
 import { TEST_FORMATS } from "./usageTestFormats.ts";
@@ -101,6 +103,22 @@ describe("compressed transcripts", () => {
     assert.isAbove(listed.files.find((file) => file.path === compressed)?.size ?? 0, 0);
   });
 
+  it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "skips transcript-named entries that are not regular files",
+    async () => {
+      const ordinary = NodePath.join(dir, "ordinary.jsonl");
+      await NodeFSP.writeFile(ordinary, claudeLine(1, 5));
+      // Opening a FIFO without a writer blocks forever, so a queued one hangs the scan.
+      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "session.jsonl")]);
+
+      const listed = await listTranscriptFiles(dir, 0);
+      assert.deepStrictEqual(
+        listed.files.map((file) => file.path),
+        [ordinary],
+      );
+    },
+  );
+
   it("lists files in directory order when more directories wait than it reads at once", async () => {
     for (let index = 0; index < 40; index += 1) {
       const nested = NodePath.join(dir, `project-${index}`, "sessions");
@@ -162,8 +180,8 @@ describe("compressed transcripts", () => {
       assert.strictEqual(expected.tailRecords.length, 1);
       assert.deepStrictEqual(actual.records, expected.records);
       assert.deepStrictEqual(actual.tailRecords, expected.tailRecords);
-      assert.strictEqual(expected.malformedRecords, 1);
-      assert.strictEqual(actual.malformedRecords, expected.malformedRecords);
+      assert.strictEqual(expected.malformedRecords.length, 1);
+      assert.deepStrictEqual(actual.malformedRecords, expected.malformedRecords);
       assert.strictEqual(actual.records[0]?.speed, "ultrafast");
       assert.isFalse(actual.resumed);
       assert.strictEqual(actual.position.resumeOffset, 0);
@@ -226,7 +244,7 @@ describe("readTranscriptRecords resume", () => {
         }
         return TEST_FORMATS.claude.parseProjected(value, undefined);
       },
-      readMalformedRecords: (state: { errors: number }) => state.errors,
+      readMalformedRecords: (state: { errors: number }) => Array(state.errors).fill(0),
     };
     const path = NodePath.join(dir, "diagnostics.jsonl");
     const malformed = JSON.stringify({ usage: "malformed" });
@@ -243,7 +261,7 @@ describe("readTranscriptRecords resume", () => {
     assert.deepStrictEqual(first.tailRecords, []);
     assert.strictEqual(first.position.resumeOffset, Buffer.byteLength(committed));
     assert.deepStrictEqual(first.position.state, { errors: 1 });
-    assert.strictEqual(first.malformedRecords, 2);
+    assert.strictEqual(first.malformedRecords.length, 2);
 
     const savedPosition = JSON.parse(JSON.stringify(first.position));
     await NodeFSP.appendFile(path, `\n${claudeLine(2, 7)}${malformed}\n`);
@@ -255,14 +273,14 @@ describe("readTranscriptRecords resume", () => {
       [7],
     );
     assert.deepStrictEqual(resumed.position.state, { errors: 3 });
-    assert.strictEqual(resumed.malformedRecords, 3);
+    assert.strictEqual(resumed.malformedRecords.length, 3);
 
     const full = await readTranscriptRecords(path, format, undefined, options);
     assert.isNotNull(full);
     assert.deepStrictEqual([...first.records, ...resumed.records], full.records);
     assert.deepStrictEqual(resumed.tailRecords, full.tailRecords);
     assert.deepStrictEqual(resumed.position, full.position);
-    assert.strictEqual(resumed.malformedRecords, full.malformedRecords);
+    assert.deepStrictEqual(resumed.malformedRecords, full.malformedRecords);
   });
 
   it("parses only appended lines when resuming a grown file", async () => {
@@ -272,7 +290,7 @@ describe("readTranscriptRecords resume", () => {
     assert.isNotNull(first);
     assert.strictEqual(first.records.length, 2);
     assert.isFalse(first.resumed);
-    assert.strictEqual(first.malformedRecords, 0);
+    assert.deepStrictEqual(first.malformedRecords, []);
 
     await NodeFSP.appendFile(path, claudeLine(3, 11));
     const second = await readTranscriptRecords(path, TEST_FORMATS.claude, first.position);
@@ -380,7 +398,7 @@ describe("readTranscriptRecords resume", () => {
         first.tailRecords.map((r) => [r.totals.outputTokens, r.speed]),
         [[20, "ultrafast"]],
       );
-      assert.strictEqual(first.malformedRecords, 0);
+      assert.deepStrictEqual(first.malformedRecords, []);
 
       await NodeFSP.appendFile(path, `\n${firstLine}\n${event(usage(10, 2), usage(510, 62))}\n`);
       const resumed = await readTranscriptRecords(
@@ -402,7 +420,7 @@ describe("readTranscriptRecords resume", () => {
         ],
       );
       assert.deepStrictEqual(resumed.tailRecords, []);
-      assert.strictEqual(resumed.malformedRecords, 0);
+      assert.deepStrictEqual(resumed.malformedRecords, []);
       assert.deepStrictEqual(resumed.position, full.position);
     },
   );
@@ -476,7 +494,7 @@ describe("readTranscriptRecords resume", () => {
         {
           billedTokens: requests.reduce((sum, tokens) => sum + tokens, 0),
           requests,
-          malformedRecords: result.malformedRecords,
+          malformedRecords: result.malformedRecords.length,
         },
         { billedTokens: 510, requests: [120, 160, 230], malformedRecords: 0 },
       );
@@ -496,6 +514,24 @@ describe("readTranscriptRecords resume", () => {
     assert.deepStrictEqual(
       second.records.map((record) => record.totals.outputTokens),
       [13, 17],
+    );
+  });
+
+  it("re-parses a grown replacement file even when its guard bytes match", async () => {
+    const path = NodePath.join(dir, "claude.jsonl");
+    await NodeFSP.writeFile(path, claudeLine(1, 5) + claudeLine(2, 7));
+    const first = await readTranscriptRecords(path, TEST_FORMATS.claude);
+    assert.isNotNull(first);
+
+    const replacement = NodePath.join(dir, "claude.jsonl.tmp");
+    await NodeFSP.writeFile(replacement, claudeLine(1, 9) + claudeLine(2, 7) + claudeLine(3, 13));
+    await NodeFSP.rename(replacement, path);
+    const second = await readTranscriptRecords(path, TEST_FORMATS.claude, first.position);
+    assert.isNotNull(second);
+    assert.isFalse(second.resumed);
+    assert.deepStrictEqual(
+      second.records.map((record) => record.totals.outputTokens),
+      [9, 7, 13],
     );
   });
 

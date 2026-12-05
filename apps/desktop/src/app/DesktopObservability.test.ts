@@ -6,6 +6,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -215,7 +216,13 @@ describe("DesktopObservability", () => {
         yield* outputLog.beginSession({ details: "pid=123" });
         yield* outputLog.writeOutputChunk("stdout", new TextEncoder().encode("before timeout\n"));
         yield* outputLog.persistFailureSnapshot({ details: "readiness timeout" });
-        yield* outputLog.writeOutputChunk("stderr", new TextEncoder().encode("after timeout\n"));
+        const prefix = "after timeout: ";
+        const message = new TextEncoder().encode(`${prefix}échec\n`);
+        const split = prefix.length + 1;
+        yield* outputLog.writeOutputChunk("stderr", message.subarray(0, split));
+        yield* outputLog.writeOutputChunk("stdout", new TextEncoder().encode("interleaved\n"));
+        yield* outputLog.persistFailureSnapshot({ details: "mid-character snapshot" });
+        yield* outputLog.writeOutputChunk("stderr", message.subarray(split));
         yield* outputLog.persistFailure({ details: "code=1" });
       }).pipe(
         Effect.annotateLogs({ runId: "test-run" }),
@@ -226,10 +233,15 @@ describe("DesktopObservability", () => {
         (yield* fileSystem.readFileString(logPath)).trimEnd().split("\n"),
         (line) => decodeDesktopBackendChildLogRecord(line),
       );
-      assert.equal(
-        records.some((record) => record.annotations.text === "after timeout\n"),
-        true,
-      );
+      const stderrBySession: Array<string> = [];
+      for (const record of records) {
+        if (record.annotations.phase === "START") stderrBySession.push("");
+        if (record.annotations.stream === "stderr") {
+          stderrBySession[stderrBySession.length - 1] += String(record.annotations.text);
+        }
+      }
+      assert.equal(stderrBySession.at(-1), "after timeout: échec\n");
+      assert.deepEqual(stderrBySession.slice(0, -1), ["", "after timeout: "]);
       assert.equal(records.at(-1)?.annotations.details, "code=1");
     }).pipe(
       Effect.scoped,
@@ -253,27 +265,50 @@ describe("DesktopObservability", () => {
       const output = new Uint8Array(maxBufferedBytes + discardedPrefixBytes);
       output.fill("x".charCodeAt(0));
       output.fill("y".charCodeAt(0), 0, discardedPrefixBytes);
+      output.set(new TextEncoder().encode("échec\n"), discardedPrefixBytes - 1);
 
       yield* Effect.scoped(
         Effect.gen(function* () {
           const factory = yield* DesktopObservability.DesktopBackendOutputLogFactory;
           const outputLog = yield* factory.forInstance("primary");
           yield* outputLog.beginSession({ details: "pid=123" });
+          const pipeReadBytes = 64 * 1024;
+          for (let offset = 0; offset < output.length; offset += pipeReadBytes) {
+            yield* outputLog.writeOutputChunk(
+              "stderr",
+              output.subarray(offset, offset + pipeReadBytes),
+            );
+          }
+          yield* outputLog.persistFailure({ details: "code=1" });
+          yield* outputLog.beginSession({ details: "pid=456" });
           yield* outputLog.writeOutputChunk("stderr", output);
+          yield* outputLog.persistFailure({ details: "code=1" });
+          const err = (...bytes: Array<number>) =>
+            outputLog.writeOutputChunk("stderr", Uint8Array.of(...bytes));
+          const out = (reads: number) =>
+            outputLog
+              .writeOutputChunk("stdout", Uint8Array.of(0x7a))
+              .pipe(Effect.repeat({ times: reads - 1 }));
+          yield* outputLog.beginSession({ details: "pid=789" });
+          yield* Effect.all([err(0xf0), err(0x9f), out(254), err(0x98, 0x80, 0x6f, 0x6b)]);
+          yield* outputLog.persistFailureSnapshot({ details: "evicted lead byte" });
+          yield* Effect.all([err(0xc3), out(256), err(0xa9, 0x6f, 0x6b)]);
           yield* outputLog.persistFailure({ details: "code=1" });
         }).pipe(
           Effect.provide(DesktopObservability.layer.pipe(Layer.provideMerge(layerEnvironment))),
         ),
       );
 
-      const lines = (yield* fileSystem.readFileString(logPath)).trimEnd().split("\n");
-      const record = yield* decodeDesktopBackendChildLogRecord(lines[1] ?? "");
-      const text = record.annotations.text;
-      assert.equal(typeof text, "string");
-      if (typeof text !== "string") {
-        return;
-      }
-      assert.equal(new TextEncoder().encode(text).byteLength, maxBufferedBytes);
+      const records = yield* Effect.forEach(
+        (yield* fileSystem.readFileString(logPath)).trimEnd().split("\n"),
+        (line) => decodeDesktopBackendChildLogRecord(line),
+      );
+      const text = records
+        .filter((record) => record.annotations.stream === "stderr")
+        .map((record) => String(record.annotations.text))
+        .join("");
+      assert.equal(text.split("\n", 1)[0], "chec");
+      assert.equal(new TextEncoder().encode(text).byteLength, 2 * (maxBufferedBytes - 1) + 4);
       assert.isFalse(text.includes("y"));
     }).pipe(
       Effect.scoped,
@@ -298,6 +333,80 @@ describe("DesktopObservability", () => {
       assert.deepEqual(
         (yield* fileSystem.readDirectory(directory)).sort(),
         retained.map((suffix) => `server-child.log.${suffix}`).sort(),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps earlier backups while the active log cannot be renamed", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-desktop-rotating-locked-test-",
+      });
+      const filePath = `${directory}/server-child.log`;
+      yield* fileSystem.writeFileString(`${filePath}.1`, "previous");
+      yield* fileSystem.writeFileString(`${filePath}.2`, "oldest");
+      const writer = yield* DesktopObservability.makeRotatingLogFileWriter({
+        filePath,
+        maxBytes: 4,
+        maxFiles: 2,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          rename: (source, target) =>
+            source === filePath
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "rename",
+                    pathOrDescriptor: source,
+                  }),
+                )
+              : fileSystem.rename(source, target),
+        }),
+      );
+
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        yield* writer.writeText("12345\n");
+      }
+
+      assert.deepEqual(
+        [
+          yield* fileSystem.readFileString(`${filePath}.1`),
+          yield* fileSystem.readFileString(`${filePath}.2`),
+        ],
+        ["previous", "oldest"],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps a log left staged by an interrupted rotation as a backup", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-desktop-rotating-staged-test-",
+      });
+      const filePath = `${directory}/server-child.log`;
+      yield* fileSystem.writeFileString(filePath, "active");
+      yield* fileSystem.writeFileString(`${filePath}.rotating`, "staged");
+      yield* fileSystem.writeFileString(`${filePath}.1`, "previous");
+      const writer = yield* DesktopObservability.makeRotatingLogFileWriter({
+        filePath,
+        maxBytes: 8,
+        maxFiles: 3,
+      });
+
+      yield* writer.writeText("12345\n");
+
+      assert.deepEqual(
+        [
+          yield* fileSystem.readFileString(`${filePath}.1`),
+          yield* fileSystem.readFileString(`${filePath}.2`),
+          yield* fileSystem.readFileString(`${filePath}.3`),
+          yield* fileSystem.exists(`${filePath}.rotating`),
+        ],
+        ["active", "staged", "previous", false],
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

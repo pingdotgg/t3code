@@ -30,6 +30,9 @@ describe("resolveSendEnvMode", () => {
 
   it.each(["local", "worktree"] as const)("preserves %s for git repositories", (mode) => {
     expect(resolveSendEnvMode({ requestedEnvMode: mode, isGitRepo: true })).toBe(mode);
+    expect(
+      resolveSendEnvMode({ requestedEnvMode: mode, isGitRepo: false, tracksGitRepositories: true }),
+    ).toBe(mode);
   });
 });
 
@@ -144,6 +147,25 @@ describe("resolveProjectSettings", () => {
       expect(resolved.overrides.defaultModelSelection?.model).toBe("gpt-5.6-sol");
     },
   );
+
+  it("resolves a project default on an instance named constructor without model preferences", () => {
+    const instanceId = ProviderInstanceId.make("constructor");
+    const selection = createModelSelection(instanceId, "gpt-5.4");
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerModelPreferences: {
+        [ProviderInstanceId.make("codex")]: { hiddenModels: ["gpt-x"], modelOrder: [] },
+      },
+      providerInstances: {
+        ...DEFAULT_SERVER_SETTINGS.providerInstances,
+        [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+      projectSettingsOverrides: { [projectId]: { defaultModelSelection: selection } },
+    };
+    const resolved = resolveProjectSettings(settings, projectId);
+    expect(resolved.settings.defaultModelSelection).toEqual(selection);
+    expect(resolved.sources.defaultModelSelection).toBe("project");
+  });
 
   it("moves text generation off an instance the project turned off", () => {
     const codex = ProviderInstanceId.make("codex");
@@ -270,6 +292,16 @@ describe("resolveNewThreadEnvMode", () => {
       "worktree",
     );
     expect(resolveNewThreadEnvMode({ ...newProject, newProjectsRoot: undefined })).toBe("worktree");
+  });
+
+  it("treats a backslash in a POSIX projects root as part of a folder name", () => {
+    const posixRoot = { ...newProject, newProjectsRoot: "/tmp/t3\\demo/projects" };
+    expect(
+      resolveNewThreadEnvMode({ ...posixRoot, workspaceRoot: "/tmp/t3\\demo/projects/child" }),
+    ).toBe("local");
+    expect(
+      resolveNewThreadEnvMode({ ...posixRoot, workspaceRoot: "/tmp/t3\\demo/projects/a/nested" }),
+    ).toBe("worktree");
   });
 
   it("lets a project override, or a t3.json the environment defers to, keep worktree mode", () => {

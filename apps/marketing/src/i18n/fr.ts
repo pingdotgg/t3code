@@ -5,8 +5,9 @@ export const fr: Messages = {
     defaultTitle: "T3 Code",
     defaultDescription: "T3 Code. Le poste de pilotage open source pour agents de codage.",
     socialImageAlt:
-      "T3 Code : le poste de pilotage open source pour agents de codage, avec Claude Code, Codex, Cursor, OpenCode, Grok et Antigravity.",
+      "T3 Code : le poste de pilotage open source pour agents de codage, avec Claude Code, Codex, OpenCode, Grok Build et Antigravity.",
     homeLabel: "Accueil T3 Code",
+    docs: "Docs",
     download: "Télécharger",
     starsLabel: "Mettre une étoile à T3 Code sur GitHub, {stars} étoiles",
     githubStars: "{stars} étoiles sur GitHub",
@@ -23,7 +24,7 @@ export const fr: Messages = {
     description: "T3 Code. Le poste de pilotage open source pour agents de codage.",
     heroTitle: ["Le poste de pilotage", "open source", "pour agents de codage."],
     heroSub:
-      "Orchestrez Claude Code, Codex, Antigravity, OpenCode, Cursor et Grok depuis une seule interface. Utilisez votre propre abonnement. Forkez tout le projet.",
+      "Orchestrez Claude Code, Codex, Antigravity, OpenCode, Grok Build depuis une seule interface. Utilisez votre propre abonnement. Forkez tout le projet.",
     downloadForMac: "Télécharger pour macOS",
     downloadForWindows: "Télécharger pour Windows",
     downloadForLinux: "Télécharger pour Linux",
@@ -34,12 +35,12 @@ export const fr: Messages = {
     screenshotAlt:
       "T3 Code exécutant des sous-agents Claude, Codex, Muse et Gemini dans un même fil",
     endorsementsTitle: "Toléré par plus de {users} devs",
-    endorsementsSub: "Certains en ont même parlé sur X.",
+    endorsementsSub: "Certains en ont même dit du bien sur X.",
     endorsementsLabel: "Avis de développeurs",
     readPost: "Lire le post de {handle} sur X",
     harnessTitle: "Apportez votre abonnement",
     harnessBody:
-      "T3 Code ne revend pas de tokens. Branchez Claude Code, Codex, Antigravity, OpenCode, Cursor ou Grok avec les identifiants que vous avez déjà. Nous les orchestrons, vous gardez votre abonnement.",
+      "T3 Code ne revend pas de tokens. Branchez Claude Code, Codex, Antigravity, OpenCode ou Grok Build avec les identifiants que vous avez déjà. Nous les orchestrons, vous gardez votre abonnement.",
     googleSignIn: "Connexion Google",
     harnessPoints: [
       "Aucune clé revendue. Aucun quota imposé.",
@@ -68,7 +69,7 @@ export const fr: Messages = {
       { lead: "Ajoutez un agent.", rest: "Branchez vos propres outils, modèles et workflows." },
       {
         lead: "Publiez votre propre version.",
-        rest: "Hébergez-le vous-même ou distribuez-le sous votre nom.",
+        rest: "Hébergez-la vous-même ou distribuez-la sous votre nom.",
       },
     ],
     stars: "{stars} étoiles",

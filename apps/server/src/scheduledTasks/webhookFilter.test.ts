@@ -89,6 +89,12 @@ describe("findFailedWebhookFilter", () => {
         issueComment,
       ),
     );
+    assert.isNull(
+      findFailedWebhookFilter(
+        [{ path: "body.issue.assignees[].login", op: "notEquals", value: "anyone" }],
+        { ...issueComment, bodyText: JSON.stringify({ issue: { assignees: null } }) },
+      ),
+    );
     assert.deepEqual(
       findFailedWebhookFilter([{ path: "body.issue.number[].x", op: "exists" }], issueComment),
       { index: 0, path: "body.issue.number[].x" },
@@ -112,6 +118,29 @@ describe("findFailedWebhookFilter", () => {
         issueComment,
       ),
       { index: 0, path: "body.issue.labels" },
+    );
+  });
+
+  it("treats [] inside a property name as literal text, not a wildcard", () => {
+    const request: WebhookRequest = {
+      ...issueComment,
+      bodyText: JSON.stringify({ "marker[]suffix": { labels: ["bug"] } }),
+    };
+    assert.deepEqual(
+      findFailedWebhookFilter(
+        [{ path: "body.marker[]suffix.labels", op: "equals", value: "bug" }],
+        request,
+      ),
+      { index: 0, path: "body.marker[]suffix.labels" },
+    );
+    assert.isNull(
+      findFailedWebhookFilter([{ path: "body.marker[]suffix.labels", op: "exists" }], request),
+    );
+    assert.isNull(
+      findFailedWebhookFilter(
+        [{ path: "body.marker[]suffix.labels[]", op: "equals", value: "bug" }],
+        request,
+      ),
     );
   });
 });

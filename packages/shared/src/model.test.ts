@@ -7,8 +7,12 @@ import {
   buildProviderOptionSelectionsFromDescriptors,
   createModelCapabilities,
   createModelSelection,
+  draftModelPickMatchesThread,
+  DEFAULT_VARIANT_CHOICE_ID,
   getProviderOptionCurrentLabel,
+  getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
+  getModelSelectionStringOptionValue,
   readCustomModelEntries,
   modelSelectionsEqual,
   pickModelSelection,
@@ -99,6 +103,50 @@ describe("descriptor helpers", () => {
       }),
     ).toBe(false);
     expect(modelSelectionsEqual(left, { ...reordered, model: "gpt-5.5" })).toBe(false);
+  });
+
+  it("treats reordered repeated option ids as a change when the first value differs", () => {
+    const left = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.6", [
+      { id: "reasoningEffort", value: "low" },
+      { id: "reasoningEffort", value: "high" },
+    ]);
+    const right = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.6", [
+      { id: "reasoningEffort", value: "high" },
+      { id: "reasoningEffort", value: "low" },
+    ]);
+
+    expect(getModelSelectionStringOptionValue(left, "reasoningEffort")).toBe("low");
+    expect(getModelSelectionStringOptionValue(right, "reasoningEffort")).toBe("high");
+    expect(modelSelectionsEqual(left, right)).toBe(false);
+  });
+
+  it("ignores order between distinct option ids that collate equally", () => {
+    const composed = { id: "caf\u00e9", value: "a" };
+    const decomposed = { id: "cafe\u0301", value: "b" };
+    const codex = ProviderInstanceId.make("codex");
+
+    expect(
+      modelSelectionsEqual(
+        createModelSelection(codex, "gpt-5.6", [composed, decomposed]),
+        createModelSelection(codex, "gpt-5.6", [decomposed, composed]),
+      ),
+    ).toBe(true);
+  });
+
+  it("does not match a draft fast pick against a thread whose first fastMode is off", () => {
+    const codex = ProviderInstanceId.make("codex");
+    const thread = createModelSelection(codex, "gpt-5.6", [
+      { id: "fastMode", value: false },
+      { id: "fastMode", value: true },
+    ]);
+
+    expect(
+      draftModelPickMatchesThread(
+        createModelSelection(codex, "gpt-5.6", [{ id: "fastMode", value: true }]),
+        thread,
+      ),
+    ).toBe(false);
+    expect(draftModelPickMatchesThread(createModelSelection(codex, "gpt-5.6"), thread)).toBe(true);
   });
 
   it("keeps the options when the current model is picked again", () => {
@@ -240,6 +288,22 @@ describe("provider-reported option display", () => {
     expect(
       getProviderOptionCurrentLabel({ ...descriptor, currentValue: "thinking" }, selection),
     ).toBe("Unknown");
+  });
+
+  it("shows the catalog's Default choice while no variant is chosen", () => {
+    const withDefault = {
+      ...descriptor,
+      options: [{ id: DEFAULT_VARIANT_CHOICE_ID, label: "Default" }, ...descriptor.options],
+      currentValue: DEFAULT_VARIANT_CHOICE_ID,
+    };
+    expect(getProviderOptionCurrentValue(withDefault, selection)).toBe(DEFAULT_VARIANT_CHOICE_ID);
+    expect(getProviderOptionCurrentLabel(withDefault, selection)).toBe("Default");
+    expect(
+      getProviderOptionCurrentLabel(withDefault, selection, {
+        ...reported,
+        options: [{ id: "variant", value: "thinking" }],
+      }),
+    ).toBe("Thinking");
   });
 
   it.each([

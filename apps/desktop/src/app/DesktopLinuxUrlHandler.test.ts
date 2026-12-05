@@ -28,6 +28,7 @@ interface RecordedRegistration {
   readonly copies: Array<{ readonly source: string; readonly destination: string }>;
   readonly icons: Array<{ readonly path: string; readonly bytes: ReadonlyArray<number> }>;
   readonly removals: string[];
+  readonly renames: Array<{ readonly from: string; readonly to: string }>;
 }
 
 const ICON_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -52,6 +53,12 @@ const currentEntries = (execTarget: string) => ({
     iconPath: ICON_PATH,
   }),
 });
+const HANDLER_PATH = "/home/alice/.local/share/com.t3tools.T3Code/open-url";
+const CURRENT_HANDLER = DesktopLinuxUrlHandler.renderAppImageUrlHandler({
+  appImagePath: "/home/alice/Applications/T3-Code.AppImage",
+  executablePath: process.execPath,
+  pid: process.pid,
+});
 
 const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {}) =>
   DesktopEnvironment.DesktopEnvironment.of({
@@ -72,6 +79,9 @@ const mockProcess = (exitCode: number, stalled = false) =>
   ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: stalled ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+    exitStatus: stalled
+      ? Effect.never
+      : Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(exitCode) }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -95,6 +105,7 @@ const layerHandler = (
     readonly writeError?: PlatformError.PlatformError;
     readonly existingEntries?: Readonly<Record<string, string>>;
     readonly installedEntries?: ReadonlyArray<string>;
+    readonly existingHandler?: string;
     readonly iconSource?: string;
     readonly iconWriteError?: PlatformError.PlatformError;
   } = {},
@@ -139,11 +150,20 @@ const layerHandler = (
               : Effect.sync(() => {
                   recorded.icons.push({ path, bytes: [...bytes] });
                 }),
-          readFileString: (path) => Effect.succeed(input.existingEntries?.[path] ?? ""),
+          readFileString: (path) =>
+            Effect.succeed(
+              path === HANDLER_PATH
+                ? (input.existingHandler ?? CURRENT_HANDLER)
+                : (input.existingEntries?.[path] ?? ""),
+            ),
           exists: (path) => Effect.succeed(input.installedEntries?.includes(path) ?? false),
           remove: (path) =>
             Effect.sync(() => {
               recorded.removals.push(path);
+            }),
+          rename: (from, to) =>
+            Effect.sync(() => {
+              recorded.renames.push({ from, to });
             }),
           makeDirectory: (path) =>
             Effect.sync(() => {
@@ -212,6 +232,7 @@ const emptyRecording = (): RecordedRegistration => ({
   copies: [],
   icons: [],
   removals: [],
+  renames: [],
 });
 
 describe("DesktopLinuxUrlHandler", () => {
@@ -276,10 +297,7 @@ describe("DesktopLinuxUrlHandler", () => {
           recorded.files.map(({ path }) => path),
           [APP_ID_ENTRY_PATH, URL_HANDLER_ENTRY_PATH],
         );
-        assert.include(
-          recorded.files[1]?.content,
-          "Exec=/home/alice/Applications/T3-Code.AppImage %U",
-        );
+        assert.include(recorded.files[1]?.content, `Exec=${HANDLER_PATH} %U`);
         // A second association would make the portal show a chooser.
         assert.notInclude(recorded.files[0]?.content, "MimeType=");
         assert.include(recorded.files[1]?.content, "MimeType=x-scheme-handler/t3code;");
@@ -293,6 +311,18 @@ describe("DesktopLinuxUrlHandler", () => {
       });
     },
   );
+
+  it.effect("routes AppImage links through a handler that reuses the running mount", () => {
+    const recorded = emptyRecording();
+
+    return Effect.gen(function* () {
+      yield* runRegister(recorded, { existingHandler: "" });
+
+      assert.equal(recorded.files[0]?.content, CURRENT_HANDLER);
+      assert.deepEqual(recorded.renames, [{ from: recorded.files[0]?.path, to: HANDLER_PATH }]);
+      assert.include(recorded.files[1]?.content, `Exec=${HANDLER_PATH} %U`);
+    });
+  });
 
   it.effect("falls back to the process executable outside an AppImage", () => {
     const recorded = emptyRecording();
@@ -324,7 +354,7 @@ describe("DesktopLinuxUrlHandler", () => {
 
     return Effect.gen(function* () {
       yield* runRegister(recorded, {
-        existingEntries: currentEntries("/home/alice/Applications/T3-Code.AppImage"),
+        existingEntries: currentEntries(HANDLER_PATH),
       });
 
       assert.deepEqual(recorded.files, []);
@@ -425,7 +455,7 @@ describe("DesktopLinuxUrlHandler", () => {
     return Effect.gen(function* () {
       yield* runRegister(recorded, {
         iconSource: "/tmp/.mount_T3/resources/icon.png",
-        existingEntries: currentEntries("/home/alice/Applications/T3-Code.AppImage"),
+        existingEntries: currentEntries(HANDLER_PATH),
       });
       assert.deepEqual(recorded.files, []);
       assert.deepEqual(recorded.copies, [], "icon must not be copied out of the app bundle");
@@ -464,6 +494,7 @@ describe("DesktopLinuxUrlHandler", () => {
         environment: {
           isPackaged: false,
           linuxDesktopEntryName: "com.t3tools.T3Code.Development.desktop",
+          appImagePath: Option.none(),
         },
       });
 

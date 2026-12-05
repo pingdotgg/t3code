@@ -10,6 +10,7 @@ import {
   decodePullRequestListJson,
   decodeThreadsJson,
 } from "./azureDevOpsPullRequestJson.ts";
+import { decodeAzureDevOpsPullRequestJson } from "./azureDevOpsPullRequests.ts";
 
 const REST_URL =
   "https://dev.azure.com/acme/_apis/git/repositories/6f9c9b7f-0000-0000-0000-000000000000/pullRequests/42";
@@ -42,7 +43,15 @@ const asJson = (value: unknown) => JSON.stringify(value);
 
 describe("decodePullRequestListJson", () => {
   it("reads a pull request as a change request", () => {
-    const batch = expectSuccess(decodePullRequestListJson(asJson([pullRequest()])));
+    const batch = expectSuccess(
+      decodePullRequestListJson(
+        asJson([
+          pullRequest({
+            labels: [{ id: "4f1c", name: "release-1.0", active: true, url: null }],
+          }),
+        ]),
+      ),
+    );
 
     expect(batch.items).toHaveLength(1);
     expect(batch.items[0]).toMatchObject({
@@ -54,6 +63,7 @@ describe("decodePullRequestListJson", () => {
       state: "open",
       isDraft: false,
       mergeability: "mergeable",
+      labels: [{ name: "release-1.0" }],
     });
   });
 
@@ -165,6 +175,22 @@ describe("decodePullRequestJson", () => {
     );
 
     expect(detail).toBeNull();
+  });
+
+  it("keeps a nonbreaking space that ends a branch name, which Git accepts", () => {
+    const raw = asJson(
+      pullRequest({
+        sourceRefName: "refs/heads/feature\u00a0",
+        targetRefName: "refs/heads/main\u00a0",
+      }),
+    );
+    const detail = expectSuccess(decodePullRequestJson(raw));
+    const checkout = expectSuccess(decodeAzureDevOpsPullRequestJson(raw));
+
+    expect(detail?.headBranch).toBe("feature\u00a0");
+    expect(detail?.baseBranch).toBe("main\u00a0");
+    expect(checkout.headRefName).toBe("feature\u00a0");
+    expect(checkout.baseRefName).toBe("main\u00a0");
   });
 });
 
@@ -317,15 +343,33 @@ describe("decodeIterationChangesJson", () => {
               item: { path: "/README.md", objectId: "8f80", originalObjectId: "0ca4" },
             },
             { changeType: "delete", item: { path: "/OLD.md", originalObjectId: "1111" } },
+            // Azure names a deleted file only where it came from.
+            {
+              changeType: "delete",
+              originalPath: "/GONE.md",
+              item: { path: null, objectId: "2222", originalObjectId: "2222" },
+            },
+            { changeType: "delete", sourceServerItem: "/src/gone.ts", item: { objectId: null } },
+            { changeType: "delete", item: { originalObjectId: "3333" } },
+            { changeType: "edit", originalPath: "/LOST.md", item: { objectId: "4444" } },
           ],
         }),
       ),
     );
 
-    expect(page.changes.map((change) => [change.path, change.changeKind])).toEqual([
-      ["DEMO.md", "new"],
-      ["README.md", "change"],
-      ["OLD.md", "deleted"],
+    expect(
+      page.changes.map((change) => [
+        change.path,
+        change.oldPath,
+        change.changeKind,
+        change.objectId,
+      ]),
+    ).toEqual([
+      ["DEMO.md", "DEMO.md", "new", "ec00"],
+      ["README.md", "README.md", "change", "8f80"],
+      ["OLD.md", "OLD.md", "deleted", null],
+      ["GONE.md", "GONE.md", "deleted", null],
+      ["src/gone.ts", "src/gone.ts", "deleted", null],
     ]);
   });
 

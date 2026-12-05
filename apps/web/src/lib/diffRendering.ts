@@ -1,6 +1,22 @@
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
-import { parseDiffFromFile } from "@pierre/diffs";
+import {
+  getResolvedOrResolveTheme,
+  hasResolvedThemes,
+  parseDiffFromFile,
+  registerCustomTheme,
+  resolveTheme,
+} from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs/types";
+import type { ThemeSyntax } from "@t3tools/shared/themePalettes";
+import { msg } from "gt-react";
+import { useSyncExternalStore } from "react";
+
+import { m, type MessageResolver } from "../i18n/messages";
+import {
+  getAppliedThemeSyntax,
+  notifyThemeSyntaxListeners,
+  subscribeToThemeSyntax,
+} from "../themePalette";
 import { READABLE_LIGHT_THEME_NAME } from "./readableSyntaxTheme";
 
 // Light mode uses a darker pierre-light so syntax stays readable on every code surface.
@@ -9,10 +25,63 @@ export const DIFF_THEME_NAMES = {
   dark: "pierre-dark",
 } as const;
 
-export type DiffThemeName = (typeof DIFF_THEME_NAMES)[keyof typeof DIFF_THEME_NAMES];
+export type DiffThemeName = string;
 
+const syntaxThemeNames = new WeakMap<ThemeSyntax, string>();
+const registeredSyntaxThemes = new Set<string>();
+const loadingSyntaxThemes = new Set<string>();
+
+// Highlights caches a palette by name, and a re-imported theme keeps its id, so the name follows
+// the colors.
+function syntaxThemeName(theme: "light" | "dark", syntax: ThemeSyntax): string {
+  const known = syntaxThemeNames.get(syntax);
+  if (known) return known;
+  const name = `t3-syntax-${theme}-${fnv1a32(JSON.stringify(syntax)).toString(36)}`;
+  syntaxThemeNames.set(syntax, name);
+  return name;
+}
+
+// Imported syntax colors become a Highlights palette once it resolves; until then code keeps Pierre.
 export function resolveDiffThemeName(theme: "light" | "dark"): DiffThemeName {
+  const syntax = getAppliedThemeSyntax(theme);
+  if (!syntax) return DIFF_THEME_NAMES[theme];
+  const name = syntaxThemeName(theme, syntax);
+  if (hasResolvedThemes([name], "highlights")) return name;
+  if (!registeredSyntaxThemes.has(name)) {
+    registeredSyntaxThemes.add(name);
+    registerCustomTheme(
+      name,
+      async () => {
+        const base = await getResolvedOrResolveTheme(DIFF_THEME_NAMES[theme], "highlights");
+        if (!base.zed) throw new Error(`${DIFF_THEME_NAMES[theme]} has no Highlights palette`);
+        const foreground = syntax.foreground?.color;
+        return {
+          ...base.zed,
+          name,
+          style: {
+            ...base.zed.style,
+            ...(foreground ? { "editor.foreground": foreground } : {}),
+            syntax,
+          },
+        };
+      },
+      "zed",
+    );
+  }
+  if (!loadingSyntaxThemes.has(name)) {
+    loadingSyntaxThemes.add(name);
+    // A failed load is forgotten, so the next read tries again, as Pierre's own loaders do.
+    resolveTheme(name, "highlights")
+      .then(notifyThemeSyntaxListeners, (cause: unknown) =>
+        console.error(`Could not load the ${name} code theme.`, cause),
+      )
+      .finally(() => loadingSyntaxThemes.delete(name));
+  }
   return DIFF_THEME_NAMES[theme];
+}
+
+export function useDiffThemeName(theme: "light" | "dark"): DiffThemeName {
+  return useSyncExternalStore(subscribeToThemeSyntax, () => resolveDiffThemeName(theme));
 }
 
 const FNV_OFFSET_BASIS_32 = 0x811c9dc5;
@@ -76,17 +145,19 @@ interface RenderablePatchOptions {
   compactPartialHunkOffsets?: boolean;
 }
 
+const WHITESPACE_EXCEPT_BOM = /[^\S\uFEFF]/g;
+
 function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
   let splitDelta = 0;
   let unifiedDelta = 0;
   const hunks = file.hunks.map((hunk) => {
     const oldContents = file.deletionLines
       .slice(hunk.deletionLineIndex, hunk.deletionLineIndex + hunk.deletionCount)
-      .map((line) => `${line.replace(/\s/g, "")}\n`)
+      .map((line) => `${line.replace(WHITESPACE_EXCEPT_BOM, "")}\n`)
       .join("");
     const newContents = file.additionLines
       .slice(hunk.additionLineIndex, hunk.additionLineIndex + hunk.additionCount)
-      .map((line) => `${line.replace(/\s/g, "")}\n`)
+      .map((line) => `${line.replace(WHITESPACE_EXCEPT_BOM, "")}\n`)
       .join("");
     const filtered = parseDiffFromFile(
       { name: file.name, contents: oldContents },
@@ -158,6 +229,7 @@ export function getRenderablePatch(
   patch: string | undefined,
   cacheScope = "diff-panel",
   options: RenderablePatchOptions = {},
+  resolve: MessageResolver = m,
 ): RenderablePatch | null {
   if (!patch?.trim()) return null;
 
@@ -177,15 +249,51 @@ export function getRenderablePatch(
     return {
       kind: "raw",
       text: patch,
-      reason: "Unsupported diff format. Showing raw patch.",
+      reason: resolve(msg("Unsupported diff format. Showing raw patch.")),
     };
   } catch {
     return {
       kind: "raw",
       text: patch,
-      reason: "Failed to parse patch. Showing raw patch.",
+      reason: resolve(msg("Failed to parse patch. Showing raw patch.")),
     };
   }
+}
+
+/**
+ * Several patches as one file list. Each file is named from the folder the patches share, so the
+ * same path in two repositories stays two files.
+ */
+export function getRenderablePatchSections(
+  sections: ReadonlyArray<{
+    readonly key: string;
+    readonly relativePath: string;
+    readonly diff: string;
+  }>,
+  cacheScope = "diff-panel",
+  options: RenderablePatchOptions = {},
+): RenderablePatch | null {
+  const files: FileDiffMetadata[] = [];
+  const sourceFiles: FileDiffMetadata[] = [];
+  for (const section of sections) {
+    const patch = getRenderablePatch(section.diff, `${cacheScope}:${section.key}`, options);
+    if (patch === null) continue;
+    if (patch.kind === "raw") {
+      return { ...patch, text: sections.map((entry) => entry.diff).join("\n") };
+    }
+    const prefix = section.relativePath === "" ? "" : `${section.relativePath}/`;
+    const inFolder = (file: FileDiffMetadata): FileDiffMetadata =>
+      prefix === ""
+        ? file
+        : {
+            ...file,
+            name: `${prefix}${file.name}`,
+            ...(file.prevName === undefined ? {} : { prevName: `${prefix}${file.prevName}` }),
+          };
+    files.push(...patch.files.map(inFolder));
+    sourceFiles.push(...patch.sourceFiles.map(inFolder));
+  }
+  return files.length === 0 ? null : { kind: "files", files, sourceFiles };
 }
 
 /** Uses the parser-decoded filename, including Git's quoted and escaped names. */

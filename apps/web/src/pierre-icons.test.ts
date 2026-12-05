@@ -8,6 +8,12 @@ import {
 } from "./pierre-icons";
 
 describe("Pierre file icons", () => {
+  it.each(["constructor", "__proto__"])("names %s fences as an ordinary file extension", (id) => {
+    const fileName = syntheticFileNameForLanguageId(id);
+    assert.equal(fileName, `file.${id}`);
+    assert.equal(resolvePierreIconForEntry(fileName, "file")?.token, "default");
+    assert.isFalse(hasSpecificPierreIconForFileName(fileName));
+  });
   it.each(["photo.heic", "photo.heif", "PHOTO.HEIC", "folder/photo.HEIF"])(
     "uses the image icon for %s",
     (name) => {
@@ -64,6 +70,16 @@ describe("Pierre file icons", () => {
     for (const iconName of customIconNames) {
       assert.include(T3_PIERRE_ICONS.spriteSheet, `id="${iconName}"`);
     }
+  });
+
+  it.each([
+    ["src/app.test.ts", "t3-file-icon-typescript-test"],
+    ["src/App.spec.tsx", "t3-file-icon-typescript-test"],
+    ["src/app.test.js", "t3-file-icon-javascript-test"],
+    ["vitest.config.ts", "t3-file-icon-vitest"],
+    [".oxfmtrc.json", "file-tree-builtin-oxc"],
+  ])("uses the Pierre VS Code icon for %s", (path, iconName) => {
+    assert.equal(resolvePierreIconForEntry(path, "file")?.name, iconName);
   });
 
   it.each([

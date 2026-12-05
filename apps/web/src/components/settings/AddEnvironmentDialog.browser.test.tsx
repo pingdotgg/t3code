@@ -97,6 +97,24 @@ describe("AddEnvironmentDialog", () => {
     await expectDefaultModeAfterReopen();
   });
 
+  it("drops an SSH error when switching to Remote link", async () => {
+    using _bridge = setup();
+    await using _screen = await render(<Owner />);
+
+    mocks.connectSshEnvironment.mockResolvedValueOnce(
+      AsyncResult.failure(Cause.fail(new Error("ssh: connection refused"))),
+    );
+    await openDialogOnSsh();
+    await userEvent.type(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
+    );
+    await expect.element(page.getByText(/connection refused/)).toBeInTheDocument();
+
+    await userEvent.click(remoteCard());
+    await expect.element(page.getByText(/connection refused/)).not.toBeInTheDocument();
+  });
+
   it("clears the form after dismissing it on SSH", async () => {
     using _bridge = setup();
     await using _screen = await render(<Owner />);
@@ -135,5 +153,32 @@ describe("AddEnvironmentDialog", () => {
       .element(page.getByRole("dialog").getByRole("button", { name: "Add environment" }))
       .toBeEnabled();
     await expect.element(page.getByText(/dismissed SSH attempt/)).not.toBeInTheDocument();
+  });
+
+  it("keeps a reopened dialog open when a dismissed SSH attempt succeeds", async () => {
+    using _bridge = setup();
+    await using _screen = await render(<Owner />);
+
+    let finishConnection!: (result: AtomCommandResult<void, Error>) => void;
+    mocks.connectSshEnvironment.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishConnection = resolve;
+        }),
+    );
+    await openDialogOnSsh();
+    await userEvent.fill(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
+    );
+    await userEvent.keyboard("{Escape}");
+    await expectDefaultModeAfterReopen();
+
+    finishConnection(AsyncResult.success(undefined));
+    await expect
+      .element(page.getByRole("dialog").getByRole("button", { name: "Add environment" }))
+      .toBeEnabled();
+    await expect.element(page.getByRole("dialog")).toBeInTheDocument();
+    await expect.element(page.getByText("Environment connected")).not.toBeInTheDocument();
   });
 });

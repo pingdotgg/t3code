@@ -1,16 +1,24 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Console from "effect/Console";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
+import { Command } from "effect/cli";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
-import { installCli, isForegroundProcStat, isForegroundPs, offerCliInstall } from "./install.ts";
+import {
+  installCli,
+  installCommand,
+  isForegroundProcStat,
+  isForegroundPs,
+  offerCliInstall,
+} from "./install.ts";
 
 const VERSION = packageJson.version;
 
@@ -70,15 +78,43 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       const onPath = yield* provide(installCli(), { PATH: `/usr/bin:${path.join(root, "bin")}/` });
       assert.isTrue(onPath.onPath);
       // Another t3 earlier on PATH still runs first, so `t3` would not run this one.
+      const binDir = path.join(root, "bin");
       const otherBin = path.join(root, "other-bin");
       yield* fs.makeDirectory(otherBin);
-      yield* fs.writeFileString(path.join(otherBin, "t3"), "");
-      const shadowed = yield* provide(installCli(), {
+      yield* fs.writeFileString(path.join(otherBin, "t3"), "", { mode: 0o755 });
+      const installIn = (cwd: string, PATH: string) =>
+        provide(installCli().pipe(Effect.provideService(HostProcess.WorkingDirectory, cwd)), {
+          PATH,
+        });
+      const assertShadowed = (result: Effect.Success<ReturnType<typeof installCli>>) => {
+        assert.isFalse(result.onPath);
+        assert.equal(result.shadowedBy, path.join(otherBin, "t3"));
+        assert.isUndefined(result.pathCommand);
+      };
+      assertShadowed(yield* provide(installCli(), { PATH: `${otherBin}:${binDir}` }));
+      // Relative and empty entries resolve against the working directory.
+      assertShadowed(yield* installIn(root, `other-bin:${binDir}`));
+      assertShadowed(yield* installIn(otherBin, `:${binDir}`));
+      // An empty PATH is not the working directory.
+      const offPath = yield* installIn(otherBin, "");
+      assert.isUndefined(offPath.shadowedBy);
+      assert.isDefined(offPath.pathCommand);
+      // A symlink to binDir, or a relative entry to it that wins first, is this install.
+      yield* fs.remove(alias);
+      yield* fs.symlink(binDir, alias);
+      for (const pathEnv of [`${alias}:${otherBin}`, `bin:other-bin:${binDir}`]) {
+        const installedOnPath = yield* installIn(root, pathEnv);
+        assert.isTrue(installedOnPath.onPath);
+        assert.isUndefined(installedOnPath.shadowedBy);
+      }
+      yield* fs.remove(alias);
+      yield* fs.remove(path.join(otherBin, "t3"));
+      yield* fs.makeDirectory(path.join(otherBin, "t3"));
+      const directory = yield* provide(installCli(), {
         PATH: `${otherBin}:${path.join(root, "bin")}`,
       });
-      assert.isFalse(shadowed.onPath);
-      assert.equal(shadowed.shadowedBy, path.join(otherBin, "t3"));
-      assert.isUndefined(shadowed.pathCommand);
+      assert.isTrue(directory.onPath);
+      assert.isUndefined(directory.shadowedBy);
       const recorded = yield* fs.readFileString(path.join(runtimeDir, "launchers"));
       assert.equal(recorded, `\n${yield* fs.realPath(path.join(root, "bin"))}/t3\n`);
 
@@ -161,6 +197,31 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
     }),
   );
 
+  it.effect("prints a shell-ready launcher command when another t3 runs first", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, provide } = yield* setup;
+      const otherBin = path.join(root, "other-bin");
+      const newBin = path.join(root, "new bin");
+      yield* fs.makeDirectory(otherBin);
+      yield* fs.writeFileString(path.join(otherBin, "t3"), "", { mode: 0o755 });
+      const output: Array<string> = [];
+      yield* provide(Command.runWith(installCommand, { version: VERSION })([]), {
+        PATH: `${otherBin}:${newBin}`,
+        T3CODE_INSTALL_BIN_DIR: newBin,
+      }).pipe(
+        Effect.provideService(Console.Console, {
+          ...globalThis.console,
+          log: (...args: ReadonlyArray<unknown>) => {
+            output.push(args.join(" "));
+          },
+        }),
+      );
+      assert.include(output.join("\n"), `so run '${path.join(newBin, "t3")}' to use this one.`);
+    }),
+  );
+
   it.effect("asks npx users without a t3 command once per minor release and installs on yes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -202,20 +263,36 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       yield* offer(false, { args: ["status", "--json"] });
       yield* offer(false, { args: ["up", "--yes"] });
       yield* offer(false, { args: ["status", "--json=true"] });
+      yield* offer(false, { args: ["auth", "session", "issue", "--token-only"] });
       const globalBin = path.join(root, "global-bin");
       yield* fs.makeDirectory(globalBin);
       yield* fs.writeFileString(path.join(globalBin, "t3"), "");
+      yield* fs.chmod(path.join(globalBin, "t3"), 0o755);
       yield* offer(false, { env: { PATH: globalBin } });
       assert.equal(asked, 0);
       assert.isFalse(yield* fs.exists(link));
 
-      // A runner's own .bin on PATH is not an installed t3.
+      // A directory or non-executable file named `t3` on PATH is not an installed t3.
+      const dirBin = path.join(root, "dir-bin");
+      yield* fs.makeDirectory(path.join(dirBin, "t3"), { recursive: true });
+      const nonExecBin = path.join(root, "non-exec-bin");
+      yield* fs.makeDirectory(nonExecBin);
+      yield* fs.writeFileString(path.join(nonExecBin, "t3"), "");
+      assert.isFalse(yield* offer(undefined, { env: { PATH: dirBin } }));
+      assert.equal(asked, 1);
+      assert.isFalse(yield* offer(undefined, { env: { PATH: nonExecBin } }));
+      assert.equal(asked, 2);
+      asked = 0;
+
+      // A runner's own .bin on PATH, even found through a bare launcher record, is not an installed t3.
       const npxBin = path.join(npmPackage, "../.bin");
       const pnpmBin = path.join(root, ".cache/pnpm/dlx/abc/node_modules/.bin");
       for (const bin of [npxBin, pnpmBin]) {
         yield* fs.makeDirectory(bin, { recursive: true });
         yield* fs.writeFileString(path.join(bin, "t3"), "");
+        yield* fs.chmod(path.join(bin, "t3"), 0o755);
       }
+      yield* fs.writeFileString(path.join(runtimeDir, "launchers"), "t3\n");
       assert.isFalse(yield* offer(undefined, { env: { PATH: `${npxBin}:${pnpmBin}` } }));
       assert.equal(asked, 1);
       assert.isFalse(yield* fs.exists(path.join(runtimeDir, "install-prompt-declined")));

@@ -1,10 +1,10 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import type { VisitThreadInput } from "../operations/commands.ts";
-import type { AtomCommandResult } from "./runtime.ts";
 import { claimThreadOpen } from "./threadSearch.ts";
 import { createThreadVisitTracker, VISIT_DISPATCH_THROTTLE_MS } from "./threadVisits.ts";
 
@@ -15,6 +15,7 @@ interface Shell {
   readonly id: ThreadId;
   readonly updatedAt: string;
   readonly lastVisitedAt?: string | null;
+  readonly opens?: { readonly openedAt: number } | null;
   readonly latestRun: { readonly completedAt: string | null } | null;
   readonly wokeAt?: string | null;
 }
@@ -35,7 +36,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   const visits: Array<VisitThreadInput> = [];
   const localVisits: Array<string> = [];
   let online = true;
-  let pendingResult: Promise<AtomCommandResult<void, string>> | undefined;
+  let pendingResult: Effect.Effect<void, string> | undefined;
   const attempts: Array<VisitThreadInput> = [];
   const sessionGenerationAtom = Atom.make(1);
   const tracker = createThreadVisitTracker({
@@ -43,15 +44,16 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
     sessionGenerationAtom: () => sessionGenerationAtom,
     visit: {
       label: "test-visit",
-      run: async (_registry, value) => {
-        attempts.push(value.input);
-        const pending = pendingResult;
-        pendingResult = undefined;
-        if (online) visits.push(value.input);
-        if (pending) return pending;
-        if (!online) return AsyncResult.failure(Cause.fail("disconnected"));
-        return AsyncResult.success(undefined);
-      },
+      run: (_registry, value) =>
+        Effect.suspend(() => {
+          attempts.push(value.input);
+          const pending = pendingResult;
+          pendingResult = undefined;
+          if (online) visits.push(value.input);
+          if (pending) return pending;
+          if (!online) return Effect.fail("disconnected");
+          return Effect.void;
+        }),
     },
     markLocalVisit: (_ref, visitedAt) => localVisits.push(visitedAt),
   });
@@ -62,9 +64,9 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
     localVisits,
     attempts,
     deferNextVisit: () => {
-      const deferred = Promise.withResolvers<AtomCommandResult<void, string>>();
-      pendingResult = deferred.promise;
-      return () => deferred.resolve(AsyncResult.failure(Cause.fail("disconnected")));
+      const deferred = Deferred.makeUnsafe<void, string>();
+      pendingResult = Deferred.await(deferred);
+      return () => Deferred.doneUnsafe(deferred, Effect.fail("disconnected"));
     },
     reconnect: () => registry.set(sessionGenerationAtom, registry.get(sessionGenerationAtom) + 1),
     mount: () => registry.mount(tracker(ref)),
@@ -311,4 +313,167 @@ it("retries rejected opens only once per connection generation", async () => {
   t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
   await vi.advanceTimersByTimeAsync(3 * VISIT_DISPATCH_THROTTLE_MS);
   expect(t.attempts).toHaveLength(2);
+});
+
+it("retries a failed open on an already-read thread after reconnect", async () => {
+  using t = setup("thread-retry-already-read-open", {
+    updatedAt: at(10),
+    lastVisitedAt: at(10),
+    opens: { openedAt: 1_000 },
+    latestRun: null,
+  });
+  t.setOnline(false);
+  t.mount();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.visits).toEqual([]);
+
+  // A stale snapshot with an older or missing openedAt must not cancel the retry.
+  t.update({ opens: { openedAt: 500 } });
+  t.update({ opens: null });
+  t.setOnline(true);
+  t.reconnect();
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+});
+
+it("does not resend a failed open on an already-read thread once a shell echo advances openedAt", async () => {
+  using t = setup("thread-confirmed-already-read-open", {
+    updatedAt: at(10),
+    lastVisitedAt: at(10),
+    opens: { openedAt: 1_000 },
+    latestRun: null,
+  });
+  t.setOnline(false);
+  t.mount();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.attempts).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+
+  t.update({ opens: { openedAt: 2_000 } });
+  t.setOnline(true);
+  t.reconnect();
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.attempts).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+});
+
+it("preserves mark-unread when retrying a failed open on an already-read thread", async () => {
+  using t = setup("thread-already-read-open-mark-unread", {
+    updatedAt: at(10),
+    lastVisitedAt: at(10),
+    opens: { openedAt: 1_000 },
+    latestRun: null,
+  });
+  t.setOnline(false);
+  t.mount();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.attempts).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+
+  // Another client marks the thread unread before reconnect.
+  t.update({ lastVisitedAt: at(5) });
+
+  // A second failed attempt must stay pending without advancing the rewound watermark.
+  t.reconnect();
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.attempts).toEqual([
+    { threadId: t.ref.threadId, visitedAt: at(10), opened: true },
+    { threadId: t.ref.threadId, visitedAt: at(5), opened: true },
+  ]);
+
+  t.setOnline(true);
+  t.reconnect();
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(5), opened: true }]);
+
+  // Subsequent echoes of the rewound watermark must not undo mark-unread.
+  t.update({ lastVisitedAt: at(5), opens: { openedAt: 2_000 } });
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(5), opened: true }]);
+
+  // New thread activity still advances the watermark normally.
+  t.update({ updatedAt: at(20), lastVisitedAt: at(5) });
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.visits).toEqual([
+    { threadId: t.ref.threadId, visitedAt: at(5), opened: true },
+    { threadId: t.ref.threadId, visitedAt: at(20) },
+  ]);
+});
+
+it("does not resend a lost-ack open or overwrite mark-unread when openedAt advanced before the rewind", async () => {
+  using t = setup("thread-confirmed-open-rewound-unread", {
+    updatedAt: at(10),
+    lastVisitedAt: at(0),
+    opens: { openedAt: 1_000 },
+    latestRun: { completedAt: at(8) },
+  });
+  t.setOnline(false);
+  t.mount();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.attempts).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+
+  // The first shell seen after the lost ack already carries both the newer open and a later mark-unread.
+  t.update({ lastVisitedAt: "2026-01-01T00:00:07.999Z", opens: { openedAt: 2_000 } });
+  t.setOnline(true);
+  t.reconnect();
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.attempts).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+});
+
+it("retries only the watermark after reconnect when another device opens an older shell", async () => {
+  using t = setup("thread-other-device-open-older-shell", {
+    updatedAt: at(20),
+    lastVisitedAt: at(0),
+    opens: { openedAt: 1_000 },
+    latestRun: null,
+  });
+  t.setOnline(false);
+  t.mount();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(t.attempts).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20), opened: true }]);
+
+  // Another device opened a stale T1 shell, advancing openedAt while leaving lastVisitedAt below T2.
+  t.update({ lastVisitedAt: at(10), opens: { openedAt: 2_000 } });
+  t.setOnline(true);
+  t.reconnect();
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
+});
+
+it("drops the open flag in the failure callback while keeping the watermark retry pending", async () => {
+  using t = setup("thread-open-confirmed-before-reject", {
+    updatedAt: at(10),
+    wokeAt: at(15),
+    lastVisitedAt: at(0),
+    opens: { openedAt: 1_000 },
+    latestRun: null,
+  });
+  t.setOnline(false);
+  const failAck = t.deferNextVisit();
+  t.mount();
+  expect(t.attempts).toEqual([{ threadId: t.ref.threadId, visitedAt: at(15), opened: true }]);
+
+  t.update({ lastVisitedAt: at(10), opens: { openedAt: 2_000 } });
+  failAck();
+  await vi.advanceTimersByTimeAsync(0);
+
+  t.setOnline(true);
+  t.reconnect();
+  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(15) }]);
+});
+
+it("sends a fresh open when returning to a thread within the ten-minute dedupe window", () => {
+  using t = setup("thread-reopen-after-leave", {
+    updatedAt: at(10),
+    lastVisitedAt: at(10),
+    latestRun: null,
+  });
+  const unmount = t.mount();
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
+  unmount();
+
+  vi.advanceTimersByTime(1_000);
+  t.mount();
+  expect(t.visits).toEqual([
+    { threadId: t.ref.threadId, visitedAt: at(10), opened: true },
+    { threadId: t.ref.threadId, visitedAt: at(10), opened: true },
+  ]);
 });
