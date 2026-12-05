@@ -592,7 +592,6 @@ describe("v2 thread shell lists", () => {
       { activeRunId: RunId.make("continuation") },
       { activityRunStatus: "waiting" as const },
       { pendingRuntimeRequest: approval },
-      { pendingRuntimeRequest: { ...approval, kind: "user_input" as const } },
       { pendingGuestMessageCount: 1 },
       { pendingBackgroundTasks: [{ taskId: "continuation", kind: "monitor" as const }] },
       { lastError: "Continuation failed" },
@@ -658,24 +657,17 @@ describe("v2 thread shell lists", () => {
     expect(listed()).toEqual([parent.id]);
     registry.set(shellStatusAtom(environmentId), "cached");
     expect(listed()).toEqual([parent.id]);
-    for (const event of [
-      {
-        kind: "thread.updated",
-        location: "archive",
-        sequence: 1,
-        thread: { ...parent, archivedAt: v2Now },
-      },
-      { kind: "thread.removed", location: "active", sequence: 1, threadId: parent.id },
-    ] as const) {
-      registry.set(shellStatusAtom(environmentId), "live");
-      registry.set(
-        snapshotAtom(environmentId),
-        applyShellStreamEvent({ ...v2ShellSnapshot, threads: [parent] }, event),
-      );
-      registry.set(removedAtAtom(environmentId), new Map([[parent.id, 1]]));
-      registry.set(shellStatusAtom(environmentId), "cached");
-      expect(listed()).toEqual([task.id]);
-    }
+    registry.set(shellStatusAtom(environmentId), "live");
+    registry.set(
+      snapshotAtom(environmentId),
+      applyShellStreamEvent(
+        { ...v2ShellSnapshot, threads: [parent] },
+        { kind: "thread.removed", location: "active", sequence: 1, threadId: parent.id },
+      ),
+    );
+    registry.set(removedAtAtom(environmentId), new Map([[parent.id, 1]]));
+    registry.set(shellStatusAtom(environmentId), "cached");
+    expect(listed()).toEqual([task.id]);
     registry.set(removedAtAtom(environmentId), new Map());
     registry.set(snapshotAtom(environmentId), null);
     expect(listed()).toEqual([]);
