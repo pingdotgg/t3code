@@ -5506,6 +5506,9 @@ function isClaudeConversationNotFoundResult(message: SDKMessage): boolean {
   );
 }
 
+const CLAUDE_USAGE_LIMIT_MESSAGE =
+  "Claude usage limit reached. Send the message again once the limit resets.";
+
 // A session-task lifecycle result: it can precede a wake's real turn and ends no turn.
 function isClaudeEmptyTaskNotificationSuccess(message: SDKMessage): boolean {
   return (
@@ -6034,6 +6037,8 @@ interface ClaudeLiveQueryContext {
   // Root messages this process streamed; what it holds beyond the history it resumed.
   readonly emittedMessageUuids: Set<string>;
   transcriptPath: string | undefined;
+  // The CLI sends an unchanged rejection once, so a later wake turn cannot see it on its own.
+  usageLimitResetAt: string | null;
 }
 
 interface ActiveClaudeToolCall {
@@ -11987,6 +11992,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ) {
               context.rejectedRateLimitTypes.delete(limitType);
               context.rateLimitResetTimes.delete(limitType);
+              liveQuery.usageLimitResetAt = null;
             }
             if (blocked) {
               const limitKey = `${limitType}:${rateLimitInfo.resetsAt ?? "unknown"}`;
@@ -13477,13 +13483,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const failureHint = permissionDenied
               ? message.result
               : (context.authenticationFailureMessage ??
-                (usageLimited
-                  ? "Claude usage limit reached. Send the message again once the limit resets."
-                  : rewrittenVersionError));
+                (usageLimited ? CLAUDE_USAGE_LIMIT_MESSAGE : rewrittenVersionError));
             // Usage-limited /compact reports success; fail it so queued messages wait for the limit to clear.
             const limitedCompaction =
               usageLimited && message.subtype === "success" && message.local_command === "compact"
                 ? context.compactionFailure
+                : null;
+            // A wake while the limit holds ends with an empty success that never reached the model.
+            const limitedWakeResetAt =
+              !interrupted &&
+              !usageLimited &&
+              isClaudeProviderContinuationTurn(context.input) &&
+              isClaudeEmptyTaskNotificationSuccess(message) &&
+              liveQuery.usageLimitResetAt !== null &&
+              Date.parse(liveQuery.usageLimitResetAt) > DateTime.toEpochMillis(completedAt)
+                ? liveQuery.usageLimitResetAt
                 : null;
             const resultFailure = interrupted
               ? null
@@ -13493,12 +13507,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     message: limitedCompaction.message ?? failureHint,
                     code: "compaction_failed",
                   })
-                : providerFailureFromResult(
-                    message,
-                    bufferedResultArrivals.get(message) ?? completedAt,
-                    failureHint,
-                    usageLimited,
-                  );
+                : limitedWakeResetAt !== null
+                  ? makeProviderFailure({
+                      class: "usage_limit",
+                      message: CLAUDE_USAGE_LIMIT_MESSAGE,
+                      code: "usage_limit_wake",
+                      retryable: true,
+                      resetAt: limitedWakeResetAt,
+                    })
+                  : providerFailureFromResult(
+                      message,
+                      bufferedResultArrivals.get(message) ?? completedAt,
+                      failureHint,
+                      usageLimited,
+                    );
             const resultResetAt =
               resultFailure?.class === "usage_limit" ? resultFailure.resetAt : null;
             // An untyped rejection without a reset is the gateway's own 429; its text names the reset.
@@ -13527,9 +13549,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : resultFailure;
             const status = interrupted
               ? "interrupted"
-              : limitedCompaction !== null
+              : limitedCompaction !== null || limitedWakeResetAt !== null
                 ? "failed"
                 : terminalStatusFromResult(message, failureHint);
+            if (terminalFailure?.class === "usage_limit") {
+              liveQuery.usageLimitResetAt = terminalFailure.resetAt ?? null;
+            } else if (message.num_turns > 0) {
+              liveQuery.usageLimitResetAt = null;
+            }
             // Claude answers a steer it has not read yet as the next native turn, which echoes
             // the steer. A result without echoes cannot prove that turn will come.
             if (
@@ -14881,6 +14908,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
             emittedMessageUuids: new Set(),
             transcriptPath: undefined,
+            usageLimitResetAt: null,
           };
           // One step, so the replaced process cannot exit between the install and the handoff.
           yield* Ref.update(queryContext, (replaced) => {
