@@ -121,11 +121,11 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
   const [openingScratch, setOpeningScratch] = useState(false);
-  // The folded Duo's keyboard leaves no room for the hero, so its pickers move above the draft
+  // The Duo's keyboard (folded, or unfolded in landscape) leaves no room for the hero, so its pickers move above the draft
   // like apps/mobile. Taller screens keep the hero; the keyboard's height is not known here.
   const [focused, setFocused] = useState(false);
   const posture = useIOSChromePosture();
-  const editing = focused && posture === "duo-folded";
+  const editing = focused && (posture === "duo-folded" || posture === "duo-unfolded-landscape");
   const openingScratchRef = useRef(false);
   const context = useNewChatContext(draft);
   const {
