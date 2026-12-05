@@ -443,17 +443,23 @@ export const layer: Layer.Layer<
           (turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId)),
       );
 
-      const snapshot =
+      const rollbackProvider =
         runsToRollback.length === 0
-          ? { providerThread }
-          : yield* session.rollbackThread({
+          ? Effect.succeed({ providerThread })
+          : session.rollbackThread({
               providerThread,
               target: rollbackTarget,
               providerThreadTurns,
             });
-      if (restoreFiles) {
-        yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
-      }
+      // Inside the restore, so a restore that fails leaves the conversation as it was and a
+      // provider that fails puts the files back.
+      const snapshot = restoreFiles
+        ? yield* checkpoints.restore({
+            targets: restoreTargets,
+            scopes: [scope, ...repositories],
+            whileRestored: rollbackProvider,
+          })
+        : yield* rollbackProvider;
       // Lock against full-row thread writes that could restore the old native session after rollback.
       yield* threadCommands.withLock(
         input.threadId,
