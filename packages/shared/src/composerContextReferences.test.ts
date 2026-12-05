@@ -462,6 +462,16 @@ describe("provider projection", () => {
     expect(projected).not.toMatch(/https?:/);
   });
 
+  it("hides legacy T3 envelopes in stored answers", () => {
+    const answer =
+      'see [File: main.ts; ref=file_a]\n\n<t3_context version="1">\n' +
+      '<context kind="file" id="file_a">contents</context>\n</t3_context>';
+    expect(composerContextProviderTextForDisplay(answer)).toBe("see [File: main.ts]");
+    expect(
+      composerContextProviderTextForDisplay(answer.replace("</t3_context>", "</l3_context>")),
+    ).toBe(answer.replace("</t3_context>", "</l3_context>"));
+  });
+
   it("shows a context-tag label without its envelope in answer display text", () => {
     const annotation: ComposerContextRecord = {
       version: 1,

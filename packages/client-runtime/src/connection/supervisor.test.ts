@@ -2223,7 +2223,7 @@ describe("EnvironmentSupervisor routes", () => {
         prepare: (_attempt, target) => {
           attempted.push(target._tag);
           return target === FALLBACK_TARGET
-            ? Effect.fail(blocked("Sign in to L3 Connect."))
+            ? Effect.fail(blocked("Sign in to the remote environment."))
             : Effect.succeed(preparedFor(target));
         },
       });
@@ -2462,7 +2462,7 @@ describe("EnvironmentSupervisor routes", () => {
         checkRoute: () => Effect.succeed("answered"),
         prepare: (_attempt, target) =>
           target === FALLBACK_TARGET
-            ? Effect.fail(blocked("Sign in to L3 Connect."))
+            ? Effect.fail(blocked("Sign in to the remote environment."))
             : Effect.fail(transient("LAN socket refused.")),
       });
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_FALLBACK_ENTRY, {

@@ -1069,7 +1069,7 @@ export class PullRequestOperationError extends Schema.TaggedError<PullRequestOpe
     listResult: Schema.optional(PullRequestListResult),
     cause: Schema.optional(Schema.Defect()),
   },
-  // Not 502: Cloudflare, in front of L3 Connect, swaps an origin 502 for its own page.
+  // Cloudflare proxies swap an origin 502 for their own error page.
   { httpApiStatus: 503 },
 ) {
   [HttpServerRespondable.symbol]() {

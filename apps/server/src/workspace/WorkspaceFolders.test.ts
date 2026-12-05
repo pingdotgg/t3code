@@ -271,7 +271,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
     }).pipe(Effect.provide(layerFor())),
   );
 
-  it.effect("finds the repositories inside a project folder from disk each time", () =>
+  it.effect("discovers repositories from disk and honors legacy project exclusions", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -295,7 +295,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       // A link to a repository elsewhere is not inside the project.
       yield* fileSystem.symlink(outside, path.join(workspaceRoot, "linked"));
       yield* fileSystem.writeFileString(
-        path.join(workspaceRoot, "l3.json"),
+        path.join(workspaceRoot, "t3.json"),
         JSON.stringify({ ignoreRepositories: ["vendor/big"] }),
       );
       // The stored list is only trusted for what someone added.

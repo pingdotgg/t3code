@@ -529,7 +529,7 @@ it.live("treats a project folder inside a larger repository as plain", () =>
   ),
 );
 
-it.live("adopts the checkouts a project's own layout command makes, and runs its teardown", () =>
+it.live("runs a legacy project file's layout and teardown commands", () =>
   withState((state) =>
     Effect.gen(function* () {
       const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
@@ -539,7 +539,7 @@ it.live("adopts the checkouts a project's own layout command makes, and runs its
       const web = yield* repository("shop/web");
       // The project checks `api` out itself, copies its build cache and leaves `web` out.
       yield* fileSystem.writeFileString(
-        path.join(shop, "l3.json"),
+        path.join(shop, "t3.json"),
         JSON.stringify({
           worktreeLayout: {
             // A plain project's folder is no worktree, even when the command leaves a `.git` there.

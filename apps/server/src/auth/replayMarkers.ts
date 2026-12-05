@@ -11,7 +11,7 @@ import * as ServerConfig from "../config.ts";
 import { forkParked } from "../serverActivation.ts";
 import { DPOP_REPLAY_MARKER_PREFIX } from "./dpop.ts";
 
-// Removed L3 Connect proofs left these; they are still pruned so old installs clean up.
+// Prune replay markers that T3 Connect left on older installs.
 const LEGACY_CLOUD_REPLAY_MARKER_PREFIXES = [
   "cloud-mint-nonce-",
   "cloud-mint-jti-",

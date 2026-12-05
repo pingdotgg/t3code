@@ -58,7 +58,7 @@ import { requestUrl } from "../requestUrl.ts";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
-// L3 Connect, now removed, minted sessions and links under this subject; startup revokes them.
+// T3 Connect minted sessions and links under this subject. Startup revokes them.
 const LEGACY_CONNECT_SUBJECT = "cloud-connect";
 
 export interface IssuedPairingLink {
@@ -1545,8 +1545,8 @@ const mcpApprovalLevel = (subject: string): AuthMcpClientAccess | undefined => {
 
 /**
  * Revokes sessions and unused links from pairing the policy no longer allows, so a policy rolled
- * out to a machine that already had phones paired takes effect on the next start. Sessions the
- * removed L3 Connect minted always go.
+ * out to a machine that already had phones paired takes effect on the next start. It always revokes
+ * sessions minted by T3 Connect.
  */
 const revokePairedClientsThePolicyDisallows = Effect.fn(
   "EnvironmentAuth.revokePairedClientsThePolicyDisallows",

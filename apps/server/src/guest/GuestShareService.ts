@@ -137,8 +137,8 @@ const decodeSessionClaims = Schema.decodeUnknownOption(Schema.fromJsonString(Ses
 const inactive = new GuestShareAccessError({ reason: "inactive" });
 
 /**
- * The public host guest links point at, or null when there is none. L3 Connect supplied it;
- * L3 Code has no public route yet, so by default no share opens.
+ * The public host guest links point at, or null when there is none. L3 Code has no
+ * built-in public route, so guest shares are unavailable by default.
  */
 export class GuestShareHost extends Context.Reference<Effect.Effect<string | null>>(
   "l3/guest/GuestShareHost",
@@ -614,7 +614,7 @@ const make = Effect.gen(function* () {
         }),
       ),
       Stream.takeUntil((event) => event.type === "ended"),
-      // Unlinking L3 Connect closes it quietly, so a tunnel that comes back on the same host
+      // Losing the public route closes the stream quietly, so a route restored on the same host
       // keeps the guest in. Turning the beta off closes it the same way. Closing and expiry end
       // it above, with `ended`.
       Stream.interruptWhen(

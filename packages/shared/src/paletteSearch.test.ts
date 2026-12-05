@@ -209,15 +209,15 @@ describe("scoreThreadSearch", () => {
   it("ranks a title holding the words above the app's own branch prefix and project name", () => {
     const busy = { activityAt: NOW, opens: { openedAt: NOW, score: 6, picks: [] } };
     expect(
-      rankTitles("l3 connect", [
-        thread("Diagnose Connect provisioning failures", {
+      rankTitles("l3 tunnel", [
+        thread("Diagnose tunnel provisioning failures", {
           ...busy,
-          branch: "l3/diagnose-connect",
+          branch: "l3/diagnose-tunnel",
           projectTitle: "l3code",
         }),
-        thread("L3 Connect Tunnel Lifecycle Review", { projectTitle: "l3code" }),
+        thread("L3 Tunnel Lifecycle Review", { projectTitle: "l3code" }),
       ])[0],
-    ).toBe("L3 Connect Tunnel Lifecycle Review");
+    ).toBe("L3 Tunnel Lifecycle Review");
     expect(
       rankTitles("l3code", [
         thread("Fix sidebar lag", { ...busy, projectTitle: "l3code", branch: "l3code/sidebar" }),
@@ -357,7 +357,7 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     // Nor is it in the flat l3-<hex> form used when a `l3` branch blocks nested refs.
     const flat = thread("Add search", { branch: "l3-abcd1234" });
     expect(scoreThreadSearch("l3", flat, NOW)).toBeNull();
-    expect(scoreThreadSearch("l3 connect", flat, NOW)).toBeNull();
+    expect(scoreThreadSearch("l3 tunnel", flat, NOW)).toBeNull();
     expect(scoreThreadSearch("abcd1234", flat, NOW)).not.toBeNull();
     for (const query of ["l3-abcd", "l3-abcd1234 connect", "connect l3-abcd1234"]) {
       expect(scoreThreadSearch(query, { ...flat, projectTitle: "connect" }, NOW)).not.toBeNull();

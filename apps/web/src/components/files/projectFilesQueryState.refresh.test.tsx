@@ -98,6 +98,7 @@ vi.mock("~/state/queries", () => ({
   useProjectPathSearch: vi.fn(),
 }));
 
+import { useL3ProjectFileState } from "~/hooks/useL3ProjectFileScripts";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import { useProjectEntriesQuery, useProjectFileQuery } from "./projectFilesQueryState";
 
@@ -156,6 +157,34 @@ describe("project query refresh", () => {
       expect(entries.data).toBeNull();
       expect(entries.error).toBe("This connection cannot read host files.");
       expect(entries.isPending).toBe(false);
+    } finally {
+      registry.dispose();
+      atomHooks.registry = null;
+    }
+  });
+
+  it("shows legacy project scripts only while l3.json is missing", () => {
+    const registry = AtomRegistry.make();
+    atomHooks.registry = registry;
+    const primaryFile = { ...file(""), relativePath: "l3.json" };
+    const primary = Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult, never>>(
+      AsyncResult.success({ ...primaryFile, exists: false }),
+    );
+    const script = { name: "Build", command: "make" };
+    const legacy = Atom.make(
+      AsyncResult.success({
+        ...file(JSON.stringify({ scripts: [script] })),
+        relativePath: "t3.json",
+      }),
+    );
+    projectMocks.readFile.mockImplementation(({ input }) =>
+      input.relativePath === "t3.json" ? legacy : primary,
+    );
+    projectMocks.optimisticFile.mockReturnValue(Atom.make(null));
+    try {
+      expect(useL3ProjectFileState(environmentId, "/repo").scripts).toEqual([script]);
+      registry.set(primary, AsyncResult.success({ ...primaryFile, contents: "{}" }));
+      expect(useL3ProjectFileState(environmentId, "/repo").scripts).toEqual([]);
     } finally {
       registry.dispose();
       atomHooks.registry = null;

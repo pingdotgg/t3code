@@ -292,7 +292,7 @@ const migrateSavedEnvironmentRecords = Effect.fn(
   const credentials: Array<RuntimeConnectionCatalogDocumentType["credentials"][number]> = [];
 
   for (const record of records) {
-    // The L3 Connect relay is gone, so its saved environments cannot reconnect.
+    // Saved T3 Connect relay environments cannot reconnect in this fork.
 
     if (record.desktopSsh !== undefined) {
       const id = connectionId("ssh", record.environmentId);

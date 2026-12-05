@@ -1,10 +1,9 @@
 import { resolveFilesystemReadAccess } from "@l3tools/client-runtime/state/filesystem";
 import { isScratchProject } from "@l3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@l3tools/client-runtime/state/shell";
-import type { ProjectReadFileResult } from "@l3tools/contracts";
-import { DEFAULT_SERVER_SETTINGS, L3_PROJECT_FILE_NAME } from "@l3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@l3tools/contracts";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@l3tools/shared/projectSettings";
-import { parseL3ProjectFile } from "@l3tools/shared/l3ProjectFile";
+import { parseL3ProjectFile, PROJECT_FILE_READ_NAMES } from "@l3tools/shared/l3ProjectFile";
 
 import { m } from "../../i18n/messages";
 import { useEnvironmentServerConfig } from "../../state/entities";
@@ -39,19 +38,19 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
     m,
   );
   const fileAccessPending = hasWorkspace && fileAccess.isPending;
-  const l3ProjectFileQuery = useEnvironmentQuery(
+  const [primaryName, legacyName] = PROJECT_FILE_READ_NAMES;
+  const projectFileQuery = (relativePath: (typeof PROJECT_FILE_READ_NAMES)[number]) =>
     fileAccess.canReadFiles && hasWorkspace
       ? projectEnvironment.readFile({
           environmentId: project.environmentId,
-          input: {
-            cwd: project.workspaceRoot,
-            relativePath: L3_PROJECT_FILE_NAME,
-            allowMissing: true,
-          },
+          input: { cwd: project.workspaceRoot, relativePath, allowMissing: true },
         })
-      : null,
-  );
-  const l3ProjectFileData = l3ProjectFileQuery.data as ProjectReadFileResult | null;
+      : null;
+  const primary = useEnvironmentQuery(projectFileQuery(primaryName));
+  const useLegacy = primary.data?.exists === false;
+  const legacy = useEnvironmentQuery(useLegacy ? projectFileQuery(legacyName) : null);
+  const l3ProjectFileQuery = useLegacy ? legacy : primary;
+  const l3ProjectFileData = l3ProjectFileQuery.data;
   const l3ProjectFile =
     l3ProjectFileData === null || l3ProjectFileData.exists === false || l3ProjectFileData.truncated
       ? null
@@ -71,10 +70,10 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
         newProjectsRoot: serverConfig?.newProjectsRoot,
         projectHasThreads,
       });
-  // While l3.json loads, the environment default is provisional; l3.json may replace it.
+  // The environment default is provisional until the project-file lookup settles.
   const defaultWorkspaceModeSettled =
     projectSettings.sources.defaultThreadEnvMode !== "environment" ||
-    (!l3ProjectFileQuery.isPending && !fileAccessPending);
+    (!primary.isPending && !legacy.isPending && !fileAccessPending);
   return {
     serverConfig,
     isScratch,

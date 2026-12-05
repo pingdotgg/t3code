@@ -423,6 +423,14 @@ const makePrivate = async (path: string): Promise<void> => {
 const settleCopiedDatabase = (databasePath: string) => {
   const db = new NodeSqlite.DatabaseSync(databasePath);
   try {
+    const pairingLinks = db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'auth_pairing_links'")
+      .get();
+    if (pairingLinks !== undefined) {
+      db.exec(
+        "PRAGMA secure_delete = ON; DELETE FROM auth_pairing_links WHERE consumed_at IS NULL",
+      );
+    }
     const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
     if (checkpoint?.busy !== 0) throw new Error(`Could not checkpoint ${databasePath}.`);
     const rows = db.prepare("PRAGMA integrity_check").all();

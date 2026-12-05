@@ -1,10 +1,9 @@
 import {
-  L3_PROJECT_FILE_NAME,
   type EnvironmentId,
   type L3ProjectFile,
   type L3ProjectFileScript,
 } from "@l3tools/contracts";
-import { parseL3ProjectFile } from "@l3tools/shared/l3ProjectFile";
+import { parseL3ProjectFile, PROJECT_FILE_READ_NAMES } from "@l3tools/shared/l3ProjectFile";
 
 import { useProjectFileQuery } from "~/components/files/projectFilesQueryState";
 
@@ -21,10 +20,29 @@ export function useL3ProjectFileState(
   environmentId: EnvironmentId,
   cwd: string | null,
 ): L3ProjectFileState {
-  const query = useProjectFileQuery(environmentId, cwd ?? "", L3_PROJECT_FILE_NAME, cwd !== null);
+  const [primaryName, legacyName] = PROJECT_FILE_READ_NAMES;
+  const primary = useProjectFileQuery(
+    environmentId,
+    cwd ?? "",
+    primaryName,
+    cwd !== null,
+    undefined,
+    { includeMissing: true },
+  );
+  const useLegacy = primary.data?.exists === false;
+  const legacy = useProjectFileQuery(
+    environmentId,
+    cwd ?? "",
+    legacyName,
+    cwd !== null && useLegacy,
+  );
+  const query = useLegacy ? legacy : primary;
   const contents = query.data && !query.data.truncated ? query.data.contents : null;
-  const isPending = query.isPending;
-  const refresh = query.refresh;
+  const isPending = primary.isPending || legacy.isPending;
+  const refresh = () => {
+    primary.refresh();
+    if (useLegacy) legacy.refresh();
+  };
   if (contents === null) {
     return {
       status: isPending ? "loading" : "missing",

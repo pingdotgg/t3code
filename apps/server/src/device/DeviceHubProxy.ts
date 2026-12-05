@@ -66,7 +66,7 @@ const DROPPED_REQUEST_HEADERS = new Set([
   "dpop",
   "content-length",
   "accept-encoding",
-  // The client's HTTPS hop makes the hub reject our loopback Origin over L3 Connect.
+  // An HTTPS proxy hop can make the hub reject our loopback Origin.
   "x-forwarded-proto",
 ]);
 
