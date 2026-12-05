@@ -446,7 +446,6 @@ export function PullRequestDetailPanel({
     reference.repository,
     reference.number,
   );
-  const pullRequestKey = pullRequestRefKey(reference);
   const matchingListEntry =
     listEntry?.projectId === reference.projectId &&
     listEntry.repository.toLowerCase() === reference.repository.toLowerCase() &&
@@ -494,13 +493,15 @@ export function PullRequestDetailPanel({
     (settings) => settings.reviewGuidesEnabled,
   );
   const guideKey = guideRunKey(environmentId, reference);
+  // Derived after the query hooks so React Compiler caches closures keyed on it.
+  const pullRequestKey = pullRequestRefKey(reference);
   const pageTab = useGuideRunStore((state) =>
     tabOnPage ? (state.pageDetailTabs[guideKey] ?? null) : null,
   );
   const requestedTab = tabOnPage ? (pageTab ?? initialTab) : selectedTab;
+  const codeTabAvailable = detail === null || detail.capabilities.diff;
   const isTabAvailable = (value: PullRequestDetailTab) =>
-    (value !== "code" || detail === null || detail.capabilities.diff) &&
-    (value !== "guide" || reviewGuidesEnabled);
+    (value !== "code" || codeTabAvailable) && (value !== "guide" || reviewGuidesEnabled);
   // An unavailable tab falls back without overwriting the saved selection.
   const tab = isTabAvailable(requestedTab) ? requestedTab : "summary";
   const selectTab = (next: PullRequestDetailTab) => {
@@ -1206,7 +1207,7 @@ export function PullRequestDetailPanel({
       return;
     }
     setHandoff(kind);
-    let cancelled = false;
+    const cancel = new AbortController();
     const toastId = toastManager.add({
       type: "loading",
       title: m(
@@ -1220,7 +1221,7 @@ export function PullRequestDetailPanel({
         )} checkout...`,
       ),
       onClose: () => {
-        cancelled = true;
+        cancel.abort();
       },
     });
     const projectRef = scopeProjectRef(
@@ -1232,7 +1233,7 @@ export function PullRequestDetailPanel({
       (session) => session,
       () => null,
     );
-    if (cancelled) {
+    if (cancel.signal.aborted) {
       setHandoff(null);
       return;
     }
@@ -1245,21 +1246,28 @@ export function PullRequestDetailPanel({
       });
       return;
     }
+    const checkout = prepareThread.run({
+      reference: handoffSummary.url,
+      mode,
+      threadId: opened.threadId,
+    });
     const prepared = await prepareDraftCheckout(
       opened.draftId,
       projectRef,
-      prepareThread.run({
-        reference: handoffSummary.url,
-        mode,
-        threadId: opened.threadId,
-      }),
-      () => cancelled,
+      mode,
+      checkout,
+      cancel.signal,
     );
-    setHandoff(null);
-    if (cancelled || prepared._tag === "Cancelled") {
-      if (!cancelled) toastManager.close(toastId);
+    if (cancel.signal.aborted || prepared._tag === "Cancelled") {
+      if (!cancel.signal.aborted) toastManager.close(toastId);
+      // Dismissal frees the draft, but the server checkout runs on and a retry would race it.
+      void checkout.then(
+        () => setHandoff(null),
+        () => setHandoff(null),
+      );
       return;
     }
+    setHandoff(null);
     if (prepared._tag === "Failure") {
       toastManager.update(toastId, {
         type: "error",
@@ -1833,55 +1841,58 @@ export function PullRequestDetailPanel({
   // One line at every width. The head branch is placed first, from the right, at its readable
   // minimum; the base and its arrow follow only if they still fit beside it, otherwise they wrap
   // onto a clipped second line and the head branch takes their room.
-  const headerBranches = detail ? (
-    <span className="ml-auto flex h-4.5 min-w-0 max-w-max grow basis-[calc(18ch+--spacing(5))] flex-row-reverse flex-wrap items-center gap-y-1 overflow-clip ps-0.5 font-mono text-caption text-dim-foreground">
-      <span className="ms-1.5 flex shrink-0 items-center gap-1.5">
-        <PullRequestBaseBranch
-          baseBranch={detail.baseBranch}
-          stacked={isStackedPullRequest}
-          behind={freshness !== null}
-        />
-        <ArrowLeftIcon aria-label={receivesChangesFrom} className="size-3 shrink-0" />
-      </span>
-      <span className="order-first ms-1.5 flex min-w-0 max-w-max grow basis-[calc(18ch+--spacing(3))] items-center gap-1.5">
-        {freshness ? (
-          <PullRequestBaseFreshnessWarning
+  // Each header has its own: the one scrolling swaps out closes its update popover.
+  const headerBranches = (hidden: boolean) =>
+    detail ? (
+      <span className="ml-auto flex h-4.5 min-w-0 max-w-max grow basis-[calc(18ch+--spacing(5))] flex-row-reverse flex-wrap items-center gap-y-1 overflow-clip ps-0.5 font-mono text-caption text-dim-foreground">
+        <span className="ms-1.5 flex shrink-0 items-center gap-1.5">
+          <PullRequestBaseBranch
             baseBranch={detail.baseBranch}
-            freshness={freshness}
-            pending={actionPending}
-            onUpdate={(method) => void perform("update-branch", undefined, method)}
-            iconClassName="size-3"
+            stacked={isStackedPullRequest}
+            behind={freshness !== null}
           />
-        ) : null}
-        <PullRequestCopyableCode
-          key={detail.headBranch}
-          className="rounded-kbd bg-secondary px-1.5 py-px text-muted-foreground"
-          value={detail.headBranch}
-          target={{
-            target: "branch name",
-            unavailableMessage: msg("Clipboard API is unavailable while copying branch name."),
-            failureMessage: msg("Failed to copy branch name to the clipboard."),
-          }}
-          copyLabel={gt`Copy ${select(
-            { term: changeRequestTermKind(terminology) },
-            {
-              mr: "merge request",
-              cr: "change request",
-              other: "pull request",
-            },
-          )} branch`}
-          copiedLabel={gt`Branch name copied`}
-          tooltipDetail={
-            <span className="flex items-center gap-1">
-              {detail.baseBranch}
-              <ArrowLeftIcon aria-label={receivesChangesFrom} className="size-3 shrink-0" />
-              {detail.headBranch}
-            </span>
-          }
-        />
+          <ArrowLeftIcon aria-label={receivesChangesFrom} className="size-3 shrink-0" />
+        </span>
+        <span className="order-first ms-1.5 flex min-w-0 max-w-max grow basis-[calc(18ch+--spacing(3))] items-center gap-1.5">
+          {freshness ? (
+            <PullRequestBaseFreshnessWarning
+              baseBranch={detail.baseBranch}
+              freshness={freshness}
+              pending={actionPending}
+              onUpdate={(method) => void perform("update-branch", undefined, method)}
+              hidden={hidden}
+              iconClassName="size-3"
+            />
+          ) : null}
+          <PullRequestCopyableCode
+            key={detail.headBranch}
+            className="rounded-kbd bg-secondary px-1.5 py-px text-muted-foreground"
+            value={detail.headBranch}
+            target={{
+              target: "branch name",
+              unavailableMessage: msg("Clipboard API is unavailable while copying branch name."),
+              failureMessage: msg("Failed to copy branch name to the clipboard."),
+            }}
+            copyLabel={gt`Copy ${select(
+              { term: changeRequestTermKind(terminology) },
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )} branch`}
+            copiedLabel={gt`Branch name copied`}
+            tooltipDetail={
+              <span className="flex items-center gap-1">
+                {detail.baseBranch}
+                <ArrowLeftIcon aria-label={receivesChangesFrom} className="size-3 shrink-0" />
+                {detail.headBranch}
+              </span>
+            }
+          />
+        </span>
       </span>
-    </span>
-  ) : null;
+    ) : null;
 
   if (detailQuery.isPending && !detail) {
     return (
@@ -2118,7 +2129,7 @@ export function PullRequestDetailPanel({
                   <RelativeTime timestamp={detail.updatedAt} />
                 </span>
                 <span className="hidden min-w-0 flex-1 items-center @2xl/pr-header:flex">
-                  {headerBranches}
+                  {headerBranches(!condensed)}
                 </span>
               </div>
             ) : null}
@@ -2172,7 +2183,7 @@ export function PullRequestDetailPanel({
                       <RelativeTime timestamp={detail.updatedAt} />
                     </span>
                   </span>
-                  {headerBranches}
+                  {headerBranches(condensed)}
                 </div>
               </div>
             ) : null}

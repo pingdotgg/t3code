@@ -35,6 +35,7 @@ import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem } from "../../hooks/useLocalStorage";
+import { useSupportsMultiplePullRequests } from "../../hooks/useSupportsMultiplePullRequests";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import {
   resolveInitialThreadSidebarWidth,
@@ -49,7 +50,11 @@ import { projectGroupsSpanEnvironments } from "../../sidebarProjectGrouping";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { SidebarPointerSensor } from "../Sidebar.pointer";
 import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
-import { type PreviewThread, previewThreads, stageThread } from "./sidebarRowPreviewThreads";
+import {
+  type PreviewThread,
+  previewThreads,
+  stageThread,
+} from "@t3tools/client-runtime/thread-row-preview-threads";
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -298,6 +303,12 @@ function SidebarRowLayoutEditor({
       onFinish: () => {
         sensorRef.current = null;
       },
+      // dnd-kit reports moves from an effect after rendering, so a quick release can end the drag
+      // before the last move arrives. The drop aims at the release point itself.
+      onDrop: (point) => {
+        releaseRef.current = point;
+        return false;
+      },
     }),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Capture Escape before child popups and release the sensor when the editor unmounts.
@@ -359,6 +370,7 @@ function SidebarRowLayoutEditor({
   };
   const endDrag = () => {
     geometryRef.current = null;
+    releaseRef.current = null;
     updateDrag(null);
   };
   const handleDragEnd = () => {
@@ -663,17 +675,6 @@ function heldOpenLayout(layout: SidebarRowLayout): SidebarRowLayout {
 const noop = () => {};
 const EMPTY_PROVIDER_ENTRIES = new Map<string, never>();
 const SAMPLE_ENVIRONMENT_ID = EnvironmentId.make("sample");
-
-// Mulberry32: one seed gives one mix, so a re-render keeps the threads it drew.
-function seededRandom(seed: number) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(state ^ (state >>> 15), state | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 const PREVIEW_MIN_WIDTH = 13 * 16;
 const PREVIEW_MAX_WIDTH = 22 * 16;

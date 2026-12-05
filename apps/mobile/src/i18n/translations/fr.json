@@ -9572,7 +9572,6 @@
   "2d305326dda2e5da": "Par défaut du système",
   "49cdf81a7cacba8c": "Mentions légales",
   "594e7e2af13a8e52": "Les téléphones affichent les quatre premières sections activées ; les barres latérales des tablettes Android affichent toutes les sections activées. Les sections restantes apparaissent en haut des Paramètres. Les sections masquées n’apparaissent qu’ici. Paramètres reste toujours en dernier. Enregistré sur cet appareil.",
-  "da0dc475b7661db3": "La personnalisation des onglets devient disponible à partir de six sections, Paramètres compris.",
   "55e1dbf06069a49a": "Ordre des onglets",
   "2d1af586539c9b77": "Masqué",
   "4679260d9418bfce": ["Onglet ", ["position"]],
@@ -10005,13 +10004,10 @@
   "ce2136b36f87b655": "Connectez cet environnement pour modifier ses paramètres.",
   "982f001ae8ae0e6c": "Ajouter des workflows dynamiques à l’app mobile",
   "13bd2f6aaa42b18b": "Mac du studio",
-  "0a1c9427cbd01f9d": "Petite question sur la barre latérale",
   "a8c4fb20a2f35c12": "Corriger la vérification de déploiement instable",
   "a13bc493a12e15a3": "Aperçu",
-  "c614c08c639817dd": "Fils d’exemple",
   "1b3952af39e1aec8": "Disposition",
   "fd31bcfde2acb452": "Ajouter un espace",
-  "909dbf92f5234c01": "Maintenez un élément pour le faire glisser vers une autre ligne, ou vers Masqué pour le masquer. Touchez le titre, Branche ou Environnement pour changer son affichage.",
   "3d34e58fcc4397f3": "Hauteur des lignes",
   "51b6768e2444e508": "Adapter à chaque fil",
   "6229a06c98d4204f": "Même hauteur",
@@ -11647,12 +11643,10 @@
   "e7de49df44a55333": "Abandonner",
   "4eee0e126aaba815": "Ignorer la notification Réveillé",
   "3b5b5a99c61ce092": "Réveillé",
-  "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
   "2901319785f41e37": ["Supprimer ", ["title"]],
   "70989c70aca57392": "Non envoyées",
   "6ca37631ec036fbf": "Ouvre le brouillon dans la zone de saisie de nouvelle tâche. Balayez vers la gauche pour le supprimer.",
   "2e185af8a72e4ed3": "Envoyée dès que l’environnement se reconnecte. Ouvre la tâche pour la modifier. Balayez vers la gauche pour la supprimer.",
-  "9391c14f43d2300f": "En attente de synchronisation",
   "9b51a3499fc09585": "Personnalisé…",
   "44cce1ae2a0c6181": "Organiser les fils…",
   "08a29ac62ed7b44d": "Désépingler",
@@ -12854,5 +12848,55 @@
   "adf5b34fa8c2558e": "Impossible d’enregistrer la vidéo",
   "803b8be95bc84f86": ["Enregistré dans ", ["folder"]],
   "bfea4e1c08096661": "Enregistrement de la vidéo…",
-  "aaa8d2ef5b9ce1ab": "Enregistrer la vidéo"
+  "aaa8d2ef5b9ce1ab": "Enregistrer la vidéo",
+  "b1b6544a2908aef6": "Tickets",
+  "671bbeb40c37e051": "Ajouter des workflows dynamiques à l’app mobile",
+  "2e109cbe2e177777": "Petite question sur la barre latérale",
+  "d55514f06c3526dd": "Renommer les sections des paramètres",
+  "5a71c832489d5820": "Accélérer le cache de build",
+  "b069ded57ef01684": "Relire les textes d’accueil",
+  "01f591cca48d38b4": "Passer l’éditeur à la nouvelle API",
+  "10205cfa484b5416": "Comprendre pourquoi la barre latérale saute quand on redimensionne la fenêtre en vue partagée",
+  "758c8f730c4e347f": "Les fils archivés ne peuvent pas recevoir de messages. Désarchivez le fil pour envoyer ceci.",
+  "e4ae57e5f7524e2b": "Choisissez les liens de navigation. Les paramètres restent toujours visibles. Enregistré sur cet appareil.",
+  "36c7621ada1896ee": "Éléments de navigation",
+  "d5042c871aa6729a": "Activée",
+  "21a55baa48b25330": "Station de travail",
+  "a5a2854d7f3271de": "Aléatoire",
+  "5ad5aa4104cfe16f": "Plusieurs environnements",
+  "0d53796ea75b937d": "Un environnement",
+  "68e78f511158f38e": "Maintenez un élément pour le faire glisser vers une autre ligne, ou vers Masqué pour le masquer. Touchez le titre, Branche ou Environnement pour changer son affichage. Le statut d’un fil, comme En cours ou Terminé, s’affiche à la place de son heure. Si l’heure est masquée, le statut reste à la fin de la ligne du haut.",
+  "3e329da54aafd2e2": "personnaliser",
+  "632bb9aa6f51568a": "carte",
+  "49e19ccac406b144": "machine",
+  "9bc8966d1eed635d": "pull request",
+  "58482cb7c4347e82": "tickets",
+  "951f03c1893551ea": "fournisseur",
+  "b11b50911cfd025d": "agents",
+  "517bce632fda3004": "sous-agents",
+  "362e364a5e90281f": "espacement",
+  "543dbea675886ae9": "masquer",
+  "a7c7e020c4e22e3b": "Configuration",
+  "9d9449dceadb1b2c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Afficher ", ["count"], " de plus"],
+        "other": ["Afficher ", ["count"], " de plus"]
+      }
+    ]
+  ],
+  "acc03b4574ee55a1": "En attente",
+  "8006e6f0f5eca085": ["Ouvrir le ticket ", ["key"]],
+  "aa39617918698ec0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ticket associé"],
+        "other": [["count"], " tickets associés"]
+      }
+    ]
+  ]
 }

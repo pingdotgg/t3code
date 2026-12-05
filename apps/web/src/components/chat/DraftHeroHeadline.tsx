@@ -21,10 +21,13 @@ import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
+import { useClientSettings } from "~/hooks/useSettings";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import {
   groupIconFallbacks,
   pickableProjectGroups,
+  resolveProjectDisplayTitle,
+  selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
@@ -299,6 +302,7 @@ export function DraftHeroHeadline({
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const model = useProjectPickerModel(activeProjectRef, draftId);
+  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const { projects, environments, activeProjectKey, scratchTargetEnvironmentId } = model;
   // A boolean, so typing in a draft does not re-render the hero.
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
@@ -315,6 +319,9 @@ export function DraftHeroHeadline({
             project.environmentId === activeProjectRef.environmentId &&
             project.id === activeProjectRef.projectId,
         ) ?? null);
+  const resolvedProjectTitle = activeProject
+    ? resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
+    : activeProjectTitle;
   const isScratchDraft =
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
@@ -363,7 +370,7 @@ export function DraftHeroHeadline({
   const headingLabel = isScratchDraft
     ? gt`What should we work on?`
     : hasResolvedProject
-      ? gt`What should we build in ${{ project: activeProjectTitle }}?`
+      ? gt`What should we build in ${{ project: resolvedProjectTitle }}?`
       : model.canChooseProject
         ? gt`Choose a project to start`
         : gt`Add a project to start`;

@@ -5,6 +5,7 @@ import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { cn } from "../../lib/utils";
 import { observeResize } from "../../lib/observeResize";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
@@ -192,6 +193,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
+  const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -246,7 +248,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               label={gt`Settings`}
               onClick={handleSettingsClick}
             />
-            {pullRequestsSupported ? (
+            {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
               <SidebarUtilityItem
                 icon={<PullRequestGlyph.pullRequest className="size-4" />}
                 label={gt`Pull requests`}
@@ -254,7 +256,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                 onPointerDown={(event) => beginLayoutContentDrag(event, { kind: "pull-requests" })}
               />
             ) : null}
-            {issuesSupported ? (
+            {issuesSupported && !hiddenEntries.includes("issues") ? (
               <SidebarUtilityItem
                 icon={<IssueGlyph.issue className="size-4" />}
                 label={gt({ context: "sidebar link to the list of issues" })`Issues`}
@@ -270,11 +272,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                 onPointerDown={(event) => beginLayoutContentDrag(event, { kind: "workflows" })}
               />
             ) : null}
-            <SidebarUtilityItem
-              icon={<ChartNoAxesColumnIcon className="size-4" />}
-              label={gt`Usage`}
-              onClick={handleUsageClick}
-            />
+            {!hiddenEntries.includes("usage") ? (
+              <SidebarUtilityItem
+                icon={<ChartNoAxesColumnIcon className="size-4" />}
+                label={gt`Usage`}
+                onClick={handleUsageClick}
+              />
+            ) : null}
           </div>
         </SidebarMenuItem>
       )}

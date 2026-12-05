@@ -33,6 +33,7 @@ function ScrollArea({
   observeContent = false,
   radius = "inherit",
   viewportTabIndex,
+  focusRing = true,
   ...props
 }: ScrollAreaPrimitive.Root.Props & {
   orientation?: "both" | "vertical" | "horizontal";
@@ -44,6 +45,12 @@ function ScrollArea({
   observeContent?: boolean;
   radius?: "inherit" | "none";
   viewportTabIndex?: number;
+  /**
+   * Off for a pane whose own contents take the keys, where a ring would only outline the
+   * whole pane, clipped at its edges. Such a pane is then no Tab stop either, so Tab never
+   * lands on something it cannot show; a click still focuses it.
+   */
+  focusRing?: boolean;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const fadeWatch = useRef<{ watched: Element[]; orientation: string; stop: () => void } | null>(
@@ -110,7 +117,11 @@ function ScrollArea({
     >
       <ScrollAreaPrimitive.Viewport
         ref={scrollFade ? viewportRef : undefined}
-        {...(viewportTabIndex === undefined ? {} : { tabIndex: viewportTabIndex })}
+        {...(viewportTabIndex === undefined
+          ? focusRing
+            ? {}
+            : { tabIndex: -1 }
+          : { tabIndex: viewportTabIndex })}
         style={
           orientation === "vertical"
             ? { overflowX: "hidden" }
@@ -119,7 +130,9 @@ function ScrollArea({
               : undefined
         }
         className={cn(
-          "h-full max-h-[inherit] overflow-auto overscroll-contain rounded-[inherit] outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-has-overflow-x:overscroll-x-contain",
+          "h-full max-h-[inherit] overflow-auto overscroll-contain rounded-[inherit] outline-none data-has-overflow-x:overscroll-x-contain",
+          focusRing &&
+            "focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
           chainVerticalScroll && "overscroll-y-auto",
           scrollFade &&
             "mask-t-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-y-start)))] mask-b-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-y-end)))] mask-l-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-x-start)))] mask-r-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-x-end)))] focus-visible:mask-none [--fade-size:1.5rem]",

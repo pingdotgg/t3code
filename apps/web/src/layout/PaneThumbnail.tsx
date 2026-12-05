@@ -26,7 +26,10 @@ import { peekRememberedThreadTimeline } from "../components/ChatView.logic";
 import { PaneNotch, PANE_TAB_CLASS } from "../components/PaneNotch";
 import { COMPOSER_PROMPT_PLACEHOLDER } from "../composerPlaceholder";
 import { ChatPaneHeaderControls, chatPaneHeaderClassName } from "../components/chat/ChatPaneHeader";
-import { ComposerSurface } from "../components/chat/ComposerSurface";
+import {
+  ComposerSurface,
+  composerMainSurfaceClassName,
+} from "../components/chat/ComposerSurface";
 import {
   COMPOSER_PILL_BUTTON_CLASS_NAME,
   ComposerSendPill,
@@ -640,7 +643,7 @@ function ComposerThumbnail({ prompt, branch }: { prompt: string; branch: string 
       <div className="relative z-10 mx-auto w-full max-w-(--chat-content-max-width)">
         <ComposerSurface.Shell contextRow>
           <ComposerSurface.Host>
-            <ComposerSurface.Main>
+            <div data-chat-composer-main-surface="true" className={composerMainSurfaceClassName()}>
               <div className="relative flex min-w-0 items-center gap-1.5 py-2 ps-3.5 pe-2">
                 <div
                   className={cn(
@@ -668,7 +671,7 @@ function ComposerThumbnail({ prompt, branch }: { prompt: string; branch: string 
                   </span>
                 </ComposerSendPill>
               </div>
-            </ComposerSurface.Main>
+            </div>
           </ComposerSurface.Host>
           <ComposerSurface.ContextStrip>
             <span className="flex min-w-0 items-center gap-1.5 px-1.5">

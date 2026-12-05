@@ -10487,7 +10487,6 @@
   "2d305326dda2e5da": "Domyślne systemowe",
   "49cdf81a7cacba8c": "Informacje prawne",
   "594e7e2af13a8e52": "Telefony pokazują pierwsze cztery włączone sekcje; paski tabletów Android pokazują wszystkie włączone sekcje. Pozostałe sekcje pojawiają się na górze Ustawień. Ukryte sekcje pojawiają się tylko tutaj. Ustawienia zawsze są na końcu. Zapisane na tym urządzeniu.",
-  "da0dc475b7661db3": "Dostosowywanie kart staje się dostępne, gdy jest sześć sekcji, łącznie z Ustawieniami.",
   "55e1dbf06069a49a": "Kolejność kart",
   "2d1af586539c9b77": "Ukryte",
   "4679260d9418bfce": ["Karta ", ["position"]],
@@ -10920,13 +10919,10 @@
   "ce2136b36f87b655": "Połącz to środowisko, aby zmienić jego ustawienia.",
   "982f001ae8ae0e6c": "Dodaj dynamiczne przepływy pracy do aplikacji mobilnej",
   "13bd2f6aaa42b18b": "Studio Mac",
-  "0a1c9427cbd01f9d": "Krótkie pytanie o pasek boczny",
   "a8c4fb20a2f35c12": "Napraw niestabilny test wdrożenia",
   "a13bc493a12e15a3": "Podgląd",
-  "c614c08c639817dd": "Przykładowe wątki",
   "1b3952af39e1aec8": "Układ",
   "fd31bcfde2acb452": "Dodaj odstęp",
-  "909dbf92f5234c01": "Przytrzymaj element, aby przeciągnąć go do innej linii lub do sekcji Ukryte, aby go ukryć. Stuknij tytuł, Gałąź lub Środowisko, aby zmienić sposób wyświetlania.",
   "3d34e58fcc4397f3": "Wysokość wiersza",
   "51b6768e2444e508": "Dopasuj do każdego wątku",
   "6229a06c98d4204f": "Ta sama wysokość",
@@ -12618,12 +12614,10 @@
   "e7de49df44a55333": "Porzuć",
   "4eee0e126aaba815": "Odrzuć powiadomienie o obudzeniu",
   "3b5b5a99c61ce092": "Obudzony",
-  "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
   "2901319785f41e37": ["Porzuć ", ["title"]],
   "70989c70aca57392": "Niewysłane",
   "6ca37631ec036fbf": "Otwiera szkic w composerze nowego zadania. Przesuń w lewo, aby porzucić.",
   "2e185af8a72e4ed3": "Wyśle po ponownym połączeniu środowiska. Otwiera zadanie do edycji. Przesuń w lewo, aby usunąć.",
-  "9391c14f43d2300f": "Oczekiwanie na synchronizację",
   "9b51a3499fc09585": "Niestandardowe…",
   "44cce1ae2a0c6181": "Uporządkuj wątki…",
   "08a29ac62ed7b44d": "Odepnij",
@@ -13841,5 +13835,59 @@
   "adf5b34fa8c2558e": "Nie udało się zapisać filmu",
   "803b8be95bc84f86": ["Zapisano w ", ["folder"]],
   "bfea4e1c08096661": "Zapisywanie filmu…",
-  "aaa8d2ef5b9ce1ab": "Zapisz film"
+  "aaa8d2ef5b9ce1ab": "Zapisz film",
+  "b1b6544a2908aef6": "Zgłoszenia",
+  "671bbeb40c37e051": "Dodaj dynamiczne przepływy pracy do aplikacji mobilnej",
+  "2e109cbe2e177777": "Krótkie pytanie o pasek boczny",
+  "d55514f06c3526dd": "Zmień nazwy sekcji ustawień",
+  "5a71c832489d5820": "Przyspiesz pamięć podręczną kompilacji",
+  "b069ded57ef01684": "Przejrzyj teksty wprowadzenia",
+  "01f591cca48d38b4": "Przenieś edytor na nowe API",
+  "10205cfa484b5416": "Sprawdź, dlaczego pasek boczny skacze przy zmianie rozmiaru okna w widoku podzielonym",
+  "758c8f730c4e347f": "Zarchiwizowane wątki nie mogą otrzymywać wiadomości. Przywróć wątek z archiwum, aby to wysłać.",
+  "e4ae57e5f7524e2b": "Wybierz linki widoczne w nawigacji. Ustawienia są zawsze widoczne. Zapisano na tym urządzeniu.",
+  "36c7621ada1896ee": "Elementy nawigacji",
+  "d5042c871aa6729a": "Włączone",
+  "21a55baa48b25330": "Stacja robocza",
+  "a5a2854d7f3271de": "Losuj",
+  "5ad5aa4104cfe16f": "Wiele środowisk",
+  "0d53796ea75b937d": "Jedno środowisko",
+  "68e78f511158f38e": "Przytrzymaj element, aby przeciągnąć go do innej linii lub do sekcji Ukryte, aby go ukryć. Stuknij tytuł, Gałąź lub Środowisko, aby zmienić sposób wyświetlania. Status wątku, np. Pracuje lub Gotowe, pojawia się w miejscu czasu. Gdy czas jest ukryty, status zostaje na końcu górnej linii.",
+  "3e329da54aafd2e2": "dostosuj",
+  "632bb9aa6f51568a": "karta",
+  "49e19ccac406b144": "komputer",
+  "9bc8966d1eed635d": "pull request",
+  "58482cb7c4347e82": "zgłoszenia",
+  "951f03c1893551ea": "dostawca",
+  "b11b50911cfd025d": "agenci",
+  "517bce632fda3004": "subagenci",
+  "362e364a5e90281f": "odstęp",
+  "543dbea675886ae9": "ukryj",
+  "a7c7e020c4e22e3b": "Konfigurowanie",
+  "9d9449dceadb1b2c": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Pokaż ", ["count"], " więcej"],
+        "many": ["Pokaż ", ["count"], " więcej"],
+        "one": ["Pokaż ", ["count"], " więcej"],
+        "other": ["Pokaż ", ["count"], " więcej"]
+      }
+    ]
+  ],
+  "acc03b4574ee55a1": "Oczekujące",
+  "8006e6f0f5eca085": ["Otwórz zgłoszenie ", ["key"]],
+  "aa39617918698ec0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " powiązane zgłoszenia"],
+        "many": [["count"], " powiązanych zgłoszeń"],
+        "one": [["count"], " powiązane zgłoszenie"],
+        "other": [["count"], " powiązanych zgłoszeń"]
+      }
+    ]
+  ]
 }
