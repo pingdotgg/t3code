@@ -13,20 +13,26 @@ export function WorkspaceSidebarColumn(props: {
   readonly children: ReactNode;
 }) {
   const m = useMessages();
-  const options = {
-    ...pageRoute(),
-    ...getCompactBrandHeaderOptions({ fontSize: 18, fontWeight: "800" }, m),
-    ...(props.compact ? { headerShown: false } : {}),
-  };
+  const content = props.compact ? (
+    props.children
+  ) : (
+    <StandaloneStack
+      surface="sidebar"
+      options={{
+        ...pageRoute(),
+        ...getCompactBrandHeaderOptions({ fontSize: 18, fontWeight: "800" }, m),
+      }}
+    >
+      {props.children}
+    </StandaloneStack>
+  );
   return (
     <View
       testID="thread-navigation-sidebar"
       className="flex-1 border-border bg-drawer"
       style={{ borderRightWidth: StyleSheet.hairlineWidth, width: props.width }}
     >
-      <StandaloneStack surface="sidebar" options={options}>
-        {props.children}
-      </StandaloneStack>
+      {content}
     </View>
   );
 }

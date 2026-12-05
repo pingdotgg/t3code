@@ -22,7 +22,7 @@ export type ProjectThread = Extract<
 >;
 
 export type DrawerDateBucket =
-  | { readonly kind: "today" | "yesterday" | "week" | "month" }
+  | { readonly kind: "today" | "yesterday" | "week" | "month" | "older" }
   | { readonly kind: "calendar"; readonly year: number; readonly month: number };
 
 export type DrawerProjectItem =
@@ -149,15 +149,17 @@ export function drawerProjectItems(
   return rows;
 }
 
-const DAY = 24 * 60 * 60 * 1000;
-
 export function drawerDateBucket(timestamp: number, now: Date): DrawerDateBucket {
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  if (timestamp >= startOfToday) return { kind: "today" };
-  if (timestamp >= startOfToday - DAY) return { kind: "yesterday" };
-  if (timestamp >= startOfToday - 7 * DAY) return { kind: "week" };
-  if (timestamp >= startOfToday - 30 * DAY) return { kind: "month" };
+  if (!Number.isFinite(timestamp)) return { kind: "older" };
   const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return { kind: "older" };
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const day = now.getDate();
+  if (timestamp >= new Date(year, month, day).getTime()) return { kind: "today" };
+  if (timestamp >= new Date(year, month, day - 1).getTime()) return { kind: "yesterday" };
+  if (timestamp >= new Date(year, month, day - 7).getTime()) return { kind: "week" };
+  if (timestamp >= new Date(year, month, day - 30).getTime()) return { kind: "month" };
   return { kind: "calendar", year: date.getFullYear(), month: date.getMonth() };
 }
 
@@ -177,6 +179,7 @@ export function chronologicalDrawerItems(
     if (item.type !== "v2-thread") continue;
     const at =
       toSortableTimestamp(resolveThreadActivityTimestamp(item.item.thread) ?? undefined) ??
+      toSortableTimestamp(item.item.thread.createdAt) ??
       Number.NEGATIVE_INFINITY;
     dated.push({ item, at });
   }

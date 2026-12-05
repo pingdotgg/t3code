@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { StackActions, useNavigation } from "@react-navigation/native";
+import { StackActions, useNavigation, useNavigationState } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
 import { Image } from "expo-image";
 import { useGT, useMessages } from "gt-react-native";
@@ -22,6 +22,9 @@ import { SymbolView } from "../../../components/ui/AppSymbol";
 import { ControlPill } from "../../../components/ui/ControlPill";
 import { Menu } from "../../../components/ui/Menu";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
+import { dispatchRootStackReset, rootStackState } from "../../../lib/root-stack-reset";
+import { openSettings, settingsOpenIn } from "../../settings/settings-navigation";
+import { workspaceRoutesOf } from "../workspace-overlay-routes";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { WorkspaceThreadSidebar } from "./WorkspaceThreadSidebar";
@@ -66,7 +69,21 @@ export function PhoneWorkspaceDrawer(props: {
       return next;
     });
   };
-  if (!props.enabled && visible) setVisible(false);
+  const hasOverlay = useNavigationState(
+    (state) => workspaceRoutesOf(state.routes.slice(0, state.index + 1)).overlays.length > 0,
+  );
+  const canEdgeOpen = useNavigationState((state) => {
+    const { workspace, overlays } = workspaceRoutesOf(state.routes.slice(0, state.index + 1));
+    if (overlays.length > 0) return false;
+    const top = workspace.at(-1);
+    if (!top) return false;
+    if (top.name === "Home" || top.name === "Settings") return true;
+    return top.name === "Thread" && workspace.at(-2)?.name === "Home";
+  });
+  if ((!props.enabled || hasOverlay) && visible) {
+    setSearchFocused(false);
+    setVisible(false);
+  }
   const progress = useSharedValue(0);
   const reducedMotion = useReducedMotion();
   const open = () => {
@@ -93,10 +110,17 @@ export function PhoneWorkspaceDrawer(props: {
     transform: [{ translateX: (progress.value - 1) * drawerWidth }],
   }));
   const backdropStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
+  const edgeTop = insets.top + 44;
   // oxlint-disable-next-line react/capitalized-calls -- Gesture.Pan is the native gesture builder
   const edgeGesture = Gesture.Pan()
+    .enabled(props.enabled && !mounted && canEdgeOpen)
+    .hitSlop({ left: 0, width: 20 })
     .activeOffsetX(12)
     .failOffsetY([-20, 20])
+    .onTouchesDown((event, stateManager) => {
+      const touch = event.allTouches[0];
+      if (!touch || touch.absoluteY < edgeTop) stateManager.fail();
+    })
     .onEnd((event) => {
       if (event.translationX > 40) runOnJS(open)();
     });
@@ -115,12 +139,34 @@ export function PhoneWorkspaceDrawer(props: {
     project: "folder",
     chronological: "clock.arrow.circlepath",
   };
+  const openAgentActivity = () => {
+    const state = rootStackState(navigation);
+    const workspace = state
+      ? workspaceRoutesOf(state.routes.slice(0, state.index + 1)).workspace
+      : [];
+    if (workspace.at(-1)?.name === "AgentActivity") return;
+    if (state && settingsOpenIn(workspace)) {
+      const home = workspace.find((route) => route.name === "Home") ?? { name: "Home" };
+      const routes = [home, { name: "AgentActivity" }];
+      dispatchRootStackReset(navigation, state, { ...state, index: routes.length - 1, routes });
+      return;
+    }
+    navigation.dispatch(StackActions.push("AgentActivity"));
+  };
+  const openAutomations = () => {
+    const state = rootStackState(navigation);
+    const workspace = state
+      ? workspaceRoutesOf(state.routes.slice(0, state.index + 1)).workspace
+      : [];
+    if (workspace.at(-1)?.name === "SettingsScheduledTasks") return;
+    openSettings(navigation, "SettingsScheduledTasks");
+  };
   const pages: ReadonlyArray<{ id: string; title: string; image: string; open: () => void }> = [
     {
       id: "activity",
       title: gt("Agent activity"),
       image: "bolt.circle",
-      open: () => navigation.dispatch(StackActions.push("AgentActivity")),
+      open: openAgentActivity,
     },
     {
       id: "pull-requests",
@@ -146,7 +192,7 @@ export function PhoneWorkspaceDrawer(props: {
       id: "automations",
       title: gt("Automations"),
       image: "clock",
-      open: () => navigation.dispatch(StackActions.push("SettingsScheduledTasks")),
+      open: openAutomations,
     },
     { id: "usage", title: gt("Usage"), image: "chart.bar.xaxis", open: () => selectTab("usage") },
   ] as const;
@@ -184,18 +230,15 @@ export function PhoneWorkspaceDrawer(props: {
   return (
     <PhoneWorkspaceDrawerContext value={props.enabled ? { open } : null}>
       <View style={{ flex: 1 }}>
-        <View
-          style={{ flex: 1 }}
-          accessibilityElementsHidden={visible}
-          importantForAccessibility={visible ? "no-hide-descendants" : "auto"}
-        >
-          {props.children}
-        </View>
-        {props.enabled && !mounted ? (
-          <GestureDetector gesture={edgeGesture}>
-            <View style={styles.edge} />
-          </GestureDetector>
-        ) : null}
+        <GestureDetector gesture={edgeGesture}>
+          <View
+            style={{ flex: 1 }}
+            accessibilityElementsHidden={visible}
+            importantForAccessibility={visible ? "no-hide-descendants" : "auto"}
+          >
+            {props.children}
+          </View>
+        </GestureDetector>
         {props.enabled && mounted ? (
           <View
             style={StyleSheet.absoluteFill}
@@ -311,7 +354,6 @@ export function PhoneWorkspaceDrawer(props: {
 }
 
 const styles = StyleSheet.create({
-  edge: { position: "absolute", left: 0, top: 90, bottom: 0, width: 20 },
   backdrop: { backgroundColor: "rgba(0, 0, 0, 0.48)" },
   drawer: { position: "absolute", left: 0, top: 0, bottom: 0 },
   navigation: { paddingHorizontal: 12, paddingBottom: 4 },

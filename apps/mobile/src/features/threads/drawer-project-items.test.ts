@@ -171,4 +171,72 @@ describe("drawer project groups", () => {
       "drawer-chrono:old",
     ]);
   });
+
+  it("handles DST spring-forward and fall-back boundaries using local calendar dates", () => {
+    const previousTz = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    try {
+      // Spring-forward: 2026-03-08 is a 23-hour day in America/New_York.
+      const afterSpringForward = new Date(2026, 2, 9, 9, 0);
+      expect(drawerDateBucket(new Date(2026, 2, 7, 23, 30).getTime(), afterSpringForward)).toEqual({
+        kind: "week",
+      });
+      expect(drawerDateBucket(new Date(2026, 2, 8, 0, 30).getTime(), afterSpringForward)).toEqual({
+        kind: "yesterday",
+      });
+
+      // Fall-back: 2026-11-01 is a 25-hour day in America/New_York.
+      const afterFallBack = new Date(2026, 10, 2, 9, 0);
+      expect(drawerDateBucket(new Date(2026, 10, 1, 0, 30).getTime(), afterFallBack)).toEqual({
+        kind: "yesterday",
+      });
+      expect(drawerDateBucket(new Date(2026, 9, 31, 23, 30).getTime(), afterFallBack)).toEqual({
+        kind: "week",
+      });
+    } finally {
+      if (previousTz === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTz;
+    }
+  });
+
+  it("falls back to createdAt and buckets missing or invalid timestamps safely as older", () => {
+    const now = new Date(2026, 11, 5, 18, 0);
+    expect(drawerDateBucket(Number.NEGATIVE_INFINITY, now)).toEqual({ kind: "older" });
+    expect(drawerDateBucket(Number.NaN, now)).toEqual({ kind: "older" });
+    expect(drawerDateBucket(1e16, now)).toEqual({ kind: "older" });
+
+    const createdOnly = {
+      type: "v2-thread",
+      key: "created-only",
+      item: {
+        thread: {
+          environmentId,
+          projectId: ProjectId.make("a"),
+          updatedAt: "",
+          createdAt: new Date(2026, 11, 5, 10, 0).toISOString(),
+        },
+      },
+    } as ThreadListV2ListItem;
+    const undated = {
+      type: "v2-thread",
+      key: "undated",
+      item: {
+        thread: {
+          environmentId,
+          projectId: ProjectId.make("a"),
+          updatedAt: "not-a-date",
+          createdAt: "also-invalid",
+        },
+      },
+    } as ThreadListV2ListItem;
+
+    const rows = chronologicalDrawerItems([undated, createdOnly], now);
+    expect(rows.map((row) => row.key)).toEqual([
+      "drawer-section:recent",
+      "drawer-date:today",
+      "drawer-chrono:created-only",
+      "drawer-date:older",
+      "drawer-chrono:undated",
+    ]);
+  });
 });

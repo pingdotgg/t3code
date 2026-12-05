@@ -405,13 +405,25 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             selectedThreadKey,
       )
     : [];
-  const drawerItems = !showProjects
+  const drawerItems: readonly SidebarListItem[] = !showProjects
     ? listItems
     : organization === "project"
       ? projectRows
       : organization === "chronological"
         ? [...projectRows, ...chronologicalDrawerItems(projectThreadItems, new Date(now))]
-        : [...projectRows, ...listItems];
+        : [
+            ...projectRows,
+            ...(projectRows.length > 0 && listItems.length > 0
+              ? [
+                  {
+                    type: "drawer-section-label" as const,
+                    key: "drawer-section:recent",
+                    section: "recent" as const,
+                  },
+                ]
+              : []),
+            ...listItems,
+          ];
   const { canPin, togglePin } = useProjectPin();
   const dateBucketLabel = (bucket: DrawerDateBucket) => {
     switch (bucket.kind) {
@@ -423,6 +435,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         return gt("Previous 7 days");
       case "month":
         return gt("Previous 30 days");
+      case "older":
+        return gt("Older", { $context: "date heading for older chats" });
       case "calendar":
         return new Date(bucket.year, bucket.month).toLocaleDateString(locale, {
           month: "long",
@@ -652,7 +666,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 return next;
               })
             }
-            className="min-h-10 justify-center pl-10 pr-3 active:opacity-60"
+            className="min-h-11 justify-center pl-10 pr-3 active:opacity-60"
           >
             <Text className="text-sm text-drawer-foreground-muted">
               {item.showingAll
@@ -912,7 +926,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 drawDistance={500}
                 estimatedItemSize={64}
                 extraData={listExtraData}
-                getItemType={(item) => item.type}
+                getItemType={(item) =>
+                  item.type === "drawer-project-thread" || item.type === "drawer-chrono-thread"
+                    ? `${item.type}:${item.item.type}`
+                    : item.type
+                }
                 itemsAreEqual={sidebarItemsAreEqual}
                 keyExtractor={(item) => item.key}
                 renderItem={(info) => renderListItem(info)}

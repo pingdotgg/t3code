@@ -8,6 +8,8 @@ import { View } from "react-native";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { useProjects } from "../../../state/entities";
 import { mobilePreferencesAtom } from "../../../state/preferences";
+import { shellCachesReadAtom, useEnvironmentShellReadiness } from "../../../state/shell";
+import { useWorkspaceState } from "../../../state/workspace";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { shouldLaunchPhoneChat } from "./phone-chat-launch";
 
@@ -21,16 +23,41 @@ export function PhoneChatLauncher() {
   const homeOnly = useNavigationState((state) => state.routes.length === 1);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const projects = useProjects();
+  const { environments, state } = useWorkspaceState();
+  const shellCachesRead = useAtomValue(shellCachesReadAtom);
+  const lastProject = AsyncResult.isSuccess(preferences)
+    ? preferences.value.lastThreadProject
+    : undefined;
+  const lastEnvironmentId =
+    lastProject !== undefined
+      ? (environments.find((environment) => environment.environmentId === lastProject.environmentId)
+          ?.environmentId ?? null)
+      : null;
+  const rememberedShell = useEnvironmentShellReadiness(lastEnvironmentId);
+  const rememberedShellPending =
+    !rememberedShell.cacheRead || rememberedShell.status === "synchronizing";
   const ready =
     homeOnly &&
     AsyncResult.isSuccess(preferences) &&
-    shouldLaunchPhoneChat(preferences.value, projects);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a cold start opens a new chat once the remembered project has loaded
+    shouldLaunchPhoneChat(preferences.value, projects, {
+      isLoadingConnections: state.isLoadingConnections,
+      shellCachesRead,
+      networkStatus: state.networkStatus,
+      hasSyncingConnectedEnvironment: state.hasSyncingConnectedEnvironment,
+      environments,
+      rememberedShellPending,
+    });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a cold start latches on a deep link, or opens a new chat once initial readiness settles on Home
   useEffect(() => {
-    if (!ready || launched) return;
+    if (launched) return;
+    if (!homeOnly) {
+      launched = true;
+      return;
+    }
+    if (!ready) return;
     launched = true;
     startNewTask();
-  }, [ready, startNewTask]);
+  }, [homeOnly, ready, startNewTask]);
 
   return (
     <View className="flex-1 justify-center">

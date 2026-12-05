@@ -6,7 +6,7 @@ import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
 import { WorkspaceSettingsList } from "../../settings/SettingsRouteScreen";
 import { WorkspaceSectionToolbar } from "./WorkspaceSectionToolbar";
 import { useNavigation } from "@react-navigation/native";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { use } from "react";
 import { View, useWindowDimensions } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
@@ -91,6 +91,7 @@ function WorkspaceRootTitle(props: {
 
 function WorkspaceRootContent() {
   const gt = useGT();
+  const locale = useLocale();
   const m = useMessages();
   const drawer = usePhoneWorkspaceDrawer();
   const navigation = useNavigation();
@@ -152,6 +153,8 @@ function WorkspaceRootContent() {
             width,
             sidebarNavigation,
             enabled.length,
+            Boolean(drawer),
+            locale,
           ]}
           options={{
             title: settingsOpen
@@ -191,7 +194,7 @@ function WorkspaceRootContent() {
                 : undefined,
           }}
         />
-        <SafeAreaInsetsContext value={compactTabs ? { ...insets, bottom: 0 } : insets}>
+        <SafeAreaInsetsContext value={compactTabs && !drawer ? { ...insets, bottom: 0 } : insets}>
           {/* Usage draws its own header, and skips its body itself. */}
           {headerOnly && (settingsOpen || state.selectedTab !== "usage") ? null : settingsOpen ? (
             <WorkspaceSettingsList />
@@ -214,7 +217,8 @@ function WorkspaceRootContent() {
         {deviceType !== "pad" && deviceType !== "phone" && sidebarPicker ? (
           <WorkspaceTabDock placement="column" />
         ) : null}
-        {enabled.length === 0 && !settingsOpen ? null : settingsOpen ||
+        {(enabled.length === 0 && !settingsOpen) ||
+        (drawer && !settingsOpen && state.selectedTab === "threads") ? null : settingsOpen ||
           workspaceUsesColumns(state.selectedTab) ? (
           <WorkspaceToolbar sidebar={sidebarNavigation} onNewTask={startNewTask} />
         ) : (

@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -11,8 +12,8 @@ import { Button } from "../../components/ui/Button";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
-import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
-import { startOpeningEnvironmentThread } from "../../state/threads";
+import { useProjects, useServerConfigs } from "../../state/entities";
+import { environmentThreadShells, startOpeningEnvironmentThread } from "../../state/threads";
 import { useWorkspaceState } from "../../state/workspace";
 import { listAgentActivity, type AgentActivityGroup } from "./agent-activity-model";
 
@@ -35,6 +36,9 @@ const STATUS = {
   interrupted: msg("Interrupted"),
   disconnected: msg("Disconnected"),
 } as const;
+
+const LOADING_ENVIRONMENTS_MESSAGE = msg("Loading environments");
+const CONNECTING_ENVIRONMENT_MESSAGE = msg("Connecting to environment");
 
 const KEEP_RECENT = 12;
 
@@ -76,7 +80,7 @@ export function AgentActivityRouteScreen() {
   const { environments, state } = useWorkspaceState();
   const projects = useProjects();
   const configs = useServerConfigs();
-  const threads = useThreadShells();
+  const threads = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
   const [groupFilter, setGroupFilter] = useState<AgentActivityGroup | null>(null);
   const [environmentFilter, setEnvironmentFilter] = useState<string | null>(null);
   const [projectFilter, setProjectFilter] = useState<string | null>(null);
@@ -149,8 +153,10 @@ export function AgentActivityRouteScreen() {
     disconnected: matching.filter(({ group }) => group === "disconnected"),
     recent: matching.filter(({ group }) => group === "recent"),
   };
+  const activeGroupFilter =
+    groupFilter === "disconnected" && groups.disconnected.length === 0 ? null : groupFilter;
   const hasFilter =
-    groupFilter !== null ||
+    activeGroupFilter !== null ||
     currentEnvironment !== null ||
     currentProject !== null ||
     currentProvider !== null;
@@ -225,13 +231,13 @@ export function AgentActivityRouteScreen() {
                 <Pressable
                   key={group}
                   accessibilityRole="button"
-                  accessibilityState={{ selected: groupFilter === group }}
+                  accessibilityState={{ selected: activeGroupFilter === group }}
                   onPress={() => {
-                    setGroupFilter(groupFilter === group ? null : group);
+                    setGroupFilter(activeGroupFilter === group ? null : group);
                     setRecentCount(KEEP_RECENT);
                   }}
                   className={
-                    groupFilter === group
+                    activeGroupFilter === group
                       ? "min-w-24 flex-1 rounded-xl bg-subtle-strong p-3"
                       : "min-w-24 flex-1 rounded-xl bg-grouped-card p-3"
                   }
@@ -245,19 +251,29 @@ export function AgentActivityRouteScreen() {
                 </Pressable>
               ))}
           </View>
-          {!state.hasReadyEnvironment && matching.length === 0 ? (
+          {(state.isLoadingConnections || state.hasConnectingEnvironment) &&
+          matching.length === 0 ? (
+            <AppText className="px-2 text-foreground-muted">
+              {state.isLoadingConnections
+                ? m(LOADING_ENVIRONMENTS_MESSAGE)
+                : m(CONNECTING_ENVIRONMENT_MESSAGE)}
+            </AppText>
+          ) : !state.hasReadyEnvironment && matching.length === 0 ? (
             <AppText className="px-2 text-foreground-muted">
               {gt("No environments connected")}
             </AppText>
-          ) : groupFilter !== null ? (
-            groups[groupFilter].length === 0 ? (
+          ) : activeGroupFilter !== null ? (
+            groups[activeGroupFilter].length === 0 ? (
               <AppText className="px-2 text-foreground-muted">{gt("No agent activity")}</AppText>
             ) : null
           ) : matching.length === 0 ? (
             <AppText className="px-2 text-foreground-muted">{gt("No agent activity")}</AppText>
           ) : null}
           {groupOrder.map((group) => {
-            if ((groupFilter !== null && groupFilter !== group) || groups[group].length === 0)
+            if (
+              (activeGroupFilter !== null && activeGroupFilter !== group) ||
+              groups[group].length === 0
+            )
               return null;
             const rows = group === "recent" ? groups[group].slice(0, recentCount) : groups[group];
             return (

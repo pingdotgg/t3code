@@ -1653,7 +1653,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const compactContent = props.compact ? (
     <View
       className={cn(
-        "min-h-10 flex-row items-center gap-2 py-2 pr-3",
+        "min-h-11 flex-row items-center gap-2 py-2 pr-3",
         props.compact === "indented" ? "pl-10" : "pl-3",
       )}
     >
