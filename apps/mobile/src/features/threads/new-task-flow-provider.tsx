@@ -273,7 +273,8 @@ export function NewTaskFlowProvider(
   const storedFlowState = useAtomValue(newTaskFlowStateAtom(flowKey));
   const draftsLoaded = useAtomValue(composerDraftsLoadedAtom);
   // A draft route opened from a list row, a deep link, or restored state binds
-  // its draft here until the flow's first write stores the binding.
+  // its draft here until the flow's first write stores the binding; after that
+  // its stamp still tells whether the draft's project is gone.
   const routeDraft = useComposerDraft(props.routeDraftId ?? null);
   // Readiness of the environment the route's draft is stamped to; another
   // environment's projects loading first says nothing about it.

@@ -67,9 +67,10 @@ export function updateNewTaskFlowState(flowKey: string, patch: Partial<NewTaskFl
 }
 
 /**
- * What a draft route's `draftId` means for a flow that has not bound a draft
- * yet. Drafts hydrate from disk and projects arrive with the shell snapshot,
- * so on a cold launch or deep link the answer can be "pending" for a while.
+ * What a draft route's `draftId` means for its flow: whether to open it, or,
+ * once bound, whether its project is still there. Drafts hydrate from disk and
+ * projects arrive with the shell snapshot, so on a cold launch or deep link the
+ * answer can be "pending" for a while.
  */
 export type RouteDraftResolution =
   | { readonly kind: "none" }
