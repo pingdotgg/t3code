@@ -285,6 +285,7 @@ async function click(element: HTMLElement) {
 function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: string }> } = {}) {
   environmentQuery.error = "Pull request not found";
   environmentQuery.data = { tasks: scheduledTasks };
+  userRowRenders.clear();
 }
 
 const TASK_ID = ScheduledTaskId.make("task-1");
@@ -648,6 +649,7 @@ describe("MessagesTimeline work rows", () => {
 
 describe("MessagesTimeline messages", () => {
   it("leaves mounted rows alone while a turn streams in new rows", async () => {
+    setup();
     const props = baseProps();
     const entries = Array.from({ length: 6 }, (_, index) =>
       message(`Prompt ${index}`, { role: index % 2 === 0 ? "user" : "assistant" }, `m-${index}`),
