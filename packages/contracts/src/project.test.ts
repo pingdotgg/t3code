@@ -35,6 +35,8 @@ const decodeProjectUpdatePayload = Schema.decodeUnknownSync(ProjectUpdatePayload
 const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
 const decodeProjectReadFileInput = Schema.decodeUnknownSync(ProjectReadFileInput);
 const decodeProjectWriteFileInput = Schema.decodeUnknownSync(ProjectWriteFileInput);
+const encodeProjectReadFileResult = Schema.encodeSync(ProjectReadFileResult);
+const encodeProjectWriteFileInput = Schema.encodeSync(ProjectWriteFileInput);
 
 describe("project RPC errors", () => {
   it("validates the optional original content digest on save", () => {
@@ -48,6 +50,41 @@ describe("project RPC errors", () => {
       expect(() =>
         decodeProjectWriteFileInput({ ...input, expectedContentSha256: invalid }),
       ).toThrow();
+    }
+  });
+
+  it("keeps repairs separate from writes that an older host can accept", () => {
+    const path = { cwd: "/workspace", relativePath: "main.swift" };
+    const read = { ...path, includeInvalidUtf8: true };
+    expect(decodeProjectReadFileInput(read)).toEqual(read);
+    const result = {
+      relativePath: path.relativePath,
+      contents: "",
+      byteLength: 1,
+      truncated: false,
+      readOnly: true,
+      invalidUtf8Base64: "/w==",
+    };
+    expect(encodeProjectReadFileResult(result)).toEqual(result);
+
+    const repair = { contents: "fixed", expectedBytesSha256: "ab".repeat(32) };
+    const request = { ...path, repair };
+    const encoded = encodeProjectWriteFileInput(decodeProjectWriteFileInput(request));
+    expect(encoded).toEqual(request);
+    const legacyWrite = Schema.Struct({
+      cwd: Schema.String,
+      relativePath: Schema.String,
+      contents: Schema.String,
+    });
+    expect(() => Schema.decodeUnknownSync(legacyWrite)(encoded)).toThrow();
+    for (const mixed of [
+      { ...request, contents: "" },
+      { ...request, expectedContentSha256: repair.expectedBytesSha256 },
+      { ...path, contents: "ordinary", repair: null },
+      { ...path, repair: { contents: "" } },
+      { ...path, repair: { ...repair, expectedBytesSha256: "bad" } },
+    ]) {
+      expect(() => decodeProjectWriteFileInput(mixed)).toThrow();
     }
   });
 

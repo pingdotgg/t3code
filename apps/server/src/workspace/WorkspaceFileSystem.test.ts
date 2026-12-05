@@ -32,12 +32,26 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 const interceptFile = Effect.fn("interceptFile")(function* (
   target: string,
-  options: { maxLength?: number; onEnd?: () => Promise<void>; afterTruncate?: () => Promise<void> },
+  options: {
+    maxLength?: number;
+    interruptAfter?: number;
+    onEnd?: () => Promise<void>;
+    afterTruncate?: () => Promise<void>;
+  },
 ) {
   const native = yield* Effect.promise(() => vi.importActual<typeof NodeFSP>("node:fs/promises"));
   const open = vi.mocked(NodeFSP.open).mockImplementation(async (path, flags, mode) => {
     const handle = await native.open(path, flags, mode);
     if (path === target) {
+      if (options.interruptAfter !== undefined) {
+        const write = handle.write.bind(handle);
+        Object.defineProperty(handle, "write", {
+          value: async (buffer: Uint8Array) => {
+            await write(buffer, 0, options.interruptAfter, 0);
+            throw new Error("Interrupted write");
+          },
+        });
+      }
       if (options.afterTruncate) {
         const truncate = handle.truncate.bind(handle);
         vi.spyOn(handle, "truncate").mockImplementation(async (length) => {
@@ -708,6 +722,43 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         expect("contents" in error).toBe(false);
       }),
     );
+
+    it.effect("only offers complete invalid UTF-8 from writable workspace paths", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTempDir;
+        const unknown = yield* fs.makeTempDirectoryScoped({ prefix: UNKNOWN_WORKSPACE_PREFIX });
+        const invalid = Buffer.from([0xff]);
+        yield* fs.writeFile(`${cwd}/file`, invalid);
+        yield* fs.writeFile(`${unknown}/file`, invalid);
+        yield* fs.makeDirectory(`${cwd}/.git`);
+        yield* fs.writeFile(`${cwd}/.git/config`, invalid);
+        yield* fs.writeFile(`${cwd}/nul`, Buffer.from([0xff, 0]));
+        yield* fs.writeFile(`${cwd}/large`, Buffer.alloc(1024 * 1024 + 1, 0xff));
+        if (symlinksSupported) yield* fs.symlink(`${unknown}/file`, `${cwd}/outside`);
+        for (const relativePath of [
+          `${cwd}/file`,
+          ".git/config",
+          "nul",
+          "large",
+          ...(symlinksSupported ? ["outside"] : []),
+        ]) {
+          const error = yield* files
+            .readFile({ cwd, relativePath, includeInvalidUtf8: true })
+            .pipe(Effect.flip);
+          expect(error._tag).toBe("WorkspaceBinaryFileError");
+        }
+        const unknownError = yield* files
+          .readFile({
+            cwd: unknown,
+            relativePath: "file",
+            includeInvalidUtf8: true,
+          })
+          .pipe(Effect.flip);
+        expect(unknownError._tag).toBe("WorkspaceBinaryFileError");
+      }),
+    );
   });
 
   describe("writeFile", () => {
@@ -716,6 +767,130 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       contents: "replacement",
       expectedContentSha256: NodeCrypto.hash("sha256", "original"),
     };
+    const repairInput = (cwd: string, bytes: Uint8Array, contents = "fixed") => ({
+      cwd,
+      relativePath: "file",
+      repair: { contents, expectedBytesSha256: NodeCrypto.hash("sha256", bytes) },
+    });
+
+    it.effect(
+      "recovers an interrupted save and requires fresh bytes if repair is interrupted too",
+      () =>
+        Effect.gen(function* () {
+          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTempDir;
+          const file = { cwd, relativePath: "file" };
+          yield* writeTextFile(cwd, "file", "\uFEFForiginal");
+          const target = yield* fs.realPath(`${cwd}/file`);
+          yield* fs.link(target, `${cwd}/alias`);
+          const interrupt = interceptFile(target, { interruptAfter: 4 });
+          const first = yield* Effect.scoped(
+            interrupt.pipe(
+              Effect.andThen(files.writeFile({ cwd, ...conditionalSave, contents: "€" })),
+            ),
+          ).pipe(Effect.flip);
+          expect(first._tag).toBe("WorkspaceFileSystemOperationError");
+          expect((yield* files.readFile(file).pipe(Effect.flip))._tag).toBe(
+            "WorkspaceBinaryFileError",
+          );
+
+          const readDamaged = Effect.gen(function* () {
+            const result = yield* files.readFile({ ...file, includeInvalidUtf8: true });
+            const bytes = Buffer.from(yield* fs.readFile(target));
+            expect(result).toEqual({
+              relativePath: "file",
+              contents: "",
+              byteLength: bytes.length,
+              truncated: false,
+              readOnly: true,
+              invalidUtf8Base64: bytes.toString("base64"),
+            });
+            return bytes;
+          });
+          const original = yield* readDamaged;
+          const ordinary = yield* files
+            .writeFile({
+              ...file,
+              contents: "π",
+              expectedContentSha256: NodeCrypto.hash("sha256", original.subarray(3)),
+            })
+            .pipe(Effect.flip);
+          expect(ordinary._tag).toBe("WorkspaceFileChangedError");
+          const repair = (bytes: Uint8Array) => files.writeFile(repairInput(cwd, bytes, "π"));
+          const second = yield* Effect.scoped(
+            interrupt.pipe(Effect.andThen(repair(original))),
+          ).pipe(Effect.flip);
+          expect(second._tag).toBe("WorkspaceFileSystemOperationError");
+          expect((yield* repair(original).pipe(Effect.flip))._tag).toBe(
+            "WorkspaceFileChangedError",
+          );
+          yield* repair(yield* readDamaged);
+          expect(Buffer.from(yield* fs.readFile(`${cwd}/alias`))).toEqual(Buffer.from("\uFEFFπ"));
+          expect(yield* files.readFile({ ...file, includeInvalidUtf8: true })).toEqual({
+            relativePath: "file",
+            contents: "π",
+            byteLength: 5,
+            truncated: false,
+          });
+        }),
+    );
+
+    it.effect(
+      "refuses repairs of valid, NUL-containing or oversized files even with a matching hash",
+      () =>
+        Effect.gen(function* () {
+          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTempDir;
+          for (const bytes of [
+            Buffer.from("valid"),
+            Buffer.from([0xff, 0]),
+            Buffer.alloc(1024 * 1024 + 1, 0xff),
+          ]) {
+            yield* fs.writeFile(`${cwd}/file`, bytes);
+            const error = yield* files.writeFile(repairInput(cwd, bytes)).pipe(Effect.flip);
+            expect(error._tag).toBe("WorkspaceFileChangedError");
+            expect(bytes.equals(yield* fs.readFile(`${cwd}/file`))).toBe(true);
+          }
+        }),
+    );
+
+    it.effect("rejects NUL and oversized repair output including the retained BOM", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTempDir;
+        const bytes = Buffer.from([0xef, 0xbb, 0xbf, 0xff]);
+        yield* fs.writeFile(`${cwd}/file`, bytes);
+        for (const contents of ["a\0b", "π".repeat(512 * 1024 - 1)]) {
+          const error = yield* files.writeFile(repairInput(cwd, bytes, contents)).pipe(Effect.flip);
+          expect(error._tag).toBe("WorkspaceFileSystemOperationError");
+          expect(bytes.equals(yield* fs.readFile(`${cwd}/file`))).toBe(true);
+        }
+      }),
+    );
+
+    it.effect("refuses a replacement with identical invalid bytes during a repair", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTempDir;
+        const target = `${cwd}/file`;
+        const bytes = Buffer.from([0xff]);
+        yield* fs.writeFile(target, bytes);
+        yield* interceptFile(yield* fs.realPath(target), {
+          onEnd: async () => {
+            await NodeFSP.rename(target, `${cwd}/moved`);
+            await NodeFSP.writeFile(target, bytes);
+          },
+        });
+        const error = yield* files.writeFile(repairInput(cwd, bytes)).pipe(Effect.flip);
+        expect(error._tag).toBe("WorkspaceFileChangedError");
+        expect(bytes.equals(yield* fs.readFile(target))).toBe(true);
+        expect(bytes.equals(yield* fs.readFile(`${cwd}/moved`))).toBe(true);
+      }),
+    );
 
     it.effect.each(["edited", "replaced"])(
       "reports a conflict if another editor %s the file during the write",

@@ -172,14 +172,21 @@ async function readBytes(handle: NodeFSP.FileHandle, length: number, start = 0) 
   return bytes.subarray(0, offset);
 }
 
-function missingAsNull(error: NodeJS.ErrnoException) {
-  if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+function changedPathAsNull(error: NodeJS.ErrnoException) {
+  if (
+    error.code === "ENOENT" ||
+    error.code === "ENOTDIR" ||
+    error.code === "EISDIR" ||
+    error.code === "ELOOP"
+  ) {
+    return null;
+  }
   throw error;
 }
 
 async function stillNamesFile(requestedPath: string, filePath: string, stat: NodeFS.BigIntStats) {
-  if ((await NodeFSP.realpath(requestedPath).catch(missingAsNull)) !== filePath) return false;
-  const current = await NodeFSP.lstat(filePath, { bigint: true }).catch(missingAsNull);
+  if ((await NodeFSP.realpath(requestedPath).catch(changedPathAsNull)) !== filePath) return false;
+  const current = await NodeFSP.lstat(filePath, { bigint: true }).catch(changedPathAsNull);
   return (
     current !== null &&
     current.dev === stat.dev &&
@@ -193,8 +200,7 @@ async function stillNamesFile(requestedPath: string, filePath: string, stat: Nod
 async function replaceIfUnchanged(
   filePath: string,
   requestedPath: string,
-  expected: string,
-  contents: string,
+  input: ProjectWriteFileInput,
 ) {
   // Write in place to keep hard links, ACLs and extended attributes.
   const handle = await NodeFSP.open(
@@ -202,21 +208,44 @@ async function replaceIfUnchanged(
     NodeFS.constants.O_RDWR |
       (NodeFS.constants.O_NOFOLLOW ?? 0) |
       (NodeFS.constants.O_NONBLOCK ?? 0),
-  ).catch(missingAsNull);
+  ).catch(changedPathAsNull);
   if (!handle) return false;
   try {
     const stat = await handle.stat({ bigint: true });
     if (!stat.isFile() || stat.size > PROJECT_READ_FILE_MAX_BYTES) return false;
     const size = Number(stat.size);
     const bytes = await readBytes(handle, size + 1);
-    if (bytes.length !== size || bytes.includes(0) || !NodeBuffer.isUtf8(bytes)) return false;
+    if (bytes.length !== size || bytes.includes(0)) return false;
     const hasBom = bytes.subarray(0, bom.length).equals(bom);
-    const text = hasBom ? bytes.subarray(bom.length) : bytes;
-    if (NodeCrypto.hash("sha256", text) !== expected) return false;
-
-    const next = Buffer.from(
-      hasBom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents,
-    );
+    let contents: string;
+    if (input.repair) {
+      if (
+        NodeBuffer.isUtf8(bytes) ||
+        NodeCrypto.hash("sha256", bytes) !== input.repair.expectedBytesSha256
+      ) {
+        return false;
+      }
+      contents = input.repair.contents;
+    } else {
+      const text = hasBom ? bytes.subarray(bom.length) : bytes;
+      if (
+        !NodeBuffer.isUtf8(bytes) ||
+        NodeCrypto.hash("sha256", text) !== input.expectedContentSha256
+      ) {
+        return false;
+      }
+      contents = input.contents;
+    }
+    const output = hasBom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents;
+    if (
+      input.repair &&
+      (output.includes("\0") ||
+        !output.isWellFormed() ||
+        Buffer.byteLength(output) > PROJECT_READ_FILE_MAX_BYTES)
+    ) {
+      throw new RangeError("Repaired text must be valid UTF-8 without NUL and fit the read limit.");
+    }
+    const next = Buffer.from(output);
     if (!(await stillNamesFile(requestedPath, filePath, stat))) return false;
     let offset = 0;
     while (offset < next.length) {
@@ -482,6 +511,7 @@ export const make = Effect.gen(function* () {
     return {
       relativePath: target.relativePath,
       realTargetPath: resolved.exists ? resolved.realTargetPath : null,
+      workspacePath: target.absolutePath,
       outsideRoot,
     };
   });
@@ -541,7 +571,7 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           if (handle === null) return absentResult;
           const stat = yield* Effect.tryPromise({
-            try: () => handle.stat(),
+            try: () => handle.stat({ bigint: true }),
             catch: (cause) =>
               new WorkspaceFileSystemOperationError({
                 workspaceRoot: input.cwd,
@@ -560,8 +590,9 @@ export const make = Effect.gen(function* () {
             });
           }
 
+          const byteLength = Number(stat.size);
           const fileBytes = yield* Effect.tryPromise({
-            try: () => readBytes(handle, Math.min(stat.size, PROJECT_READ_FILE_MAX_BYTES)),
+            try: () => readBytes(handle, Math.min(byteLength, PROJECT_READ_FILE_MAX_BYTES)),
             catch: (cause) =>
               new WorkspaceFileSystemOperationError({
                 workspaceRoot: input.cwd,
@@ -572,7 +603,7 @@ export const make = Effect.gen(function* () {
                 cause,
               }),
           });
-          const truncated = stat.size > PROJECT_READ_FILE_MAX_BYTES;
+          const truncated = byteLength > PROJECT_READ_FILE_MAX_BYTES;
           const binaryFileError = () =>
             new WorkspaceBinaryFileError({
               workspaceRoot: input.cwd,
@@ -580,6 +611,31 @@ export const make = Effect.gen(function* () {
               resolvedPath: realTargetPath,
             });
           if (fileBytes.includes(0)) return yield* binaryFileError();
+          if (input.includeInvalidUtf8 && !truncated && !NodeBuffer.isUtf8(fileBytes)) {
+            if (fileBytes.length !== byteLength || !target.workspacePath || target.outsideRoot) {
+              return yield* binaryFileError();
+            }
+            const writable = yield* resolveWriteTarget(input).pipe(
+              Effect.mapError(binaryFileError),
+            );
+            if (writable.realTargetPath !== realTargetPath) return yield* binaryFileError();
+            const unchanged = yield* Effect.tryPromise({
+              try: async () => {
+                await NodeFSP.access(realTargetPath, NodeFS.constants.W_OK);
+                return stillNamesFile(target.workspacePath, realTargetPath, stat);
+              },
+              catch: binaryFileError,
+            });
+            if (!unchanged) return yield* binaryFileError();
+            return {
+              relativePath: target.relativePath,
+              contents: "",
+              byteLength,
+              truncated: false,
+              readOnly: true,
+              invalidUtf8Base64: fileBytes.toString("base64"),
+            };
+          }
           // Fatal decoding rejects invalid UTF-8, since U+FFFD contents would corrupt the file on save.
           // Streaming decode drops a character the byte limit split, instead of rejecting it.
           const contents = yield* Effect.try({
@@ -590,7 +646,7 @@ export const make = Effect.gen(function* () {
           return {
             relativePath: target.relativePath,
             contents,
-            byteLength: stat.size,
+            byteLength,
             truncated,
             ...(target.outsideRoot ? { readOnly: true } : {}),
           };
@@ -615,8 +671,9 @@ export const make = Effect.gen(function* () {
 
   // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.
   const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
-    input: ProjectWriteFileInput,
+    input: Pick<ProjectWriteFileInput, "cwd" | "relativePath">,
   ) {
+    yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
       workspaceRoot: input.cwd,
       relativePath: input.relativePath,
@@ -708,17 +765,11 @@ export const make = Effect.gen(function* () {
         operation: "write-file",
         cause,
       });
-    const expected = input.expectedContentSha256;
-    if (expected !== undefined) {
+    if (input.repair || input.expectedContentSha256 !== undefined) {
       yield* assertReadable(input, realTargetPath);
       const saved = yield* Effect.tryPromise({
         try: () =>
-          replaceIfUnchanged(
-            realTargetPath,
-            path.resolve(input.cwd, input.relativePath),
-            expected,
-            input.contents,
-          ),
+          replaceIfUnchanged(realTargetPath, path.resolve(input.cwd, input.relativePath), input),
         catch: writeError,
       }).pipe(Effect.uninterruptible);
       if (!saved) return yield* new WorkspaceFileChangedError({ resolvedPath: realTargetPath });
@@ -770,7 +821,6 @@ export const make = Effect.gen(function* () {
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
   )(function* (input) {
-    yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* resolveWriteTarget(input);
     // Serialize RPC saves, including writes through symlink aliases. External editors
     // do not take this lease. Wait for native writes to finish even if the caller leaves.

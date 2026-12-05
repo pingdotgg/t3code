@@ -476,12 +476,17 @@ export class ProjectListEntriesError extends Schema.TaggedError<ProjectListEntri
   }
 }
 
-export const ProjectReadFileInput = Schema.Struct({
+const projectFilePath = {
   cwd: TrimmedNonEmptyString,
-  // Workspace-relative or absolute host path; only workspace-relative paths are writable.
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
+};
+
+export const ProjectReadFileInput = Schema.Struct({
+  // Reads also accept absolute host paths. Writes require workspace-relative paths.
+  ...projectFilePath,
   // Optional files can be absent without failing the read.
   allowMissing: Schema.optional(Schema.Boolean),
+  includeInvalidUtf8: Schema.optional(Schema.Boolean),
 });
 export type ProjectReadFileInput = typeof ProjectReadFileInput.Type;
 
@@ -492,8 +497,10 @@ export const ProjectReadFileResult = Schema.Struct({
   truncated: Schema.Boolean,
   // Omitted by older servers; false only for an absent optional file.
   exists: Schema.optional(Schema.Boolean),
-  // True when a link takes a workspace path outside the root, where writes are refused.
+  // Links outside the root and invalid UTF-8 cannot be edited as ordinary text.
   readOnly: Schema.optional(Schema.Boolean),
+  // Opt-in repair only. These are the complete bytes, including any BOM, and contents is empty.
+  invalidUtf8Base64: Schema.optional(Schema.NonEmptyString),
 });
 export type ProjectReadFileResult = typeof ProjectReadFileResult.Type;
 
@@ -555,13 +562,28 @@ export class ProjectReadFileError extends Schema.TaggedError<ProjectReadFileErro
   }
 }
 
-export const ProjectWriteFileInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
-  relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
-  contents: Schema.String,
-  // SHA-256 of the complete UTF-8 text returned by projects.readFile, without the file's BOM.
-  expectedContentSha256: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
-});
+const FileSha256 = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+
+export const ProjectWriteFileInput = Schema.Union([
+  Schema.Struct({
+    ...projectFilePath,
+    contents: Schema.String,
+    // Hash the decoded text without the file's BOM.
+    expectedContentSha256: Schema.optional(FileSha256),
+    repair: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({
+    ...projectFilePath,
+    // Older hosts ignore unknown fields. Omitting contents makes them reject a repair.
+    contents: Schema.optionalKey(Schema.Never),
+    expectedContentSha256: Schema.optionalKey(Schema.Never),
+    repair: Schema.Struct({
+      contents: Schema.String,
+      // Hash the exact bytes from invalidUtf8Base64, including any BOM.
+      expectedBytesSha256: FileSha256,
+    }),
+  }),
+]);
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 
 export const ProjectWriteFileResult = Schema.Struct({
