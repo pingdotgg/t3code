@@ -949,6 +949,50 @@ describe("resolveShortcutCommand", () => {
       "diff.toggle",
     );
   });
+
+  it("keeps a letter key that types a symbol apart from the symbol's own key", () => {
+    const keybindings = compile([
+      { shortcut: modShortcut("h"), command: "thread.previous" },
+      { shortcut: modShortcut("."), command: "thread.next" },
+    ]);
+    const layoutMap = new Map([
+      ["KeyH", "."],
+      ["Period", "."],
+    ]);
+    const options = { platform: "Linux x86_64", keyboardLayoutMap: layoutMap };
+
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: ".", code: "KeyH", ctrlKey: true }),
+        keybindings,
+        options,
+      ),
+      "thread.previous",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: ".", code: "Period", ctrlKey: true }),
+        keybindings,
+        options,
+      ),
+      "thread.next",
+    );
+    // Dvorak types "," only on KeyW, so that key keeps the symbol.
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: ",", code: "KeyW", ctrlKey: true }),
+        compile([{ shortcut: modShortcut(","), command: "thread.next" }]),
+        {
+          platform: "Linux x86_64",
+          keyboardLayoutMap: new Map([
+            ["KeyW", ","],
+            ["Comma", "w"],
+          ]),
+        },
+      ),
+      "thread.next",
+    );
+  });
 });
 
 describe("isRichTextBoldShortcut", () => {

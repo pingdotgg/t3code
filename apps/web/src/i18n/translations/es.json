@@ -300,6 +300,9 @@
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " activado"],
   "c3ebf54d06929c29": [["label"], " desactivado"],
+  "b6bcd5a674924f68": "Pull requests",
+  "b1b6544a2908aef6": "Incidencias",
+  "883cb1fd1467ce6f": "Uso",
   "a4656c0da1840e7b": [
     "Usar ",
     ["names"],
@@ -9292,7 +9295,6 @@
   "62e73a0258ffec13": "Buscar lenguajes",
   "71d8b593668d2106": "No hay lenguajes que coincidan.",
   "f7801b67d901b54d": "Archivos y carpetas",
-  "b6bcd5a674924f68": "Pull requests",
   "a1959ad320a84f28": "Comandos",
   "3625049ca3119da9": "Skills",
   "8f8e68974908693e": "App",
@@ -9350,7 +9352,6 @@
   "bf587ec07350b1ba": "Permitir siempre en esta sesión",
   "a33947f17a81a235": "Aprobar",
   "a8175464e9a87042": "Más opciones de aprobación",
-  "7bae8ad099c8ab34": "Más",
   "6c11f1262e9345cf": "Mostrar la pregunta y sus opciones",
   "8d81f55316b149aa": "Ocultar la pregunta y sus opciones",
   "2b5e43938bc6c7cf": "Descartar la pregunta sin responder",
@@ -18613,6 +18614,7 @@
   "f6e315143348a1ff": "Cambia esta app y todas las máquinas conectadas cuya base de datos admita la versión de destino.",
   "22ebda96e6e5d30b": "Canal de actualizaciones",
   "8e331bd08e2e005e": "Cambia el canal de versiones de la app alojada.",
+  "36c7621ada1896ee": "Elementos de navegación",
   "660d62a2c17be79f": "Tema",
   "0acdabe0cc54abe7": "Seguir al sistema",
   "a0e2f0f6d62630a3": "Mezcla de temas",
@@ -18999,6 +19001,9 @@
   "9576ed9e37ba8a78": "Borrar búsqueda de ajustes",
   "df39fd80b3b9e7e7": "Resultados de búsqueda de ajustes",
   "be82bbfef472ab44": "No se encontraron ajustes",
+  "6dc60d2bf74253b3": "Mostrar todos los elementos de navegación",
+  "16e1ad980b8f2122": ["Mostrar ", ["entry"], " en la navegación"],
+  "e164e8883d084536": "Elige qué enlaces aparecen en la barra lateral. Ajustes siempre permanece visible. Se guarda en este dispositivo.",
   "f9f538bd9cc68303": "Elige qué muestran las tarjetas de hilos de la barra lateral y dónde.",
   "333f3ccf5decfe2b": "Restablecer las filas de hilos de la barra lateral",
   "5493cf82a84deb83": ["Se quitó ", ["item"], "."],
@@ -20618,6 +20623,7 @@
   "a21b972592cbd8b3": "tipografía texto escala de grises antialiasing macos fina",
   "11d55d2e33a6a8b3": "líneas largas bloques de código diffs vistas previas de archivos",
   "c545435b9a68df44": "combinar repositorios coincidentes entornos barra lateral",
+  "39194bef4bf64ce3": "ocultar mostrar barra lateral pestañas solicitudes de incorporación incidencias uso",
   "097214df6550b5b2": "ordenar proyectos barra lateral manual creados recientes",
   "f1057208d1899124": "posponer valores predefinidos horas más tarde esta noche mañana la próxima semana recordar",
   "79cc709a153be9b7": "uso cuota límite de uso restablecer reactivar recuperar continuar",
@@ -20862,8 +20868,6 @@
   "2fbd421139ce3c29": "Atrás",
   "c4828c33d09ed09c": "Adelante",
   "18600b36873c0a35": "Inicio de T3 Code",
-  "b1b6544a2908aef6": "Issues",
-  "883cb1fd1467ce6f": "Uso",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -20927,6 +20931,8 @@
   "e2d530b6975f1016": "Descartar aviso de actualización del proveedor",
   "3cef7762c22f5fb1": "Descartar hasta que cambie el estado del proveedor",
   "689aaab6a2ebc383": ["Nuevo hilo (", ["shortcut"], ")"],
+  "ec7b0cdfbad3781b": "Búsquedas recientes",
+  "864ca44018ff0359": "Borrar historial de búsqueda",
   "fb3e47fd490abb12": "Borrar búsqueda de hilos",
   "dc86c8aff6df73a3": ["Nuevo hilo en el proyecto actual: Shift+clic (", ["shortcut"], ")"],
   "632c589328065f7f": "Nuevo hilo en el proyecto actual: Shift+clic",
@@ -21662,9 +21668,8 @@
     ]
   ],
   "19ace67a44293eba": "Uso",
-  "5fce5b793c892c28": [
-    "La estimación de API excluye",
-    " ",
+  "735721dc1728e03f": [
+    "La estimación de API excluye ",
     {
       "i": 1,
       "v": "v"
@@ -22281,6 +22286,7 @@
       }
     }
   ],
+  "cd4d7b3556bc9fdf": "La imagen pegada aún no ha terminado de copiarse. Vuelve a pegarla en un momento.",
   "ce02217e83bceb77": "Esta imagen de disco está dañada.",
   "e18015e452847023": "La vista previa admite imágenes de disco con un volumen HFS+.",
   "9e9790c111ff47b6": "Esta imagen de disco usa APFS, que aún no se puede previsualizar.",

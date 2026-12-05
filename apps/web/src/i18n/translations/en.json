@@ -280,6 +280,9 @@
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " On"],
   "c3ebf54d06929c29": [["label"], " Off"],
+  "b6bcd5a674924f68": "Pull requests",
+  "b1b6544a2908aef6": "Issues",
+  "883cb1fd1467ce6f": "Usage",
   "a4656c0da1840e7b": [
     "Using ",
     ["names"],
@@ -9149,7 +9152,6 @@
   "62e73a0258ffec13": "Search languages",
   "71d8b593668d2106": "No matching languages.",
   "f7801b67d901b54d": "Files and folders",
-  "b6bcd5a674924f68": "Pull requests",
   "a1959ad320a84f28": "Commands",
   "3625049ca3119da9": "Skills",
   "8f8e68974908693e": "App",
@@ -9207,7 +9209,6 @@
   "bf587ec07350b1ba": "Always allow this session",
   "a33947f17a81a235": "Approve",
   "a8175464e9a87042": "More approval options",
-  "7bae8ad099c8ab34": "More",
   "6c11f1262e9345cf": "Show the question and its options",
   "8d81f55316b149aa": "Hide the question and its options",
   "2b5e43938bc6c7cf": "Dismiss question without answering",
@@ -18393,6 +18394,7 @@
   "f6e315143348a1ff": "Switches this app and every connected machine whose database the target release supports.",
   "22ebda96e6e5d30b": "Update track",
   "8e331bd08e2e005e": "Switches the hosted app release channel.",
+  "36c7621ada1896ee": "Navigation entries",
   "660d62a2c17be79f": "Theme",
   "0acdabe0cc54abe7": "Follow system",
   "a0e2f0f6d62630a3": "Theme mix",
@@ -18779,6 +18781,9 @@
   "9576ed9e37ba8a78": "Clear settings search",
   "df39fd80b3b9e7e7": "Settings search results",
   "be82bbfef472ab44": "No settings found",
+  "6dc60d2bf74253b3": "Show all navigation entries",
+  "16e1ad980b8f2122": ["Show ", ["entry"], " in navigation"],
+  "e164e8883d084536": "Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.",
   "f9f538bd9cc68303": "Choose what sidebar thread cards show, and where.",
   "333f3ccf5decfe2b": "Reset sidebar thread rows to default",
   "5493cf82a84deb83": ["Removed ", ["item"], "."],
@@ -20372,6 +20377,7 @@
   "a21b972592cbd8b3": "typography text grayscale anti aliasing macos thin",
   "11d55d2e33a6a8b3": "long lines code blocks diffs file previews",
   "c545435b9a68df44": "combine matching repositories environments sidebar",
+  "39194bef4bf64ce3": "hide show sidebar tabs pull requests issues usage",
   "097214df6550b5b2": "sort projects sidebar manual created recent",
   "f1057208d1899124": "snooze presets times later tonight tomorrow next week remind",
   "79cc709a153be9b7": "usage quota rate limit reset wake recover continue",
@@ -20602,8 +20608,6 @@
   "2fbd421139ce3c29": "Go back",
   "c4828c33d09ed09c": "Go forward",
   "18600b36873c0a35": "T3 Code home",
-  "b1b6544a2908aef6": "Issues",
-  "883cb1fd1467ce6f": "Usage",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -20666,6 +20670,8 @@
   "e2d530b6975f1016": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
   "689aaab6a2ebc383": ["New thread (", ["shortcut"], ")"],
+  "ec7b0cdfbad3781b": "Recent searches",
+  "864ca44018ff0359": "Clear search history",
   "fb3e47fd490abb12": "Clear thread search",
   "dc86c8aff6df73a3": ["New thread in current project: Shift+click (", ["shortcut"], ")"],
   "632c589328065f7f": "New thread in current project: Shift+click",
@@ -21389,9 +21395,8 @@
     ]
   ],
   "19ace67a44293eba": "Usage",
-  "5fce5b793c892c28": [
-    "API estimate excludes",
-    " ",
+  "735721dc1728e03f": [
+    "API estimate excludes ",
     {
       "i": 1,
       "v": "v"
@@ -21989,6 +21994,7 @@
       }
     }
   ],
+  "cd4d7b3556bc9fdf": "The pasted image has not finished copying. Paste again in a moment.",
   "ce02217e83bceb77": "This disk image is damaged.",
   "e18015e452847023": "Previews support disk images with an HFS+ volume.",
   "9e9790c111ff47b6": "This disk image uses APFS, which cannot be previewed yet.",

@@ -298,6 +298,9 @@
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " på"],
   "c3ebf54d06929c29": [["label"], " av"],
+  "b6bcd5a674924f68": "Pull requests",
+  "b1b6544a2908aef6": "Ärenden",
+  "883cb1fd1467ce6f": "Användning",
   "a4656c0da1840e7b": [
     ["names"],
     " kräver ",
@@ -9248,7 +9251,6 @@
   "62e73a0258ffec13": "Sök språk",
   "71d8b593668d2106": "Inga matchande språk.",
   "f7801b67d901b54d": "Filer och mappar",
-  "b6bcd5a674924f68": "Pull requests",
   "a1959ad320a84f28": "Kommandon",
   "3625049ca3119da9": "Färdigheter",
   "8f8e68974908693e": "App",
@@ -9306,7 +9308,6 @@
   "bf587ec07350b1ba": "Tillåt alltid under den här sessionen",
   "a33947f17a81a235": "Godkänn",
   "a8175464e9a87042": "Fler godkännandealternativ",
-  "7bae8ad099c8ab34": "Mer",
   "6c11f1262e9345cf": "Visa frågan och dess alternativ",
   "8d81f55316b149aa": "Dölj frågan och dess alternativ",
   "2b5e43938bc6c7cf": "Stäng frågan utan att svara",
@@ -18498,6 +18499,7 @@
   "f6e315143348a1ff": "Byter den här appen och varje ansluten dator vars databas målversionen stöder.",
   "22ebda96e6e5d30b": "Uppdateringsspår",
   "8e331bd08e2e005e": "Byter releasekanal för den webbaserade appen.",
+  "36c7621ada1896ee": "Navigeringsposter",
   "660d62a2c17be79f": "Tema",
   "0acdabe0cc54abe7": "Följ systemet",
   "a0e2f0f6d62630a3": "Temablandning",
@@ -18884,6 +18886,9 @@
   "9576ed9e37ba8a78": "Rensa sökningen i inställningar",
   "df39fd80b3b9e7e7": "Sökresultat i inställningar",
   "be82bbfef472ab44": "Inga inställningar hittades",
+  "6dc60d2bf74253b3": "Visa alla navigeringsposter",
+  "16e1ad980b8f2122": ["Visa ", ["entry"], " i navigeringen"],
+  "e164e8883d084536": "Välj länkarna i sidofältet. Inställningar visas alltid. Sparas på den här enheten.",
   "f9f538bd9cc68303": "Välj vad sidofältets trådkort visar och var.",
   "333f3ccf5decfe2b": "Återställ sidofältets trådrader till standard",
   "5493cf82a84deb83": [["item"], " borttagen."],
@@ -20513,6 +20518,7 @@
   "a21b972592cbd8b3": "typografi text gråskala kantutjämning macos tunn",
   "11d55d2e33a6a8b3": "långa rader kodblock diffar filförhandsvisningar radbrytning",
   "c545435b9a68df44": "kombinera matchande repon miljöer sidofält",
+  "39194bef4bf64ce3": "dölj visa sidofält flikar pull requests ärenden användning",
   "097214df6550b5b2": "sortera projekt sidofält manuellt skapade senaste",
   "f1057208d1899124": "snooza förval tider senare i kväll i morgon nästa vecka påminn snooze",
   "79cc709a153be9b7": "användning kvot hastighetsbegränsning återställning vakna återhämta fortsätt",
@@ -20749,8 +20755,6 @@
   "2fbd421139ce3c29": "Gå tillbaka",
   "c4828c33d09ed09c": "Gå framåt",
   "18600b36873c0a35": "T3 Code start",
-  "b1b6544a2908aef6": "Ärenden",
-  "883cb1fd1467ce6f": "Användning",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -20813,6 +20817,8 @@
   "e2d530b6975f1016": "Stäng meddelandet om leverantörsuppdatering",
   "3cef7762c22f5fb1": "Stäng tills leverantörsstatusen ändras",
   "689aaab6a2ebc383": ["Ny tråd (", ["shortcut"], ")"],
+  "ec7b0cdfbad3781b": "Senaste sökningar",
+  "864ca44018ff0359": "Rensa sökhistorik",
   "fb3e47fd490abb12": "Rensa trådsökningen",
   "dc86c8aff6df73a3": ["Ny tråd i aktuellt projekt: Shift+klick (", ["shortcut"], ")"],
   "632c589328065f7f": "Ny tråd i aktuellt projekt: Shift+klick",
@@ -21512,9 +21518,8 @@
     ]
   ],
   "19ace67a44293eba": "Användning",
-  "5fce5b793c892c28": [
-    "API-uppskattningen utesluter",
-    " ",
+  "735721dc1728e03f": [
+    "API-uppskattningen utesluter ",
     {
       "i": 1,
       "v": "v"
@@ -22120,6 +22125,7 @@
       }
     }
   ],
+  "cd4d7b3556bc9fdf": "Den inklistrade bilden har inte kopierats klart. Klistra in igen om en stund.",
   "ce02217e83bceb77": "Den här skivavbilden är skadad.",
   "e18015e452847023": "Förhandsvisningen stöder skivavbilder med en HFS+-volym.",
   "9e9790c111ff47b6": "Den här skivavbilden använder APFS, som ännu inte kan förhandsvisas.",

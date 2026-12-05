@@ -1,4 +1,6 @@
+import * as Schema from "effect/Schema";
 import { useAtomValue } from "@effect/atom-react";
+import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -12,6 +14,7 @@ import {
   workflowRunLists,
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
+  withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -19,6 +22,7 @@ import {
   ThreadId,
   type WorkflowRunReference,
   type WorkflowRunSubject,
+  WorkflowRequestError,
   type WorkflowStep,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT, Var } from "gt-react";
@@ -35,8 +39,10 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
 
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn, isMacPlatform } from "../../lib/utils";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -78,6 +84,8 @@ import {
   type WorkflowInboxLinks,
   type WorkflowInboxRow,
 } from "./workflowInbox.logic";
+
+const isWorkflowRequestError = Schema.is(WorkflowRequestError);
 
 const EVERY_KIND = "*";
 const EVERY_WORKFLOW = "";
@@ -121,9 +129,6 @@ function scrollReading(region: HTMLElement, event: KeyboardEvent): boolean {
   return true;
 }
 
-// Moving through the list keeps the picked row in view without recentring the list.
-const keepInView = (element: HTMLElement | null) => element?.scrollIntoView({ block: "nearest" });
-
 const failureText = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }) => {
@@ -158,6 +163,10 @@ type FocusArea =
 // Widgets whose own keys include letters, by type-ahead or typing.
 const LETTER_WIDGETS =
   "[role=combobox],[role=listbox],[role=menu],[role=menubar],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=grid],[role=tree],[role=treegrid],[role=slider],[role=spinbutton],[role=textbox],[role=searchbox],[role=application]";
+
+// Where the numbers arm a choice. Not in a field or letter-taking widget, nor on a control of the
+// run or linked item: those are another view's, whose own Enter must stay theirs.
+const KEY_AREAS: ReadonlySet<FocusArea> = new Set<FocusArea>(["list", "viewer", "control", "page"]);
 
 const rowId = (key: string) => `workflow-inbox-${encodeURIComponent(key)}`;
 
@@ -268,12 +277,34 @@ export function WorkflowInbox({
   // What opened the linked item with a pointer, which focus returns to; null for the keyboard.
   const openedFrom = useRef<HTMLElement | null>(null);
   const [focusArea, setFocusArea] = useState<FocusArea>("list");
-  const listbox = useRef<HTMLUListElement | null>(null);
+  const listbox = useRef<HTMLDivElement | null>(null);
+  const list = useRef<LegendListRef | null>(null);
   // Picks made by the person, so an answer that lands later knows whether they moved on.
   const picks = useRef(0);
   const detailSection = useRef<HTMLElement | null>(null);
 
-  const snapshot = live.data ?? undefined;
+  // A run the address comes to name, as from a link, shows as itself, whatever the list holds:
+  // a run another invoked, or one this scope does not list. Picking a row leaves it.
+  const [named, setNamed] = useState(selectedRunId);
+  const [seenRunId, setSeenRunId] = useState(selectedRunId);
+  if (selectedRunId !== seenRunId) {
+    setSeenRunId(selectedRunId);
+    setNamed(selectedRunId);
+    if (selectedRunId !== null) setReading(true);
+  }
+  // A run the list leaves out is read on its own: the list holds only the newest runs. Picking it
+  // after a link named it keeps it, though the pick lets go of the link.
+  const wanted = named ?? picked?.runId ?? null;
+  const lookUp =
+    wanted !== null && live.data !== null && !live.data.runs.some((run) => run.runId === wanted);
+  const unlisted = useEnvironmentQuery(
+    lookUp ? serverEnvironment.workflowRun({ environmentId, input: { runId: wanted } }) : null,
+  );
+  const snapshot =
+    live.data === null ||
+    (named !== null && lookUp && unlisted.data === null && unlisted.error === null)
+      ? undefined
+      : withWorkflowRun(live.data, unlisted.data);
   const allRuns = scope === "all";
   const open = snapshot === undefined ? [] : workflowInboxRows(snapshot);
   const openKeys = new Set(open.map((row) => row.key));
@@ -336,15 +367,6 @@ export function WorkflowInbox({
   const waiting = open.filter((row) => !answered.has(row.key)).length;
   const shownWaiting = allRuns ? 0 : queue.filter((row) => askOpen(row.ask)).length;
   const hiddenWaiting = waiting - shownWaiting;
-  // A run the address comes to name, as from a link, shows as itself, whatever the list holds:
-  // a run another invoked, or one this scope does not list. Picking a row leaves it.
-  const [named, setNamed] = useState(selectedRunId);
-  const [seenRunId, setSeenRunId] = useState(selectedRunId);
-  if (selectedRunId !== seenRunId) {
-    setSeenRunId(selectedRunId);
-    setNamed(selectedRunId);
-    if (selectedRunId !== null) setReading(true);
-  }
   const namedNode = named === null ? undefined : nodeById.get(named);
   // Only once the runs have loaded can a link be said to name none of them.
   const namedMissing = named !== null && snapshot !== undefined && namedNode === undefined;
@@ -379,6 +401,7 @@ export function WorkflowInbox({
         : (pickedRow ?? queue.find((row) => stops(row.key)) ?? null);
   /** The row the list highlights and J and K move from. */
   const current = selected === null ? null : listedRow(selected);
+  const currentIndex = current === null ? -1 : queue.findIndex((row) => row.key === current.key);
   // What shows is kept as picked, so the list reordering under it, an answer closing its question
   // or a switch of scope never moves the detail to another run, including one a link opened.
   const shownRow = current ?? selected;
@@ -708,8 +731,34 @@ export function WorkflowInbox({
       return;
     }
     const escape = event.key === "Escape";
-    // J, K and L move through the list from anywhere they mean nothing else. Numbers and Enter,
-    // which decide, stay on the list: elsewhere a button's own Enter must not answer too.
+    // J, K and L move from anywhere they mean nothing else, and the numbers arm from the areas
+    // in KEY_AREAS. A number only arms a choice and Enter sends it, so a stray key never answers.
+    // A focused button's own Enter must not answer too, so arming from one hands focus to the
+    // list, where the Enter that follows confirms.
+    const arm = (toList: boolean) => {
+      if (!/^[1-9]$/.test(event.key) || !deciding) return false;
+      const choice = ask.view.choices[Number(event.key) - 1];
+      if (choice === undefined || pending.has(ask.key)) return false;
+      event.preventDefault();
+      setArmed({ key: ask.key, choice: choice.value });
+      if (choice.requireReason && (reasons.get(ask.key)?.trim() ?? "") === "") {
+        reasonInput.current?.focus();
+      } else if (toList) {
+        focusList();
+        // Narrow, the list is hidden while the detail shows: leaving the button is what counts.
+        if (document.activeElement === event.target && event.target instanceof HTMLElement) {
+          event.target.blur();
+        }
+      }
+      return true;
+    };
+    const confirm = () => {
+      if (selected === null || ask === null || armed?.key !== ask.key) return;
+      const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
+      if (choice === undefined) return;
+      event.preventDefault();
+      void submit(selected, choice);
+    };
     const navigate = () => {
       if (event.key === "j" || event.key === "k") {
         event.preventDefault();
@@ -728,7 +777,7 @@ export function WorkflowInbox({
       case "viewer-widget":
         return;
       case "page":
-        navigate();
+        if (!arm(true)) navigate();
         return;
       // The run's and linked item's own controls keep their keys; letters they have no use for
       // move on.
@@ -750,7 +799,7 @@ export function WorkflowInbox({
         if (escape) {
           event.preventDefault();
           backToList();
-        } else navigate();
+        } else if (!arm(true)) navigate();
         return;
       // Reading the run or linked item: arrows and Page keys scroll it; J and K still move on.
       case "viewer": {
@@ -760,7 +809,8 @@ export function WorkflowInbox({
         } else if (escape) {
           event.preventDefault();
           closeLayerOf(event.target);
-        } else navigate();
+        } else if (event.key === "Enter") confirm();
+        else if (!arm(false)) navigate();
         return;
       }
       case "list":
@@ -816,25 +866,10 @@ export function WorkflowInbox({
         if (runLayer) closeRun();
         else openRunDetail(null);
         return;
-      case "Enter": {
-        if (selected === null || ask === null || armed?.key !== ask.key) return;
-        const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
-        if (choice === undefined) return;
-        event.preventDefault();
-        void submit(selected, choice);
-        return;
-      }
+      case "Enter":
+        return confirm();
     }
-    if (/^[1-9]$/.test(event.key) && deciding) {
-      const choice = ask.view.choices[Number(event.key) - 1];
-      if (choice === undefined || pending.has(ask.key)) return;
-      event.preventDefault();
-      // A number only arms the choice; Enter sends it, so a stray key never answers.
-      setArmed({ key: ask.key, choice: choice.value });
-      if (choice.requireReason && (reasons.get(ask.key)?.trim() ?? "") === "") {
-        reasonInput.current?.focus();
-      }
-    }
+    arm(false);
   });
   const onFocusMoved = useEffectEvent(() => {
     const focused = document.activeElement;
@@ -870,10 +905,24 @@ export function WorkflowInbox({
     refocusUnderLinked.current = null;
     if (target.isConnected) target.focus({ preventScroll: true });
   });
+  // The list mounts only the rows in view, so the picked one is scrolled to by its index. Only as
+  // the pick changes: an update that reorders the list must not pull it back while it is browsed.
+  const scrolledTo = useRef<string | null>(null);
+  const listHidden = !wide && reading && (selected !== null || namedMissing || shownTab !== null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the virtualized list's DOM scroller to keep the picked row in view
+  useEffect(() => {
+    const key = current?.key ?? null;
+    // Hidden, the list has no size to scroll in: it scrolls once it shows again.
+    if (key === scrolledTo.current || list.current === null || listHidden) return;
+    scrolledTo.current = key;
+    if (currentIndex >= 0) {
+      void list.current.scrollIndexIntoView({ index: currentIndex, animated: false });
+    }
+  });
   // The list is where the keys work, so it takes focus when it appears and nothing else has it.
   // Once per list: a ref is called again on rerenders, some while focus is in passage.
-  const claimedListbox = useRef<HTMLUListElement | null>(null);
-  const attachListbox = (element: HTMLUListElement | null) => {
+  const claimedListbox = useRef<HTMLDivElement | null>(null);
+  const attachListbox = (element: HTMLDivElement | null) => {
     listbox.current = element;
     if (element === null || claimedListbox.current === element) return;
     claimedListbox.current = element;
@@ -909,8 +958,12 @@ export function WorkflowInbox({
         </Button>
       </div>
     );
+  // Only the server's answer says there is no such run; a dropped connection says why.
+  const lookupFailed = unlisted.error !== null && !isWorkflowRequestError(unlisted.failure);
   const runProblem = namedMissing
-    ? gt`This run is not here`
+    ? lookupFailed
+      ? unlisted.error
+      : gt`This run is not here`
     : selectedRunId === null
       ? gt`This link does not say which run this is from.`
       : null;
@@ -939,23 +992,37 @@ export function WorkflowInbox({
         onBack={closeLinked}
       />
     );
+  const leaveNamed = () => {
+    setNamed(null);
+    setReading(false);
+  };
   const notHere = (
     <WorkflowsEmpty
       title={gt`This run is not here`}
       description={
-        <T>
-          This environment has no run with that link.{" "}
-          <button
-            type="button"
-            className="cursor-pointer underline underline-offset-2 hover:text-foreground"
-            onClick={() => {
-              setNamed(null);
-              setReading(false);
-            }}
-          >
-            Back to the runs
-          </button>
-        </T>
+        !lookupFailed ? (
+          <T>
+            This environment has no run with that link.{" "}
+            <button
+              type="button"
+              className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+              onClick={leaveNamed}
+            >
+              Back to the runs
+            </button>
+          </T>
+        ) : (
+          <>
+            {unlisted.error}{" "}
+            <button
+              type="button"
+              className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+              onClick={leaveNamed}
+            >
+              <T>Back to the list</T>
+            </button>
+          </>
+        )
       }
     />
   );
@@ -997,7 +1064,6 @@ export function WorkflowInbox({
     );
   }
 
-  const listHidden = !wide && reading && (selected !== null || namedMissing || shownTab !== null);
   const previewHidden = !wide && !listHidden;
   const linkActions = (
     <LinkActions hasInApp={(links?.inApp.length ?? 0) > 0} external={links?.external ?? []} />
@@ -1149,47 +1215,53 @@ export function WorkflowInbox({
           </div>
           {/* A pane scrolled by the keys of what is in it: its own focus ring would only outline
               the whole pane, clipped at its edges. */}
-          <ScrollArea className="min-h-0 flex-1" focusRing={false}>
-            {snapshot === undefined ? (
-              <div role="status" aria-label={gt`Loading workflow runs`} className="py-1">
-                {SKELETON_ROWS.map((index) => (
-                  <div key={index} className="flex h-8 items-center gap-2 px-3">
-                    <span className="size-3.5 rounded-full bg-muted" />
-                    <span
-                      className="h-2.5 rounded bg-muted"
-                      style={{ width: `${40 + ((index * 17) % 45)}%` }}
-                    />
-                  </div>
-                ))}
-              </div>
-            ) : queue.length === 0 ? (
-              <p className="px-3 py-8 text-center text-xs text-muted-foreground">
-                {allRuns
-                  ? section?.neverRan
-                    ? gt`Has not run yet.`
-                    : gt`No run matches the filter.`
-                  : open.length === 0
-                    ? gt`Nothing waits on you.`
-                    : gt`No question matches the filter.`}
-              </p>
-            ) : (
-              <ul
-                ref={attachListbox}
-                // Where the page puts focus back when what had it goes away, such as a choice
-                // button disabled while its answer is sent; else it lands in the page header.
-                data-workspace-focus-default
-                role="listbox"
-                tabIndex={0}
-                aria-label={allRuns ? gt`Runs` : gt`Questions`}
-                aria-activedescendant={current === null ? undefined : rowId(current.key)}
-                className="group/list py-1 outline-none"
-              >
-                {queue.map((row) => {
+          {snapshot === undefined ? (
+            <div role="status" aria-label={gt`Loading workflow runs`} className="flex-1 py-1">
+              {SKELETON_ROWS.map((index) => (
+                <div key={index} className="flex h-8 items-center gap-2 px-3">
+                  <span className="size-3.5 rounded-full bg-muted" />
+                  <span
+                    className="h-2.5 rounded bg-muted"
+                    style={{ width: `${40 + ((index * 17) % 45)}%` }}
+                  />
+                </div>
+              ))}
+            </div>
+          ) : queue.length === 0 ? (
+            <p className="flex-1 px-3 py-8 text-center text-xs text-muted-foreground">
+              {allRuns
+                ? section?.neverRan
+                  ? gt`Has not run yet.`
+                  : gt`No run matches the filter.`
+                : open.length === 0
+                  ? gt`Nothing waits on you.`
+                  : gt`No question matches the filter.`}
+            </p>
+          ) : (
+            <div
+              ref={attachListbox}
+              // Where the page puts focus back when what had it goes away, such as a choice
+              // button disabled while its answer is sent; else it lands in the page header.
+              data-workspace-focus-default
+              role="listbox"
+              tabIndex={0}
+              aria-label={allRuns ? gt`Runs` : gt`Questions`}
+              aria-activedescendant={current === null ? undefined : rowId(current.key)}
+              className="group/list flex min-h-0 flex-1 flex-col outline-none"
+            >
+              <InboxList
+                listRef={list}
+                rows={queue}
+                initialIndex={currentIndex}
+                pinnedIndex={currentIndex}
+                renderRow={(row, index, nowMs) => {
                   const askKey = row.ask?.key ?? "";
                   return (
                     <InboxRowItem
-                      key={row.key}
                       row={row}
+                      index={index}
+                      count={queue.length}
+                      nowMs={nowMs}
                       node={nodeById.get(row.runId) ?? null}
                       kindLabel={kindLabel(row.ask?.kind ?? "")}
                       asks={askOpen(row.ask)}
@@ -1203,10 +1275,10 @@ export function WorkflowInbox({
                       onPick={() => pick(row.key)}
                     />
                   );
-                })}
-              </ul>
-            )}
-          </ScrollArea>
+                }}
+              />
+            </div>
+          )}
           <footer className="flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-xs text-muted-foreground">
             <span className="min-w-0 flex-1 truncate tabular-nums">
               {allRuns
@@ -1284,7 +1356,7 @@ export function WorkflowInbox({
               links={links ?? { inApp: [], external: [] }}
               isShown={(reference) => showsReference(shownTab, reference)}
               onOpenLink={openLink}
-              keysHere={focusArea === "list"}
+              keysHere={KEY_AREAS.has(focusArea)}
               reasonFocused={focusArea === "field"}
               viewer={viewer}
               narrow={!wide}
@@ -1335,11 +1407,59 @@ function ItemGlyph({ item }: { readonly item: WorkflowInboxRow["item"] }) {
 }
 
 /**
+ * The rows, of which only those in view are mounted. One clock for the list: as the minute turns,
+ * only the rows in view say their ages again.
+ */
+function InboxList({
+  listRef,
+  rows,
+  initialIndex,
+  pinnedIndex,
+  renderRow,
+}: {
+  readonly listRef: React.RefObject<LegendListRef | null>;
+  readonly rows: ReadonlyArray<WorkflowInboxRow>;
+  readonly initialIndex: number;
+  /** Kept mounted while scrolled away, so `aria-activedescendant` always names a row. */
+  readonly pinnedIndex: number;
+  /** Rows in view render again whenever this changes, so it closes over all they read. */
+  readonly renderRow: (row: WorkflowInboxRow, index: number, nowMs: number) => ReactNode;
+}) {
+  const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
+  return (
+    <LegendList<WorkflowInboxRow>
+      ref={listRef}
+      data={rows}
+      keyExtractor={(row) => row.key}
+      renderItem={({ item, index }) => renderRow(item, index, nowMs)}
+      extraData={{ renderRow, nowMs }}
+      {...(pinnedIndex >= 0 ? { alwaysRender: { indices: [pinnedIndex] } } : {})}
+      // The listbox around it is the Tab stop; Chromium would make this scroller one too. A click
+      // on a row still focuses the scroller, so focus moves on to the listbox, where the keys work.
+      tabIndex={-1}
+      onFocus={(event) => {
+        if (event.target !== event.currentTarget) return;
+        event.currentTarget.closest<HTMLElement>("[role=listbox]")?.focus({ preventScroll: true });
+      }}
+      // Measured, not fixed: the row is 2rem, which the interface font size setting scales.
+      estimatedItemSize={32}
+      {...(initialIndex > 0 ? { initialScrollIndex: initialIndex } : {})}
+      // Legend counts style padding (not class padding) in its size and row positions.
+      style={{ paddingTop: 4, paddingBottom: 4 }}
+      className="min-h-0 flex-1 overflow-x-hidden overscroll-y-contain"
+    />
+  );
+}
+
+/**
  * One row, the same in either scope: what it is, its title, its run's progress, where it stands
  * and since when. A row with a question open says the question's kind, in the colour of waiting.
  */
 function InboxRowItem({
   row,
+  index,
+  count,
+  nowMs,
   node,
   kindLabel,
   asks,
@@ -1350,6 +1470,9 @@ function InboxRowItem({
   onPick,
 }: {
   readonly row: WorkflowInboxRow;
+  readonly index: number;
+  readonly count: number;
+  readonly nowMs: number;
   readonly node: WorkflowRunNode | null;
   readonly kindLabel: string;
   /** A question is open on it, to decide here. */
@@ -1362,12 +1485,14 @@ function InboxRowItem({
 }) {
   const title = row.run?.title ?? row.ask?.view.title ?? row.runId;
   return (
-    <li
+    <div
       id={rowId(row.key)}
       role="option"
       aria-selected={current}
+      // Only the rows in view are in the page, so each says where it is in the whole list.
+      aria-posinset={index + 1}
+      aria-setsize={count}
       data-inbox-row={row.key}
-      ref={current ? keepInView : undefined}
       className={cn(
         "group flex h-8 cursor-pointer items-center gap-2 border-l-2 pr-3 pl-2.5 text-sm",
         current
@@ -1402,34 +1527,34 @@ function InboxRowItem({
           >
             {answered ?? pending ?? kindLabel}
           </span>
-          <RowAge value={row.ask?.question.askedAt ?? row.run?.updatedAt ?? null} />
+          <RowAge value={row.ask?.question.askedAt ?? row.run?.updatedAt ?? null} nowMs={nowMs} />
         </>
       ) : (
-        <RunPhase node={node} />
+        <RunPhase node={node} nowMs={nowMs} />
       )}
-    </li>
+    </div>
   );
 }
 
-function RunPhase({ node }: { readonly node: WorkflowRunNode }) {
-  const phase = useWorkflowRunPhase(node);
+function RunPhase({ node, nowMs }: { readonly node: WorkflowRunNode; readonly nowMs: number }) {
+  const phase = useWorkflowRunPhase(node, nowMs);
   return (
     <>
       <span className={cn("w-28 shrink-0 truncate text-xs", WORKFLOW_TONE_TEXT[phase.tone])}>
         {phase.text}
       </span>
-      <RowAge value={phase.since} />
+      <RowAge value={phase.since} nowMs={nowMs} />
     </>
   );
 }
 
-function RowAge({ value }: { readonly value: string | null }) {
+function RowAge({ value, nowMs }: { readonly value: string | null; readonly nowMs: number }) {
   return (
     <span
       data-row-age
       className="w-16 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums"
     >
-      {value === null ? null : <RelativeLabel value={value} />}
+      {value === null ? null : formatRelativeTimeLabel(value, nowMs)}
     </span>
   );
 }
