@@ -11563,6 +11563,7 @@
   "6412eceb5b20f04d": "Behåll commits och lägg till en merge-commit.",
   "150f968e128f81fd": "Lägg till commits utan en merge-commit.",
   "f540512317e4ec1a": "Lägg till commits som de är. Kräver att grenen innehåller basen.",
+  "08ecaaf616f1b410": "Arkivets regler blockerar sammanslagningen tills kraven är uppfyllda.",
   "96e36e0333af5535": "Klara trådar",
   "d640091c26cf252c": "Video",
   "89225c450ff7f5a6": [

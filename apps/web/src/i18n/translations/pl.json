@@ -15217,6 +15217,7 @@
   "becf3e34a74397c7": "Nie udało się sprawdzić przynależności do stacka",
   "6b9d2b7e175ebfa0": "Sprawdzanie przynależności do stacka…",
   "d3e7281c3d7f33f1": "Automatyczne scalanie",
+  "08ecaaf616f1b410": "Reguły repozytorium blokują scalanie do czasu spełnienia ich wymagań.",
   "d37a348d26551bcc": [
     "Zwiń panel ",
     [
