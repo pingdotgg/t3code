@@ -890,7 +890,12 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
     ),
 );
 
-it.live("removes a worktree whose ignored nested repositories hold no work", () =>
+it.live.each([
+  "clean",
+  "reflog-only commit",
+  "assume-unchanged edit",
+  "dirty inner clone",
+] as const)("removes a worktree only when its ignored clone holds no work (%s)", (kind) =>
   runCleanupTest(
     Effect.gen(function* () {
       const { service, fs, repo, worktree, command, setPolicy } = yield* cleanupFixture();
@@ -900,13 +905,37 @@ it.live("removes a worktree whose ignored nested repositories hold no work", () 
       yield* fs.makeDirectory(checkouts, { recursive: true });
       const checkout = `${checkouts}/package`;
       yield* command(repo, ["clone", "--no-hardlinks", repo, checkout]);
+      if (kind === "reflog-only commit") {
+        yield* command(checkout, [
+          "-c",
+          "user.email=cleanup@example.test",
+          "-c",
+          "user.name=Cleanup test",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "local only",
+        ]);
+        yield* command(checkout, ["reset", "--hard", "HEAD~1"]);
+      }
+      if (kind === "assume-unchanged edit") {
+        yield* command(checkout, ["update-index", "--assume-unchanged", "tracked.txt"]);
+        yield* fs.writeFileString(`${checkout}/tracked.txt`, "irreplaceable work\n");
+      }
+      if (kind === "dirty inner clone") {
+        yield* fs.writeFileString(`${checkout}/.git/info/exclude`, "inner/\n");
+        yield* command(repo, ["clone", "--no-hardlinks", repo, `${checkout}/inner`]);
+        yield* fs.writeFileString(`${checkout}/inner/uncommitted.txt`, "irreplaceable work\n");
+      }
       expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
       expect((yield* command(checkout, ["status", "--porcelain"])).stdout).toBe("");
       const report = yield* service.runNow;
-      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
-        outcome: "removed",
-      });
-      expect(yield* fs.exists(worktree)).toBe(false);
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject(
+        kind === "clean"
+          ? { outcome: "removed" }
+          : { outcome: "kept", reason: "Contains a nested Git repository" },
+      );
+      expect(yield* fs.exists(worktree)).toBe(kind !== "clean");
     }),
   ),
 );
