@@ -1,3 +1,4 @@
+import { foldRefSearchText } from "@t3tools/shared/git";
 import {
   EnvironmentId,
   ProjectId,
@@ -493,6 +494,20 @@ const remoteBranchName = (ref: VcsRefRow) =>
     : ref.name;
 
 /** apps/web lib/baseRefChoices `buildBaseRefChoices`: origin's copy pairs first. */
+/** apps/web's filterBaseRefChoices: the choices whose label or either ref holds `query`. */
+export function filterBaseRefChoices(
+  choices: ReadonlyArray<BaseRefChoice>,
+  query: string,
+): ReadonlyArray<BaseRefChoice> {
+  const folded = foldRefSearchText(query.trim());
+  if (folded.length === 0) return choices;
+  return choices.filter((choice) =>
+    [choice.label, choice.local ?? "", choice.remote ?? ""].some((name) =>
+      foldRefSearchText(name).includes(folded),
+    ),
+  );
+}
+
 export function buildBaseRefChoices(
   locals: ReadonlyArray<VcsRefRow>,
   remotes: ReadonlyArray<VcsRefRow>,

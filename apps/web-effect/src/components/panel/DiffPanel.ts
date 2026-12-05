@@ -2096,19 +2096,16 @@ export const DiffPanelNoDeps = Html.component({
         ),
     });
 
-    const refQuery = model.refQuery.trim().toLocaleLowerCase();
     const refRows = (result: typeof h.queries.localRefs) =>
       Option.getOrElse(AsyncResult.value(result), () => []);
     // apps/web leaves the compared head out of its own targets.
-    const refs = DiffQueries.buildBaseRefChoices(
-      refRows(h.queries.localRefs).filter((ref) => ref.name !== headRef),
-      refRows(h.queries.remoteRefs),
-    ).filter(
-      (choice) =>
-        refQuery.length === 0 ||
-        [choice.label, choice.local ?? "", choice.remote ?? ""].some((name) =>
-          name.toLocaleLowerCase().includes(refQuery),
-        ),
+    const refQuery = model.refQuery.trim();
+    const refs = DiffQueries.filterBaseRefChoices(
+      DiffQueries.buildBaseRefChoices(
+        refRows(h.queries.localRefs).filter((ref) => ref.name !== headRef),
+        refRows(h.queries.remoteRefs),
+      ),
+      model.refQuery,
     );
     /** The ref a choice compares against: the remote one when it is the picked target. */
     const choiceRef = (choice: DiffQueries.BaseRefChoice) =>

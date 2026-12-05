@@ -23,7 +23,7 @@ import {
 } from "@t3tools/contracts";
 import { wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
-import { sanitizeNewRefName } from "@t3tools/shared/git";
+import { foldRefSearchText, sanitizeNewRefName } from "@t3tools/shared/git";
 import { resolveProjectSettings, resolveSendEnvMode } from "@t3tools/shared/projectSettings";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -2915,13 +2915,13 @@ export const NewThreadViewNoDeps = Html.component({
         ? (model.selectedBranch ?? previous?.branch ?? null)
         : (model.selectedBranch ?? currentRef(model));
     const branchQuery = model.branchQuery.trim();
-    const normalizedBranchQuery = branchQuery.toLowerCase();
+    const normalizedBranchQuery = foldRefSearchText(branchQuery);
     const sanitizedBranchQuery = sanitizeNewRefName(normalizedBranchQuery);
     const branchMatches =
       normalizedBranchQuery.length === 0
         ? model.refs
         : model.refs.filter((ref) => {
-            const name = ref.name.toLowerCase();
+            const name = foldRefSearchText(ref.name);
             return (
               name.includes(normalizedBranchQuery) ||
               (sanitizedBranchQuery.length > 0 && name.includes(sanitizedBranchQuery))
