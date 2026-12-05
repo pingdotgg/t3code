@@ -194,9 +194,6 @@ type MainRowMap = {
   empty: {
     readonly message: string;
   };
-  options: {
-    readonly signature: string;
-  };
 };
 
 type PickerActions = {
@@ -217,7 +214,6 @@ type OptionsState = {
 };
 
 const ActionsContext = createContext<React.RefObject<PickerActions> | null>(null);
-const OptionsContext = createContext<OptionsState | null>(null);
 
 function RailItemView(props: RailRowMap["rail"]) {
   const theme = useTheme();
@@ -432,12 +428,11 @@ function OptionToggleRow(props: {
   );
 }
 
-function OptionsCardView() {
+function OptionsCardView(props: { readonly state: OptionsState; readonly bottomInset: number }) {
   const theme = useTheme();
   const m = useMessages();
   const actions = useContext(ActionsContext);
-  const state = useContext(OptionsContext);
-  if (state === null) return null;
+  const { state } = props;
 
   const hairline = themeColorWithAlpha(theme.foreground, theme.appearance === "dark" ? 0.1 : 0.08);
   const runtimeLabel = RUNTIME_MODE_CHOICES.find(
@@ -502,7 +497,15 @@ function OptionsCardView() {
   });
 
   return (
-    <View layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 18, paddingBottom: 12, gap: 6 }}>
+    <View
+      layout={{
+        paddingLeft: 10,
+        paddingRight: 10,
+        paddingTop: 10,
+        paddingBottom: 12 + props.bottomInset,
+        gap: 6,
+      }}
+    >
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 6 }}>
         <Text fontSize={13} fontWeight="semibold" color={theme.secondary}>
           {m(msg("Options"))}
@@ -543,7 +546,6 @@ const mainRenderers: ListRenderers<MainRowMap> = {
   header: ({ item }) => <SectionHeaderView {...item.data} />,
   model: ({ item }) => <ModelRowView {...item.data} />,
   empty: ({ item }) => <EmptyView message={item.data.message} />,
-  options: () => <OptionsCardView />,
 };
 
 function EmptyView(props: { readonly message: string }) {
@@ -726,7 +728,6 @@ function ModelPickerContent() {
           left.data.favorite === right.data.favorite &&
           left.data.showProvider === right.data.showProvider,
         empty: (left, right) => left.data.message === right.data.message,
-        options: (left, right) => left.data.signature === right.data.signature,
       },
     }),
   );
@@ -736,16 +737,6 @@ function ModelPickerContent() {
   const showProviderOnRow = searching || rail === "favorites";
   const currentInVisibleRail =
     current !== null && visible.some((option) => option.key === current.key);
-  const optionsSignature = [
-    current?.key ?? "",
-    currentInVisibleRail ? "1" : "0",
-    runtimeMode,
-    runtimeModes.map((choice) => choice.mode).join(","),
-    descriptors
-      .map((item) => `${item.id}=${String(getProviderOptionCurrentValue(item, selection) ?? "")}`)
-      .join("|"),
-  ].join("\0");
-
   const optionsState: OptionsState = {
     descriptors,
     selection,
@@ -780,7 +771,6 @@ function ModelPickerContent() {
     | { readonly type: "header"; readonly key: string; readonly data: MainRowMap["header"] }
     | { readonly type: "model"; readonly key: string; readonly data: MainRowMap["model"] }
     | { readonly type: "empty"; readonly key: string; readonly data: MainRowMap["empty"] }
-    | { readonly type: "options"; readonly key: string; readonly data: MainRowMap["options"] }
   > = [];
 
   if (!searching) {
@@ -834,14 +824,6 @@ function ModelPickerContent() {
     }
   }
 
-  if (!searching) {
-    mainItems.push({
-      type: "options",
-      key: "options",
-      data: { signature: optionsSignature },
-    });
-  }
-
   useEffect(() => {
     mainDataSource.replaceData(mainItems);
   }, [mainDataSource, mainItems]);
@@ -855,41 +837,41 @@ function ModelPickerContent() {
 
   return (
     <ActionsContext.Provider value={actionsRef}>
-      <OptionsContext.Provider value={optionsState}>
-        <View
-          layout={{
-            flex: 1,
-            flexDirection: "row",
-            paddingLeft: insets.left,
-            paddingRight: insets.right,
-          }}
-          style={{ background: theme.screen }}
-        >
-          <View layout={{ width: 58 }}>
-            <List
-              dataSource={railDataSource}
-              renderers={railRenderers}
-              estimatedItemSize={50}
-              showsVerticalScrollIndicator={false}
-              contentPadding={{ top: 8, bottom: 12, left: 0, right: 0 }}
-              layout={{ flex: 1 }}
-            />
-          </View>
-          <View
-            layout={{ width: 1, marginTop: insets.top + 8, marginBottom: insets.bottom + 8 }}
-            style={{ background: dividerColor }}
+      <View
+        layout={{
+          flex: 1,
+          flexDirection: "row",
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        }}
+        style={{ background: theme.screen }}
+      >
+        <View layout={{ width: 58 }}>
+          <List
+            dataSource={railDataSource}
+            renderers={railRenderers}
+            estimatedItemSize={50}
+            showsVerticalScrollIndicator={false}
+            contentPadding={{ top: 8, bottom: 12, left: 0, right: 0 }}
+            layout={{ flex: 1 }}
           />
-          <View layout={{ flex: 1 }}>
-            <List
-              dataSource={mainDataSource}
-              renderers={mainRenderers}
-              estimatedItemSize={50}
-              contentPadding={{ top: 6, bottom: 16, left: 0, right: 0 }}
-              layout={{ flex: 1 }}
-            />
-          </View>
         </View>
-      </OptionsContext.Provider>
+        <View
+          layout={{ width: 1, marginTop: insets.top + 8, marginBottom: insets.bottom + 8 }}
+          style={{ background: dividerColor }}
+        />
+        {/* The models scroll in their own list; the options sit under it, outside any scroll view. */}
+        <View layout={{ flex: 1 }}>
+          <List
+            dataSource={mainDataSource}
+            renderers={mainRenderers}
+            estimatedItemSize={50}
+            contentPadding={{ top: 6, bottom: 8, left: 0, right: 0 }}
+            layout={{ flex: 1 }}
+          />
+          {searching ? null : <OptionsCardView state={optionsState} bottomInset={insets.bottom} />}
+        </View>
+      </View>
     </ActionsContext.Provider>
   );
 }
