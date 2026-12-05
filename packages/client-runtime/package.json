@@ -7,6 +7,10 @@
       "types": "./src/navigationEntries.ts",
       "default": "./src/navigationEntries.ts"
     },
+    "./search-query-history": {
+      "types": "./src/searchQueryHistory.ts",
+      "default": "./src/searchQueryHistory.ts"
+    },
     "./pull-request-diff-fold": {
       "types": "./src/pullRequestDiffFold.ts",
       "default": "./src/pullRequestDiffFold.ts"

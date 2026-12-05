@@ -7624,6 +7624,8 @@
   "97be0bc26acbaf9b": "Impossible de déplacer le fil",
   "81e765a9d8205e0d": "Le serveur de cet environnement ne permet pas de réordonner ces fils. Mettez à jour le serveur pour les organiser.",
   "a43197fc01c3931b": "Le fil n’a pas pu être déplacé.",
+  "ec7b0cdfbad3781b": "Recherches récentes",
+  "864ca44018ff0359": "Effacer l'historique de recherche",
   "73ae933280f91012": "Synchronisation des fils...",
   "4b1d10bc052bf149": "Chargement des fils...",
   "b657e8b493467eb8": ["Reconnexion à ", ["environment"]],
