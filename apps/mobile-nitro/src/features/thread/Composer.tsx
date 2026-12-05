@@ -458,8 +458,10 @@ export function Composer(props: {
           0,
           (usesLargeControls
             ? Math.max(props.bottomInset, 12) + 2
-            : // apps/mobile's COMPOSER_BOTTOM_GUTTER; iPad and the Duo align with their native bar instead.
-              Math.max(props.bottomInset, 12) + (chromePosture === "phone" ? 6 : 0)) +
+            : // apps/mobile's COMPOSER_BOTTOM_GUTTER. The folded Duo's native inset still drops the resting
+              // composer level with its rail, so there this only shows above the keyboard.
+              Math.max(props.bottomInset, 12) +
+              (chromePosture === "phone" || chromePosture === "duo-folded" ? 6 : 0)) +
             duoPortraitOffset,
         )
       : props.bottomInset + 8;
