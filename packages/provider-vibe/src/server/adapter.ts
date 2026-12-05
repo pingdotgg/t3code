@@ -1208,6 +1208,16 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     ) {
       const items = yield* readAllPages((cursor) =>
         connection.client.sessionHistoryList({ sessionId: nativeSessionId, limit: 500, cursor }),
+      ).pipe(
+        Effect.timeout("30 seconds"),
+        Effect.catchTag("TimeoutError", () =>
+          Effect.fail(
+            new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: VIBE_PROVIDER,
+              detail: "Timed out reading Vibe session history.",
+            }),
+          ),
+        ),
       );
       return items.flatMap((item) => {
         const entry = asRecord(item);
@@ -1366,11 +1376,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           return yield* protocolError(new VibeFullAccessUnavailableError());
         }
       }
-      const retainedHistory = nativeId ? yield* readAllHistoryEntries(nativeThreadId) : [];
       const nativeTurns = started.state.turns ?? [];
-      state.turnOrdinals = new Map(
-        retainedTurnIds(retainedHistory, nativeTurns).map((id, index) => [id, index + 1]),
-      );
       const updatedAt = yield* DateTime.now;
       if (!sameNativeSession) {
         for (const requestId of state.callbackByRequest.keys()) {
@@ -1378,8 +1384,13 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         }
         state.activeTurn = undefined;
         state.observedTurns.clear();
+        state.turnOrdinals.clear();
         state.childSessions.clear();
         state.deferredTerminal = undefined;
+      }
+      for (const turn of ensureInput.providerThreadTurns ?? []) {
+        const id = turn.nativeTurnRef?.nativeId;
+        if (id != null) state.turnOrdinals.set(id, turn.ordinal);
       }
       for (const child of started.state.childSessions ?? []) {
         const childId = str(asRecord(child)?.["id"]);
@@ -1916,6 +1927,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           yield* adoptThread({
             threadId: input.threadId,
             existingProviderThread: rollbackInput.providerThread,
+            providerThreadTurns: rollbackInput.providerThreadTurns,
             modelSelection: input.modelSelection,
             runtimePolicy: input.runtimePolicy,
           }).pipe(
@@ -2045,6 +2057,9 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           runtimePolicy: resumeInput.runtimePolicy ?? input.runtimePolicy,
           providerSessionId,
           existingProviderThread: resumeInput.providerThread,
+          ...(resumeInput.providerThreadTurns === undefined
+            ? {}
+            : { providerThreadTurns: resumeInput.providerThreadTurns }),
         }),
       startTurn,
       resumeTurn: (resumeInput) => startTurn(ProviderAdapter.resumeTurnInput(resumeInput)),

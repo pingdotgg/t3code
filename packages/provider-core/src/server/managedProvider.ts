@@ -540,14 +540,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       }
       const differs = (a: string | undefined, b: string | undefined) =>
         a !== undefined && b !== undefined && a !== b;
+      const currentFingerprint = state.snapshot.usageLimits?.credentialFingerprint;
       const concurrentSwitch =
+        differs(currentFingerprint, before.usageLimits?.credentialFingerprint) ||
         differs(state.snapshot.auth.email?.toLowerCase(), before.auth.email?.toLowerCase()) ||
         differs(state.snapshot.auth.workspaceId, before.auth.workspaceId);
       if (concurrentSwitch) return [null, state] as const;
       const probedSwitched =
-        probedAuth !== undefined &&
-        (differs(probedAuth.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
-          differs(probedAuth.workspaceId, state.snapshot.auth.workspaceId));
+        differs(probed.credentialFingerprint, currentFingerprint) ||
+        differs(probedAuth?.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
+        differs(probedAuth?.workspaceId, state.snapshot.auth.workspaceId);
       const usageLimits = probedSwitched
         ? probed
         : resolveUsageLimitsAfterProbe({
@@ -556,13 +558,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           });
       const baseAuth = state.snapshot.auth;
       let nextAuth = baseAuth;
-      if (probedSwitched && probedAuth) {
+      if (probedSwitched) {
         const { email: _e, workspaceId: _w, label: _l, ...restAuth } = baseAuth;
         nextAuth = {
           ...restAuth,
-          ...(probedAuth.email ? { email: probedAuth.email } : {}),
-          ...(probedAuth.workspaceId ? { workspaceId: probedAuth.workspaceId } : {}),
-          ...(probedAuth.label ? { label: probedAuth.label } : {}),
+          ...(probedAuth?.email ? { email: probedAuth.email } : {}),
+          ...(probedAuth?.workspaceId ? { workspaceId: probedAuth.workspaceId } : {}),
+          ...(probedAuth?.label ? { label: probedAuth.label } : {}),
         };
       } else if (probedAuth) {
         const email = baseAuth.email ?? probedAuth.email;

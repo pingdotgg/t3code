@@ -70,6 +70,7 @@ const layerTest = Layer.mergeAll(
 type FakeReply = (
   | { readonly result: unknown }
   | { readonly error: { readonly code: string; readonly message: string } }
+  | { readonly noReply: true }
 ) & { readonly notifications?: ReadonlyArray<{ id?: number; method: string; params: unknown }> };
 
 const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
@@ -126,7 +127,9 @@ const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
                 for (const notification of notifications ?? []) {
                   yield* sendToProcess({ jsonrpc: "2.0", ...notification });
                 }
-                yield* sendToProcess({ jsonrpc: "2.0", id: message["id"], ...response });
+                if (!("noReply" in response)) {
+                  yield* sendToProcess({ jsonrpc: "2.0", id: message["id"], ...response });
+                }
                 continue;
               }
               let result: unknown = {};
@@ -956,11 +959,6 @@ describe("Vibe adapter against an in-memory app-server", () => {
                     ],
                   },
                 },
-              };
-            }
-            if (method === "session/history/list") {
-              return {
-                result: { items: [] },
                 notifications: [
                   patch(9, "lo"),
                   patch(11, "!"),
@@ -1039,12 +1037,16 @@ describe("Vibe adapter against an in-memory app-server", () => {
               },
             };
           }
-          if (method === "session/history/list") return { result: { items: [] } };
+          if (method === "session/history/list") throw new Error("Resume must not page history");
           return undefined;
         }, providerThread);
-        yield* vibe.runtime.resumeThread({ providerThread: vibe.providerThread });
+        yield* vibe.runtime.resumeThread({
+          providerThread: vibe.providerThread,
+          providerThreadTurns: [checkpointTurn(providerThread, "running-turn", 17)],
+        });
         const { providerTurn } = yield* vibe.takeEvent("provider_turn.updated");
         expect(providerTurn.nativeTurnRef?.nativeId).toBe("running-turn");
+        expect(providerTurn.ordinal).toBe(17);
         const { message } = yield* vibe.takeEvent("message.updated");
         expect(message).toMatchObject({
           text: "Recovered answer",
@@ -1447,6 +1449,25 @@ describe("Vibe adapter against an in-memory app-server", () => {
     ),
   );
 
+  it.effect("times out a history read when the app server stops answering", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const vibe = yield* openFakeVibe((method) =>
+          method === "session/history/list" ? { noReply: true } : undefined,
+        );
+        const snapshot = yield* vibe.runtime
+          .readThreadSnapshot({ providerThread: vibe.providerThread })
+          .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+        yield* vibe.takeRequest("session/history/list");
+        yield* TestClock.adjust("30 seconds");
+        expect(yield* Fiber.join(snapshot)).toMatchObject({
+          _tag: "ProviderAdapterProtocolError",
+          detail: "Timed out reading Vibe session history.",
+        });
+      }).pipe(Effect.provide(layerTest)),
+    ),
+  );
+
   it.effect("streams entries until Vibe completes them and keeps the turn start time", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1536,7 +1557,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
         let modelWrites = 0;
         let starts = 0;
         let failNextResume = false;
-        let historyFailure: "buffered-terminal" | "snapshot-terminal" | undefined;
+        let adoptionFailure: "buffered-terminal" | "snapshot-terminal" | undefined;
         let historyEntries: ReadonlyArray<unknown> = [];
         const answer = (turnId: string, text: string, generationStatus: string) => ({
           id: `answer-${turnId}`,
@@ -1564,14 +1585,14 @@ describe("Vibe adapter against an in-memory app-server", () => {
               failNextResume = false;
               return { error: { code: "unavailable", message: "Plan resume failed" } };
             }
-            if (historyFailure !== undefined) {
+            if (adoptionFailure !== undefined) {
               const session = { id: "native-session" };
               return {
                 result: {
                   state: {
                     session,
                     eventId: 11,
-                    ...(historyFailure === "snapshot-terminal"
+                    ...(adoptionFailure === "snapshot-terminal"
                       ? {
                           turns: [{ id: "turn-3", sessionId: session.id, status: "completed" }],
                           history: [answer("turn-3", "Final answer", "completed")],
@@ -1586,51 +1607,51 @@ describe("Vibe adapter against an in-memory app-server", () => {
             return { result: { failures: ["Model unavailable"] } };
           }
           if (method === "turn/start") starts += 1;
+          if (method === "runtime/read" && adoptionFailure !== undefined) {
+            const notificationMode = adoptionFailure;
+            adoptionFailure = undefined;
+            return {
+              result: { runtime: { bypassToolPermissions: false } },
+              ...(notificationMode === "buffered-terminal"
+                ? {
+                    notifications: [
+                      {
+                        method: "history/entryUpdated",
+                        params: {
+                          eventId: 9,
+                          sessionId: "native-session",
+                          entryId: "older-turn-1",
+                          patch: [{ op: "append", path: "/content/0/text", value: " done" }],
+                        },
+                      },
+                      {
+                        method: "history/entryUpdated",
+                        params: {
+                          eventId: 10,
+                          sessionId: "native-session",
+                          entryId: "answer-turn-1",
+                          patch: [{ op: "append", path: "/content/0/text", value: "lo" }],
+                        },
+                      },
+                      {
+                        method: "history/entryUpdated",
+                        params: {
+                          eventId: 12,
+                          sessionId: "native-session",
+                          entryId: "answer-turn-1",
+                          patch: [{ op: "append", path: "/content/0/text", value: " world" }],
+                        },
+                      },
+                      {
+                        method: "turn/interrupted",
+                        params: { sessionId: "native-session", turn: { id: "turn-1" } },
+                      },
+                    ],
+                  }
+                : {}),
+            };
+          }
           if (method === "session/history/list") {
-            if (historyFailure !== undefined) {
-              const notificationMode = historyFailure;
-              historyFailure = undefined;
-              return {
-                error: { code: "unavailable", message: "History read failed after resume" },
-                ...(notificationMode === "buffered-terminal"
-                  ? {
-                      notifications: [
-                        {
-                          method: "history/entryUpdated",
-                          params: {
-                            eventId: 9,
-                            sessionId: "native-session",
-                            entryId: "older-turn-1",
-                            patch: [{ op: "append", path: "/content/0/text", value: " done" }],
-                          },
-                        },
-                        {
-                          method: "history/entryUpdated",
-                          params: {
-                            eventId: 10,
-                            sessionId: "native-session",
-                            entryId: "answer-turn-1",
-                            patch: [{ op: "append", path: "/content/0/text", value: "lo" }],
-                          },
-                        },
-                        {
-                          method: "history/entryUpdated",
-                          params: {
-                            eventId: 12,
-                            sessionId: "native-session",
-                            entryId: "answer-turn-1",
-                            patch: [{ op: "append", path: "/content/0/text", value: " world" }],
-                          },
-                        },
-                        {
-                          method: "turn/interrupted",
-                          params: { sessionId: "native-session", turn: { id: "turn-1" } },
-                        },
-                      ],
-                    }
-                  : {}),
-              };
-            }
             return { result: { items: historyEntries } };
           }
           return undefined;
@@ -1747,7 +1768,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
         expect((yield* takeEvent("message.updated")).message.text).toBe("Older");
         yield* notify("history/entryAdded", { entry: answer("turn-1", "Hel", "in_progress") });
         expect((yield* takeEvent("message.updated")).message.text).toBe("Hel");
-        historyFailure = "buffered-terminal";
+        adoptionFailure = "buffered-terminal";
         expect(
           (yield* Effect.flip(runtime.resumeThread({ providerThread, runtimePolicy })))._tag,
         ).toBe("ProviderAdapterProtocolError");
@@ -1868,7 +1889,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
           trustWorkspace: false,
         });
         const last = (yield* takeEvent("provider_turn.updated")).providerTurn;
-        historyFailure = "snapshot-terminal";
+        adoptionFailure = "snapshot-terminal";
         expect(
           (yield* Effect.flip(runtime.resumeThread({ providerThread, runtimePolicy })))._tag,
         ).toBe("ProviderAdapterProtocolError");
@@ -2081,11 +2102,11 @@ describe("Vibe adapter against an in-memory app-server", () => {
           const accessDenied = failure === "full access denied";
           const vibe = yield* openFakeVibe((method) => {
             if (method === "turn/interrupt") interruptRequests++;
-            if (method === "runtime/read" && accessDenied && resumeAttempts > 1) {
+            if (
+              method === "runtime/read" &&
+              (resumeAttempts === 1 || (accessDenied && resumeAttempts > 1))
+            ) {
               return { result: { runtime: { bypassToolPermissions: false } } };
-            }
-            if (method === "session/history/list") {
-              return { error: { code: "unavailable", message: "History read failed" } };
             }
             if (method !== "session/resume") return undefined;
             resumeAttempts++;
@@ -2175,8 +2196,10 @@ describe("Vibe adapter against an in-memory app-server", () => {
       Effect.gen(function* () {
         const sessionId = "native-session";
         const turnId = "tracked-turn";
+        let resuming = false;
         const vibe = yield* openFakeVibe((method) => {
           if (method === "session/resume") {
+            resuming = true;
             return {
               result: { state: { session: { id: sessionId } } },
               notifications: [
@@ -2192,7 +2215,10 @@ describe("Vibe adapter against an in-memory app-server", () => {
               ],
             };
           }
-          if (method === "session/history/list" || method === "callback/result") {
+          if (method === "runtime/read" && resuming) {
+            return { result: { runtime: { bypassToolPermissions: false } } };
+          }
+          if (method === "callback/result") {
             return { error: { code: "conflict", message: "Recovery failed" } };
           }
           return undefined;
@@ -2293,9 +2319,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
           }
           const cursor = (params["page"] as { cursor?: string } | undefined)?.cursor ?? "";
           const history = pages[method];
-          if (!history) return undefined;
-          if (rewound) return history["u2"];
-          if (resuming && cursor === "") {
+          if (method === "runtime/read" && resuming) {
             resuming = false;
             const recovered = `recovered-${resumeAttempt}`;
             const callback = {
@@ -2312,24 +2336,12 @@ describe("Vibe adapter against an in-memory app-server", () => {
             };
             if (resumeAttempt === 1) {
               return {
-                error: { code: "unavailable", message: "history failed after callback" },
+                result: { runtime: { bypassToolPermissions: false } },
                 notifications: [callback],
               };
             }
             return {
-              result: {
-                items: [
-                  resumeAnchor,
-                  message(
-                    "a2",
-                    "assistant",
-                    "t2",
-                    resumeAttempt === 2 ? "two" : "two continued",
-                    2100,
-                  ),
-                ],
-                nextCursor: "u2",
-              },
+              result: { runtime: { bypassToolPermissions: true } },
               notifications: [
                 {
                   method: "turn/started",
@@ -2357,6 +2369,8 @@ describe("Vibe adapter against an in-memory app-server", () => {
               ],
             };
           }
+          if (!history) return undefined;
+          if (rewound) return history["u2"];
           return history[cursor];
         });
 
@@ -2382,6 +2396,10 @@ describe("Vibe adapter against an in-memory app-server", () => {
           modelSelection,
           runtimePolicy,
           existingProviderThread: providerThread,
+          providerThreadTurns: [
+            checkpointTurn(providerThread, "t1", 1),
+            checkpointTurn(providerThread, "t2", 2),
+          ],
         };
         expect((yield* Effect.flip(runtime.ensureThread(resume)))._tag).toBe(
           "ProviderAdapterProtocolError",
@@ -2421,7 +2439,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
           const recovered = yield* takeEvent("provider_turn.updated");
           expect(recovered.providerTurn).toMatchObject({
             nativeTurnRef: { nativeId: nativeTurnId },
-            ordinal: 3,
+            ordinal: attempt + 1,
             status: "running",
           });
           expect(yield* Queue.take(vibe.responses)).toMatchObject({
@@ -2447,7 +2465,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
           yield* notify("turn/started", { turn: { id: nativeTurnId } });
           yield* notify("turn/interrupted", { turn: { id: nativeTurnId } });
           expect((yield* takeEvent("provider_turn.updated")).providerTurn).toMatchObject({
-            ordinal: 3,
+            ordinal: attempt + 1,
             status: "interrupted",
           });
         }

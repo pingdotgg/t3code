@@ -2147,6 +2147,9 @@ export const layer: Layer.Layer<
               )
             : session.resumeThread({
                 providerThread,
+                providerThreadTurns: projection.providerTurns.filter(
+                  (turn) => turn.providerThreadId === providerThread.id,
+                ),
                 threadId: projection.thread.id,
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,

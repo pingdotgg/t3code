@@ -568,12 +568,18 @@ describe("makeManagedServerProvider", () => {
           credentialFingerprint: "account-b",
           windows: [{ ...windows[0], usedPercent: 65 }],
         };
+        const usageProbe = yield* Ref.make<ServerProvider["usageLimits"]>(oldUsage);
         const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Effect.succeed({ enabled: true }),
           streamSettings: Stream.empty,
           haveSettingsChanged: () => false,
-          initialSnapshot: () => Effect.succeed({ ...initialSnapshot, usageLimits: oldUsage }),
+          initialSnapshot: () =>
+            Effect.succeed({
+              ...initialSnapshot,
+              auth: { status: "authenticated", label: "Old plan" },
+              usageLimits: oldUsage,
+            }),
           checkProvider: Deferred.succeed(probeStarted, undefined).pipe(
             Effect.andThen(Deferred.await(finishProbe)),
             Effect.as({
@@ -582,7 +588,7 @@ describe("makeManagedServerProvider", () => {
               usageLimits: oldUsage,
             }),
           ),
-          checkUsageLimits: Effect.succeed(newUsage),
+          checkUsageLimits: Ref.get(usageProbe),
           refreshOnInterval: false,
         });
         const ready = yield* provider.streamChanges.pipe(
@@ -592,6 +598,10 @@ describe("makeManagedServerProvider", () => {
         );
         yield* Deferred.await(probeStarted);
         yield* provider.refreshUsage!;
+        assert.strictEqual((yield* provider.getSnapshot).auth.label, "Old plan");
+        yield* Ref.set(usageProbe, newUsage);
+        yield* provider.refreshUsage!;
+        assert.strictEqual((yield* provider.getSnapshot).auth.label, undefined);
         yield* Deferred.succeed(finishProbe, undefined);
         yield* Fiber.join(ready);
         const snapshot = yield* provider.getSnapshot;
