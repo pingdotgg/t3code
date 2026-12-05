@@ -482,6 +482,24 @@ function McpGatewayServerStatus({
   }
 }
 
+const variablesOf = (transport: McpServerTransport) =>
+  transport.type === "stdio" ? transport.env : transport.headers;
+
+// Variables or headers match by name, and `${NAME}` references by value too; a written value
+// is re-entered on import, so it can't be compared.
+function sameVariables(found: McpServerTransport, saved: McpServerTransport) {
+  const ours = variablesOf(saved);
+  const theirs = variablesOf(found);
+  return (
+    ours.length === theirs.length &&
+    theirs.every((variable) =>
+      ours.some(
+        (own) => own.name === variable.name && (variable.sensitive || own.value === variable.value),
+      ),
+    )
+  );
+}
+
 function AgentMcpServerRows({
   environmentId,
   configs,
@@ -540,24 +558,7 @@ function AgentMcpServerRows({
   }
   const names = new Set(Object.keys(configs));
   // Added when T3 has it at the same address under the agent's name, or the suffixed name an
-  // import picks when that one is taken; another server sharing the name is offered. Its
-  // variables or headers must match by name, and its `${NAME}` references by value too; written
-  // values are re-entered, so they can't be compared.
-  const variablesOf = (transport: McpServerTransport) =>
-    transport.type === "stdio" ? transport.env : transport.headers;
-  const sameVariables = (found: McpServerTransport, saved: McpServerTransport) => {
-    const ours = variablesOf(saved);
-    const theirs = variablesOf(found);
-    return (
-      ours.length === theirs.length &&
-      theirs.every((variable) =>
-        ours.some(
-          (own) =>
-            own.name === variable.name && (variable.sensitive || own.value === variable.value),
-        ),
-      )
-    );
-  };
+  // import picks when that one is taken; another server sharing the name is offered.
   const inT3 = (server: AgentMcpServer) => {
     const transport = server.transport;
     if (transport === undefined) return false;
