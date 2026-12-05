@@ -51,6 +51,25 @@ function isReviewAcknowledgement(remark: PullRequestComment): boolean {
   );
 }
 
+export type PullRequestWatchRemarkScope = "all" | "top-level";
+
+type RemarkCursor = NonNullable<ThreadPullRequestWatch["topLevelRemarkCursor"]>;
+
+const remarkTime = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
+
+function advanceRemarkCursor(
+  cursor: RemarkCursor,
+  fresh: ReadonlyArray<PullRequestComment>,
+): RemarkCursor {
+  const through = Date.parse(cursor.through);
+  const latest = Math.max(through, ...fresh.map((remark) => Date.parse(remarkTime(remark))));
+  const atLatest = fresh.filter((remark) => Date.parse(remarkTime(remark)) === latest);
+  return {
+    through: latest === through ? cursor.through : remarkTime(atLatest[0]!),
+    ids: [...(latest === through ? cursor.ids : []), ...atLatest.map((remark) => remark.id)],
+  };
+}
+
 export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
   detail: Pick<
@@ -66,6 +85,8 @@ export function evaluatePullRequestWatch(
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
   now: number,
+  /** "top-level" when the read could not show inline review comments. */
+  scope: PullRequestWatchRemarkScope = "all",
 ): PullRequestWatchReport {
   const changes: Array<PullRequestWatchChange> = [];
   // A read without a head says nothing about pushes, so it keeps the last known one.
@@ -228,25 +249,34 @@ export function evaluatePullRequestWatch(
   }
 
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
-  const through = Date.parse(watch.remarksThrough);
-  const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
-  // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
+  const seen: RemarkCursor = { through: watch.remarksThrough, ids: watch.remarkIds };
+  // Never behind `seen`: it starts there and `seen` stands still while it exists.
+  const seenTopLevel = watch.topLevelRemarkCursor ?? seen;
   const fresh = (remarks ?? []).filter((remark) => {
-    const at = Date.parse(activeAt(remark));
+    const inline = remark.kind === "review-comment";
+    if (inline && scope === "top-level") return false;
+    const cursor = inline ? seen : seenTopLevel;
+    const at = Date.parse(remarkTime(remark));
+    const through = Date.parse(cursor.through);
+    // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
     return (
-      (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
+      (at > through || (at === through && !cursor.ids.includes(remark.id))) &&
       remark.author?.login.toLowerCase() !== own
     );
   });
   const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
-  const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
-  const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
-  const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
-  const remarkIds = [
-    ...(latest === through ? watch.remarkIds : []),
-    ...atLatest.map((remark) => remark.id),
-  ];
+  // Advancing `seen` on a top-level read would skip inline comments it could not show, so that
+  // read moves a cursor of its own, which the next full read folds back in.
+  const fullRead = remarks !== null && scope === "all";
+  const { through: remarksThrough, ids: remarkIds } = fullRead
+    ? advanceRemarkCursor(seenTopLevel, fresh)
+    : seen;
+  const topLevelRemarkCursor = fullRead
+    ? undefined
+    : fresh.length > 0
+      ? advanceRemarkCursor(seenTopLevel, fresh)
+      : watch.topLevelRemarkCursor;
 
   // Like a failed check, a conflict or rebase a push did not resolve is news for the new head.
   const toldConflict = !headMoved && watch.conflicting;
@@ -295,6 +325,7 @@ export function evaluatePullRequestWatch(
       approvalAnnounced,
       remarksThrough,
       remarkIds,
+      ...(topLevelRemarkCursor !== undefined && { topLevelRemarkCursor }),
       conflicting,
       rebaseRequired,
       mergeQueueRemovalId,
