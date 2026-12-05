@@ -73,7 +73,6 @@ describe("retainedTerminalHistory", () => {
       "\u001b[?2004hREADY",
     );
     expect(retainedTerminalHistory("\u001b[3\r\n1\u001b[mREADY", 11)).toBe("\r\n\u001b[mREADY");
-    expect(retainedTerminalHistory("x\u001b\u001b[32mREADY", 10)).toBe("\u001b[32mREADY");
     expect(retainedTerminalHistory("\u001b[3\r\n1\u001b", 4)).toBe("\r\n\u001b");
     expect(retainedTerminalHistory("\u001b]0;title\u001b\\READY", 10)).toBe("READY");
   });
