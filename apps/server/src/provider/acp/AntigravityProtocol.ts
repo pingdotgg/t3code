@@ -1141,6 +1141,16 @@ export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | 
   return typeof output === "string" && output.trim() ? boundText(output.trim()) : undefined;
 }
 
+/** Antigravity 1.5+ reports inputTokens without the cached reads and writes. */
+export function normalizeAntigravityPromptUsage(
+  usage: EffectAcpSchema.Usage,
+): EffectAcpSchema.Usage {
+  return {
+    ...usage,
+    inputTokens: usage.inputTokens + (usage.cachedReadTokens ?? 0) + (usage.cachedWriteTokens ?? 0),
+  };
+}
+
 /**
  * Antigravity ends each model reply with `usage_update`. When a prompt-steer arrives while a
  * reply is in flight, `agy acp` can finish that reply first and then handle the steer in a

@@ -59,6 +59,7 @@ import {
   makeAntigravityReadRepair,
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
+  normalizeAntigravityPromptUsage,
   normalizeAntigravityToolCall,
 } from "../../provider/acp/AntigravityProtocol.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
@@ -235,7 +236,10 @@ export function makeAntigravityAcpAdapterFlavor(
             profileMcpChecked = true;
           }
           reads.reset();
-          return yield* runtime.prompt(payload, promptOptions);
+          const response = yield* runtime.prompt(payload, promptOptions);
+          return response.usage == null
+            ? response
+            : { ...response, usage: normalizeAntigravityPromptUsage(response.usage) };
         }),
         cancel: Effect.suspend(() =>
           stopProfileMcpWait === undefined
@@ -359,7 +363,6 @@ export function makeAntigravityAcpAdapterFlavor(
     // Antigravity can leave a prompt open without updates; long tools and approvals pause this.
     promptInactivityTimeout: "15 minutes",
     reportsPerTurnPromptUsage: true,
-    geminiPromptUsage: true,
     ...(profileDirectory === undefined
       ? {}
       : {
