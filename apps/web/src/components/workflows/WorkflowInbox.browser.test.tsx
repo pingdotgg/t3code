@@ -749,6 +749,27 @@ describe("WorkflowInbox selection", () => {
     expect(selectedRow()).toContain("#2 Newer");
   });
 
+  it("shows only the picked run in a pane too narrow for the list beside it", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [
+        { ...run("ship", "Release 1.2"), status: "running" },
+        { ...run("nightly", "Nightly sync"), status: "running" },
+      ],
+      questions: [],
+    };
+    const container = document.createElement("div");
+    container.style.width = "460px";
+    await using screen = await render(<QueueWithPane scope="all" deepLink="ship" />, {
+      container,
+    });
+
+    await expect.element(screen.getByText("Run detail Release 1.2")).toBeVisible();
+    await expect.element(screen.getByRole("listbox", { name: "Runs" })).not.toBeInTheDocument();
+  });
+
   it("shows the run a link names as itself, says so when there is none, and opens it when narrow", async () => {
     setup();
     state.snapshot = {
