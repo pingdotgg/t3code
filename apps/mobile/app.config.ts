@@ -2,6 +2,7 @@ import type { ExpoConfig } from "expo/config";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { MOBILE_IDENTITY } from "../../scripts/mtalk/mobile-identity.ts";
 
 type AppVariant = "development" | "preview" | "production";
 
@@ -73,24 +74,24 @@ const RELEASE_ASSETS = {
 
 const VARIANT_CONFIG = {
   development: {
-    appName: "mTalk Dev",
-    scheme: "mtalk-dev",
-    iosBundleIdentifier: "com.markwai.mtalk.dev",
-    androidPackage: "com.markwai.mtalk.dev",
+    appName: MOBILE_IDENTITY.development.appName,
+    scheme: MOBILE_IDENTITY.development.scheme,
+    iosBundleIdentifier: MOBILE_IDENTITY.development.bundleId,
+    androidPackage: MOBILE_IDENTITY.development.bundleId,
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
-    appName: "mTalk Preview",
-    scheme: "mtalk-preview",
-    iosBundleIdentifier: "com.markwai.mtalk.preview",
-    androidPackage: "com.markwai.mtalk.preview",
+    appName: MOBILE_IDENTITY.preview.appName,
+    scheme: MOBILE_IDENTITY.preview.scheme,
+    iosBundleIdentifier: MOBILE_IDENTITY.preview.bundleId,
+    androidPackage: MOBILE_IDENTITY.preview.bundleId,
     assets: PREVIEW_ASSETS,
   },
   production: {
-    appName: "mTalk",
-    scheme: "mtalk",
-    iosBundleIdentifier: "com.markwai.mtalk",
-    androidPackage: "com.markwai.mtalk",
+    appName: MOBILE_IDENTITY.production.appName,
+    scheme: MOBILE_IDENTITY.production.scheme,
+    iosBundleIdentifier: MOBILE_IDENTITY.production.bundleId,
+    androidPackage: MOBILE_IDENTITY.production.bundleId,
     assets: RELEASE_ASSETS,
   },
 } as const;

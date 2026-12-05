@@ -58,14 +58,14 @@ const IDENTITY_CHECKS: ReadonlyArray<{
     label: "Desktop DEFAULT_DESKTOP_BACKEND_PORT must be 4773",
   },
   {
-    file: "apps/mobile/app.config.ts",
-    mustContain: /iosBundleIdentifier:\s*"com\.markwai\.mtalk"/,
-    label: "Mobile production iOS bundle ID must be com.markwai.mtalk",
+    file: "scripts/mtalk/mobile-identity.ts",
+    mustContain: /production: identity\("mTalk", "mtalk", "com\.markwai\.mtalk"\)/,
+    label: "Mobile production app must be mTalk, scheme mtalk, bundle ID com.markwai.mtalk",
   },
   {
     file: "apps/mobile/app.config.ts",
-    mustContain: /scheme:\s*"mtalk"/,
-    label: "Mobile URL scheme must be mtalk",
+    mustContain: /iosBundleIdentifier: MOBILE_IDENTITY\.production\.bundleId/,
+    label: "Mobile app config must take its identity from scripts/mtalk/mobile-identity.ts",
   },
   {
     file: "apps/desktop/package.json",
@@ -221,6 +221,30 @@ export function checkInvariants(rootDir: string = REPO_ROOT): ReadonlyArray<Viol
         rule: "upstream-brand",
         file: rel,
         detail: `Says "T3 Code" ${count} time(s); it should say mTalk`,
+      });
+    }
+  }
+
+  // Tooling that builds, installs or opens the mobile app must read scripts/mtalk/mobile-identity.ts.
+  // Upstream hardcodes its own app in these files, and a merge brings that back.
+  const upstreamMobileIdentity =
+    /com\.t3tools\.t3code(?:\.dev|\.preview)?["`]|t3code(?:-dev|-preview)?:\/\/|["`/]T3Code(?:Dev)?[."`]|"t3code-dev"/;
+  const toolingFiles = tracked.filter(
+    (f) =>
+      ((f.startsWith("scripts/") && !f.startsWith("scripts/mtalk/")) ||
+        f.startsWith(".agents/skills/test-t3-mobile/")) &&
+      /\.(?:ts|sh|md)$/.test(f) &&
+      !f.startsWith("scripts/build-desktop-artifact"),
+  );
+  for (const rel of toolingFiles) {
+    const full = NodePath.join(rootDir, rel);
+    if (!NodeFS.existsSync(full)) continue;
+    const match = upstreamMobileIdentity.exec(NodeFS.readFileSync(full, "utf8"));
+    if (match) {
+      violations.push({
+        rule: "upstream-mobile-identity",
+        file: rel,
+        detail: `Names upstream's mobile app (${match[0]}); read scripts/mtalk/mobile-identity.ts instead`,
       });
     }
   }

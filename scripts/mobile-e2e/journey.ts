@@ -16,6 +16,7 @@ import {
 } from "./checks.ts";
 import { BUNDLE_ID, delay, type Device } from "./device.ts";
 import { lagCheck } from "./video.ts";
+import { DEV_CLIENT } from "../mtalk/mobile-identity.ts";
 
 export interface StepResult {
   readonly name: string;
@@ -143,7 +144,7 @@ export async function runJourney(
   let threads: Snapshot | null = null;
   for (let attempt = 1; attempt <= 2 && !threads; attempt++) {
     const pairing = new URLSearchParams({ pairingUrl: await pair(), autoConnect: "1" });
-    await device.openUrl(`t3code-dev://connections/new?${pairing}`);
+    await device.openUrl(`${DEV_CLIENT.scheme}://connections/new?${pairing}`);
     threads = await settle(
       (snapshot) => threadRow(snapshot) !== undefined,
       "the paired thread list",

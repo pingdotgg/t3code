@@ -35,16 +35,19 @@ if [[ -z "$pairing_url" ]]; then
   exit 1
 fi
 
-deep_link="$(PAIRING_URL="$pairing_url" node - <<'NODE'
+app_id="$(node -e 'import("./scripts/mtalk/mobile-identity.ts").then((m) => process.stdout.write(m.DEV_CLIENT.bundleId))')"
+app_scheme="$(node -e 'import("./scripts/mtalk/mobile-identity.ts").then((m) => process.stdout.write(m.DEV_CLIENT.scheme))')"
+
+deep_link="$(PAIRING_URL="$pairing_url" APP_SCHEME="$app_scheme" node - <<'NODE'
 const query = new URLSearchParams({
   pairingUrl: process.env.PAIRING_URL,
   autoConnect: "1",
 });
-process.stdout.write(`t3code-dev://connections/new?${query}`);
+process.stdout.write(`${process.env.APP_SCHEME}://connections/new?${query}`);
 NODE
 )"
 
-if ! "$agent_device_command" open com.t3tools.t3code.dev "$deep_link" "$@" \
+if ! "$agent_device_command" open "$app_id" "$deep_link" "$@" \
   >/dev/null 2>&1; then
   echo "AgentDevice could not open the pairing route. Check the Device panel and retry with a fresh credential." >&2
   exit 1

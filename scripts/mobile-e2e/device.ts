@@ -7,8 +7,9 @@ import * as Schema from "effect/Schema";
 
 import type { Snapshot } from "./checks.ts";
 import type { Pose } from "./poses.ts";
+import { DEV_CLIENT } from "../mtalk/mobile-identity.ts";
 
-export const BUNDLE_ID = "com.t3tools.t3code.dev";
+export const BUNDLE_ID = DEV_CLIENT.bundleId;
 
 export interface RunResult {
   readonly code: number;
@@ -181,7 +182,7 @@ export class Device {
       [
         "open",
         BUNDLE_ID,
-        `t3code-dev://expo-development-client/?url=${url}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`,
+        `${DEV_CLIENT.scheme}://expo-development-client/?url=${url}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`,
         // A real keyboard, so the layout under it is what people see.
         ...(this.pose.platform === "android" ? ["--no-test-ime"] : []),
       ],

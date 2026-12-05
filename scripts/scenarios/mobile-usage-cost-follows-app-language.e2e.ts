@@ -7,6 +7,7 @@ import * as Path from "effect/Path";
 
 import { MOBILE, MOBILE_T3_HOME } from "../e2e.config.ts";
 import { IOS, test } from "./t3-mobile.ts";
+import { DEV_CLIENT } from "../mtalk/mobile-identity.ts";
 import { rpcClient, runPromise } from "./t3.ts";
 
 test("Mobile Usage formats costs in German", IOS, async ({ t3, app, screen, device }) => {
@@ -61,11 +62,13 @@ test("Mobile Usage formats costs in German", IOS, async ({ t3, app, screen, devi
   await app.clearState().catch(() => {});
   await t3.open();
   await screen.getByText("demo", { exact: false }).first().waitFor({ timeout: 120_000 });
-  await device.openLink("t3code-dev://settings/language", { app: "com.t3tools.t3code.dev" });
+  await device.openLink(`${DEV_CLIENT.scheme}://settings/language`, { app: DEV_CLIENT.bundleId });
   await device.alert("accept").catch(() => {});
   await screen.getByLabel("Deutsch", { exact: true }).tap();
   await screen.getByText("Sprache", { exact: true }).first().waitFor();
-  await device.openLink("t3code-dev://settings/usage?tab=usage", { app: "com.t3tools.t3code.dev" });
+  await device.openLink(`${DEV_CLIENT.scheme}://settings/usage?tab=usage`, {
+    app: DEV_CLIENT.bundleId,
+  });
   await device.alert("accept").catch(() => {});
   const cost = screen.getByText(/^(?:\$0\.02|0,02\s?\$)\*$/);
   await cost.waitFor();
