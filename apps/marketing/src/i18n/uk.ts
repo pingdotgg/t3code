@@ -6,8 +6,9 @@ export const uk: Messages = {
     defaultTitle: "T3 Code",
     defaultDescription: "T3 Code. Відкрита панель керування для агентів програмування.",
     socialImageAlt:
-      "T3 Code: відкрита панель керування для агентів програмування, з Claude Code, Codex, OpenCode, Grok Build та Antigravity.",
+      "T3 Code: відкрита панель керування для агентів програмування, з Claude Code, Codex, OpenCode, Grok Build, Muse Code та Antigravity.",
     homeLabel: "Головна сторінка T3 Code",
+    docs: "Документація",
     download: "Завантажити",
     starsLabel: "Поставити зірку T3 Code на GitHub, зірок: {stars}",
     githubStars: "Зірок на GitHub: {stars}",
@@ -24,7 +25,7 @@ export const uk: Messages = {
     description: "T3 Code. Відкрита панель керування для агентів програмування.",
     heroTitle: ["Відкрита", "панель керування", "для агентів програмування."],
     heroSub:
-      "Керуйте Claude Code, Codex, Antigravity, OpenCode, Grok Build з одного місця. Використовуйте власну підписку. Форкніть усе.",
+      "Керуйте Claude Code, Codex, Antigravity, OpenCode, Grok Build і Muse Code з одного місця. Використовуйте власну підписку. Форкніть усе.",
     downloadForMac: "Завантажити для macOS",
     downloadForWindows: "Завантажити для Windows",
     downloadForLinux: "Завантажити для Linux",
@@ -39,7 +40,7 @@ export const uk: Messages = {
     readPost: "Прочитати допис {handle} в X",
     harnessTitle: "Ваша власна підписка",
     harnessBody:
-      "T3 Code не перепродує токени. Підключіть Claude Code, Codex, Antigravity, OpenCode або Grok Build з облікових даних, які у вас уже є. Ми ними керуємо, а ваш тариф лишається вашим.",
+      "T3 Code не перепродує токени. Підключіть Claude Code, Codex, Antigravity, OpenCode, Grok Build або Muse Code з облікових даних, які у вас уже є. Ми ними керуємо, а ваш тариф лишається вашим.",
     googleSignIn: "Вхід через Google",
     harnessPoints: [
       "Жодного перепродажу ключів. Жодних обмежень квоти.",
