@@ -70,10 +70,7 @@ export const readVibeUsage = Effect.fn("VibeUsage.read")(function* (
       { concurrency: 4 },
     );
     records.push(...pageRecords.filter((record) => record !== undefined));
-    if (
-      page.items.some((session) => session.updatedAt !== undefined && session.updatedAt < sinceMs)
-    )
-      break;
+    // Vibe ranks sessions by bumpedAt, while usage is attributed to updatedAt.
     cursor = page.nextCursor ?? null;
     if (cursor !== null) {
       if (cursors.has(cursor)) {

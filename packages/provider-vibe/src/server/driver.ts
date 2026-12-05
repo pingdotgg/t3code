@@ -253,6 +253,10 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       snapshot: {
         ...snapshot,
         refreshUsage: Effect.gen(function* () {
+          if ((yield* snapshot.getSnapshot).auth.status === "unauthenticated") {
+            yield* snapshot.refresh;
+            return;
+          }
           yield* snapshot.refreshUsage!;
           const sample = yield* Ref.get(account);
           if (sample?.auth.status !== "unauthenticated") return;

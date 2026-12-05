@@ -15,6 +15,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -507,8 +508,33 @@ export const layer: Layer.Layer<
                     yield* Effect.gen(function* () {
                       const now = yield* DateTime.now;
                       const id = yield* ids.allocate.event({ threadId: input.threadId });
+                      const steerItemId = ids.derive.userTurnItem({ messageId: message.id });
+                      const steerItem = yield* projections.getTurnItem({
+                        threadId: input.threadId,
+                        itemId: steerItemId,
+                      });
                       yield* eventSink.write({
                         events: [
+                          ...(steerItem?.type === "user_message" &&
+                          steerItem.runId === run.id &&
+                          steerItem.status === "pending"
+                            ? [
+                                {
+                                  id: yield* ids.allocate.event({ threadId: input.threadId }),
+                                  type: "turn-item.updated" as const,
+                                  threadId: input.threadId,
+                                  runId: run.id,
+                                  providerInstanceId: loaded.providerThread.providerInstanceId,
+                                  occurredAt: now,
+                                  payload: {
+                                    ...steerItem,
+                                    status: "completed" as const,
+                                    completedAt: now,
+                                    updatedAt: now,
+                                  },
+                                },
+                              ]
+                            : []),
                           {
                             id,
                             type: "turn-item.updated",
@@ -527,7 +553,7 @@ export const layer: Layer.Layer<
                               providerThreadId: input.providerThreadId,
                               providerTurnId: input.providerTurnId,
                               nativeItemRef: null,
-                              parentItemId: ids.derive.userTurnItem({ messageId: message.id }),
+                              parentItemId: steerItemId,
                               ordinal: 0,
                               type: "system_notice",
                               status: "completed",
@@ -542,6 +568,8 @@ export const layer: Layer.Layer<
                         ],
                       });
                     }).pipe(
+                      Effect.catchDefect((defect) => Effect.fail(defect)),
+                      Effect.retry({ times: 3, schedule: Schedule.spaced("100 millis") }),
                       Effect.catch((error) =>
                         Effect.logWarning("Could not record unconfirmed steer delivery", { error }),
                       ),

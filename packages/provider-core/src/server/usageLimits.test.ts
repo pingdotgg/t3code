@@ -110,6 +110,9 @@ describe("resolveUsageLimitsAfterProbe", () => {
       denied,
     );
     expect(resolveUsageLimitsAfterProbe({ published: denied, probed: newer })).toBe(newer);
+    const olderDenial = { ...denied, checkedAt };
+    expect(resolveUsageLimitsAfterProbe({ published: live, probed: olderDenial })).toBe(live);
+    expect(resolveUsageLimitsAfterProbe({ published: live, probed: denied })).toBe(denied);
   });
 
   it("keeps the last good windows through a failed probe but not an unsupported one", () => {

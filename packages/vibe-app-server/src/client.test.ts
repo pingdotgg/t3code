@@ -123,7 +123,7 @@ describe("VibeAppServerClient over in-memory stdio", () => {
           const malformed = yield* Effect.forkScoped(Effect.result(client.request("malformed")));
           const first = VibeProtocol.parseJsonRpcLine(yield* Queue.take(output));
           if (!first || !VibeProtocol.isJsonRpcRequest(first)) throw new Error("Missing request");
-          yield* serverLine(input, { jsonrpc: "2.0", id: first.id, error: null });
+          yield* serverLine(input, { jsonrpc: "2.0", id: first.id });
           expect(yield* Fiber.join(malformed)).toMatchObject({
             failure: { _tag: "VibeAppServerProtocolError" },
           });
@@ -132,8 +132,8 @@ describe("VibeAppServerClient over in-memory stdio", () => {
           const second = VibeProtocol.parseJsonRpcLine(yield* Queue.take(output));
           if (!second || !VibeProtocol.isJsonRpcRequest(second)) throw new Error("Missing request");
           yield* Queue.offer(input, encoder.encode("not json\n"));
-          yield* serverLine(input, { jsonrpc: "2.0", id: second.id, result: { ok: true } });
-          expect(yield* Fiber.join(healthy)).toEqual({ ok: true });
+          yield* serverLine(input, { jsonrpc: "2.0", id: second.id, result: null });
+          expect(yield* Fiber.join(healthy)).toBeNull();
 
           const pending = yield* Effect.forkScoped(Effect.result(client.request("pending")));
           yield* Queue.take(output);

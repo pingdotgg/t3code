@@ -125,6 +125,15 @@ export function resolveUsageLimitsAfterProbe(input: {
   ) {
     return published;
   }
+  if (
+    probed?.needsUsageAccess &&
+    !input.accountChanged &&
+    published &&
+    !published.unavailable &&
+    Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
+  ) {
+    return published;
+  }
   if (input.accountChanged || probed?.needsUsageAccess) return probed;
   if (probed?.unavailable?.reason === "probeFailed" && published && !published.unavailable) {
     return published;

@@ -1691,17 +1691,18 @@ it.effect.each(declinedSteerTimings)(
             (item) => item.type === "user_message" && item.messageId === messageId,
           );
           assert.isDefined(steerItem);
+          assert.equal(steerItem.status, "completed");
           assert.include(
             pending.turnItems.find((item) => item.title === "Steer delivery not confirmed"),
             {
               type: "system_notice",
               runId: first.runId,
-              parentItemId: steerItem?.id,
+              parentItemId: steerItem.id,
             },
           );
           assert.deepEqual(
-            effects.map((effect) => [effect.status, effect.attemptCount]),
-            [["failed", 1]],
+            effects.map((effect) => [effect.status, effect.attemptCount, effect.lastError]),
+            [["failed", 1, EffectOutbox.UNCONFIRMED_STEER_DELIVERY]],
           );
           return;
         }

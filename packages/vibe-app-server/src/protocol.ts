@@ -90,7 +90,7 @@ const isRequestError = Schema.is(VibeError.VibeAppServerRequestError);
 const rpcVersion = Schema.Literal("2.0");
 const rpcId = Schema.Union([Schema.Number, Schema.String]);
 const isRpcId = Schema.is(rpcId);
-const decodeRpcMessage = Schema.decodeUnknownOption(
+const decodeRpcMessageSchema = Schema.decodeUnknownOption(
   Schema.Union([
     Schema.Struct({
       jsonrpc: rpcVersion,
@@ -122,6 +122,15 @@ const decodeRpcMessage = Schema.decodeUnknownOption(
     }),
   ]),
 );
+
+const decodeRpcMessage = (raw: Record<string, unknown> | undefined) =>
+  raw &&
+  isRpcId(raw["id"]) &&
+  !Object.hasOwn(raw, "method") &&
+  !Object.hasOwn(raw, "result") &&
+  !Object.hasOwn(raw, "error")
+    ? Option.none()
+    : decodeRpcMessageSchema(raw);
 
 function parseLine(line: string): Record<string, unknown> | undefined {
   const trimmed = line.trim();

@@ -897,13 +897,16 @@ export const layerWithOptions = (
       const terminalizeClaim = (
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
+        reason?: string,
       ) => {
         if (Cause.hasInterruptsOnly(cause)) return Effect.void;
         return outbox
           .fail({
             effectId: effect.id,
             workerId,
-            error: `Worker failed to settle a process-bound effect after execution started: ${Cause.pretty(cause)}`,
+            error:
+              reason ??
+              `Worker failed to settle a process-bound effect after execution started: ${Cause.pretty(cause)}`,
           })
           .pipe(
             retryWhileLocked,
@@ -1019,6 +1022,7 @@ export const layerWithOptions = (
                 ({ cause }) => isProviderTurnControlError(cause) && cause.outcomeUnknown === true,
               ),
             );
+          const failureReason = uncertainSteer ? EffectOutbox.UNCONFIRMED_STEER_DELIVERY : error;
           yield* Effect.logWarning("Orchestration effect execution failed", {
             effectId: effect.id,
             effectType: effect.request.type,
@@ -1034,8 +1038,12 @@ export const layerWithOptions = (
                 (effect.attemptCount >= maxAttempts &&
                   (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause)))
               ? yield* outbox
-                  .fail({ effectId: effect.id, workerId, error })
-                  .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
+                  .fail({ effectId: effect.id, workerId, error: failureReason })
+                  .pipe(
+                    Effect.onError((cause) =>
+                      terminalizeClaim(effect, cause, uncertainSteer ? failureReason : undefined),
+                    ),
+                  )
               : yield* outbox
                   .retry({
                     effectId: effect.id,

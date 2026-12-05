@@ -38,6 +38,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
@@ -533,6 +534,12 @@ export class ProviderAdapterProtocolError extends Schema.TaggedError<ProviderAda
     return `${this.driver} provider protocol error: ${this.detail}.`;
   }
 }
+
+const isProtocolError = Schema.is(ProviderAdapterProtocolError);
+
+export const isProviderRequestOutcomeUnknown = (error: unknown): boolean =>
+  (isProtocolError(error) && error.outcomeUnknown === true) ||
+  (Predicate.hasProperty(error, "cause") && isProviderRequestOutcomeUnknown(error.cause));
 
 export class ProviderAdapterSessionStoppedError extends Schema.TaggedError<ProviderAdapterSessionStoppedError>()(
   "ProviderAdapterSessionStoppedError",
