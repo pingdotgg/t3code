@@ -1,10 +1,11 @@
-import { describe, expect, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { cursorUsageResponseToLimits, readCursorUsageLimits } from "./usageLimits.ts";
 
-describe("Cursor usage limits", () => {
+it.layer(NodeCrypto.layer)("Cursor usage limits", (it) => {
   const checkedAt = "2026-09-16T00:00:00.000Z";
 
   it("uses the advertised percentages and billing-cycle reset", () => {
@@ -154,7 +155,13 @@ describe("Cursor usage limits", () => {
     }),
   );
 
-  it.effect("exchanges an API key to read its account limits", () =>
+  it.effect.each([
+    {
+      accessToken: `header.${Buffer.from(JSON.stringify({ sub: "cursor-account-1" })).toString("base64url")}.signature`,
+      fingerprint: "account:02eaf728cf40670f64c4c5b880d6ff2b566ada92ce1ca92556ad4d5816ff269b",
+    },
+    { accessToken: "opaque-token", fingerprint: undefined },
+  ])("exchanges an API key to read its account limits (%s)", ({ accessToken, fingerprint }) =>
     Effect.gen(function* () {
       const requests: Array<readonly [string, string | undefined]> = [];
       const limits = yield* readCursorUsageLimits(
@@ -170,7 +177,7 @@ describe("Cursor usage limits", () => {
                 request,
                 Response.json(
                   request.url.endsWith("/auth/exchange_user_api_key")
-                    ? { accessToken: "api-key-access-token" }
+                    ? { accessToken }
                     : { planUsage: { totalPercentUsed: 37 } },
                 ),
               ),
@@ -182,10 +189,11 @@ describe("Cursor usage limits", () => {
         ["https://api2.cursor.sh/auth/exchange_user_api_key", "Bearer api-key"],
         [
           "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage",
-          "Bearer api-key-access-token",
+          `Bearer ${accessToken}`,
         ],
       ]);
       expect(limits.windows[0]?.usedPercent).toBe(37);
+      expect(limits.credentialFingerprint).toBe(fingerprint);
     }),
   );
 
