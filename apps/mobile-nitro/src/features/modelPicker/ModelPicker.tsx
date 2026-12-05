@@ -82,7 +82,6 @@ export type DraftModelPickerTarget = {
 };
 type PickerTarget = ThreadRef | DraftModelPickerTarget;
 type Rail = "favorites" | string;
-type Filters = { readonly favoritesOnly: boolean; readonly showLegacy: boolean };
 
 function isDraftTarget(target: PickerTarget | null): target is DraftModelPickerTarget {
   return target !== null && "kind" in target && target.kind === "draft";
@@ -99,12 +98,11 @@ export const RUNTIME_MODE_CHOICES: ReadonlyArray<{
   { mode: "full-access", label: msg("Full access") },
 ];
 
-// The picker is one native sheet, reused: these say which thread or draft it edits and how it filters.
+// The picker is one native sheet, reused: these say which thread or draft it edits and what it shows.
 const targetAtom = Atom.make<PickerTarget | null>(null).pipe(Atom.keepAlive);
 const queryAtom = Atom.make("").pipe(Atom.keepAlive);
-const filtersAtom = Atom.make<Filters>({ favoritesOnly: false, showLegacy: false }).pipe(
-  Atom.keepAlive,
-);
+/** The providers whose older models "Show more" has revealed, until the sheet opens again. */
+const expandedLegacyAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
 const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
 
 /** The thread's model and permissions as the next message uses them: the composer's picks first. */
@@ -193,6 +191,10 @@ type MainRowMap = {
     readonly favorite: boolean;
     readonly showProvider: boolean;
   };
+  legacyToggle: {
+    readonly providerKey: string;
+    readonly expanded: boolean;
+  };
   empty: {
     readonly message: string;
   };
@@ -204,6 +206,7 @@ type MainRowMap = {
 type PickerActions = {
   readonly selectRail: (id: Rail) => void;
   readonly selectModel: (option: ModelOption) => void;
+  readonly toggleLegacy: (providerKey: string) => void;
   readonly toggleFavorite: (option: ModelOption) => void;
   readonly setOption: (id: string, value: string | boolean) => void;
   readonly setRuntimeMode: (mode: RuntimeMode) => void;
@@ -357,6 +360,28 @@ function ModelRowView(props: MainRowMap["model"]) {
             color={props.favorite ? theme.warning : theme.tertiary}
           />
         </Pressable>
+      </Pressable>
+    </View>
+  );
+}
+
+/** The web picker's "Show more" row: plain muted text in line with the model names. */
+function LegacyToggleView(props: MainRowMap["legacyToggle"]) {
+  const theme = useTheme();
+  const m = useMessages();
+  const actions = useContext(ActionsContext);
+  return (
+    <View layout={{ paddingLeft: 8, paddingRight: 8, paddingBottom: 2 }}>
+      <Pressable
+        onPress={() => actions?.current.toggleLegacy(props.providerKey)}
+        layout={{ justifyContent: "center", paddingLeft: 12, paddingRight: 12, minHeight: 44 }}
+        style={{ cornerRadius: 12, cornerCurve: "continuous" }}
+      >
+        <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
+          {props.expanded
+            ? m(msg({ context: "collapses the list of older models" })`Show less`)
+            : m(msg({ context: "expands the list of older models" })`Show more`)}
+        </Text>
       </Pressable>
     </View>
   );
@@ -555,6 +580,7 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
 const mainRenderers: ListRenderers<MainRowMap> = {
   header: ({ item }) => <SectionHeaderView {...item.data} />,
   model: ({ item }) => <ModelRowView {...item.data} />,
+  legacyToggle: ({ item }) => <LegacyToggleView {...item.data} />,
   empty: ({ item }) => <EmptyView message={item.data.message} />,
   options: () => <ListOptionsView />,
 };
@@ -580,7 +606,7 @@ function ModelPickerContent() {
   const sheetSize = useViewControllerSize(useRootContext());
   const target = useAtomValue(targetAtom);
   const query = useAtomValue(queryAtom);
-  const filters = useAtomValue(filtersAtom);
+  const expandedLegacy = useAtomValue(expandedLegacyAtom);
   const railChoice = useAtomValue(railAtom);
   const threadTarget = isDraftTarget(target) ? null : target;
   const draftTarget = isDraftTarget(target) ? target : null;
@@ -625,15 +651,17 @@ function ModelPickerContent() {
       searching ||
       (rail === "favorites" ? favoriteKeys.has(option.key) : option.providerKey === rail),
   );
-  const filtered = inRail.filter(
-    (option) =>
-      (!filters.favoritesOnly || favoriteKeys.has(option.key)) &&
-      (filters.showLegacy ||
-        searching ||
-        !option.isLegacy ||
-        option.key === current?.key ||
-        favoriteKeys.has(option.key)),
-  );
+  // As on web, a provider lists its older models last, behind "Show more"; a favorite is never
+  // older, the selected model always shows, and search and Favorites stay flat.
+  const isOlder = (option: ModelOption) =>
+    !searching && option.isLegacy && !favoriteKeys.has(option.key);
+  const older = inRail.filter(isOlder);
+  const legacyExpanded = expandedLegacy.has(rail);
+  const hasFoldedModels = older.some((option) => option.key !== current?.key);
+  const filtered = [
+    ...inRail.filter((option) => !isOlder(option)),
+    ...older.filter((option) => legacyExpanded || option.key === current?.key),
+  ];
   const visible = searching
     ? rankModelPickerSearch(filtered, query, (option) => ({
         driverKind: option.driver,
@@ -657,6 +685,7 @@ function ModelPickerContent() {
   const actionsRef = useRef<PickerActions>({
     selectRail: () => {},
     selectModel: () => {},
+    toggleLegacy: () => {},
     toggleFavorite: () => {},
     setOption: () => {},
     setRuntimeMode: () => {},
@@ -675,6 +704,11 @@ function ModelPickerContent() {
         }
         // The same model keeps its options; another model starts from its own defaults.
         selectThreadModel(target, nextSelection);
+      },
+      toggleLegacy: (providerKey) => {
+        const next = new Set(appAtomRegistry.get(expandedLegacyAtom));
+        if (!next.delete(providerKey)) next.add(providerKey);
+        appAtomRegistry.set(expandedLegacyAtom, next);
       },
       toggleFavorite: (option) => {
         const settings = config?.settings;
@@ -744,6 +778,9 @@ function ModelPickerContent() {
           left.data.selected === right.data.selected &&
           left.data.favorite === right.data.favorite &&
           left.data.showProvider === right.data.showProvider,
+        legacyToggle: (left, right) =>
+          left.data.providerKey === right.data.providerKey &&
+          left.data.expanded === right.data.expanded,
         empty: (left, right) => left.data.message === right.data.message,
         options: (left, right) => left.data.signature === right.data.signature,
       },
@@ -800,6 +837,11 @@ function ModelPickerContent() {
   const mainItems: Array<
     | { readonly type: "header"; readonly key: string; readonly data: MainRowMap["header"] }
     | { readonly type: "model"; readonly key: string; readonly data: MainRowMap["model"] }
+    | {
+        readonly type: "legacyToggle";
+        readonly key: string;
+        readonly data: MainRowMap["legacyToggle"];
+      }
     | { readonly type: "empty"; readonly key: string; readonly data: MainRowMap["empty"] }
     | { readonly type: "options"; readonly key: string; readonly data: MainRowMap["options"] }
   > = [];
@@ -828,7 +870,7 @@ function ModelPickerContent() {
     }
   }
 
-  if (visible.length === 0) {
+  if (visible.length === 0 && !hasFoldedModels) {
     mainItems.push({
       type: "empty",
       key: "empty",
@@ -851,6 +893,13 @@ function ModelPickerContent() {
           favorite: favoriteKeys.has(option.key),
           showProvider: showProviderOnRow,
         },
+      });
+    }
+    if (hasFoldedModels) {
+      mainItems.push({
+        type: "legacyToggle",
+        key: `legacyToggle:${rail}`,
+        data: { providerKey: rail, expanded: legacyExpanded },
       });
     }
   }
@@ -977,15 +1026,11 @@ let native: T3UIKit | undefined;
 const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
 
-const filterItems = (filters: Filters) => [
-  { id: "favoritesOnly", title: mNow(msg("Favorites only")), on: filters.favoritesOnly },
-  { id: "showLegacy", title: mNow(msg("Show legacy models")), on: filters.showLegacy },
-];
-
 function presentModelSheet(target: PickerTarget): void {
   appAtomRegistry.set(targetAtom, target);
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
+  appAtomRegistry.set(expandedLegacyAtom, new Set<string>());
   if (sheet === undefined) {
     sheet = new ViewController();
     renderRoot(
@@ -999,13 +1044,7 @@ function presentModelSheet(target: PickerTarget): void {
     sheet,
     mNow(msg("Model")),
     mNow(msg("Find a model")),
-    filterItems(appAtomRegistry.get(filtersAtom)),
     (text) => appAtomRegistry.set(queryAtom, text),
-    (id, on) => {
-      const next = { ...appAtomRegistry.get(filtersAtom), [id]: on };
-      appAtomRegistry.set(filtersAtom, next);
-      uikit().setSheetFilters(filterItems(next));
-    },
     () => appAtomRegistry.set(queryAtom, ""),
   );
 }
