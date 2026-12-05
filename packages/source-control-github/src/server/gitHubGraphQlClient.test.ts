@@ -146,18 +146,53 @@ describe("GitHubGraphQlAuth", () => {
     },
   );
 
-  it.effect("pauses the host on a RATE_LIMITED answer sent with HTTP 200", () => {
+  it.effect("pauses only the GraphQL quota on a RATE_LIMITED answer sent with HTTP 200", () => {
     const reset = Math.floor(NOW / 1000) + 600;
     const { layer, requests } = harness(() =>
       json(
         { data: null, errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }] },
-        { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) } },
+        {
+          headers: {
+            "x-ratelimit-resource": "graphql",
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": String(reset),
+          },
+        },
       ),
     );
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       const first = yield* Effect.flip(readStats("github.com"));
       expect(first).toMatchObject({ _tag: "GitHubApiRateLimitError", retryAt: reset * 1000 });
+      const api = yield* GitHubRest.GitHubRest;
+      yield* api.rest({ host: "github.com", operation: "stack", path: "repos/acme/web/stacks" });
+      expect(requests).toHaveLength(2);
+      expect(yield* Effect.flip(readStats("github.com"))).toMatchObject({
+        _tag: "SourceControlRateLimitPausedError",
+      });
+      expect(requests).toHaveLength(2);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("pauses the host on a secondary limit that still names its quota", () => {
+    const { layer, requests } = harness(() =>
+      json(
+        { message: "You have exceeded a secondary rate limit." },
+        {
+          status: 403,
+          headers: {
+            "retry-after": "60",
+            "x-ratelimit-resource": "graphql",
+            "x-ratelimit-remaining": "4000",
+          },
+        },
+      ),
+    );
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const first = yield* Effect.flip(readStats("github.com"));
+      expect(first).toMatchObject({ _tag: "GitHubApiRateLimitError", retryAt: NOW + 60_000 });
+      expect(first).not.toHaveProperty("resource");
       const api = yield* GitHubRest.GitHubRest;
       const rest = yield* Effect.flip(
         api.rest({ host: "github.com", operation: "stack", path: "repos/acme/web/stacks" }),

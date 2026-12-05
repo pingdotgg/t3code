@@ -539,8 +539,10 @@ function withRateLimitBackoff(
             effect.pipe(
               Effect.provideService(SourceControlRateLimit.Interactive, allowPaused),
               Effect.tap(() => limits.recordSuccess({ ...key, lease })),
+              // A resource-scoped limit is already paused where its quota is spent; a host-wide
+              // pause here would also block the host's other quotas.
               Effect.tapError((error) =>
-                error.reason === "rate-limited"
+                error.reason === "rate-limited" && error.resource === undefined
                   ? limits.recordRateLimit({
                       ...key,
                       lease,
@@ -610,6 +612,9 @@ function withRateLimitBackoff(
     ...(api.getChangeRequestChecks === undefined
       ? {}
       : { getChangeRequestChecks: wrap("getChangeRequestChecks", api.getChangeRequestChecks) }),
+    ...(api.getChangeRequestHead === undefined
+      ? {}
+      : { getChangeRequestHead: wrap("getChangeRequestHead", api.getChangeRequestHead) }),
     ...(api.getChangeRequestSummary === undefined
       ? {}
       : {
@@ -2444,28 +2449,28 @@ export const make = Effect.gen(function* () {
     operation: string,
   ): Effect.Effect<string | undefined, PullRequestError> => {
     const expected = input.expectedHeadSha;
-    return expected === undefined
-      ? Effect.undefined
-      : project.api
-          .getChangeRequest({
-            cwd: project.project.workspaceRoot,
-            repository: project.repository,
-            host: project.host,
-            number: input.number,
-          })
-          .pipe(
-            Effect.mapError(toPullRequestError(operation)),
-            Effect.flatMap((current) =>
-              typeof current.headSha === "string" && isHeadSha(current.headSha, expected)
-                ? Effect.succeed(current.headSha)
-                : Effect.fail(
-                    new PullRequestOperationError({
-                      operation,
-                      detail: `The head is now ${current.headSha ?? "unknown"}, not ${expected}. Review the new commits first.`,
-                    }),
-                  ),
-            ),
-          );
+    if (expected === undefined) return Effect.undefined;
+    const ref = {
+      cwd: project.project.workspaceRoot,
+      repository: project.repository,
+      host: project.host,
+      number: input.number,
+    };
+    const head: Effect.Effect<string | null | undefined, PullRequestProviderError> =
+      project.api.getChangeRequestHead === undefined
+        ? project.api.getChangeRequest(ref).pipe(Effect.map((current) => current.headSha))
+        : project.api.getChangeRequestHead(ref);
+    return head.pipe(
+      Effect.mapError(toPullRequestError(operation)),
+      Effect.filterOrFail(
+        (headSha): headSha is string => typeof headSha === "string" && isHeadSha(headSha, expected),
+        (headSha) =>
+          new PullRequestOperationError({
+            operation,
+            detail: `The head is now ${headSha ?? "unknown"}, not ${expected}. Review the new commits first.`,
+          }),
+      ),
+    );
   };
 
   const comment: PullRequestService["Service"]["comment"] = (input) =>

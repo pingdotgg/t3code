@@ -69,6 +69,7 @@ const make = Effect.gen(function* () {
       return yield* new SourceControlRateLimit.SourceControlRateLimitPausedError({
         provider: SourceControlProviderKind.make("github"),
         host: host.trim().toLowerCase(),
+        resource,
         retryAt: snapshot.resetAtMs,
       });
     },

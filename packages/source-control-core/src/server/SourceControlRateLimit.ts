@@ -29,6 +29,7 @@ export const Interactive = Context.Reference<boolean>(
 interface RateLimitKey {
   readonly provider: SourceControlProviderKind;
   readonly host: string;
+  readonly resource?: string | undefined;
 }
 
 interface RateLimitLease extends RateLimitKey {
@@ -46,6 +47,7 @@ export class SourceControlRateLimitPausedError extends Schema.TaggedError<Source
   {
     provider: SourceControlProviderKindSchema,
     host: Schema.String,
+    resource: Schema.optional(Schema.String),
     retryAt: Schema.Number,
   },
 ) {
@@ -73,7 +75,7 @@ export class SourceControlRateLimit extends Context.Service<
 >()("@t3tools/source-control-core/server/SourceControlRateLimit") {}
 
 function normalizedKey(key: RateLimitKey, scope: string): string {
-  return `${key.provider}\0${key.host.trim().toLowerCase()}\0${scope}`;
+  return `${key.provider}\0${key.host.trim().toLowerCase()}\0${key.resource ?? ""}\0${scope}`;
 }
 
 function fallbackCooldownMs(attempt: number): number {
@@ -109,6 +111,7 @@ export const make = Effect.gen(function* () {
       return yield* new SourceControlRateLimitPausedError({
         provider: input.provider,
         host: input.host.trim().toLowerCase(),
+        ...(input.resource === undefined ? {} : { resource: input.resource }),
         retryAt: entry.retryAt,
       });
     }

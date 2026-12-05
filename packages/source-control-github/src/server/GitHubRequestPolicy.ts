@@ -56,6 +56,7 @@ export class GitHubApiRateLimitError extends Schema.TaggedError<GitHubApiRateLim
   {
     host: Schema.String,
     operation: Schema.String,
+    resource: Schema.optional(Schema.String),
     retryAt: Schema.optionalKey(Schema.Finite),
   },
 ) {
@@ -215,7 +216,7 @@ export interface GitHubRequest {
   readonly timeout?: Duration.Input | undefined;
 }
 
-/** REST/GraphQL share credentials, slots, quota reserves and host-wide pauses. */
+/** REST/GraphQL share credentials, slots, quota reserves and per-quota pauses. */
 export class GitHubRequestPolicy extends Context.Service<
   GitHubRequestPolicy,
   {
@@ -361,13 +362,18 @@ export const make = Effect.gen(function* () {
       "github.operation": input.operation,
     });
     const scope = yield* SourceControlRateLimit.CredentialScope;
-    // A refusal pauses the whole host, whichever quota it spent: the key PullRequestService
-    // records its own backoff under.
-    const key = { provider: SourceControlProviderKind.make("github"), host };
+    // A refusal pauses only the quota it spent, so an exhausted GraphQL quota leaves REST usable.
+    // Any other limit is secondary, which GitHub applies across quotas: it pauses the host.
+    const hostKey = { provider: SourceControlProviderKind.make("github"), host };
+    const key = { ...hostKey, resource: input.resource };
+    const recordSuccess = (leases: { readonly host: number; readonly resource: number }) =>
+      limits
+        .recordSuccess({ ...key, lease: leases.resource })
+        .pipe(Effect.andThen(limits.recordSuccess({ ...hostKey, lease: leases.host })));
 
     // Settlement annotates the request span with status and rate-limit attributes.
     const settle = Effect.fnUntraced(function* (
-      lease: number,
+      leases: { readonly host: number; readonly resource: number },
       answer: GitHubAnswer<A>,
       held: ChosenCredential,
     ) {
@@ -378,17 +384,26 @@ export const make = Effect.gen(function* () {
       });
       switch (answer._tag) {
         case "Ok":
-          yield* limits.recordSuccess({ ...key, lease });
+          yield* recordSuccess(leases);
           return answer.value;
         case "RateLimited": {
           const retryAt = retryAtFrom(answer.headers, yield* Clock.currentTimeMillis);
-          yield* limits.recordRateLimit({ ...key, lease, retryAt });
+          // GitHub sends `x-ratelimit-resource` on every answer, secondary limits included; only
+          // an exhausted quota (remaining 0) is confined to that quota.
+          const resource =
+            answer.headers["x-ratelimit-remaining"] === "0" ? input.resource : undefined;
+          yield* limits.recordRateLimit(
+            resource === undefined
+              ? { ...hostKey, lease: leases.host, retryAt }
+              : { ...key, lease: leases.resource, retryAt },
+          );
           yield* Effect.annotateCurrentSpan({
             "github.rate_limited": true,
             ...(retryAt === undefined ? {} : { "github.retry_at": retryAt }),
           });
           return yield* new GitHubApiRateLimitError({
             ...context,
+            ...(resource === undefined ? {} : { resource }),
             ...(retryAt === undefined ? {} : { retryAt }),
           });
         }
@@ -416,11 +431,15 @@ export const make = Effect.gen(function* () {
       slots
         .withPermit(
           Effect.gen(function* () {
-            const lease = yield* quota
+            const pause = input.allowReserve ? { allowPaused: true } : undefined;
+            const leases = yield* quota
               .admit(host, input.resource, { allowReserve: input.allowReserve })
               .pipe(
                 Effect.andThen(
-                  limits.check(key, input.allowReserve ? { allowPaused: true } : undefined),
+                  Effect.all({
+                    host: limits.check(hostKey, pause),
+                    resource: limits.check(key, pause),
+                  }),
                 ),
                 Effect.tapError((paused) =>
                   Effect.annotateCurrentSpan({
@@ -447,12 +466,12 @@ export const make = Effect.gen(function* () {
               const personal = yield* Effect.option(personalCredential(host));
               if (Option.isSome(personal)) {
                 yield* quota.observe(host, answer.headers);
-                yield* limits.recordSuccess({ ...key, lease });
+                yield* recordSuccess(leases);
                 yield* Effect.annotateCurrentSpan({ "github.app_refused": true });
                 return { _tag: "Retry", with: personal.value } as const;
               }
             }
-            return { _tag: "Done", value: yield* settle(lease, answer, held) } as const;
+            return { _tag: "Done", value: yield* settle(leases, answer, held) } as const;
           }),
         )
         // The rate-limit scope follows the credential, so a pause on one account never blocks another.

@@ -139,9 +139,14 @@ function gitHubProviderFailure(
       return {
         reason: "rate-limited",
         ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
+        ...(error.resource === undefined ? {} : { resource: error.resource }),
       };
     case "SourceControlRateLimitPausedError":
-      return { reason: "rate-limited", retryAt: error.retryAt };
+      return {
+        reason: "rate-limited",
+        retryAt: error.retryAt,
+        ...(error.resource === undefined ? {} : { resource: error.resource }),
+      };
     case "GitHubApiResponseError":
       return {
         reason: GitHubRequestPolicy.isForbiddenResponse(error) ? "forbidden" : "failed",
@@ -663,6 +668,9 @@ export const make = Effect.gen(function* () {
 
     getReviewThreadComments: (input) =>
       cli.getReviewThreadComments(input).pipe(Effect.mapError(fail("getReviewThreadComments"))),
+
+    getChangeRequestHead: (input) =>
+      cli.getPullRequestHead(input).pipe(Effect.mapError(fail("getChangeRequestHead"))),
 
     getViewerPermissions: (input) => {
       const lightAccess = cli
