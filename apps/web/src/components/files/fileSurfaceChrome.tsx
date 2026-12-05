@@ -281,7 +281,7 @@ export function FileSurfaceFailure(props: {
       description={
         props.onLoadAnyway && props.downloadSize ? (
           <>
-            {props.message}
+            <p>{props.message}</p>
             <FilePreviewDownloadSize key={props.downloadSize.src} {...props.downloadSize} />
           </>
         ) : (
