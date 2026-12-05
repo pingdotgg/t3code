@@ -721,6 +721,7 @@ export const layer: Layer.Layer<
       // carried the source thread's history. Delivery skips a session that already holds it, and
       // a later fresh-context run starts without it.
       const isForkHistoryOfRewoundRun = (handoff: OrchestrationV2ContextHandoff) =>
+        run.freshContext !== true &&
         handoff.transferId != null &&
         forkTransferIds.has(handoff.transferId) &&
         projection.runs.some(
