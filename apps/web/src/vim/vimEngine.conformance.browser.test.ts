@@ -168,6 +168,7 @@ function createEditor(place: HTMLElement, options: { value?: string }) {
     panel,
     richText: false,
     parseMarkdown: () => [],
+    vimrc: "",
   });
   const { host } = controller;
   // The suite types text by calling this on the focused element.

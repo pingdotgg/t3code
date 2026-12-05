@@ -26,10 +26,12 @@ vi.mock(import("./state/server"), async (original) => {
 function Composer({
   value,
   richTextEnabled = true,
+  vimrc = "",
   onCommandKeyDown = () => false,
 }: {
   value: string;
   richTextEnabled?: boolean;
+  vimrc?: string;
   onCommandKeyDown?: ComposerPromptEditorProps["onCommandKeyDown"];
 }) {
   const [prompt, setPrompt] = useState({ value, cursor: value.length });
@@ -40,6 +42,7 @@ function Composer({
       cursor={prompt.cursor}
       richTextEnabled={richTextEnabled}
       vimModeEnabled
+      vimrc={vimrc}
       contextRecords={new Map()}
       skills={[]}
       disabled={false}
@@ -157,3 +160,41 @@ it.each([
     expect(screen.value()).toBe(expected);
   },
 );
+
+it("applies a vimrc: a leader mapping, an insert mode escape, and problems by line", async () => {
+  const vimrc = [
+    'let mapleader = " "',
+    "inoremap jk <Esc>",
+    '" a comment',
+    "nnoremap <leader>d dd",
+    "set nosuchoption",
+    "colorscheme desert",
+  ].join("\n");
+  await using screen = await mountVimComposer({ value: "one\ntwo", vimrc });
+  await userEvent.keyboard("!jk");
+  expect(screen.mode()).toBe("normal");
+  expect(screen.value()).toBe("one\ntwo!");
+  await userEvent.keyboard("gg d");
+  expect(screen.value()).toBe("two!");
+  const { applyVimrc } = await import("./vim/vimrc");
+  expect(applyVimrc(vimrc).problems).toEqual([
+    { line: 5, kind: "unknown-option", subject: "nosuchoption" },
+    { line: 6, kind: "unsupported", subject: "colorscheme" },
+  ]);
+});
+
+it("runs : commands and / searches from the prompt line, then returns to the draft", async () => {
+  await using screen = await mountVimComposer({ value: "one two one" });
+  await userEvent.keyboard("{Escape}:s/one/three/g{Enter}");
+  expect(screen.value()).toBe("three two three");
+  expect(document.activeElement).toBe(screen.editor.view.dom);
+  expect(screen.mode()).toBe("normal");
+  await userEvent.keyboard("0/two{Enter}");
+  // The engine highlights matches a moment after the search.
+  await vi.waitFor(() => {
+    const matches = screen.editor.view.dom.querySelectorAll(".composer-vim-search");
+    expect(Array.from(matches, (match) => match.textContent).join("")).toBe("two");
+  });
+  await userEvent.keyboard("x");
+  expect(screen.value()).toBe("three wo three");
+});

@@ -448,7 +448,7 @@ patchedDependencies:
   '@react-native-menu/menu@2.0.0': 931b0e1b5b2ec7329f194d1fa4f4096ac4a92576b5b2f9e6b69d86ac6a8d69e3
   '@react-native/normalize-colors@0.88.1': 0c038b393348a4a113ca2e152d982c76f09f0cf5e46b19383c6232032b1e0928
   '@react-navigation/native-stack@7.21.0': 990d575444c4af2ce8218b3b7a8280fe244c03abbdb32b822a2e862f791dbf42
-  '@replit/codemirror-vim-core@0.1.0': 638478bd5f1e42261165cd4a00bf6bd1ca05c3564fca396cc79e26a3955f116d
+  '@replit/codemirror-vim-core@0.1.0': 4fa0a1391b50b4ef4d7467f1eb3aa42383e1ceb044f0f2e40a0889e04ac5bcc7
   '@vitest/browser@5.1.2': 92f36cbf5b1f90691fa696db358eaaf7be96c34fb051b218348437998005cf36
   '@zip.js/zip.js@2.25.0': 62b608aaa02ac3c9e1307c4980f1544b74574da22b26fbca9c29ef8724a6911d
   app-builder-lib@26.16.1: d903220821135ea7603c2e0c6f317884910f1501a3605050867d1c38148b4dcb
@@ -1415,7 +1415,7 @@ importers:
         version: file:apps/web/deps/pierre-words-0.2.2-t3.9-95a24f16.tgz(@pierre/highlights@0.5.1)(react@19.3.0)
       '@replit/codemirror-vim-core':
         specifier: 0.1.0
-        version: 0.1.0(patch_hash=638478bd5f1e42261165cd4a00bf6bd1ca05c3564fca396cc79e26a3955f116d)
+        version: 0.1.0(patch_hash=4fa0a1391b50b4ef4d7467f1eb3aa42383e1ceb044f0f2e40a0889e04ac5bcc7)
       '@t3tools/client-runtime':
         specifier: workspace:*
         version: link:../../packages/client-runtime
@@ -19373,7 +19373,7 @@ snapshots:
     dependencies:
       '@redis/client': 6.2.1
 
-  '@replit/codemirror-vim-core@0.1.0(patch_hash=638478bd5f1e42261165cd4a00bf6bd1ca05c3564fca396cc79e26a3955f116d)': {}
+  '@replit/codemirror-vim-core@0.1.0(patch_hash=4fa0a1391b50b4ef4d7467f1eb3aa42383e1ceb044f0f2e40a0889e04ac5bcc7)': {}
 
   '@rolldown/binding-android-arm-eabi@1.2.16':
     optional: true
