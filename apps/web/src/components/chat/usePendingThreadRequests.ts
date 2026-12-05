@@ -23,6 +23,7 @@ import {
 import { useRef, useState, type RefObject, type SetStateAction } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
+  composerTargetKey,
   type ComposerThreadDraftState,
   type DraftId,
   useComposerDraftStore,
@@ -568,10 +569,17 @@ export function usePendingThreadRequests(input: {
             threadId: activeThreadId,
           })
         : [];
-    if (attachmentIds === null) {
+    if (typeof attachmentIds === "string") {
       toastManager.add({
         type: "error",
-        title: m(msg("The attachment limit has been reached.")),
+        title:
+          attachmentIds === "storage"
+            ? m(
+                msg(
+                  "Local storage is unavailable or full. Try again after freeing space or allowing storage.",
+                ),
+              )
+            : m(msg("The attachment limit has been reached.")),
         data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
       });
       return false;
@@ -669,7 +677,9 @@ export function usePendingThreadRequests(input: {
       // Images set aside while preparing finish, or are still preparing, in the thread draft.
       if (ids.size > 0) {
         const thread = { environmentId, threadId: activeThreadId };
-        for (const id of moveDraftAttachments(thread, questionTarget, ids)) ids.delete(id);
+        if (composerTargetKey(thread) !== composerTargetKey(composerDraftTarget)) {
+          for (const id of moveDraftAttachments(thread, questionTarget, ids)) ids.delete(id);
+        }
         const preparing = returnPreparingComposerImagesFromThread(thread, questionTarget, ids);
         changeQuestionAttachmentPreparation(questionTarget, preparing.length);
       }

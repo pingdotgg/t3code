@@ -219,9 +219,15 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
   {
     getItem: (name) => composerDraftBaseStorage.getItem(name),
     setItem: (name, text) => {
-      composerDraftBaseStorage.setItem(name, text);
-      if (composerDraftPendingWrite?.text === text)
-        composerDraftLastWrite = composerDraftPendingWrite;
+      try {
+        composerDraftBaseStorage.setItem(name, text);
+        if (composerDraftPendingWrite?.text === text)
+          composerDraftLastWrite = composerDraftPendingWrite;
+      } catch {
+        // Quota or read-only storage failures must not escape debounced timers or beforeunload.
+      } finally {
+        composerDraftPendingWrite = null;
+      }
     },
     removeItem: (name) => {
       composerDraftBaseStorage.removeItem(name);

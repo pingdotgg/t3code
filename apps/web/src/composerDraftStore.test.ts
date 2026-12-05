@@ -355,17 +355,20 @@ describe("composerDraftStore addImages", () => {
     }
   });
 
-  it("saves overlapping appendPersistedAttachments calls and moves saved photos within a one-copy quota", async () => {
+  it("saves overlapping appendPersistedAttachments calls and moves saved photos safely under tight quota", async () => {
     for (const scenario of ["overlap", "move"] as const) {
       const backing = createMemoryStorage();
-      let rejected = 0;
+      let rejectedDuplicateCopies = 0;
       const quotaStorage = {
         getItem: (key: string) => backing.getItem(key),
         removeItem: (key: string) => backing.removeItem(key),
         setItem: (key: string, value: string) => {
           const copies = value.split("AQEBAQ==").length - 1;
           if (scenario === "move" && copies > 1) {
-            rejected += 1;
+            rejectedDuplicateCopies += 1;
+            throw new DOMException("Quota exceeded", "QuotaExceededError");
+          }
+          if (scenario === "move" && copies >= 1 && value.includes("OVER_QUOTA_PROMPT")) {
             throw new DOMException("Quota exceeded", "QuotaExceededError");
           }
           backing.setItem(key, value);
@@ -376,8 +379,14 @@ describe("composerDraftStore addImages", () => {
       vi.resetModules();
       try {
         const draftModule = await import("./composerDraftStore");
-        const { moveDraftAttachments, questionAttachmentDraftId } =
-          await import("./questionAttachments");
+        const {
+          questionAttachmentDraftId,
+          setQuestionAttachmentsAside,
+          usePendingUserInputAnswers,
+        } = await import("./questionAttachments");
+        const { makeThreadRequestsResolvedAnnouncer, userInputDraftKey } =
+          await import("@t3tools/client-runtime/state/thread-requests");
+        const { RuntimeRequestId } = await import("@t3tools/contracts");
         const store = draftModule.useComposerDraftStore.getState();
         const first = makeImage({ id: "a", name: "a.png", previewUrl: "blob:a" });
         const second = makeImage({
@@ -409,16 +418,70 @@ describe("composerDraftStore addImages", () => {
           store.addImages(from, [first]);
           await store.syncPersistedAttachments(from, [persistedRecord(first)]);
           expect(backing.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toContain("AQEBAQ==");
-          moveDraftAttachments(from, threadRef);
+
+          // If even a 1-copy move cannot be persisted, roll back and keep the saved source copy.
+          store.setPrompt(threadRef, "OVER_QUOTA_PROMPT");
+          expect(setQuestionAttachmentsAside(from, threadRef, threadRef)).toBe("storage");
+          await vi.advanceTimersByTimeAsync(1000);
+          expect(store.getComposerDraft(from)?.images.map((item) => item.id)).toEqual(["a"]);
+          expect(store.getComposerDraft(from)?.persistedAttachments.map((item) => item.id)).toEqual(
+            ["a"],
+          );
+          expect(store.getComposerDraft(threadRef)?.images ?? []).toEqual([]);
+          expect(store.getComposerDraft(threadRef)?.nonPersistedImageIds ?? []).toEqual([]);
+          const afterRollback = JSON.parse(
+            (await backing.getItem(COMPOSER_DRAFT_STORAGE_KEY)) ?? "{}",
+          );
+          expect(afterRollback.state?.draftsByThreadKey?.[from]?.attachments).toEqual([
+            persistedRecord(first),
+          ]);
+          expect(
+            afterRollback.state?.draftsByThreadKey?.[draftModule.composerTargetKey(threadRef)]
+              ?.attachments ?? [],
+          ).toEqual([]);
+
+          // Once destination fits within the 1-copy quota, moving writes one copy atomically.
+          store.setPrompt(threadRef, "");
+          expect(setQuestionAttachmentsAside(from, threadRef, threadRef)).toEqual(["a"]);
+          expect(store.getComposerDraft(from)).toBeNull();
+
+          // Cancelled question returns persist the photo before adding unsent text over quota.
+          store.clearComposerContent(threadRef);
+          const cancelledReq = RuntimeRequestId.make("req-cancelled");
+          const cancelledDraft = questionAttachmentDraftId(
+            threadRef.environmentId,
+            threadRef.threadId,
+            cancelledReq,
+            "q-1",
+          );
+          store.addImages(cancelledDraft, [first]);
+          await store.syncPersistedAttachments(cancelledDraft, [persistedRecord(first)]);
+          usePendingUserInputAnswers.setState({
+            [userInputDraftKey(threadRef.environmentId, threadRef.threadId, cancelledReq)]: {
+              "q-1": { customAnswer: "OVER_QUOTA_PROMPT" },
+            },
+          });
+          makeThreadRequestsResolvedAnnouncer(
+            threadRef.environmentId,
+            threadRef.threadId,
+          )([{ id: cancelledReq, status: "cancelled" }]);
+          expect(store.getComposerDraft(cancelledDraft)).toBeNull();
+          expect(store.getComposerDraft(threadRef)?.prompt).toBe("OVER_QUOTA_PROMPT");
         }
         await vi.advanceTimersByTimeAsync(1000);
         const raw = (await backing.getItem(COMPOSER_DRAFT_STORAGE_KEY)) ?? "";
         const draft = store.getComposerDraft(threadRef);
-        expect(rejected).toBe(0);
+        expect(rejectedDuplicateCopies).toBe(0);
         expect(draft?.persistedAttachments.map((item) => item.id)).toEqual(
           scenario === "overlap" ? ["a", "b"] : ["a"],
         );
         expect(raw.split("AQEBAQ==").length - 1).toBe(scenario === "overlap" ? 2 : 1);
+        const storedDrafts = JSON.parse(raw).state?.draftsByThreadKey ?? {};
+        expect(
+          storedDrafts[draftModule.composerTargetKey(threadRef)]?.attachments.map(
+            (item: { id: string }) => item.id,
+          ),
+        ).toEqual(scenario === "overlap" ? ["a", "b"] : ["a"]);
       } finally {
         vi.useRealTimers();
         vi.unstubAllGlobals();

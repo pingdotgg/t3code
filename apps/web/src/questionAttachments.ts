@@ -133,9 +133,9 @@ export function clearQuestionAttachmentDraft(
 }
 
 /**
- * Moves a draft's files and images (only `ids`, when given) to another draft and returns the
- * ids that arrived. One the destination has no room for, or already holds a copy of, is
- * released. Thread chips stay behind: an answer restored with undo still references them.
+ * Moves a draft's files and images (only `ids`, when given) to another draft and returns the ids
+ * that arrived, rolling back if a saved image cannot be persisted in the destination. Unfit or
+ * duplicate items are released; thread chips stay behind for undo.
  */
 export function moveDraftAttachments(
   from: ComposerThreadTarget,
@@ -149,16 +149,43 @@ export function moveDraftAttachments(
   const files = draft?.files.filter(wanted) ?? [];
   const attachments = [...images, ...files];
   if (!draft || attachments.length === 0) return [];
-  store.addImages(to, images);
+  const savedSourceImageIds = new Set(
+    draft.persistedAttachments.filter(wanted).map(({ id }) => id),
+  );
+  const acceptedImageIds = new Set(store.addImages(to, images));
+  if (acceptedImageIds.size > 0 && savedSourceImageIds.size > 0) {
+    // Only a mounted composer re-serializes images, so carry their saved copies for a reload.
+    void store.appendPersistedAttachments(to, images, draft.persistedAttachments, {
+      movedFrom: [from],
+    });
+    const destination = useComposerDraftStore.getState().getComposerDraft(to);
+    const persistedInDestination = new Set(
+      (destination?.persistedAttachments ?? []).map(({ id }) => id),
+    );
+    const nonPersistedInDestination = new Set(destination?.nonPersistedImageIds ?? []);
+    const failedSavedImage = images.some(
+      ({ id }) =>
+        acceptedImageIds.has(id) &&
+        savedSourceImageIds.has(id) &&
+        (!persistedInDestination.has(id) || nonPersistedInDestination.has(id)),
+    );
+    if (failedSavedImage) {
+      store.removeMovedAttachments(to, acceptedImageIds);
+      const rejectedImages = images.filter(({ id }) => !acceptedImageIds.has(id));
+      const destNow = useComposerDraftStore.getState().getComposerDraft(to);
+      const alreadyInDest = new Set((destNow?.images ?? []).map(({ id }) => id));
+      releaseDraftAttachments(rejectedImages.filter(({ id }) => !alreadyInDest.has(id)));
+      if (rejectedImages.length > 0) {
+        store.removeMovedAttachments(from, new Set(rejectedImages.map(({ id }) => id)));
+      }
+      return [];
+    }
+  }
   store.addFiles(to, files);
   const destination = useComposerDraftStore.getState().getComposerDraft(to);
   const arrived = new Set(
     [...(destination?.images ?? []), ...(destination?.files ?? [])].map(({ id }) => id),
   );
-  // Only a mounted composer re-serializes images, so carry their saved copies for a reload.
-  void store.appendPersistedAttachments(to, images, draft.persistedAttachments, {
-    movedFrom: [from],
-  });
   releaseDraftAttachments(attachments.filter(({ id }) => !arrived.has(id)));
   store.removeMovedAttachments(from, new Set(attachments.map(({ id }) => id)));
   return attachments.filter(({ id }) => arrived.has(id)).map(({ id }) => id);
@@ -178,20 +205,25 @@ function countDraftAttachments(draft: ComposerThreadTarget): number {
  * An option replaced the question's custom answer, which can be attachments alone, so they
  * leave the question for `target`; left behind, they would be sent with the option.
  * Images still compressing land, under the ids returned, in the thread's own draft. A
- * destination without room for all of them would release the rest, so nothing moves: null.
+ * destination without room for all of them, or unable to save moved photos, moves nothing.
  */
 export function setQuestionAttachmentsAside(
   key: DraftId,
   target: ComposerThreadTarget,
   thread: ScopedThreadRef,
-): string[] | null {
+): string[] | "limit" | "storage" {
   const moving = countDraftAttachments(key);
   if (
     [target, thread].some(
       (draft) => countDraftAttachments(draft) + moving > PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
     )
   ) {
-    return null;
+    return "limit";
+  }
+  const moved = moveDraftAttachments(key, target);
+  const remaining = useComposerDraftStore.getState().getComposerDraft(key);
+  if ((remaining?.images.length ?? 0) > 0 || (remaining?.files.length ?? 0) > 0) {
+    return "storage";
   }
   const preparingIds = getPreparingComposerImages(key).map(({ id }) => id);
   if (preparingIds.length > 0) movePreparingComposerImagesToThread(key, thread);
@@ -201,7 +233,7 @@ export function setQuestionAttachmentsAside(
     delete next[key];
     return { counts: next };
   });
-  return [...moveDraftAttachments(key, target), ...preparingIds];
+  return [...moved, ...preparingIds];
 }
 
 /** Clears the thread's question attachment drafts for every request outside `pendingRequestIds`. */
@@ -254,11 +286,6 @@ function returnUnsentAnswersToThreadDraft(
       );
     }
   }
-  if (prompt !== currentPrompt) {
-    store.setPrompt(target, prompt);
-    store.addThreadContexts(target, threadContexts, { appendReference: false });
-  }
-
   const threadPrefix = questionAttachmentDraftPrefix(environmentId, threadId);
   const preparingKeys = Object.keys(useQuestionAttachmentPreparation.getState().counts);
   const otherRequestKeys = new Set(
@@ -277,18 +304,26 @@ function returnUnsentAnswersToThreadDraft(
   );
   const images = questionDrafts.flatMap(([, draft]) => draft.images);
   const files = questionDrafts.flatMap(([, draft]) => draft.files);
+  if (images.length > 0) {
+    store.addImages(target, images);
+    // Persist moved photos before adding unsent text so extra prompt bytes cannot push over quota.
+    void store.appendPersistedAttachments(
+      target,
+      images,
+      questionDrafts.flatMap(([, draft]) => draft.persistedAttachments),
+      { movedFrom: questionDrafts.map(([key]) => DraftId.make(key)) },
+    );
+  }
+  if (prompt !== currentPrompt) {
+    store.setPrompt(target, prompt);
+    store.addThreadContexts(target, threadContexts, { appendReference: false });
+  }
+  if (files.length > 0) {
+    store.addFiles(target, files);
+  }
   if (images.length === 0 && files.length === 0) return;
-  store.addImages(target, images);
-  store.addFiles(target, files);
   const moved = useComposerDraftStore.getState().getComposerDraft(target);
   const movedIds = new Set([...(moved?.images ?? []), ...(moved?.files ?? [])].map(({ id }) => id));
-  // Only a mounted composer re-serializes images, so carry their saved copies for a reload.
-  void store.appendPersistedAttachments(
-    target,
-    images,
-    questionDrafts.flatMap(([, draft]) => draft.persistedAttachments),
-    { movedFrom: questionDrafts.map(([key]) => DraftId.make(key)) },
-  );
   for (const [key] of questionDrafts) clearQuestionAttachmentDraft(DraftId.make(key), movedIds);
 }
 
