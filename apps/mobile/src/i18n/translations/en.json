@@ -9365,7 +9365,6 @@
   "2d305326dda2e5da": "System default",
   "49cdf81a7cacba8c": "Legal",
   "594e7e2af13a8e52": "Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
-  "da0dc475b7661db3": "Tab customization becomes available when there are six sections, including Settings.",
   "55e1dbf06069a49a": "Tab order",
   "2d1af586539c9b77": "Hidden",
   "4679260d9418bfce": ["Tab ", ["position"]],
@@ -9782,13 +9781,10 @@
   "ce2136b36f87b655": "Connect this environment to change its settings.",
   "982f001ae8ae0e6c": "Add dynamic workflows to mobile",
   "13bd2f6aaa42b18b": "Studio Mac",
-  "0a1c9427cbd01f9d": "Quick question about the sidebar",
   "a8c4fb20a2f35c12": "Fix the flaky deploy check",
   "a13bc493a12e15a3": "Preview",
-  "c614c08c639817dd": "Sample threads",
   "1b3952af39e1aec8": "Layout",
   "fd31bcfde2acb452": "Add spacer",
-  "909dbf92f5234c01": "Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap the title, Branch or Environment to change how it shows.",
   "3d34e58fcc4397f3": "Row height",
   "51b6768e2444e508": "Fit each thread",
   "6229a06c98d4204f": "Same height",
@@ -11402,12 +11398,10 @@
   "e7de49df44a55333": "Discard",
   "4eee0e126aaba815": "Dismiss Woke notification",
   "3b5b5a99c61ce092": "Woke",
-  "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
   "2901319785f41e37": ["Discard ", ["title"]],
   "70989c70aca57392": "Unsent",
   "6ca37631ec036fbf": "Opens the draft in the new task composer. Swipe left to discard.",
   "2e185af8a72e4ed3": "Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.",
-  "9391c14f43d2300f": "Waiting to sync",
   "9b51a3499fc09585": "Custom…",
   "44cce1ae2a0c6181": "Arrange threads…",
   "08a29ac62ed7b44d": "Unpin",
@@ -12601,5 +12595,55 @@
   "adf5b34fa8c2558e": "Could not save video",
   "803b8be95bc84f86": ["Saved to ", ["folder"]],
   "bfea4e1c08096661": "Saving video…",
-  "aaa8d2ef5b9ce1ab": "Save video"
+  "aaa8d2ef5b9ce1ab": "Save video",
+  "b1b6544a2908aef6": "Issues",
+  "671bbeb40c37e051": "Add dynamic workflows to mobile",
+  "2e109cbe2e177777": "Quick question about the sidebar",
+  "d55514f06c3526dd": "Rename the settings sections",
+  "5a71c832489d5820": "Speed up the build cache",
+  "b069ded57ef01684": "Review the onboarding copy",
+  "01f591cca48d38b4": "Upgrade the editor to the new API",
+  "10205cfa484b5416": "Find out why the sidebar jumps when the window is resized in split view",
+  "758c8f730c4e347f": "Archived threads can't receive messages. Unarchive the thread to send this.",
+  "e4ae57e5f7524e2b": "Choose which links appear in navigation. Settings always stays visible. Saved on this device.",
+  "36c7621ada1896ee": "Navigation entries",
+  "d5042c871aa6729a": "Enabled",
+  "21a55baa48b25330": "Workstation",
+  "a5a2854d7f3271de": "Randomize",
+  "5ad5aa4104cfe16f": "Multiple environments",
+  "0d53796ea75b937d": "One environment",
+  "68e78f511158f38e": "Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap the title, Branch or Environment to change how it shows. A thread's status, such as Working or Done, shows in place of its time. With the time hidden, the status stays at the end of the top line.",
+  "3e329da54aafd2e2": "customize",
+  "632bb9aa6f51568a": "card",
+  "49e19ccac406b144": "machine",
+  "9bc8966d1eed635d": "pull request",
+  "58482cb7c4347e82": "issues",
+  "951f03c1893551ea": "provider",
+  "b11b50911cfd025d": "agents",
+  "517bce632fda3004": "subagents",
+  "362e364a5e90281f": "spacer",
+  "543dbea675886ae9": "hide",
+  "a7c7e020c4e22e3b": "Setting up",
+  "9d9449dceadb1b2c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " more"],
+        "other": ["Show ", ["count"], " more"]
+      }
+    ]
+  ],
+  "acc03b4574ee55a1": "Pending",
+  "8006e6f0f5eca085": ["Open issue ", ["key"]],
+  "aa39617918698ec0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked issue"],
+        "other": [["count"], " linked issues"]
+      }
+    ]
+  ]
 }

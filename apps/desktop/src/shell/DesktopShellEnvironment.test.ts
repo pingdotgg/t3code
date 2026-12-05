@@ -31,6 +31,7 @@ const cacheCodec = Schema.fromJsonString(
     version: Schema.Number,
     key: Schema.String,
     environment: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+    fromUserShell: Schema.optionalKey(Schema.Boolean),
   }),
 );
 const encodeCache = Schema.encodeSync(cacheCodec);
@@ -348,6 +349,7 @@ describe("DesktopShellEnvironment", () => {
         const cachePath = `${stateDir}/shell-environment-cache.json`;
         const cached = yield* fs.readFileString(cachePath).pipe(Effect.flatMap(decodeCache));
         assert.equal(cached.environment.PATH, "/old/bin:/usr/bin");
+        assert.isTrue(cached.fromUserShell);
         assert.equal(cached.environment.PNPM_HOME, "/old/pnpm");
         assert.notProperty(cached.environment, "SSH_AUTH_SOCK");
         const started = yield* Deferred.make<void>();
@@ -453,15 +455,15 @@ describe("DesktopShellEnvironment", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect(
-    "retains the last successful cache on refresh failure and ignores session values in the cache",
-    () =>
+  it.effect.each([false, true])(
+    "retains the last successful cache when the user shell fails (fallback answered: %s)",
+    (fallbackAnswered) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const stateDir = yield* fs.makeTempDirectoryScoped();
         const contents = encodeCache({
           version: 1,
-          key: '["darwin","/test-home","/bin/zsh",""]',
+          key: '["darwin","/test-home","/opt/homebrew/bin/fish",""]',
           environment: {
             PATH: "/cached/bin",
             __MISE_DIFF: "cached-mise",
@@ -474,11 +476,12 @@ describe("DesktopShellEnvironment", () => {
             SSH_AUTH_SOCK: "/stale.sock",
             NODE_OPTIONS: "--bad",
           },
+          fromUserShell: true,
         });
         const cachePath = `${stateDir}/shell-environment-cache.json`;
         yield* fs.writeFileString(cachePath, contents);
         const env: NodeJS.ProcessEnv = {
-          SHELL: "/bin/zsh",
+          SHELL: "/opt/homebrew/bin/fish",
           PATH: "/usr/bin",
           __MISE_DIFF: "launcher-mise",
           JAVA_HOME: "/launcher/java",
@@ -490,7 +493,10 @@ describe("DesktopShellEnvironment", () => {
           env,
           stateDir,
           platform: "darwin",
-          handler: () => "",
+          handler: (command) =>
+            fallbackAnswered && command._tag === "StandardCommand" && command.command === "/bin/zsh"
+              ? envOutput({ PATH: "/fallback/bin", DO_NOT_TRACK: "1" })
+              : { output: "", exitCode: 7 },
           use: (service) =>
             Effect.gen(function* () {
               yield* service.installIntoProcess;
@@ -503,8 +509,13 @@ describe("DesktopShellEnvironment", () => {
               return yield* service.awaitDiscovery;
             }),
         });
-        assert.isFalse(prepared);
-        assert.equal(env.PATH, "/cached/bin:/usr/bin");
+        assert.equal(prepared, fallbackAnswered);
+        // A fallback adds its folders and an opt-out the cache lacks, without hiding the cache.
+        assert.equal(
+          env.PATH,
+          fallbackAnswered ? "/cached/bin:/usr/bin:/fallback/bin" : "/cached/bin:/usr/bin",
+        );
+        assert.equal(env.DO_NOT_TRACK, fallbackAnswered ? "1" : undefined);
         assert.equal(env.__MISE_DIFF, "cached-mise");
         assert.equal(env.JAVA_HOME, "/launcher/java");
         assert.equal(env.PNPM_HOME, "/cached/pnpm");
@@ -515,6 +526,56 @@ describe("DesktopShellEnvironment", () => {
         assert.equal(env.SSH_AUTH_SOCK, "/current.sock");
         assert.isUndefined(env.NODE_OPTIONS);
         assert.equal(yield* fs.readFileString(cachePath), contents);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.each([
+    { cacheAge: "current", platform: "linux" },
+    { cacheAge: "pre-upgrade", platform: "linux" },
+    { cacheAge: "pre-upgrade", platform: "darwin" },
+  ] as const)(
+    "lets a later fallback answer replace a $cacheAge $platform cache that only a fallback wrote",
+    ({ cacheAge, platform }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const cachePath = `${stateDir}/shell-environment-cache.json`;
+        const fallbackShell = platform === "darwin" ? "/bin/zsh" : "/bin/bash";
+        const launch = (fallbackPath: string) => {
+          const env: NodeJS.ProcessEnv = { SHELL: "/usr/bin/fish", PATH: "/usr/bin" };
+          return runShellEnvironment({
+            env,
+            stateDir,
+            platform,
+            handler: (command) =>
+              command._tag === "StandardCommand" && command.command === fallbackShell
+                ? envOutput({ PATH: fallbackPath })
+                : { output: "", exitCode: 7 },
+          }).pipe(Effect.as(env), Effect.provide(Logger.layer([])));
+        };
+        const cachedPath = fs.readFileString(cachePath).pipe(
+          Effect.flatMap(decodeCache),
+          Effect.map((cache) => cache.environment.PATH),
+        );
+
+        if (cacheAge === "pre-upgrade") {
+          // Older releases wrote no provenance marker, even when only the fallback shell answered.
+          yield* fs.writeFileString(
+            cachePath,
+            encodeCache({
+              version: 1,
+              key: `["${platform}","/test-home","/usr/bin/fish",""]`,
+              environment: { PATH: "/fallback/bin:/usr/bin", DO_NOT_TRACK: "1" },
+            }),
+          );
+        } else {
+          yield* launch("/fallback/bin");
+        }
+        assert.equal(yield* cachedPath, "/fallback/bin:/usr/bin");
+        const env = yield* launch("/fallback2/bin");
+        assert.equal(env.PATH, "/fallback2/bin:/usr/bin");
+        assert.equal(env.DO_NOT_TRACK, cacheAge === "pre-upgrade" ? "1" : undefined);
+        assert.equal(yield* cachedPath, "/fallback2/bin:/usr/bin");
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -1190,39 +1251,59 @@ describe("DesktopShellEnvironment", () => {
     }),
   );
 
-  it.effect("keeps asking pwsh when it outlasts the slow startup wait", () =>
-    Effect.gen(function* () {
-      const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows" };
-      let pwshProbes = 0;
-      yield* runShellEnvironment({
-        env,
-        platform: "win32",
-        handler: () => "",
-        processSpawner: ChildProcessSpawner.make((command) => {
-          if (command._tag !== "StandardCommand") return Effect.succeed(makeProcess(""));
-          if (command.command === "powershell.exe") {
-            return Effect.succeed(makeProcess(envOutput({ PATH: "C:\\mise\\shims;C:\\Windows" })));
-          }
-          pwshProbes += 1;
-          // Both startup probes and their slow retries outlast their timeouts.
-          if (pwshProbes <= 4) return Effect.succeed(makeSlowProcess("", "1 hour"));
-          return Effect.succeed(
-            makeProcess(envOutput({ PATH: "C:\\mise\\installs\\node\\bin;C:\\Windows" })),
-          );
-        }),
-        use: (service) =>
-          Effect.gen(function* () {
-            yield* service.installIntoProcess;
-            yield* TestClock.adjust("25 seconds");
-            assert.isFalse(yield* service.awaitUserShellDiscovery);
-            assert.notInclude(env.PATH, "C:\\mise\\installs\\node\\bin");
-            yield* TestClock.adjust("10 minutes");
-            return true;
+  it.effect.each(["timeout", "nonzero exit"] as const)(
+    "recovers the PowerShell 7 profile PATH after a startup %s",
+    (failure) =>
+      Effect.gen(function* () {
+        const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows" };
+        let pwshProbes = 0;
+        let failedProfile = false;
+        yield* runShellEnvironment({
+          env,
+          platform: "win32",
+          handler: () => "",
+          processSpawner: ChildProcessSpawner.make((command) => {
+            if (command._tag !== "StandardCommand") return Effect.succeed(makeProcess(""));
+            if (command.command === "powershell.exe") {
+              return Effect.succeed(
+                makeProcess(envOutput({ PATH: "C:\\mise\\shims;C:\\Windows" })),
+              );
+            }
+            if (failure === "nonzero exit") {
+              if (command.args.includes("-NoProfile")) {
+                return Effect.succeed(makeProcess(envOutput({ PATH: "C:\\Windows" })));
+              }
+              if (!failedProfile) {
+                failedProfile = true;
+                return Effect.succeed(makeProcess("", 7));
+              }
+            }
+            pwshProbes += 1;
+            // Both startup probes and their slow retries outlast their timeouts.
+            if (failure === "timeout" && pwshProbes <= 4)
+              return Effect.succeed(makeSlowProcess("", "1 hour"));
+            return Effect.succeed(
+              makeProcess(envOutput({ PATH: "C:\\mise\\installs\\node\\bin;C:\\Windows" })),
+            );
           }),
-      }).pipe(Effect.provide(Logger.layer([])));
+          use: (service) =>
+            Effect.gen(function* () {
+              yield* service.installIntoProcess;
+              if (failure === "timeout") {
+                yield* TestClock.adjust("25 seconds");
+                assert.isFalse(yield* service.awaitUserShellDiscovery);
+              }
+              // Windows PowerShell's PATH serves until PowerShell 7 answers.
+              assert.isTrue(yield* service.awaitDiscovery);
+              assert.include(env.PATH, "C:\\mise\\shims");
+              assert.notInclude(env.PATH, "C:\\mise\\installs\\node\\bin");
+              yield* TestClock.adjust("10 minutes");
+              return true;
+            }),
+        }).pipe(Effect.provide(Logger.layer([])));
 
-      assert.include(env.PATH, "C:\\mise\\installs\\node\\bin");
-    }),
+        assert.include(env.PATH, "C:\\mise\\installs\\node\\bin");
+      }),
   );
 
   it.effect("gives up on a Windows shell that survives the kill", () =>

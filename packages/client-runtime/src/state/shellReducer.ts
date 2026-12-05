@@ -8,10 +8,16 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-const sameThreadShell = Schema.toEquivalence(OrchestrationV2ThreadShell);
-const sameProjectShell = Schema.toEquivalence(OrchestrationProjectShell);
-const sameLinks = Schema.toEquivalence(Schema.UndefinedOr(Schema.Array(ThreadPullRequestLink)));
-const sameRepositoryIdentity = Schema.toEquivalence(
+const lazyEquivalence = <S extends Schema.Top>(schema: () => S) => {
+  let cached: ((left: S["Type"], right: S["Type"]) => boolean) | undefined;
+  return (left: S["Type"], right: S["Type"]) =>
+    (cached ??= Schema.toEquivalence(schema()))(left, right);
+};
+
+const sameThreadShell = lazyEquivalence(() => OrchestrationV2ThreadShell);
+const sameProjectShell = lazyEquivalence(() => OrchestrationProjectShell);
+const sameLinks = lazyEquivalence(() => Schema.UndefinedOr(Schema.Array(ThreadPullRequestLink)));
+const sameRepositoryIdentity = lazyEquivalence(() =>
   Schema.UndefinedOr(Schema.NullOr(RepositoryIdentity)),
 );
 

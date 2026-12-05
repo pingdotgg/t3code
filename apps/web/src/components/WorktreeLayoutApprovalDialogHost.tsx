@@ -1,6 +1,6 @@
 import type { WorktreeLayoutCommandKind } from "@t3tools/contracts";
 import { msg, T, useMessages, Var } from "gt-react";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import {
   readWorktreeLayoutApprovalState,
@@ -25,12 +25,22 @@ export const WORKTREE_LAYOUT_COMMAND_LABELS: Record<WorktreeLayoutCommandKind, s
 
 /** Asks before a project's own worktree commands run for the first time, or after they change. */
 export function WorktreeLayoutApprovalDialogHost() {
-  const m = useMessages();
   const { request, open } = useSyncExternalStore(
     subscribeWorktreeLayoutApprovalHost,
     readWorktreeLayoutApprovalState,
     readWorktreeLayoutApprovalState,
   );
+  const [everOpened, setEverOpened] = useState(open);
+  if (open && !everOpened) setEverOpened(true);
+  if (!everOpened) return null;
+  return <WorktreeLayoutApprovalDialogContent request={request} open={open} />;
+}
+
+function WorktreeLayoutApprovalDialogContent({
+  request,
+  open,
+}: ReturnType<typeof readWorktreeLayoutApprovalState>) {
+  const m = useMessages();
 
   return (
     <AlertDialog

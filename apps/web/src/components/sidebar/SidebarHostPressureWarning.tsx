@@ -29,7 +29,7 @@ import { memo, useId } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
-import { useServerConfigs, useThreadShell } from "../../state/entities";
+import { useHostPressures, useServerConfigs, useThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
@@ -53,12 +53,13 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const gt = useGT();
   const dismissLabelId = useId();
   const configs = useServerConfigs();
+  const hostPressures = useHostPressures();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const [dismissals, setDismissals] = useLocalStorage(DISMISSALS_KEY, [], HostPressureDismissals);
   // A timed hide ends on the minute it is due.
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const strained = [...configs].flatMap(([environmentId, config]): ReadonlyArray<Strained> => {
-    const pressure = config.hostPressure;
+    const pressure = hostPressures.get(environmentId);
     // A disconnected machine's last sample is stale, not a current warning.
     const connected = presentations.get(environmentId)?.connection.phase === "connected";
     if (!connected || pressure === undefined) return [];

@@ -46,6 +46,40 @@ it("keeps a scrolling prompt in overflow mode until it fits again", async () => 
   expect(body.hasAttribute("data-composer-overflow")).toBe(false);
 });
 
+it("avoids re-observing on single-line text edits while still detecting wraps and added lines", async () => {
+  const observeSpy = vi.spyOn(ResizeObserver.prototype, "observe");
+  try {
+    using composer = mountComposerBody();
+    const { body, paragraph, onMultiline } = composer;
+    await vi.waitFor(() => expect(onMultiline).toHaveBeenLastCalledWith(false));
+    observeSpy.mockClear();
+
+    for (const text of ["a", "ab", "abc", "abcd", "abcde"]) {
+      paragraph.textContent = text;
+      await Promise.resolve();
+    }
+    await Promise.resolve();
+    expect(observeSpy).not.toHaveBeenCalled();
+    expect(body.hasAttribute("data-composer-multiline")).toBe(false);
+
+    paragraph.textContent = "a long prompt that wraps ".repeat(3);
+    await vi.waitFor(() => expect(body.hasAttribute("data-composer-multiline")).toBe(true));
+
+    const extra = document.createElement("p");
+    extra.style.margin = "0";
+    extra.textContent = "second paragraph";
+    paragraph.parentElement?.append(extra);
+    await vi.waitFor(() => expect(body.hasAttribute("data-composer-overflow")).toBe(true));
+
+    extra.remove();
+    paragraph.textContent = "short";
+    await vi.waitFor(() => expect(body.hasAttribute("data-composer-multiline")).toBe(false));
+    expect(body.hasAttribute("data-composer-overflow")).toBe(false);
+  } finally {
+    observeSpy.mockRestore();
+  }
+});
+
 it("wraps multiline text around top-right actions, runs full width below them, and keeps RTL clear", async () => {
   const body = document.createElement("div");
   body.className = "composer-prompt-body";

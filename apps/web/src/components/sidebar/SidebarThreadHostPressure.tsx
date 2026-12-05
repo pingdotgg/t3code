@@ -8,22 +8,21 @@ import {
 import { useGT } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 
-import { environmentPresentations } from "../../state/presentation";
+import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { hostPressureAgentUsage } from "./SidebarHostPressureWarning";
 
 /** Selects primitives and the server's own agent object, so only culprit rows re-render. */
 function useThreadHostPressureNote(environmentId: EnvironmentId, threadId: ThreadId) {
   const gt = useGT();
-  const agent = useAtomValue(environmentPresentations.serverConfigsAtom, (configs) =>
-    hostPressureCulprit(configs.get(environmentId)?.hostPressure, threadId),
+  const agent = useAtomValue(environmentHostPressureAtom(environmentId), (pressure) =>
+    hostPressureCulprit(pressure, threadId),
   );
-  const rankedBy = useAtomValue(environmentPresentations.serverConfigsAtom, (configs) => {
-    const pressure = configs.get(environmentId)?.hostPressure;
-    return pressure === undefined ? "memory" : hostPressureRanking(pressure);
-  });
+  const rankedBy = useAtomValue(environmentHostPressureAtom(environmentId), (pressure) =>
+    pressure === undefined ? "memory" : hostPressureRanking(pressure),
+  );
   const connected = useAtomValue(
-    environmentPresentations.presentationsAtom,
-    (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
+    environmentPresentations.connectionPhaseAtom(environmentId),
+    (phase) => phase === "connected",
   );
   if (agent === null || !connected) return null;
   const usage = hostPressureAgentUsage(gt, agent, rankedBy);

@@ -656,6 +656,34 @@ describe("project settings scope", () => {
   const primaryOption = () => page.getByRole("button", { name: /^primary/ });
   const remoteOption = () => page.getByRole("button", { name: /^remote/ });
 
+  it("finds composed project names with decomposed accents", async () => {
+    setup();
+    state.projects = [
+      "Préprod",
+      "Pre\u0301vu",
+      ...Array.from({ length: 6 }, (_, index) => `Project ${index}`),
+    ].map((title, index) => ({
+      ...state.projects[0]!,
+      id: ProjectId.make(`project-${index}`),
+      title,
+      workspaceRoot: `/work/project-${index}`,
+      repositoryIdentity: null,
+    }));
+    await using _screen = await mountSettings({});
+
+    // The redesign's scope menu lists projects and environments as buttons under one search.
+    await userEvent.click(scopeMenu());
+    const match = page.getByRole("button", { name: /^Préprod/ });
+    await expect.element(match).toBeVisible();
+    await page.getByPlaceholder("Find a project or environment").fill("Pre\u0301prod");
+
+    await expect.element(page.getByRole("button", { name: /^Project 0/ })).not.toBeInTheDocument();
+    await expect.element(match).toBeVisible();
+
+    await page.getByPlaceholder("Find a project or environment").fill("Pre");
+    await expect.element(page.getByRole("button", { name: /^Pre\u0301vu/ })).toBeVisible();
+  });
+
   it("offers every environment while no project is selected", async () => {
     setup();
     state.projects = state.projects.filter((project) => project.environmentId === primaryId);

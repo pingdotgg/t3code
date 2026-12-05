@@ -49,6 +49,7 @@ import {
   readEnvironmentServerConfigLoaded,
   readThreadShell,
   useDelegatedUnderParent,
+  useLoadedServerConfigEnvironmentIds,
   useProjects,
   useQuietThreadShells,
   useServerConfigs,
@@ -515,6 +516,9 @@ describe("sidebar render isolation", () => {
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue(threads);
     vi.mocked(useThreadRouteTarget).mockReset();
+    vi.mocked(useLoadedServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
     vi.mocked(useServerConfigs).mockReturnValue(
       new Map([
         [
@@ -534,6 +538,7 @@ describe("sidebar render isolation", () => {
       vi.mocked(useNowMinute).mockReset();
       vi.mocked(useProjects).mockReset();
       vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useLoadedServerConfigEnvironmentIds).mockReset();
       vi.mocked(useServerConfigs).mockReset();
       vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
       vi.mocked(useOrchestrationCommand).mockReset();
@@ -1102,6 +1107,9 @@ describe("sidebar settled pagination", () => {
       routeDraftId: null,
       routeThreadRef: { environmentId: activeProject.environmentId, threadId: threads[0]!.id },
     });
+    vi.mocked(useLoadedServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
     vi.mocked(useServerConfigs).mockReturnValue(
       new Map([
         [
@@ -1552,6 +1560,9 @@ describe("sidebar thread card layout", () => {
     const serverConfig = {
       environment: { capabilities: {} },
     } as unknown as EnvironmentServerConfig;
+    vi.mocked(useLoadedServerConfigEnvironmentIds).mockReturnValue(
+      new Set([environmentId, remoteId]),
+    );
     vi.mocked(useServerConfigs).mockReturnValue(
       new Map([
         [environmentId, serverConfig],

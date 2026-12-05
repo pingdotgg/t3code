@@ -9545,7 +9545,6 @@
   "2d305326dda2e5da": "Systemstandard",
   "49cdf81a7cacba8c": "Rechtliches",
   "594e7e2af13a8e52": "Smartphones zeigen die ersten vier aktivierten Bereiche; Android-Tablet-Leisten zeigen alle aktivierten Bereiche. Übrige Bereiche erscheinen oben in den Einstellungen. Ausgeblendete Bereiche erscheinen nur hier. Einstellungen bleibt immer zuletzt. Auf diesem Gerät gespeichert.",
-  "da0dc475b7661db3": "Die Tab-Anpassung wird verfügbar, wenn es sechs Bereiche gibt, einschließlich Einstellungen.",
   "55e1dbf06069a49a": "Tab-Reihenfolge",
   "2d1af586539c9b77": "Ausgeblendet",
   "4679260d9418bfce": ["Tab ", ["position"]],
@@ -9974,13 +9973,10 @@
   "ce2136b36f87b655": "Verbinde diese Umgebung, um ihre Einstellungen zu ändern.",
   "982f001ae8ae0e6c": "Dynamische Workflows zur mobilen App hinzufügen",
   "13bd2f6aaa42b18b": "Studio-Mac",
-  "0a1c9427cbd01f9d": "Kurze Frage zur Seitenleiste",
   "a8c4fb20a2f35c12": "Den unzuverlässigen Deploy-Check reparieren",
   "a13bc493a12e15a3": "Vorschau",
-  "c614c08c639817dd": "Beispiel-Threads",
   "1b3952af39e1aec8": "Anordnung",
   "fd31bcfde2acb452": "Abstand hinzufügen",
-  "909dbf92f5234c01": "Halte ein Element gedrückt, um es in eine andere Zeile oder zu „Ausgeblendet“ zu ziehen. Tippe auf den Titel, Branch oder Umgebung, um die Darstellung zu ändern.",
   "3d34e58fcc4397f3": "Zeilenhöhe",
   "51b6768e2444e508": "An jeden Thread anpassen",
   "6229a06c98d4204f": "Gleiche Höhe",
@@ -11640,12 +11636,10 @@
   "e7de49df44a55333": "Verwerfen",
   "4eee0e126aaba815": "Aufgeweckt-Hinweis schließen",
   "3b5b5a99c61ce092": "Aufgeweckt",
-  "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
   "2901319785f41e37": [["title"], " verwerfen"],
   "70989c70aca57392": "Nicht gesendet",
   "6ca37631ec036fbf": "Öffnet den Entwurf im Eingabefeld für neue Aufgaben. Nach links wischen zum Verwerfen.",
   "2e185af8a72e4ed3": "Wird gesendet, sobald die Umgebung wieder verbunden ist. Öffnet die Aufgabe zum Bearbeiten. Nach links wischen zum Löschen.",
-  "9391c14f43d2300f": "Wartet auf Synchronisierung",
   "9b51a3499fc09585": "Benutzerdefiniert…",
   "44cce1ae2a0c6181": "Threads anordnen…",
   "08a29ac62ed7b44d": "Loslösen",
@@ -12846,5 +12840,55 @@
   "adf5b34fa8c2558e": "Video konnte nicht gespeichert werden",
   "803b8be95bc84f86": ["In ", ["folder"], " gespeichert"],
   "bfea4e1c08096661": "Video wird gespeichert…",
-  "aaa8d2ef5b9ce1ab": "Video speichern"
+  "aaa8d2ef5b9ce1ab": "Video speichern",
+  "b1b6544a2908aef6": "Issues",
+  "671bbeb40c37e051": "Dynamische Workflows zur mobilen App hinzufügen",
+  "2e109cbe2e177777": "Kurze Frage zur Seitenleiste",
+  "d55514f06c3526dd": "Die Einstellungsbereiche umbenennen",
+  "5a71c832489d5820": "Den Build-Cache beschleunigen",
+  "b069ded57ef01684": "Die Onboarding-Texte prüfen",
+  "01f591cca48d38b4": "Den Editor auf die neue API umstellen",
+  "10205cfa484b5416": "Herausfinden, warum die Seitenleiste springt, wenn das Fenster in der geteilten Ansicht skaliert wird",
+  "758c8f730c4e347f": "Archivierte Threads können keine Nachrichten empfangen. Hole den Thread aus dem Archiv, um dies zu senden.",
+  "e4ae57e5f7524e2b": "Wähle die Links für die Navigation. Einstellungen bleibt immer sichtbar. Auf diesem Gerät gespeichert.",
+  "36c7621ada1896ee": "Navigationseinträge",
+  "d5042c871aa6729a": "Aktiviert",
+  "21a55baa48b25330": "Workstation",
+  "a5a2854d7f3271de": "Zufällig",
+  "5ad5aa4104cfe16f": "Mehrere Umgebungen",
+  "0d53796ea75b937d": "Eine Umgebung",
+  "68e78f511158f38e": "Halte ein Element gedrückt, um es in eine andere Zeile oder zu „Ausgeblendet“ zu ziehen. Tippe auf den Titel, Branch oder Umgebung, um die Darstellung zu ändern. Der Status eines Threads, etwa „Arbeitet“ oder „Fertig“, erscheint anstelle der Zeit. Ist die Zeit ausgeblendet, bleibt der Status am Ende der oberen Zeile.",
+  "3e329da54aafd2e2": "anpassen",
+  "632bb9aa6f51568a": "Karte",
+  "49e19ccac406b144": "Rechner",
+  "9bc8966d1eed635d": "Pull Request",
+  "58482cb7c4347e82": "Issues",
+  "951f03c1893551ea": "Anbieter",
+  "b11b50911cfd025d": "Agenten",
+  "517bce632fda3004": "Subagenten",
+  "362e364a5e90281f": "Abstand",
+  "543dbea675886ae9": "ausblenden",
+  "a7c7e020c4e22e3b": "Wird eingerichtet",
+  "9d9449dceadb1b2c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " weiteren anzeigen"],
+        "other": [["count"], " weitere anzeigen"]
+      }
+    ]
+  ],
+  "acc03b4574ee55a1": "Ausstehend",
+  "8006e6f0f5eca085": ["Issue ", ["key"], " öffnen"],
+  "aa39617918698ec0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpftes Issue"],
+        "other": [["count"], " verknüpfte Issues"]
+      }
+    ]
+  ]
 }

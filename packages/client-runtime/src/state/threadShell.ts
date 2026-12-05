@@ -300,7 +300,11 @@ export function childThreadInputsTitle(
   );
 }
 
-const sameWireThreadShell = Schema.toEquivalence(OrchestrationV2ThreadShell);
+let sameWireThreadShellCached:
+  | ((left: OrchestrationV2ThreadShell, right: OrchestrationV2ThreadShell) => boolean)
+  | undefined;
+const sameWireThreadShell = (left: OrchestrationV2ThreadShell, right: OrchestrationV2ThreadShell) =>
+  (sameWireThreadShellCached ??= Schema.toEquivalence(OrchestrationV2ThreadShell))(left, right);
 
 // While a run streams, the server bumps the shell's timestamps, item counts and
 // latest message several times a second. Only the zero crossing of the counts

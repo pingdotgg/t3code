@@ -33,7 +33,7 @@ vi.mock("../../state/server", async (importOriginal) => {
 });
 vi.mock("../../state/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/entities")>()),
-  useServerConfigs: () => new Map(),
+  useHostPressure: () => undefined,
 }));
 vi.mock("@effect/atom-react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@effect/atom-react")>();
