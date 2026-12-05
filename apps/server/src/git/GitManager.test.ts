@@ -663,6 +663,8 @@ function makeManager(input?: {
   providerScenario?: FakeProviderScenario;
   pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   sourceControlProvider?: SourceControlProvider["Service"];
+  /** Other forges, reached by kind, beside the one the checkout's remotes resolve to. */
+  providersByKind?: Readonly<Record<string, SourceControlProvider["Service"]>>;
   textGeneration?: Partial<FakeGitTextGeneration>;
   providers?: ReadonlyArray<ServerProvider>;
   serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
@@ -760,7 +762,7 @@ function makeManager(input?: {
       Effect.map((provider) =>
         SourceControlProviderRegistry.SourceControlProviderRegistry.of({
           resolveLink: (input) => provider.resolveLink?.(input),
-          get: () => Effect.succeed(provider),
+          get: (kind) => Effect.succeed(input?.providersByKind?.[kind] ?? provider),
           resolveHandle: () => Effect.succeed({ provider, context: null }),
           resolve: () => Effect.succeed(provider),
           discover: Effect.succeed([]),
@@ -7370,6 +7372,32 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           "enterprise head\n",
         );
       }),
+  );
+
+  it.effect("reads a TanStack Source pull request URL with Source in a GitHub checkout", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const url = "https://source.tanstack.com/@pingdotgg/t3code/pull/49038";
+      const source = createFakeSourceControlProvider({
+        kind: "tanstack-source",
+        pullRequest: {
+          number: 49038,
+          title: "Private fix",
+          url,
+          baseRefName: "main",
+          headRefName: "t3/fix",
+          state: "open",
+        },
+      });
+      const { manager, providerCalls } = yield* makeManager({
+        providersByKind: { "tanstack-source": source.service },
+      });
+      const { pullRequest } = yield* manager.resolvePullRequest({ cwd: repoDir, reference: url });
+      expect(pullRequest.url).toBe(url);
+      expect(source.calls.map((call) => call.operation)).toContain("getChangeRequest");
+      expect(providerCalls).toEqual([]);
+    }),
   );
 
   it.effect.each([
