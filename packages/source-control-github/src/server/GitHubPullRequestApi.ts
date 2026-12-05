@@ -4,6 +4,7 @@ import {
   truncateLongDiffLines,
 } from "@t3tools/source-control-core/server/diffFileRevisions";
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
+import { CUT_LINE_MAX_LENGTH } from "@t3tools/shared/diffCutLines";
 import { KnownWorkflowRuns, makeChecksRevalidator } from "./gitHubConditionalChecks.ts";
 import { runGitHubStackAction, type GitHubStackActionError } from "./githubStackActions.ts";
 import * as Cache from "effect/Cache";
@@ -393,8 +394,6 @@ const decodePullRequestActionState = Schema.decodeUnknownEffect(PullRequestActio
 /** A large pull request can produce a multi-megabyte patch; past this it is truncated. */
 const DIFF_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const WITHHELD_FILE_DIFF_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
-// Withheld files are mostly minified bundles; megabyte lines would freeze the client's layout.
-const WITHHELD_FILE_MAX_LINE_LENGTH = 1_000;
 const DIFF_TIMEOUT = Duration.seconds(60);
 const DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
 
@@ -2402,7 +2401,7 @@ export const make = Effect.gen(function* () {
               );
             }
             return Effect.succeed({
-              patch: truncateLongDiffLines(section, WITHHELD_FILE_MAX_LINE_LENGTH),
+              patch: truncateLongDiffLines(section, CUT_LINE_MAX_LENGTH),
               truncated: false,
               nextCursor: null,
             });
