@@ -21,6 +21,9 @@ const createdProject = {
 
 const scopes = vi.hoisted(() => ({
   denied: undefined as string | undefined,
+  draftEnvironment: null as string | null,
+  draftProjectId: null as string | null,
+  openExtensionCommand: vi.fn(),
   sourceControl: undefined as unknown,
   isBrowsePending: false,
   lookupRepository: vi.fn(),
@@ -40,6 +43,9 @@ const scopes = vi.hoisted(() => ({
 }));
 const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = false) => {
   scopes.denied = deniedScope;
+  scopes.draftEnvironment = null;
+  scopes.draftProjectId = null;
+  scopes.openExtensionCommand.mockClear();
   scopes.sourceControl = sourceControl;
   scopes.hasRemote = false;
   scopes.browse.mockClear();
@@ -65,9 +71,10 @@ vi.mock("../hooks/useTheme", () => ({
 }));
 vi.mock("../hooks/useCustomThemes", () => ({ useCustomThemes: () => [] }));
 vi.mock("../hooks/useEnvironmentTheme", () => ({ useEnvironmentThemeDefinitions: () => [] }));
-vi.mock("../hooks/useSettings", async (original) => ({
-  ...(await original<typeof import("../hooks/useSettings")>()),
-  useClientSettings: () => DEFAULT_CLIENT_SETTINGS,
+vi.mock("../hooks/useSettings", () => ({
+  getClientSettings: () => DEFAULT_CLIENT_SETTINGS,
+  useClientSettings: (select?: (settings: typeof DEFAULT_CLIENT_SETTINGS) => unknown) =>
+    select ? select(DEFAULT_CLIENT_SETTINGS) : DEFAULT_CLIENT_SETTINGS,
   useUpdateEnvironmentSettings: () => () => undefined,
 }));
 vi.mock("../hooks/useScratchProject", () => ({
@@ -75,7 +82,13 @@ vi.mock("../hooks/useScratchProject", () => ({
 }));
 vi.mock("../hooks/useHandleNewThread", () => ({
   useHandleNewThread: () => ({
-    activeDraftThread: null,
+    activeDraftThread: scopes.draftEnvironment
+      ? {
+          environmentId: scopes.draftEnvironment,
+          threadId: "draft-thread",
+          projectId: scopes.draftProjectId,
+        }
+      : null,
     activeThread: null,
     defaultProjectRef: null,
     handleNewThread: scopes.openDraft,
@@ -110,12 +123,15 @@ vi.mock("../state/environments", async (original) => ({
         connection: { phase: "connected" },
         entry: { target: { _tag: "PrimaryConnectionTarget" } },
         serverConfig: {
-          environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
+          environment: {
+            platform: { os: "linux" },
+            capabilities: { projectCloneTracking: true, extensions: true },
+          },
           settings: { addProjectBaseDirectory: "/workspace/" },
           newProjectsRoot: "/workspace/",
         },
       },
-      ...(scopes.hasRemote
+      ...(scopes.hasRemote || scopes.draftEnvironment === "remote"
         ? [
             {
               environmentId: "remote",
@@ -123,7 +139,7 @@ vi.mock("../state/environments", async (original) => ({
               connection: { phase: "connected" },
               entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
               serverConfig: {
-                environment: { platform: { os: "linux" }, capabilities: {} },
+                environment: { platform: { os: "linux" }, capabilities: { extensions: true } },
                 settings: { addProjectBaseDirectory: "/remote/" },
               },
             },
@@ -173,17 +189,66 @@ vi.mock("../state/query", async (original) => ({
         input: { partialPath },
       });
     const data =
-      scopes.hasRemote && atom === remoteBrowse("/remote/")
-        ? { parentPath: "/remote", entries: [{ name: "app", fullPath: "/remote/app" }] }
-        : scopes.hasRemote && atom === remoteBrowse("/remote/app/")
-          ? { parentPath: "/remote/app", entries: [] }
-          : scopes.sourceControl;
+      atom && typeof atom === "object" && "extensionEnvironmentId" in atom
+        ? atom.extensionEnvironmentId === "remote"
+          ? [
+              {
+                status: "running",
+                manifest: {
+                  id: "test.remote",
+                  name: "Remote extension",
+                  commands: [
+                    {
+                      id: "run",
+                      title: "Run remote extension",
+                      description: "Run on the draft host",
+                    },
+                  ],
+                },
+              },
+            ]
+          : undefined
+        : scopes.hasRemote && atom === remoteBrowse("/remote/")
+          ? { parentPath: "/remote", entries: [{ name: "app", fullPath: "/remote/app" }] }
+          : scopes.hasRemote && atom === remoteBrowse("/remote/app/")
+            ? { parentPath: "/remote/app", entries: [] }
+            : scopes.sourceControl;
     return { data, isLoading: false, isPending: scopes.isBrowsePending };
   },
 }));
 vi.mock("./settings/useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => [],
 }));
+
+vi.mock("../state/extensions", () => ({
+  extensionClientSurface: "web",
+  extensionEnvironment: {
+    state: ({ environmentId }: { environmentId: string }) => ({
+      extensionEnvironmentId: environmentId,
+    }),
+  },
+}));
+vi.mock("./ExtensionCommandHost", () => ({ openExtensionCommand: scopes.openExtensionCommand }));
+
+it("shows and opens extension commands on a draft's owning environment", async () => {
+  for (const projectId of [null, "remote-project"]) {
+    setup();
+    scopes.draftEnvironment = "remote";
+    scopes.draftProjectId = projectId;
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    await act(() => openCommandPalette({ query: "Run remote extension" }));
+    const command = page.getByRole("option", { name: /Run remote extension/ });
+    await expect.element(command).toBeVisible();
+    await command.click();
+    expect(scopes.openExtensionCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        environmentId: "remote",
+        command: expect.objectContaining({ id: "run" }),
+        context: projectId === null ? { surface: "web" } : { surface: "web", projectId },
+      }),
+    );
+  }
+});
 
 async function submitProjectAdd(source: string, input: string, draftId?: DraftId) {
   await act(() => openCommandPalette({ open: "add-project", ...(draftId && { draftId }) }));
