@@ -128,9 +128,9 @@ describe("AccountSettingsPanel", () => {
 
     const signInButton = page.getByRole("button", { name: "Sign in" });
     await expect.element(signInButton).toBeVisible();
-    expect(page.getByRole("heading", { name: "T3 Connect" }).query()).toBeNull();
-    expect(page.getByRole("heading", { name: "T3 Chat" }).query()).toBeNull();
-    expect(page.getByRole("heading", { name: "Mobile clients" }).query()).toBeNull();
+    expect(page.getByRole("heading", { name: "T3 Connect", level: 2 }).query()).toBeNull();
+    expect(page.getByRole("heading", { name: "T3 Chat", level: 2 }).query()).toBeNull();
+    expect(page.getByRole("heading", { name: "Mobile clients", level: 2 }).query()).toBeNull();
 
     await userEvent.click(signInButton);
     expect(mockState.openAuthPrompt).toHaveBeenCalledTimes(1);

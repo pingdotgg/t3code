@@ -23,30 +23,29 @@ function planLabel(link: RelayT3ChatLink): ReactNode {
     case "pro":
       return (
         <T>
-          Pro · up to <Var>{T3CHAT_PLAN_TUNNEL_LIMITS.pro}</Var> tunnels.{" "}
+          Pro · up to <Var>{T3CHAT_PLAN_TUNNEL_LIMITS.pro}</Var> tunnels ·{" "}
           <a
-            className="underline"
+            className="underline hover:text-foreground"
             href={T3CHAT_SUBSCRIPTION_URL}
             target="_blank"
             rel="noopener noreferrer"
           >
-            Upgrade on T3 Chat
-          </a>{" "}
-          to Premier for <Var>{T3CHAT_PLAN_TUNNEL_LIMITS.premier}</Var>.
+            Upgrade to Premier
+          </a>
         </T>
       );
     case "free":
       return (
         <T>
+          Free ·{" "}
           <a
-            className="underline"
+            className="underline hover:text-foreground"
             href={T3CHAT_SUBSCRIPTION_URL}
             target="_blank"
             rel="noopener noreferrer"
           >
-            Upgrade on T3 Chat
-          </a>{" "}
-          for more tunnels
+            Upgrade for more tunnels
+          </a>
         </T>
       );
   }
@@ -65,11 +64,11 @@ export function AccountT3ChatSection() {
   return (
     <SettingsSection
       {...setting("account-t3-chat")}
-      description={gt`Link a paid T3 Chat account for more T3 Connect tunnels: up to ${{ pro: T3CHAT_PLAN_TUNNEL_LIMITS.pro }} with Pro, ${{ premier: T3CHAT_PLAN_TUNNEL_LIMITS.premier }} with Premier.`}
       headerAction={
         <AccountSectionRefreshButton
           disabled={pending !== null}
           isPending={linkState.isPending}
+          label={gt`Refresh T3 Chat link`}
           onClick={usage.refresh}
         />
       }
@@ -93,7 +92,7 @@ export function AccountT3ChatSection() {
         </div>
       ) : !data.available ? (
         <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4">
-          <T>This T3 Connect server does not support T3 Chat linking.</T>
+          <T>T3 Chat linking isn&apos;t available on this server.</T>
         </p>
       ) : (
         <AccountItemRow icon={<MessageSquareIcon className="size-4" />}>
@@ -102,7 +101,7 @@ export function AccountT3ChatSection() {
               <h3 className="truncate text-sm leading-4.5 font-medium text-foreground">
                 {link ? link.email : gt`Not linked`}
               </h3>
-              <p className="mt-1 text-xs leading-4.5 text-muted-foreground">
+              <p className="mt-0.5 text-xs leading-4.5 text-muted-foreground">
                 {link ? (
                   planLabel(link)
                 ) : linkUrl ? (
@@ -116,17 +115,17 @@ export function AccountT3ChatSection() {
                     >
                       t3.chat
                     </a>
-                    , then select Refresh.
+                    , then refresh.
                   </T>
                 ) : (
-                  gt`You confirm the link on t3.chat.`
+                  gt`Up to ${{ pro: T3CHAT_PLAN_TUNNEL_LIMITS.pro }} tunnels with Pro, ${{ premier: T3CHAT_PLAN_TUNNEL_LIMITS.premier }} with Premier.`
                 )}
               </p>
             </div>
             <div className="shrink-0">
               {link ? (
                 <Button
-                  size="sm"
+                  size="xs"
                   variant="destructive-outline"
                   disabled={pending !== null}
                   onClick={() => void handleUnlink()}

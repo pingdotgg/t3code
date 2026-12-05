@@ -11472,15 +11472,9 @@
   "78ebe2cc42dcb3fa": "Push-aviseringar är aktiverade, men inga aviseringstyper är valda.",
   "3577f8e035557271": "Uppdateringstiden är inte tillgänglig",
   "330a7924408d8b10": ["Uppdaterad ", ["date"]],
-  "ee856ecaee625d1e": [["label"], ": På"],
-  "beda20172c27fcda": [["label"], ": Av"],
-  "d00ce5f6ca7e5cb0": "Push-aviseringar",
   "6c0a71b163b635a6": "Liveaktiviteter",
   "acde508d4b005bc8": "Läser in mobilklienter",
   "5f22769ea6e0ca23": "Mobilklienter",
-  "e3fdf96d0915cc82": "Mobila enheter som får aviseringar från dina miljöer.",
-  "fe4e834cd36123fe": "Inga mobilklienter",
-  "3260726e13a6882b": "Installera T3 Code på telefonen och logga in på T3 Connect för att få push-aviseringar och liveaktiviteter.",
   "de111af2fe5653a6": "Kunde inte läsa in mobilklienter",
   "095fd3460c161958": "Den finns inte längre på ditt T3 Connect-konto.",
   "9bcc27e193d36027": [
@@ -11511,15 +11505,7 @@
     " för att avregistrera den där."
   ],
   "3bd17825c03a079e": "Ta bort från den här enheten",
-  "16a86ee8ddca9ea4": [
-    "Länka ett betalt T3 Chat-konto för fler T3 Connect-tunnlar: upp till ",
-    ["pro"],
-    " med Pro, ",
-    ["premier"],
-    " med Premier."
-  ],
   "b585750ca136f35d": "Inte länkat",
-  "9a17753b519411c1": "Du bekräftar länken på t3.chat.",
   "1cfb37b6d2f91c9e": "Tar bort länk…",
   "924e0352121dc0b3": "Ta bort länk",
   "e544353b2d8a5979": "Öppnar…",
@@ -11532,48 +11518,7 @@
     },
     " tunnlar"
   ],
-  "4b8588ed7561704f": [
-    "Pro · upp till ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " tunnlar.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "Uppgradera på T3 Chat"
-    },
-    " ",
-    "till Premier för ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    "."
-  ],
-  "b50f44cd6c5c9bfa": [
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Uppgradera på T3 Chat"
-    },
-    " ",
-    "för fler tunnlar"
-  ],
   "c62b030942233a2e": "Kunde inte läsa in T3 Chat-länken",
-  "2b1386a3500f4e07": "Den här T3 Connect-servern stöder inte länkning till T3 Chat.",
-  "ac298836b1483a1a": [
-    "Bekräfta på",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "t3.chat"
-    },
-    " och välj sedan Uppdatera."
-  ],
   "6fa695d3a822bb9e": "Logga in på T3 Connect",
   "e6c774f715d65012": "Länkdatumet är inte tillgängligt",
   "94faa9bf76c95da8": ["Länkad ", ["date"]],
@@ -11587,21 +11532,9 @@
   "899d14ca4313cbfc": "Kunde inte avregistrera servern.",
   "c99e8d1021a90ea8": "Kunde inte avregistrera servern",
   "1ff145de35f3d3d2": "Avregistrera",
-  "f46ef5a6005bb954": "Avregistrera server",
-  "1e7a0f55656d5f9e": [
-    "”",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "” tas bort från det här kontot."
-  ],
-  "f5dfd8cd69fc27fd": "Åtkomsten till T3 Connect återkallas, eventuella hanterade tunnlar tas bort och en värdplats blir ledig. Lokala anslutningar på dina enheter ändras inte.",
   "7364ee75aca1673d": "Uppgradera på T3 Chat",
   "aba7671e39196e96": "Kunde inte läsa in T3 Connect-miljöer",
   "6e9c36110fff2893": "Läser in miljöer…",
-  "9a436356fa2081b5": "Inga T3 Connect-miljöer",
-  "a781423e2493c002": "Länka en miljö från dess lokala inställningar för att göra den tillgänglig via T3 Connect.",
   "48beca36dbecf6fa": "Kunde inte starta länkningen",
   "242daa80a976a113": "Kunde inte ta bort länken till T3 Chat",
   "afae21a9147c094f": "T3 Connect-rutt tillagd",
@@ -11675,21 +11608,6 @@
     " lokalt."
   ],
   "f042fc0f38af7e57": "Ladda ned och installera",
-  "07aba5247a9f1d38": [
-    "Länka T3 Chat Pro för upp till ",
-    ["pro"],
-    " tunnlar eller Premier för upp till ",
-    ["premier"],
-    "."
-  ],
-  "7904c3b668421c07": [
-    "Uppgradera till T3 Chat Pro för upp till ",
-    ["pro"],
-    " tunnlar eller Premier för upp till ",
-    ["premier"],
-    "."
-  ],
-  "7fec460e56c58317": ["Uppgradera till T3 Chat Premier för upp till ", ["premier"], " tunnlar."],
   "72ed38b42795f9db": [["used"], " av ", ["limit"], " tunnlar används"],
   "40dbbd6107c419b3": "T3 Connect-tunnlar som används",
   "be7772d0ebb06b2d": "Byt till Tailscale eller få fler tunnlar genom att länka ditt T3 Chat-abonnemang (förlåt!)",
@@ -22586,16 +22504,68 @@
   ],
   "dc096214c9acd5c7": "Kontoinställningar",
   "c07a123598e9df86": "Kontoinställningar",
+  "eb4b4bdfec9dbb03": "Push",
+  "4ec9f78607d73a2a": "Push av",
+  "160047fa58da3492": "Liveaktiviteter av",
+  "e600f7448ca79206": "Uppdatera mobilklienter",
+  "72cd97ec619ac373": "Inga mobilklienter",
+  "036b5971d772d604": "Logga in i T3 Code för iOS eller Android för push-notiser och Liveaktiviteter.",
   "1938bd55c89b26c4": "Kunde inte logga ut",
   "eedc9988149d6aef": "Kunde inte läsa in T3 Connect",
-  "7c8045ad16e9ecc4": "Ladda om appen för att försöka läsa in ditt konto igen.",
+  "1448d675fa4ff050": "Ladda om för att försöka igen.",
   "7ae909d7655eedd2": "Läser in konto",
-  "9341d606fa10654f": "Logga in för att hantera dina T3 Connect-miljöer, T3 Chat-kopplingen och mobilklienter.",
-  "6d8bbbfa1e61812d": "Nå dina miljöer på distans, hantera värdplatser och få mobilaviseringar.",
-  "73d2439af1863764": "Hantera ditt T3 Connect-konto, din profil och säkerhet.",
+  "23fe83037738dfd0": "Logga in för att synka miljöer, tunnlar och mobilaviseringar.",
   "b315574d8c238b51": "Hantera profil",
+  "de084fd63932f3e4": "Uppdatera T3 Chat-koppling",
   "a885d7a6496134b9": "Läser in T3 Chat-koppling",
-  "9b1e18f4cf67ffd2": "Miljöer registrerade på ditt konto. Anslutningar på den här enheten hanteras under Miljöer.",
+  "3cda739aa992e44e": ["Upp till ", ["pro"], " tunnlar med Pro, ", ["premier"], " med Premier."],
+  "d9f19c364ec37e32": [
+    "Pro · upp till ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tunnlar ·",
+    " ",
+    {
+      "t": "a",
+      "i": 2,
+      "c": "Uppgradera till Premier"
+    }
+  ],
+  "29631568b4a28a67": [
+    "Gratis ·",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Uppgradera för fler tunnlar"
+    }
+  ],
+  "55a0600565ae8175": "T3 Chat-koppling är inte tillgänglig på den här servern.",
+  "eafa9c54d8dd4a40": [
+    "Bekräfta på",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "t3.chat"
+    },
+    " och uppdatera sedan."
+  ],
+  "55609bdda476ec2f": "Få fler",
+  "e5dab25fcbd77654": "Uppdatera T3 Connect-miljöer",
+  "15626962540c3b12": "Inga registrerade miljöer",
+  "b9e13e2c35f46d67": "Koppla en miljö under Miljöer för att nå den via T3 Connect.",
+  "6051b6fbca33a6a5": [
+    "Tar bort ”",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "” från det här kontot, återkallar T3 Connect-åtkomst och frigör en värdplats. Lokala anslutningar påverkas inte."
+  ],
+  "3befbe3dae383b10": "Uppgradera",
   "a4a1e81e2dd9d211": "t3 konto profil säkerhet logga in logga ut lösenord nyckel e-post clerk",
   "5d5f830fa162c4af": "t3 connect registrerade servrar miljöer värdplatser avregistrera tunnlar användning gräns",
   "c3bd49592d9caaee": "T3 Chat",

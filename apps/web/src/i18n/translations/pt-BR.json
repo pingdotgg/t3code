@@ -11556,15 +11556,9 @@
   "78ebe2cc42dcb3fa": "As notificações push estão ativadas, mas nenhum tipo de alerta está selecionado.",
   "3577f8e035557271": "Horário da atualização indisponível",
   "330a7924408d8b10": ["Atualizado em ", ["date"]],
-  "ee856ecaee625d1e": [["label"], ": ativado"],
-  "beda20172c27fcda": [["label"], ": desativado"],
-  "d00ce5f6ca7e5cb0": "Notificações push",
   "6c0a71b163b635a6": "Atividades ao Vivo",
   "acde508d4b005bc8": "Carregando clientes móveis",
   "5f22769ea6e0ca23": "Clientes móveis",
-  "e3fdf96d0915cc82": "Dispositivos móveis que recebem notificações dos seus ambientes.",
-  "fe4e834cd36123fe": "Nenhum cliente móvel",
-  "3260726e13a6882b": "Instale o T3 Code no seu celular e entre no T3 Connect para receber notificações push e Live Activities.",
   "de111af2fe5653a6": "Não foi possível carregar os clientes móveis",
   "095fd3460c161958": "Ele não está mais na sua conta do T3 Connect.",
   "9bcc27e193d36027": [
@@ -11595,15 +11589,7 @@
     "."
   ],
   "3bd17825c03a079e": "Remover deste dispositivo",
-  "16a86ee8ddca9ea4": [
-    "Vincule uma conta paga do T3 Chat para ter mais túneis do T3 Connect: até ",
-    ["pro"],
-    " com o Pro e ",
-    ["premier"],
-    " com o Premier."
-  ],
   "b585750ca136f35d": "Não vinculado",
-  "9a17753b519411c1": "Você confirma o vínculo no t3.chat.",
   "1cfb37b6d2f91c9e": "Desvinculando…",
   "924e0352121dc0b3": "Desvincular",
   "e544353b2d8a5979": "Abrindo…",
@@ -11616,48 +11602,7 @@
     },
     " túneis"
   ],
-  "4b8588ed7561704f": [
-    "Pro · até ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " túneis.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "Faça upgrade no T3 Chat"
-    },
-    " ",
-    "para o Premier e tenha ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    "."
-  ],
-  "b50f44cd6c5c9bfa": [
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Faça upgrade no T3 Chat"
-    },
-    " ",
-    "para ter mais túneis"
-  ],
   "c62b030942233a2e": "Não foi possível carregar o vínculo com o T3 Chat",
-  "2b1386a3500f4e07": "Este servidor do T3 Connect não permite vincular o T3 Chat.",
-  "ac298836b1483a1a": [
-    "Confirme no",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "t3.chat"
-    },
-    " e selecione Atualizar."
-  ],
   "6fa695d3a822bb9e": "Entrar no T3 Connect",
   "e6c774f715d65012": "Data do vínculo indisponível",
   "94faa9bf76c95da8": ["Vinculado em ", ["date"]],
@@ -11671,21 +11616,9 @@
   "899d14ca4313cbfc": "Não foi possível cancelar o registro do servidor.",
   "c99e8d1021a90ea8": "Não foi possível cancelar o registro do servidor",
   "1ff145de35f3d3d2": "Cancelar registro",
-  "f46ef5a6005bb954": "Cancelar registro do servidor",
-  "1e7a0f55656d5f9e": [
-    "“",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "” será removido desta conta."
-  ],
-  "f5dfd8cd69fc27fd": "O acesso ao T3 Connect será revogado, os túneis gerenciados serão removidos e um espaço de host ficará disponível. As conexões locais nos seus dispositivos não mudam.",
   "7364ee75aca1673d": "Fazer upgrade no T3 Chat",
   "aba7671e39196e96": "Não foi possível carregar os ambientes do T3 Connect",
   "6e9c36110fff2893": "Carregando ambientes…",
-  "9a436356fa2081b5": "Nenhum ambiente do T3 Connect",
-  "a781423e2493c002": "Vincule um ambiente pelas Configurações locais dele para disponibilizá-lo pelo T3 Connect.",
   "48beca36dbecf6fa": "Não foi possível iniciar o vínculo",
   "242daa80a976a113": "Não foi possível desvincular o T3 Chat",
   "afae21a9147c094f": "Rota do T3 Connect adicionada",
@@ -11759,25 +11692,6 @@
     " localmente."
   ],
   "f042fc0f38af7e57": "Baixar e instalar",
-  "07aba5247a9f1d38": [
-    "Vincule o T3 Chat Pro para ter até ",
-    ["pro"],
-    " túneis ou o Premier para ter até ",
-    ["premier"],
-    "."
-  ],
-  "7904c3b668421c07": [
-    "Faça upgrade para o T3 Chat Pro para ter até ",
-    ["pro"],
-    " túneis ou para o Premier para ter até ",
-    ["premier"],
-    "."
-  ],
-  "7fec460e56c58317": [
-    "Faça upgrade para o T3 Chat Premier para ter até ",
-    ["premier"],
-    " túneis."
-  ],
   "72ed38b42795f9db": [["used"], " de ", ["limit"], " túneis em uso"],
   "40dbbd6107c419b3": "Túneis do T3 Connect em uso",
   "be7772d0ebb06b2d": "Mude para o Tailscale ou ganhe mais túneis vinculando sua assinatura do T3 Chat (desculpe!)",
@@ -22749,16 +22663,68 @@
   ],
   "dc096214c9acd5c7": "Configurações da conta",
   "c07a123598e9df86": "Configurações da conta",
+  "eb4b4bdfec9dbb03": "Push",
+  "4ec9f78607d73a2a": "Push desativado",
+  "160047fa58da3492": "Atividades ao vivo desativadas",
+  "e600f7448ca79206": "Atualizar clientes móveis",
+  "72cd97ec619ac373": "Nenhum cliente móvel",
+  "036b5971d772d604": "Entre no T3 Code para iOS ou Android para receber notificações push e Atividades ao vivo.",
   "1938bd55c89b26c4": "Não foi possível sair",
   "eedc9988149d6aef": "Não foi possível carregar o T3 Connect",
-  "7c8045ad16e9ecc4": "Recarregue o aplicativo para tentar carregar sua conta novamente.",
+  "1448d675fa4ff050": "Recarregue para tentar novamente.",
   "7ae909d7655eedd2": "Carregando conta",
-  "9341d606fa10654f": "Entre para gerenciar seus ambientes do T3 Connect, vínculo com o T3 Chat e clientes móveis.",
-  "6d8bbbfa1e61812d": "Acesse seus ambientes remotamente, gerencie espaços de host e receba notificações móveis.",
-  "73d2439af1863764": "Gerencie sua conta T3 Connect, perfil e segurança.",
+  "23fe83037738dfd0": "Entre para sincronizar ambientes, túneis e notificações móveis.",
   "b315574d8c238b51": "Gerenciar perfil",
+  "de084fd63932f3e4": "Atualizar vínculo com o T3 Chat",
   "a885d7a6496134b9": "Carregando vínculo com o T3 Chat",
-  "9b1e18f4cf67ffd2": "Ambientes registrados na sua conta. As conexões neste dispositivo são gerenciadas em Ambientes.",
+  "3cda739aa992e44e": ["Até ", ["pro"], " túneis com Pro e ", ["premier"], " com Premier."],
+  "d9f19c364ec37e32": [
+    "Pro · até ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " túneis ·",
+    " ",
+    {
+      "t": "a",
+      "i": 2,
+      "c": "Fazer upgrade para Premier"
+    }
+  ],
+  "29631568b4a28a67": [
+    "Gratuito ·",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Faça upgrade para mais túneis"
+    }
+  ],
+  "55a0600565ae8175": "A vinculação com o T3 Chat não está disponível neste servidor.",
+  "eafa9c54d8dd4a40": [
+    "Confirme em",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "t3.chat"
+    },
+    " e depois atualize."
+  ],
+  "55609bdda476ec2f": "Obter mais",
+  "e5dab25fcbd77654": "Atualizar ambientes do T3 Connect",
+  "15626962540c3b12": "Nenhum ambiente registrado",
+  "b9e13e2c35f46d67": "Vincule um ambiente em Ambientes para acessá-lo pelo T3 Connect.",
+  "6051b6fbca33a6a5": [
+    "Remove “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "” desta conta, revoga o acesso do T3 Connect e libera um espaço de host. As conexões locais não mudam."
+  ],
+  "3befbe3dae383b10": "Upgrade",
   "a4a1e81e2dd9d211": "conta t3 perfil segurança entrar sair login senha chave de acesso e-mail clerk",
   "5d5f830fa162c4af": "t3 connect servidores registrados ambientes espaços host cancelar registro túneis uso limite",
   "c3bd49592d9caaee": "T3 Chat",

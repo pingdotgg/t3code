@@ -48,7 +48,7 @@ function AccountProfileSection() {
       <SettingsSection {...setting("account")}>
         <SettingsRow
           title={gt`Could not load T3 Connect`}
-          description={gt`Reload the app to try loading your account again.`}
+          description={gt`Reload to try again.`}
           control={
             <Button size="sm" variant="outline" onClick={retryClerkLoad}>
               <RotateCwIcon aria-hidden="true" />
@@ -78,13 +78,10 @@ function AccountProfileSection() {
 
   if (!isSignedIn) {
     return (
-      <SettingsSection
-        {...setting("account")}
-        description={gt`Sign in to manage your T3 Connect environments, T3 Chat link, and mobile clients.`}
-      >
+      <SettingsSection {...setting("account")}>
         <SettingsRow
-          title={gt`Sign in to T3 Connect`}
-          description={gt`Reach your environments remotely, manage host spaces, and receive mobile notifications.`}
+          title={gt`T3 Connect`}
+          description={gt`Sign in to sync environments, tunnels, and mobile notifications.`}
           control={
             <Button size="sm" onClick={openAuthPrompt}>
               <LogInIcon aria-hidden="true" />
@@ -103,11 +100,8 @@ function AccountProfileSection() {
   const avatarUrl = user?.imageUrl?.trim() || null;
 
   return (
-    <SettingsSection
-      {...setting("account")}
-      description={gt`Manage your T3 Connect account, profile, and security.`}
-    >
-      <div className="flex flex-col gap-3 px-3 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4">
+    <SettingsSection {...setting("account")}>
+      <div className="flex flex-col gap-3 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4">
         <div className="flex min-w-0 items-center gap-3">
           {avatarUrl ? (
             <img
@@ -118,9 +112,9 @@ function AccountProfileSection() {
           ) : (
             <div
               aria-hidden="true"
-              className="flex size-9 shrink-0 items-center justify-center rounded-full border border-border/60 bg-muted/40 text-muted-foreground"
+              className="flex size-9 shrink-0 items-center justify-center rounded-full border border-border/60 bg-muted/25 text-muted-foreground"
             >
-              <CircleUserRoundIcon className="size-5" />
+              <CircleUserRoundIcon className="size-4.5" />
             </div>
           )}
           <div className="min-w-0">
@@ -136,7 +130,7 @@ function AccountProfileSection() {
           </Button>
           <Button
             size="sm"
-            variant="ghost"
+            variant="ghost-muted"
             disabled={signingOut}
             onClick={() => void handleSignOut()}
           >

@@ -20,14 +20,13 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useT3ChatLink } from "../clerk/useT3ChatLink";
-import { T3CHAT_SUBSCRIPTION_URL, TunnelUsageMeter, tunnelUpgradeCopy } from "../cloud/TunnelUsage";
+import { T3CHAT_SUBSCRIPTION_URL, TunnelUsageMeter } from "../cloud/TunnelUsage";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { toastManager } from "../ui/toast";
 import { stackedThreadToast } from "../ui/toastHelpers";
 import { AccountItemRow, AccountSectionRefreshButton } from "./AccountSectionLayout";
-import { SettingsSection } from "./settingsLayout";
+import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
 function linkedAtLabel(
@@ -64,21 +63,24 @@ function T3ConnectEnvironmentRow(props: {
   const resolve = useMessages();
   const locale = useFormattingLocale();
   return (
-    <AccountItemRow icon={<ServerIcon className="size-4" />}>
+    <AccountItemRow
+      icon={<ServerIcon className="size-4" />}
+      align={props.confirmationOpen ? "start" : "center"}
+    >
       <Collapsible open={props.confirmationOpen} onOpenChange={props.onConfirmationChange}>
-        <div className="flex items-start gap-4">
+        <div className="flex items-center gap-4">
           <div className="min-w-0 flex-1">
             <h3 className="truncate text-sm leading-4.5 font-medium text-foreground">
               {environment.label}
             </h3>
-            <p className="mt-1 text-xs leading-4.5 text-muted-foreground">
-              {linkedAtLabel(environment.linkedAt, locale, resolve)} ·{" "}
-              {endpointLabel(environment, resolve)}
+            <p className="mt-0.5 text-xs leading-4.5 text-muted-foreground">
+              {endpointLabel(environment, resolve)} ·{" "}
+              {linkedAtLabel(environment.linkedAt, locale, resolve)}
             </p>
           </div>
           <CollapsibleTrigger
             render={
-              <Button size="sm" variant="destructive-outline" disabled={props.mutationPending}>
+              <Button size="xs" variant="destructive-outline" disabled={props.mutationPending}>
                 <T>Deregister</T>
               </Button>
             }
@@ -88,27 +90,19 @@ function T3ConnectEnvironmentRow(props: {
         <CollapsiblePanel>
           <div className="pt-3">
             <div
-              className="rounded-lg border border-input bg-muted/32 px-4 py-3.5 shadow-xs/5"
+              className="rounded-lg border border-input bg-muted/32 px-4 py-3 shadow-xs/5"
               role="group"
               aria-label={gt`Confirm deregistration of ${{ environment: environment.label }}`}
             >
-              <h4 className="text-sm leading-4.5 font-semibold text-foreground">
-                <T>Deregister server</T>
-              </h4>
-              <p className="mt-1 text-xs leading-4.5 text-muted-foreground">
+              <p className="text-xs leading-4.5 text-muted-foreground">
                 <T>
-                  “<Var>{environment.label}</Var>” will be removed from this account.
+                  Removes “<Var>{environment.label}</Var>” from this account, revokes T3 Connect
+                  access, and frees a host space. Local connections stay unchanged.
                 </T>
               </p>
-              <p className="mt-3 max-w-xl text-xs leading-4.5 text-muted-foreground">
-                <T>
-                  T3 Connect access will be revoked, any managed tunnel will be removed, and a host
-                  space will become available. Local connections on your devices are not changed.
-                </T>
-              </p>
-              <div className="mt-4 flex justify-end gap-2">
+              <div className="mt-3 flex justify-end gap-2">
                 <Button
-                  size="sm"
+                  size="xs"
                   variant="ghost"
                   disabled={props.mutationPending}
                   onClick={() => props.onConfirmationChange(false)}
@@ -116,7 +110,7 @@ function T3ConnectEnvironmentRow(props: {
                   <T>Cancel</T>
                 </Button>
                 <Button
-                  size="sm"
+                  size="xs"
                   variant="destructive"
                   disabled={props.mutationPending}
                   onClick={() => props.onDeregister(environment)}
@@ -136,45 +130,39 @@ function T3ConnectTunnelUsageRow() {
   const usage = useManagedTunnelUsage();
   const t3Chat = useT3ChatLink();
   const gt = useGT();
-  const resolve = useMessages();
   if (usage.used === null || usage.limit === null) return null;
+  const action =
+    usage.upgrade === "link" && !t3Chat.linkUrl ? (
+      <InlineButton disabled={t3Chat.pending !== null} onClick={() => void t3Chat.link()}>
+        {t3Chat.pending === "link" ? gt`Opening…` : gt`Get more`}
+      </InlineButton>
+    ) : usage.upgrade === "pro" || usage.upgrade === "premier" ? (
+      <a
+        className="text-muted-foreground underline hover:text-foreground"
+        href={T3CHAT_SUBSCRIPTION_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        <T>Upgrade</T>
+      </a>
+    ) : null;
   return (
     <div className="px-3 py-3 sm:px-4">
-      <TunnelUsageMeter used={usage.used} limit={usage.limit} />
-      {usage.upgrade ? (
+      <TunnelUsageMeter used={usage.used} limit={usage.limit} action={action} />
+      {usage.upgrade === "link" && t3Chat.linkUrl ? (
         <p className="mt-2 text-xs leading-4.5 text-muted-foreground">
-          {usage.upgrade === "link" && t3Chat.linkUrl ? (
-            <T>
-              Confirm on{" "}
-              <a
-                className="underline"
-                href={t3Chat.linkUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                t3.chat
-              </a>
-              , then select Refresh.
-            </T>
-          ) : (
-            <>
-              {tunnelUpgradeCopy(usage.upgrade, resolve)}{" "}
-              {usage.upgrade === "link" ? (
-                <InlineButton disabled={t3Chat.pending !== null} onClick={() => void t3Chat.link()}>
-                  {t3Chat.pending === "link" ? gt`Opening…` : gt`Link T3 Chat`}
-                </InlineButton>
-              ) : (
-                <a
-                  className="underline"
-                  href={T3CHAT_SUBSCRIPTION_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <T>Upgrade on T3 Chat</T>
-                </a>
-              )}
-            </>
-          )}
+          <T>
+            Confirm on{" "}
+            <a
+              className="underline"
+              href={t3Chat.linkUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              t3.chat
+            </a>
+            , then refresh.
+          </T>
         </p>
       ) : null}
     </div>
@@ -278,11 +266,11 @@ export function AccountT3ConnectSection() {
   return (
     <SettingsSection
       {...setting("account-t3-connect")}
-      description={gt`Environments registered to your account. Connections on this device are managed in Environments.`}
       headerAction={
         <AccountSectionRefreshButton
           disabled={deregisteringEnvironmentId !== null}
           isPending={environmentsState.isPending}
+          label={gt`Refresh T3 Connect environments`}
           onClick={usage.refresh}
         />
       }
@@ -316,21 +304,10 @@ export function AccountT3ConnectSection() {
           />
         ))
       ) : environmentsState.error ? null : (
-        <Empty size="compact">
-          <EmptyMedia variant="icon">
-            <ServerIcon />
-          </EmptyMedia>
-          <EmptyHeader>
-            <EmptyTitle>
-              <T>No T3 Connect environments</T>
-            </EmptyTitle>
-            <EmptyDescription>
-              <T>
-                Link an environment from its local Settings to make it available through T3 Connect.
-              </T>
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <SettingsRow
+          title={gt`No registered environments`}
+          description={gt`Link an environment from Environments to reach it through T3 Connect.`}
+        />
       )}
     </SettingsSection>
   );
