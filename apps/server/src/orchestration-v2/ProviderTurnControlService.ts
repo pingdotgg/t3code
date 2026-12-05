@@ -10,7 +10,7 @@ import {
   ThreadId,
   withMessageSenderNote,
 } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
@@ -122,6 +123,7 @@ export const layer: Layer.Layer<
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
+    const ids = yield* IdAllocator.IdAllocatorV2;
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -499,8 +501,57 @@ export const layer: Layer.Layer<
               Effect.catch((cause) =>
                 Effect.gen(function* () {
                   if (isProviderTurnControlError(cause)) return yield* cause;
-                  const outcomeUnknown =
-                    cause._tag === "ProviderAdapterProtocolError" && cause.outcomeUnknown === true;
+                  if (cause._tag === "ProviderAdapterProtocolError" && cause.outcomeUnknown) {
+                    yield* Effect.gen(function* () {
+                      const now = yield* DateTime.now;
+                      const id = yield* ids.allocate.event({ threadId: input.threadId });
+                      yield* eventSink.write({
+                        events: [
+                          {
+                            id,
+                            type: "turn-item.updated",
+                            threadId: input.threadId,
+                            runId: run.id,
+                            providerInstanceId: loaded.providerThread.providerInstanceId,
+                            occurredAt: now,
+                            payload: {
+                              id: ids.derive.runSignalTurnItem({
+                                runId: run.id,
+                                signal: `unconfirmed-steer:${message.id}`,
+                              }),
+                              threadId: input.threadId,
+                              runId: run.id,
+                              nodeId: message.nodeId,
+                              providerThreadId: input.providerThreadId,
+                              providerTurnId: input.providerTurnId,
+                              nativeItemRef: null,
+                              parentItemId: ids.derive.userTurnItem({ messageId: message.id }),
+                              ordinal: 0,
+                              type: "system_notice",
+                              status: "completed",
+                              title: "Steer delivery not confirmed",
+                              message:
+                                "The provider did not confirm receipt. It may still have received your message.",
+                              startedAt: now,
+                              completedAt: now,
+                              updatedAt: now,
+                            },
+                          },
+                        ],
+                      });
+                    }).pipe(
+                      Effect.catch((error) =>
+                        Effect.logWarning("Could not record unconfirmed steer delivery", { error }),
+                      ),
+                    );
+                    return yield* new ProviderTurnControlError({
+                      threadId: input.threadId,
+                      operation: "steer",
+                      providerTurnId: input.providerTurnId,
+                      outcomeUnknown: true,
+                      cause,
+                    });
+                  }
                   const current = yield* projections.getProviderControlContext(
                     input.threadId,
                     input,
@@ -511,7 +562,6 @@ export const layer: Layer.Layer<
                     operation: "steer",
                     providerTurnId: input.providerTurnId,
                     turnCompleted: status === "completed",
-                    ...(outcomeUnknown ? { outcomeUnknown: true } : {}),
                     cause,
                   });
                 }),
@@ -534,4 +584,4 @@ export const layer: Layer.Layer<
       ),
     });
   }),
-);
+).pipe(Layer.provide(IdAllocator.layer));

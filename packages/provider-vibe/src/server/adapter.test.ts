@@ -71,6 +71,7 @@ type FakeReply = (
   | { readonly result: unknown }
   | { readonly error: { readonly code: string; readonly message: string } }
   | { readonly noReply: true }
+  | { readonly disconnect: true }
 ) & { readonly notifications?: ReadonlyArray<{ id?: number; method: string; params: unknown }> };
 
 const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
@@ -127,7 +128,10 @@ const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
                 for (const notification of notifications ?? []) {
                   yield* sendToProcess({ jsonrpc: "2.0", ...notification });
                 }
-                if (!("noReply" in response)) {
+                if ("disconnect" in response) {
+                  yield* Deferred.succeed(exited, ChildProcessSpawner.ExitCode(1));
+                  yield* Queue.end(stdout);
+                } else if (!("noReply" in response)) {
                   yield* sendToProcess({ jsonrpc: "2.0", id: message["id"], ...response });
                 }
                 continue;
@@ -1508,7 +1512,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
     (status) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const { notify, takeEvent } = yield* openFakeVibe();
+          const { notify, takeEvent, takeNextEvent } = yield* openFakeVibe();
           yield* notify("turn/started", { turn: { id: "native-turn" } });
           const started = yield* takeEvent("provider_turn.updated");
 
@@ -1577,9 +1581,24 @@ describe("Vibe adapter against an in-memory app-server", () => {
               state: { status: "running", outputText: "hello" },
             },
           });
-          expect((yield* takeEvent("turn_item.updated")).turnItem).toMatchObject({
+          const command = (yield* takeEvent("turn_item.updated")).turnItem;
+          expect(command).toMatchObject({
             type: "command_execution",
             status: "running",
+          });
+          expect(command).not.toHaveProperty("output");
+          expect(yield* takeEvent("command_output.delta")).toMatchObject({
+            itemId: command.id,
+            chunk: "hello",
+          });
+          yield* notify("history/entryUpdated", {
+            entryId: "command",
+            patch: [{ op: "append", path: "/state/outputText", value: " world" }],
+          });
+          expect(yield* takeNextEvent).toMatchObject({
+            type: "command_output.delta",
+            itemId: command.id,
+            chunk: " world",
           });
           const completedAt = 1_700_000_000_100;
           yield* notify(`turn/${status}`, {
@@ -1595,6 +1614,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
           expect((yield* takeEvent("turn_item.updated")).turnItem).toMatchObject({
             type: "command_execution",
             status: status === "interrupted" ? "cancelled" : "completed",
+            output: "hello world",
           });
           const completed = (yield* takeEvent("provider_turn.updated")).providerTurn;
           expect(completed.status).toBe(status);
@@ -2237,9 +2257,9 @@ describe("Vibe adapter against an in-memory app-server", () => {
       ),
   );
 
-  it.effect.each([true, false])(
-    "reconciles a rewind with a lost reply when it applied (%s)",
-    (applied) =>
+  it.effect.each(["applied before timeout", "unapplied", "applied before disconnect"] as const)(
+    "reconciles a rewind with a lost reply (%s)",
+    (mode) =>
       Effect.scoped(
         Effect.gen(function* () {
           const history = [
@@ -2259,12 +2279,16 @@ describe("Vibe adapter against an in-memory app-server", () => {
             },
           ];
           let rewinds = 0;
+          let initializations = 0;
           const vibe = yield* openFakeVibe((method) => {
+            if (method === "initialize") initializations++;
             if (method === "session/history/list") return { result: { items: history } };
             if (method === "session/rewind") {
               rewinds++;
-              if (applied) history.pop();
-              return { noReply: true };
+              if (mode !== "unapplied") history.pop();
+              return mode === "applied before disconnect"
+                ? { disconnect: true }
+                : { noReply: true };
             }
             return undefined;
           });
@@ -2285,24 +2309,32 @@ describe("Vibe adapter against an in-memory app-server", () => {
             entryId: "anchor",
             inplace: true,
           });
-          yield* TestClock.adjust("30 seconds");
+          if (mode !== "applied before disconnect") yield* TestClock.adjust("30 seconds");
           const outcome = yield* Fiber.join(rewind);
-          if (applied) {
+          if (mode !== "unapplied") {
             expect(outcome).toMatchObject({ success: { messages: [{ text: "Keep this" }] } });
           } else {
             expect(outcome).toMatchObject({
               failure: { _tag: "ProviderAdapterRollbackThreadError" },
             });
             expect(yield* Effect.flip(Stream.runDrain(vibe.runtime.events))).toMatchObject({
-              detail: "Could not confirm the Vibe rewind after its reply timed out.",
+              detail: "Could not confirm the Vibe rewind after losing its reply.",
             });
           }
           expect(rewinds).toBe(1);
+          expect(initializations).toBe(mode === "applied before disconnect" ? 2 : 1);
         }).pipe(Effect.provide(layerTest)),
       ),
   );
 
-  it.effect.each(["rejected", "malformed", "late malformed", "full access denied"] as const)(
+  const resumeFailures = [
+    "rejected",
+    "malformed",
+    "late malformed",
+    "full access denied",
+    "reconciliation failed",
+  ] as const;
+  it.effect.each(resumeFailures)(
     "recovers final updates when a same-session resume retry is %s",
     (failure) =>
       Effect.scoped(
@@ -2324,7 +2356,8 @@ describe("Vibe adapter against an in-memory app-server", () => {
             { method: "turn/completed", params: { sessionId, turn: { id: turnId } } },
           ];
           const late = failure === "late malformed";
-          const accessDenied = failure === "full access denied";
+          const reconciliationFailed = failure === "reconciliation failed";
+          const accessDenied = failure === "full access denied" || reconciliationFailed;
           const vibe = yield* openFakeVibe((method) => {
             if (method === "turn/interrupt") interruptRequests++;
             if (
@@ -2333,10 +2366,34 @@ describe("Vibe adapter against an in-memory app-server", () => {
             ) {
               return { result: { runtime: { bypassToolPermissions: false } } };
             }
+            if (method === "session/read" && reconciliationFailed) {
+              return { error: { code: "unavailable", message: "Could not read final output" } };
+            }
             if (method !== "session/resume") return undefined;
             resumeAttempts++;
             if (resumeAttempts === 1) {
               return { result: { state: { session: { id: sessionId }, eventId: 5 } } };
+            }
+            if (reconciliationFailed) {
+              return {
+                result: {
+                  state: {
+                    session: { id: sessionId },
+                    turns: [{ id: turnId, sessionId, status: "completed" }],
+                    history: [
+                      {
+                        id: "tracked-answer",
+                        turnId,
+                        type: "message",
+                        role: "assistant",
+                        content: [{ type: "text", text: "Tracked" }],
+                        generationStatus: "completed",
+                      },
+                    ],
+                  },
+                },
+                notifications: [finalNotifications[0]!],
+              };
             }
             return {
               ...(failure === "rejected"
@@ -2378,10 +2435,20 @@ describe("Vibe adapter against an in-memory app-server", () => {
           expect((yield* Effect.flip(resume))._tag).toBe("ProviderAdapterProtocolError");
           const retryError = yield* Effect.flip(resume);
           expect(retryError._tag).toBe("ProviderAdapterProtocolError");
+          expect(
+            retryError._tag === "ProviderAdapterProtocolError" &&
+              retryError.outcomeUnknown === true,
+          ).toBe(failure === "malformed" || late);
           if (accessDenied) {
             expect(knownProviderFailureMessage(retryError)).toContain(
               "Vibe kept its approval prompts enabled",
             );
+          }
+          if (reconciliationFailed) {
+            expect(yield* Effect.flip(Stream.runDrain(vibe.runtime.events))).toMatchObject({
+              detail: "Could not reconcile final output from the Vibe session.",
+            });
+            return;
           }
           if (late) {
             for (const { method, params } of finalNotifications) yield* vibe.notify(method, params);

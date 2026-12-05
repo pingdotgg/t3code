@@ -1568,6 +1568,39 @@ it.effect.each(declinedSteerTimings)(
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const threadId = yield* startFirstTurn;
         const first = started[0]!;
+        const completeTurn = Effect.scoped(
+          Effect.gen(function* () {
+            const settled = yield* orchestrator.streamDomainEvents.pipe(
+              Stream.filter(
+                (event) =>
+                  event.type === "run.updated" &&
+                  event.payload.id === first.runId &&
+                  event.payload.status === "completed",
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkScoped({ startImmediately: true }),
+            );
+            const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+            yield* Queue.offer(events, {
+              type: "provider_turn.updated",
+              driver,
+              providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
+            });
+            yield* Queue.offer(events, {
+              type: "turn.terminal",
+              driver,
+              providerThreadId: turn.providerThreadId,
+              providerTurnId: turn.id,
+              runOrdinal: first.runOrdinal,
+              status: "completed",
+              failure: null,
+              threadDisposition: "reusable",
+            });
+            yield* Fiber.join(settled);
+          }),
+        );
+        if (timing === "unconfirmed") beforeDecline = completeTurn.pipe(Effect.orDie);
         const stop = orchestrator
           .dispatch({
             type: "run.interrupt",
@@ -1653,6 +1686,19 @@ it.effect.each(declinedSteerTimings)(
         if (timing === "unconfirmed") {
           assert.isUndefined(queued);
           assert.equal(started.length, 1);
+          assert.equal(pending.runs.find((run) => run.id === first.runId)?.status, "completed");
+          const steerItem = pending.turnItems.find(
+            (item) => item.type === "user_message" && item.messageId === messageId,
+          );
+          assert.isDefined(steerItem);
+          assert.include(
+            pending.turnItems.find((item) => item.title === "Steer delivery not confirmed"),
+            {
+              type: "system_notice",
+              runId: first.runId,
+              parentItemId: steerItem?.id,
+            },
+          );
           assert.deepEqual(
             effects.map((effect) => [effect.status, effect.attemptCount]),
             [["failed", 1]],
@@ -1713,34 +1759,7 @@ it.effect.each(declinedSteerTimings)(
           assert.equal(started.length, 1);
           return;
         }
-        const settled = yield* orchestrator.streamDomainEvents.pipe(
-          Stream.filter(
-            (event) =>
-              event.type === "run.updated" &&
-              event.payload.id === first.runId &&
-              event.payload.status === "completed",
-          ),
-          Stream.take(1),
-          Stream.runDrain,
-          Effect.forkScoped,
-        );
-        const turn = pending.providerTurns[0]!;
-        yield* Queue.offer(events, {
-          type: "provider_turn.updated",
-          driver,
-          providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
-        });
-        yield* Queue.offer(events, {
-          type: "turn.terminal",
-          driver,
-          providerThreadId: turn.providerThreadId,
-          providerTurnId: turn.id,
-          runOrdinal: first.runOrdinal,
-          status: "completed",
-          failure: null,
-          threadDisposition: "reusable",
-        });
-        yield* Fiber.join(settled);
+        yield* completeTurn;
         yield* worker.drain();
         yield* orchestrator.resumeQueuedRuns;
         yield* worker.drain();
