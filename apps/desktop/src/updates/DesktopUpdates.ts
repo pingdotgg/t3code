@@ -249,6 +249,8 @@ export class DesktopUpdates extends Context.Service<
       readonly expectedVersion?: string;
       readonly serverVersion?: string;
       readonly serverProtocolVersion?: number;
+      /** Rechecked before the install writes its markers; false defers the quiet install. */
+      readonly isStillOccluded?: Effect.Effect<boolean>;
     }) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
@@ -1152,6 +1154,7 @@ export const make = Effect.gen(function* () {
       readonly mode: DesktopQuietRestartMode;
       readonly serverVersion?: string;
       readonly serverProtocolVersion?: number;
+      readonly isStillOccluded?: Effect.Effect<boolean>;
     },
   ) {
     if (yield* Ref.get(desktopState.quitting)) {
@@ -1237,6 +1240,19 @@ export const make = Effect.gen(function* () {
           installVersion = (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
         }
       }
+    }
+    // A re-download can take long enough for a window to be restored. The quiet install must stop
+    // before it writes its markers, since the caller cannot interrupt it once it starts.
+    if (quietOptions?.isStillOccluded !== undefined && !(yield* quietOptions.isStillOccluded)) {
+      yield* logUpdaterWarning("a window became visible; deferring quiet install", {
+        version: installVersion ?? null,
+      });
+      return {
+        accepted: false,
+        completed: false,
+        failed: false,
+        state: yield* Ref.get(updateStateRef),
+      };
     }
     const result = yield* installDownloadedUpdate(installVersion, quietOptions);
     return {
@@ -1762,6 +1778,9 @@ export const make = Effect.gen(function* () {
         ...(options.serverVersion !== undefined ? { serverVersion: options.serverVersion } : {}),
         ...(options.serverProtocolVersion !== undefined
           ? { serverProtocolVersion: options.serverProtocolVersion }
+          : {}),
+        ...(options.isStillOccluded !== undefined
+          ? { isStillOccluded: options.isStillOccluded }
           : {}),
       });
     }),

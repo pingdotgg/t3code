@@ -600,6 +600,7 @@ export const listen: Effect.Effect<
         const result = yield* updates.installQuiet({
           mode,
           expectedVersion,
+          isStillOccluded: isOccluded,
           ...(Option.isSome(serverDecision)
             ? {
                 serverVersion: serverDecision.value.serverVersion,
