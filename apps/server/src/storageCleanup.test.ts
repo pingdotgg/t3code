@@ -871,6 +871,66 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
     ),
 );
 
+it.live.each([
+  ["a clean clone", "removed"],
+  ["a SwiftPM mirror and its checkout", "removed"],
+  ["a commit pushed nowhere in a SwiftPM checkout", "kept"],
+  ["a clean clone Git does not ignore", "kept"],
+] as const)("with an ignored nested repository: %s is %s", ([kind, outcome]) =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, command, setPolicy } = yield* cleanupFixture();
+      setPolicy("tracked-changes");
+      const clone = `${worktree}/${kind.endsWith("ignore") ? "vendor" : "dist"}/checkouts/pkg`;
+      if (kind.includes("SwiftPM")) {
+        // As `swift build` leaves it: a mirror whose origin is on the network, and a checkout
+        // that borrows the mirror's objects and sits on a tag no branch reaches.
+        const release = yield* command(repo, [
+          "commit-tree",
+          "HEAD^{tree}",
+          "-p",
+          "HEAD",
+          "-m",
+          "1",
+        ]);
+        yield* command(repo, ["tag", "v1", release.stdout.trim()]);
+        const mirror = `${worktree}/dist/repositories/pkg`;
+        yield* command(repo, ["clone", "--mirror", repo, mirror]);
+        yield* command(repo, [
+          `--git-dir=${mirror}`,
+          "remote",
+          "set-url",
+          "origin",
+          "https://example.test/pkg.git",
+        ]);
+        yield* command(repo, ["clone", "--shared", "--no-checkout", mirror, clone]);
+        yield* command(clone, ["checkout", "v1"]);
+      } else {
+        yield* command(repo, ["clone", "--no-hardlinks", repo, clone]);
+      }
+      if (kind.startsWith("a commit")) {
+        yield* command(clone, [
+          "-c",
+          "user.name=Cleanup test",
+          "-c",
+          "user.email=cleanup@example.test",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "irreplaceable work",
+        ]);
+      }
+      const report = yield* service.runNow;
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject(
+        outcome === "removed"
+          ? { outcome }
+          : { outcome, reason: "Contains a nested Git repository" },
+      );
+      expect(yield* fs.exists(clone)).toBe(outcome === "kept");
+    }),
+  ),
+);
+
 const submoduleCleanupFixture = () =>
   Effect.gen(function* () {
     const fixture = yield* cleanupFixture();

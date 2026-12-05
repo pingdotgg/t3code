@@ -328,6 +328,18 @@ export class StorageCleanup extends Context.Service<
   }
 >()("t3/storageCleanup") {}
 
+/** A repository found inside a worktree; `workTree` is null when only its Git directory is there. */
+interface NestedClone {
+  readonly gitDir: string;
+  readonly workTree: string | null;
+}
+
+const unmeasured = (reason: string) => ({
+  bytes: null,
+  reason,
+  clones: [] as ReadonlyArray<NestedClone>,
+});
+
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* Settings.ServerSettingsService;
@@ -390,11 +402,92 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
+  // Build tools such as SwiftPM clone dependencies into ignored folders. A clone holds no work
+  // when it is clean and every commit it stores is on a ref that a fetch writes: remote-tracking
+  // refs, the refs of the repository it borrows objects from, and every ref of a bare mirror,
+  // where `+refs/*:refs/*` makes Git overwrite them all. Resolves the Git directory, or null.
+  const regenerableClone = Effect.fn("storageCleanup.regenerableClone")(
+    function* ({ gitDir, workTree }: NestedClone) {
+      const execute = (args: ReadonlyArray<string>, allowNonZeroExit = false) =>
+        git.execute({
+          operation: "StorageCleanup.regenerableClone",
+          cwd: workTree ?? gitDir,
+          // Named explicitly: a `.GIT` entry is a repository only on some filesystems, and
+          // discovery would then answer for the worktree around it.
+          args: [
+            `--git-dir=${gitDir}`,
+            ...(workTree === null ? [] : [`--work-tree=${workTree}`]),
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            ...args,
+          ],
+          allowNonZeroExit,
+          maxOutputBytes: 64 * 1024,
+        });
+      const [bare, absoluteGitDir, commonDir] = (yield* execute([
+        "rev-parse",
+        "--path-format=absolute",
+        "--is-bare-repository",
+        "--absolute-git-dir",
+        "--git-common-dir",
+      ])).stdout.split("\n");
+      if (!absoluteGitDir || !commonDir || (bare !== "true" && bare !== "false")) return null;
+      // A linked worktree elsewhere keeps its index and HEAD in this repository.
+      const linked = yield* fs
+        .readDirectory(path.join(commonDir, "worktrees"))
+        .pipe(Effect.orElseSucceed(() => []));
+      if (linked.length > 0) return null;
+      if (bare === "false") {
+        const status = yield* execute([
+          "status",
+          "--porcelain=v1",
+          "-z",
+          "--untracked-files=normal",
+          "--ignore-submodules=none",
+        ]);
+        if (status.stdout !== "" || status.stdoutTruncated) return null;
+      }
+      const refspecs = yield* execute(["config", "--get-regexp", "^remote\\..*\\.fetch$"], true);
+      const mirror =
+        bare === "true" &&
+        refspecs.stdout.split("\n").some((line) => line.endsWith(" +refs/*:refs/*"));
+      const unpublished = yield* execute([
+        "rev-list",
+        "--count",
+        "--all",
+        "--reflog",
+        "--not",
+        "--remotes",
+        "--alternate-refs",
+        ...(mirror ? ["--glob=refs/*"] : []),
+      ]);
+      return unpublished.stdout.trim() === "0" ? absoluteGitDir : null;
+    },
+    Effect.orElseSucceed(() => null),
+  );
+  /** Whether a clone that `measureWorktree` accepted has since gained work. */
+  const clonesChanged = (clones: ReadonlyArray<NestedClone>) =>
+    Effect.forEach(clones, regenerableClone, { concurrency: 8 }).pipe(
+      Effect.map((gitDirs) => gitDirs.includes(null)),
+    );
+
+  const isIgnored = (root: string, target: string) =>
+    git
+      .execute({
+        operation: "StorageCleanup.nestedRepositoryIgnored",
+        cwd: root,
+        args: ["check-ignore", "--quiet", "--", target],
+        allowNonZeroExit: true,
+      })
+      .pipe(Effect.map(({ exitCode }) => exitCode === 0));
+
   const measureWorktree = Effect.fn("storageCleanup.measureWorktree")(
     function* (worktreePath: string, inspectRepositories: boolean | "plain-folder" = false) {
       const root = yield* fs.realPath(worktreePath);
       const skipped = yield* sharedPnpmVirtualStore(root);
-      const incomplete = { bytes: null, reason: "worktree could not be fully inspected" };
+      const clones: NestedClone[] = [];
+      const incomplete = unmeasured("worktree could not be fully inspected");
       // A plain folder is not a checkout, so a repository at its root counts like one below it.
       const repositories = new Set(inspectRepositories === "plain-folder" ? [] : [pathKey(root)]);
       const moduleStores: string[] = [];
@@ -498,8 +591,24 @@ const make = Effect.gen(function* () {
                 ? Effect.map(isDanglingGitfile(result.target, name), (dangling) => !dangling)
                 : Effect.succeed(true),
             );
-            if (isNestedRepository(result.target, names))
-              return { bytes: null, reason: "contains a nested Git repository" };
+            if (isNestedRepository(result.target, names)) {
+              const gitName = names.find((name) => name.toLowerCase() === ".git");
+              const clone =
+                gitName === undefined
+                  ? { gitDir: result.target, workTree: null }
+                  : { gitDir: path.join(result.target, gitName), workTree: result.target };
+              // Only a repository Git ignores is opened: tracked files cannot be ignored, so
+              // one that arrived with the project never gets its config read.
+              const gitDir =
+                inspectRepositories === true && (yield* isIgnored(root, result.target))
+                  ? yield* regenerableClone(clone)
+                  : null;
+              if (gitDir === null) return unmeasured("contains a nested Git repository");
+              for (const known of [result.target, clone.gitDir, gitDir]) {
+                repositories.add(pathKey(known));
+              }
+              clones.push(clone);
+            }
           }
           bytes += result.bytes;
           entries += result.names.length;
@@ -511,19 +620,18 @@ const make = Effect.gen(function* () {
           }
         }
       }
-      return { bytes, reason: null };
+      return { bytes, reason: null, clones };
     },
     // No time limit: the entry cap bounds the walk, and a removal that timed out would
     // repeat the whole walk on every sweep without ever deleting the worktree.
-    Effect.orElseSucceed(() => ({ bytes: null, reason: "worktree could not be fully inspected" })),
+    Effect.orElseSucceed(() => unmeasured("worktree could not be fully inspected")),
   );
   // For walks under a workspace lease, which provider startup waits on, or repeated under one.
   const measureWorktreeBounded = (...args: Parameters<typeof measureWorktree>) =>
     measureWorktree(...args).pipe(
       Effect.timeoutOrElse({
         duration: "30 seconds",
-        orElse: () =>
-          Effect.succeed({ bytes: null, reason: "worktree could not be fully inspected" }),
+        orElse: () => Effect.succeed(unmeasured("worktree could not be fully inspected")),
       }),
     );
 
@@ -1353,11 +1461,17 @@ const make = Effect.gen(function* () {
           (yield* localChangesReason(checkoutPath, rules)) ??
           (yield* unshippedReason);
         if (reason !== null) return { keep: reason, force: false, bytes: null };
-        const { bytes, reason: measureReason } = yield* measureWorktreeBounded(checkoutPath, true);
+        const {
+          bytes,
+          reason: measureReason,
+          clones,
+        } = yield* measureWorktreeBounded(checkoutPath, true);
         if (measureReason !== null) return { keep: measureReason, force: false, bytes };
         // Measuring takes time, and what follows deletes ignored files under these rules.
         if (yield* settingsChanged)
           return { keep: "settings changed since check", force: false, bytes };
+        if (yield* clonesChanged(clones))
+          return { keep: "contains a nested Git repository", force: false, bytes };
         // Before anything is deleted: a submodule may be the reason this checkout stays whole.
         const submodules = yield* submoduleRemoval(checkoutPath, rules);
         if (submodules.reason !== null)
@@ -1994,6 +2108,8 @@ const make = Effect.gen(function* () {
               return keep("commit changed since check");
             const finalChanges = yield* localChangesReason(worktreePath, settings);
             if (finalChanges !== null) return keep(finalChanges);
+            if (yield* clonesChanged(inspection.clones))
+              return keep("contains a nested Git repository");
             if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
             const submodules = yield* submoduleRemoval(worktreePath, settings);
             if (submodules.reason !== null) return keep(submodules.reason);
