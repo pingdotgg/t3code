@@ -2,7 +2,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { splitLaterSnoozes, timedSnoozePresets } from "./forkSomedaySnooze.ts";
-import { INDEFINITE_SNOOZE_UNTIL, resolveSnoozePresets, snoozeWakeLabel } from "./threadSettled.ts";
+import { resolveSnoozePresets, snoozeWakeLabel } from "./threadSettled.ts";
+
+// threadSettled.ts keeps its indefinite value private.
+const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
 
 const NOW = "2026-10-23T12:00:00.000Z";
 const LEGACY_SOMEDAY = "9999-12-31T00:00:00.000Z";

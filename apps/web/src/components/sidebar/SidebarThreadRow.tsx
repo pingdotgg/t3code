@@ -99,13 +99,15 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
-  animateSidebarLayoutChanges,
   hasUnseenCompletion,
+  resolveThreadListRowStatus,
+  shouldRecedeThreadListRow,
+} from "@t3tools/client-runtime/state/thread-status";
+import {
+  animateSidebarLayoutChanges,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
-  resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
-  shouldRecedeSidebarThread,
   resolveWorkingStartedAt,
   useRetainedValue,
   withoutRemovedCheckout,
@@ -309,6 +311,7 @@ function SidebarProviderStack(props: {
 function SidebarThreadTooltip({
   thread,
   project,
+  projectIconFallbacks,
   projectDisplayName,
   environmentLabel,
   environmentMachine,
@@ -324,6 +327,7 @@ function SidebarThreadTooltip({
 }: {
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
+  projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
@@ -366,7 +370,13 @@ function SidebarThreadTooltip({
       >
         {projectDisplayName ? (
           <div className="flex min-w-0 items-center gap-2">
-            {project ? <ProjectFavicon project={project} className="size-3 shrink-0" /> : null}
+            {project ? (
+              <ProjectFavicon
+                project={project}
+                fallbackProjects={projectIconFallbacks}
+                className="size-3 shrink-0"
+              />
+            ) : null}
             <div className="min-w-0 truncate text-foreground/75">{projectDisplayName}</div>
           </div>
         ) : null}
@@ -691,6 +701,8 @@ type SidebarThreadRowProps = {
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
   project: EnvironmentProject | null;
+  /** Projects whose icons the row tries, in order, when its own checkout has none. */
+  projectIconFallbacks?: ReadonlyArray<EnvironmentProject> | undefined;
   projectDisplayName: string | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
@@ -892,14 +904,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     : null;
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
-  const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
+  const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
   const isWoke =
     wokeAtDate !== null &&
     (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
     thread.settledOverride !== "settled";
-  const shouldRecede = shouldRecedeSidebarThread({
+  const shouldRecede = shouldRecedeThreadListRow({
     status,
     isUnread,
     isWoke,
@@ -1002,10 +1014,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
     : thread.modelSelection.model;
 
+  const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const detailsTooltip = (
     <SidebarThreadTooltip
       thread={checkoutThread}
       project={props.project}
+      projectIconFallbacks={projectIconFallbacks}
       projectDisplayName={props.projectDisplayName}
       environmentLabel={props.environmentLabel}
       environmentMachine={props.environmentMachine}
@@ -1422,7 +1436,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // Components are created here rather than in itemNode, where the compiler cannot cache them:
   // a fresh element would re-render each one whenever the row does.
   const projectFavicon = props.project ? (
-    <ProjectFavicon project={props.project} className="size-4 shrink-0" />
+    <ProjectFavicon
+      project={props.project}
+      fallbackProjects={projectIconFallbacks}
+      className="size-4 shrink-0"
+    />
   ) : null;
   const compactEnvironment =
     props.environmentLabel === null ? null : (
@@ -1795,7 +1813,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 )}
               >
                 {props.project ? (
-                  <ProjectFavicon project={props.project} className="size-4" />
+                  <ProjectFavicon
+                    project={props.project}
+                    fallbackProjects={projectIconFallbacks}
+                    className="size-4"
+                  />
                 ) : null}
               </span>
             )}
@@ -2181,9 +2203,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
 });
 
-// Attached only to the highlighted result, so React calls it each time the
-// highlight lands on a different row: a new query, late rows replacing the first
-// result, or arrow keys moving past the scrolled edge.
 const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
   node?.scrollIntoView({ block: "nearest" });
 };
@@ -2192,11 +2211,13 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   isSettled: boolean;
   thread: SidebarThreadSummary;
   project: EnvironmentProject | null;
+  projectIconFallbacks?: ReadonlyArray<EnvironmentProject> | undefined;
   projectDisplayName: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   isHighlighted: boolean;
+  scrollIntoView: boolean;
   isRouteActive: boolean;
   resultId: string;
   searchMatch: EnvironmentThreadSearchMatch | null;
@@ -2253,6 +2274,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     gitStatus.data,
   );
   const checkoutThread = withoutRemovedCheckout(thread, visibleGitStatus, props.project);
+  const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
     effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
     activeWorktreePath: thread.worktreePath,
@@ -2286,7 +2308,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   });
   return (
     <li
-      ref={props.isHighlighted ? scrollHighlightedResultIntoView : undefined}
+      ref={props.scrollIntoView ? scrollHighlightedResultIntoView : undefined}
       role="presentation"
       className="list-none"
       {...fileDropHandlers}
@@ -2296,6 +2318,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           <SidebarThreadTooltip
             thread={checkoutThread}
             project={props.project}
+            projectIconFallbacks={projectIconFallbacks}
             projectDisplayName={props.projectDisplayName}
             environmentLabel={props.environmentLabel}
             environmentMachine={props.environmentMachine}
@@ -2352,6 +2375,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
         {props.project ? (
           <ProjectFavicon
             project={props.project}
+            fallbackProjects={projectIconFallbacks}
             className={cn(
               "size-4 shrink-0 transition-opacity",
               props.isSettled &&

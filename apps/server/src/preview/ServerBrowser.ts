@@ -145,6 +145,8 @@ const DESKTOP_PAINT_CAPTURE = {
 const REVEAL_VIEWER_WAIT_MS = 1000;
 // A desktop panel's shown report waits on the renderer's layout, which a busy machine can push past a second.
 const REVEAL_DESKTOP_SHOWN_WAIT_MS = 3000;
+const NOT_VISIBLE_REASON =
+  "No client has this tab on screen: the user is not looking at this thread, or its browser panel shows something else. The tab stays in this thread's browser panel. If the user should see it, tell them to open it there; opening it again will not show it.";
 
 const sleepUntil = (deadline: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())));
@@ -2405,9 +2407,11 @@ const make = Effect.gen(function* () {
             () => "",
           ).then((title) => title || null),
     ]);
+    const visible = isVisible(tab);
     return {
       available: true,
-      visible: isVisible(tab),
+      visible,
+      ...(visible ? {} : { notVisibleReason: NOT_VISIBLE_REASON }),
       tabId: tab.tabId,
       url: statusUrl,
       title,

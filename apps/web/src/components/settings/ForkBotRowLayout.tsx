@@ -35,7 +35,7 @@ import { type ForkRowLayoutTarget, ForkRowLayoutTargetContext } from "./forkRowL
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { SidebarRowLayoutEditor } from "./SidebarRowLayoutRow";
-import { previewThreads } from "./sidebarRowPreviewThreads";
+import { previewThreads } from "@t3tools/client-runtime/thread-row-preview-threads";
 
 const BOT_NAME = msg("Bot name");
 

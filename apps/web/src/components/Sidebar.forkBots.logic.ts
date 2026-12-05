@@ -1,8 +1,9 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import type { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 
-import type { hasUnseenCompletion, SidebarListItem } from "./Sidebar.logic";
+import type { SidebarListItem } from "./Sidebar.logic";
 
 export type BotThread = Parameters<typeof hasUnseenCompletion>[0] &
   Parameters<typeof isThreadWorking>[0] &

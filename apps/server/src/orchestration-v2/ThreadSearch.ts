@@ -42,6 +42,7 @@ import {
   MARKDOWN_LINK,
   messageSearchText,
   nonPlaceholderMessageCondition,
+  searchableThreadCondition,
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
@@ -53,15 +54,23 @@ import {
 } from "./ForkFleetSearch.ts"; // fork: fleet-search
 
 // When the user last wrote in the thread aliased `threads`, as the clients
-// rank recency; agent notices in the user role do not count.
+// rank recency; agent notices and scheduled task prompts in the user role do not count.
 const latestUserMessageAt = (sql: SqlClient.SqlClient) => sql`(
   SELECT messages.updated_at
   FROM orchestration_v2_projection_messages AS messages
   WHERE messages.thread_id = threads.thread_id
     AND messages.role = 'user'
     AND COALESCE(json_extract(messages.payload_json, '$.createdBy'), 'user') = 'user'
+    AND json_extract(messages.payload_json, '$.scheduledTaskId') IS NULL
   ORDER BY messages.updated_at DESC, messages.message_id DESC
   LIMIT 1
+)`;
+
+const hasAnyUserRoleMessage = (sql: SqlClient.SqlClient) => sql`EXISTS (
+  SELECT 1
+  FROM orchestration_v2_projection_messages AS messages
+  WHERE messages.thread_id = threads.thread_id
+    AND messages.role = 'user'
 )`;
 
 export class ThreadSearchError extends Schema.TaggedError<ThreadSearchError>()(
@@ -102,7 +111,6 @@ const SearchRequest = Schema.Struct({
   fleet: Schema.optionalKey(Schema.Boolean),
 });
 const SearchRow = Schema.Struct({
-  messageRowid: Schema.Number,
   messageId: MessageId,
   threadId: ThreadId,
   projectId: ProjectId,
@@ -115,7 +123,12 @@ const SearchRow = Schema.Struct({
 const ThreadOpensRow = Schema.Struct({
   threadId: ThreadId,
   opens: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
   latestUserMessageAt: Schema.NullOr(IsoDateTime),
+  hasAnyUserRoleMessage: Schema.Number,
+  createdBy: Schema.NullOr(Schema.String),
+  settledOverride: Schema.NullOr(Schema.String),
+  pinnedAt: Schema.NullOr(Schema.String),
 });
 const decodeThreadOpens = Schema.decodeUnknownOption(
   Schema.fromJsonString(OrchestrationV2ThreadOpens),
@@ -310,21 +323,16 @@ export const messageHitsQuery = (
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
-      WHERE threads.deleted_at IS NULL
-        ${fleet ? sql`` : sql`AND threads.archived_at IS NULL`} -- fork: fleet-search
+      WHERE ${searchableThreadCondition(sql, "threads", fleet)} -- fork: fleet-search
         AND projects.deleted_at IS NULL
         AND (${projectIds} IS NULL
           OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
-        AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
-          IS NOT 'subagent'
-        AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
     )
     ${
       match === null
         ? sql`
           SELECT
-            messages.rowid AS "messageRowid",
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
@@ -342,7 +350,6 @@ export const messageHitsQuery = (
         `
         : sql`
           SELECT
-            orchestration_v2_message_search.rowid AS "messageRowid",
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
@@ -419,14 +426,19 @@ export const messageHitsQuery = (
       )
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
-    ORDER BY "messageRowid" DESC
+    ORDER BY ${match === null ? sql`messages.rowid` : sql`orchestration_v2_message_search.rowid`} DESC
     LIMIT ${hitLimit}
   `;
 
 const TitleCandidateRow = Schema.Struct({
   thread: Schema.fromJsonString(OrchestrationV2AppThreadJson),
   projectTitle: Schema.String,
+});
+
+const LatestUserMessageRow = Schema.Struct({
+  threadId: ThreadId,
   latestUserMessageAt: Schema.NullOr(IsoDateTime),
+  hasAnyUserRoleMessage: Schema.Number,
 });
 
 export interface ThreadSearchHit {
@@ -484,9 +496,21 @@ const OlderSettledTitleRow = Schema.Struct({
   branchPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
   opens: Schema.NullOr(Schema.String),
   createdAt: IsoDateTime,
+  createdBy: Schema.NullOr(Schema.String),
+  pinnedAt: Schema.NullOr(Schema.String),
   projectTitle: Schema.String,
-  latestUserMessageAt: Schema.NullOr(IsoDateTime),
 });
+
+const isUntouchedAutomated = (
+  createdBy: string | null | undefined,
+  latestUserMessageAt: string | null,
+  hasAnyUserRoleMessage: number,
+  opens: ThreadSearchSubject["opens"],
+): boolean =>
+  latestUserMessageAt === null &&
+  opens === null &&
+  ((createdBy !== null && createdBy !== undefined && createdBy !== "user") ||
+    hasAnyUserRoleMessage > 0);
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -511,7 +535,25 @@ export const make = Effect.gen(function* () {
       SELECT
         threads.thread_id AS "threadId",
         json_extract(threads.payload_json, '$.opens') AS opens,
-        ${latestUserMessageAt(sql)} AS "latestUserMessageAt"
+        json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
+        ${latestUserMessageAt(sql)} AS "latestUserMessageAt",
+        ${hasAnyUserRoleMessage(sql)} AS "hasAnyUserRoleMessage",
+        json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
+        json_extract(threads.payload_json, '$.settledOverride') AS "settledOverride",
+        json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt"
+      FROM orchestration_v2_projection_threads AS threads
+      WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
+    `,
+  });
+
+  const latestUserMessagesByThread = SqlSchema.findAll({
+    Request: Schema.Struct({ threadIds: TokenList }),
+    Result: LatestUserMessageRow,
+    execute: ({ threadIds }) => sql`
+      SELECT
+        threads.thread_id AS "threadId",
+        ${latestUserMessageAt(sql)} AS "latestUserMessageAt",
+        ${hasAnyUserRoleMessage(sql)} AS "hasAnyUserRoleMessage"
       FROM orchestration_v2_projection_threads AS threads
       WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
     `,
@@ -523,17 +565,12 @@ export const make = Effect.gen(function* () {
     execute: ({ projectId }) => sql`
       SELECT
         threads.payload_json AS thread,
-        projects.title AS "projectTitle",
-        ${latestUserMessageAt(sql)} AS "latestUserMessageAt"
+        projects.title AS "projectTitle"
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
-      -- fork: fleet-search. Only an agent's search reads these, archived threads included.
-      WHERE threads.deleted_at IS NULL
+      WHERE ${searchableThreadCondition(sql, "threads", true)} -- fork: fleet-search, agents only
         AND projects.deleted_at IS NULL
-        AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
-          IS NOT 'subagent'
-        AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
         AND (${projectId} IS NULL OR threads.project_id = ${projectId})
     `,
   });
@@ -554,18 +591,14 @@ export const make = Effect.gen(function* () {
         json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
         json_extract(threads.payload_json, '$.opens') AS opens,
         json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
-        projects.title AS "projectTitle",
-        ${latestUserMessageAt(sql)} AS "latestUserMessageAt"
+        json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
+        json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt",
+        projects.title AS "projectTitle"
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
-      WHERE threads.deleted_at IS NULL
-        AND threads.archived_at IS NULL
+      WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
-          IS NOT 'subagent'
-        AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
-        AND json_type(threads.payload_json, '$.delegatedFrom') IS NOT 'object'
         AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
         AND json_extract(threads.payload_json, '$.settledAt') < ${before}
         AND (${projectIds} IS NULL
@@ -584,12 +617,7 @@ export const make = Effect.gen(function* () {
       SELECT threads.thread_id AS id
       FROM orchestration_v2_projection_threads AS threads
       WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
-        AND threads.deleted_at IS NULL
-        AND threads.archived_at IS NULL
-        AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
-          IS NOT 'subagent'
-        AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
-        AND json_type(threads.payload_json, '$.delegatedFrom') IS NOT 'object'
+        AND ${searchableThreadCondition(sql, "threads")}
         AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
         AND json_extract(threads.payload_json, '$.settledAt') < ${before}
         AND (${projectIds} IS NULL
@@ -624,7 +652,6 @@ export const make = Effect.gen(function* () {
     // One message per thread: the best word match, then what the user wrote,
     // since that is what they remember asking, then the newest by when it was
     // written. Row order is not age: imported histories arrive in one batch.
-    // Text relevance (bm25) would cost a pass over every hit in history.
     type Hit = {
       readonly row: typeof SearchRow.Type;
       /** The message as it reads, links as their text. */
@@ -638,6 +665,7 @@ export const make = Effect.gen(function* () {
       right.quality - left.quality ||
       Number(left.row.author !== "user") - Number(right.row.author !== "user") || // fork: fleet-search
       newer(left, right);
+    const limit = input.limit ?? 50;
     const rows = yield* read(
       Effect.gen(function* () {
         const index = yield* sql`
@@ -671,7 +699,7 @@ export const make = Effect.gen(function* () {
       const text = withoutWebhookUrlToken(row.text.replace(MARKDOWN_LINK, "$2"));
       const match = matchMessage(text);
       if (match === null) continue;
-      const hit = { row, text, ...match };
+      const hit = { row, text, quality: match.quality, offset: match.offset };
       const current = best.get(row.threadId);
       if (current === undefined || hit.quality > current.quality) {
         hitCounts.set(row.threadId, 1);
@@ -685,19 +713,31 @@ export const make = Effect.gen(function* () {
     // matches in a few old messages.
     const opens = best.size === 0 ? [] : yield* read(threadOpens({ threadIds: [...best.keys()] }));
     const subjectById = new Map(
-      opens.map((row) => [
-        row.threadId,
-        {
-          title: "",
-          activityAt: row.latestUserMessageAt === null ? null : Date.parse(row.latestUserMessageAt),
-          opens: Option.getOrNull(decodeThreadOpens(row.opens)),
-        },
-      ]),
+      opens.map((row): [ThreadId, ThreadSearchSubject] => {
+        const decodedOpens = Option.getOrNull(decodeThreadOpens(row.opens));
+        return [
+          row.threadId,
+          {
+            title: "",
+            activityAt: Date.parse(row.latestUserMessageAt ?? row.createdAt),
+            opens: decodedOpens,
+            untouchedAutomated: isUntouchedAutomated(
+              row.createdBy,
+              row.latestUserMessageAt,
+              row.hasAnyUserRoleMessage,
+              decodedOpens,
+            ),
+            settled: row.settledOverride === "settled",
+            pinned: row.pinnedAt !== null,
+          },
+        ];
+      }),
     );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const rankedByRelevance = rankMessageMatches(
       [...best.values()].map((hit) => ({
         ...hit,
+        source: hit.row.author === "user" ? "user" : "assistant", // fork: fleet-search, boosts only the user's own words
         hits: hitCount(hit.row.threadId),
         messageCreatedAt: hit.row.messageCreatedAt,
       })),
@@ -709,7 +749,7 @@ export const make = Effect.gen(function* () {
     // fork: fleet-search
     const ranked = input.fleet ? userAuthoredFirst(rankedByRelevance) : rankedByRelevance;
     return {
-      matches: ranked.slice(0, input.limit ?? 50).map(({ row, text, quality, offset }) => ({
+      matches: ranked.slice(0, limit).map(({ row, text, quality, offset }) => ({
         hits: hitCount(row.threadId),
         threadId: row.threadId,
         messageId: row.messageId,
@@ -752,6 +792,45 @@ export const make = Effect.gen(function* () {
     return matches.filter((match) => titled.has(match.threadId));
   });
 
+  const emptyLatest = { latestUserMessageAt: null, hasAnyUserRoleMessage: 0 } as const;
+  const rankTitles = Effect.fn("ThreadSearch.rankTitles")(function* <Row>(input: {
+    readonly candidates: ReadonlyArray<Row>;
+    readonly idOf: (row: Row) => ThreadId;
+    readonly subjectOf: (
+      row: Row,
+      latest: {
+        readonly latestUserMessageAt: string | null;
+        readonly hasAnyUserRoleMessage: number;
+      },
+    ) => ThreadSearchSubject;
+    readonly normalizedQuery: string;
+    readonly now: number;
+    readonly picks: boolean;
+  }) {
+    // Filter matches first so latestUserMessageAt only scans matched threads, not all history.
+    const matched = rankSearchItems(input.candidates, (row, options) =>
+      scoreThreadSearch(input.normalizedQuery, input.subjectOf(row, emptyLatest), input.now, {
+        ...options,
+        picks: input.picks,
+      }),
+    );
+    if (matched.length <= 1) return matched;
+    const latestRows = yield* read(
+      latestUserMessagesByThread({ threadIds: matched.map(({ item }) => input.idOf(item)) }),
+    );
+    const latestById = new Map(latestRows.map((row) => [row.threadId, row] as const));
+    return rankSearchItems(
+      matched.map(({ item }) => item),
+      (row, options) =>
+        scoreThreadSearch(
+          input.normalizedQuery,
+          input.subjectOf(row, latestById.get(input.idOf(row)) ?? emptyLatest),
+          input.now,
+          { ...options, picks: input.picks },
+        ),
+    );
+  });
+
   const searchThreads: ThreadSearch["Service"]["searchThreads"] = Effect.fn(
     "ThreadSearch.searchThreads",
   )(function* (input) {
@@ -761,10 +840,13 @@ export const make = Effect.gen(function* () {
     // Agents call this rarely, and a project has hundreds of threads, not
     // millions, so ranking every active thread in memory stays cheap.
     const candidates = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
-    const subjectById = new Map(
-      candidates.map((row): [ThreadId, ThreadSearchSubject] => [
-        row.thread.id,
-        {
+    const titleById = new Map(candidates.map((row) => [row.thread.id, row.thread.title] as const));
+    const titleRanked = yield* rankTitles({
+      candidates,
+      idOf: (row) => row.thread.id,
+      subjectOf: (row, latest) => {
+        const opens = row.thread.opens ?? null;
+        return {
           id: row.thread.id,
           title: row.thread.title,
           branch: row.thread.branch,
@@ -772,19 +854,24 @@ export const make = Effect.gen(function* () {
           pullRequests: threadSearchPullRequests(row.thread),
           // Like the clients: what the user last wrote, else when the thread began.
           activityAt: Date.parse(
-            row.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
+            latest.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
           ),
-          opens: row.thread.opens ?? null,
-        },
-      ]),
-    );
-    const titleRanked = rankSearchItems(candidates, (row, options) =>
+          opens,
+          untouchedAutomated: isUntouchedAutomated(
+            row.thread.createdBy,
+            latest.latestUserMessageAt,
+            latest.hasAnyUserRoleMessage,
+            opens,
+          ),
+          settled: row.thread.settledOverride === "settled",
+          pinned: row.thread.pinnedAt != null,
+        };
+      },
+      normalizedQuery,
+      now,
       // An agent's search has no use for the user's palette picks.
-      scoreThreadSearch(normalizedQuery, subjectById.get(row.thread.id)!, now, {
-        ...options,
-        picks: false,
-      }),
-    );
+      picks: false,
+    });
     const titleHits: ThreadSearchHit[] = titleRanked.slice(0, limit).map(({ item }) => ({
       threadId: item.thread.id,
       projectId: item.thread.projectId,
@@ -805,10 +892,10 @@ export const make = Effect.gen(function* () {
     // fork: fleet-search
     const titledMatches = yield* titledThreadMessages(input, shown, titleHits.length < limit);
     const messageHits = mergeRankedMatches(matches, titledMatches)
-      .filter((match) => subjectById.has(match.threadId))
+      .filter((match) => titleById.has(match.threadId))
       .map(({ quality: _quality, hits: _hits, messageId: _messageId, ...match }) => ({
         ...match,
-        title: subjectById.get(match.threadId)!.title,
+        title: titleById.get(match.threadId)!,
       }));
     // Titles come first, but a fifth of the slots stay for message matches,
     // as the palette keeps its "In messages" section.
@@ -827,27 +914,40 @@ export const make = Effect.gen(function* () {
     const candidates = yield* read(
       olderSettledTitleCandidates({ before, projectIds: projectIds ?? null }),
     );
-    const subjectOf = (row: typeof OlderSettledTitleRow.Type): ThreadSearchSubject => ({
-      id: row.id,
-      title: row.title,
-      branch: row.branch,
-      projectTitle: row.projectTitle,
-      environmentLabel: environmentLabel ?? null,
-      pullRequests: threadSearchPullRequests({
-        pullRequests: row.pullRequests ?? undefined,
-        linkedPullRequest: row.linkedPullRequest,
-        branchPullRequest: row.branchPullRequest,
-      }),
-      // Like the clients: what the user last wrote, else when the thread began.
-      activityAt: Date.parse(row.latestUserMessageAt ?? row.createdAt),
-      opens: Option.getOrNull(decodeThreadOpens(row.opens)),
+    const ranked = yield* rankTitles({
+      candidates,
+      idOf: (row) => row.id,
+      subjectOf: (row, latest) => {
+        const opens = Option.getOrNull(decodeThreadOpens(row.opens));
+        return {
+          id: row.id,
+          title: row.title,
+          branch: row.branch,
+          projectTitle: row.projectTitle,
+          environmentLabel: environmentLabel ?? null,
+          pullRequests: threadSearchPullRequests({
+            pullRequests: row.pullRequests ?? undefined,
+            linkedPullRequest: row.linkedPullRequest,
+            branchPullRequest: row.branchPullRequest,
+          }),
+          // Like the clients: what the user last wrote, else when the thread began.
+          activityAt: Date.parse(latest.latestUserMessageAt ?? row.createdAt),
+          opens,
+          untouchedAutomated: isUntouchedAutomated(
+            row.createdBy,
+            latest.latestUserMessageAt,
+            latest.hasAnyUserRoleMessage,
+            opens,
+          ),
+          settled: true,
+          pinned: row.pinnedAt !== null,
+        };
+      },
+      normalizedQuery,
+      now,
+      picks: true,
     });
-    // Picks on, as in the command palette: a thread picked for this query must make the cut.
-    const titleIds = rankSearchItems(candidates, (row, options) =>
-      scoreThreadSearch(normalizedQuery, subjectOf(row), now, { ...options, picks: true }),
-    )
-      .slice(0, OLDER_SETTLED_TITLE_ROWS)
-      .map(({ item }) => item.id);
+    const titleIds = ranked.slice(0, OLDER_SETTLED_TITLE_ROWS).map(({ item }) => item.id);
     const shown = new Set(titleIds);
     const messageCandidates = [...new Set(messageThreadIds)].filter((id) => !shown.has(id));
     const older =
