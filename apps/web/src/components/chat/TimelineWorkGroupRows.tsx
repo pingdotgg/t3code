@@ -318,6 +318,7 @@ function ExpandedWorkGroupEntries({
         <LegendList
           ref={listRef}
           data={entries}
+          // An append changes which row is last; without this the old last row keeps its ╰.
           extraData={`${workspaceRoot ?? ""}:${entries.length}`}
           keyExtractor={workEntryKey}
           renderItem={renderEntry}
