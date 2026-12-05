@@ -2,20 +2,17 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createSoftwareKeyboardStore } from "./softwareKeyboard";
 
-function fixture(
-  options: { native?: boolean; overlay?: boolean; desktop?: boolean; coarse?: boolean } = {},
-) {
+function fixture(options: { native?: boolean; overlay?: boolean; desktop?: boolean } = {}) {
   const viewport = Object.assign(new EventTarget(), { width: 390, height: 844, scale: 1 });
   const keyboard = Object.assign(new EventTarget(), {
     boundingRect: { height: 0 },
     overlaysContent: options.overlay ?? false,
   });
-  const win = {
+  const win = Object.assign(new EventTarget(), {
     innerHeight: 844,
     visualViewport: viewport,
     navigator: options.native ? { virtualKeyboard: keyboard } : {},
-    matchMedia: () => ({ matches: options.coarse ?? false }),
-  };
+  });
   const store = createSoftwareKeyboardStore(win as unknown as Window, options.desktop ?? false);
   const resize = (height: number, width = viewport.width, scale = viewport.scale) => {
     Object.assign(viewport, { height, width, scale });
@@ -25,7 +22,13 @@ function fixture(
     keyboard.boundingRect.height = height;
     keyboard.dispatchEvent(new Event("geometrychange"));
   };
-  return { store, viewport, keyboard, win, resize, geometry };
+  const touchEditable = () => {
+    const event = Object.assign(new Event("pointerdown"), { pointerType: "touch" });
+    Object.defineProperty(event, "target", { value: { closest: () => ({}) } });
+    win.dispatchEvent(event);
+  };
+  const pressKey = () => win.dispatchEvent(new Event("keydown"));
+  return { store, viewport, keyboard, win, resize, geometry, touchEditable, pressKey };
 }
 
 describe("software keyboard detection", () => {
@@ -85,15 +88,16 @@ describe("software keyboard detection", () => {
   });
 
   it.each([
-    [true, true],
-    [false, false],
-  ])("detects a keyboard that resizes both viewports, coarse pointer: %s", (coarse, expected) => {
-    const { store, resize, win } = fixture({ coarse });
+    ["a touch on the composer", true, ["touch"]],
+    ["no touch on an editable field", false, []],
+    ["a hardware key press after the touch", false, ["touch", "key"]],
+  ])("treats a resize of both viewports after %s as keyboard open: %s", (_, expected, input) => {
+    const { store, resize, win, touchEditable, pressKey } = fixture();
     const unsubscribe = store.subscribe(() => {});
-    win.innerHeight = 500;
-    resize(500);
-    expect(store.getSnapshot()).toBe(expected);
-    resize(500);
+    for (const step of input) (step === "touch" ? touchEditable : pressKey)();
+    win.innerHeight = 600;
+    resize(600);
+    resize(600);
     expect(store.getSnapshot()).toBe(expected);
     win.innerHeight = 844;
     resize(844);
