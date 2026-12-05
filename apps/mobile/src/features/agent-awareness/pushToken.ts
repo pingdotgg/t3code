@@ -22,6 +22,15 @@ export type AgentAwarenessPushTokenState =
   | { readonly status: "available"; readonly pushToken: string }
   | { readonly status: "unsupported" | "no-eas-project" | "permission-denied" };
 
+// Reading the token is a request to Expo's servers, so it is read again only when it may have
+// changed: after the native token rotates or the app returns to the foreground.
+let cachedPushToken: string | null = null;
+
+/** The next read asks Expo for the token again. */
+export function forgetAgentAwarenessPushToken(): void {
+  cachedPushToken = null;
+}
+
 /** The EAS project this build was made for; Expo push tokens are issued per project. */
 export function easProjectId(): string | null {
   const projectId: unknown = Constants.expoConfig?.extra?.eas?.projectId;
@@ -45,18 +54,27 @@ export const readAgentAwarenessPushToken = Effect.fn("pushToken.readAgentAwarene
     if (!permissions.granted) {
       return { status: "permission-denied" } satisfies AgentAwarenessPushTokenState;
     }
-    const token = yield* Effect.tryPromise({
-      try: () => Notifications.getExpoPushTokenAsync({ projectId }),
-      catch: (cause) =>
-        new AgentAwarenessPushTokenError({ operation: "read-expo-push-token", cause }),
-    });
-    return { status: "available", pushToken: token.data } satisfies AgentAwarenessPushTokenState;
+    if (cachedPushToken === null) {
+      const token = yield* Effect.tryPromise({
+        try: () => Notifications.getExpoPushTokenAsync({ projectId }),
+        catch: (cause) =>
+          new AgentAwarenessPushTokenError({ operation: "read-expo-push-token", cause }),
+      });
+      cachedPushToken = token.data;
+    }
+    return {
+      status: "available",
+      pushToken: cachedPushToken,
+    } satisfies AgentAwarenessPushTokenState;
   },
 );
 
 /** Calls `listener` when the native push token rotates, which also changes the Expo token. */
 export function subscribeAgentAwarenessPushToken(listener: () => void): () => void {
   if (Platform.OS !== "ios" && Platform.OS !== "android") return () => {};
-  const subscription = Notifications.addPushTokenListener(() => listener());
+  const subscription = Notifications.addPushTokenListener(() => {
+    forgetAgentAwarenessPushToken();
+    listener();
+  });
   return () => subscription.remove();
 }

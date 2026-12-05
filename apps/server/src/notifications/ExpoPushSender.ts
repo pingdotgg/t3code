@@ -6,8 +6,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { MobilePushDevices } from "./MobilePushDevices.ts";
 
@@ -47,6 +48,41 @@ const ExpoPushReceipts = Schema.Struct({
     Schema.Union([Schema.Struct({ status: Schema.Literal("ok") }), ExpoPushError]),
   ),
 });
+
+// Expo takes one project per request and refuses a mix, listing each project's tokens.
+const ExpoRequestErrors = Schema.Struct({
+  errors: Schema.Array(
+    Schema.Struct({ code: Schema.String, details: Schema.optional(Schema.Unknown) }),
+  ),
+});
+const decodeRequestErrors = Schema.decodeUnknownOption(ExpoRequestErrors);
+const decodeTokensByProject = Schema.decodeUnknownOption(
+  Schema.Record(Schema.String, Schema.Array(Schema.String)),
+);
+
+function tokensByProject(body: unknown): ReadonlyArray<ReadonlyArray<string>> {
+  const errors = decodeRequestErrors(body);
+  const mixed = Option.flatMapNullishOr(errors, ({ errors }) =>
+    errors.find((error) => error.code === "PUSH_TOO_MANY_EXPERIENCE_IDS"),
+  );
+  return Option.match(
+    Option.flatMap(mixed, ({ details }) => decodeTokensByProject(details)),
+    { onNone: () => [], onSome: (projects) => Object.values(projects) },
+  );
+}
+
+class ExpoMixedProjectsError extends Schema.TaggedError<ExpoMixedProjectsError>()(
+  "ExpoMixedProjectsError",
+  { projects: Schema.Array(Schema.Array(Schema.String)) },
+) {
+  override get message(): string {
+    return `Expo refused a request spanning ${this.projects.length} projects.`;
+  }
+}
+
+// Expo refused these tokens for good, such as another project's under this server's access token.
+const isRefused = (error: unknown) =>
+  HttpClientError.isHttpClientError(error) && [400, 401, 403].includes(error.response?.status ?? 0);
 
 const isUnregistered = (result: { readonly status: string; readonly details?: unknown }) =>
   result.status === "error" &&
@@ -95,7 +131,10 @@ const make = Effect.gen(function* () {
         Effect.timeout(REQUEST_TIMEOUT),
       );
 
-  const forgetTokens = (tokens: ReadonlyArray<string>, source: "ticket" | "receipt") =>
+  const forgetTokens = (
+    tokens: ReadonlyArray<string>,
+    source: "ticket" | "receipt" | "foreign-project",
+  ) =>
     tokens.length === 0
       ? Effect.void
       : devices.removeTokens(tokens).pipe(
@@ -121,19 +160,45 @@ const make = Effect.gen(function* () {
     yield* forgetTokens(unregistered, "receipt");
   });
 
-  const sendBatch = Effect.fn("ExpoPushSender.sendBatch")(function* (
+  const postMessages = (batch: ReadonlyArray<ExpoPushMessage>) =>
+    client
+      .execute(
+        HttpClientRequest.post(SEND_URL).pipe(
+          HttpClientRequest.acceptJson,
+          HttpClientRequest.bodyJsonUnsafe(
+            batch.map((message) => ({
+              ...message,
+              sound: "default",
+              priority: "high",
+              channelId: "agent-alerts",
+            })),
+          ),
+        ),
+      )
+      .pipe(
+        Effect.filterOrElse(
+          (response) => response.status !== 400,
+          (response) =>
+            // The body lists tokens, so a body that does not parse is never logged.
+            response.json.pipe(
+              Effect.orElseSucceed(() => undefined),
+              Effect.map(tokensByProject),
+              Effect.filterOrFail(
+                (projects) => projects.length <= 1,
+                (projects) => new ExpoMixedProjectsError({ projects }),
+              ),
+              Effect.as(response),
+            ),
+        ),
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(ExpoPushTickets)),
+        Effect.timeout(REQUEST_TIMEOUT),
+      );
+
+  const sendSingleProject = Effect.fn("ExpoPushSender.sendSingleProject")(function* (
     batch: ReadonlyArray<ExpoPushMessage>,
   ) {
-    const tickets = yield* postJson(
-      SEND_URL,
-      batch.map((message) => ({
-        ...message,
-        sound: "default",
-        priority: "high",
-        channelId: "agent-alerts",
-      })),
-      ExpoPushTickets,
-    );
+    const tickets = yield* postMessages(batch);
     const unregistered: string[] = [];
     const tokenByTicket = new Map<string, string>();
     tickets.data.forEach((ticket, index) => {
@@ -151,6 +216,49 @@ const make = Effect.gen(function* () {
       );
     }
   });
+
+  // One request per project. A project Expo refuses is forgotten only once another went
+  // through, so a fault in the request itself never forgets every device.
+  const sendByProject = Effect.fn("ExpoPushSender.sendByProject")(function* (
+    batch: ReadonlyArray<ExpoPushMessage>,
+    projects: ReadonlyArray<ReadonlyArray<string>>,
+  ) {
+    const listed = new Set(projects.flat());
+    const groups = [
+      ...projects.map((tokens) => batch.filter((message) => tokens.includes(message.to))),
+      batch.filter((message) => !listed.has(message.to)),
+    ].filter((group) => group.length > 0);
+    const results = yield* Effect.forEach(groups, (group) =>
+      Effect.result(sendSingleProject(group)),
+    );
+    const failures = results.flatMap((result) =>
+      Result.isFailure(result) ? [result.failure] : [],
+    );
+    if (failures.length < results.length) {
+      yield* forgetTokens(
+        groups.flatMap((group, index) => {
+          const result = results[index];
+          return result !== undefined && Result.isFailure(result) && isRefused(result.failure)
+            ? group.map((message) => message.to)
+            : [];
+        }),
+        "foreign-project",
+      );
+    }
+    if (failures.length > 0) {
+      yield* Effect.logWarning("Expo push send failed for some projects", {
+        projects: failures.length,
+        error: describeFailure(failures[0]),
+      });
+    }
+  });
+
+  const sendBatch = (batch: ReadonlyArray<ExpoPushMessage>) =>
+    sendSingleProject(batch).pipe(
+      Effect.catchTags({
+        ExpoMixedProjectsError: ({ projects }) => sendByProject(batch, projects),
+      }),
+    );
 
   return ExpoPushSender.of({
     send: Effect.fn("ExpoPushSender.send")(function* (messages) {

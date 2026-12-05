@@ -240,6 +240,31 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("forgets the fork's old ledger row so upstream can take its id", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      yield* sql`CREATE TABLE mobile_push_devices (device_id TEXT PRIMARY KEY)`;
+      yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name) VALUES (130, 'MobilePushDevices')
+      `;
+
+      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM sqlite_master WHERE name = 'mobile_push_devices'`,
+        [],
+      );
+
+      yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name) VALUES (130, 'UpstreamMigration')
+      `;
+      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.deepStrictEqual(yield* history, [...migrationManifest, [130, "UpstreamMigration"]]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("still starts after a newer build recorded a later V2 migration", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

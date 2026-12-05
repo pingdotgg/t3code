@@ -2904,7 +2904,9 @@ export const layerWsRpc = (
         [WS_METHODS.mobilePushRegister]: (input) =>
           mobilePushDevices.register({ ...input, sessionId: currentSessionId }).pipe(Effect.orDie),
         [WS_METHODS.mobilePushUnregister]: (input) =>
-          mobilePushDevices.unregister(input.deviceId).pipe(Effect.orDie),
+          mobilePushDevices
+            .unregister({ ...input, sessionId: currentSessionId })
+            .pipe(Effect.orDie),
         [WS_METHODS.pullRequestsList]: (input) => pullRequests.list(input),
         [WS_METHODS.pullRequestsListStats]: (input) => pullRequests.listStats(input),
         [WS_METHODS.pullRequestsFilterOptions]: (input) => pullRequests.filterOptions(input),
