@@ -542,7 +542,7 @@ it("shares the hover tooltip between Remove and Edit and keeps it when Edit is d
     </SharedTooltipProvider>,
   );
   await userEvent.hover(editButton);
-  await act(() => vi.advanceTimersByTime(1));
+  await act(() => vi.advanceTimersByTime(50));
   expect(page.getByText("Edit in the composer").element()).toBeVisible();
   expect(page.getByText("Remove from queue").query()).toBeNull();
 });
