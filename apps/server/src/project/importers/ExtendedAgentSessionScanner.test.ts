@@ -221,30 +221,48 @@ describe("ExtendedAgentSessionScanner", () => {
       const codexHome = path.join(home, "custom-codex");
       const codexDayDir = path.join(codexHome, "sessions", "2025", "01", "02");
       yield* fs.makeDirectory(codexDayDir, { recursive: true });
+      const desktopThreadId = "019f6633-3915-7851-894f-682c41a30fd7";
+      const indexedThreadId = "019f6633-3915-7851-894f-682c41a30fd8";
       yield* fs.writeFileString(
         path.join(codexHome, "session_index.jsonl"),
-        JSON.stringify({
-          id: "019f6633-3915-7851-894f-682c41a30fd7",
-          thread_name: "Indexed Codex Name",
-        }),
-      );
-      yield* fs.writeFileString(
-        path.join(
-          codexDayDir,
-          "rollout-2025-01-02T00-01-00-019f6633-3915-7851-894f-682c41a30fd7.jsonl",
-        ),
         [
-          JSON.stringify({
-            type: "session_meta",
-            payload: { id: "019f6633-3915-7851-894f-682c41a30fd7", cwd: workspaceRoot },
-          }),
-          JSON.stringify({
-            type: "event_msg",
-            timestamp: "2025-01-02T00:01:00.000Z",
-            payload: { type: "user_message", message: "Read CODEX_HOME" },
-          }),
-        ].join("\n"),
+          { id: desktopThreadId, thread_name: "以前の名前" },
+          { id: indexedThreadId, thread_name: "索引に保存した名前" },
+        ]
+          .map((entry) => JSON.stringify(entry))
+          .join("\n"),
       );
+      const db = new NodeSqlite.DatabaseSync(path.join(codexHome, "state_5.sqlite"));
+      try {
+        db.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT, name TEXT)");
+        db.prepare("INSERT INTO threads VALUES (?, ?, ?)").run(
+          desktopThreadId,
+          "最初の依頼",
+          "デスクトップで付けた名前 📝",
+        );
+        db.prepare("INSERT INTO threads VALUES (?, ?, ?)").run(indexedThreadId, "最初の依頼", "");
+      } finally {
+        db.close();
+      }
+      for (const [threadId, rolloutId] of [
+        [desktopThreadId, desktopThreadId],
+        [indexedThreadId, `${indexedThreadId}_019f6633-3915-7851-894f-682c41a30fd9`],
+      ]) {
+        yield* fs.writeFileString(
+          path.join(codexDayDir, `rollout-2025-01-02T00-01-00-${rolloutId}.jsonl`),
+          [
+            JSON.stringify({
+              type: "session_meta",
+              payload: { id: threadId, cwd: workspaceRoot },
+            }),
+            JSON.stringify({
+              type: "event_msg",
+              timestamp: "2025-01-02T00:01:00.000Z",
+              payload: { type: "user_message", message: "Read CODEX_HOME" },
+            }),
+          ].join("\n"),
+        );
+      }
 
       const scanOut = yield* scanner
         .scanSessions()
@@ -257,7 +275,8 @@ describe("ExtendedAgentSessionScanner", () => {
         scanOut.threads.map((t) => `${t.source}:${t.sessionId}:${t.title}`).toSorted(),
       ).toEqual([
         "claudeAgent:claude-default-1:Find my sessions",
-        "codex:019f6633-3915-7851-894f-682c41a30fd7:Indexed Codex Name",
+        `codex:${desktopThreadId}:デスクトップで付けた名前 📝`,
+        `codex:${indexedThreadId}:索引に保存した名前`,
       ]);
     }).pipe(
       Effect.provide(Layer.provideMerge(ExtendedAgentSessionScanner.layer(), NodeServices.layer)),
