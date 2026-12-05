@@ -137,6 +137,9 @@ function RetentionControl({
   const [held, setHeld] = useState(false);
   // Hides a saved rule's age once it is switched off, so no blur can save it after null.
   const [switchedOff, setSwitchedOff] = useState(false);
+  const [edited, setEdited] = useState(false);
+  // Base UI NumberField keeps unparseable text (""/"+") internally, so Escape remounts it.
+  const [resetKey, setResetKey] = useState(0);
   if (savedValue !== value) {
     setSavedValue(value);
     setDraft(value);
@@ -146,7 +149,9 @@ function RetentionControl({
   }
   const pending = typeof enabling === "object" ? enabling : null;
   const on = (value !== null && !switchedOff) || enabling !== null;
+  if (!on && edited) setEdited(false);
   const row = useRef<HTMLDivElement>(null);
+  const refocusInput = useRef(false);
 
   const commit = (next: number) => {
     const days = Math.min(3650, Math.max(minimum, Math.round(next)));
@@ -185,7 +190,7 @@ function RetentionControl({
           event.key !== "Escape" ||
           event.nativeEvent.isComposing ||
           event.keyCode === 229 ||
-          (!held && typeof enabling !== "string")
+          (!held && !edited && typeof enabling !== "string")
         ) {
           return;
         }
@@ -194,22 +199,30 @@ function RetentionControl({
         event.stopPropagation();
         setDraft(pending?.days ?? value);
         setHeld(false);
+        setEdited(false);
         setEnabling((current) => (typeof current === "string" ? null : current));
+        if (edited && typeof enabling !== "string") {
+          refocusInput.current = event.target instanceof HTMLInputElement;
+          setResetKey((current) => current + 1);
+        }
       }}
     >
       {on ? (
         <NumberField
+          key={resetKey}
           value={draft}
           min={minimum}
           max={3650}
           step={1}
           size="sm"
           className="w-auto"
-          onValueChange={(next) => {
+          onValueChange={(next, { reason }) => {
             setDraft(next);
+            if (reason === "input-paste") setEdited(true);
             setEnabling((current) => (current === "draft" ? "edited" : current));
           }}
           onValueCommitted={(next, { reason, event }) => {
+            setEdited(false);
             if (next === null) setDraft(value);
             else if (
               reason === "input-blur"
@@ -226,14 +239,24 @@ function RetentionControl({
           <NumberFieldGroup>
             <NumberFieldDecrement aria-label={gt`Decrease ${{ label }}`} />
             <NumberFieldInput
+              ref={(node) => {
+                if (!node || !refocusInput.current) return;
+                refocusInput.current = false;
+                node.focus();
+                node.select();
+              }}
               aria-label={gt`${{ label }} in days`}
               autoFocus={value === null}
               size={5}
               className="w-auto grow-0 text-right"
               // Any typed or pasted edit replaces a held age: NumberField commits it on blur itself,
               // and text it cannot parse yet must not leave the held age to be saved.
-              onChange={() => setHeld(false)}
+              onChange={() => {
+                setHeld(false);
+                setEdited(true);
+              }}
               onPaste={() => setHeld(false)}
+              onBlur={() => setEdited(false)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 if (event.key === "Enter") {
