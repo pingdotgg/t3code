@@ -9,6 +9,7 @@ import {
   TimestampFormat,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { ChartNoAxesColumn, CircleDot, GitPullRequestArrow } from "lucide";
 import {
   NAVIGATION_ENTRY_LABELS,
   OPTIONAL_NAVIGATION_ENTRIES,
@@ -19,6 +20,7 @@ import {
   makeCoreSettingsForm,
   setClient,
   setDevice,
+  setFold,
   type CoreFormContext,
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
@@ -26,7 +28,8 @@ import { SUPPORTED_LOCALES } from "../../i18n/messages.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
 import { SettingsSelect } from "./DataSelect.ts";
-import { Settings, Switch } from "../../ui/index.ts";
+import { Button, LucideIcon, Menu, Settings, Switch } from "../../ui/index.ts";
+import { Icons } from "../Icons.ts";
 
 // Port of GeneralSettingsPanel in apps/web/src/components/settings/SettingsPanels.tsx.
 
@@ -104,12 +107,21 @@ function confirmationRow(
   });
 }
 
+const NAVIGATION_ENTRY_ICONS = {
+  pullRequests: GitPullRequestArrow,
+  issues: CircleDot,
+  usage: ChartNoAxesColumn,
+} as const;
+
 /** apps/web's SidebarNavigationSettings: the sidebar links this device shows. */
 function navigationEntriesRow(
   h: CoreFormH,
   m: M,
   hidden: CoreFormContext["device"]["hiddenNavigationEntries"],
+  open: boolean,
 ) {
+  const enabled = OPTIONAL_NAVIGATION_ENTRIES.filter((entry) => !hidden.includes(entry)).length;
+  const total = OPTIONAL_NAVIGATION_ENTRIES.length;
   return Settings.Row(h, {
     id: "navigation-entries",
     title: settingTitle("navigation-entries", m),
@@ -125,31 +137,67 @@ function navigationEntriesRow(
             onPress: setDevice({ hiddenNavigationEntries: [] }),
           })
         : null,
-    control: h.div.class("flex w-44 flex-col gap-3").children(
-      OPTIONAL_NAVIGATION_ENTRIES.map((entry) => {
-        const label = m(NAVIGATION_ENTRY_LABELS[entry]);
-        const shown = !hidden.includes(entry);
-        return h.div
-          .key(entry)
-          .class("flex items-center justify-between gap-4 text-sm")
-          .children(
-            label,
-            Switch(h, {
-              checked: shown,
-              label: m(msg`Show ${{ entry: label }} in navigation`),
-              onToggle: setDevice({
-                hiddenNavigationEntries: shown
-                  ? [...hidden, entry]
-                  : hidden.filter((value) => value !== entry),
-              }),
-            }),
-          );
+    control: Menu.Root(h, {
+      key: "navigation-entries",
+      props: {
+        open,
+        items: OPTIONAL_NAVIGATION_ENTRIES.map((entry) => ({
+          value: entry,
+          label: m(NAVIGATION_ENTRY_LABELS[entry]),
+          checked: !hidden.includes(entry),
+        })),
+        side: "bottom",
+        align: "end",
+      },
+      onEmit: Menu.events(h, {
+        onOpen: () => setFold("navigation-entries", true),
+        onClose: () => setFold("navigation-entries", false),
+        onPick: (value, checked) => {
+          const entry = OPTIONAL_NAVIGATION_ENTRIES.find((candidate) => candidate === value);
+          if (entry === undefined) return undefined;
+          const others = hidden.filter((current) => current !== entry);
+          return setDevice({
+            hiddenNavigationEntries:
+              (checked ?? hidden.includes(entry)) ? others : [...others, entry],
+          });
+        },
       }),
-    ),
+      view: (menu) =>
+        h.div.class("contents").children(
+          Button(h, {
+            variant: "outline",
+            size: "sm",
+            align: "between",
+            element: menu.trigger({ element: h.button }),
+          })
+            .attr("aria-label", m(msg`Navigation entries: ${{ enabled }} of ${{ total }} on`))
+            .class("w-full sm:w-44")
+            .children(m(msg`${{ enabled }} of ${{ total }} on`), Icons.chevronDown(h, 12)),
+          Menu.Popup(h, menu).children(
+            OPTIONAL_NAVIGATION_ENTRIES.map((entry) => {
+              const label = m(NAVIGATION_ENTRY_LABELS[entry]);
+              return Menu.CheckboxItem(h, menu, { value: entry, indicatorPlacement: "end" })
+                .key(entry)
+                .attr("aria-label", label)
+                .children(
+                  h.span
+                    .class("col-start-1 row-start-1 flex items-center gap-2")
+                    .children(
+                      LucideIcon(h, NAVIGATION_ENTRY_ICONS[entry], { size: 14 }).attr(
+                        "class",
+                        "size-3.5 shrink-0 text-muted-foreground",
+                      ),
+                      h.span.children(label),
+                    ),
+                );
+            }),
+          ),
+        ),
+    }),
   });
 }
 
-function GeneralSettingsView(h: CoreFormH, { m, client, device }: CoreFormContext) {
+function GeneralSettingsView(h: CoreFormH, { m, client, device, model }: CoreFormContext) {
   const languageValue = SUPPORTED_LOCALES.includes(client.language)
     ? client.language
     : SYSTEM_LANGUAGE;
@@ -203,7 +251,12 @@ function GeneralSettingsView(h: CoreFormH, { m, client, device }: CoreFormContex
       id: "sidebar",
       title: m(msg("Sidebar")),
       children: [
-        navigationEntriesRow(h, m, device.hiddenNavigationEntries),
+        navigationEntriesRow(
+          h,
+          m,
+          device.hiddenNavigationEntries,
+          model.open["navigation-entries"] === true,
+        ),
         Settings.Row(h, {
           id: "project-grouping",
           title: settingTitle("project-grouping", m),

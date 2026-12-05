@@ -203,22 +203,42 @@ export const SubmenuChevron = <M>(h: Html.H<M>) =>
 // apps/web's menu check: its own path, not lucide's `check`.
 const MENU_CHECK: LucideIconNode = [["path", { d: "M5.252 12.7 10.2 18.63 18.748 5.37" }]];
 
-/** A checkbox item: a check column, then the children. It stays open when picked; `checked` comes from its `items` entry. */
+/**
+ * A checkbox item: a check column, then the children (`end` puts the check after them). It stays
+ * open when picked; `checked` comes from its `items` entry.
+ */
 export const CheckboxItem = <M>(
   h: Html.H<M>,
   menu: Pick<MenuParts, "checkboxItem" | "checkboxItemIndicator">,
-  options: { readonly value: string; readonly closeOnClick?: boolean },
+  options: {
+    readonly value: string;
+    readonly closeOnClick?: boolean;
+    readonly indicatorPlacement?: "start" | "end" | undefined;
+  },
 ) =>
   menu
     .checkboxItem({
-      element: h.div.attr("data-slot", "menu-checkbox-item").class(mergeClasses(CHECK_ITEM)),
+      element: h.div
+        .attr("data-slot", "menu-checkbox-item")
+        .class(
+          mergeClasses(
+            CHECK_ITEM,
+            options.indicatorPlacement === "end"
+              ? "grid-cols-[minmax(0,1fr)_1rem] gap-3 pe-2"
+              : null,
+          ),
+        ),
       value: options.value,
       closeOnClick: options.closeOnClick,
     })
     .children(
       menu
         .checkboxItemIndicator({
-          element: h.span.class("col-start-1 flex data-unchecked:invisible"),
+          element: h.span.class(
+            options.indicatorPlacement === "end"
+              ? "col-start-2 row-start-1 flex items-center justify-center data-unchecked:invisible"
+              : "col-start-1 flex data-unchecked:invisible",
+          ),
           value: options.value,
           keepMounted: true,
         })

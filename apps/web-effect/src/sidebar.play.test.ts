@@ -384,12 +384,23 @@ it.effect("General hides a navigation entry from the sidebar until it is shown a
     const usage = HtmlLocator.role("button", { name: "Usage" });
     yield* play.expect(usage).toExist();
 
-    yield* play.click(HtmlLocator.role("switch", { name: "Show Usage in navigation" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Navigation entries: 3 of 3 on" }));
+    const usageItem = HtmlLocator.role("menuitemcheckbox", { name: "Usage" });
+    yield* play.expect(usageItem).toHaveAttribute("aria-checked", "true");
+    yield* play.click(usageItem);
+    yield* play.expect(usageItem).toHaveAttribute("aria-checked", "false");
     yield* play.expect(usage).toBeAbsent();
     yield* play.expect(HtmlLocator.role("button", { name: "Pull requests" })).toExist();
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Navigation entries: 2 of 3 on" }))
+      .toExist();
 
+    yield* play.press("Escape");
     yield* play.click(HtmlLocator.role("button", { name: "Show all navigation entries" }));
     yield* play.expect(usage).toExist();
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Navigation entries: 3 of 3 on" }))
+      .toExist();
   }).pipe(
     Effect.provide(
       LayersFixtures.makeTestWith(
