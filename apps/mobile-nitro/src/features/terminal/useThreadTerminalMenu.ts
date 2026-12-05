@@ -95,9 +95,6 @@ export function useThreadTerminalMenu(input: {
     const terminalId = resolveProjectScriptTerminalId({
       existingTerminalIds: listedIds,
       ...uniqueSuffix(),
-      hasRunningTerminal: menuSessions.some(
-        (session) => session.status === "running" || session.status === "starting",
-      ),
     });
     const worktreePath = resolvePreferredThreadWorktreePath({
       threadShellWorktreePath: shell?.worktreePath ?? null,

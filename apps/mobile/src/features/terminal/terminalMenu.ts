@@ -1,5 +1,5 @@
 import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
-import { DEFAULT_TERMINAL_ID, type ProjectScript } from "@t3tools/contracts";
+import type { ProjectScript } from "@t3tools/contracts";
 import { fileBasename, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
@@ -147,13 +147,9 @@ export function previousLiveTerminalId(input: {
 
 export function resolveProjectScriptTerminalId(input: {
   readonly existingTerminalIds: ReadonlyArray<string>;
-  readonly hasRunningTerminal: boolean;
   readonly uniqueSuffix?: string;
 }): string {
-  if (!input.hasRunningTerminal && input.uniqueSuffix === undefined) {
-    return DEFAULT_TERMINAL_ID;
-  }
-
+  // An idle shell's directory and prompt line are invisible here, so actions never reuse one.
   return nextTerminalId(input.existingTerminalIds, input.uniqueSuffix);
 }
 

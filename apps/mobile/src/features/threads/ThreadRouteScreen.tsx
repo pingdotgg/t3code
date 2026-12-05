@@ -1041,9 +1041,6 @@ function ThreadRouteContent(
       !readEnvironmentScope(selectedThread.environmentId, AuthTerminalReadScope)
         ? { uniqueSuffix: uuidv4() }
         : {}),
-      hasRunningTerminal: terminalMenuSessions.some(
-        (session) => session.status === "running" || session.status === "starting",
-      ),
     });
     const preferredWorktreePath = resolvePreferredThreadWorktreePath({
       threadShellWorktreePath: selectedThread.worktreePath ?? null,
