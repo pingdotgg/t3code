@@ -231,17 +231,26 @@ function normalizeSchemaKeywords(value: Schema.Json): Schema.Json {
       isJsonArray(properties)
     )
       throw new Error("Unsupported ACP discriminator exclusion");
-    // A variant that leaves the discriminator undeclared accepts any other string there,
-    // as ACP's v1 `value_id` config values do for `type`.
-    const property = properties[discriminator] ?? { type: "string" };
-    if (property === null || typeof property !== "object" || isJsonArray(property))
+    const pattern = `^(?!(?:${excluded.map(({ value }) => RegExp.escape(value)).join("|")})$)[\\s\\S]*$`;
+    const property = properties[discriminator];
+    if (
+      property !== undefined &&
+      (property === null || typeof property !== "object" || isJsonArray(property))
+    )
       throw new Error("Invalid ACP discriminator property");
     normalizedObject.properties = {
       ...properties,
-      [discriminator]: {
-        ...property,
-        pattern: `^(?!(?:${excluded.map(({ value }) => RegExp.escape(value)).join("|")})$)[\\s\\S]*$`,
-      },
+      // A variant that leaves the discriminator undeclared (ACP v1 `value_id` config
+      // values) accepts any value there except the excluded strings.
+      [discriminator]:
+        property === undefined
+          ? {
+              anyOf: [
+                { type: "string", pattern },
+                { type: ["null", "boolean", "number", "array", "object"] },
+              ],
+            }
+          : { ...property, pattern },
     };
     delete normalizedObject.not;
   }
@@ -522,7 +531,7 @@ const generateV1 = Effect.fn("generateV1")(function* (paths: GeneratedPaths) {
 
 // The generations are pinned independently, so `--only` lets one be regenerated without
 // rewriting the other's committed bindings.
-const generateSchemas = Effect.fn("generateSchemas")(function* (
+export const generateSchemas = Effect.fn("generateSchemas")(function* (
   skipDownload: boolean,
   only: "all" | "v1" | "v2",
 ) {
@@ -604,8 +613,10 @@ const layerRuntime = Layer.mergeAll(
   FetchHttpClient.layer,
 );
 
-Command.run(generateCommand, { version: "0.0.0" }).pipe(
-  Effect.scoped,
-  Effect.provide(layerRuntime),
-  NodeRuntime.runMain,
-);
+if (import.meta.main) {
+  Command.run(generateCommand, { version: "0.0.0" }).pipe(
+    Effect.scoped,
+    Effect.provide(layerRuntime),
+    NodeRuntime.runMain,
+  );
+}

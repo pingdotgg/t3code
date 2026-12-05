@@ -7163,7 +7163,13 @@ export type InitialSessionConfigOption =
       readonly configId: SessionConfigId;
       readonly _meta?: { readonly [x: string]: Schema.Json } | null;
       readonly value: SessionConfigValueId;
-      readonly type?: string;
+      readonly type?:
+        | string
+        | null
+        | boolean
+        | number
+        | globalThis.ReadonlyArray<Schema.Json>
+        | { readonly [x: string]: Schema.Json };
     };
 export const InitialSessionConfigOption = Schema.Union([
   Schema.Struct({
@@ -7199,11 +7205,20 @@ export const InitialSessionConfigOption = Schema.Union([
       description: "The value ID.",
     }),
     type: Schema.optionalKey(
-      Schema.String.check(
-        Schema.isPattern(new globalThis.RegExp("^(?!(?:\\x62oolean)$)[\\s\\S]*$", "u")).annotate({
-          expected: "a string matching the RegExp ^(?!(?:\\x62oolean)$)[\\s\\S]*$",
-        }),
-      ),
+      Schema.Union([
+        Schema.String.check(
+          Schema.isPattern(new globalThis.RegExp("^(?!(?:\\x62oolean)$)[\\s\\S]*$", "u")).annotate({
+            expected: "a string matching the RegExp ^(?!(?:\\x62oolean)$)[\\s\\S]*$",
+          }),
+        ),
+        Schema.Union([
+          Schema.Null,
+          Schema.Boolean,
+          Schema.Finite,
+          Schema.Array(Schema.Json.annotate({ expected: "JSON value" })),
+          Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
+        ]),
+      ]),
     ),
   }).annotate({
     title: "value_id",
@@ -7688,7 +7703,13 @@ export type SetSessionConfigOptionRequest =
       readonly configId: SessionConfigId;
       readonly _meta?: { readonly [x: string]: Schema.Json } | null;
       readonly value: SessionConfigValueId;
-      readonly type?: string;
+      readonly type?:
+        | string
+        | null
+        | boolean
+        | number
+        | globalThis.ReadonlyArray<Schema.Json>
+        | { readonly [x: string]: Schema.Json };
     };
 export const SetSessionConfigOptionRequest = Schema.Union([
   Schema.Struct({
@@ -7730,11 +7751,20 @@ export const SetSessionConfigOptionRequest = Schema.Union([
       description: "The value ID.",
     }),
     type: Schema.optionalKey(
-      Schema.String.check(
-        Schema.isPattern(new globalThis.RegExp("^(?!(?:\\x62oolean)$)[\\s\\S]*$", "u")).annotate({
-          expected: "a string matching the RegExp ^(?!(?:\\x62oolean)$)[\\s\\S]*$",
-        }),
-      ),
+      Schema.Union([
+        Schema.String.check(
+          Schema.isPattern(new globalThis.RegExp("^(?!(?:\\x62oolean)$)[\\s\\S]*$", "u")).annotate({
+            expected: "a string matching the RegExp ^(?!(?:\\x62oolean)$)[\\s\\S]*$",
+          }),
+        ),
+        Schema.Union([
+          Schema.Null,
+          Schema.Boolean,
+          Schema.Finite,
+          Schema.Array(Schema.Json.annotate({ expected: "JSON value" })),
+          Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
+        ]),
+      ]),
     ),
   }).annotate({
     title: "value_id",
