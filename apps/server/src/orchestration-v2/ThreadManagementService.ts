@@ -1257,6 +1257,7 @@ const make = Effect.gen(function* () {
     "orchestrationV2.threadManagement.settleAfterRun",
   )(function* (input) {
     const requestedAt = yield* DateTime.now;
+    const requestedSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     const { run } = yield* waitForThread({ ...input, timeoutMs: SETTLE_AFTER_RUN_WAIT_MS });
     if (run?.status !== "completed") return;
     // A message steered into this run and read after the request supersedes it.
@@ -1278,9 +1279,16 @@ const make = Effect.gen(function* () {
     const trySettle = Effect.gen(function* () {
       const sequence = yield* orchestrator.getThreadEventSequence(input.threadId);
       const records = yield* getProjectThreadRecords(input, ["runs"]);
-      const unsettledAt = records.thread.unsettledAt;
-      // An unsettle after the request is the newer intent and cancels it.
-      if (unsettledAt != null && !DateTime.isLessThan(unsettledAt, requestedAt)) return true;
+      // An unsettle after the request is the newer intent and cancels it, even on an active thread.
+      const unsettled = yield* orchestrator
+        .streamStoredEventsFrom({
+          threadId: input.threadId,
+          afterSequence: requestedSequence,
+          throughSequence: sequence,
+          eventType: "thread.unsettled",
+        })
+        .pipe(Stream.runHead);
+      if (Option.isSome(unsettled)) return true;
       // Settling ends every watch; one the agent started after asking to settle must outlive it.
       if (
         threadPullRequestsOf(records.thread).some(

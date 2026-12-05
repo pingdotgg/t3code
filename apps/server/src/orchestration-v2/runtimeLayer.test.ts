@@ -7075,19 +7075,24 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect("keeps a thread active when its own agent unsettles it after asking to settle", () =>
+  // An unsettle on an already active thread keeps its unsettledAt, so only its event shows it.
+  it.effect.each([
+    { name: "a thread with no override", unsettledBefore: false },
+    { name: "an already unsettled thread", unsettledBefore: true },
+  ])("keeps $name active when its own agent unsettles it after asking to settle", (testCase) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-      const projectId = ProjectId.make("runtime-layer-unsettle-after-settle-project");
-      const threadId = ThreadId.make("runtime-layer-unsettle-after-settle-thread");
+      const key = `runtime-layer-unsettle-after-settle-${testCase.unsettledBefore}`;
+      const projectId = ProjectId.make(`${key}-project`);
+      const threadId = ThreadId.make(`${key}-thread`);
 
       yield* orchestrator.dispatch({
         type: "thread.create",
         createdBy: "user",
         creationSource: "web",
-        commandId: CommandId.make("runtime-layer-unsettle-after-settle-create"),
+        commandId: CommandId.make(`${key}-create`),
         threadId,
         projectId,
         title: "Unsettle after settle",
@@ -7095,15 +7100,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
-        worktreePath: "/tmp/runtime-layer-unsettle-after-settle",
+        worktreePath: `/tmp/${key}`,
       });
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         createdBy: "user",
         creationSource: "web",
-        commandId: CommandId.make("runtime-layer-unsettle-after-settle-message"),
+        commandId: CommandId.make(`${key}-message`),
         threadId,
-        messageId: MessageId.make("runtime-layer-unsettle-after-settle-message"),
+        messageId: MessageId.make(`${key}-message`),
         text: "Settle this thread, then keep it open after all.",
         attachments: [],
         modelSelection,
@@ -7111,22 +7116,31 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
       if (run === undefined) return yield* Effect.die(new Error("Run missing."));
+      if (testCase.unsettledBefore) {
+        yield* orchestrator.dispatch({
+          type: "thread.unsettle",
+          commandId: CommandId.make(`${key}-unsettle-before`),
+          threadId,
+          reason: "user",
+        });
+        yield* TestClock.adjust("1 second");
+      }
 
       const pendingSettle = yield* threadManagement
         .settleAfterRun({ projectId, threadId, runId: run.id })
-        .pipe(Effect.forkChild);
+        .pipe(Effect.forkChild({ startImmediately: true }));
       yield* orchestrator.dispatch({
         type: "thread.unsettle",
-        commandId: CommandId.make("runtime-layer-unsettle-after-settle-unsettle"),
+        commandId: CommandId.make(`${key}-unsettle`),
         threadId,
         reason: "user",
       });
       const now = yield* DateTime.now;
       yield* eventSink.write({
-        commandId: CommandId.make("runtime-layer-unsettle-after-settle-completed"),
+        commandId: CommandId.make(`${key}-completed`),
         events: [
           {
-            id: EventId.make("runtime-layer-unsettle-after-settle-completed"),
+            id: EventId.make(`${key}-completed`),
             type: "run.updated",
             threadId,
             runId: run.id,
