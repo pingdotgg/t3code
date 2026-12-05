@@ -37,6 +37,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 
+import { presentWaitingRowStatus } from "@t3tools/client-runtime/state/thread-execution";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
@@ -49,6 +50,7 @@ import {
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
+  EyeIcon,
   FolderGit2Icon,
   GitBranchIcon,
   MessageCircleQuestionIcon,
@@ -320,6 +322,7 @@ function SidebarThreadTooltip({
   branchMismatch,
   terminalStatus,
   terminalProcessCount,
+  waitingStatus,
 }: {
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
@@ -338,6 +341,10 @@ function SidebarThreadTooltip({
   } | null;
   terminalStatus: TerminalStatusIndicator | null;
   terminalProcessCount: number;
+  waitingStatus?: {
+    readonly kind: keyof typeof WAITING_TOP_STATUS_ICON_BY_KIND;
+    readonly label: string;
+  } | null;
 }) {
   const driverKind = providerEntry?.driverKind ?? null;
   const worktreePath = thread.worktreePath?.trim();
@@ -445,6 +452,17 @@ function SidebarThreadTooltip({
             />
             <div className="min-w-0 truncate text-foreground/75">
               {terminalProcessLabel(terminalProcessCount, m)}
+            </div>
+          </div>
+        ) : null}
+        {waitingStatus ? (
+          <div className="flex min-w-0 items-start gap-2 text-muted-foreground">
+            <TopStatusIcon
+              icon={WAITING_TOP_STATUS_ICON_BY_KIND[waitingStatus.kind]}
+              className="mt-0.5 size-3 shrink-0"
+            />
+            <div className="min-w-0 flex-1 wrap-break-word text-foreground/75">
+              {waitingStatus.label}
             </div>
           </div>
         ) : null}
@@ -650,12 +668,22 @@ const TOP_STATUS_ICONS = {
   connection: UnplugIcon,
   working: CircleDashedIcon,
   waiting: CircleDotDashedIcon,
+  waitingBackgroundTask: ClockIcon,
+  waitingCommand: TerminalIcon,
+  waitingMonitor: EyeIcon,
   input: MessageCircleQuestionIcon,
   request: UserRoundIcon,
   approval: ShieldQuestionIcon,
   failed: CircleAlertIcon,
   done: CircleCheckIcon,
   woke: AlarmClockIcon,
+} as const;
+
+const WAITING_TOP_STATUS_ICON_BY_KIND = {
+  background_task: "waitingBackgroundTask",
+  command: "waitingCommand",
+  monitor: "waitingMonitor",
+  subagent: "waiting",
 } as const;
 
 function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
@@ -911,6 +939,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isActive: props.isActive,
     isSelected,
   });
+  const waitingStatus =
+    status === "waiting" ? presentWaitingRowStatus(thread.pendingBackgroundTasks, messages) : null;
   const runStatus =
     status === "preparing" || status === "working"
       ? {
@@ -925,8 +955,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         }
       : status === "waiting"
         ? {
-            label: gt({ context: "thread status" })`Waiting`,
-            icon: "waiting" as const,
+            label: waitingStatus?.label ?? gt({ context: "thread status" })`Waiting`,
+            icon:
+              waitingStatus === null
+                ? ("waiting" as const)
+                : WAITING_TOP_STATUS_ICON_BY_KIND[waitingStatus.kind],
             className: "text-muted-foreground",
           }
         : status === "approval"
@@ -1024,6 +1057,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       branchMismatch={branchMismatch}
       terminalStatus={terminalStatus}
       terminalProcessCount={terminalProcessCount}
+      waitingStatus={waitingStatus}
     />
   );
 
@@ -1534,12 +1568,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         }
       />
     ) : (
-      <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
-        <TopStatusIcon icon={topStatus.icon} className="size-4" />
+      <span
+        className={cn("inline-flex min-w-0 items-center gap-1 font-medium", topStatus.className)}
+      >
+        <TopStatusIcon icon={topStatus.icon} className="size-4 shrink-0" />
         {/* Not a live region: a collapsed sidebar is inert, so
             BackgroundThreadAnnouncer and the open thread's
             timeline speak status changes instead. */}
-        {topStatus.label}
+        <span>
+          {waitingStatus === null ? topStatus.label : gt({ context: "thread status" })`Waiting`}
+        </span>
         {status === "preparing" || status === "working" ? (
           <span aria-hidden>
             <WorkingDuration
@@ -1548,7 +1586,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             />
           </span>
         ) : status === "waiting" ? (
-          <span aria-hidden>
+          <span aria-hidden className="shrink-0">
             <WorkingDuration
               environmentId={thread.environmentId}
               startedAt={thread.latestRun?.completedAt ?? null}
@@ -1607,6 +1645,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return runningTerminalIds.length > 0 ? terminalStatusIcon : null;
       case "subagents":
         return subagentsBadge;
+      case "waitingReason":
+        return waitingStatus ? (
+          <span
+            className={cn(
+              "truncate font-normal text-muted-foreground text-xs",
+              sidebarRowItemFlexClassName(token, titleStretches),
+            )}
+          >
+            {waitingStatus.detail}
+          </span>
+        ) : null;
       case "pullRequest":
         return prBadge;
       case "issues":
@@ -1879,8 +1928,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         topStatus.className,
                       )}
                     >
-                      <TopStatusIcon icon={topStatus.icon} className="size-3" />
-                      {topStatus.label}
+                      <TopStatusIcon icon={topStatus.icon} className="size-3 shrink-0" />
+                      {waitingStatus === null
+                        ? topStatus.label
+                        : gt({ context: "thread status" })`Waiting`}
                     </span>
                   ) : (
                     <span className="text-xs">
