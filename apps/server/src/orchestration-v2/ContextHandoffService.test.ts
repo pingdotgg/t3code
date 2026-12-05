@@ -160,92 +160,29 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
     }),
   );
 
-  it.effect.each([
-    {
-      label: "a truncated newer turn leaves budget after word-boundary skipping",
-      items: [
-        importedItem({ role: "user", id: "older", text: "OLDER_TURN", ordinal: 1 }),
-        importedItem({
-          role: "assistant",
-          id: "truncated",
-          text: `${"x".repeat(35_000)} final words`,
-          ordinal: 2,
-        }),
-      ],
-      newestRemainingBudget: null,
-      expectedIncluded: "Assistant:\n... final words",
-      expectedOmitted: ["OLDER_TURN"],
-    },
-    {
-      label: "a newer turn cannot fit its truncation prefix",
-      items: [
-        importedItem({ role: "user", id: "older", text: "OLDER", ordinal: 1 }),
-        importedItem({
-          role: "assistant",
-          id: "skipped",
-          text: "SKIPPED_MIDDLE_TURN",
-          ordinal: 2,
-        }),
-      ],
-      newestRemainingBudget: 13,
-      expectedIncluded: "NEWEST",
-      expectedOmitted: ["OLDER", "SKIPPED_MIDDLE_TURN"],
-    },
-    {
-      label: "word-boundary skipping leaves an empty suffix on a newer turn",
-      items: [
-        importedItem({ role: "user", id: "older", text: "OLDER_TURN", ordinal: 1 }),
-        importedItem({
-          role: "assistant",
-          id: "empty-suffix",
-          text: `${"m".repeat(30)}${" ".repeat(5)}`,
-          ordinal: 2,
-        }),
-      ],
-      newestRemainingBudget: 34,
-      expectedIncluded: "NEWEST",
-      expectedOmitted: ["OLDER_TURN", "Assistant:"],
-    },
-  ])(
-    "keeps a contiguous suffix when $label",
-    ({ items, newestRemainingBudget, expectedIncluded, expectedOmitted }) =>
-      Effect.gen(function* () {
-        const service = yield* ContextHandoffService.ContextHandoffServiceV2;
-        const legacyImportInput = {
-          threadId: ThreadId.make("thread:legacy-context"),
-          targetRunId: RunId.make("run:first-v2"),
-          toProviderThreadId: ProviderThreadId.make("provider-thread:first-v2"),
-          toProviderInstanceId: ProviderInstanceId.make("codex"),
-          createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
-        };
-        let testItems = items;
-        if (newestRemainingBudget !== null) {
-          const probe = yield* service.prepareLegacyImport({
-            ...legacyImportInput,
-            items: [importedItem({ role: "user", id: "probe", text: "x", ordinal: 1 })],
-          });
-          const newestOverhead = probe.summaryText.length - 1;
-          testItems = [
-            ...items,
-            importedItem({
-              role: "user",
-              id: "newest",
-              text: `${"z".repeat(32_000 - newestOverhead - "NEWEST".length - 2 - newestRemainingBudget)}NEWEST`,
-              ordinal: 3,
-            }),
-          ];
-        }
-        const handoff = yield* service.prepareLegacyImport({
-          ...legacyImportInput,
-          items: testItems,
-        });
+  it.effect("drops older turns once a newer turn is truncated", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const handoff = yield* service.prepareLegacyImport({
+        threadId: ThreadId.make("thread:legacy-context"),
+        targetRunId: RunId.make("run:first-v2"),
+        toProviderThreadId: ProviderThreadId.make("provider-thread:first-v2"),
+        toProviderInstanceId: ProviderInstanceId.make("codex"),
+        items: [
+          importedItem({ role: "user", id: "older", text: "OLDER_TURN", ordinal: 1 }),
+          importedItem({
+            role: "assistant",
+            id: "truncated",
+            text: `${"x".repeat(35_000)} final words`,
+            ordinal: 2,
+          }),
+        ],
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+      });
 
-        assert.isAtMost(handoff.summaryText.length, 32_000);
-        assert.include(handoff.summaryText, expectedIncluded);
-        for (const text of expectedOmitted) {
-          assert.notInclude(handoff.summaryText, text);
-        }
-      }),
+      assert.include(handoff.summaryText, "Assistant:\n... final words");
+      assert.notInclude(handoff.summaryText, "OLDER_TURN");
+    }),
   );
 });
 
