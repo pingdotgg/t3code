@@ -2073,8 +2073,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // packs (2.37) and mishandles alternates (2.41).
         if (/^alternate: /m.test(countObjects) || !(yield* gitAtLeast(cwd, 37))) return;
         const packDirectory = path.join(gitCommonDir, "objects", "pack");
+        // Deleting a pack a multi-pack-index lists breaks it; whoever writes one (its `.lock`,
+        // `.d` and bitmaps share the prefix) maintains the repository.
+        const hasMultiPackIndex = fileSystem
+          .readDirectory(packDirectory)
+          .pipe(
+            Effect.map((entries) => entries.some((name) => name.startsWith("multi-pack-index"))),
+          );
         const names = new Set(yield* fileSystem.readDirectory(packDirectory));
-        // Deleting a pack a multi-pack-index lists breaks it; whoever wrote one maintains the repository.
         if ([...names].some((name) => name.startsWith("multi-pack-index"))) return;
         const packs: Array<{ base: string; size: number }> = [];
         for (const name of names) {
@@ -2118,6 +2124,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const hash = stdout.trim();
           if (!/^[0-9a-f]{40,64}$/.test(hash)) return;
           const newPack = `pack-${hash}`;
+          // Another Git may have written one while the merge ran; its packs then stay as duplicates.
+          if (yield* hasMultiPackIndex) return;
           // Like `git repack -d`: every object is in the new pack, so the old ones can go. A pack
           // Windows holds open stays as a harmless duplicate.
           for (const base of merged) {

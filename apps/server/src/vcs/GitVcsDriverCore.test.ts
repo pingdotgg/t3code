@@ -4301,6 +4301,37 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("keeps the packs a multi-pack-index written during a pack merge lists", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        for (let index = 0; index < 60; index++) {
+          const blob = yield* gitWithStdin(cwd, ["hash-object", "-w", "--stdin"], `${index}\n`);
+          yield* gitWithStdin(cwd, ["pack-objects", "-q", ".git/objects/pack/pack"], blob);
+        }
+        // Another Git publishes an index after the merge has listed the packs.
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.suspend(() => {
+            if (ChildProcess.isStandardCommand(command) && command.args.includes("--stdin-packs")) {
+              NodeChildProcess.execFileSync("git", ["multi-pack-index", "write"], { cwd });
+            }
+            return delegate.spawn(command);
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        yield* driver.statusDetailsRemote(cwd);
+        yield* git(cwd, ["fsck", "--full"]);
+      }),
+    );
+
     it.effect("leaves FETCH_HEAD to the user's own pulls in background upstream fetches", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
