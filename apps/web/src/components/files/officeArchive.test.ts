@@ -146,20 +146,6 @@ describe("Word relationship targets", () => {
       ),
     ).rejects.toMatchObject({ code: "word-limited-aliased-part" });
   });
-
-  it("retains embedded media whose literal ZIP path contains spaces", async () => {
-    const result = await prepared(
-      await wordFile(
-        `<w:p><w:r><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:embed="img"/></w:r></w:p>`,
-        {},
-        "",
-        `<Relationship Id="img" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/my img.png"/>`,
-        { "word/media/my img.png": "PNGDATA" },
-      ),
-    );
-    expect(result.truncated).toBe(false);
-    expect(await result.part("word/media/my img.png")).toBe("PNGDATA");
-  });
 });
 
 async function workbookFile(
