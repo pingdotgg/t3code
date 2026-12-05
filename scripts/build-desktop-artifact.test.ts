@@ -37,6 +37,7 @@ import {
   resolveMacFileExclusions,
   resolveMergedStageDependencies,
   resolveBuildOptions,
+  stageDesktopIcons,
   stageWslRuntimeArchive,
   ancestorNodeModulesPaths,
   copyDirectoryPreservingSymlinks,
@@ -543,6 +544,54 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ]);
       }
     }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
+  );
+
+  it.effect("gives electron-builder the generated icons for each platform and channel", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const repoRoot = yield* path.fromFileUrl(new URL("..", import.meta.url));
+
+      for (const [version, channel, windowsIcon] of [
+        ["1.2.3", "prod", "l3-black-windows.ico"],
+        ["1.2.3-nightly.20261026.3740", "nightly", "nightly-windows.ico"],
+      ] as const) {
+        for (const [platform, target, icon, source] of [
+          ["mac", "zip", "icon.icns", "icon.icns"],
+          ["linux", "AppImage", "icons", "linux-icons"],
+          ["win", "nsis", "icon.ico", windowsIcon],
+        ] as const) {
+          const config = yield* createBuildConfig(
+            platform,
+            target,
+            version,
+            false,
+            false,
+            undefined,
+            undefined,
+          );
+          assert.nestedPropertyVal(config, `${platform}.icon`, icon);
+          const resources = yield* fs.makeTempDirectoryScoped();
+          yield* stageDesktopIcons(platform, resources, version);
+
+          const generated = path.join(repoRoot, "assets", channel, source);
+          const staged = path.join(resources, icon);
+          if (platform === "linux") {
+            const sizes = yield* fs.readDirectory(generated);
+            assert.includeMembers(sizes, ["16x16.png", "512x512.png"]);
+            assert.sameMembers(yield* fs.readDirectory(staged), sizes);
+            for (const size of sizes) {
+              assert.deepEqual(
+                yield* fs.readFile(path.join(staged, size)),
+                yield* fs.readFile(path.join(generated, size)),
+              );
+            }
+          } else {
+            assert.deepEqual(yield* fs.readFile(staged), yield* fs.readFile(generated));
+          }
+        }
+      }
+    }),
   );
 
   it.effect("unpacks web fonts and device models for macOS differential updates", () =>
