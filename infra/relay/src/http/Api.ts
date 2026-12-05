@@ -901,61 +901,43 @@ const environmentLinkErrorCases = {
     }),
 } as const;
 
-const isHostRequestDomainError = Schema.is(
-  Schema.Union([
-    HostRequests.HostRequestInvalid,
-    HostRequests.HostRequestNotFound,
-    HostRequests.HostRequestConflict,
-    HostRequests.HostRequestRateLimited,
-    HostRequests.HostRequestPersistenceError,
-    HostRequests.HostRequestDirectoryError,
-  ]),
-);
-type HostRequestDomainError = typeof isHostRequestDomainError extends ((u: unknown) => u is infer T)
-  ? T
-  : never;
+const hostRequestErrorCases = {
+  HostRequestInvalid: (error: HostRequests.HostRequestInvalid, traceId: string) =>
+    new RelayHostRequestInvalidError({
+      code: "host_request_invalid",
+      reason: error.reason,
+      traceId,
+    }),
+  HostRequestNotFound: (_error: HostRequests.HostRequestNotFound, traceId: string) =>
+    new RelayHostRequestNotFoundError({ code: "host_request_not_found", traceId }),
+  HostRequestConflict: (error: HostRequests.HostRequestConflict, traceId: string) =>
+    new RelayHostRequestConflictError({
+      code: "host_request_conflict",
+      status: error.status,
+      traceId,
+    }),
+  HostRequestRateLimited: (_error: HostRequests.HostRequestRateLimited, traceId: string) =>
+    new RelayHostRequestRateLimitedError({ code: "host_request_rate_limited", traceId }),
+  HostRequestPersistenceError: (
+    _error: HostRequests.HostRequestPersistenceError,
+    traceId: string,
+  ) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "persistence_failed",
+      traceId,
+    }),
+} as const;
 
-const toRelayHostRequestError = (error: HostRequestDomainError, traceId: string) => {
-  switch (error._tag) {
-    case "HostRequestInvalid":
-      return new RelayHostRequestInvalidError({
-        code: "host_request_invalid",
-        reason: error.invalidReason,
-        traceId,
-      });
-    case "HostRequestNotFound":
-      return new RelayHostRequestNotFoundError({ code: "host_request_not_found", traceId });
-    case "HostRequestConflict":
-      return new RelayHostRequestConflictError({
-        code: "host_request_conflict",
-        status: error.currentStatus,
-        traceId,
-      });
-    case "HostRequestRateLimited":
-      return new RelayHostRequestRateLimitedError({ code: "host_request_rate_limited", traceId });
-    case "HostRequestPersistenceError":
-      return new RelayInternalError({
-        code: "internal_error",
-        reason: "persistence_failed",
-        traceId,
-      });
-    case "HostRequestDirectoryError":
-      return new RelayInternalError({
-        code: "internal_error",
-        reason: "upstream_unavailable",
-        traceId,
-      });
-  }
-};
-
-const mapHostRequestErrors = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(
-    Effect.catchIf(isHostRequestDomainError, (error) =>
-      currentTraceId.pipe(
-        Effect.flatMap((traceId) => Effect.fail(toRelayHostRequestError(error, traceId))),
-      ),
-    ),
-  );
+const clientHostRequestErrorCases = {
+  ...hostRequestErrorCases,
+  HostRequestDirectoryError: (_error: HostRequests.HostRequestDirectoryError, traceId: string) =>
+    new RelayInternalError({
+      code: "internal_error",
+      reason: "upstream_unavailable",
+      traceId,
+    }),
+} as const;
 
 /** What the relay saw of the caller's network. Never the address itself. */
 const observedHostNetwork = Effect.gen(function* () {
@@ -986,7 +968,7 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
               observed: yield* observedHostNetwork,
             });
           },
-          mapHostRequestErrors,
+          mapErrorTags(hostRequestErrorCases),
           mapRelayCommonApiErrors("not_authorized"),
         ),
       )
@@ -1001,7 +983,7 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
               observed: yield* observedHostNetwork,
             });
           },
-          mapHostRequestErrors,
+          mapErrorTags(hostRequestErrorCases),
           mapRelayCommonApiErrors("not_authorized"),
         ),
       )
@@ -1014,7 +996,7 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
               proof: payload.proof,
             });
           },
-          mapHostRequestErrors,
+          mapErrorTags(hostRequestErrorCases),
           mapRelayCommonApiErrors("not_authorized"),
         ),
       )
@@ -1035,8 +1017,7 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
             };
           },
           Effect.tapError(appendCloudflareRetryAfter),
-          mapErrorTags(environmentLinkErrorCases),
-          mapHostRequestErrors,
+          mapErrorTags({ ...environmentLinkErrorCases, ...hostRequestErrorCases }),
           mapRelayCommonApiErrors("not_authorized"),
         ),
       );
@@ -1065,7 +1046,7 @@ export const layerClientApi = HttpApiBuilder.group(
             const { userId } = yield* RelayClientPrincipal;
             return { requests: yield* hostRequests.list(userId) };
           },
-          mapHostRequestErrors,
+          mapErrorTags(clientHostRequestErrorCases),
           mapRelayCommonApiErrors("not_authorized"),
         ),
       )
@@ -1076,7 +1057,7 @@ export const layerClientApi = HttpApiBuilder.group(
             const { userId } = yield* RelayClientPrincipal;
             return yield* hostRequests.get({ userId, requestId: params.requestId });
           },
-          mapHostRequestErrors,
+          mapErrorTags(clientHostRequestErrorCases),
           mapRelayCommonApiErrors("not_authorized"),
         ),
       )
@@ -1091,7 +1072,7 @@ export const layerClientApi = HttpApiBuilder.group(
               hostKeyThumbprint: payload.hostKeyThumbprint,
             });
           },
-          mapHostRequestErrors,
+          mapErrorTags(clientHostRequestErrorCases),
           mapRelayCommonApiErrors("not_authorized"),
         ),
       )
@@ -1102,7 +1083,7 @@ export const layerClientApi = HttpApiBuilder.group(
             const { userId } = yield* RelayClientPrincipal;
             return yield* hostRequests.reject({ userId, requestId: params.requestId });
           },
-          mapHostRequestErrors,
+          mapErrorTags(clientHostRequestErrorCases),
           mapRelayCommonApiErrors("not_authorized"),
         ),
       )

@@ -27,6 +27,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { CLOUD_LINK_REVOKED, CLOUD_LINKED_USER_ID } from "./config.ts";
 import { EnvironmentSigningKey } from "./environmentKeys.ts";
 
 /**
@@ -78,14 +79,17 @@ export class HostEnrollmentUnavailableError extends Schema.TaggedError<HostEnrol
   { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 
-const isHostEnrollmentRefused = Schema.is(HostEnrollmentRefusedError);
+export const isActiveHostRequestStatus = (status: RelayHostRequestStatus): boolean =>
+  status === "pending" || status === "approved";
 
-export const validateHostRequestAddress = (address: string) =>
+export const validateHostRequestAddress = (
+  address: string,
+): Effect.Effect<string, HostEnrollmentInputError> =>
   ADDRESS_PATTERN.test(address.trim())
     ? Effect.succeed(address.trim())
     : Effect.fail(new HostEnrollmentInputError({ message: "Enter a valid email address." }));
 
-export const validateInviteCode = (code: string) =>
+export const validateInviteCode = (code: string): Effect.Effect<string, HostEnrollmentInputError> =>
   INVITE_PATTERN.test(code.trim())
     ? Effect.succeed(code.trim())
     : Effect.fail(
@@ -108,7 +112,7 @@ export const readLocalHostRequest = Effect.gen(function* () {
   );
 });
 
-export const writeLocalHostRequest = Effect.fn("cloud.host_enrollment.write_local")(function* (
+const writeLocalHostRequest = Effect.fn("cloud.host_enrollment.write_local")(function* (
   record: LocalHostRequest,
 ) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -269,7 +273,7 @@ export const cancelHostRequest = Effect.fn("cloud.host_enrollment.cancel")(funct
 });
 
 /** Saves what the relay last said, so status survives restarts and a finished request stops. */
-const recordStatus = Effect.fn("cloud.host_enrollment.record_status")(function* (
+export const updateLocalHostRequest = Effect.fn("cloud.host_enrollment.record_status")(function* (
   record: LocalHostRequest,
   update: Partial<Pick<LocalHostRequest, "status" | "expiresAt" | "lastError">>,
 ) {
@@ -281,8 +285,6 @@ const recordStatus = Effect.fn("cloud.host_enrollment.record_status")(function* 
   return next;
 });
 
-const ACTIVE: ReadonlyArray<string> = ["pending", "approved"];
-
 /** One poll. Links when the relay hands out a challenge. Returns whether to keep polling. */
 export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(function* <E, R>(
   link: (input: {
@@ -291,28 +293,57 @@ export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(functi
   }) => Effect.Effect<void, E, R>,
 ) {
   const record = yield* readLocalHostRequest;
-  if (record === null || !ACTIVE.includes(record.status)) return false;
+  if (record === null || !isActiveHostRequestStatus(record.status)) return false;
+  // If another flow already linked this machine while a request was still pending, cancel the
+  // stale request so a mistyped or forgotten address can never approve it later.
+  if (record.status === "pending") {
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    const [linkedUser, revoked] = yield* Effect.all([
+      secrets.get(CLOUD_LINKED_USER_ID),
+      secrets.get(CLOUD_LINK_REVOKED),
+    ]);
+    if (Option.isSome(linkedUser) && Option.isNone(revoked)) {
+      yield* cancelHostRequest(record).pipe(Effect.ignore);
+      yield* updateLocalHostRequest(record, { status: "cancelled", lastError: null });
+      return false;
+    }
+  }
+  let keepPollingAfterRefusal = false;
   const view = yield* pollHostRequest(record).pipe(
-    Effect.catchIf(isHostEnrollmentRefused, (error) =>
-      // The relay forgot the request (pruned) or a key changed: nothing more can happen.
-      recordStatus(record, {
-        status: error.status ?? "expired",
-        lastError: error.message,
-      }).pipe(Effect.as(null)),
-    ),
+    Effect.catchTags({
+      HostEnrollmentRefusedError: (error) => {
+        if (error.code === "host_request_rate_limited") {
+          keepPollingAfterRefusal = true;
+          return Effect.succeed(null);
+        }
+        // The relay forgot the request (pruned) or a key changed: nothing more can happen.
+        return updateLocalHostRequest(record, {
+          status: error.status ?? "expired",
+          lastError: error.message,
+        }).pipe(Effect.as(null));
+      },
+    }),
   );
-  if (view === null) return false;
+  if (view === null) return keepPollingAfterRefusal;
   if (view.challenge === null) {
-    yield* recordStatus(record, { status: view.status, expiresAt: view.expiresAt });
-    return ACTIVE.includes(view.status);
+    yield* updateLocalHostRequest(record, { status: view.status, expiresAt: view.expiresAt });
+    return isActiveHostRequestStatus(view.status);
+  }
+  if (view.status !== record.status || view.expiresAt !== record.expiresAt) {
+    yield* updateLocalHostRequest(record, { status: view.status, expiresAt: view.expiresAt });
   }
   const linked = yield* Effect.exit(link({ record, challenge: view.challenge }));
   if (linked._tag === "Success") {
-    yield* recordStatus(record, { status: "linked", lastError: null });
+    yield* updateLocalHostRequest(record, { status: "linked", lastError: null });
     return false;
   }
   const error = Cause.squash(linked.cause);
-  yield* recordStatus(record, {
+  const accountMismatch =
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    error._tag === "CloudLinkAccountMismatchError";
+  yield* updateLocalHostRequest(record, {
     status: view.status,
     lastError: error instanceof Error ? error.message : "Linking failed.",
   });
@@ -320,7 +351,7 @@ export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(functi
     requestId: record.requestId,
     cause: linked.cause,
   });
-  return true;
+  return !accountMismatch;
 });
 
 const FAST_POLL = Duration.seconds(10);

@@ -112,17 +112,18 @@ export function HostRequestsSection() {
             <Text className="text-sm text-clerk-foreground-muted">
               {gt`Requested ${{ requested: relativeTime(request.createdAt, now, m) }} · last contact ${{ seen: relativeTime(request.lastSeenAt, now, m) }}`}
             </Text>
-            <Text
-              accessibilityLabel={gt`Verification words`}
-              className="pt-1 font-mono text-base text-clerk-foreground"
-            >
-              {wordText}
-            </Text>
-            {!keyMatches ? (
-              <Text className="text-sm text-red-500">
+            {keyMatches ? (
+              <Text
+                accessibilityLabel={gt`Verification words`}
+                className="pt-1 font-mono text-base text-clerk-foreground"
+              >
+                {wordText}
+              </Text>
+            ) : (
+              <Text className="pt-1 text-sm text-red-500">
                 <T>This request's key does not match its fingerprint. Reject it.</T>
               </Text>
-            ) : null}
+            )}
             <View className="flex-row items-center justify-end gap-4 pt-2">
               {pending === request.requestId ? (
                 <AppActivityIndicator

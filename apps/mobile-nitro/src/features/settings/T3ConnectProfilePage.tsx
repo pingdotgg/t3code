@@ -183,26 +183,29 @@ function HostRequestRows() {
                 ),
                 "age",
               )}
-              <Text
-                fontSize={16}
-                color={theme.clerkForeground}
-                {...(typography.monoFont === undefined ? {} : { font: typography.monoFont })}
-              >
-                {wordText}
-              </Text>
-              {keyMatches
-                ? null
-                : muted(
-                    m(msg("This request's key does not match its fingerprint. Reject it.")),
-                    "mismatch",
-                  )}
+              {keyMatches ? (
+                <Text
+                  fontSize={16}
+                  color={theme.clerkForeground}
+                  {...(typography.monoFont === undefined ? {} : { font: typography.monoFont })}
+                >
+                  {wordText}
+                </Text>
+              ) : (
+                <Text key="mismatch" fontSize={14} color={theme.danger} numberOfLines={0}>
+                  {m(msg("This request's key does not match its fingerprint. Reject it."))}
+                </Text>
+              )}
               <View layout={{ flexDirection: "row", justifyContent: "flex-end", gap: 16 }}>
                 {pendingId === request.requestId ? (
                   muted(m(msg("Working…")), "working")
                 ) : request.status === "approved" ? (
                   <>
                     {muted(m(msg("Waiting for the machine to connect")), "waiting")}
-                    <Pressable onPress={() => void run(request, "reject")}>
+                    <Pressable
+                      onPress={() => void run(request, "reject")}
+                      style={{ opacity: pendingId === null ? 1 : 0.5 }}
+                    >
                       <Text fontSize={16} color={theme.clerkForeground}>
                         {m(msg("Undo"))}
                       </Text>
@@ -210,13 +213,19 @@ function HostRequestRows() {
                   </>
                 ) : (
                   <>
-                    <Pressable onPress={() => void run(request, "reject")}>
+                    <Pressable
+                      onPress={() => void run(request, "reject")}
+                      style={{ opacity: pendingId === null ? 1 : 0.5 }}
+                    >
                       <Text fontSize={16} color={theme.clerkForegroundMuted}>
                         {m(msg("Reject"))}
                       </Text>
                     </Pressable>
                     {keyMatches ? (
-                      <Pressable onPress={() => void approve(request, wordText)}>
+                      <Pressable
+                        onPress={() => void approve(request, wordText)}
+                        style={{ opacity: pendingId === null ? 1 : 0.5 }}
+                      >
                         <Text fontSize={16} fontWeight="semibold" color={theme.clerkForeground}>
                           {m(msg("Add machine"))}
                         </Text>

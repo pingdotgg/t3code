@@ -164,7 +164,10 @@ Trace ID: ${{ traceId }}`
       contentInsetAdjustmentBehavior="automatic"
       refreshControl={
         <RefreshControl
-          refreshing={environmentsState.isPending && environmentsState.data !== null}
+          refreshing={
+            (environmentsState.isPending && environmentsState.data !== null) ||
+            (hostRequests.isPending && hostRequests.data !== null)
+          }
           onRefresh={() => {
             environmentsState.refresh();
             hostRequests.refresh();

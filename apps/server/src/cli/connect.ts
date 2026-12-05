@@ -549,7 +549,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
   ).pipe(
     Layer.provideMerge(FetchHttpClient.layer),
     Layer.provideMerge(ServerConfig.layer(config)),
-    Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
+    Layer.provideMerge(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
   );
   return yield* run.pipe(Effect.provide(layerRuntime));
 });

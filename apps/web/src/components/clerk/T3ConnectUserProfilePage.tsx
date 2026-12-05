@@ -289,7 +289,7 @@ export function T3ConnectUserProfilePage() {
       action={
         <ClerkUserProfileRefreshButton
           disabled={deregisteringEnvironmentId !== null}
-          isPending={environmentsState.isPending}
+          isPending={environmentsState.isPending || hostRequests.isPending}
           onClick={refreshAll}
         />
       }

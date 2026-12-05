@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -133,9 +134,17 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
     return yield* Console.log(flags.json ? ALREADY_LINKED_JSON : ALREADY_LINKED);
   }
 
-  const address = yield* HostEnrollment.validateHostRequestAddress(flags.address);
-  const invite = yield* readInvite(flags.inviteFile);
-  if (invite !== null) yield* HostEnrollment.validateInviteCode(invite);
+  const address = yield* HostEnrollment.validateHostRequestAddress(flags.address).pipe(
+    Effect.catchTags({ HostEnrollmentInputError: (error) => fail(error.message) }),
+  );
+  const invite = yield* readInvite(flags.inviteFile).pipe(
+    Effect.catchTags({ HostEnrollmentInputError: (error) => fail(error.message) }),
+  );
+  if (invite !== null) {
+    yield* HostEnrollment.validateInviteCode(invite).pipe(
+      Effect.catchTags({ HostEnrollmentInputError: (error) => fail(error.message) }),
+    );
+  }
 
   const relayClient = yield* RelayClient.RelayClient;
   const installed = yield* acquireRelayClientForLink(
@@ -150,7 +159,14 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
     address,
     inviteCode: invite,
     reported: yield* HostEnrollment.hostReported(packageJson.version),
-  }).pipe(Effect.provide(layerSigningKey));
+  }).pipe(
+    Effect.provide(layerSigningKey),
+    Effect.catchTags({
+      HostEnrollmentInputError: (error) => fail(error.message),
+      HostEnrollmentRefusedError: (error) => fail(error.message),
+      HostEnrollmentUnavailableError: (error) => fail(error.message),
+    }),
+  );
 
   const service = yield* (yield* BootService.BootService).status;
   const serviceNote = !service.supported
@@ -221,17 +237,37 @@ const requestStatusCommand = Command.make("status", {
       flags,
       Effect.gen(function* () {
         const record = yield* requireRecord;
-        // Refresh from the relay when it answers; the stored state is the fallback.
-        const view = yield* HostEnrollment.pollHostRequest(record).pipe(
-          Effect.provide(layerSigningKey),
-          Effect.option,
-        );
-        // Only the background service links, so a challenge in this answer is ignored.
-        const current = Option.match(view, {
-          onNone: () => record,
-          onSome: (fresh) => ({ ...record, status: fresh.status, expiresAt: fresh.expiresAt }),
-        });
-        if (Option.isSome(view)) yield* HostEnrollment.writeLocalHostRequest(current);
+        let current = record;
+        if (HostEnrollment.isActiveHostRequestStatus(record.status)) {
+          // Refresh from the relay when it answers; the stored state is the fallback.
+          // Only the background service links, so any challenge in this answer is ignored.
+          const polled = yield* HostEnrollment.pollHostRequest(record).pipe(
+            Effect.provide(layerSigningKey),
+            Effect.map((fresh) => ({ status: fresh.status, expiresAt: fresh.expiresAt })),
+            Effect.catchTags({
+              HostEnrollmentRefusedError: (error) =>
+                error.code === "host_request_rate_limited"
+                  ? Effect.succeed(null)
+                  : Effect.succeed({
+                      status: error.status ?? ("expired" as const),
+                      expiresAt: record.expiresAt,
+                      lastError: error.message,
+                    }),
+              HostEnrollmentUnavailableError: () => Effect.succeed(null),
+            }),
+          );
+          if (polled !== null) {
+            current = (yield* HostEnrollment.updateLocalHostRequest(record, polled)) ?? {
+              ...record,
+              ...polled,
+            };
+          } else {
+            const now = DateTime.formatIso(yield* DateTime.now);
+            if (record.expiresAt <= now) {
+              current = { ...record, status: "expired" };
+            }
+          }
+        }
         yield* Console.log(
           flags.json
             ? formatResultJson(current)
@@ -258,17 +294,30 @@ const requestCancelCommand = Command.make("cancel", {
       flags,
       Effect.gen(function* () {
         const record = yield* requireRecord;
-        const view = yield* HostEnrollment.cancelHostRequest(record).pipe(
-          Effect.provide(layerSigningKey),
-        );
-        const next = { ...record, status: view.status } satisfies HostEnrollment.LocalHostRequest;
-        yield* HostEnrollment.writeLocalHostRequest(next);
+        let next = record;
+        if (HostEnrollment.isActiveHostRequestStatus(record.status)) {
+          const cancelled = yield* HostEnrollment.cancelHostRequest(record).pipe(
+            Effect.provide(layerSigningKey),
+            Effect.map((view) => ({ status: view.status, expiresAt: view.expiresAt })),
+            Effect.catchTags({
+              HostEnrollmentRefusedError: (error) =>
+                error.code === "host_request_not_found"
+                  ? Effect.succeed({ status: "expired" as const, expiresAt: record.expiresAt })
+                  : fail(error.message),
+              HostEnrollmentUnavailableError: (error) => fail(error.message),
+            }),
+          );
+          next = (yield* HostEnrollment.updateLocalHostRequest(record, cancelled)) ?? {
+            ...record,
+            ...cancelled,
+          };
+        }
         yield* Console.log(
           flags.json
             ? formatResultJson(next)
-            : view.status === "cancelled"
+            : next.status === "cancelled"
               ? "Request cancelled. It cannot be approved now."
-              : `The request was already ${view.status}.`,
+              : `The request was already ${next.status}.`,
         );
       }),
       { quietLogs: true },

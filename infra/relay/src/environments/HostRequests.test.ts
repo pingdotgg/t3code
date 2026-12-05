@@ -138,6 +138,7 @@ function makeHarness() {
   const spent = new Set<string>();
   const activeLinks = new Map<string, string>();
   const linkCalls: Array<{ userId: string; challengeUserId: string | null }> = [];
+  let onLink: (() => void) | undefined;
 
   const store = HostRequests.HostRequestStore.of({
     insert: (row) =>
@@ -204,6 +205,8 @@ function makeHarness() {
           verifyAndConsume: () => Effect.die("unused"),
           consume: (input) =>
             Effect.sync(() => {
+              // Matches relay_dpop_proofs.thumbprint varchar(128).
+              expect(input.thumbprint.length).toBeLessThanOrEqual(128);
               const key = `${input.thumbprint}:${input.jti}`;
               if (spent.has(key)) return false;
               spent.add(key);
@@ -222,6 +225,8 @@ function makeHarness() {
                     )!,
                   } as EnvironmentLinks.RelayLinkedEnvironmentRecord),
             ),
+          revokeForUser: (input) =>
+            Effect.sync(() => activeLinks.delete(`${input.userId}:${input.environmentId}`)),
         }),
       ),
     ),
@@ -251,6 +256,7 @@ function makeHarness() {
               challengeUserId: verified ? input.userId : null,
             });
             activeLinks.set(`${input.userId}:${ENV}`, payload.environmentPublicKey);
+            onLink?.();
             return {
               environmentId: ENV as never,
               endpoint: {
@@ -270,6 +276,9 @@ function makeHarness() {
     rows,
     activeLinks,
     linkCalls,
+    setOnLink: (fn: (() => void) | undefined) => {
+      onLink = fn;
+    },
     layer: layer.pipe(
       Layer.provide(
         linkerLayer.pipe(
@@ -525,6 +534,30 @@ describe("HostRequests", () => {
       });
       expect(polled).toMatchObject({ status: "rejected", challenge: null });
       expect(harness.linkCalls).toEqual([]);
+
+      // If approval is undone while linker.link is in flight, the link is revoked and no credential is returned.
+      const racing = yield* requests.create({ proof: yield* createProof(), observed: null });
+      yield* requests.approve({
+        userId: OWNER,
+        requestId: racing.requestId,
+        hostKeyThumbprint: THUMBPRINT,
+      });
+      const racingPoll = yield* requests.poll({
+        requestId: racing.requestId,
+        proof: yield* actionProof(racing.requestId, "poll"),
+        observed: null,
+      });
+      const racingProof = yield* linkProof(racingPoll.challenge!);
+      harness.setOnLink(() => {
+        const current = harness.rows.get(racing.requestId);
+        if (current) harness.rows.set(racing.requestId, { ...current, status: "rejected" });
+      });
+      const raced = yield* Effect.flip(
+        requests.link({ requestId: racing.requestId, proof: racingProof }),
+      );
+      harness.setOnLink(undefined);
+      expect(raced).toMatchObject({ _tag: "HostRequestConflict", status: "rejected" });
+      expect(harness.activeLinks.size).toBe(0);
     }).pipe(Effect.provide(harness.layer));
   });
 

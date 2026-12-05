@@ -13,6 +13,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { CLOUD_LINKED_USER_ID } from "./config.ts";
 import * as EnvironmentKeys from "./environmentKeys.ts";
 import * as HostEnrollment from "./HostEnrollment.ts";
 
@@ -154,6 +155,20 @@ it.effect("stops for good when the request is rejected or cancelled", () => {
     assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "cancelled");
     relay.state.status = "approved";
     assert.isFalse(yield* HostEnrollment.stepHostEnrollment(never));
+
+    // A pending request is also cancelled automatically if another path already linked the host.
+    relay.state.status = "pending";
+    yield* HostEnrollment.createHostRequest({
+      relayUrl: RELAY,
+      address: "theo@example.com",
+      inviteCode: null,
+      reported,
+    });
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user_other"));
+    assert.isFalse(yield* HostEnrollment.stepHostEnrollment(never));
+    assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "cancelled");
+    assert.strictEqual(relay.state.status, "cancelled");
   }).pipe(Effect.provide(makeLayer(relay)));
 });
 

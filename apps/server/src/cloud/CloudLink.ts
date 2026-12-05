@@ -885,6 +885,7 @@ const make = Effect.gen(function* () {
     readonly relayUrl: string;
     readonly challenge: string;
     readonly managedTunnelsEnabled: boolean;
+    readonly replaceRevokedLink?: boolean;
     readonly submit: (payload: {
       readonly proof: RelayEnvironmentLinkProof;
     }) => Effect.Effect<
@@ -912,7 +913,11 @@ const make = Effect.gen(function* () {
         cloudMintPublicKey: link.cloudMintPublicKey,
         endpointRuntime: link.endpointRuntime,
       },
-      { lockHeld: true, confirmedOrigin: input.parsedOrigin.origin },
+      {
+        lockHeld: true,
+        confirmedOrigin: input.parsedOrigin.origin,
+        ...(input.replaceRevokedLink === true ? { replaceRevokedLink: true } : {}),
+      },
     );
   });
 
@@ -935,18 +940,37 @@ const make = Effect.gen(function* () {
         catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
       });
       yield* endpointRuntime.withLinkStateLock(
-        linkWithChallenge({
-          parsedOrigin,
-          relayUrl: request.relayUrl,
-          challenge: request.challenge,
-          managedTunnelsEnabled: request.managedTunnelsEnabled,
-          submit: (payload) =>
-            relayClientRequest({
-              url: `${request.relayUrl}/v1/host-requests/${encodeURIComponent(request.requestId)}/link`,
-              payload,
-              schema: RelayEnvironmentLinkResponse,
-              timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
-            }),
+        Effect.gen(function* () {
+          // Refuse a cross-account challenge before contacting the relay so an already-linked
+          // machine never registers a link or provisions a tunnel for a different account.
+          const [linkedUserBytes, revokedBytes] = yield* Effect.all([
+            secrets.get(CLOUD_LINKED_USER_ID),
+            secrets.get(CLOUD_LINK_REVOKED),
+          ]);
+          if (Option.isSome(linkedUserBytes) && Option.isNone(revokedBytes)) {
+            const challengeClaims = yield* decodeRelayJwt(request.challenge).pipe(Effect.option);
+            const challengeSub =
+              Option.isSome(challengeClaims) && typeof challengeClaims.value.sub === "string"
+                ? challengeClaims.value.sub
+                : null;
+            if (challengeSub !== null && bytesToString(linkedUserBytes.value) !== challengeSub) {
+              return yield* new CloudLinkAccountMismatchError({});
+            }
+          }
+          yield* linkWithChallenge({
+            parsedOrigin,
+            relayUrl: request.relayUrl,
+            challenge: request.challenge,
+            managedTunnelsEnabled: request.managedTunnelsEnabled,
+            replaceRevokedLink: true,
+            submit: (payload) =>
+              relayClientRequest({
+                url: `${request.relayUrl}/v1/host-requests/${encodeURIComponent(request.requestId)}/link`,
+                payload,
+                schema: RelayEnvironmentLinkResponse,
+                timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
+              }),
+          });
         }),
       );
     },

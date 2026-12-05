@@ -5,10 +5,10 @@ import {
   RelayHostRequestActionProofPayload,
   RelayHostRequestCreateProofPayload,
   type RelayHostRequestHostView,
-  type RelayHostRequestInvalidReason,
+  RelayHostRequestInvalidReason,
   type RelayHostRequestObserved,
   type RelayHostRequestReported,
-  type RelayHostRequestStatus,
+  RelayHostRequestStatus,
   RelayEnvironmentLinkProofPayload,
 } from "@t3tools/contracts/relay";
 import { sha256 } from "@noble/hashes/sha2";
@@ -59,44 +59,57 @@ export type HostRequestRow = typeof relayHostRequests.$inferSelect;
 
 export class HostRequestInvalid extends Schema.TaggedError<HostRequestInvalid>()(
   "HostRequestInvalid",
-  { reason: Schema.String, cause: Schema.optional(Schema.Defect()) },
+  { reason: RelayHostRequestInvalidReason, cause: Schema.optional(Schema.Defect()) },
 ) {
-  get invalidReason(): RelayHostRequestInvalidReason {
-    return this.reason as RelayHostRequestInvalidReason;
+  override get message(): string {
+    return `Host request is invalid: ${this.reason}`;
   }
 }
 
 export class HostRequestNotFound extends Schema.TaggedError<HostRequestNotFound>()(
   "HostRequestNotFound",
   {},
-) {}
+) {
+  override get message(): string {
+    return "Host request not found";
+  }
+}
 
 export class HostRequestConflict extends Schema.TaggedError<HostRequestConflict>()(
   "HostRequestConflict",
-  { status: Schema.String },
+  { status: RelayHostRequestStatus },
 ) {
-  get currentStatus(): RelayHostRequestStatus {
-    return this.status as RelayHostRequestStatus;
+  override get message(): string {
+    return `Host request is already ${this.status}`;
   }
 }
 
 export class HostRequestRateLimited extends Schema.TaggedError<HostRequestRateLimited>()(
   "HostRequestRateLimited",
   {},
-) {}
+) {
+  override get message(): string {
+    return "Too many pending host requests for this address";
+  }
+}
 
 export class HostRequestPersistenceError extends Schema.TaggedError<HostRequestPersistenceError>()(
   "HostRequestPersistenceError",
   { operation: Schema.String, cause: Schema.Defect() },
-) {}
+) {
+  override get message(): string {
+    return `Host request persistence failed during '${this.operation}'`;
+  }
+}
 
 export class HostRequestDirectoryError extends Schema.TaggedError<HostRequestDirectoryError>()(
   "HostRequestDirectoryError",
   { cause: Schema.Defect() },
-) {}
-
-const invalid = (reason: RelayHostRequestInvalidReason, cause?: unknown) =>
-  new HostRequestInvalid({ reason, ...(cause === undefined ? {} : { cause }) });
+) {
+  override get message(): string {
+    return "Account email directory lookup failed";
+  }
+}
 
 /** Storage. State changes are conditional on the current status so concurrent decisions cannot both win. */
 export class HostRequestStore extends Context.Service<
@@ -400,10 +413,15 @@ const make = Effect.gen(function* () {
 
   const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
+  // Helpers below run inside traced `relay.host_requests.*` operations; untraced avoids duplicate spans.
   /** Verifies a host proof against `publicKey` and spends its `jti` once. */
   const verifyHostProof = Effect.fnUntraced(function* <
     A extends { jti: string; iat: number; exp: number; sub: string; environmentId: string },
   >(schema: Schema.ConstraintDecoder<A>, token: string, publicKey: string, environmentId: string) {
+    const thumbprint = hostKeyThumbprint(publicKey);
+    if (thumbprint === null) {
+      return yield* new HostRequestInvalid({ reason: "invalid_proof" });
+    }
     const verified = yield* verifyRelayJwt(schema, {
       publicKey,
       token,
@@ -412,18 +430,19 @@ const make = Effect.gen(function* () {
       audience,
     }).pipe(
       Effect.provideService(Signature.Signature, signature),
-      Effect.mapError((cause) => invalid("invalid_proof", cause)),
+      Effect.mapError((cause) => new HostRequestInvalid({ reason: "invalid_proof", cause })),
     );
     if (verified.sub !== environmentId || verified.environmentId !== environmentId) {
-      return yield* invalid("invalid_proof");
+      return yield* new HostRequestInvalid({ reason: "invalid_proof" });
     }
+    // Use the 43-char SPKI thumbprint, not the raw PEM, so the key always fits relay_dpop_proofs.thumbprint (varchar(128)).
     const consumed = yield* proofReplay.consume({
-      thumbprint: `host-request:${publicKey}`,
+      thumbprint: `host-request:${thumbprint}`,
       jti: verified.jti,
       iat: verified.iat,
       expiresAt: DateTime.makeUnsafe(verified.exp * 1_000),
     });
-    if (!consumed) return yield* invalid("invalid_proof");
+    if (!consumed) return yield* new HostRequestInvalid({ reason: "invalid_proof" });
     return verified;
   });
 
@@ -484,7 +503,7 @@ const make = Effect.gen(function* () {
     function* (input) {
       const unverified = yield* decodeRelayJwt(input.proof).pipe(
         Effect.flatMap(decodeCreatePayload),
-        Effect.mapError((cause) => invalid("invalid_proof", cause)),
+        Effect.mapError((cause) => new HostRequestInvalid({ reason: "invalid_proof", cause })),
       );
       const payload = yield* verifyHostProof(
         RelayHostRequestCreateProofPayload,
@@ -492,12 +511,14 @@ const make = Effect.gen(function* () {
         unverified.environmentPublicKey,
         unverified.environmentId,
       );
-      if (!ADDRESS_PATTERN.test(payload.address)) return yield* invalid("invalid_address");
+      if (!ADDRESS_PATTERN.test(payload.address)) {
+        return yield* new HostRequestInvalid({ reason: "invalid_address" });
+      }
       if (payload.inviteDigest !== null && !INVITE_DIGEST_PATTERN.test(payload.inviteDigest)) {
-        return yield* invalid("invalid_proof");
+        return yield* new HostRequestInvalid({ reason: "invalid_proof" });
       }
       const thumbprint = hostKeyThumbprint(payload.environmentPublicKey);
-      if (thumbprint === null) return yield* invalid("invalid_proof");
+      if (thumbprint === null) return yield* new HostRequestInvalid({ reason: "invalid_proof" });
       const addressDigest = hostRequestAddressDigest(payload.address);
       const now = yield* nowIso;
       yield* Effect.annotateCurrentSpan({ "relay.environment_id": payload.environmentId });
@@ -512,7 +533,7 @@ const make = Effect.gen(function* () {
       // An invite belongs to the first key that used it. Its own retries are idempotent.
       const resolveInvite = Effect.fnUntraced(function* (row: HostRequestRow) {
         if (row.hostKeyThumbprint !== thumbprint || row.environmentId !== payload.environmentId) {
-          return yield* invalid("invite_used");
+          return yield* new HostRequestInvalid({ reason: "invite_used" });
         }
         const current = yield* expireIfDue(row, now);
         if (!sameRequest(current) || !ACTIVE.includes(current.status)) {
@@ -590,7 +611,7 @@ const make = Effect.gen(function* () {
       row.environmentId,
     );
     if (payload.action !== action || payload.requestId !== requestId) {
-      return yield* invalid("invalid_proof");
+      return yield* new HostRequestInvalid({ reason: "invalid_proof" });
     }
     return row;
   });
@@ -635,13 +656,13 @@ const make = Effect.gen(function* () {
       // The linker verifies the signature and the approver-bound challenge. This pins the key.
       const claimed = yield* decodeRelayJwt(input.proof).pipe(
         Effect.flatMap(decodeLinkPayload),
-        Effect.mapError((cause) => invalid("invalid_proof", cause)),
+        Effect.mapError((cause) => new HostRequestInvalid({ reason: "invalid_proof", cause })),
       );
       if (
         claimed.environmentId !== row.environmentId ||
         hostKeyThumbprint(claimed.environmentPublicKey) !== row.hostKeyThumbprint
       ) {
-        return yield* invalid("key_mismatch");
+        return yield* new HostRequestInvalid({ reason: "key_mismatch" });
       }
       const userId = row.approverUserId!;
       const result = yield* linker.link({
@@ -653,7 +674,25 @@ const make = Effect.gen(function* () {
           managedTunnelsEnabled: row.managedTunnelsEnabled,
         },
       });
-      yield* store.transition({ requestId: row.requestId, from: ["approved"], to: "linked" });
+      if (row.status === "approved") {
+        const transitioned = yield* store.transition({
+          requestId: row.requestId,
+          from: ["approved"],
+          to: "linked",
+        });
+        if (transitioned === null) {
+          // Rejected, cancelled, or expired while linking was in flight: revoke before handing back credentials.
+          const after = yield* store.get(row.requestId);
+          if (after === null || after.status !== "linked") {
+            yield* links
+              .revokeForUser({ userId, environmentId: row.environmentId })
+              .pipe(Effect.ignore);
+            return yield* new HostRequestConflict({
+              status: after === null ? "cancelled" : effectiveStatus(after, now),
+            });
+          }
+        }
+      }
       return {
         cloudUserId: userId,
         environmentId: result.environmentId,
@@ -686,7 +725,7 @@ const make = Effect.gen(function* () {
       const nowText = DateTime.formatIso(now);
       const row = yield* expireIfDue(owned, nowText);
       if (row.hostKeyThumbprint !== input.hostKeyThumbprint) {
-        return yield* invalid("key_mismatch");
+        return yield* new HostRequestInvalid({ reason: "key_mismatch" });
       }
       // An approval gets a full lifetime of its own, so a host that is offline for a while still links.
       const extended = DateTime.formatIso(DateTime.add(now, REQUEST_LIFETIME));

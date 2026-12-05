@@ -43,7 +43,7 @@ export function HostRequestRow(props: {
   const { words, keyMatches } = describeHostRequest(request);
   const observed = observedLabel(request);
   const busy = props.pending !== null || props.disabled === true;
-  const now = Date.parse(useNowMinute());
+  const now = Date.parse(`${useNowMinute()}:00.000Z`);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-start gap-4">
@@ -90,10 +90,7 @@ export function HostRequestRow(props: {
             </Button>
           </div>
         ) : request.status === "approved" ? (
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="text-xs text-muted-foreground" role="status">
-              <T>Waiting for the machine to connect</T>
-            </span>
+          <div className="flex shrink-0 gap-2">
             <Button
               size="sm"
               variant="ghost"
@@ -105,21 +102,27 @@ export function HostRequestRow(props: {
           </div>
         ) : null}
       </div>
-      <p className="font-mono text-sm text-foreground" aria-label={gt`Verification words`}>
-        {words.join(" ")}
-      </p>
       {keyMatches ? (
+        <p className="font-mono text-sm text-foreground" aria-label={gt`Verification words`}>
+          {words.join(" ")}
+        </p>
+      ) : null}
+      {!keyMatches ? (
+        <p className="text-xs leading-4.5 text-destructive-foreground" role="alert">
+          <T>This request's key does not match its fingerprint. Reject it.</T>
+        </p>
+      ) : request.status === "pending" ? (
         <p className="text-xs leading-4.5 text-muted-foreground">
           <T>
             Add it only if these words match the ones shown on the machine. Anyone signed in to this
             account can then control it as the user who ran setup.
           </T>
         </p>
-      ) : (
-        <p className="text-xs leading-4.5 text-destructive-foreground" role="alert">
-          <T>This request's key does not match its fingerprint. Reject it.</T>
+      ) : request.status === "approved" ? (
+        <p className="text-xs leading-4.5 text-muted-foreground" role="status">
+          <T>Waiting for the machine to connect</T>
         </p>
-      )}
+      ) : null}
     </div>
   );
 }
