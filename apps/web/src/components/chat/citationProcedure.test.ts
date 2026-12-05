@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { TimelineEntry } from "../../session-logic";
 import {
   type CitedThreadSnapshot,
+  citedThreadSnapshot,
   loadCitedHistory,
   resolveCitationPhase,
 } from "./citationProcedure";
@@ -51,6 +52,48 @@ describe("loadCitedHistory", () => {
   });
 });
 
+describe("citedThreadSnapshot", () => {
+  const settledHistory = {
+    historyCursor: null,
+    hasMoreHistory: false,
+    loading: false,
+    error: null,
+    expanded: false,
+    latestLocalTurnOrdinal: null,
+  };
+  const unloaded = {
+    thread: null,
+    history: settledHistory,
+    status: "synchronizing",
+    error: null,
+    messageId: "cited",
+  } satisfies Parameters<typeof citedThreadSnapshot>[0];
+
+  it("finds a cited HTML render by its item id, but no other tool", () => {
+    const tool = (toolName: string) =>
+      citedThreadSnapshot({
+        ...unloaded,
+        thread: {
+          projection: {
+            visibleTurnItems: [
+              {
+                item: {
+                  type: "dynamic_tool",
+                  id: "cited",
+                  status: "completed",
+                  toolName,
+                  output: { htmlRender: { attachmentId: "page.html", title: "Page", height: 200 } },
+                },
+              },
+            ],
+          },
+        } as never,
+      });
+    expect(tool("html_render")).toEqual({ message: "assistant", hasMoreHistory: false });
+    expect(tool("shell")).toEqual({ message: "other", hasMoreHistory: false });
+  });
+});
+
 describe("resolveCitationPhase", () => {
   const at = "2026-01-01T00:00:00Z";
   const messageId = MessageId.make("cited");
@@ -94,6 +137,27 @@ describe("resolveCitationPhase", () => {
     expect(phase({ entries: [entry], rows: [row] })).toEqual({
       _tag: "ready",
       rowId: "cited-row",
+    });
+  });
+
+  it("is ready once a cited HTML render has a row", () => {
+    const htmlRender = { attachmentId: "page.html", title: "Page", height: 200 };
+    const renderEntry: TimelineEntry = {
+      kind: "html-render",
+      id: messageId,
+      createdAt: at,
+      runId,
+      htmlRender,
+    };
+    const renderRow = {
+      kind: "html-render",
+      id: messageId,
+      createdAt: at,
+      htmlRender,
+    } as MessagesTimelineRow;
+    expect(phase({ entries: [renderEntry], rows: [renderRow] })).toEqual({
+      _tag: "ready",
+      rowId: messageId,
     });
   });
 });
