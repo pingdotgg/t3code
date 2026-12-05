@@ -274,6 +274,9 @@ const make = Effect.gen(function* () {
   // Checks update this as they finish, even when a newer check already did. A dead streak
   // or a restart backoff that began before a healthy check no longer counts.
   const lastHealthyOrder = yield* Ref.make(0);
+  // Set on a detected wake and taken by the next check that decides on a restart, which may be
+  // newer than the wake's own check.
+  const wokeRef = yield* Ref.make(false);
   const deadConnectorRef = yield* SynchronizedRef.make<{
     readonly streak: {
       readonly pid: number;
@@ -431,7 +434,6 @@ const make = Effect.gen(function* () {
     facts: ReachabilityFacts,
     result: EnvironmentConnectReachability,
     order: number,
-    afterWake: boolean,
   ) {
     const now = yield* Clock.currentTimeMillis;
     const { connector } = facts;
@@ -454,6 +456,7 @@ const make = Effect.gen(function* () {
           restartOrder: current.restartOrder,
         };
         if (!(yield* isLatest(order))) return [null, state] as const;
+        const afterWake = yield* Ref.getAndSet(wokeRef, false);
         if (dead === null) return [null, { ...state, streak: null }] as const;
         let streakOrder = order;
         if (!afterWake) {
@@ -485,9 +488,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const runCheck = Effect.fn("ConnectReachability.check")(function* (
-    afterWake: boolean,
-  ): Effect.fn.Return<EnvironmentConnectReachability> {
+  const check: Effect.Effect<EnvironmentConnectReachability> = Effect.gen(function* () {
     const order = yield* Ref.updateAndGet(checkCounter, (count) => count + 1);
     const facts = yield* gatherFacts;
     const result = classifyReachability(facts, DateTime.formatIso(yield* DateTime.now));
@@ -500,7 +501,7 @@ const make = Effect.gen(function* () {
         : [current, Option.some({ order, result })],
     );
     if (previous === null) return result;
-    const started = yield* restartDeadConnector(facts, result, order, afterWake);
+    const started = yield* restartDeadConnector(facts, result, order);
     // Nothing else would look again until the next periodic check.
     if (started !== null) {
       const confirm = SynchronizedRef.get(deadConnectorRef).pipe(
@@ -534,8 +535,7 @@ const make = Effect.gen(function* () {
       );
     }
     return result;
-  });
-  const check = runCheck(false);
+  }).pipe(Effect.withSpan("ConnectReachability.check"));
 
   yield* runtime.readinessChanged.pipe(
     Stream.debounce(READINESS_CHANGE_DEBOUNCE),
@@ -555,7 +555,8 @@ const make = Effect.gen(function* () {
       return;
     }
     yield* Effect.sleep(WAKE_SETTLE);
-    yield* runCheck(true);
+    yield* Ref.set(wokeRef, true);
+    yield* check;
   }).pipe(Effect.forever, Effect.forkScoped);
 
   return ConnectReachability.of({
