@@ -695,12 +695,14 @@ describe("v2 thread shell lists", () => {
     const quietAtom = harness.threads.quietThreadShellAtom(ref);
     const quietListAtom = harness.threads.quietThreadShellsAtom;
     const navListAtom = harness.threads.navigationThreadShellsAtom;
+    const liveNavListAtom = harness.threads.liveNavigationThreadShellsAtom;
     const liveAtom = harness.threads.threadShellAtom(ref);
     const visibleListAtom = harness.threads.visibleThreadShellsAtom;
     const dispose = [
       harness.registry.mount(quietAtom),
       harness.registry.mount(quietListAtom),
       harness.registry.mount(navListAtom),
+      harness.registry.mount(liveNavListAtom),
       harness.registry.mount(liveAtom),
       harness.registry.mount(visibleListAtom),
     ];
@@ -719,6 +721,7 @@ describe("v2 thread shell lists", () => {
       expect(harness.registry.get(navListAtom)).toBe(navListBefore);
       expect(harness.registry.get(liveAtom)?.opens?.openedAt).toBe(1_000);
       expect(harness.registry.get(visibleListAtom)[0]?.opens?.openedAt).toBe(1_000);
+      expect(harness.registry.get(liveNavListAtom)[0]?.opens?.openedAt).toBe(1_000);
 
       const revisit: OrchestrationV2ThreadShell = {
         ...idle,
@@ -734,13 +737,23 @@ describe("v2 thread shell lists", () => {
       expect(harness.registry.get(quietListAtom)).toBe(quietListBefore);
       expect(harness.registry.get(navListAtom)).toBe(navListBefore);
       expect(harness.registry.get(liveAtom)?.opens?.openedAt).toBe(2_000);
+      expect(harness.registry.get(liveNavListAtom)[0]?.opens?.openedAt).toBe(2_000);
 
       // A visit mark or rename arriving with an open still updates quiet and navigation shells.
       const visited = { ...revisit, lastVisitedAt: DateTime.add(v2Now, { seconds: 5 }) };
       setThread(visited, 4);
-      expect(harness.registry.get(quietAtom)).not.toBe(quietBefore);
-      expect(harness.registry.get(quietListAtom)).not.toBe(quietListBefore);
-      expect(harness.registry.get(navListAtom)).not.toBe(navListBefore);
+      const quietAfterVisit = harness.registry.get(quietAtom);
+      const quietListAfterVisit = harness.registry.get(quietListAtom);
+      const navListAfterVisit = harness.registry.get(navListAtom);
+      expect(quietAfterVisit).not.toBe(quietBefore);
+      expect(quietListAfterVisit).not.toBe(quietListBefore);
+      expect(navListAfterVisit).not.toBe(navListBefore);
+
+      const renamed = { ...visited, title: "Renamed thread" };
+      setThread(renamed, 5);
+      expect(harness.registry.get(quietAtom)?.title).toBe("Renamed thread");
+      expect(harness.registry.get(quietListAtom)[0]?.title).toBe("Renamed thread");
+      expect(harness.registry.get(navListAtom)[0]?.title).toBe("Renamed thread");
     } finally {
       for (const unmount of dispose) unmount();
       harness.registry.dispose();

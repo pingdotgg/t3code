@@ -913,11 +913,10 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-delegated-under-parent"));
 
-  // Lists that arrange threads read this. Like quietThreadShellAtom, a row keeps its shell
-  // through a running thread's streaming ticks, so those leave the array and its lists alone.
-  let previousNavigationShells: ReadonlyArray<EnvironmentThreadShell> = [];
-  const navigationThreadShellsAtom = Atom.make((get) => {
-    const previous = previousNavigationShells;
+  // Lists that arrange threads read navigationThreadShellsAtom; search paths read
+  // liveNavigationThreadShellsAtom so open recency stays current while searching.
+  let previousLiveNavigationShells: ReadonlyArray<EnvironmentThreadShell> = [];
+  const liveNavigationThreadShellsAtom = Atom.make((get) => {
     const next: EnvironmentThreadShell[] = [];
     const underParent = get(delegatedUnderParentAtom);
     const hidden = get(hiddenThreadKeysAtom);
@@ -945,6 +944,19 @@ export function createEnvironmentThreadShellAtoms(input: {
       next.length = 0;
       next.push(...listed);
     }
+    if (arrayElementsEqual(previousLiveNavigationShells, next)) {
+      return previousLiveNavigationShells;
+    }
+    previousLiveNavigationShells = next;
+    return next;
+  }).pipe(Atom.withLabel("environment-live-navigation-thread-shells"));
+
+  // Like quietThreadShellAtom, a row keeps its shell through recorded opens and a running
+  // thread's streaming ticks, so those leave the array and its lists alone.
+  let previousNavigationShells: ReadonlyArray<EnvironmentThreadShell> = [];
+  const navigationThreadShellsAtom = Atom.make((get) => {
+    const previous = previousNavigationShells;
+    const next = [...get(liveNavigationThreadShellsAtom)];
     // A tick or open moves no row, so the row's previous shell sits at the same index.
     for (const [index, shell] of next.entries()) {
       const held = previous[index];
@@ -973,6 +985,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     hiddenThreadKeysAtom,
     anyEnvironmentHidingAtom,
     quietThreadShellsAtom,
+    liveNavigationThreadShellsAtom,
     navigationThreadShellsAtom,
     delegatedUnderParentAtom,
     pendingSubagentRequestsAtom,
