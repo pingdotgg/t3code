@@ -113,4 +113,13 @@ it("hides the root when a detail card appears, including after a cancelled back 
   fire("home", "onWillAppear");
   fire("thread", "onDidAppear");
   expect(stack.onRootVisibilityChange).toHaveBeenLastCalledWith(false);
+
+  // A replayed root appearance under the thread, as when a notification opens it, stays hidden.
+  fire("home", "onWillAppear");
+  expect(stack.onRootVisibilityChange).toHaveBeenLastCalledWith(false);
+
+  // Native Back reveals the root while the router still shows the thread.
+  fire("thread", "onWillDisappear");
+  fire("home", "onWillAppear");
+  expect(stack.onRootVisibilityChange).toHaveBeenLastCalledWith(true);
 });
