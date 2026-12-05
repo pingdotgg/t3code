@@ -43,6 +43,7 @@ const openSnapshot = (history: string): TerminalSessionSnapshot => ({
 });
 
 const makeHarness = Effect.fn(function* (options: {
+  readonly canWriteCommand?: Effect.Effect<boolean>;
   readonly command?: string;
   readonly history?: string;
   readonly opening?: Deferred.Deferred<void>;
@@ -81,6 +82,12 @@ const makeHarness = Effect.fn(function* (options: {
         return () => listeners.delete(listener);
       }),
     write: (input) => Queue.offer(writes, input.data).pipe(Effect.asVoid),
+    writeAuthorized: (input, canWrite) =>
+      canWrite.pipe(
+        Effect.flatMap((permitted) =>
+          permitted ? Queue.offer(writes, input.data) : Effect.succeed(false),
+        ),
+      ),
     close: (input) =>
       Effect.sync(() => {
         closed.push(input.terminalId);
@@ -112,6 +119,7 @@ const makeHarness = Effect.fn(function* (options: {
   const start = runner.runForThread({
     threadId,
     worktreePath: "/repo/.t3/worktrees/feature",
+    ...(options.canWriteCommand ? { canWriteCommand: options.canWriteCommand } : {}),
     ...(options.trigger ? { trigger: options.trigger } : {}),
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
     project: {
@@ -136,6 +144,7 @@ const makeHarness = Effect.fn(function* (options: {
 
 const setup = Effect.fn(function* (
   options: {
+    readonly canWriteCommand?: Effect.Effect<boolean>;
     readonly command?: string;
     readonly history?: string;
     readonly previousSession?: TerminalSessionSnapshot;
@@ -202,21 +211,46 @@ describe("ProjectSetupScriptRunner", () => {
       });
       expect(result).toMatchObject({ status: "started", terminalId });
       expect(openedSessions).toEqual([openSnapshot("")]);
+      if (result.status !== "started" || result.commandWritten === undefined) {
+        return yield* Effect.die("the run reports no command write");
+      }
+      const written = yield* Effect.forkChild(result.commandWritten);
 
       yield* emit({ ...event, type: "output", data: "Missing Node.\r\nInstall it? [y/N]: " });
       yield* emit({ ...event, type: "activity", hasRunningSubprocess: true, label: "fnm" });
       yield* TestClock.adjust("1 minute");
       expect(yield* Queue.size(writes)).toBe(0);
+      expect(written.pollUnsafe()).toBeUndefined();
       expect(yield* Queue.takeAll(outputLines)).toEqual(["Missing Node.", "Install it? [y/N]:"]);
 
       yield* emit({ ...event, type: "activity", hasRunningSubprocess: false, label: "zsh" });
       yield* emit({ ...event, type: "output", data: "\r\n% \x1b[?2004h" });
       const command = yield* Queue.take(writes);
       expect(command).toContain("vp i");
+      expect(yield* Fiber.join(written)).toBe(true);
       const sentinel = command.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
       expect(sentinel).toBeDefined();
       yield* emit({ ...event, type: "output", data: `${sentinel}0\r\n% ` });
       expect(yield* completion).toMatchObject({ exitCode: 0 });
+    }),
+  );
+
+  it.effect("skips the setup command if permission changes while the shell starts", () =>
+    Effect.gen(function* () {
+      let permitted = true;
+      const { result, completion, writes, emit } = yield* setup({
+        canWriteCommand: Effect.sync(() => permitted),
+      });
+      if (result.status !== "started" || result.commandWritten === undefined) {
+        return yield* Effect.die("the run reports no command write");
+      }
+
+      permitted = false;
+      yield* emit({ ...event, type: "output", data: "% \x1b[?2004h" });
+
+      expect(yield* result.commandWritten).toBe(false);
+      expect(yield* completion).toMatchObject({ exitCode: null, skipped: true });
+      expect(yield* Queue.size(writes)).toBe(0);
     }),
   );
 
@@ -335,13 +369,14 @@ describe("ProjectSetupScriptRunner", () => {
     "does not type into a shell that exits during startup (before shell lookup: %s)",
     (beforeShellLookup) =>
       Effect.gen(function* () {
-        const { completion, writes, emit, listeners } = yield* setup(
+        const { result, completion, writes, emit, listeners } = yield* setup(
           beforeShellLookup ? { shell: null } : {},
         );
         if (!beforeShellLookup) {
           yield* emit({ ...event, type: "exited", exitCode: 1, exitSignal: null });
         }
         expect(yield* completion).toMatchObject({ exitCode: null });
+        expect(result.status === "started" && (yield* result.commandWritten!)).toBe(false);
         yield* TestClock.adjust("1 minute");
         expect(yield* Queue.size(writes)).toBe(0);
         expect(listeners.size).toBe(0);

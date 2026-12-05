@@ -314,8 +314,20 @@ export const make = Effect.gen(function* () {
               fail("Could not record t3 on your PATH, so it was left unchanged."),
             ),
           );
+        // PowerShell can fail after setting PATH (e.g. on the change notification), so the pending
+        // record is dropped only when the entry did not land.
         yield* writeUserPath([...entries, binDirectory].join(";")).pipe(
-          Effect.tapError(() => fs.remove(pendingPathMarker).pipe(Effect.ignore)),
+          Effect.tapError(() =>
+            readUserPath.pipe(
+              Effect.map((value) =>
+                pathEntries(value, ";").some((entry) => sameWindowsPath(entry, binDirectory)),
+              ),
+              Effect.orElseSucceed(() => false),
+              Effect.flatMap((landed) =>
+                landed ? Effect.void : fs.remove(pendingPathMarker).pipe(Effect.ignore),
+              ),
+            ),
+          ),
         );
       }
       // An entry already present is ours only if an earlier install began adding it.

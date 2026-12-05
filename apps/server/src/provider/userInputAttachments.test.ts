@@ -451,6 +451,11 @@ describe("question answer paths", () => {
       "Café",
     ],
     [
+      "Macintosh Cyrillic code page",
+      String.raw`{\rtf1\mac\ansicpg10007\deff0{\fonttbl{\f0\fnil Courier;}}\f0 \'8f\'f0\'e8\'e2\'e5\'f2, \'ec\'e8\'f0! \'a2\'b6\'ff}`,
+      "Привет, мир! ¢∂¤",
+    ],
+    [
       "font character set outside the font table",
       String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset178 A;}{\f0\fcharset0 B;}{\f1\fcharset0 C;}{\f2\fcharset178 D;}{\f2 E;}}{\stylesheet{\s0\f1\fcharset178 N;}}\f0 \'e3\f1\'e3\f2\'e3}`,
       "ããã",
