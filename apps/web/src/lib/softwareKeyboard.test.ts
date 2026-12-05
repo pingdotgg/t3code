@@ -2,48 +2,27 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createSoftwareKeyboardStore } from "./softwareKeyboard";
 
-function at(event: Event, timeStamp: number, target?: Element) {
-  Object.defineProperty(event, "timeStamp", { value: timeStamp });
-  if (target) Object.defineProperty(event, "target", { value: target });
-  return event;
-}
-
-function fixture(
-  options: { native?: boolean; overlay?: boolean; desktop?: boolean; coarsePointer?: boolean } = {},
-) {
+function fixture(options: { native?: boolean; overlay?: boolean; desktop?: boolean } = {}) {
   const viewport = Object.assign(new EventTarget(), { width: 390, height: 844, scale: 1 });
   const keyboard = Object.assign(new EventTarget(), {
     boundingRect: { height: 0 },
     overlaysContent: options.overlay ?? false,
   });
-  const win = Object.assign(new EventTarget(), {
+  const win = {
     innerHeight: 844,
-    innerWidth: 390,
     visualViewport: viewport,
-    matchMedia: (query: string) => ({
-      matches: query === "(pointer: coarse)" && (options.coarsePointer ?? true),
-    }),
     navigator: options.native ? { virtualKeyboard: keyboard } : {},
-  });
+  };
   const store = createSoftwareKeyboardStore(win as unknown as Window, options.desktop ?? false);
-  const resize = (height: number, width = viewport.width, scale = viewport.scale, time = 0) => {
+  const resize = (height: number, width = viewport.width, scale = viewport.scale) => {
     Object.assign(viewport, { height, width, scale });
-    viewport.dispatchEvent(at(new Event("resize"), time));
-  };
-  // `interactive-widget=resizes-content`: Android resizes the layout viewport too.
-  const resizeLayout = (height: number, width = win.innerWidth, time = 0) => {
-    Object.assign(win, { innerHeight: height, innerWidth: width });
-    resize(height, width, viewport.scale, time);
-  };
-  const gesture = (type: "pointerup" | "focusin", time: number, editable = true) => {
-    const target = { closest: () => (editable ? target : null) };
-    win.dispatchEvent(at(new Event(type), time, target as unknown as Element));
+    viewport.dispatchEvent(new Event("resize"));
   };
   const geometry = (height: number) => {
     keyboard.boundingRect.height = height;
     keyboard.dispatchEvent(new Event("geometrychange"));
   };
-  return { store, viewport, keyboard, win, resize, resizeLayout, gesture, geometry };
+  return { store, viewport, keyboard, win, resize, geometry };
 }
 
 describe("software keyboard detection", () => {
@@ -102,42 +81,6 @@ describe("software keyboard detection", () => {
     unsubscribe();
   });
 
-  it("follows a keyboard that resizes the layout viewport with the visual one", () => {
-    const { store, resizeLayout, gesture } = fixture();
-    const unsubscribe = store.subscribe(() => {});
-    gesture("focusin", 1000);
-    resizeLayout(540, 390, 1300);
-    resizeLayout(540, 390, 1350);
-    expect(store.getSnapshot()).toBe(true);
-    resizeLayout(600, 390, 9000);
-    expect(store.getSnapshot()).toBe(true);
-    resizeLayout(844, 390, 10000);
-    expect(store.getSnapshot()).toBe(false);
-    gesture("pointerup", 20000);
-    resizeLayout(540, 390, 20300);
-    expect(store.getSnapshot()).toBe(true);
-    resizeLayout(390, 540, 30000);
-    expect(store.getSnapshot()).toBe(false);
-    unsubscribe();
-  });
-
-  it.each([
-    ["on a touchscreen laptop, where the mouse is the primary pointer", false, true, 1000],
-    ["after a tap outside an editable element", true, false, 1000],
-    ["on a tablet with a hardware keyboard, long after the composer took focus", true, true, -9000],
-  ])(
-    "treats a shorter layout viewport as a window resize %s",
-    (_, coarsePointer, editable, time) => {
-      const { store, resizeLayout, gesture } = fixture({ coarsePointer });
-      const unsubscribe = store.subscribe(() => {});
-      gesture("pointerup", time, editable);
-      resizeLayout(600, 390, 1250);
-      resizeLayout(600, 390, 1300);
-      expect(store.getSnapshot()).toBe(false);
-      unsubscribe();
-    },
-  );
-
   it("ignores small height changes such as the browser toolbar", () => {
     const { store, resize } = fixture();
     const unsubscribe = store.subscribe(() => {});
@@ -161,9 +104,10 @@ describe("software keyboard detection", () => {
   });
 
   it("does not mistake rotation for an open keyboard", () => {
-    const { store, resizeLayout } = fixture();
+    const { store, resize, win } = fixture();
     const unsubscribe = store.subscribe(() => {});
-    resizeLayout(390, 844);
+    win.innerHeight = 390;
+    resize(390, 844);
     expect(store.getSnapshot()).toBe(false);
     unsubscribe();
   });

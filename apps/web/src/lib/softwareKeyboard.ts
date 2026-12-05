@@ -3,21 +3,11 @@ type VirtualKeyboard = EventTarget & {
   readonly overlaysContent: boolean;
 };
 
-type KeyboardWindow = Pick<
-  Window,
-  | "innerHeight"
-  | "innerWidth"
-  | "matchMedia"
-  | "visualViewport"
-  | "addEventListener"
-  | "removeEventListener"
-> & {
+type KeyboardWindow = Pick<Window, "innerHeight" | "visualViewport"> & {
   readonly navigator: Navigator & { readonly virtualKeyboard?: VirtualKeyboard };
 };
 
 const KEYBOARD_THRESHOLD = 150;
-const KEYBOARD_AFTER_EDITOR_GESTURE_MS = 1000;
-const EDITABLE = 'input, textarea, [contenteditable]:not([contenteditable="false"])';
 
 function viewportSnapshot(viewport: VisualViewport) {
   return {
@@ -27,19 +17,12 @@ function viewportSnapshot(viewport: VisualViewport) {
   };
 }
 
-function layoutSnapshot(win: KeyboardWindow) {
-  return { width: win.innerWidth, height: win.innerHeight };
-}
-
 export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isDesktop: boolean) {
   const listeners = new Set<() => void>();
   let viewportOpen = false;
   const viewport = isDesktop ? undefined : win?.visualViewport;
   const keyboard = isDesktop ? undefined : win?.navigator.virtualKeyboard;
   let previous = viewport ? viewportSnapshot(viewport) : undefined;
-  let previousLayout = win ? layoutSnapshot(win) : undefined;
-  let layoutHeightBeforeKeyboard: number | undefined;
-  let editorGestureAt = Number.NEGATIVE_INFINITY;
 
   const getSnapshot = () => {
     // Chromium can expose the API while withholding geometry outside overlay mode.
@@ -54,20 +37,7 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
     for (const listener of listeners) listener();
   };
 
-  const onEditorGesture = (event: Event) => {
-    const target = event.target;
-    if (target && "closest" in target && (target as Element).closest(EDITABLE)) {
-      editorGestureAt = event.timeStamp;
-    }
-  };
-
-  // A resized layout viewport is also what a resized window looks like, with or without a
-  // hardware keyboard. Only the keyboard follows a tap on, or focus of, an editable element.
-  const expectsSoftwareKeyboard = (win: KeyboardWindow, resizedAt: number) =>
-    win.matchMedia("(pointer: coarse)").matches &&
-    resizedAt - editorGestureAt <= KEYBOARD_AFTER_EDITOR_GESTURE_MS;
-
-  const onViewportResize = (event: Event) => {
+  const onViewportResize = () => {
     if (!viewport || !win) return;
     const current = viewportSnapshot(viewport);
     // Adapted from Ionic's keyboard assist, MIT, Copyright (c) 2015-present Drifty Co.
@@ -75,20 +45,8 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
     const scaledHeightDifference = previous
       ? (previous.height - current.height) * current.scale
       : 0;
-    const layout = layoutSnapshot(win);
-    if (Math.abs(current.height - layout.height / current.scale) <= 1) {
-      // `interactive-widget=resizes-content` makes Android shrink the layout viewport with
-      // the visual one, so the two matching does not by itself mean the keyboard is closed.
-      const from = layoutHeightBeforeKeyboard ?? previousLayout?.height ?? layout.height;
-      if (previousLayout?.width !== layout.width || from - layout.height <= KEYBOARD_THRESHOLD) {
-        layoutHeightBeforeKeyboard = undefined;
-      } else if (
-        layoutHeightBeforeKeyboard === undefined &&
-        expectsSoftwareKeyboard(win, event.timeStamp)
-      ) {
-        layoutHeightBeforeKeyboard = from;
-      }
-      viewportOpen = layoutHeightBeforeKeyboard !== undefined;
+    if (Math.abs(current.height - win.innerHeight / current.scale) <= 1) {
+      viewportOpen = false;
     } else if (
       !viewportOpen &&
       previous?.width === current.width &&
@@ -97,7 +55,6 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
       viewportOpen = true;
     }
     previous = current;
-    previousLayout = layout;
     notify();
   };
 
@@ -106,14 +63,9 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
     if (listeners.size === 0) {
       if (viewport) {
         previous = viewportSnapshot(viewport);
-        previousLayout = layoutSnapshot(win);
-        layoutHeightBeforeKeyboard = undefined;
-        editorGestureAt = Number.NEGATIVE_INFINITY;
         // A composer can mount after the keyboard has already opened.
         viewportOpen = win.innerHeight - previous.height * previous.scale > KEYBOARD_THRESHOLD;
         viewport.addEventListener("resize", onViewportResize);
-        win.addEventListener("pointerup", onEditorGesture, true);
-        win.addEventListener("focusin", onEditorGesture, true);
       }
       keyboard?.addEventListener("geometrychange", notify);
     }
@@ -122,8 +74,6 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
       listeners.delete(listener);
       if (listeners.size === 0) {
         viewport?.removeEventListener("resize", onViewportResize);
-        win.removeEventListener("pointerup", onEditorGesture, true);
-        win.removeEventListener("focusin", onEditorGesture, true);
         keyboard?.removeEventListener("geometrychange", notify);
       }
     };
