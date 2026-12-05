@@ -6,6 +6,7 @@ import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
+import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
 import { readCaller } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -77,9 +78,11 @@ const handlers = {
             (cause) =>
               new OrchestratorMcpFailure({
                 code:
-                  cause.reason === "unsupported" || cause.reason === "unmatched"
-                    ? "invalid_request"
-                    : "orchestration_error",
+                  cause.reason === "unmatched"
+                    ? "task_not_found"
+                    : cause.reason === "unsupported"
+                      ? "invalid_request"
+                      : "orchestration_error",
                 message: cause.message,
               }),
           ),
@@ -151,14 +154,14 @@ const handlers = {
       return yield* service.createThreads(scope, input);
     }),
   ),
-  t3_thread_list: McpToolAccess.reads((input) =>
+  t3_thread_list: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.listThreads(scope, input);
     }),
   ),
-  t3_thread_read: McpToolAccess.reads((input) =>
+  t3_thread_read: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -198,6 +201,43 @@ const handlers = {
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.waitForThread(scope, input);
     }),
+  ),
+  t3_thread_handoff: McpToolAccess.writesThreads(
+    () => [],
+    (input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const handoff = yield* ThreadHandoff.ThreadHandoff;
+        // An agent only asks: the user confirms in the thread and picks the machine.
+        const proposed = yield* handoff
+          .propose(scope, {
+            environmentId: input.environmentId,
+            projectId: input.projectId,
+            continuationPrompt: input.continuationPrompt,
+          })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({
+                  code:
+                    error.reason === "not_found"
+                      ? "thread_not_found"
+                      : error.reason === "refused"
+                        ? "invalid_request"
+                        : "orchestration_error",
+                  message: error.message,
+                }),
+            ),
+          );
+        return {
+          state: "proposed" as const,
+          environmentId: proposed.environmentId ?? null,
+          label: proposed.label ?? null,
+          message: `The user was asked to confirm the move${
+            proposed.label === undefined ? "" : ` to ${proposed.label}`
+          } in a card. End your turn: the thread moves if they accept and stays here if they decline. Do not ask again.`,
+        };
+      }),
   ),
   t3_environment_links: McpToolAccess.reads(() =>
     Effect.gen(function* () {
