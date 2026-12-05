@@ -98,6 +98,7 @@ import {
   ResolveDroppedThreads,
 } from "./composer/attachmentCommands.ts";
 import { importPastedContext, pastedForeignThreads } from "./composer/contextPaste.ts";
+import { formatContextWindowTokens } from "./thread/details/usageLogic.ts";
 import { SnapShotDetails } from "./thread/SnapShotDetails.ts";
 import { THREAD_DRAG_TYPE, threadOfDomKey } from "./sidebar/SidebarRows.ts";
 import { I18n } from "../i18n/I18n.ts";
@@ -5624,16 +5625,6 @@ const SendArrow = <M>(h: Html.H<M>) =>
         "stroke-linejoin": "round",
       }),
     );
-
-/** apps/web's formatContextWindowTokens. */
-const formatContextWindowTokens = (value: number) =>
-  value < 1_000
-    ? `${Math.round(value)}`
-    : value < 10_000
-      ? `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`
-      : value < 999_500
-        ? `${Math.round(value / 1_000)}k`
-        : `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
 
 // The default keybindings and platform are fixed for the page's life; resolve them once.
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
