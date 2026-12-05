@@ -976,6 +976,8 @@ const fakeForge = () => {
   const open: Array<Issue> = [];
   const openPullRequests: Array<PullRequest> = [];
   const asked: Array<Parameters<WorkflowForge["Service"]["issues"]["list"]>[0]> = [];
+  const pullRequestReads: Array<Parameters<WorkflowForge["Service"]["pullRequests"]["read"]>[0]> =
+    [];
   const comments: Array<string> = [];
   const pullRequest = {
     state: "open",
@@ -987,6 +989,7 @@ const fakeForge = () => {
     open,
     openPullRequests,
     asked,
+    pullRequestReads,
     comments,
     pullRequest,
     service: WorkflowForge.of({
@@ -1007,8 +1010,11 @@ const fakeForge = () => {
             };
           }),
         // Only what a wait looks at; the rest of a pull request is the host's business.
-        read: () =>
-          asTheServerReads(() => structuredClone(pullRequest)).pipe(
+        read: (address) =>
+          asTheServerReads(() => {
+            pullRequestReads.push(address);
+            return structuredClone(pullRequest);
+          }).pipe(
             Effect.tap((read) =>
               noteReference(
                 pullRequestReferenceOf(
@@ -2448,6 +2454,94 @@ it.effect("a wait on a pull request ends when its checks have, and says how", ()
           [{ kind: "pullRequest", steps: ["checks"], state: "open" }],
         );
       }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a pull request wait that times out or is cancelled forgets its looks", () =>
+  Effect.gen(function* () {
+    const waitPr = workflow(
+      "wait-pr",
+      {
+        version: 1,
+        payload: Schema.Struct({
+          url: Schema.String,
+          timeout: Schema.Literals(["20 seconds", "1 hour"]),
+        }),
+        returns: Schema.String,
+      },
+      Effect.fn(function* (payload) {
+        const standing = yield* pullRequests.wait(
+          "checks",
+          { project: PROJECT, url: payload.url },
+          { until: "checks", timeout: payload.timeout },
+        );
+        return Option.match(standing, { onNone: () => "gave up", onSome: (at) => at.checks });
+      }),
+    );
+    const captured = new Map<string, WorkflowStore.WaitRow>();
+    let replay: WorkflowStore.WaitRow | undefined;
+    // Lists an ended wait's row once more: read again only if its look was forgotten.
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          watches: Effect.map(real.watches, (rows) => {
+            for (const row of rows) captured.set(row.run_id, row);
+            if (replay === undefined) return rows;
+            const injected = replay;
+            replay = undefined;
+            return [...rows, injected];
+          }),
+        }),
+      ),
+    );
+    const { boot, forge, clock } = yield* harness(store);
+    forge.pullRequest.checks = [];
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const looked = (key: string, timeout: "20 seconds" | "1 hour") =>
+          Effect.gen(function* () {
+            yield* clock.open;
+            const { runId } = yield* workflows.start(
+              "wait-pr",
+              { url: forge.pullRequest.url, timeout },
+              { idempotencyKey: key },
+            );
+            yield* workflows.waitFor(runId, status("waiting"));
+            yield* clock.close;
+            yield* TestClock.adjust(0);
+            yield* workflows.sweep;
+            return { runId, row: captured.get(runId)! };
+          });
+        const readsAgain = (row: WorkflowStore.WaitRow) =>
+          Effect.gen(function* () {
+            yield* workflows.sweep;
+            const before = forge.pullRequestReads.length;
+            replay = row;
+            yield* workflows.sweep;
+            return forge.pullRequestReads.length > before;
+          });
+
+        const timedOut = yield* looked("timeout", "20 seconds");
+        yield* TestClock.adjust("21 seconds");
+        yield* workflows.sweep;
+        yield* clock.open;
+        assert.equal(
+          (yield* workflows.waitFor(timedOut.runId, status("completed"))).result,
+          "gave up",
+        );
+        yield* clock.close;
+        yield* TestClock.adjust(0);
+        assert.isTrue(yield* readsAgain(timedOut.row));
+
+        const cancelled = yield* looked("cancel", "1 hour");
+        yield* workflows.cancel(cancelled.runId, "not needed");
+        assert.isTrue(yield* readsAgain(cancelled.row));
+      }).pipe(Effect.ensuring(clock.open)),
+      [waitPr],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

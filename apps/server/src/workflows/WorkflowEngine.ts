@@ -632,10 +632,16 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }
   }).pipe(openedPoll.withPermits(1), Effect.withSpan("Workflows.fireOpened"));
 
-  const noChecksSince = new Map<string, number>();
+  // Per-wait look state, dropped once the wait is no longer open (settled, timed out, cancelled).
+  const pullRequestWatches = new Map<
+    string,
+    { lookedAt: number; noChecksSince: number | undefined }
+  >();
+  const watchPoll = yield* Semaphore.make(1);
   /** End each wait on a pull request that has got where the wait wanted it. */
   const fireWatches = Effect.gen(function* () {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const open = new Set<string>();
     for (const wait of yield* store.watches) {
       const watched = WorkflowStore.jsonValue(wait.watch_json ?? "null");
       // An agent's turn is watched by a fiber of its own, started again here after a reload.
@@ -644,9 +650,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         continue;
       }
       const id = `watch:${wait.run_id}/${wait.name}`;
-      const last = lookedAt.get(id);
-      if (last !== undefined && now - last < Duration.toMillis(LOOK_EVERY)) continue;
-      lookedAt.set(id, now);
+      open.add(id);
+      const state = pullRequestWatches.get(id);
+      if (state !== undefined && now - state.lookedAt < Duration.toMillis(LOOK_EVERY)) continue;
+      const current = state ?? { lookedAt: now, noChecksSince: undefined };
+      current.lookedAt = now;
+      pullRequestWatches.set(id, current);
       const watch = watched as unknown as PullRequestWatch;
       yield* forge.pullRequests.read(watch.pullRequest as PullRequestAddress).pipe(
         // Each look keeps where the pull request stands on the wait's own step.
@@ -656,14 +665,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             const standing = standingOf(detail);
             // How long the host has listed no checks, not how long the wait is open: a push can
             // clear the list for a moment in the middle of a long wait.
-            if (standing.checks !== "none") noChecksSince.delete(id);
-            else if (!noChecksSince.has(id)) noChecksSince.set(id, now);
-            const without = now - (noChecksSince.get(id) ?? now);
+            if (standing.checks !== "none") current.noChecksSince = undefined;
+            else if (current.noChecksSince === undefined) current.noChecksSince = now;
+            const without = now - (current.noChecksSince ?? now);
             if (!isSettled(watch.until, standing, without)) return;
             const woke = { expired: false, value: standing };
             if (!(yield* store.waitSignalled(wait.run_id, wait.name, woke))) return;
-            lookedAt.delete(id);
-            noChecksSince.delete(id);
+            pullRequestWatches.delete(id);
             yield* wake(wait, woke);
           }),
         ),
@@ -673,7 +681,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         ),
       );
     }
-  }).pipe(Effect.withSpan("Workflows.fireWatches"));
+    for (const id of pullRequestWatches.keys()) {
+      if (!open.has(id)) pullRequestWatches.delete(id);
+    }
+  }).pipe(watchPoll.withPermits(1), Effect.withSpan("Workflows.fireWatches"));
 
   const hooks = yield* Effect.forEach(
     latestDefinitions.flatMap((definition) =>
