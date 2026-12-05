@@ -140,6 +140,15 @@ export function usagePriceRowsChanged(
   });
 }
 
+/** A typed price, or null when it is not a non-negative number or rounds a positive one to 0. */
+function readPrice(raw: string): number | null {
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) return null;
+  if (value === 0 && /[1-9]/.test(raw.split(/e/i)[0] ?? "")) return null;
+  return value;
+}
+
 const hasRates = (row: UsagePriceRow) =>
   USAGE_PRICE_FIELDS.some((field) => row[field.key].trim() !== "");
 
@@ -151,14 +160,7 @@ function priceProblem(row: UsagePriceRow, target: string, resolve: M) {
       if (field.optional) continue;
       return resolve(msg`${{ field: resolve(field.label) }} is required on ${{ target }}.`);
     }
-    const value = Number(raw);
-    if (
-      !/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw) ||
-      !Number.isFinite(value) ||
-      value < 0
-    ) {
-      return resolve(msg("Use non-negative numbers for prices."));
-    }
+    if (readPrice(raw) === null) return resolve(msg("Use non-negative numbers for prices."));
   }
   return null;
 }
@@ -172,9 +174,8 @@ export function parseUsagePrice(row: UsagePriceRow): UsageModelPriceOverride | n
       if (field.optional) continue;
       return null;
     }
-    if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
-    const value = Number(raw);
-    if (!Number.isFinite(value) || value < 0) return null;
+    const value = readPrice(raw);
+    if (value === null) return null;
     rates[field.key] = value;
   }
   if (
