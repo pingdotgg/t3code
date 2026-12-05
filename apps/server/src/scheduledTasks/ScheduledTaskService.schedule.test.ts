@@ -40,7 +40,8 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
     const thread = yield* Ref.make<{
       readonly runs: ReadonlyArray<OrchestrationV2Run>;
       readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
-    }>({ runs: [activeRun], messages: [] });
+      readonly providerThreads: ReadonlyArray<never>;
+    }>({ runs: [activeRun], messages: [], providerThreads: [] });
     const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const sql = yield* SqlClient.SqlClient;
     const outcomeDuringLookup = yield* Ref.make(false);
@@ -87,7 +88,11 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
                 run,
                 message,
               } as ThreadManagementService.ThreadManagementSendResult,
-              { runs: [...current.runs, run], messages: [...current.messages, message] },
+              {
+                ...current,
+                runs: [...current.runs, run],
+                messages: [...current.messages, message],
+              },
             ];
           }),
         getThreadRecords: (_id, fields) =>
