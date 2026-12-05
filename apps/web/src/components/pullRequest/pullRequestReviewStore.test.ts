@@ -14,7 +14,7 @@ function comment(id: string, body = id): PendingReviewComment {
 
 describe("pull request review drafts", () => {
   beforeEach(() => {
-    usePullRequestReviewStore.setState({ drafts: {}, summaries: {} });
+    usePullRequestReviewStore.setState({ drafts: {}, summaries: {}, commentBodies: {} });
   });
 
   it("removes only the line comments included in a submitted snapshot", () => {
@@ -64,8 +64,19 @@ describe("pull request review drafts", () => {
     expect(usePullRequestReviewStore.getState().summaries["review-a"]).toBe("Revised body");
   });
 
+  it("does not clear a comment revised while posting is in flight", () => {
+    const store = usePullRequestReviewStore.getState();
+    store.setCommentBody("review-a", "Posted comment");
+    store.setCommentBody("review-a", "Revised comment");
+    store.clearCommentBody("review-a", "Posted comment");
+    expect(usePullRequestReviewStore.getState().commentBodies["review-a"]).toBe("Revised comment");
+
+    store.clearCommentBody("review-a", "Revised comment");
+    expect(usePullRequestReviewStore.getState().commentBodies["review-a"]).toBeUndefined();
+  });
+
   // regression: #42078 line comments and the summary were lost when the window reloaded
-  it("keeps unsubmitted line comments and the summary across a reload", async () => {
+  it("keeps unsubmitted line comments, the summary and a comment across a reload", async () => {
     vi.stubGlobal("localStorage", createMemoryStorage());
     vi.useFakeTimers();
     vi.resetModules();
@@ -73,6 +84,7 @@ describe("pull request review drafts", () => {
       const before = await import("./pullRequestReviewStore");
       before.usePullRequestReviewStore.getState().addComment("review-a", comment("drafted"));
       before.usePullRequestReviewStore.getState().setSummary("review-a", "Drafted summary");
+      before.usePullRequestReviewStore.getState().setCommentBody("review-a", "Drafted comment");
       await vi.runAllTimersAsync();
 
       vi.resetModules();
@@ -84,6 +96,9 @@ describe("pull request review drafts", () => {
       ]);
       expect(after.usePullRequestReviewStore.getState().summaries["review-a"]).toBe(
         "Drafted summary",
+      );
+      expect(after.usePullRequestReviewStore.getState().commentBodies["review-a"]).toBe(
+        "Drafted comment",
       );
     } finally {
       vi.useRealTimers();
