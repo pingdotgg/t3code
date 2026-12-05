@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/thread-row-layout";
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import type { ReactNode } from "react";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
@@ -63,6 +64,24 @@ const PROVIDER_ROW_LAYOUT = {
 };
 const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
+// apps/mobile's top-line trailing slot: centered on its line, not hung from the line's top.
+const TITLE_TRAILING_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 6,
+  minHeight: TITLE_LINE_HEIGHT,
+  // apps/mobile's 17 pt label line sits 1 pt above the title line's center.
+  paddingBottom: 2,
+};
+const METADATA_TRAILING_LAYOUT = {
+  ...TITLE_TRAILING_LAYOUT,
+  minHeight: METADATA_LINE_HEIGHT,
+  paddingBottom: 0,
+};
+// UIKit puts a tall line's extra leading above its text and apps/mobile splits it, so the title
+// drew 2 pt lower than there. The margins cancel, so the row keeps its height.
+const TITLE_TEXT_LAYOUT =
+  Platform.OS === "ios" ? ({ marginTop: -2, marginBottom: 2 } as const) : undefined;
 const FLEX_GROW_LAYOUT = { flex: 1 } as const;
 const FLEX_SHRINK_LAYOUT = { flexShrink: 1 } as const;
 const FLEX_NONE_LAYOUT = { flexShrink: 0 } as const;
@@ -75,6 +94,8 @@ export interface ThreadRowPrDisplay {
 }
 
 export interface ThreadRowItemContent {
+  /** The row's text colors on its surface; the screen's when absent. */
+  readonly tone?: { readonly foreground: string; readonly tertiary: string; readonly time: string };
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly titleDimmed?: boolean;
@@ -116,6 +137,8 @@ export function renderThreadRowToken(
   theme: Theme,
 ): ReactNode {
   const recede = content.recede === true;
+  const foreground = content.tone?.foreground ?? theme.foreground;
+  const tertiary = content.tone?.tertiary ?? theme.tertiary;
   const opacity = recede ? 0.55 : 1;
   const dimStyle = recede ? { opacity: 0.55 } : undefined;
 
@@ -126,9 +149,10 @@ export function renderThreadRowToken(
           fontSize={16}
           lineHeight={TITLE_LINE_HEIGHT}
           fontWeight={recede ? "regular" : "medium"}
-          color={theme.foreground}
+          color={foreground}
           numberOfLines={token.form === "truncate" ? 1 : 2}
           ellipsizeMode="tail"
+          {...(TITLE_TEXT_LAYOUT === undefined ? {} : { layout: TITLE_TEXT_LAYOUT })}
           style={content.titleDimmed || recede ? { opacity: 0.55 } : undefined}
         >
           {content.title}
@@ -155,7 +179,7 @@ export function renderThreadRowToken(
         <Text
           fontSize={13}
           lineHeight={METADATA_LINE_HEIGHT}
-          color={theme.tertiary}
+          color={tertiary}
           numberOfLines={1}
           ellipsizeMode="tail"
           style={dimStyle}
@@ -169,15 +193,15 @@ export function renderThreadRowToken(
         ? MACHINE_SYMBOLS[content.environmentMachine]
         : "desktopcomputer";
       if (token.form === "compact") {
-        return <Icon name={iconName} size={13} color={theme.tertiary} opacity={opacity} />;
+        return <Icon name={iconName} size={13} color={tertiary} opacity={opacity} />;
       }
       return (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name={iconName} size={13} color={theme.tertiary} opacity={opacity} />
+          <Icon name={iconName} size={13} color={tertiary} opacity={opacity} />
           <Text
             fontSize={13}
             lineHeight={METADATA_LINE_HEIGHT}
-            color={theme.tertiary}
+            color={tertiary}
             numberOfLines={1}
             ellipsizeMode="tail"
             layout={FLEX_SHRINK_LAYOUT}
@@ -191,17 +215,15 @@ export function renderThreadRowToken(
     case "branch": {
       if (!content.branch) return null;
       if (token.form === "compact") {
-        return (
-          <Icon name="arrow.triangle.branch" size={12} color={theme.tertiary} opacity={opacity} />
-        );
+        return <Icon name="arrow.triangle.branch" size={12} color={tertiary} opacity={opacity} />;
       }
       return (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name="arrow.triangle.branch" size={12} color={theme.tertiary} opacity={opacity} />
+          <Icon name="arrow.triangle.branch" size={12} color={tertiary} opacity={opacity} />
           <Text
             fontSize={13}
             lineHeight={METADATA_LINE_HEIGHT}
-            color={theme.tertiary}
+            color={tertiary}
             numberOfLines={1}
             ellipsizeMode="tail"
             layout={FLEX_SHRINK_LAYOUT}
@@ -234,16 +256,11 @@ export function renderThreadRowToken(
           : `${issues[0]?.displayKey ?? ""} +${issues.length - 1}`;
       return (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon
-            name="smallcircle.filled.circle"
-            size={12}
-            color={theme.tertiary}
-            opacity={opacity}
-          />
+          <Icon name="smallcircle.filled.circle" size={12} color={tertiary} opacity={opacity} />
           <Text
             fontSize={13}
             lineHeight={METADATA_LINE_HEIGHT}
-            color={theme.tertiary}
+            color={tertiary}
             numberOfLines={1}
             ellipsizeMode="tail"
             layout={FLEX_SHRINK_LAYOUT}
@@ -277,7 +294,7 @@ export function renderThreadRowToken(
           {nameLabel === null ? null : (
             <Text
               fontSize={12}
-              color={theme.tertiary}
+              color={tertiary}
               numberOfLines={1}
               ellipsizeMode="tail"
               layout={PROVIDER_NAME_LAYOUT}
@@ -293,13 +310,8 @@ export function renderThreadRowToken(
       if (content.subagents <= 0) return null;
       return (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name="person.2" size={12} color={theme.tertiary} opacity={opacity} />
-          <Text
-            fontSize={13}
-            lineHeight={METADATA_LINE_HEIGHT}
-            color={theme.tertiary}
-            style={dimStyle}
-          >
+          <Icon name="person.2" size={12} color={tertiary} opacity={opacity} />
+          <Text fontSize={13} lineHeight={METADATA_LINE_HEIGHT} color={tertiary} style={dimStyle}>
             {String(content.subagents)}
           </Text>
         </View>
@@ -310,7 +322,7 @@ export function renderThreadRowToken(
         <Text
           fontSize={13}
           lineHeight={METADATA_LINE_HEIGHT}
-          color={theme.tertiary}
+          color={content.tone?.time ?? theme.tertiary}
           numberOfLines={1}
           style={dimStyle}
         >
@@ -427,7 +439,7 @@ export function ThreadRowLines(props: {
                 renderItems(shown)
               )}
               {line === "top" && (props.topTrailing || trailing) ? (
-                <View layout={INLINE_ROW_LAYOUT}>
+                <View layout={isTitleLine ? TITLE_TRAILING_LAYOUT : METADATA_TRAILING_LAYOUT}>
                   {props.topTrailing}
                   {trailing}
                 </View>
