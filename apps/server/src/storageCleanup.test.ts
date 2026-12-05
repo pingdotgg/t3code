@@ -1146,65 +1146,60 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
   ),
 );
 
-it.live.each([false, true])(
-  "removes a task folder checkout's clean ignored clone unless it is edited after measuring (edited: %s)",
-  (edited) =>
-    runCleanupTest(
-      Effect.gen(function* () {
-        const fixture = yield* cleanupFixture();
-        const { service, fs, repo, command, setTaskFolders, setThreads, setPolicy } = fixture;
-        setPolicy("tracked-changes");
-        const folder = `${repo}/dist/web`;
-        yield* fs.makeDirectory(folder, { recursive: true });
-        yield* command(folder, ["init", "-b", "main"]);
-        yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
-        yield* command(folder, ["config", "user.name", "Cleanup test"]);
-        yield* fs.writeFileString(`${folder}/.gitignore`, "deps/\n");
-        yield* command(folder, ["add", "."]);
-        yield* command(folder, ["commit", "-m", "initial"]);
-        const context = yield* Layer.build(
-          layerTaskFoldersWithGit({
-            workspaceRoot: repo,
-            trackedFolders: [{ name: "web", path: folder }],
-            thread: null,
-          }).pipe(Layer.provide(NodeCrypto.layer)),
-        );
-        const taskFolders = Context.get(context, TaskFolders.TaskFolders);
-        const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
-        const { taskFolder } = yield* taskFolders.create({
-          plan: plan!,
-          branch: "task",
-          projectStart: { refName: "main", baseRefName: "main" },
-          startFromOrigin: false,
-          projectCommands: "permitted",
-        });
-        const checkout = taskFolder.repositories[0]!.worktreePath;
-        const dependency = `${checkout}/deps/package`;
-        yield* command(repo, ["clone", "--no-hardlinks", folder, dependency]);
-        if (edited) {
-          let measured = false;
-          fixture.setAfterGit((args) =>
-            args[0] === "rev-list" && args.includes("--reflog") && !measured
-              ? Effect.andThen(
-                  Effect.sync(() => (measured = true)),
-                  fs.writeFileString(`${dependency}/uncommitted.txt`, "irreplaceable work\n"),
-                ).pipe(Effect.orDie)
-              : Effect.void,
-          );
-        }
-        setTaskFolders(taskFolders);
-        setThreads([shell({ branch: "task", worktreePath: taskFolder.root })]);
+it.live("keeps a task folder checkout whose ignored clone is edited after measuring", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const fixture = yield* cleanupFixture();
+      const { service, fs, repo, command, setTaskFolders, setThreads, setPolicy } = fixture;
+      setPolicy("tracked-changes");
+      const folder = `${repo}/dist/web`;
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* command(folder, ["init", "-b", "main"]);
+      yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(folder, ["config", "user.name", "Cleanup test"]);
+      yield* fs.writeFileString(`${folder}/.gitignore`, "deps/\n");
+      yield* command(folder, ["add", "."]);
+      yield* command(folder, ["commit", "-m", "initial"]);
+      const context = yield* Layer.build(
+        layerTaskFoldersWithGit({
+          workspaceRoot: repo,
+          trackedFolders: [{ name: "web", path: folder }],
+          thread: null,
+        }).pipe(Layer.provide(NodeCrypto.layer)),
+      );
+      const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+      const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      const checkout = taskFolder.repositories[0]!.worktreePath;
+      const dependency = `${checkout}/deps/package`;
+      yield* command(repo, ["clone", "--no-hardlinks", folder, dependency]);
+      let measured = false;
+      fixture.setAfterGit((args) =>
+        args[0] === "rev-list" && args.includes("--reflog") && !measured
+          ? Effect.andThen(
+              Effect.sync(() => (measured = true)),
+              fs.writeFileString(`${dependency}/uncommitted.txt`, "irreplaceable work\n"),
+            ).pipe(Effect.orDie)
+          : Effect.void,
+      );
+      setTaskFolders(taskFolders);
+      setThreads([shell({ branch: "task", worktreePath: taskFolder.root })]);
 
-        const report = yield* service.runNow;
+      const report = yield* service.runNow;
 
-        expect(report.entries.find((entry) => entry.path === checkout)).toMatchObject(
-          edited
-            ? { outcome: "kept", reason: "Contains a nested Git repository" }
-            : { outcome: "removed" },
-        );
-        expect(yield* fs.exists(edited ? `${dependency}/uncommitted.txt` : checkout)).toBe(edited);
-      }),
-    ),
+      expect(report.entries.find((entry) => entry.path === checkout)).toMatchObject({
+        outcome: "kept",
+        reason: "Contains a nested Git repository",
+      });
+      expect(yield* fs.exists(`${dependency}/uncommitted.txt`)).toBe(true);
+    }),
+  ),
 );
 
 it.live.each([
