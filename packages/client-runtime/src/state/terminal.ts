@@ -38,6 +38,11 @@ interface TerminalMetadataFeed {
   readonly snapshotId: string | symbol;
 }
 
+interface CachedTerminalBuffer {
+  readonly buffer: TerminalBufferState;
+  readonly attachSignature: string | undefined;
+}
+
 export function createTerminalEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
@@ -59,18 +64,44 @@ export function createTerminalEnvironmentAtoms<R, E>(
   }) => JSON.stringify([environmentId, input.threadId, input.terminalId ?? null]);
   const lifecycleConcurrency = { mode: "serial" as const, key: terminalThreadKey };
   const MAX_CACHED_TERMINAL_BUFFERS = 64;
-  const cachedBuffers = new Map<string, TerminalBufferState>();
-  const readCachedBuffer = (key: string): TerminalBufferState | undefined => {
+  const cachedBuffers = new Map<string, CachedTerminalBuffer>();
+  const attachLaunchSignature = (
+    input: EnvironmentRpcInput<typeof WS_METHODS.terminalAttach>,
+  ): string => {
+    const envEntries =
+      input.env === undefined
+        ? undefined
+        : Object.entries(input.env).sort(([left], [right]) =>
+            left < right ? -1 : left > right ? 1 : 0,
+          );
+    return JSON.stringify({
+      cwd: input.cwd,
+      worktreePath: input.worktreePath,
+      env: envEntries && envEntries.length > 0 ? envEntries : undefined,
+      providerInstanceId: input.providerInstanceId,
+      stopOnSettle: input.stopOnSettle,
+      restartIfNotRunning: input.restartIfNotRunning,
+    });
+  };
+  const readCachedBuffer = (key: string): CachedTerminalBuffer | undefined => {
     const cached = cachedBuffers.get(key);
     if (!cached) return undefined;
     cachedBuffers.delete(key);
     cachedBuffers.set(key, cached);
     return cached;
   };
-  const writeCachedBuffer = (key: string, buffer: TerminalBufferState) => {
+  const writeCachedBuffer = (
+    key: string,
+    buffer: TerminalBufferState,
+    attachSignature?: string,
+  ) => {
+    const existingSignature = cachedBuffers.get(key)?.attachSignature;
     cachedBuffers.delete(key);
     if (buffer.version === 0 || buffer.status === "closed") return;
-    cachedBuffers.set(key, buffer);
+    cachedBuffers.set(key, {
+      buffer,
+      attachSignature: attachSignature ?? existingSignature,
+    });
     if (cachedBuffers.size > MAX_CACHED_TERMINAL_BUFFERS) {
       const oldest = cachedBuffers.keys().next().value;
       if (oldest !== undefined) cachedBuffers.delete(oldest);
@@ -110,7 +141,7 @@ export function createTerminalEnvironmentAtoms<R, E>(
         environmentId: EnvironmentId,
       ) => {
         const cacheKey = terminalSessionKey({ environmentId, input });
-        const cached = readCachedBuffer(cacheKey);
+        const cached = readCachedBuffer(cacheKey)?.buffer;
         const resumable =
           cached !== undefined && cached.version > 0 && cached.status !== "closed"
             ? cached
@@ -146,15 +177,25 @@ export function createTerminalEnvironmentAtoms<R, E>(
         environmentId: EnvironmentId,
       ) => {
         const cacheKey = terminalSessionKey({ environmentId, input });
+        const launchSignature = attachLaunchSignature(input);
         const cached = readCachedBuffer(cacheKey);
         const resumable =
-          cached !== undefined && cached.version > 0 && cached.status !== "closed"
-            ? cached
+          cached !== undefined && cached.buffer.version > 0 && cached.buffer.status !== "closed"
+            ? cached.buffer
             : undefined;
         let latest = resumable ?? nextTerminalAttachSeedState();
-        // Retry an unanswered first attach unchanged so it can still open the shell;
-        // re-attaching a previously live cached session resumes so a shell closed while hidden does not respawn.
-        let replied = resumable !== undefined;
+        // Retry an unanswered first attach unchanged so it can still open or configure the shell;
+        // only resume a prior matching attachment so fresh launches keep restartIfNotRunning and stopOnSettle.
+        let replied =
+          resumable !== undefined &&
+          cached !== undefined &&
+          cached.attachSignature !== undefined &&
+          cached.attachSignature === launchSignature &&
+          !(
+            input.restartIfNotRunning === true &&
+            resumable.status !== "running" &&
+            resumable.status !== "starting"
+          );
         const scanned = subscribeDynamic(WS_METHODS.terminalAttach, () =>
           Effect.sync(() => ({
             ...input,
@@ -174,7 +215,7 @@ export function createTerminalEnvironmentAtoms<R, E>(
             (current, event) => {
               const next = applyTerminalAttachStreamEvent(current, event);
               latest = next;
-              writeCachedBuffer(cacheKey, next);
+              writeCachedBuffer(cacheKey, next, launchSignature);
               return next;
             },
           ),
@@ -440,6 +481,10 @@ export function createTerminalSession(
           cols: input.cols,
           rows: input.rows,
           ...(input.env ? { env: input.env } : {}),
+          ...(input.providerInstanceId !== undefined
+            ? { providerInstanceId: input.providerInstanceId }
+            : {}),
+          ...(input.stopOnSettle !== undefined ? { stopOnSettle: input.stopOnSettle } : {}),
         },
       });
       return result._tag === "Success";
