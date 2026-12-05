@@ -128,6 +128,22 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect("draws the approval actions as real buttons, not text links (#47713)", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, { ...base, row: approval });
+      s.expect(HtmlLocator.role("button", { name: "Approve" }))
+        .toHaveAttribute("data-slot", "button")
+        .expect(HtmlLocator.role("button", { name: "Decline" }))
+        .toHaveAttribute("data-slot", "button")
+        .expect(HtmlLocator.role("button", { name: "More approval options" }))
+        .toHaveAttribute("data-slot", "button")
+        .expect(HtmlLocator.role("button", { name: "More approval options" }))
+        .toHaveText("")
+        .expect(Locator.text("·"))
+        .toBeAbsent();
+    }),
+  );
+
   it.effect("names the reset time of a usage limit", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimelineRow, {

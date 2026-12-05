@@ -2422,81 +2422,78 @@ function renderApproval(
                 ...(props.readOnly
                   ? []
                   : [
-                      h.span
-                        .key("dot")
-                        .attr("aria-hidden", "true")
-                        .class("text-muted-foreground")
-                        .children("·"),
-                      ...primary.map((option) =>
-                        InlineButton(h, {
-                          tone: option.decision === "accept" ? "default" : "muted",
-                          disabled: !canAnswer,
-                          onPress: decide(option.decision),
-                        })
-                          .key(option.decision)
-                          .attr("title", option.warning ?? undefined)
-                          .attr("aria-description", option.warning ?? undefined)
-                          .children(
-                            option.warning !== null && LucideIcon(h, TriangleAlert, { size: 12 }),
-                            h.span.class("whitespace-normal").children(option.label),
+                      h.div
+                        .key("actions")
+                        .class("flex flex-wrap items-center gap-2")
+                        .children(
+                          ...primary.map((option) =>
+                            Button(h, {
+                              size: "sm-multiline",
+                              variant: option.decision === "accept" ? "default" : "outline",
+                              disabled: !canAnswer,
+                              onPress: decide(option.decision),
+                            })
+                              .key(option.decision)
+                              .attr("title", option.warning ?? undefined)
+                              .attr("aria-description", option.warning ?? undefined)
+                              .children(
+                                option.warning !== null &&
+                                  LucideIcon(h, TriangleAlert, { size: 12 }),
+                                h.span.children(option.label),
+                              ),
                           ),
-                      ),
-                      more.length > 0 &&
-                        Menu.Root(h, {
-                          key: "more-approval-options",
-                          props: {
-                            open: model.approvalMenuOpen,
-                            items: more.map((option) => ({
-                              value: option.decision,
-                              label: option.label,
-                            })),
-                            side: "top",
-                            align: "end",
-                          },
-                          onEmit: Menu.events(h, {
-                            onOpen: () => TimelineRowMessage.OpenedApprovalMenu(),
-                            onClose: () => TimelineRowMessage.DismissedApprovalMenu(),
-                            onPick: (value) =>
-                              isApprovalDecision(value)
-                                ? TimelineRowMessage.PressedApproval({
-                                    requestId: row.requestId,
-                                    decision: value,
+                          more.length > 0 &&
+                            Menu.Root(h, {
+                              key: "more-approval-options",
+                              props: {
+                                open: model.approvalMenuOpen,
+                                items: more.map((option) => ({
+                                  value: option.decision,
+                                  label: option.label,
+                                })),
+                                side: "top",
+                                align: "end",
+                              },
+                              onEmit: Menu.events(h, {
+                                onOpen: () => TimelineRowMessage.OpenedApprovalMenu(),
+                                onClose: () => TimelineRowMessage.DismissedApprovalMenu(),
+                                onPick: (value) =>
+                                  isApprovalDecision(value)
+                                    ? TimelineRowMessage.PressedApproval({
+                                        requestId: row.requestId,
+                                        decision: value,
+                                      })
+                                    : undefined,
+                              }),
+                              view: (menu) =>
+                                h.span.class("contents").children(
+                                  Button(h, {
+                                    size: "icon-sm",
+                                    variant: "outline",
+                                    disabled: !canAnswer,
+                                    element: menu.trigger({ element: h.button }),
                                   })
-                                : undefined,
-                          }),
-                          view: (menu) =>
-                            h.span.class("contents").children(
-                              PlainButton(h, {
-                                props: { disabled: !canAnswer },
-                                element: menu.trigger({ element: h.button }),
-                              })
-                                .class(inlineButtonClass({ tone: "muted" }))
-                                .attr("aria-label", m(msg("More approval options")))
-                                .children(
-                                  m(
-                                    msg({
-                                      context: "button that opens more approval options",
-                                    })`More`,
+                                    .attr("aria-label", m(msg("More approval options")))
+                                    .children(LucideIcon(h, Ellipsis, { size: 16 })),
+                                  Menu.Popup(h, menu, { width: "content" }).children(
+                                    more.map((option) =>
+                                      Menu.Item(h, menu, { value: option.decision })
+                                        .key(option.decision)
+                                        .attr("title", option.warning ?? undefined)
+                                        .children(
+                                          option.warning !== null &&
+                                            h.span
+                                              .class("text-warning")
+                                              .children(LucideIcon(h, TriangleAlert, { size: 12 })),
+                                          h.span
+                                            .class("min-w-0 whitespace-normal wrap-break-word")
+                                            .children(option.label),
+                                        ),
+                                    ),
                                   ),
                                 ),
-                              Menu.Popup(h, menu, { width: "content" }).children(
-                                more.map((option) =>
-                                  Menu.Item(h, menu, { value: option.decision })
-                                    .key(option.decision)
-                                    .attr("title", option.warning ?? undefined)
-                                    .children(
-                                      option.warning !== null &&
-                                        h.span
-                                          .class("text-warning")
-                                          .children(LucideIcon(h, TriangleAlert, { size: 12 })),
-                                      h.span
-                                        .class("min-w-0 whitespace-normal wrap-break-word")
-                                        .children(option.label),
-                                    ),
-                                ),
-                              ),
-                            ),
-                        }),
+                            }),
+                        ),
                     ]),
               ]
             : [
