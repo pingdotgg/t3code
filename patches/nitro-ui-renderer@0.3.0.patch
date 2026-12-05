@@ -2262,6 +2262,27 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..7095b73d02e559e20b410ce98d49fc0b
      }
    }
  
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt
+index af9c2606c0fcecf35d4631ece96585a928b5faf7..47626001c40d9ba8781a287f669b7d5c2b6e8f9f 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt
+@@ -30,12 +30,14 @@ private constructor(
+     if (isSplashScreenHeld) return true
+     val view = controller.rootState.view
+     if (view.isAttachedToWindow == false || view.isLaidOut == false) return true
+-    return hasPendingLayout(view)
++    // A layout request the window will run has reached the root. Setting a frame clears a view's
++    // request but not its descendants', so one below a view without a request never runs, and
++    // waiting for it left a recreated Activity blank.
++    return view.isLayoutRequested || hasPendingLayout(view)
+   }
+ 
+   private fun hasPendingLayout(view: View): Boolean {
+     if (view.visibility == View.GONE) return false
+-    if (view.isLayoutRequested) return true
+     if (view is NitroViewGroup && view.hasPendingLayout) return true
+     if (view is ViewGroup) {
+       for (index in 0 until view.childCount) {
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt b/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
 index d465380c57630e4480d2844a2f46eded33b1f394..db95a4d6bbea3dd1064d7c64dc4de0837de4cbc0 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
