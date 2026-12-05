@@ -31,6 +31,7 @@ import { projectEnvironment } from "../../state/projects";
 import { useNavigationThreadShells, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { compareTimestamps } from "../../lib/time";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
@@ -98,7 +99,9 @@ export function SettingsProjectOverviewRouteScreen() {
   const members =
     group?.members
       .map((entry) => entry.project)
-      .filter((project) => selectedIds === null || selectedIds.has(project.environmentId)) ?? [];
+      .filter((project) =>
+        selectedTargets.some((target) => target.environmentId === project.environmentId),
+      ) ?? [];
   const searchTerm = search.trim().toLocaleLowerCase();
   const visibleGroups = projectGroups
     .filter((projectGroup) =>
@@ -141,9 +144,12 @@ export function SettingsProjectOverviewRouteScreen() {
             ) : (
               <View className="gap-3">
                 {visibleGroups.map((projectGroup) => {
-                  const member = projectGroup.members.find(
-                    ({ project }) => selectedIds === null || selectedIds.has(project.environmentId),
-                  )!.project;
+                  const matchingMembers = projectGroup.members
+                    .map(({ project }) => project)
+                    .filter(
+                      (project) => selectedIds === null || selectedIds.has(project.environmentId),
+                    );
+                  const member = matchingMembers[0]!;
                   const matchingThreads = threadsForProject(projectGroup, threads);
                   const active = matchingThreads.filter(
                     (thread) =>
@@ -153,9 +159,16 @@ export function SettingsProjectOverviewRouteScreen() {
                         (target) => target.environmentId === thread.environmentId,
                       ),
                   ).length;
-                  const environment = environments.find(
-                    (entry) => entry.environmentId === member.environmentId,
-                  );
+                  const environmentLabels = [
+                    ...new Set(
+                      matchingMembers.map(
+                        (project) =>
+                          environments.find(
+                            (entry) => entry.environmentId === project.environmentId,
+                          )?.label ?? gt("Environment"),
+                      ),
+                    ),
+                  ].join(" · ");
                   return (
                     <Pressable
                       key={projectGroup.key}
@@ -184,12 +197,12 @@ export function SettingsProjectOverviewRouteScreen() {
                             <SymbolView
                               name="pin"
                               size={12}
-                              tintColorClassName="text-foreground-muted"
+                              tintColorClassName="accent-foreground-muted"
                             />
                           ) : null}
                         </View>
                         <Text className="text-sm text-foreground-muted" numberOfLines={1}>
-                          {environment?.label ?? gt("Environment")}
+                          {environmentLabels}
                         </Text>
                         {active > 0 ? (
                           <Text className="text-sm text-foreground-muted">
@@ -208,7 +221,7 @@ export function SettingsProjectOverviewRouteScreen() {
                       <SymbolView
                         name="chevron.right"
                         size={14}
-                        tintColorClassName="text-foreground-muted"
+                        tintColorClassName="accent-chevron"
                       />
                     </Pressable>
                   );
@@ -272,9 +285,14 @@ function ProjectOverviewContent(props: {
     .slice(0, 5);
   const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
   const representative = props.members[0]!;
-  const newChatProject = props.members.find((member) =>
-    props.connectedTargets.some((target) => target.environmentId === member.environmentId),
+  const allMembers = props.group.members.map((member) => member.project);
+  const operableEnvironments = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
+  const writableMembers = props.members.filter(
+    (member) =>
+      props.connectedTargets.some((target) => target.environmentId === member.environmentId) &&
+      operableEnvironments.has(member.environmentId),
   );
+  const newChatProject = writableMembers[0];
   const displayName = deriveProjectGroupLabel({
     groupKey: props.group.key,
     representative,
@@ -283,10 +301,8 @@ function ProjectOverviewContent(props: {
   const [draftName, setDraftName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const threads = useThreadShells();
-  const allMembers = props.group.members.map((member) => member.project);
-  const removableEnvironments = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
   const canRemoveGroup = props.members.every((member) =>
-    removableEnvironments.has(member.environmentId),
+    operableEnvironments.has(member.environmentId),
   );
   const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
   const updateProject = useAtomCommand(projectEnvironment.update, {
@@ -307,7 +323,7 @@ function ProjectOverviewContent(props: {
   const canOrganize =
     allMembers.every(
       (member, index) =>
-        memberTargets[index] === undefined || removableEnvironments.has(member.environmentId),
+        memberTargets[index] === undefined || operableEnvironments.has(member.environmentId),
     ) &&
     memberTargets.every(
       (target) =>
@@ -345,7 +361,8 @@ function ProjectOverviewContent(props: {
     setIsOrganizing(false);
   };
   const nextName = (draftName ?? displayName).trim();
-  const canSave = !isSaving && nextName.length > 0 && nextName !== displayName;
+  const canEditName = writableMembers.length > 0;
+  const canSave = canEditName && !isSaving && nextName.length > 0 && nextName !== displayName;
 
   const checkRemovalAccess = (members: readonly EnvironmentProject[]) => {
     const denied = members.find(
@@ -438,10 +455,14 @@ function ProjectOverviewContent(props: {
 
   const saveName = () => {
     if (!canSave) return;
+    const targets = writableMembers.filter((member) =>
+      readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope),
+    );
+    if (targets.length === 0) return;
     setIsSaving(true);
     void (async () => {
       const results = await Promise.all(
-        props.members.map((member) =>
+        targets.map((member) =>
           updateProject({
             environmentId: member.environmentId,
             input: { projectId: member.id, title: nextName },
@@ -459,18 +480,19 @@ function ProjectOverviewContent(props: {
         <Button label={gt("All projects")} tone="secondary" onPress={props.onShowProjects} />
         <Button
           label={gt("New chat")}
-          onPress={() =>
+          onPress={() => {
+            if (!newChatProject) return;
             selectDetail({
               name: "Thread",
               params: {
                 draft: {
                   requestId: uuidv4(),
-                  environmentId: String(newChatProject!.environmentId),
-                  projectId: String(newChatProject!.id),
+                  environmentId: String(newChatProject.environmentId),
+                  projectId: String(newChatProject.id),
                 },
               },
-            })
-          }
+            });
+          }}
           disabled={!newChatProject}
         />
       </View>
@@ -529,7 +551,7 @@ function ProjectOverviewContent(props: {
               onChangeText={setDraftName}
               onSubmitEditing={saveName}
               returnKeyType="done"
-              editable={!isSaving}
+              editable={canEditName && !isSaving}
             />
             {canSave ? (
               <Button
@@ -694,5 +716,5 @@ function threadsForProject(group: ProjectGroup, threads: readonly EnvironmentThr
             project.environmentId === thread.environmentId && project.id === thread.projectId,
         ),
     )
-    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    .sort((left, right) => compareTimestamps(right.updatedAt, left.updatedAt));
 }

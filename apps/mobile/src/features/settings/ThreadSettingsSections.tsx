@@ -37,6 +37,18 @@ import {
 export function SettingsLabsRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const { environments } = useEnvironments();
+  const connected = environments.filter(
+    (environment) => environment.connection.phase === "connected",
+  );
+  const hasSupportedFeature = connected.some((environment) => {
+    const capabilities = environment.serverConfig?.environment.capabilities;
+    return (
+      capabilities?.peerLinks === true ||
+      capabilities?.fastWorktreeCheckout === true ||
+      capabilities?.agentFeedback === true
+    );
+  });
 
   return (
     <SettingsScreen title={gt("Features")}>
@@ -47,25 +59,35 @@ export function SettingsLabsRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        <MachineBetaSection
-          title={gt("Linked environments")}
-          icon="link"
-          capability="peerLinks"
-          setting="linkedEnvironmentsEnabled"
-          description={gt(
-            "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
-          )}
-        />
-        <MachineBetaSection
-          title={gt("Fast worktree checkout")}
-          icon="bolt.circle"
-          capability="fastWorktreeCheckout"
-          setting="fastWorktreeCheckout"
-          description={gt(
-            "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
-          )}
-        />
-        <AgentFeedbackSection />
+        {hasSupportedFeature ? (
+          <>
+            <MachineBetaSection
+              title={gt("Linked environments")}
+              icon="link"
+              capability="peerLinks"
+              setting="linkedEnvironmentsEnabled"
+              description={gt(
+                "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
+              )}
+            />
+            <MachineBetaSection
+              title={gt("Fast worktree checkout")}
+              icon="bolt.circle"
+              capability="fastWorktreeCheckout"
+              setting="fastWorktreeCheckout"
+              description={gt(
+                "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+              )}
+            />
+            <AgentFeedbackSection />
+          </>
+        ) : (
+          <Text className="px-2 text-base text-foreground-muted">
+            {connected.length === 0
+              ? gt("Connect an environment first.")
+              : gt("Unavailable on this environment")}
+          </Text>
+        )}
       </ScrollView>
     </SettingsScreen>
   );

@@ -5,10 +5,12 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 
 export function SettingsAdvancedRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const { availableTargets, selectedTargets } = useSettingsEnvironmentFilter();
 
   return (
     <SettingsScreen title={gt("Advanced")}>
@@ -20,11 +22,17 @@ export function SettingsAdvancedRouteScreen() {
       >
         <SettingsSection>
           <SettingsRow icon="stethoscope" label={gt("Diagnostics")} target="SettingsDiagnostics" />
-          <SettingsRow icon="flask" label={gt("Features")} target="SettingsLabs" />
+          <SettingsRow
+            icon="flask"
+            label={gt("Features")}
+            target="SettingsLabs"
+            disabled={availableTargets.length === 0}
+          />
           <SettingsRow
             icon="arrow.clockwise"
             label={gt("Maintenance")}
             target="SettingsEnvironmentMaintenance"
+            disabled={selectedTargets.length === 0}
           />
         </SettingsSection>
       </ScreenScrollView>

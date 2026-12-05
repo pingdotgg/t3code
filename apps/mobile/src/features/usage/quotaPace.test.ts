@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   antigravityQuotaWindow,
   isAntigravitySource,
+  QUOTA_CLOCK_SKEW_MS,
   quotaReadingOutdated,
   quotaReserve,
   quotaSourceRefreshFailed,
@@ -46,6 +47,55 @@ describe("quotaReserve", () => {
         false,
       ),
     ).toBeNull();
+    expect(
+      quotaReserve({ ...window, windowDurationMins: Number.NaN }, checkedAt, now, false),
+    ).toBeNull();
+    expect(
+      quotaReserve(
+        { ...window, windowDurationMins: Number.POSITIVE_INFINITY },
+        checkedAt,
+        now,
+        false,
+      ),
+    ).toBeNull();
+    expect(quotaReserve({ ...window, usedPercent: Number.NaN }, checkedAt, now, false)).toBeNull();
+    expect(
+      quotaReserve({ ...window, usedPercent: Number.POSITIVE_INFINITY }, checkedAt, now, false),
+    ).toBeNull();
+  });
+
+  it("allows small clock skew on reset and checkedAt timestamps", () => {
+    const windowLengthMs = window.windowDurationMins * 60_000;
+    expect(
+      quotaReserve(
+        { ...window, resetsAt: new Date(now + windowLengthMs + QUOTA_CLOCK_SKEW_MS).toISOString() },
+        checkedAt,
+        now,
+        false,
+      ),
+    ).toBe(-10);
+    expect(
+      quotaReserve(
+        {
+          ...window,
+          resetsAt: new Date(now + windowLengthMs + QUOTA_CLOCK_SKEW_MS + 1).toISOString(),
+        },
+        checkedAt,
+        now,
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      quotaReadingOutdated(window, new Date(now + QUOTA_CLOCK_SKEW_MS).toISOString(), now, false),
+    ).toBe(false);
+    expect(
+      quotaReadingOutdated(
+        window,
+        new Date(now + QUOTA_CLOCK_SKEW_MS + 1).toISOString(),
+        now,
+        false,
+      ),
+    ).toBe(true);
   });
 });
 

@@ -3,6 +3,7 @@ import { paceRemainingPercent, remainingPercent } from "@t3tools/shared/usageLim
 
 // A stale quota reading cannot be compared to a clock that continues moving.
 export const QUOTA_FRESHNESS_MS = 15 * 60_000;
+export const QUOTA_CLOCK_SKEW_MS = 60_000;
 
 export function isAntigravitySource(id: string, label: string): boolean {
   return /(?:^|[^a-z0-9])antigravity(?:[^a-z0-9]|$)/i.test(`${id} ${label}`);
@@ -46,7 +47,7 @@ export function quotaReadingOutdated(
   return (
     failed ||
     !Number.isFinite(checked) ||
-    checked > now + 60_000 ||
+    checked > now + QUOTA_CLOCK_SKEW_MS ||
     now - checked > QUOTA_FRESHNESS_MS ||
     quotaResetExpired(window, now)
   );
@@ -63,8 +64,10 @@ export function quotaReserve(
     quotaReadingOutdated(window, checkedAt, now, failed) ||
     !Number.isFinite(reset) ||
     window.windowDurationMins === undefined ||
+    !Number.isFinite(window.windowDurationMins) ||
     window.windowDurationMins <= 0 ||
-    reset - now > window.windowDurationMins * 60_000
+    !Number.isFinite(window.usedPercent) ||
+    reset - now > window.windowDurationMins * 60_000 + QUOTA_CLOCK_SKEW_MS
   ) {
     return null;
   }

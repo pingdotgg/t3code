@@ -40,6 +40,7 @@ import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 
 type Draft = {
   readonly id: string;
+  readonly environmentId: EnvironmentId;
   readonly selection: ModelSelection | null;
   readonly label: string;
   readonly isNew: boolean;
@@ -52,7 +53,12 @@ export function SettingsModelSwitcherRouteScreen() {
   const { availableTargets } = useSettingsEnvironmentFilter();
   const [environmentId, setEnvironmentId] = useState<EnvironmentId | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [drag, setDrag] = useState<{ id: string; from: number; translation: number } | null>(null);
+  const [drag, setDrag] = useState<{
+    environmentId: EnvironmentId;
+    id: string;
+    from: number;
+    translation: number;
+  } | null>(null);
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => new Map());
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -62,27 +68,31 @@ export function SettingsModelSwitcherRouteScreen() {
     : [];
   const environment =
     availableTargets.find((target) => target.environmentId === environmentId) ??
-    (environmentId === null ? availableTargets[0] : undefined);
+    availableTargets[0];
+  const activeDraft = draft && draft.environmentId === environment?.environmentId ? draft : null;
+  const activeDrag = drag && drag.environmentId === environment?.environmentId ? drag : null;
   const presets = allPresets.filter(
     (preset) => preset.environmentId === environment?.environmentId,
   );
   const serverConfig = useEnvironmentServerConfig(environment?.environmentId ?? null);
   const options = buildModelOptions(serverConfig, null, undefined, null);
-  const selectedOption = draft?.selection
+  const selectedOption = activeDraft?.selection
     ? options.find(
         (option) =>
-          option.selection.instanceId === draft.selection?.instanceId &&
-          option.selection.model === draft.selection?.model,
+          option.selection.instanceId === activeDraft.selection?.instanceId &&
+          option.selection.model === activeDraft.selection?.model,
       )
     : undefined;
-  const choices = selectedOption ? modelPresetEffortChoices(selectedOption) : [];
+  const choices = selectedOption
+    ? modelPresetEffortChoices(selectedOption, activeDraft?.selection ?? selectedOption.selection)
+    : [];
   const currentEffort =
-    selectedOption && draft?.selection
-      ? describeModelPresetEffort(selectedOption, draft.selection)
+    selectedOption && activeDraft?.selection
+      ? describeModelPresetEffort(selectedOption, activeDraft.selection)
       : "";
   const chooseEffort = (label: string) => {
     const choice = choices.find((entry) => entry.label === label);
-    if (draft && choice) setDraft({ ...draft, selection: choice.selection });
+    if (activeDraft && choice) setDraft({ ...activeDraft, selection: choice.selection });
   };
 
   const updatePresets = (
@@ -122,27 +132,32 @@ export function SettingsModelSwitcherRouteScreen() {
     return to;
   };
   // Once the new order appears, the row already occupies its new slot without a drag offset.
-  const dragFrom = drag && presets[drag.from]?.id === drag.id ? drag.from : -1;
-  const dragTo = drag && dragFrom >= 0 ? dropIndex(dragFrom, drag.translation) : -1;
+  const dragFrom =
+    activeDrag && presets[activeDrag.from]?.id === activeDrag.id ? activeDrag.from : -1;
+  const dragTo = activeDrag && dragFrom >= 0 ? dropIndex(dragFrom, activeDrag.translation) : -1;
   const save = () => {
     if (
-      !draft?.selection ||
+      !activeDraft?.selection ||
       !environment ||
       !selectedOption ||
       !resolveModelPreset(
-        { id: draft.id, environmentId: environment.environmentId, selection: draft.selection },
+        {
+          id: activeDraft.id,
+          environmentId: environment.environmentId,
+          selection: activeDraft.selection,
+        },
         options,
       )
     )
       return;
     const preset: ModelPreset = {
-      id: draft.id,
+      id: activeDraft.id,
       environmentId: environment.environmentId,
-      selection: draft.selection,
-      ...(draft.label.trim() ? { label: draft.label.trim() } : {}),
+      selection: activeDraft.selection,
+      ...(activeDraft.label.trim() ? { label: activeDraft.label.trim() } : {}),
     };
     void updatePresets((current) => {
-      if (draft.isNew) {
+      if (activeDraft.isNew) {
         return current.filter((entry) => entry.environmentId === environment.environmentId).length <
           MAX_MODEL_PRESETS
           ? [...current, preset]
@@ -164,11 +179,12 @@ export function SettingsModelSwitcherRouteScreen() {
         (entry) => entry.id !== preset.id || entry.environmentId !== environment.environmentId,
       ),
     );
-    if (draft?.id === preset.id) setDraft(null);
+    if (activeDraft?.id === preset.id) setDraft(null);
   };
   const edit = (preset: ModelPreset) =>
     setDraft({
       id: preset.id,
+      environmentId: preset.environmentId,
       selection: preset.selection,
       label: preset.label ?? "",
       isNew: false,
@@ -195,13 +211,17 @@ export function SettingsModelSwitcherRouteScreen() {
         }
       : null;
   const canSave =
-    !draft?.choosingModel &&
+    !activeDraft?.choosingModel &&
     ready &&
     selectedOption !== undefined &&
-    draft?.selection != null &&
+    activeDraft?.selection != null &&
     environment !== undefined &&
     resolveModelPreset(
-      { id: draft.id, environmentId: environment.environmentId, selection: draft.selection },
+      {
+        id: activeDraft.id,
+        environmentId: environment.environmentId,
+        selection: activeDraft.selection,
+      },
       options,
     ) !== null;
 
@@ -245,11 +265,11 @@ export function SettingsModelSwitcherRouteScreen() {
                       {
                         translateY:
                           index === dragFrom
-                            ? (drag?.translation ?? 0)
+                            ? (activeDrag?.translation ?? 0)
                             : dragFrom < dragTo && index > dragFrom && index <= dragTo
-                              ? -(heights.get(drag!.id) ?? 0)
+                              ? -(heights.get(activeDrag!.id) ?? 0)
                               : dragFrom > dragTo && index < dragFrom && index >= dragTo
-                                ? (heights.get(drag!.id) ?? 0)
+                                ? (heights.get(activeDrag!.id) ?? 0)
                                 : 0,
                       },
                     ],
@@ -326,9 +346,21 @@ export function SettingsModelSwitcherRouteScreen() {
                         title={name}
                         canMoveUp={index > 0}
                         canMoveDown={index < presets.length - 1}
-                        onStart={() => setDrag({ id: preset.id, from: index, translation: 0 })}
+                        onStart={() =>
+                          setDrag({
+                            environmentId: environment.environmentId,
+                            id: preset.id,
+                            from: index,
+                            translation: 0,
+                          })
+                        }
                         onMove={(translation) =>
-                          setDrag({ id: preset.id, from: index, translation })
+                          setDrag({
+                            environmentId: environment.environmentId,
+                            id: preset.id,
+                            from: index,
+                            translation,
+                          })
                         }
                         onEnd={(translation, cancelled) => {
                           const to = cancelled ? index : dropIndex(index, translation);
@@ -336,7 +368,12 @@ export function SettingsModelSwitcherRouteScreen() {
                             setDrag(null);
                             return;
                           }
-                          const drop = { id: preset.id, from: index, translation };
+                          const drop = {
+                            environmentId: environment.environmentId,
+                            id: preset.id,
+                            from: index,
+                            translation,
+                          };
                           setDrag(drop);
                           void move(environment.environmentId, preset.id, to).finally(() => {
                             setDrag((current) => (current === drop ? null : current));
@@ -364,6 +401,7 @@ export function SettingsModelSwitcherRouteScreen() {
               onPress={() =>
                 setDraft({
                   id: uuidv4(),
+                  environmentId: environment.environmentId,
                   selection: null,
                   label: "",
                   isNew: true,
@@ -387,18 +425,18 @@ export function SettingsModelSwitcherRouteScreen() {
           </SettingsSection>
         )}
       </ScrollView>
-      {draft && environment ? (
+      {activeDraft && environment ? (
         <Sheet
-          title={draft.isNew ? gt("Add model") : gt("Edit model")}
+          title={activeDraft.isNew ? gt("Add model") : gt("Edit model")}
           onClose={() => setDraft(null)}
         >
           <ScrollView
-            key={draft.choosingModel ? "models" : "form"}
+            key={activeDraft.choosingModel ? "models" : "form"}
             contentInsetAdjustmentBehavior="automatic"
             keyboardShouldPersistTaps="handled"
             contentContainerClassName="gap-4 px-5 pt-2 pb-8"
           >
-            {draft.choosingModel ? (
+            {activeDraft.choosingModel ? (
               <SettingsSection
                 footer={
                   options.length === 0
@@ -413,10 +451,14 @@ export function SettingsModelSwitcherRouteScreen() {
                     accessibilityState={{ selected: selectedOption?.key === option.key }}
                     accessibilityLabel={`${option.label}, ${option.providerLabel}`}
                     onPress={() => {
+                      if (selectedOption?.key === option.key) {
+                        setDraft({ ...activeDraft, choosingModel: false });
+                        return;
+                      }
                       const variants = modelPresetEffortChoices(option);
                       const current = describeModelPresetEffort(option, option.selection);
                       setDraft({
-                        ...draft,
+                        ...activeDraft,
                         choosingModel: false,
                         selection:
                           (variants.find((choice) => choice.label === current) ?? variants[0])
@@ -457,21 +499,21 @@ export function SettingsModelSwitcherRouteScreen() {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={gt("Change model, {model}", {
-                      model: selectedOption?.label ?? draft.selection?.model ?? "",
+                      model: selectedOption?.label ?? activeDraft.selection?.model ?? "",
                     })}
-                    onPress={() => setDraft({ ...draft, choosingModel: true })}
+                    onPress={() => setDraft({ ...activeDraft, choosingModel: true })}
                     className="min-h-12 flex-row items-center gap-3 bg-grouped-card px-4 py-2 active:opacity-60"
                   >
-                    {draft.selection ? (
+                    {activeDraft.selection ? (
                       <ModelBrandIcon
-                        model={draft.selection.model}
+                        model={activeDraft.selection.model}
                         driver={selectedOption?.providerDriver}
                         iconUrl={selectedOption?.providerIconUrl}
                         size={20}
                       />
                     ) : null}
                     <Text className="min-w-0 flex-1 text-base text-foreground" numberOfLines={1}>
-                      {selectedOption?.label ?? draft.selection?.model ?? gt("Choose model")}
+                      {selectedOption?.label ?? activeDraft.selection?.model ?? gt("Choose model")}
                     </Text>
                     <SymbolView
                       name="chevron.right"
@@ -481,7 +523,7 @@ export function SettingsModelSwitcherRouteScreen() {
                     />
                   </Pressable>
                 </SettingsSection>
-                {choices.length > 1 && draft.selection && selectedOption ? (
+                {choices.length > 1 && activeDraft.selection && selectedOption ? (
                   <SettingsSection title={gt("Effort")}>
                     {choices.length <= 4 ? (
                       <SegmentedControl
@@ -523,8 +565,8 @@ export function SettingsModelSwitcherRouteScreen() {
                 <SettingsSection title={gt("Display name (optional)")}>
                   <AppTextInput
                     accessibilityLabel={gt("Display name (optional)")}
-                    value={draft.label}
-                    onChangeText={(label) => setDraft({ ...draft, label })}
+                    value={activeDraft.label}
+                    onChangeText={(label) => setDraft({ ...activeDraft, label })}
                     placeholder={selectedOption?.label ?? gt("Use model name")}
                     className="min-h-12 px-4 py-3 text-base text-foreground"
                   />

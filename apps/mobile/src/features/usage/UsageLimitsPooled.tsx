@@ -40,11 +40,29 @@ import { QuotaWindow } from "./QuotaWindow";
 import {
   antigravityQuotaWindow,
   isAntigravitySource,
+  QUOTA_CLOCK_SKEW_MS,
   quotaReadingOutdated,
   quotaReserve,
   quotaResetExpired,
   quotaSourceRefreshFailed,
 } from "./quotaPace";
+import { environmentIdsKey, limitsRefreshFailuresAtom } from "./usageLimitsRefresh";
+
+function accountRefreshFailed(
+  account: LimitAccount,
+  failedEnvironmentIds: ReadonlySet<EnvironmentId>,
+): boolean {
+  return (
+    account.limits.unavailable?.reason === "probeFailed" ||
+    account.environments.some((environment) =>
+      failedEnvironmentIds.has(environment.environmentId),
+    ) ||
+    (account.sourceEnvironmentIds?.some((environmentId) =>
+      failedEnvironmentIds.has(environmentId),
+    ) ??
+      false)
+  );
+}
 
 const PACE_LABEL = {
   ahead: msg("Ahead of pace"),
@@ -210,15 +228,20 @@ function PoolWindowCard({
   const inlineName = wide && segmentWidth >= 220;
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   const memberFailed = (account: LimitAccount) =>
-    account.limits.unavailable?.reason === "probeFailed" ||
-    account.environments.some((environment) => failedEnvironmentIds.has(environment.environmentId));
-  const allFresh = pool.members.every(
-    ({ account, window }) =>
-      quotaReserve(window, account.limits.checkedAt, now, memberFailed(account)) !== null,
-  );
+    accountRefreshFailed(account, failedEnvironmentIds);
   const outdated = pool.members.some(({ account, window }) =>
     quotaReadingOutdated(window, account.limits.checkedAt, now, memberFailed(account)),
   );
+  const timedMembers = pool.members.filter(
+    ({ window }) => window.windowDurationMins !== undefined && window.resetsAt !== undefined,
+  );
+  const allFresh =
+    !outdated &&
+    timedMembers.length > 0 &&
+    timedMembers.every(
+      ({ account, window }) =>
+        quotaReserve(window, account.limits.checkedAt, now, memberFailed(account)) !== null,
+    );
   const oldestCheck = Math.min(
     ...pool.members.map(({ account }) => Date.parse(account.limits.checkedAt)),
   );
@@ -250,7 +273,7 @@ function PoolWindowCard({
           style={{ backgroundColor: windowColor, opacity: 0.06 }}
         />
         <View className="gap-3 p-4">
-          {Number.isFinite(checked) ? (
+          {Number.isFinite(checked) && checked <= now + QUOTA_CLOCK_SKEW_MS ? (
             <Text className="text-xs text-foreground-tertiary">
               {gt("Updated {time} ago", { time: relativeTime(checkedAt, now, m) })}
             </Text>
@@ -300,7 +323,7 @@ function PoolWindowCard({
           <Text className="text-xs text-foreground-tertiary">{m(PACE_LABEL[pool.pace])}</Text>
         ) : null}
       </View>
-      {Number.isFinite(oldestCheck) ? (
+      {Number.isFinite(oldestCheck) && oldestCheck <= now + QUOTA_CLOCK_SKEW_MS ? (
         <Text className="text-xs text-foreground-tertiary">
           {gt("Updated {time} ago", {
             time: relativeTime(new Date(oldestCheck).toISOString(), now, m),
@@ -594,7 +617,7 @@ export function UsageLimitsSection({
         </Text>
       ) : null}
       {quotaSources.map((source) => {
-        const isAntigravity = isAntigravitySource(source.id, source.label);
+        const isAntigravity = isAntigravitySource(source.id, source.rawLabel);
         const color = isAntigravity ? colors.antigravity : colors.codex;
         const checked = Date.parse(source.checkedAt);
         return (
@@ -615,7 +638,7 @@ export function UsageLimitsSection({
                     <Text className="text-base font-t3-medium text-foreground">
                       {account.label}
                     </Text>
-                    {Number.isFinite(checked) ? (
+                    {Number.isFinite(checked) && checked <= now + QUOTA_CLOCK_SKEW_MS ? (
                       <Text className="text-xs text-foreground-tertiary">
                         {gt("Updated {time} ago", { time: relativeTime(source.checkedAt, now, m) })}
                       </Text>
@@ -745,21 +768,18 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     selectedIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
+  const failedEnvironmentIds = new Set(
+    useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.keys()))),
+  );
   const accounts = collectLimitAccounts(selected);
   const account = accounts.find((candidate) => candidate.key === accountKey);
   const pool = collectLimitPools(accounts, now)
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
+  const failed = account ? accountRefreshFailed(account, failedEnvironmentIds) : false;
   const evenPace =
-    window &&
-    account &&
-    quotaReserve(
-      window,
-      account.limits.checkedAt,
-      now,
-      account.limits.unavailable?.reason === "probeFailed",
-    ) !== null
+    window && account && quotaReserve(window, account.limits.checkedAt, now, failed) !== null
       ? paceRemainingPercent(window, now)
       : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
@@ -814,12 +834,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   <Var>{remainingPercent(window)}</Var>% left
                 </T>
               </Text>
-              {quotaReadingOutdated(
-                window,
-                account.limits.checkedAt,
-                now,
-                account.limits.unavailable?.reason === "probeFailed",
-              ) ? (
+              {quotaReadingOutdated(window, account.limits.checkedAt, now, failed) ? (
                 <Text className="text-sm font-t3-medium text-warning-foreground">
                   {gt("Outdated")}
                 </Text>

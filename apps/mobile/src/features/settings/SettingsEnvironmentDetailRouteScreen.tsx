@@ -29,7 +29,7 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
-import { useProjects, useThreadShells } from "../../state/entities";
+import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { useEnvironmentShellReadiness } from "../../state/shell";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { serverEnvironment } from "../../state/server";
@@ -69,7 +69,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const navigation = useNavigation();
   const connections = useRemoteConnections();
   const projects = useProjects();
-  const threads = useThreadShells();
+  const threads = useVisibleThreadShells();
   const shell = useEnvironmentShellReadiness(environmentId);
   const selectDetail = useSelectWorkspaceDetail();
   const environment = connections.connectedEnvironments.find(
