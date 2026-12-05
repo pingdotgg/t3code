@@ -1,6 +1,6 @@
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestRef, PullRequestReviewVerdict } from "@t3tools/contracts";
-import { CheckIcon, MessageSquareIcon, XCircleIcon } from "lucide-react";
+import { CheckIcon, MessageSquareIcon, Trash2Icon, XCircleIcon } from "lucide-react";
 import { msg, part, plural, useGT, useMessages, select, type Msg } from "gt-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 
@@ -15,6 +15,7 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { readableFailure } from "./pullRequestDetail.logic";
+import { getReviewPositionAnchor } from "./PullRequestReviewAnnotation";
 import {
   isOutdatedReviewComment,
   pullRequestReviewKey,
@@ -219,29 +220,55 @@ export function PullRequestReviewForm({
         }}
       />
       {outdatedComments.length > 0 ? (
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-destructive-foreground">
-          <span>
-            {gt`${plural(
-              { count: outdatedComments.length },
-              {
-                one: part`The branch changed since you wrote ${{ count: outdatedComments.length }} line comment. Its line may now point at different code.`,
-                other: part`The branch changed since you wrote ${{ count: outdatedComments.length }} line comments. Their lines may now point at different code.`,
-              },
-            )}`}
-          </span>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={pending}
-            onClick={() =>
-              removeComments(
-                reviewKey,
-                outdatedComments.map((comment) => comment.id),
-              )
-            }
-          >
-            {gt`Discard outdated comments`}
-          </Button>
+        <div className="mt-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-destructive-foreground">
+            <span>
+              {gt`${plural(
+                { count: outdatedComments.length },
+                {
+                  one: part`The branch changed since you wrote ${{ count: outdatedComments.length }} line comment. Its line may now point at different code.`,
+                  other: part`The branch changed since you wrote ${{ count: outdatedComments.length }} line comments. Their lines may now point at different code.`,
+                },
+              )}`}
+            </span>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={pending}
+              onClick={() =>
+                removeComments(
+                  reviewKey,
+                  outdatedComments.map((comment) => comment.id),
+                )
+              }
+            >
+              {gt`Discard outdated comments`}
+            </Button>
+          </div>
+          <ul className="mt-2 flex flex-col gap-1.5">
+            {outdatedComments.map((comment) => (
+              <li
+                key={comment.id}
+                className="flex items-start gap-2 rounded-md border border-dashed px-2 py-1.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-mono text-muted-foreground">
+                    {comment.path}:{getReviewPositionAnchor(comment.position).line}
+                  </div>
+                  <p className="mt-0.5 whitespace-pre-wrap break-words">{comment.body}</p>
+                </div>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`Discard this comment`}
+                  disabled={pending}
+                  onClick={() => removeComments(reviewKey, [comment.id])}
+                >
+                  <Trash2Icon className="size-3.5" />
+                </Button>
+              </li>
+            ))}
+          </ul>
         </div>
       ) : awaitsNewCommits ? (
         <p className="mt-2 text-xs text-destructive-foreground">

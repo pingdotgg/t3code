@@ -155,6 +155,7 @@ import {
   nextPendingReviewCommentId,
   pullRequestReviewKey,
   isOutdatedReviewComment,
+  unchangedCommentMoves,
   usePendingReviewComments,
   usePullRequestReviewStore,
   type PendingReviewComment,
@@ -246,6 +247,8 @@ type DiffModel = {
   readonly sourceFileStats: ReadonlyMap<string, ReturnType<typeof getDiffLineStat>>;
   /** The head of the page each file arrived on. */
   readonly fileHeadShas: ReadonlyMap<string, string | undefined>;
+  /** Each file's unfiltered diff, so a whitespace toggle does not count as a change. */
+  readonly sourceFileVersions: ReadonlyMap<string, number>;
 };
 const diffModels = new WeakMap<ReadonlyArray<DiffSlice>, Map<string, DiffModel>>();
 const patchHashes = new WeakMap<DiffSlice, number>();
@@ -274,6 +277,15 @@ function diffModel(
       parsedSlices.flatMap((parsed, index) =>
         parsed?.kind === "files"
           ? parsed.files.map((file) => [resolveFileDiffPath(file), slices[index]?.headSha] as const)
+          : [],
+      ),
+    ),
+    sourceFileVersions: new Map(
+      parsedSlices.flatMap((parsed) =>
+        parsed?.kind === "files"
+          ? parsed.sourceFiles.map(
+              (file) => [resolveFileDiffPath(file), buildFileDiffContentVersion(file)] as const,
+            )
           : [],
       ),
     ),
@@ -642,6 +654,7 @@ function PullRequestCodeTab({
   const pendingComments = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
   const removeComment = usePullRequestReviewStore((store) => store.removeComment);
+  const moveComments = usePullRequestReviewStore((store) => store.moveComments);
   const replyToThread = useAtomCommand(pullRequestEnvironment.replyToThread, {
     reportFailure: false,
   });
@@ -737,7 +750,23 @@ function PullRequestCodeTab({
     loadedFiles: pagedFiles,
     sourceFileStats,
     fileHeadShas,
+    sourceFileVersions,
   } = diffModel(loadedSlices, `pull-request:${scopeKey}:${ignoreWhitespace}`, ignoreWhitespace);
+  const diffSettled = !diffQuery.isPending;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves persisted comments to a newer head once their file's loaded diff proves the lines unchanged
+  useEffect(() => {
+    if (commit !== null || !diffSettled) return;
+    const moves = unchangedCommentMoves(pendingComments, fileHeadShas, sourceFileVersions);
+    for (const [headSha, ids] of moves) moveComments(reviewKey, ids, headSha);
+  }, [
+    commit,
+    diffSettled,
+    pendingComments,
+    fileHeadShas,
+    sourceFileVersions,
+    moveComments,
+    reviewKey,
+  ]);
   const withheldResults = useAtomValue(
     withheldFileDiffsAtom(
       JSON.stringify({ environmentId, input: withheldInput, paths: withheldPaths }),
@@ -1462,9 +1491,11 @@ function PullRequestCodeTab({
               return;
             }
             if (diffQuery.isPending) return;
+            const fileVersion = sourceFileVersions.get(draft.path);
             addComment(reviewKey, {
               id: nextPendingReviewCommentId(),
               ...(diffHeadSha === undefined ? {} : { headSha: diffHeadSha }),
+              ...(fileVersion === undefined ? {} : { fileVersion }),
               path: draft.path,
               ...(draft.oldPath === null ? {} : { oldPath: draft.oldPath }),
               ...(draft.startPosition === undefined ? {} : { startPosition: draft.startPosition }),
