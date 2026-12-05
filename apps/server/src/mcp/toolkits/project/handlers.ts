@@ -724,6 +724,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             message:
               "Creating a project does not set its default model; set defaultModelSelection afterwards with t3_project_update.",
           });
+        // A linked worktree of a project's repository belongs under that project.
+        const owner = yield* projects
+          .linkedWorktreeOwner(workspaceRoot)
+          .pipe(Effect.mapError(unavailable));
+        if (Option.isSome(owner))
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `This folder is a git worktree of project "${owner.value.title}" (${owner.value.id}). No project was created. Start work there with t3_thread_launch, projectId "${owner.value.id}" and workspaceStrategy {type: "existing_worktree", worktreePath}.`,
+          });
         const commandId = yield* newCommandId();
         const created = yield* projects
           .create({ ...input, workspaceRoot, commandId, projectId: ProjectId.make(commandId) })

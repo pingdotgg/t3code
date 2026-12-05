@@ -41,6 +41,8 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ProcessRunner from "../../../processRunner.ts";
+import { makeLinkedWorktreeMain } from "../../../project/worktreeContainer.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SourceControlProviderRegistry from "../../../sourceControl/SourceControlProviderRegistry.ts";
@@ -1428,6 +1430,79 @@ it.effect("creating a project through MCP refuses a model default instead of dro
     }
     expect(named.slice(-2).map((input) => input.scripts)).toEqual([[], undefined]);
   }),
+);
+
+it.effect("creating a project in a worktree of a registered project points to a launch", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-create-worktree-" }),
+    );
+    const repo = path.join(root, "app");
+    const worktree = path.join(root, "app-feature");
+    yield* fileSystem.makeDirectory(repo);
+
+    const harness = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched: [],
+      workspaceRoot: repo,
+    });
+    const registered = {
+      ...deletedProject(harness.projectId),
+      workspaceRoot: repo,
+      deletedAt: null,
+    };
+    const created: Array<string> = [];
+    const linkedWorktreeMain = yield* makeLinkedWorktreeMain.pipe(
+      Effect.provide(ProcessRunner.layer),
+    );
+    const getByWorkspaceRoot = (workspaceRoot: string) =>
+      Effect.succeed(workspaceRoot === repo ? Option.some(registered) : Option.none());
+    const dependencies = Layer.merge(
+      harness.dependencies,
+      Layer.mock(Project.ProjectService)({
+        getById: (id) =>
+          Effect.succeed(id === harness.projectId ? Option.some(registered) : Option.none()),
+        getByWorkspaceRoot,
+        linkedWorktreeOwner: (workspaceRoot) =>
+          linkedWorktreeMain(workspaceRoot).pipe(
+            Effect.flatMap((main) =>
+              main === undefined ? Effect.succeedNone : getByWorkspaceRoot(main),
+            ),
+          ),
+        listPage: () => Effect.succeed({ projects: [registered], nextCursor: null }),
+        workspaceScanDirectory: Effect.succeed,
+        create: (input) =>
+          Effect.sync(() => created.push(input.workspaceRoot)).pipe(
+            Effect.as({ ...registered, id: input.projectId, workspaceRoot: input.workspaceRoot }),
+          ),
+      }),
+    );
+    const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provide(dependencies));
+    for (const args of [
+      ["init", "-b", "main"],
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
+      ["worktree", "add", "-b", "feature", worktree],
+    ]) {
+      yield* git.execute({ operation: "test.setupRepo", cwd: repo, args });
+    }
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+
+    const refused = yield* toolkit
+      .handle("t3_project_create", { title: "app-feature", workspaceRoot: worktree })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    expect(refused.at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("t3_thread_launch"),
+    });
+    expect(created).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("an agent's clone is not cut off while git is still transferring", () =>
