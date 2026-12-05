@@ -2393,14 +2393,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
     });
-    // A session that started a busy period or reported meanwhile brings its own release, so the
-    // walk stops there; a reconnect judges kept calls itself.
+    // The walk stops at a session that started a busy period meanwhile, whose end brings its own
+    // release, or at its first session if that one reported; a report above may predate the end
+    // that scheduled it. A reconnect judges kept calls itself.
     const releaseQuietAfter = Effect.fnUntraced(function* (
       state: ThreadState,
       delay: Duration.Input,
     ) {
-      if (reconciling) return;
-      const progress = (session: ThreadState) => session.starts + session.reportsSent;
+      if (reconciling || state.subagent === undefined) return;
+      const progress = (session: ThreadState) =>
+        session.starts + (session === state ? session.reportsSent : 0);
       const seen = new Map<ThreadState, number>();
       for (let current: ThreadState | undefined = state; current?.subagent !== undefined;) {
         seen.set(current, progress(current));

@@ -2348,6 +2348,44 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect(
+    "releases a chain whose grandchild ends unseen just before its caller reports running",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed([
+          ...keptChain,
+          { type: "runtime_exit", status: "success" } as const,
+          out("event.subscribe"),
+          out("session.active"),
+          replyData("session.active", { [GRAND]: { type: "running" } }),
+          out("permission.list", { sessionID: GRAND }),
+          replyData("permission.list", []),
+          out("session.form.list", { sessionID: GRAND }),
+          replyData("session.form.list", []),
+          event("session.execution.started", { sessionID: CHILD }),
+          childStep(3),
+          childSaid("CHILD_AGAIN", 3),
+          event("session.execution.succeeded", { sessionID: CHILD }),
+          event("session.execution.succeeded", { sessionID: GRAND }),
+          // Written before the grandchild ended, so it still lists it.
+          childReport("msg_report_3", running("CHILD_AGAIN"), "Sleep", "running"),
+        ]);
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:3`) === "completed");
+        yield* passGrace;
+        yield* watch.until(
+          () =>
+            ["Sleep", "Grand"].every((title) => settled(watch.calls.get(title)?.status)) &&
+            watch.state.roster?.length === 0,
+        );
+        assert.deepEqual(watch.calls.get("Grand"), {
+          status: "completed",
+          result: "GRAND_STARTED",
+        });
+      }),
+  );
+
   const jobsBelow = (
     ...jobs: ReadonlyArray<{ kind: string; status: string; childSessionID?: string }>
   ) => ({
