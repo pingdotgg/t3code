@@ -313,6 +313,9 @@
   "ecc6d3027eee509d": "Normalny",
   "4d4fa2e9cff279f9": [["label"], ": włączone"],
   "c3ebf54d06929c29": [["label"], ": wyłączone"],
+  "b6bcd5a674924f68": "Pull requesty",
+  "b1b6544a2908aef6": "Zgłoszenia",
+  "883cb1fd1467ce6f": "Użycie",
   "a4656c0da1840e7b": [
     "Używanie ",
     ["names"],
@@ -10237,7 +10240,6 @@
   "62e73a0258ffec13": "Szukaj języków",
   "71d8b593668d2106": "Brak pasujących języków.",
   "f7801b67d901b54d": "Pliki i foldery",
-  "b6bcd5a674924f68": "Pull requesty",
   "a1959ad320a84f28": "Polecenia",
   "3625049ca3119da9": "Umiejętności",
   "8f8e68974908693e": "Aplikacja",
@@ -10297,7 +10299,6 @@
   "bf587ec07350b1ba": "Zawsze zezwalaj w tej sesji",
   "a33947f17a81a235": "Zatwierdź",
   "a8175464e9a87042": "Więcej opcji zatwierdzenia",
-  "7bae8ad099c8ab34": "Więcej",
   "6c11f1262e9345cf": "Pokaż pytanie i jego opcje",
   "8d81f55316b149aa": "Ukryj pytanie i jego opcje",
   "2b5e43938bc6c7cf": "Zamknij pytanie bez udzielania odpowiedzi",
@@ -20040,6 +20041,7 @@
   "f6e315143348a1ff": "Przełącza tę aplikację i każdy połączony komputer, którego bazę danych obsługuje docelowe wydanie.",
   "22ebda96e6e5d30b": "Kanał aktualizacji",
   "8e331bd08e2e005e": "Przełącza kanał wydań aplikacji hostowanej.",
+  "36c7621ada1896ee": "Elementy nawigacji",
   "660d62a2c17be79f": "Motyw",
   "0acdabe0cc54abe7": "Zgodnie z systemem",
   "a0e2f0f6d62630a3": "Miks motywu",
@@ -20426,6 +20428,9 @@
   "9576ed9e37ba8a78": "Wyczyść wyszukiwanie ustawień",
   "df39fd80b3b9e7e7": "Wyniki wyszukiwania ustawień",
   "be82bbfef472ab44": "Nie znaleziono ustawień",
+  "6dc60d2bf74253b3": "Pokaż wszystkie elementy nawigacji",
+  "16e1ad980b8f2122": ["Pokaż ", ["entry"], " w nawigacji"],
+  "e164e8883d084536": "Wybierz linki widoczne na pasku bocznym. Ustawienia są zawsze widoczne. Zapisano na tym urządzeniu.",
   "f9f538bd9cc68303": "Wybierz, co i gdzie pokazują karty wątków na pasku bocznym.",
   "333f3ccf5decfe2b": "Przywróć domyślny układ wierszy wątków na pasku bocznym",
   "5493cf82a84deb83": ["Usunięto: ", ["item"], "."],
@@ -22114,6 +22119,7 @@
   "a21b972592cbd8b3": "typografia tekst skala szarości wygładzanie macos cienkie",
   "11d55d2e33a6a8b3": "długie linie bloki kodu diffy podglądy plików",
   "c545435b9a68df44": "łącz pasujące repozytoria środowiska panel boczny",
+  "39194bef4bf64ce3": "ukryj pokaż pasek boczny karty pull requesty zgłoszenia użycie",
   "097214df6550b5b2": "sortuj projekty panel boczny ręcznie utworzone ostatnie",
   "f1057208d1899124": "uśpij gotowe ustawienia czasy później dziś wieczorem jutro w przyszłym tygodniu przypomnij",
   "79cc709a153be9b7": "użycie limit limit zapytań reset obudź odzyskaj kontynuuj",
@@ -22368,8 +22374,6 @@
   "2fbd421139ce3c29": "Wstecz",
   "c4828c33d09ed09c": "Do przodu",
   "18600b36873c0a35": "Strona główna T3 Code",
-  "b1b6544a2908aef6": "Zgłoszenia",
-  "883cb1fd1467ce6f": "Użycie",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -22477,6 +22481,8 @@
   "e2d530b6975f1016": "Ukryj powiadomienie o aktualizacji dostawcy",
   "3cef7762c22f5fb1": "Ukryj do zmiany stanu dostawcy",
   "689aaab6a2ebc383": ["Nowy wątek (", ["shortcut"], ")"],
+  "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
+  "864ca44018ff0359": "Wyczyść historię wyszukiwania",
   "fb3e47fd490abb12": "Wyczyść wyszukiwanie wątków",
   "dc86c8aff6df73a3": ["Nowy wątek w bieżącym projekcie: Shift+klik (", ["shortcut"], ")"],
   "632c589328065f7f": "Nowy wątek w bieżącym projekcie: Shift+klik",
@@ -23276,9 +23282,8 @@
     ]
   ],
   "19ace67a44293eba": "Użycie",
-  "5fce5b793c892c28": [
-    "Szacunek API wyklucza",
-    " ",
+  "735721dc1728e03f": [
+    "Szacunek API wyklucza ",
     {
       "i": 1,
       "v": "v"
@@ -23894,6 +23899,7 @@
       }
     }
   ],
+  "cd4d7b3556bc9fdf": "Wklejony obraz nie został jeszcze w pełni skopiowany. Wklej go ponownie za chwilę.",
   "ce02217e83bceb77": "Ten obraz dysku jest uszkodzony.",
   "e18015e452847023": "Podgląd obsługuje obrazy dysków z woluminem HFS+.",
   "9e9790c111ff47b6": "Ten obraz dysku używa systemu APFS, którego nie można jeszcze wyświetlić w podglądzie.",

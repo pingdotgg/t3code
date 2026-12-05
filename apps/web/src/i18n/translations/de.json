@@ -308,6 +308,9 @@
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " an"],
   "c3ebf54d06929c29": [["label"], " aus"],
+  "b6bcd5a674924f68": "Pull Requests",
+  "b1b6544a2908aef6": "Issues",
+  "883cb1fd1467ce6f": "Nutzung",
   "a4656c0da1840e7b": [
     ["names"],
     " erfordert ",
@@ -9381,7 +9384,6 @@
   "62e73a0258ffec13": "Sprachen durchsuchen",
   "71d8b593668d2106": "Keine passenden Sprachen.",
   "f7801b67d901b54d": "Dateien und Ordner",
-  "b6bcd5a674924f68": "Pull Requests",
   "a1959ad320a84f28": "Befehle",
   "3625049ca3119da9": "Skills",
   "8f8e68974908693e": "App",
@@ -9439,7 +9441,6 @@
   "bf587ec07350b1ba": "In dieser Sitzung immer erlauben",
   "a33947f17a81a235": "Genehmigen",
   "a8175464e9a87042": "Weitere Genehmigungsoptionen",
-  "7bae8ad099c8ab34": "Mehr",
   "6c11f1262e9345cf": "Frage und Optionen anzeigen",
   "8d81f55316b149aa": "Frage und Optionen ausblenden",
   "2b5e43938bc6c7cf": "Frage ohne Antwort schließen",
@@ -18671,6 +18672,7 @@
   "f6e315143348a1ff": "Stellt diese App und jeden verbundenen Rechner um, dessen Datenbank die Ziel-Version unterstützt.",
   "22ebda96e6e5d30b": "Update-Kanal",
   "8e331bd08e2e005e": "Stellt den Release-Kanal der gehosteten App um.",
+  "36c7621ada1896ee": "Navigationseinträge",
   "660d62a2c17be79f": "Design",
   "0acdabe0cc54abe7": "System folgen",
   "a0e2f0f6d62630a3": "Design-Mischung",
@@ -19057,6 +19059,9 @@
   "9576ed9e37ba8a78": "Einstellungssuche leeren",
   "df39fd80b3b9e7e7": "Suchergebnisse in den Einstellungen",
   "be82bbfef472ab44": "Keine Einstellungen gefunden",
+  "6dc60d2bf74253b3": "Alle Navigationseinträge anzeigen",
+  "16e1ad980b8f2122": [["entry"], " in der Navigation anzeigen"],
+  "e164e8883d084536": "Wähle die Links für die Seitenleiste. Einstellungen bleibt immer sichtbar. Auf diesem Gerät gespeichert.",
   "f9f538bd9cc68303": "Lege fest, was Thread-Karten in der Seitenleiste zeigen und wo.",
   "333f3ccf5decfe2b": "Thread-Zeilen der Seitenleiste auf Standard zurücksetzen",
   "5493cf82a84deb83": [["item"], " entfernt."],
@@ -20699,6 +20704,7 @@
   "a21b972592cbd8b3": "typografie text graustufen kantenglättung macos dünn",
   "11d55d2e33a6a8b3": "lange zeilen codeblöcke diffs dateivorschauen umbruch",
   "c545435b9a68df44": "gleiche repositorys zusammenfassen umgebungen seitenleiste",
+  "39194bef4bf64ce3": "ausblenden anzeigen Seitenleiste Tabs Pull Requests Issues Nutzung",
   "097214df6550b5b2": "projekte sortieren seitenleiste manuell erstellt zuletzt",
   "f1057208d1899124": "zurückstellen vorlagen zeiten später heute abend morgen nächste woche erinnern",
   "79cc709a153be9b7": "nutzung kontingent rate limit zurücksetzen aufwecken wiederherstellen fortsetzen",
@@ -20943,8 +20949,6 @@
   "2fbd421139ce3c29": "Zurück",
   "c4828c33d09ed09c": "Vorwärts",
   "18600b36873c0a35": "T3-Code-Startseite",
-  "b1b6544a2908aef6": "Issues",
-  "883cb1fd1467ce6f": "Nutzung",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -21008,6 +21012,8 @@
   "e2d530b6975f1016": "Hinweis zum Anbieter-Update schließen",
   "3cef7762c22f5fb1": "Ausblenden, bis sich der Anbieterstatus ändert",
   "689aaab6a2ebc383": ["Neuer Thread (", ["shortcut"], ")"],
+  "ec7b0cdfbad3781b": "Letzte Suchanfragen",
+  "864ca44018ff0359": "Suchverlauf löschen",
   "fb3e47fd490abb12": "Thread-Suche leeren",
   "dc86c8aff6df73a3": ["Neuer Thread im aktuellen Projekt: Shift+Klick (", ["shortcut"], ")"],
   "632c589328065f7f": "Neuer Thread im aktuellen Projekt: Shift+Klick",
@@ -21743,9 +21749,8 @@
     ]
   ],
   "19ace67a44293eba": "Nutzung",
-  "5fce5b793c892c28": [
-    "Die API-Schätzung schließt",
-    " ",
+  "735721dc1728e03f": [
+    "Die API-Schätzung schließt ",
     {
       "i": 1,
       "v": "v"
@@ -22348,6 +22353,7 @@
       }
     }
   ],
+  "cd4d7b3556bc9fdf": "Das eingefügte Bild ist noch nicht vollständig kopiert. Füge es gleich noch einmal ein.",
   "ce02217e83bceb77": "Dieses Disk-Image ist beschädigt.",
   "e18015e452847023": "Die Vorschau unterstützt Disk-Images mit einem HFS+-Volume.",
   "9e9790c111ff47b6": "Dieses Disk-Image verwendet APFS, das noch nicht in der Vorschau angezeigt werden kann.",

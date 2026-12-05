@@ -300,6 +300,9 @@
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " ativado"],
   "c3ebf54d06929c29": [["label"], " desativado"],
+  "b6bcd5a674924f68": "Pull requests",
+  "b1b6544a2908aef6": "Issues",
+  "883cb1fd1467ce6f": "Uso",
   "a4656c0da1840e7b": [
     "Usar ",
     ["names"],
@@ -9332,7 +9335,6 @@
   "62e73a0258ffec13": "Pesquisar linguagens",
   "71d8b593668d2106": "Nenhuma linguagem correspondente.",
   "f7801b67d901b54d": "Arquivos e pastas",
-  "b6bcd5a674924f68": "Pull requests",
   "a1959ad320a84f28": "Comandos",
   "3625049ca3119da9": "Skills",
   "8f8e68974908693e": "App",
@@ -9390,7 +9392,6 @@
   "bf587ec07350b1ba": "Sempre permitir nesta sessão",
   "a33947f17a81a235": "Aprovar",
   "a8175464e9a87042": "Mais opções de aprovação",
-  "7bae8ad099c8ab34": "Mais",
   "6c11f1262e9345cf": "Mostrar a pergunta e as opções",
   "8d81f55316b149aa": "Ocultar a pergunta e as opções",
   "2b5e43938bc6c7cf": "Dispensar a pergunta sem responder",
@@ -18643,6 +18644,7 @@
   "f6e315143348a1ff": "Muda este app e todas as máquinas conectadas cujo banco de dados a versão de destino suporta.",
   "22ebda96e6e5d30b": "Canal de atualização",
   "8e331bd08e2e005e": "Muda o canal de versão do app hospedado.",
+  "36c7621ada1896ee": "Itens de navegação",
   "660d62a2c17be79f": "Tema",
   "0acdabe0cc54abe7": "Seguir o sistema",
   "a0e2f0f6d62630a3": "Mistura de temas",
@@ -19029,6 +19031,9 @@
   "9576ed9e37ba8a78": "Limpar pesquisa de configurações",
   "df39fd80b3b9e7e7": "Resultados da pesquisa de configurações",
   "be82bbfef472ab44": "Nenhuma configuração encontrada",
+  "6dc60d2bf74253b3": "Mostrar todos os itens de navegação",
+  "16e1ad980b8f2122": ["Mostrar ", ["entry"], " na navegação"],
+  "e164e8883d084536": "Escolha os links da barra lateral. Configurações fica sempre visível. Salvo neste dispositivo.",
   "f9f538bd9cc68303": "Escolha o que os cartões de thread da barra lateral mostram e onde.",
   "333f3ccf5decfe2b": "Redefinir as linhas de thread da barra lateral para o padrão",
   "5493cf82a84deb83": [["item"], " removido."],
@@ -20656,6 +20661,7 @@
   "a21b972592cbd8b3": "tipografia texto tons de cinza antialiasing macos fino",
   "11d55d2e33a6a8b3": "linhas longas blocos de código diffs pré-visualizações de arquivos",
   "c545435b9a68df44": "combinar repositórios correspondentes ambientes barra lateral",
+  "39194bef4bf64ce3": "ocultar mostrar barra lateral abas pull requests issues uso",
   "097214df6550b5b2": "ordenar projetos barra lateral manual criação recentes",
   "f1057208d1899124": "adiar predefinições horários mais tarde hoje à noite amanhã próxima semana lembrar",
   "79cc709a153be9b7": "uso cota limite de taxa redefinir despertar recuperar continuar",
@@ -20890,8 +20896,6 @@
   "2fbd421139ce3c29": "Voltar",
   "c4828c33d09ed09c": "Avançar",
   "18600b36873c0a35": "Início do T3 Code",
-  "b1b6544a2908aef6": "Issues",
-  "883cb1fd1467ce6f": "Uso",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -20955,6 +20959,8 @@
   "e2d530b6975f1016": "Dispensar aviso de atualização do provedor",
   "3cef7762c22f5fb1": "Dispensar até o status do provedor mudar",
   "689aaab6a2ebc383": ["Nova thread (", ["shortcut"], ")"],
+  "ec7b0cdfbad3781b": "Pesquisas recentes",
+  "864ca44018ff0359": "Limpar histórico de pesquisa",
   "fb3e47fd490abb12": "Limpar pesquisa de threads",
   "dc86c8aff6df73a3": ["Nova thread no projeto atual: Shift+clique (", ["shortcut"], ")"],
   "632c589328065f7f": "Nova thread no projeto atual: Shift+clique",
@@ -21686,9 +21692,8 @@
     ]
   ],
   "19ace67a44293eba": "Uso",
-  "5fce5b793c892c28": [
-    "A estimativa da API exclui",
-    " ",
+  "735721dc1728e03f": [
+    "A estimativa da API exclui ",
     {
       "i": 1,
       "v": "v"
@@ -22295,6 +22300,7 @@
       }
     }
   ],
+  "cd4d7b3556bc9fdf": "A imagem colada ainda não terminou de ser copiada. Cole novamente em instantes.",
   "ce02217e83bceb77": "Esta imagem de disco está danificada.",
   "e18015e452847023": "A pré-visualização é compatível com imagens de disco com um volume HFS+.",
   "9e9790c111ff47b6": "Esta imagem de disco usa APFS, que ainda não pode ser pré-visualizado.",

@@ -96,6 +96,9 @@ vi.mock(import("../ui/toast"), async (original) => {
   return { ...actual, toastManager: { ...actual.toastManager, add: vi.fn() } };
 });
 
+vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+
+import { AppRouteModal } from "../AppRouteModal";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { StorageCleanupSections } from "./StorageSettings";
 
@@ -238,6 +241,37 @@ it("saves an edited draft when focus leaves its row, not when it reaches the swi
   expect(state.update).not.toHaveBeenCalled();
   await userEvent.tab();
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 30 }]);
+});
+
+it("discards a held retention draft on Escape from the switch without closing Settings", async () => {
+  setup();
+  await using _screen = await render(
+    <RegistryProvider>
+      <AppRouteModal label="Settings">
+        <StorageCleanupSections />
+      </AppRouteModal>
+    </RegistryProvider>,
+    { router: "/settings/storage" },
+  );
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect.element(settings).toHaveFocus();
+
+  const toggle = page.getByRole("switch", { name: rule });
+  const input = page.getByLabelText(`${rule} in days`);
+  await userEvent.click(toggle);
+  await userEvent.fill(input, "30");
+  await userEvent.tab();
+  await expect.element(toggle).toHaveFocus();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).toHaveAttribute("data-open");
+  await expect.element(toggle).not.toBeChecked();
+  await expect.element(input).not.toBeInTheDocument();
+  expect(state.update).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).not.toBeInTheDocument();
+  expect(state.update).not.toHaveBeenCalled();
 });
 
 it("saves a stepped first age only once it is committed", async () => {

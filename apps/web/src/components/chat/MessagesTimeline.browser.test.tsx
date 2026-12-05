@@ -3163,6 +3163,50 @@ describe("MessagesTimeline attachments", () => {
     );
   });
 
+  it("shows a viewed image once when its Read output holds the same image", async () => {
+    setup();
+    stubbedAsset.url =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    environmentQuery.error = null;
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+      environmentQuery.data = null;
+    });
+    const fields = {
+      id: "read-shot",
+      runId: null,
+      toolName: "Read",
+      input: { file_path: "/repo/shot.png" },
+      viewedImagePath: "/repo/shot.png",
+      updatedAt: DateTime.makeUnsafe(CREATED_AT),
+    };
+    const fetched = v2Item("dynamic_tool", {
+      ...fields,
+      output: {
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/png", sizeBytes: 68 } },
+        ],
+        structuredContent: {
+          type: "image",
+          file: { type: "image/png", originalSize: 68, sizeBytes: 68 },
+        },
+      },
+    }) as { item: unknown };
+    environmentQuery.data = { item: fetched.item };
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [v2Item("dynamic_tool", { ...fields, outputOmitted: true })],
+        optimisticMessages: [],
+      }),
+      { workspaceRoot: "/repo" },
+    );
+    await click(screen.button(/^Read/));
+    await vi.waitFor(() => expect(screen.text()).toContain("/repo/shot.png"));
+    expect(screen.container.querySelector('img[alt="Tool output image"]')).toBeNull();
+    expect(screen.text()).not.toContain("originalSize");
+    expect(screen.text()).not.toContain("No output.");
+  });
+
   it("opens an image from an expanded tool row as a gallery of the turn's viewed images", async () => {
     stubbedAsset.url =
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
