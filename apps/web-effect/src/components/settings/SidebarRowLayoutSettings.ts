@@ -123,7 +123,7 @@ export const SidebarRowLayoutMessage = UiSchema.TaggedEnum({
   PressedChipKey: { key: Schema.String, arrow: Schema.String },
   PressedChip: { key: Schema.String, x: Schema.Number, y: Schema.Number },
   MovedPointer: { x: Schema.Number, y: Schema.Number },
-  ReleasedPointer: {},
+  ReleasedPointer: { x: Schema.Number, y: Schema.Number },
   CancelledDrag: {},
   MeasuredLine: { line: SidebarRowLineSchema, rect: Schema.NullOr(Box) },
   MeasuredItem: {
@@ -381,14 +381,16 @@ export const SidebarRowLayoutSettings = Html.component({
       const target = dropTargetAt(drag, findSidebarRowToken(layout, drag.key)?.token.id, { x, y });
       return $.evolve({ drag: { ...drag, pointer: { x, y }, target } });
     },
-    ReleasedPointer: ($) => {
+    // A quick release can come before any move past the drag start, so the drop aims at the
+    // release point itself.
+    ReleasedPointer: ($, { x, y }) => {
       const drag = $.model.drag;
       const done = $.evolve({ drag: null });
-      if (drag === null || !drag.active || drag.target === null) return done;
+      if (drag === null || !drag.active) return done;
       const layout = resolveSidebarRowLayout($.props.stored);
-      return done.emit(
-        save(moveSidebarRowToken(layout, drag.key, drag.target.line, drag.target.index)),
-      );
+      const target = dropTargetAt(drag, findSidebarRowToken(layout, drag.key)?.token.id, { x, y });
+      if (target === null) return done;
+      return done.emit(save(moveSidebarRowToken(layout, drag.key, target.line, target.index)));
     },
     CancelledDrag: ($) => $.evolve({ drag: null }),
     MeasuredLine: ($, { line, rect }) => {
@@ -757,7 +759,9 @@ function Chip(
     .on("pointermove", ({ x, y }) =>
       pressed ? SidebarRowLayoutMessage.MovedPointer({ x, y }) : undefined,
     )
-    .on("pointerup", () => (pressed ? SidebarRowLayoutMessage.ReleasedPointer() : undefined))
+    .on("pointerup", ({ x, y }) =>
+      pressed ? SidebarRowLayoutMessage.ReleasedPointer({ x, y }) : undefined,
+    )
     .on("pointercancel", () => (pressed ? SidebarRowLayoutMessage.CancelledDrag() : undefined))
     .children(ItemChip(h, m, token, { joined: token.form !== null }));
   const focused = model.focusKey === token.key ? handle.onMount(FocusOnMount({})) : handle;

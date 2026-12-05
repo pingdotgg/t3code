@@ -165,6 +165,14 @@ it.effect(
       yield* play.fire(terminals, "pointerup", pointer(501, 320));
       assert.deepStrictEqual((yield* savedLayout)["hidden"], ["branch:wide", "terminals"]);
       yield* play.expect(overlay).toBeAbsent();
+
+      // A quick release, with no move after the one that starts the drag, drops where it lands.
+      yield* play.fire(terminals, "pointerdown", pointer(5, 320));
+      yield* play.fire(terminals, "pointermove", pointer(500, 20));
+      yield* play.fire(terminals, "pointerup", pointer(500, 20));
+      const quick = yield* savedLayout;
+      assert.isTrue((quick["top"] ?? []).includes("terminals"));
+      assert.deepStrictEqual(quick["hidden"], ["branch:wide"]);
       yield* play.click(done);
 
       const resetRow = HtmlLocator.label("Reset sidebar thread rows to default");
