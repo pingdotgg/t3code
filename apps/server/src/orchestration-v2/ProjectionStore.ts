@@ -8667,6 +8667,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 SELECT turn_item_id AS id FROM orchestration_v2_projection_turn_items
                   INDEXED BY orchestration_v2_projection_turn_items_prompt_history_idx
                 WHERE thread_id = ${threadId} AND type = 'user_message'
+                  AND json_valid(payload_json)
                   AND json_extract(payload_json, '$.createdBy') IS NOT 'agent'
                   AND (ordinal, turn_item_id) ${cursor.inclusive ? sql`<=` : sql`<`}
                     (${ordinal}, ${cursor.si})
