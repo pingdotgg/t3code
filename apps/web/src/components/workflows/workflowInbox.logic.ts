@@ -57,8 +57,12 @@ export interface WorkflowInboxFilter {
 const itemOf = (run: WorkflowRun | null): WorkflowInboxRow["item"] => {
   const subject = run?.subject;
   if (subject === undefined) return "other";
-  if (subject.kind === "pullRequest" || /\/pulls?\/\d+/.test(subject.url ?? "")) return "pr";
-  if (subject.kind === "issue" || /\/issues\/\d+/.test(subject.url ?? "")) return "issue";
+  if (subject.kind === "pullRequest") return "pr";
+  if (subject.kind === "issue") return "issue";
+  if (subject.url === null || !URL.canParse(subject.url)) return "other";
+  const path = new URL(subject.url).pathname;
+  if (/\/pulls?\/\d+/.test(path)) return "pr";
+  if (/\/issues\/\d+/.test(path)) return "issue";
   return "other";
 };
 
