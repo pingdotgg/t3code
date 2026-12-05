@@ -17,6 +17,7 @@ import {
 } from "../provider/acp/AntigravityAcpSupport.ts";
 import {
   antigravityRuntimeStateOf,
+  readAntigravityRuntimeState,
   removeAntigravityRuntimeSessionFiles,
   type AntigravityRuntimeState,
 } from "../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
@@ -165,9 +166,13 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
 
         const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-text-" });
         let sessionId: string | undefined;
+        let boundRuntimeState: AntigravityRuntimeState | undefined;
         yield* Effect.addFinalizer(() =>
           removeAntigravityRuntimeSessionFiles({
-            runtimeState: antigravityRuntimeStateOf(options),
+            runtimeState:
+              boundRuntimeState === undefined
+                ? antigravityRuntimeStateOf(options)
+                : Effect.succeed(boundRuntimeState),
             sessionId,
             cwd,
           }).pipe(
@@ -178,6 +183,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
 
         const rawResult = yield* Effect.gen(function* () {
           const runtime = yield* options.makeRuntime(cwd);
+          boundRuntimeState = readAntigravityRuntimeState(runtime);
           yield* runtime.getEvents().pipe(
             Stream.runForEach((event) =>
               event._tag === "EventStreamBarrier"

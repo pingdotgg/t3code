@@ -16,9 +16,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import type { AntigravityRuntimeState } from "../../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
 import { antigravityTransportTimeoutFailure } from "../../fork/antigravityCliRuntime/antigravityTransportTimeout.ts";
-import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
+import {
+  antigravityManagedPath,
+  antigravityStateContainer,
+  type AntigravityStateLocation,
+} from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
@@ -302,7 +305,7 @@ type PromptOutcomeCheck = (
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
 
 interface PromptBaseline {
-  readonly root: string;
+  readonly conversationsRoot: string;
   readonly sessionId: string;
   readonly identity: { readonly dev: number; readonly ino: number } | undefined;
   readonly startIndex: number;
@@ -318,32 +321,30 @@ const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
  * that evidence a typed `refusal` still fails the turn.
  */
 export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.watch")(function* (
-  state: Pick<AntigravityRuntimeState, "root" | "appFolder">,
+  state: AntigravityStateLocation,
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
 ) {
-  const conversationSegments = [state.appFolder, "conversations"];
   const typedOnly: PromptOutcomeCheck = (result) =>
     DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
-  const segments = [...conversationSegments, `${sessionId}.db`];
+  const databaseSegment = [`${sessionId}.db`];
   const before = yield* Effect.tryPromise({
     try: async () => {
-      const root = await antigravityProfileRoot(state.root);
-      if (root === undefined) return undefined;
-      if ((await antigravityManagedPath(root, conversationSegments, "directory")) === undefined) {
-        return undefined;
-      }
-      const database = await antigravityManagedPath(root, segments, "file");
+      const conversationsRoot = await antigravityStateContainer(state, "conversations");
+      if (conversationsRoot === undefined) return undefined;
+      const database = await antigravityManagedPath(conversationsRoot, databaseSegment, "file");
       // A path that exists but fails the proof is a link or other foreign entry.
       if (database === undefined) {
-        const present = await NodeFSP.lstat(NodePath.join(root, ...segments)).then(
+        const present = await NodeFSP.lstat(
+          NodePath.join(conversationsRoot, ...databaseSegment),
+        ).then(
           () => true,
           () => false,
         );
-        return present ? undefined : { root, identity: undefined, startIndex: -1 };
+        return present ? undefined : { conversationsRoot, identity: undefined, startIndex: -1 };
       }
-      return { root, identity: database.info, startIndex: undefined };
+      return { conversationsRoot, identity: database.info, startIndex: undefined };
     },
     catch: sessionLogError,
   }).pipe(Effect.orElseSucceed(() => undefined));
@@ -353,7 +354,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   }
   const startIndex =
     before.startIndex ??
-    (yield* readSteps(NodePath.join(before.root, ...segments), lastStepIndex).pipe(
+    (yield* readSteps(
+      NodePath.join(before.conversationsRoot, ...databaseSegment),
+      lastStepIndex,
+    ).pipe(
       Effect.map((index) => index ?? -1),
       Effect.orElseSucceed(() => undefined),
     ));
@@ -365,7 +369,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   const turnBaseline = turnStart === undefined ? undefined : promptBaselines.get(turnStart);
   const turnStartIndex =
     turnBaseline !== undefined &&
-    turnBaseline.root === before.root &&
+    turnBaseline.conversationsRoot === before.conversationsRoot &&
     turnBaseline.sessionId === sessionId &&
     turnBaseline.startIndex <= startIndex &&
     (turnBaseline.identity === undefined ||
@@ -380,7 +384,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const after = yield* Effect.tryPromise({
-      try: () => antigravityManagedPath(before.root, segments, "file"),
+      try: () => antigravityManagedPath(before.conversationsRoot, databaseSegment, "file"),
       catch: sessionLogError,
     }).pipe(Effect.orElseSucceed(() => undefined));
     const sameFile =
@@ -408,7 +412,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     return finished ? ("completed" as const) : failure;
   });
   promptBaselines.set(check, {
-    root: before.root,
+    conversationsRoot: before.conversationsRoot,
     sessionId,
     identity: before.identity,
     startIndex,
@@ -467,14 +471,31 @@ function frameRow(hash, idx, status, bytes) {
 }
 
 function readSnapshot(root, appFolder, sessionId, mode) {
-  let rootReal;
-  try {
-    rootReal = fs.realpathSync(root);
-  } catch (error) {
-    return error && error.code === "ENOENT" ? { kind: "missing" } : { kind: "unreadable" };
+  let current;
+  let segments;
+  if (appFolder === "antigravity-acp") {
+    try {
+      current = fs.realpathSync(root);
+    } catch (error) {
+      return error && error.code === "ENOENT" ? { kind: "missing" } : { kind: "unreadable" };
+    }
+    segments = ["antigravity-acp", "conversations", sessionId + ".db"];
+  } else if (appFolder === "antigravity-cli") {
+    try {
+      current = fs.realpathSync(path.join(root, "antigravity-cli", "conversations"));
+    } catch (error) {
+      return error && error.code === "ENOENT" ? { kind: "missing" } : { kind: "unreadable" };
+    }
+    try {
+      const containerStat = fs.lstatSync(current, { bigint: true });
+      if (!containerStat.isDirectory()) return { kind: "unreadable" };
+    } catch (error) {
+      return error && error.code === "ENOENT" ? { kind: "missing" } : { kind: "unreadable" };
+    }
+    segments = [sessionId + ".db"];
+  } else {
+    return { kind: "unreadable" };
   }
-  const segments = [appFolder, "conversations", sessionId + ".db"];
-  let current = rootReal;
   let beforeStat;
   for (let i = 0; i < segments.length; i++) {
     const segment = segments[i];
@@ -773,7 +794,7 @@ function ensureHistoryWorker(): HistoryWorkerInstance {
 }
 
 function dispatchHistoryWorkerRequest(
-  state: Pick<AntigravityRuntimeState, "root" | "appFolder">,
+  state: AntigravityStateLocation,
   sessionId: string,
   mode: AcpPromptHistoryReadMode | undefined,
   timeoutMs: number,
@@ -831,7 +852,7 @@ function dispatchHistoryWorkerRequest(
 }
 
 export function readAntigravityPromptHistoryEpoch(
-  state: Pick<AntigravityRuntimeState, "root" | "appFolder">,
+  state: AntigravityStateLocation,
   sessionId: string,
   mode?: AcpPromptHistoryReadMode,
   options?: { readonly timeoutMs?: number },

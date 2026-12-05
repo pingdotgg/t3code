@@ -683,6 +683,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly recoverLostNativeSession?: (
     turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
     error: ProviderAdapter.ProviderAdapterV2Error,
+    onRecovered?: (recovered: OrchestrationV2ProviderThread) => Effect.Effect<void>,
   ) => Effect.Effect<
     OrchestrationV2ProviderThread | undefined,
     ProviderAdapter.ProviderAdapterV2Error
@@ -769,8 +770,13 @@ export const layer: Layer.Layer<
         };
       }) {
         const completedAt = input.completedAt ?? (yield* DateTime.now);
+        const resolvedNativeThreadId =
+          input.providerThread.nativeThreadRef?.nativeId ?? input.attempt.nativeThreadId;
         const finalizedAttempt: OrchestrationV2RunAttempt = {
           ...input.attempt,
+          ...(resolvedNativeThreadId === undefined
+            ? {}
+            : { nativeThreadId: resolvedNativeThreadId }),
           status: input.terminal.status,
           completedAt,
         };
@@ -2361,7 +2367,9 @@ export const layer: Layer.Layer<
                       input.recoverLostNativeSession === undefined
                         ? Effect.fail(error)
                         : input
-                            .recoverLostNativeSession(turnInput, error)
+                            .recoverLostNativeSession(turnInput, error, (recovered) =>
+                              Ref.set(latestProviderThread, recovered),
+                            )
                             .pipe(
                               Effect.flatMap((recovered) =>
                                 recovered === undefined

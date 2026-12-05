@@ -46,9 +46,12 @@ import {
 } from "../../textGeneration/AntigravityTextGeneration.ts";
 import {
   antigravityRuntimeState,
+  bindAntigravityRuntimeState,
   profileAntigravityRuntimeState,
+  readAntigravityRuntimeState,
   removeAntigravityRuntimeSessionFiles,
   withUserAgyState,
+  type AntigravityRuntimeState,
 } from "../../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
 import { hasAntigravityUsageHub } from "../../fork/antigravityUsageSource/antigravityHub.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
@@ -227,11 +230,13 @@ export const AntigravityDriver: ProviderDriver<
       gcpLocation: settings.gcpLocation,
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
+    const hostPlatform = yield* HostProcess.Platform;
+    const hostHomeDirectory = yield* HostProcess.HomeDirectory;
     const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
     const userHome = resolveAntigravityUserHome(
-      yield* HostProcess.Platform,
+      hostPlatform,
       processEnvironment,
-      yield* HostProcess.HomeDirectory,
+      hostHomeDirectory,
     );
     const directories = yield* resolveAntigravityInstanceDirectories(
       host.paths.stateDir,
@@ -481,10 +486,20 @@ export const AntigravityDriver: ProviderDriver<
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
       const { processEnvironment: threadEnvironment, ...runtimeInput } = input;
-      const { executable, spawn } = yield* prepareSpawn(runtimeInput.cwd, {
+      const spawnBaseEnv: NodeJS.ProcessEnv = {
         ...processEnvironment,
         [AGENT_BASE_DIR_ENV]: host.paths.baseDir,
         ...threadEnvironment,
+      };
+      const { executable, spawn } = yield* prepareSpawn(runtimeInput.cwd, spawnBaseEnv);
+      const spawnUserHome = path.resolve(
+        runtimeInput.cwd,
+        resolveAntigravityUserHome(hostPlatform, spawn.env ?? spawnBaseEnv, hostHomeDirectory),
+      );
+      const spawnState = antigravityRuntimeState(executable, {
+        profileDirectory,
+        userHome: spawnUserHome,
+        path,
       });
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
@@ -511,24 +526,27 @@ export const AntigravityDriver: ProviderDriver<
         }
         return yield* runtime.start();
       });
-      return {
-        ...runtime,
-        setMode: (modeId: string) =>
-          runtime.getModeState.pipe(
-            Effect.flatMap((modeState) =>
-              runtime.setMode(antigravitySessionMode(modeId, modeState)),
+      return bindAntigravityRuntimeState(
+        {
+          ...runtime,
+          setMode: (modeId: string) =>
+            runtime.getModeState.pipe(
+              Effect.flatMap((modeState) =>
+                runtime.setMode(antigravitySessionMode(modeId, modeState)),
+              ),
             ),
-          ),
-        start: () =>
-          startCompatible().pipe(
-            Effect.tapError((cause): Effect.Effect<void> =>
-              runtimeInput.onAuthorizationUrl === undefined &&
-              isAntigravitySignInRequiredError(cause)
-                ? provider.onAuthRequired
-                : Effect.void,
+          start: () =>
+            startCompatible().pipe(
+              Effect.tapError((cause): Effect.Effect<void> =>
+                runtimeInput.onAuthorizationUrl === undefined &&
+                isAntigravitySignInRequiredError(cause)
+                  ? provider.onAuthRequired
+                  : Effect.void,
+              ),
             ),
-          ),
-      };
+        },
+        spawnState,
+      );
     });
 
     const makeDisposableRuntime = Effect.fn("AntigravityDriver.makeDisposableRuntime")(function* (
@@ -547,8 +565,14 @@ export const AntigravityDriver: ProviderDriver<
           ),
         );
       let sessionId: string | undefined;
+      let boundRuntimeState: AntigravityRuntimeState | undefined;
       yield* Effect.addFinalizer(() =>
-        removeAntigravityRuntimeSessionFiles({ runtimeState, sessionId, cwd }).pipe(
+        removeAntigravityRuntimeSessionFiles({
+          runtimeState:
+            boundRuntimeState === undefined ? runtimeState : Effect.succeed(boundRuntimeState),
+          sessionId,
+          cwd,
+        }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         ),
@@ -558,7 +582,8 @@ export const AntigravityDriver: ProviderDriver<
         mcpServers: [],
         ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
       });
-      return {
+      boundRuntimeState = readAntigravityRuntimeState(runtime);
+      const wrapped = {
         ...runtime,
         start: () =>
           runtime.start().pipe(
@@ -569,6 +594,9 @@ export const AntigravityDriver: ProviderDriver<
             ),
           ),
       };
+      return boundRuntimeState === undefined
+        ? wrapped
+        : bindAntigravityRuntimeState(wrapped, boundRuntimeState);
     });
 
     // The agy CLI ignores T3's browser helper during ACP `authenticate`, so Google sign-in runs its

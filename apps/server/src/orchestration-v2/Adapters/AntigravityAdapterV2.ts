@@ -16,11 +16,15 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
 
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
+  bindAntigravityRuntimeState,
   profileAntigravityRuntimeState,
   readAntigravityAccount,
+  readAntigravityRuntimeState,
+  writeAntigravitySessionState,
   type AntigravityRuntimeState,
 } from "../../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
@@ -170,6 +174,13 @@ export function makeAntigravityAcpAdapterFlavor(
   const { profileDirectory } = options;
   const runtimeState =
     options.runtimeState ?? Effect.succeed(profileAntigravityRuntimeState(profileDirectory));
+  const resolveLiveState = (
+    runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"],
+  ): Effect.Effect<AntigravityRuntimeState> => {
+    const bound = readAntigravityRuntimeState(runtime);
+    return bound === undefined ? runtimeState : Effect.succeed(bound);
+  };
+  const persistedSessionStates = new Set<string>();
   const antigravityClientFileRoots = (cwd: string | null) =>
     cwd === null ? [options.host.paths.attachmentsDir] : [cwd, options.host.paths.attachmentsDir];
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
@@ -191,7 +202,7 @@ export function makeAntigravityAcpAdapterFlavor(
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
-      return {
+      const wrapped = {
         ...runtime,
         handleReadTextFile: (handler) =>
           runtime.handleReadTextFile((request, context) =>
@@ -235,6 +246,8 @@ export function makeAntigravityAcpAdapterFlavor(
             ),
           ),
       } satisfies typeof runtime;
+      const boundState = readAntigravityRuntimeState(runtime);
+      return boundState === undefined ? wrapped : bindAntigravityRuntimeState(wrapped, boundState);
     },
     Effect.provideService(SecureRandom.SecureRandom, options.random),
     Effect.mapError((cause): EffectAcpErrors.AcpError =>
@@ -337,21 +350,50 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(profileDirectory === undefined
       ? {}
       : {
-          watchPromptOutcome: (sessionId, turnStart) =>
-            runtimeState.pipe(
+          onTurnRuntimeReady: ({ sessionId, runtime }) =>
+            resolveLiveState(runtime).pipe(
+              Effect.flatMap((state) => {
+                const key = `${sessionId}\0${state.root}\0${state.appFolder}`;
+                if (persistedSessionStates.has(key)) return Effect.void;
+                return writeAntigravitySessionState({
+                  stateDir: options.host.paths.stateDir,
+                  sessionId,
+                  state,
+                }).pipe(
+                  Effect.provideService(Digest.Digest, options.digest),
+                  Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+                  Effect.provideService(Path.Path, options.path),
+                  Effect.tap(() => Effect.sync(() => persistedSessionStates.add(key))),
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderAdapter.ProviderAdapterProtocolError({
+                        driver: ANTIGRAVITY_PROVIDER,
+                        detail: "Could not persist the Antigravity session state location.",
+                        cause,
+                      }),
+                  ),
+                );
+              }),
+            ),
+          watchPromptOutcome: (sessionId, turnStart, runtime) =>
+            resolveLiveState(runtime).pipe(
               Effect.flatMap((state) => watchAntigravityPromptOutcome(state, sessionId, turnStart)),
             ),
-          readPromptHistoryEpoch: (sessionId, mode) =>
-            runtimeState.pipe(
+          readPromptHistoryEpoch: (sessionId, mode, runtime) =>
+            resolveLiveState(runtime).pipe(
               Effect.flatMap((state) => readAntigravityPromptHistoryEpoch(state, sessionId, mode)),
             ),
-          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
-            readAntigravityChildrenAtWork({
-              profileDirectory,
-              rootSessionId: sessionId,
-              toolCallIds: nativeTaskIds,
-              ...(childSessionIds === undefined ? {} : { childSessionIds }),
-            }),
+          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds, runtime }) =>
+            resolveLiveState(runtime).pipe(
+              Effect.flatMap((state) =>
+                readAntigravityChildrenAtWork({
+                  state,
+                  rootSessionId: sessionId,
+                  toolCallIds: nativeTaskIds,
+                  ...(childSessionIds === undefined ? {} : { childSessionIds }),
+                }),
+              ),
+            ),
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           readSubagentTranscript: ({
             sessionId,
@@ -360,23 +402,34 @@ export function makeAntigravityAcpAdapterFlavor(
             launch,
             siblings,
             finalize,
+            runtime,
           }) =>
-            readAntigravitySubagentTranscript({
-              profileDirectory,
-              rootSessionId: sessionId,
-              nativeTaskId,
-              childSessionId,
-              launch,
-              siblings,
-              finalize,
-            }),
-          hasPendingReply: (sessionId: string) =>
-            readAntigravityPendingReply({
-              profileDirectory,
-              sessionId,
-            }),
-          executedModel: (sessionId: string) =>
-            readAntigravityExecutedModel({ profileDirectory, sessionId }),
+            resolveLiveState(runtime).pipe(
+              Effect.flatMap((state) =>
+                readAntigravitySubagentTranscript({
+                  state,
+                  rootSessionId: sessionId,
+                  nativeTaskId,
+                  childSessionId,
+                  launch,
+                  siblings,
+                  finalize,
+                }),
+              ),
+            ),
+          hasPendingReply: (sessionId, runtime) =>
+            resolveLiveState(runtime).pipe(
+              Effect.flatMap((state) =>
+                readAntigravityPendingReply({
+                  state,
+                  sessionId,
+                }),
+              ),
+            ),
+          executedModel: (sessionId, runtime) =>
+            resolveLiveState(runtime).pipe(
+              Effect.flatMap((state) => readAntigravityExecutedModel({ state, sessionId })),
+            ),
         }),
   };
 }

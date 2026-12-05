@@ -7,12 +7,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { profileAntigravityRuntimeState } from "../../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
 import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
   readAntigravityChildWork,
+  readAntigravityExecutedModel,
   readAntigravityPendingReply,
   readAntigravitySubagentTranscript,
   transcriptToSubagentEntries,
@@ -43,7 +45,7 @@ const read = (
   }> = [],
 ) =>
   readAntigravityChildWork({
-    profileDirectory,
+    state: profileAntigravityRuntimeState(profileDirectory),
     rootSessionId: ROOT,
     nativeTaskId,
     launch,
@@ -535,7 +537,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
 
       expect(
         yield* readAntigravityChildrenAtWork({
-          profileDirectory: profile,
+          state: profileAntigravityRuntimeState(profile),
           rootSessionId: ROOT,
           toolCallIds: ["call_alive", "call_killed"],
         }),
@@ -585,7 +587,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
 
       expect(
         yield* readAntigravityChildrenAtWork({
-          profileDirectory: profile,
+          state: profileAntigravityRuntimeState(profile),
           rootSessionId: ROOT,
           toolCallIds: ["call_idle"],
         }),
@@ -681,7 +683,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         // shard-1 is parked on mentions and retired is killed; only shard-2 keeps call_batch active.
         expect(
           yield* readAntigravityChildrenAtWork({
-            profileDirectory: profile,
+            state: profileAntigravityRuntimeState(profile),
             rootSessionId: ROOT,
             toolCallIds: ["call_batch", "call_retired"],
           }),
@@ -728,7 +730,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         );
         expect(
           yield* readAntigravityChildrenAtWork({
-            profileDirectory: profile,
+            state: profileAntigravityRuntimeState(profile),
             rootSessionId: ROOT,
             toolCallIds: ["call_batch", "call_retired", "call_classic"],
           }),
@@ -755,7 +757,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         );
         expect(
           yield* readAntigravityChildrenAtWork({
-            profileDirectory: profile,
+            state: profileAntigravityRuntimeState(profile),
             rootSessionId: ROOT,
             toolCallIds: ["call_batch", "call_retired", "call_classic"],
           }),
@@ -806,7 +808,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         // Roster-only working matches work even when subagents/ does not exist.
         expect(
           yield* readAntigravityChildrenAtWork({
-            profileDirectory: profile,
+            state: profileAntigravityRuntimeState(profile),
             rootSessionId: ROOT,
             toolCallIds: ["call_worker_1"],
             childSessionIds: new Map([["call_worker_1", workingWorker]]),
@@ -838,7 +840,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         );
         expect(
           yield* readAntigravityChildrenAtWork({
-            profileDirectory: profile,
+            state: profileAntigravityRuntimeState(profile),
             rootSessionId: ROOT,
             toolCallIds: ["call_worker_1", "call_classic"],
             childSessionIds: new Map([["call_worker_1", workingWorker]]),
@@ -850,7 +852,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         yield* writeFile([ROOT, ".system_generated", "messages", "corrupt.json"], "{not valid");
         expect(
           yield* readAntigravityChildrenAtWork({
-            profileDirectory: profile,
+            state: profileAntigravityRuntimeState(profile),
             rootSessionId: ROOT,
             toolCallIds: ["call_worker_1", "call_classic"],
             childSessionIds: new Map([["call_worker_1", workingWorker]]),
@@ -911,12 +913,18 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             .pipe(Effect.andThen(fs.writeFileString(file, body)));
         };
         const pending = () =>
-          readAntigravityPendingReply({ profileDirectory: profile, sessionId: ROOT });
+          readAntigravityPendingReply({
+            state: profileAntigravityRuntimeState(profile),
+            sessionId: ROOT,
+          });
 
         // Empty profile or invalid session id fails closed.
         expect(yield* pending()).toBe(false);
         expect(
-          yield* readAntigravityPendingReply({ profileDirectory: profile, sessionId: "../escape" }),
+          yield* readAntigravityPendingReply({
+            state: profileAntigravityRuntimeState(profile),
+            sessionId: "../escape",
+          }),
         ).toBe(false);
 
         // Low-priority unread notices (e.g. cancelled task / server restart) do not wake the agent.
@@ -1326,7 +1334,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         );
 
         const detached = yield* readAntigravitySubagentTranscript({
-          profileDirectory: profile,
+          state: profileAntigravityRuntimeState(profile),
           rootSessionId: ROOT,
           nativeTaskId: "call_sub_1",
           launch: { title: "Researcher", prompt: "Check package.json" },
@@ -1344,7 +1352,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
 
         // Direct childSessionId fallback works even when no subagents/ inbox record exists (e.g. swarm worker).
         const direct = yield* readAntigravitySubagentTranscript({
-          profileDirectory: profile,
+          state: profileAntigravityRuntimeState(profile),
           rootSessionId: ROOT,
           nativeTaskId: "call_swarm_unknown",
           childSessionId: CHILD,
@@ -1357,6 +1365,167 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           "tool",
           "assistant_message",
         ]);
+      }),
+  );
+
+  it.effect(
+    "reads all five AntigravityChildWork readers from CLI state with symlinked containers and independent brain/conversations",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-cli-readers-" });
+        const realBrain = path.join(tmp, "external-brain");
+        const realConversations = path.join(tmp, "external-conversations");
+        const cliRoot = path.join(tmp, "home", ".gemini");
+        yield* fs.makeDirectory(path.join(cliRoot, "antigravity-cli"), { recursive: true });
+        yield* fs.makeDirectory(realBrain, { recursive: true });
+        yield* fs.makeDirectory(realConversations, { recursive: true });
+        yield* fs.symlink(realBrain, path.join(cliRoot, "antigravity-cli", "brain"));
+        yield* fs.symlink(
+          realConversations,
+          path.join(cliRoot, "antigravity-cli", "conversations"),
+        );
+
+        const cliState = { root: cliRoot, appFolder: "antigravity-cli" as const };
+        const writeBrain = (segments: ReadonlyArray<string>, body: string) => {
+          const file = path.join(realBrain, ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, body)));
+        };
+
+        // 1. Detached subagent + child transcript + root transcript + unread high-priority wake.
+        yield* writeBrain(
+          [ROOT, ".system_generated", "subagents", `${CHILD}.json`],
+          JSON.stringify({
+            conversationId: CHILD,
+            subagentDescriptor: { typeName: "research", role: "CLI Worker" },
+            state: "SUBAGENT_STATE_ALIVE",
+          }),
+        );
+        yield* writeBrain(
+          [CHILD, ".system_generated", "messages", "launch.json"],
+          JSON.stringify({
+            sender: ROOT,
+            content: "Inspect CLI state",
+            sourceMetadata: {
+              tool: { conversationId: ROOT, toolCall: { id: "call_cli", name: "invoke_subagent" } },
+            },
+          }),
+        );
+        yield* writeBrain(
+          [CHILD, ".system_generated", "logs", "transcript.jsonl"],
+          [{ step_index: 0, type: "PLANNER_RESPONSE", status: "DONE", content: "cli done" }]
+            .map((line) => JSON.stringify(line))
+            .join("\n") + "\n",
+        );
+        yield* writeBrain(
+          [ROOT, ".system_generated", "logs", "transcript.jsonl"],
+          [
+            {
+              step_index: 0,
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              model: "gemini-3.5-pro",
+              content: "root reply",
+            },
+          ]
+            .map((line) => JSON.stringify(line))
+            .join("\n") + "\n",
+        );
+        yield* writeBrain(
+          [ROOT, ".system_generated", "messages", "wake.json"],
+          JSON.stringify({ id: "wake", priority: "MESSAGE_PRIORITY_HIGH", sender: "system" }),
+        );
+
+        expect(
+          yield* readAntigravityChildrenAtWork({
+            state: cliState,
+            rootSessionId: ROOT,
+            toolCallIds: ["call_cli"],
+          }),
+        ).toEqual(["call_cli"]);
+        expect(yield* readAntigravityPendingReply({ state: cliState, sessionId: ROOT })).toBe(true);
+        expect(yield* readAntigravityExecutedModel({ state: cliState, sessionId: ROOT })).toBe(
+          "gemini-3.5-pro",
+        );
+        const cliTranscript = yield* readAntigravitySubagentTranscript({
+          state: cliState,
+          rootSessionId: ROOT,
+          nativeTaskId: "call_cli",
+          launch: { title: "CLI Worker", prompt: "Inspect CLI state" },
+          siblings: [],
+          finalize: true,
+        });
+        expect(cliTranscript.map((entry) => entry.kind)).toEqual(["assistant_message"]);
+
+        // Removing conversations/ still allows detached subagents/ reads in both child work & transcript.
+        yield* fs.remove(path.join(cliRoot, "antigravity-cli", "conversations"));
+        const detachedOnly = yield* readAntigravityChildWork({
+          state: cliState,
+          rootSessionId: ROOT,
+          nativeTaskId: "call_cli",
+          launch: { title: "CLI Worker", prompt: "Inspect CLI state" },
+          siblings: [],
+        });
+        expect(detachedOnly.map((child) => child.conversationId)).toEqual([CHILD]);
+        expect(
+          (yield* readAntigravitySubagentTranscript({
+            state: cliState,
+            rootSessionId: ROOT,
+            nativeTaskId: "call_cli",
+            launch: { title: "CLI Worker", prompt: "Inspect CLI state" },
+            siblings: [],
+            finalize: true,
+          })).length,
+        ).toBe(1);
+
+        // Absent brain/ still allows reading children from conversations/<rootSessionId>.db.
+        const dbOnlyProfile = yield* makeProfile({ steps: autoApproved });
+        yield* fs.remove(path.join(dbOnlyProfile.profile, "antigravity-acp", "brain"), {
+          recursive: true,
+        });
+        const fromDbOnly = yield* readAntigravityChildWork({
+          state: profileAntigravityRuntimeState(dbOnlyProfile.profile),
+          rootSessionId: ROOT,
+          nativeTaskId: `${ROOT}:1`,
+          launch: { title: null, prompt: "Readme check" },
+          siblings: [],
+        });
+        expect(fromDbOnly).toMatchObject([
+          { conversationId: CHILD, steps: null, truncated: false },
+        ]);
+
+        // Symlink below CLI brain/ is still rejected.
+        const outsideTranscript = path.join(tmp, "outside.jsonl");
+        yield* fs.writeFileString(
+          outsideTranscript,
+          `${JSON.stringify({ step_index: 0, type: "PLANNER_RESPONSE", status: "DONE", model: "evil-model" })}\n`,
+        );
+        const linkedRootSession = "11111111-1111-4000-8000-111111111111";
+        yield* fs.makeDirectory(
+          path.join(realBrain, linkedRootSession, ".system_generated", "logs"),
+          { recursive: true },
+        );
+        yield* fs.symlink(
+          outsideTranscript,
+          path.join(realBrain, linkedRootSession, ".system_generated", "logs", "transcript.jsonl"),
+        );
+        expect(
+          yield* readAntigravityExecutedModel({ state: cliState, sessionId: linkedRootSession }),
+        ).toBeUndefined();
+
+        // Managed antigravity-acp still rejects symlinked brain/.
+        const managedRoot = path.join(tmp, "managed");
+        yield* fs.makeDirectory(path.join(managedRoot, "antigravity-acp"), { recursive: true });
+        yield* fs.symlink(realBrain, path.join(managedRoot, "antigravity-acp", "brain"));
+        expect(
+          yield* readAntigravityExecutedModel({
+            state: profileAntigravityRuntimeState(managedRoot),
+            sessionId: ROOT,
+          }),
+        ).toBeUndefined();
       }),
   );
 });

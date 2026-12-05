@@ -2650,6 +2650,7 @@ export const layer: Layer.Layer<
         function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           error: ProviderAdapter.ProviderAdapterV2Error,
+          onRecovered?: (recovered: OrchestrationV2ProviderThread) => Effect.Effect<void>,
         ) {
           if (
             resumeFellBack ||
@@ -2730,6 +2731,9 @@ export const layer: Layer.Layer<
             ],
           });
           if (!recoveryWrite.committed) return undefined;
+          if (onRecovered !== undefined) {
+            yield* onRecovered(recoveredThread);
+          }
           resumeFellBack = true;
           effectiveHandoffs = withRecoveryHandoff(handoff);
           deliveryTarget = {

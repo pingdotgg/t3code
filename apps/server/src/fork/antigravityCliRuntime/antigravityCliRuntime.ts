@@ -1,3 +1,4 @@
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -9,6 +10,10 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import type {
+  AntigravityAppFolder,
+  AntigravityStateLocation,
+} from "../../provider/acp/AntigravityProfilePaths.ts";
 import { removeAntigravitySessionFiles } from "../../provider/acp/AntigravitySessionFiles.ts";
 import type { AntigravityExecutable } from "../../provider/AntigravityInstallation.ts";
 
@@ -19,9 +24,84 @@ import type { AntigravityExecutable } from "../../provider/AntigravityInstallati
 export interface AntigravityRuntimeState {
   readonly runtime: "managed" | "cli";
   readonly root: string;
-  readonly appFolder: string;
+  readonly appFolder: AntigravityAppFolder;
   readonly tokenFile: string;
 }
+
+const runtimeStates = new WeakMap<object, AntigravityRuntimeState>();
+
+export function bindAntigravityRuntimeState<T extends object>(
+  runtime: T,
+  state: AntigravityRuntimeState,
+): T {
+  runtimeStates.set(runtime, state);
+  return runtime;
+}
+
+export function readAntigravityRuntimeState(
+  runtime: object | undefined,
+): AntigravityRuntimeState | undefined {
+  return runtime === undefined ? undefined : runtimeStates.get(runtime);
+}
+
+const AntigravitySessionStateSchema = Schema.fromJsonString(
+  Schema.Struct({
+    root: Schema.NonEmptyString,
+    appFolder: Schema.Literals(["antigravity-acp", "antigravity-cli"]),
+  }),
+);
+const encodeAntigravitySessionState = Schema.encodeSync(AntigravitySessionStateSchema);
+const decodeAntigravitySessionState = Schema.decodeEffect(AntigravitySessionStateSchema);
+
+const antigravitySessionStatePath = Effect.fnUntraced(function* (
+  stateDir: string,
+  sessionId: string,
+) {
+  const digest = yield* Digest.Digest;
+  const path = yield* Path.Path;
+  const key = Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(sessionId)));
+  return path.join(stateDir, "antigravity-session-states", `${key}.json`);
+});
+
+export const writeAntigravitySessionState = Effect.fn("writeAntigravitySessionState")(
+  function* (input: {
+    readonly stateDir: string;
+    readonly sessionId: string;
+    readonly state: AntigravityStateLocation;
+  }) {
+    const filePath = yield* antigravitySessionStatePath(input.stateDir, input.sessionId);
+    yield* writeFileStringAtomically({
+      filePath,
+      contents: `${encodeAntigravitySessionState({
+        root: input.state.root,
+        appFolder: input.state.appFolder,
+      })}\n`,
+    });
+  },
+);
+
+export type AntigravitySessionStateLookup =
+  | { readonly _tag: "found"; readonly state: AntigravityStateLocation }
+  | { readonly _tag: "missing" };
+
+export const readAntigravitySessionState = Effect.fn("readAntigravitySessionState")(
+  function* (input: { readonly stateDir: string; readonly sessionId: string }) {
+    const fs = yield* FileSystem.FileSystem;
+    const filePath = yield* antigravitySessionStatePath(input.stateDir, input.sessionId);
+    const raw = yield* fs.readFileString(filePath).pipe(
+      Effect.map((contents) => ({ _tag: "read" as const, contents })),
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed({ _tag: "missing" as const }),
+      ),
+    );
+    if (raw._tag === "missing") {
+      return { _tag: "missing" } satisfies AntigravitySessionStateLookup;
+    }
+    const state = yield* decodeAntigravitySessionState(raw.contents);
+    return { _tag: "found", state } satisfies AntigravitySessionStateLookup;
+  },
+);
 
 export const profileAntigravityRuntimeState = (
   profileDirectory: string,

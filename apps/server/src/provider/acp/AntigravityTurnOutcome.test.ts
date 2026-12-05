@@ -820,4 +820,115 @@ describe("readAntigravityPromptHistoryEpoch", () => {
       assert.equal(recovered.kind, "present");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "allows user symlinks at or above CLI conversations while keeping managed and below-container links rejected",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* fs.makeTempDirectoryScoped();
+        const realConversations = path.join(tmp, "external-conversations");
+        yield* fs.makeDirectory(realConversations, { recursive: true });
+        const sessionId = "session-symlink-cli";
+        const dbPath = path.join(realConversations, `${sessionId}.db`);
+        const db = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          db.exec(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          db.prepare(
+            "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+          ).run(0, USER_INPUT, DONE, Buffer.from("hello"));
+          db.prepare(
+            "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+          ).run(1, PLANNER_RESPONSE, DONE, Buffer.from("reply"));
+        } finally {
+          db.close();
+        }
+
+        // CLI: symlinked conversations directory is allowed.
+        const cliRoot = path.join(tmp, "cli-root");
+        yield* fs.makeDirectory(path.join(cliRoot, "antigravity-cli"), { recursive: true });
+        yield* fs.symlink(
+          realConversations,
+          path.join(cliRoot, "antigravity-cli", "conversations"),
+        );
+        const cliState = { root: cliRoot, appFolder: "antigravity-cli" as const };
+        const cliSnapshot = yield* readAntigravityPromptHistoryEpoch(cliState, sessionId);
+        assert.equal(cliSnapshot.kind, "present");
+
+        // CLI: watchAntigravityPromptOutcome also follows the symlinked conversations container.
+        const check = yield* watchAntigravityPromptOutcome(cliState, sessionId);
+        const writer = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          writer
+            .prepare("INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)")
+            .run(
+              2,
+              ERROR_MESSAGE,
+              DONE,
+              Buffer.from("Error 429, Message: Rate limited, Status: RESOURCE_EXHAUSTED"),
+            );
+        } finally {
+          writer.close();
+        }
+        const outcome = yield* check({ stopReason: "end_turn" });
+        assert.isDefined(outcome);
+        assert.notEqual(outcome, "completed");
+        if (outcome !== undefined && outcome !== "completed") {
+          assert.equal(outcome.failure.class, "usage_limit");
+        }
+
+        // CLI: symlink below conversations/ is still rejected.
+        yield* fs.symlink(dbPath, path.join(realConversations, "linked-session.db"));
+        assert.deepEqual(yield* readAntigravityPromptHistoryEpoch(cliState, "linked-session"), {
+          kind: "unreadable",
+        });
+
+        // CLI: non-directory conversations maps to unreadable; missing target maps to missing.
+        const cliFileRoot = path.join(tmp, "cli-file-root");
+        yield* fs.makeDirectory(path.join(cliFileRoot, "antigravity-cli"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(cliFileRoot, "antigravity-cli", "conversations"),
+          "not-a-dir",
+        );
+        assert.deepEqual(
+          yield* readAntigravityPromptHistoryEpoch(
+            { root: cliFileRoot, appFolder: "antigravity-cli" },
+            sessionId,
+          ),
+          { kind: "unreadable" },
+        );
+
+        const cliBrokenRoot = path.join(tmp, "cli-broken-root");
+        yield* fs.makeDirectory(path.join(cliBrokenRoot, "antigravity-cli"), { recursive: true });
+        yield* fs.symlink(
+          path.join(tmp, "does-not-exist"),
+          path.join(cliBrokenRoot, "antigravity-cli", "conversations"),
+        );
+        assert.deepEqual(
+          yield* readAntigravityPromptHistoryEpoch(
+            { root: cliBrokenRoot, appFolder: "antigravity-cli" },
+            sessionId,
+          ),
+          { kind: "missing" },
+        );
+
+        // Managed: symlinked conversations directory stays rejected.
+        const managedRoot = path.join(tmp, "managed-root");
+        yield* fs.makeDirectory(path.join(managedRoot, "antigravity-acp"), { recursive: true });
+        yield* fs.symlink(
+          realConversations,
+          path.join(managedRoot, "antigravity-acp", "conversations"),
+        );
+        assert.deepEqual(
+          yield* readAntigravityPromptHistoryEpoch(
+            profileAntigravityRuntimeState(managedRoot),
+            sessionId,
+          ),
+          { kind: "unreadable" },
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

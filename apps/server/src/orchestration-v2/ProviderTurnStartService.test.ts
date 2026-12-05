@@ -194,7 +194,9 @@ function startWithMissingWorktree(
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
         Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
         IdAllocator.layer,
-        Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
+        Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
+          allocate: () => Effect.succeed(1),
+        }),
         Layer.succeed(
           FileSystem.FileSystem,
           FileSystem.makeNoop({
@@ -1571,7 +1573,9 @@ function makeLocalCommandHarness(input: {
             }),
         }),
         IdAllocator.layer,
-        Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
+        Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
+          allocate: () => Effect.succeed(1),
+        }),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: input.runSetup ?? (() => Effect.succeed({ status: "no-script" })),
         }),
@@ -4022,4 +4026,150 @@ effectIt.effect("rejects citation expansion before opening a provider session", 
     ]);
     expect(harness.projection().messages[0]?.text).toBe(text);
   }),
+);
+
+effectIt.effect(
+  "preserves recovered nativeThreadId on finalizedAttempt when post-recovery startTurn fails",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue after lost session",
+        previousTurn: { runStatus: "completed", turnStatus: "completed" },
+      });
+      const initialProjection = harness.projection();
+      const run = initialProjection.runs.find((candidate) => candidate.status === "starting")!;
+      const oldSessionId = "old-native-session-id";
+      const newSessionId = "recovered-session-new";
+      const activeProviderThread = {
+        ...initialProjection.providerThreads.find(
+          (candidate) => candidate.id === run.providerThreadId,
+        )!,
+        status: "idle" as const,
+        nativeThreadRef: {
+          driver: ProviderDriverKind.make("codex"),
+          nativeId: oldSessionId,
+          strength: "strong" as const,
+        },
+      };
+      harness.setProjection({
+        ...initialProjection,
+        providerThreads: initialProjection.providerThreads.map((candidate) =>
+          candidate.id === activeProviderThread.id ? activeProviderThread : candidate,
+        ),
+        attempts: initialProjection.attempts.map((candidate) =>
+          candidate.id === run.activeAttemptId
+            ? { ...candidate, nativeThreadId: oldSessionId }
+            : candidate,
+        ),
+      });
+      let startCalls = 0;
+
+      const replacementThread = {
+        ...activeProviderThread,
+        nativeThreadRef: {
+          ...activeProviderThread.nativeThreadRef,
+          nativeId: newSessionId,
+        },
+      };
+
+      harness.prepareProviderHandoff.mockImplementation((handoff) =>
+        Effect.succeed({
+          ...handoff,
+          id: ContextHandoffId.make("recovery-handoff"),
+          createdByProviderInstanceId: handoff.toProviderInstanceId,
+          status: "ready" as const,
+          summaryMessageId: null,
+          summaryText: "RECOVERED",
+          updatedAt: handoff.createdAt,
+        }),
+      );
+
+      const defaultOpen = harness.open.getMockImplementation()!;
+      harness.open.mockImplementation(() =>
+        defaultOpen().pipe(
+          Effect.map(
+            (baseSession: any) =>
+              ({
+                ...baseSession,
+                events: Stream.never,
+                ensureThread: (threadInput: { readonly forceNewNativeThread?: boolean }) =>
+                  Effect.succeed(
+                    threadInput.forceNewNativeThread ? replacementThread : activeProviderThread,
+                  ),
+                resumeThread: () => Effect.succeed(activeProviderThread),
+                startTurn: (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+                  Effect.gen(function* () {
+                    startCalls += 1;
+                    if (startCalls === 1) {
+                      return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
+                        driver: activeProviderThread.driver,
+                        threadId: run.threadId,
+                        providerThreadId: turnInput.providerThread.id,
+                        runId: run.id,
+                        cause: { _tag: "AcpTransportError", detail: "session gone" },
+                      });
+                    }
+                    return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: activeProviderThread.driver,
+                      threadId: run.threadId,
+                      providerThreadId: turnInput.providerThread.id,
+                      runId: run.id,
+                      cause: "post-recovery start refused",
+                      refusedBeforePrompt: true,
+                    });
+                  }),
+              }) as never,
+          ),
+        ),
+      );
+
+      const executionLayer = RunExecutionService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            McpAppModelContext.layerEmpty,
+            PreviewAgentActivity.layer,
+            Layer.mock(CheckpointService.CheckpointServiceV2)({
+              captureBaseline: () => Effect.void,
+            }),
+            Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
+              allocate: () => Effect.succeed(1),
+            }),
+            Layer.mock(EventSink.EventSinkV2)({
+              consumeProviderEvents: (source, process, after) =>
+                source.pipe(
+                  Stream.mapEffect((event) => process(event).pipe(Effect.andThen(after))),
+                  Stream.takeUntil(Boolean),
+                  Stream.runDrain,
+                ),
+              writeIfRunCurrent: harness.writeIfRunCurrent,
+            }),
+            IdAllocator.layer,
+            ThreadCommandExecutor.layer,
+            Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
+              ingestNormalized: () => Effect.succeed([]),
+            }),
+            ServerSettings.layerTest(),
+          ),
+        ),
+      );
+
+      harness.startRootRun.mockImplementation((input) =>
+        Effect.gen(function* () {
+          const execution = yield* RunExecutionService.RunExecutionServiceV2;
+          yield* execution.startRootRun(input);
+        }).pipe(Effect.provide(executionLayer.pipe(Layer.orDie))),
+      );
+
+      // Attempt 1 fails with AcpTransportError -> recoverLostNativeSession commits newSessionId
+      // and updates latestProviderThread via onRecovered before post-recovery startTurn fails ->
+      // writeFinalRunEvents must finalize the attempt with newSessionId (never reverting to oldSessionId).
+      const startResult = yield* harness.start.pipe(Effect.result);
+      expect(startResult._tag).toBe("Success");
+      expect(startCalls).toBe(2);
+      const finalizedAttempt = harness
+        .projection()
+        .attempts.find((candidate) => candidate.id === run.activeAttemptId);
+      expect(finalizedAttempt?.status).toBe("failed");
+      expect(finalizedAttempt?.nativeThreadId).toBe(newSessionId);
+    }),
 );

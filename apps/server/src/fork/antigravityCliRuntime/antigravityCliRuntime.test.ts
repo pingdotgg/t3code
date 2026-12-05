@@ -17,7 +17,15 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
 import { antigravitySessionMeta } from "../../provider/acp/AntigravityAcpSupport.ts";
-import { antigravityRuntimeState, withUserAgyState } from "./antigravityCliRuntime.ts";
+import {
+  antigravityRuntimeState,
+  bindAntigravityRuntimeState,
+  profileAntigravityRuntimeState,
+  readAntigravityRuntimeState,
+  readAntigravitySessionState,
+  withUserAgyState,
+  writeAntigravitySessionState,
+} from "./antigravityCliRuntime.ts";
 import {
   type AntigravityTextGenerationOptions,
   makeAntigravityTextGeneration,
@@ -42,7 +50,7 @@ const cliRuntimeState = (path: Path.Path, userHome: string) =>
   Effect.succeed({
     runtime: "cli" as const,
     root: path.join(userHome, ".gemini"),
-    appFolder: "antigravity-cli",
+    appFolder: "antigravity-cli" as const,
     tokenFile: "antigravity-oauth-token",
   });
 
@@ -399,5 +407,153 @@ describe("Antigravity CLI runtime", () => {
       assert.equal(hooked.result, "Failure");
       assert.deepEqual(hooked.helperFiles, [], "no agent started");
     }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect(
+    "binds runtime state in a WeakMap and stores session states outside providers/antigravity",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fileSystem.makeTempDirectoryScoped();
+        const runtime = {};
+        const boundState = {
+          runtime: "cli" as const,
+          root: path.join(stateDir, "custom-home", ".gemini"),
+          appFolder: "antigravity-cli" as const,
+          tokenFile: "antigravity-oauth-token",
+        };
+        assert.isUndefined(readAntigravityRuntimeState(undefined));
+        assert.isUndefined(readAntigravityRuntimeState(runtime));
+        assert.strictEqual(bindAntigravityRuntimeState(runtime, boundState), runtime);
+        assert.deepEqual(readAntigravityRuntimeState(runtime), boundState);
+
+        assert.deepEqual(
+          yield* readAntigravitySessionState({ stateDir, sessionId: HELPER_SESSION }),
+          { _tag: "missing" },
+        );
+        yield* writeAntigravitySessionState({
+          stateDir,
+          sessionId: HELPER_SESSION,
+          state: boundState,
+        });
+        assert.deepEqual(
+          yield* readAntigravitySessionState({ stateDir, sessionId: HELPER_SESSION }),
+          {
+            _tag: "found",
+            state: { root: boundState.root, appFolder: boundState.appFolder },
+          },
+        );
+        // Must live outside providers/antigravity so AntigravityUsage.scan never enumerates it.
+        assert.isFalse(yield* fileSystem.exists(path.join(stateDir, "providers", "antigravity")));
+        const stateFiles = yield* fileSystem.readDirectory(
+          path.join(stateDir, "antigravity-session-states"),
+        );
+        assert.equal(stateFiles.length, 1);
+
+        // Corrupt JSON or unknown appFolder fails closed.
+        yield* fileSystem.writeFileString(
+          path.join(stateDir, "antigravity-session-states", stateFiles[0]!),
+          '{"root":"/tmp","appFolder":"bogus"}',
+        );
+        const corrupt = yield* readAntigravitySessionState({
+          stateDir,
+          sessionId: HELPER_SESSION,
+        }).pipe(Effect.result);
+        assert.equal(corrupt._tag, "Failure");
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect(
+    "cleans up temporary text-generation session files using the runtime's bound state",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const userHome = yield* fileSystem.makeTempDirectoryScoped();
+        const customHome = yield* fileSystem.makeTempDirectoryScoped();
+        const customAppDirectory = path.join(customHome, ".gemini", "antigravity-cli");
+        let sessionUpdate: Parameters<TextRuntime["handleSessionUpdate"]>[0] = () => Effect.void;
+        let helperFiles: ReadonlyArray<string> = [];
+        const handled = () => Effect.void;
+        const boundState = {
+          runtime: "cli" as const,
+          root: path.join(customHome, ".gemini"),
+          appFolder: "antigravity-cli" as const,
+          tokenFile: "antigravity-oauth-token",
+        };
+        const textGeneration = yield* makeAntigravityTextGeneration({
+          profileDirectory: path.join(userHome, "profile-unused"),
+          // Points at managed profile while the spawned runtime is bound to customHome CLI.
+          runtimeState: Effect.succeed(
+            profileAntigravityRuntimeState(path.join(userHome, "profile-unused")),
+          ),
+          withProcess: ((_stop, task) => task) as AntigravityTextGenerationOptions["withProcess"],
+          makeRuntime: (cwd) =>
+            Effect.succeed(
+              bindAntigravityRuntimeState(
+                {
+                  start: () =>
+                    Effect.gen(function* () {
+                      helperFiles = yield* writeCliSession(
+                        { fileSystem, path },
+                        customAppDirectory,
+                        HELPER_SESSION,
+                        cwd,
+                      );
+                      return {
+                        sessionId: HELPER_SESSION,
+                        initializeResult: { protocolVersion: 1 },
+                        sessionSetupResult: { sessionId: HELPER_SESSION },
+                        modelConfigId: "model",
+                      };
+                    }).pipe(Effect.orDie),
+                  setMode: () => Effect.succeed({}),
+                  getConfigOptions: Effect.succeed([]),
+                  getEvents: () => Stream.empty,
+                  setModel: handled,
+                  setConfigOption: () => Effect.succeed({ configOptions: [] }),
+                  prompt: () =>
+                    sessionUpdate({
+                      sessionId: HELPER_SESSION,
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: '{"title":"Bound cleanup"}' },
+                      },
+                    }).pipe(Effect.as({ stopReason: "end_turn" as const })),
+                  cancel: Effect.void,
+                  handleSessionUpdate: (handler) =>
+                    Effect.sync(() => {
+                      sessionUpdate = handler;
+                    }),
+                  handleRequestPermission: handled,
+                  handleElicitation: handled,
+                  handleReadTextFile: handled,
+                  handleWriteTextFile: handled,
+                  handleCreateTerminal: handled,
+                  handleTerminalOutput: handled,
+                  handleTerminalWaitForExit: handled,
+                  handleTerminalKill: handled,
+                  handleTerminalRelease: handled,
+                  handleUnknownExtRequest: handled,
+                } satisfies TextRuntime,
+                boundState,
+              ),
+            ),
+        });
+
+        const result = yield* textGeneration.generateThreadTitle({
+          cwd: userHome,
+          message: "Bound cleanup test",
+          modelSelection: {
+            instanceId: baseOptions.instanceId,
+            model: ANTIGRAVITY_DEFAULT_MODEL,
+          },
+        });
+        assert.equal(result.title, "Bound cleanup");
+        assert.isAbove(helperFiles.length, 0);
+        const remaining = yield* Effect.filter(helperFiles, (file) => fileSystem.exists(file));
+        assert.deepEqual(remaining, []);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });
