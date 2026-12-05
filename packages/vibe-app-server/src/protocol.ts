@@ -10,6 +10,9 @@ import * as Stream from "effect/Stream";
 
 import * as VibeError from "./errors.ts";
 
+// Leave room for large history pages and base64-encoded user attachments.
+const MAX_RPC_FRAME_CHARS = 192 * 1024 * 1024;
+
 /**
  * vibe-app-server speaks JSON-RPC 2.0 over stdio, one compact JSON message per
  * line (newline-delimited), with camelCase fields (pydantic `to_camel` aliases).
@@ -59,6 +62,7 @@ const isJsonRpcFailure = (message: JsonRpcMessage): message is JsonRpcFailure =>
 
 export interface VibeAppServerProtocolOptions {
   readonly stdio: Stdio.Stdio;
+  readonly maxFrameChars?: number;
   readonly onRequest?: (
     request: JsonRpcRequest,
   ) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
@@ -242,6 +246,7 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
 
     // Partial lines survive chunk boundaries: remainder lives outside the per-chunk callback.
     let remainder = "";
+    const maxFrameChars = options.maxFrameChars ?? MAX_RPC_FRAME_CHARS;
     yield* options.stdio.stdin.pipe(
       Stream.decodeText(),
       Stream.runForEach(
@@ -249,8 +254,16 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
           let start = 0;
           while (start < chunk.length) {
             const newline = chunk.indexOf("\n", start);
-            const fragment = chunk.slice(start, newline === -1 ? chunk.length : newline);
-            remainder += fragment;
+            const end = newline === -1 ? chunk.length : newline;
+            if (remainder.length + end - start > maxFrameChars) {
+              remainder = "";
+              const error = new VibeError.VibeAppServerProtocolError({
+                detail: "Vibe app-server response exceeded the frame size limit.",
+              });
+              yield* failTermination(error);
+              return yield* error;
+            }
+            remainder += chunk.slice(start, end);
             if (newline === -1) break;
             const line = remainder.replace(/\r$/, "");
             remainder = "";

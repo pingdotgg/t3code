@@ -274,6 +274,7 @@ const unconfirmedRequest = (cause: VibeAppServerError.VibeAppServerError) =>
 
 interface AdoptionEvent {
   readonly replay: Effect.Effect<void>;
+  readonly sessionId?: string | undefined;
   readonly startedTurnId?: string | undefined;
   readonly historyEntryId?: string | undefined;
   readonly eventId?: number | undefined;
@@ -284,6 +285,7 @@ interface AdoptionEvent {
 interface ThreadAdoption {
   readonly notifications: AdoptionEvent[];
   unconfirmedOpen?: "timeout" | "interrupted" | "unconfirmed";
+  historyUnconfirmed?: true;
   snapshot?: {
     readonly state: VibeAppServer.PublicSessionState;
     readonly watermark: number | undefined;
@@ -883,6 +885,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         const record = asRecord(params) ?? {};
         state.adoptingThread.push({
           replay: projection,
+          sessionId: str(record["sessionId"]),
           startedTurnId:
             method === "turn/started" ? str(asRecord(record["turn"])?.["id"]) : undefined,
           historyEntryId: historyNotificationEntryId(method, record),
@@ -1309,6 +1312,53 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             turn.status === "cancelled"),
       );
 
+    const reconcileAdoptionHistory = Effect.fn("VibeAdapterV2.reconcileAdoptionHistory")(function* (
+      sessionId: string,
+      snapshot: NonNullable<ThreadAdoption["snapshot"]>,
+      notifications: ReadonlyArray<AdoptionEvent>,
+    ) {
+      const covered = new Set<AdoptionEvent>();
+      if (snapshot.watermark !== undefined) return Option.some({ ...snapshot, covered });
+      const historyIds = (state: VibeAppServer.PublicSessionState) =>
+        new Set((state.history ?? []).map((item) => str(asRecord(item)?.["id"])));
+      const belongsToHistory = (event: AdoptionEvent, ids: ReadonlySet<string | undefined>) =>
+        event.historyEntryId !== undefined &&
+        ids.has(event.historyEntryId) &&
+        (event.sessionId === undefined || event.sessionId === sessionId);
+      const originalIds = historyIds(snapshot.state);
+      const beforeRead = notifications.length;
+      const overlap = notifications.filter((event) => belongsToHistory(event, originalIds));
+      if (overlap.length === 0) return Option.some({ ...snapshot, covered });
+
+      // Events already received when we request a fresh snapshot precede that read.
+      const current = yield* connection.client
+        .sessionRead({ sessionId, history: { limit: 500 }, turns: { limit: 500 } })
+        .pipe(
+          Effect.timeoutOption("5 seconds"),
+          Effect.orElseSucceed(Option.none),
+          Effect.interruptible,
+        );
+      if (Option.isNone(current) || current.value.state.session.id !== sessionId)
+        return Option.none();
+      const watermark = current.value.state.eventId ?? current.value.lastEventId;
+      const confirmedIds = historyIds(current.value.state);
+      if (
+        overlap.some((event) => !confirmedIds.has(event.historyEntryId)) ||
+        notifications
+          .slice(beforeRead)
+          .some(
+            (event) =>
+              belongsToHistory(event, confirmedIds) &&
+              (watermark === undefined || event.eventId === undefined),
+          )
+      )
+        return Option.none();
+      for (const event of notifications.slice(0, beforeRead)) {
+        if (belongsToHistory(event, confirmedIds)) covered.add(event);
+      }
+      return Option.some({ state: current.value.state, watermark, covered });
+    });
+
     const recoverFailedAdoption = Effect.fn("VibeAdapterV2.recoverFailedAdoption")(function* (
       sessionId: string,
       adoption: ThreadAdoption,
@@ -1316,50 +1366,23 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       const activeTurn = state.activeTurn;
       let snapshot = adoption.snapshot;
       const terminalSnapshot = trackedTerminalTurn(snapshot?.state.turns ?? []);
-      const reconcileUnversioned =
-        terminalSnapshot !== undefined && snapshot?.watermark === undefined;
-      const entryIds = new Set<string>();
+      let covered: ReadonlySet<AdoptionEvent> = new Set();
       if (activeTurn && snapshot && terminalSnapshot && snapshot.watermark === undefined) {
-        const bufferedEntries = new Set(
-          adoption.notifications.map((event) => event.historyEntryId),
+        const current = yield* reconcileAdoptionHistory(
+          sessionId,
+          snapshot,
+          adoption.notifications,
         );
-        const conflicting = (snapshot.state.history ?? []).flatMap((item) => {
-          const entry = asRecord(item);
-          const id = str(entry?.["id"]);
-          return id && entry?.["turnId"] === activeTurn.nativeTurnId && bufferedEntries.has(id)
-            ? [id]
-            : [];
-        });
-        if (conflicting.length > 0) {
-          const current = yield* connection.client
-            .sessionRead({ sessionId, history: { limit: 500 }, turns: { limit: 500 } })
-            .pipe(
-              Effect.timeoutOption("5 seconds"),
-              Effect.orElseSucceed(Option.none),
-              Effect.interruptible,
-            );
-          if (
-            Option.isNone(current) ||
-            current.value.state.session.id !== sessionId ||
-            !trackedTerminalTurn(current.value.state.turns ?? []) ||
-            !conflicting.every((id) =>
-              current.value.state.history?.some((item) => asRecord(item)?.["id"] === id),
-            )
-          ) {
-            return false;
-          }
-          snapshot = {
-            state: current.value.state,
-            watermark: current.value.state.eventId ?? current.value.lastEventId,
-          };
-        }
+        if (Option.isNone(current) || !trackedTerminalTurn(current.value.state.turns ?? []))
+          return false;
+        snapshot = current.value;
+        covered = current.value.covered;
       }
       if (activeTurn && snapshot && (snapshot.watermark !== undefined || terminalSnapshot)) {
         for (const item of snapshot.state.history ?? []) {
           const entry = asRecord(item);
           const entryId = str(entry?.["id"]);
           if (!entryId || entry?.["turnId"] !== activeTurn.nativeTurnId) continue;
-          entryIds.add(entryId);
           const previous = state.entries.get(entryId);
           state.entries.set(entryId, entry);
           if (snapshot.watermark !== undefined)
@@ -1368,13 +1391,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         }
       }
       for (const event of adoption.notifications) {
-        if (
-          reconcileUnversioned &&
-          (snapshot?.watermark === undefined || event.eventId === undefined) &&
-          event.historyEntryId &&
-          entryIds.has(event.historyEntryId)
-        )
-          continue;
+        if (covered.has(event)) continue;
         yield* event.recover?.(sessionId) ?? Effect.void;
       }
       const settled = trackedTerminalTurn(snapshot?.state.turns ?? []);
@@ -1488,6 +1505,22 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           }),
         ),
         Effect.mapError((cause) => {
+          const providerThread = ensureInput.existingProviderThread;
+          if (
+            nativeId !== undefined &&
+            providerThread !== undefined &&
+            cause._tag === "VibeAppServerRequestError" &&
+            cause.code === "conflict" &&
+            asRecord(asRecord(cause.cause)?.["data"])?.["harnessCode"] === "session_busy"
+          ) {
+            return new ProviderAdapter.ProviderAdapterThreadInUseError({
+              driver: VIBE_PROVIDER,
+              providerThreadId: providerThread.id,
+              detail:
+                "This conversation is open in another Vibe process. Close it there and retry.",
+              cause,
+            });
+          }
           if (nativeId !== undefined && unconfirmedRequest(cause)) {
             return new ProviderAdapter.ProviderAdapterProtocolError({
               driver: VIBE_PROVIDER,
@@ -1507,9 +1540,12 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       const sameNativeSession = nativeThreadId === sessionIdOf();
       // A same-session resume can settle the tracked turn even if adoption fails.
       attached.unreconciledSessionId = nativeId && sameNativeSession ? nativeThreadId : undefined;
-      const watermark = started.state.eventId ?? started.lastEventId;
+      const initialSnapshot = {
+        state: started.state,
+        watermark: started.state.eventId ?? started.lastEventId,
+      };
       if (attached.unreconciledSessionId !== undefined) {
-        adoption.snapshot = { state: started.state, watermark };
+        adoption.snapshot = initialSnapshot;
       }
       if (agent.autoApprove) {
         const effectiveRuntime = yield* attached.client
@@ -1529,8 +1565,22 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         checkout.value === nativeCheckout.value
           ? checkout.value
           : undefined;
-      const nativeTurns = started.state.turns ?? [];
       const updatedAt = yield* DateTime.now;
+      const reconciled = yield* reconcileAdoptionHistory(
+        nativeThreadId,
+        initialSnapshot,
+        adoption.notifications,
+      );
+      if (Option.isNone(reconciled)) {
+        adoption.historyUnconfirmed = true;
+        return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+          driver: VIBE_PROVIDER,
+          detail: "Could not reconcile the resumed Vibe history.",
+          outcomeUnknown: true,
+        });
+      }
+      const { state: nativeState, watermark, covered } = reconciled.value;
+      const nativeTurns = nativeState.turns ?? [];
       if (!sameNativeSession) {
         for (const requestId of state.callbackByRequest.keys()) {
           yield* cancelCallback(requestId, updatedAt);
@@ -1545,7 +1595,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         const id = turn.nativeTurnRef?.nativeId;
         if (id != null) state.turnOrdinals.set(id, turn.ordinal);
       }
-      for (const child of started.state.childSessions ?? []) recordChildSession(child);
+      for (const child of nativeState.childSessions ?? []) recordChildSession(child);
       const thread: OrchestrationV2ProviderThread = {
         ...(ensureInput.existingProviderThread ?? {
           id: idAllocator.derive.providerThread({
@@ -1592,7 +1642,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           state.historyEventIds.delete(id);
         }
       }
-      for (const item of started.state.history ?? []) {
+      for (const item of nativeState.history ?? []) {
         const entry = asRecord(item);
         const entryId = str(entry?.["id"]);
         if (!entryId || !entry) continue;
@@ -1637,14 +1687,15 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         if (settledTurn && event.startedTurnId && event.startedTurnId !== settledTurn.id) {
           yield* settleTrackedTurn;
         }
-        yield* event.replay;
+        if (!covered.has(event)) yield* event.replay;
         replayed++;
       }
       if (settledTurn) {
         yield* settleTrackedTurn;
         // Settling the snapshot can suspend while the reader buffers more events.
         for (; replayed < adoption.notifications.length; replayed++) {
-          yield* adoption.notifications[replayed]!.replay;
+          const event = adoption.notifications[replayed]!;
+          if (!covered.has(event)) yield* event.replay;
         }
       }
       attached.attachedSessionId = nativeThreadId;
@@ -1680,7 +1731,8 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
               }
               const sessionId = connection.unreconciledSessionId;
               const recovered =
-                sessionId === undefined || (yield* recoverFailedAdoption(sessionId, adoption));
+                !adoption.historyUnconfirmed &&
+                (sessionId === undefined || (yield* recoverFailedAdoption(sessionId, adoption)));
               state.adoptingThread = undefined;
               const outcomes = yield* Effect.forEach(
                 adoption.notifications,
@@ -1936,21 +1988,57 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           });
         }
         const activeTurn = state.activeTurn;
-        if (!activeTurn) return;
-        if (activeTurn.providerTurn.id !== interruptInput.providerTurnId) {
+        if (activeTurn && activeTurn.providerTurn.id !== interruptInput.providerTurnId) {
           if (interruptInput.requestRuntimeRestart) return;
           return yield* new ProviderAdapter.ProviderAdapterProtocolError({
             driver: VIBE_PROVIDER,
             detail: "The Vibe turn to stop is no longer active.",
           });
         }
-        yield* Effect.mapError(
-          connection.client.turnInterrupt({
+        const recorded = interruptInput.providerTurn;
+        const recordedNativeTurnId = recorded?.nativeTurnRef?.nativeId;
+        let recovered: typeof state.activeTurn;
+        if (!activeTurn) {
+          if (
+            state.startingRun ||
+            connection.attachedSessionId !== nativeSessionId ||
+            interruptInput.providerThread.nativeThreadRef?.nativeId !== nativeSessionId ||
+            recorded?.id !== interruptInput.providerTurnId ||
+            recorded.status !== "running" ||
+            recorded.providerThreadId !== state.thread?.id ||
+            recorded.nativeTurnRef?.driver !== VIBE_PROVIDER ||
+            recorded.nativeTurnRef.strength !== "strong" ||
+            recordedNativeTurnId == null ||
+            state.observedTurns.has(recordedNativeTurnId)
+          )
+            return;
+          recovered = {
+            nativeTurnId: recordedNativeTurnId,
+            providerTurn: recorded,
+            runOrdinal: state.thread.lastRunOrdinal ?? recorded.ordinal,
+            run: undefined,
+          };
+          state.activeTurn = recovered;
+          state.observedTurns.set(recovered.nativeTurnId, { turn: recorded, run: undefined });
+        }
+        const target = activeTurn ?? recovered;
+        if (!target) return;
+        yield* connection.client
+          .turnInterrupt({
             sessionId: nativeSessionId,
-            expectedTurnId: activeTurn.nativeTurnId,
-          }),
-          protocolError,
-        );
+            expectedTurnId: target.nativeTurnId,
+          })
+          .pipe(
+            Effect.tapError((cause) =>
+              Effect.sync(() => {
+                if (!unconfirmedRequest(cause) && recovered && state.activeTurn === recovered) {
+                  state.activeTurn = undefined;
+                  state.observedTurns.delete(recovered.nativeTurnId);
+                }
+              }),
+            ),
+            Effect.mapError(protocolError),
+          );
       });
 
     const respondToRuntimeRequest: ProviderAdapter.ProviderAdapterV2SessionRuntime["respondToRuntimeRequest"] =

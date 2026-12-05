@@ -4,10 +4,16 @@ import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/Prov
 import {
   type ChatAttachment,
   type ProviderInteractionMode,
+  type ProviderInstanceEnvironment,
   ProviderDriverKind,
   type RuntimeMode,
 } from "@t3tools/contracts";
-import { DEFAULT_VIBE_LOCAL_MODEL_ID, type VibeSettings } from "../settings.ts";
+import {
+  DEFAULT_VIBE_LOCAL_MODEL_ID,
+  vibeModelEnvironmentVariableKey,
+  type VibeSettings,
+} from "../settings.ts";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { vibeQuestionResult } from "./callbacks.ts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -164,6 +170,22 @@ export interface VibeSpawnInput {
   readonly cwd?: string | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
 }
+
+export const resolveVibeInstanceEnvironment: typeof mergeProviderInstanceEnvironment = (
+  environment: ProviderInstanceEnvironment | undefined,
+  hostEnvironment = process.env,
+) =>
+  mergeProviderInstanceEnvironment(
+    environment?.map((variable) => ({
+      ...variable,
+      name: vibeModelEnvironmentVariableKey(variable.name),
+    })),
+    Object.fromEntries(
+      Object.entries(hostEnvironment)
+        .filter(([name]) => name.toUpperCase() !== "MISTRAL_API_KEY")
+        .map(([name, value]) => [vibeModelEnvironmentVariableKey(name), value]),
+    ),
+  );
 
 export function buildVibeEnvironment(
   settings: VibeAppServerSettings | null | undefined,

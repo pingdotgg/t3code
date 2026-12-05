@@ -651,6 +651,7 @@ export interface ProviderAdapterV2SteerInput {
 export interface ProviderAdapterV2InterruptInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly providerTurnId: ProviderTurnId;
+  readonly providerTurn?: OrchestrationV2ProviderTurn;
   readonly requestRuntimeRestart?: boolean;
 }
 

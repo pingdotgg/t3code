@@ -104,6 +104,12 @@ describe("resolveUsageLimitsAfterProbe", () => {
     const newer = { ...probed, checkedAt: "2026-09-03T12:00:06.000Z" };
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: sameTime })).toEqual(sameTime);
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: newer })).toEqual(newer);
+    const denied = { checkedAt: live.checkedAt, needsUsageAccess: true as const, windows: [] };
+    expect(resolveUsageLimitsAfterProbe({ published: denied, probed })).toBe(denied);
+    expect(resolveUsageLimitsAfterProbe({ published: denied, probed, accountChanged: true })).toBe(
+      denied,
+    );
+    expect(resolveUsageLimitsAfterProbe({ published: denied, probed: newer })).toBe(newer);
   });
 
   it("keeps the last good windows through a failed probe but not an unsupported one", () => {

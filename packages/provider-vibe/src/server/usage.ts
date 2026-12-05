@@ -12,7 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type { VibeSettings } from "../settings.ts";
-import { withVibeAppServerClient } from "./appServerSupport.ts";
+import { resolveVibeInstanceEnvironment, withVibeAppServerClient } from "./appServerSupport.ts";
 
 export const readVibeUsage = Effect.fn("VibeUsage.read")(function* (
   client: VibeAppServerClient["Service"],
@@ -94,6 +94,7 @@ export type VibeUsageEnv =
 export const vibeUsageReader: ProviderUsageReader<VibeSettings, VibeUsageEnv> = {
   kind: "scan",
   provider: "vibe",
+  resolveEnvironment: resolveVibeInstanceEnvironment,
   scan: Effect.fn("VibeUsage.scan")(function* ({ instances, windowStartMs, retentionCutoffMs }) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;

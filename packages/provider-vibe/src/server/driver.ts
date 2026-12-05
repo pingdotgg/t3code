@@ -1,4 +1,4 @@
-import { VibeSettings, vibeModelEnvironmentVariableKey } from "../settings.ts";
+import { VibeSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -30,7 +30,6 @@ import {
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   makeCachedProviderMaintenanceResolution,
@@ -42,7 +41,7 @@ import {
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
-import { VIBE_PROVIDER } from "./appServerSupport.ts";
+import { VIBE_PROVIDER, resolveVibeInstanceEnvironment } from "./appServerSupport.ts";
 import { vibeUsageReader, type VibeUsageEnv } from "./usage.ts";
 
 const decodeVibeSettings = Schema.decodeSync(VibeSettings);
@@ -84,17 +83,7 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
     const host = yield* ProviderHost.ProviderHost;
     const { cwd } = host.paths;
     const hostEnvironment = yield* HostProcess.Environment;
-    const processEnv = yield* mergeProviderInstanceEnvironment(
-      environment.map((variable) => ({
-        ...variable,
-        name: vibeModelEnvironmentVariableKey(variable.name),
-      })),
-      Object.fromEntries(
-        Object.entries(hostEnvironment)
-          .filter(([name]) => name.toUpperCase() !== "MISTRAL_API_KEY")
-          .map(([name, value]) => [vibeModelEnvironmentVariableKey(name), value]),
-      ),
-    );
+    const processEnv = yield* resolveVibeInstanceEnvironment(environment, hostEnvironment);
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,

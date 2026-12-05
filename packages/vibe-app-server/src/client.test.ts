@@ -84,6 +84,34 @@ const fakeServer = (
   );
 
 describe("VibeAppServerClient over in-memory stdio", () => {
+  it.effect("accepts split replies and releases requests when a frame exceeds the limit", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { stdio, input, output } = yield* VibeClient.makeInMemoryStdio();
+        const protocol = yield* VibeProtocol.makeVibeAppServerProtocol({
+          stdio,
+          maxFrameChars: 80,
+        });
+        const complete = yield* Effect.forkScoped(protocol.request("complete"));
+        const request = VibeProtocol.parseJsonRpcLine(yield* Queue.take(output));
+        if (!request || !VibeProtocol.isJsonRpcRequest(request)) throw new Error("Missing request");
+        const reply = JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { ok: true } });
+        yield* Queue.offer(input, encoder.encode(reply.slice(0, 20)));
+        yield* Queue.offer(input, encoder.encode(`${reply.slice(20)}\n`));
+        expect(yield* Fiber.join(complete)).toEqual({ ok: true });
+
+        const pending = yield* Effect.forkScoped(Effect.result(protocol.request("pending")));
+        yield* Queue.take(output);
+        yield* Queue.offer(input, encoder.encode(" ".repeat(80)));
+        yield* Queue.offer(input, encoder.encode(" "));
+        expect(yield* Fiber.join(pending)).toMatchObject({ failure: { code: "terminated" } });
+        expect(yield* Effect.flip(protocol.awaitTermination)).toMatchObject({
+          detail: "Vibe app-server response exceeded the frame size limit.",
+        });
+      }),
+    ),
+  );
+
   it.effect.each(["stdout closes", "child exits"] as const)(
     "releases pending requests when %s",
     (mode) =>

@@ -405,9 +405,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                 (sameAccount && probedUsage.unavailable?.reason === "unsupported")));
           const usageLimits = keepConcurrentUsage
             ? publishedUsage
-            : switchedAccount
-              ? probedUsage
-              : resolveUsageLimitsAfterProbe({ published: publishedUsage, probed: probedUsage });
+            : resolveUsageLimitsAfterProbe({
+                published: publishedUsage,
+                probed: probedUsage,
+                accountChanged: switchedAccount,
+              });
           const workspaceId = usageLimits === probedUsage ? undefined : previous.workspaceId;
           const usageAuthLabel =
             staleAccountProbe ||
@@ -590,17 +592,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       ) {
         return [null, state] as const;
       }
-      const usageLimits = probedSwitched
-        ? probed
-        : resolveUsageLimitsAfterProbe({
-            published: state.snapshot.usageLimits,
-            probed:
-              matchesCurrentAccount &&
-              currentFingerprint !== undefined &&
-              probedFingerprint === undefined
-                ? { ...probed, credentialFingerprint: currentFingerprint }
-                : probed,
-          });
+      const usageLimits = resolveUsageLimitsAfterProbe({
+        published: state.snapshot.usageLimits,
+        accountChanged: probedSwitched,
+        probed:
+          matchesCurrentAccount &&
+          currentFingerprint !== undefined &&
+          probedFingerprint === undefined
+            ? { ...probed, credentialFingerprint: currentFingerprint }
+            : probed,
+      });
       const baseAuth = state.snapshot.auth;
       let nextAuth = baseAuth;
       if (probedSwitched) {

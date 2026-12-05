@@ -116,9 +116,16 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
 export function resolveUsageLimitsAfterProbe(input: {
   readonly published: ServerProviderUsageLimits | undefined;
   readonly probed: ServerProviderUsageLimits | undefined;
+  readonly accountChanged?: boolean;
 }): ServerProviderUsageLimits | undefined {
   const { published, probed } = input;
-  if (probed?.needsUsageAccess) return probed;
+  if (
+    published?.needsUsageAccess &&
+    (probed === undefined || Date.parse(published.checkedAt) >= Date.parse(probed.checkedAt))
+  ) {
+    return published;
+  }
+  if (input.accountChanged || probed?.needsUsageAccess) return probed;
   if (probed?.unavailable?.reason === "probeFailed" && published && !published.unavailable) {
     return published;
   }
