@@ -768,6 +768,8 @@ const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
   return major > 2 || (major === 2 && Number(match[2]) >= 36);
 };
 
+const LEGACY_CHECKPOINT_REF = /^refs\/t3(code)?\//;
+
 export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -3041,7 +3043,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     deleteCheckpointRefs: Effect.fn("GitVcsDriver.checkpoints.deleteCheckpointRefs")(
       function* (input) {
         yield* Effect.forEach(
-          input.checkpointRefs,
+          // A stored ref from copied history may name the upstream app's checkpoint itself.
+          ownsLegacyRefs
+            ? input.checkpointRefs
+            : input.checkpointRefs.filter((ref) => !LEGACY_CHECKPOINT_REF.test(ref)),
           (checkpointRef) =>
             execute({
               operation: "GitVcsDriver.checkpoints.deleteCheckpointRefs",
