@@ -1351,6 +1351,41 @@ it.live("restores a recorded repository the project stopped tracking as its work
   ),
 );
 
+it.live("reports a nested checkout whose parent folder cannot be made through recreate", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/packages/api");
+      state.workspaceRoot = shop;
+      const { taskFolder } = yield* create("feature");
+      const packages = path.join(taskFolder.root, "packages");
+
+      yield* fileSystem.remove(packages, { recursive: true });
+      yield* run(api, "worktree", "prune");
+      yield* fileSystem.writeFileString(packages, "not a folder\n");
+      const failed = yield* (yield* TaskFolders.TaskFolders)
+        .restore({
+          taskFolder,
+          branch: "feature",
+          projectCommands: "permitted",
+          recreate: (checkout) =>
+            run(
+              checkout.repositoryPath,
+              "worktree",
+              "add",
+              "-q",
+              checkout.worktreePath,
+              "feature",
+            ).pipe(Effect.mapError(() => checkout.worktreePath)),
+        })
+        .pipe(Effect.flip);
+
+      assert.equal(failed, path.join(packages, "api"));
+    }),
+  ),
+);
+
 it.live("resumes once an excluded dependency's worktree is replaced by a clone", () =>
   withState((state) =>
     Effect.gen(function* () {

@@ -144,7 +144,7 @@ function makeProjectionAfterStoppedRun(stoppedRunCheckpoint: boolean) {
 }
 
 it.effect.each([false, true])(
-  "diffs the turn after a stopped run from its parent checkpoint (stopped run captured: %s)",
+  "diffs a stopped run and the turn after it from their checkpoints (stopped run captured: %s)",
   (stoppedRunCheckpoint) => {
     const diffCheckpoints = vi.fn((_input: CheckpointStore.DiffCheckpointsInput) =>
       Effect.succeed("diff --git a/file b/file"),
@@ -178,9 +178,18 @@ it.effect.each([false, true])(
           },
         ],
       );
-      const stoppedTurnError = yield* query
-        .getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 })
-        .pipe(Effect.flip);
+      const stoppedTurn = query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
+      if (stoppedRunCheckpoint) {
+        // The stopped run's own checkpoint makes it a turn with a diff.
+        yield* stoppedTurn;
+        const [stoppedInput] = diffCheckpoints.mock.calls.at(-1)!;
+        assert.deepEqual(
+          { from: stoppedInput.fromCheckpointRef, to: stoppedInput.toCheckpointRef },
+          { from: "refs/t3/test/ordinal/1", to: "refs/t3/test/ordinal/2" },
+        );
+        return;
+      }
+      const stoppedTurnError = yield* stoppedTurn.pipe(Effect.flip);
       assert.instanceOf(stoppedTurnError, CheckpointRefUnavailableError);
       assert.deepEqual(
         { checkpoint: stoppedTurnError.checkpoint, turnCount: stoppedTurnError.turnCount },
