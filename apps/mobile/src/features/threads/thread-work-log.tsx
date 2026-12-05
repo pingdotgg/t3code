@@ -488,7 +488,7 @@ interface ThreadWorkLogProps {
   readonly onCopyRow: (rowId: string, value: string) => void;
   readonly onToggleRow: (rowId: string, anchorKey: string) => void;
   readonly renderImage: MarkdownImageRenderer;
-  readonly renderReasoning: (text: string) => ReactNode;
+  readonly renderReasoning: (text: string, streaming?: boolean) => ReactNode;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }
 
@@ -522,6 +522,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
         environmentId={props.environmentId}
         workspaceRoot={props.workspaceRoot}
         markdown={plan.markdown}
+        streaming={props.activities[0]?.lifecycleStatus === "inProgress"}
         renderMarkdown={props.renderReasoning}
       />
     );
@@ -549,7 +550,10 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
             reasoningGroup
               ? (row) => (
                   <View className="ml-7 py-0.5">
-                    {props.renderReasoning(row.workEntry.detail ?? "")}
+                    {props.renderReasoning(
+                      row.workEntry.detail ?? "",
+                      row.lifecycleStatus === "inProgress",
+                    )}
                   </View>
                 )
               : renderRow
@@ -1247,7 +1251,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             contentContainerStyle={{ paddingRight: 8 }}
           >
             {reasoning ? (
-              props.renderReasoning(reasoning.text)
+              props.renderReasoning(reasoning.text, row.lifecycleStatus === "inProgress")
             ) : call ? (
               [
                 call.command ? (
