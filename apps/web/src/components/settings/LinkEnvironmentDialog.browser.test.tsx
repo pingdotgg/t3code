@@ -12,21 +12,30 @@ import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 
 const mocks = vi.hoisted(() => ({
   link: vi.fn(async (_request: unknown): Promise<unknown> => undefined),
+  pairThrough: vi.fn(async (_request: unknown): Promise<unknown> => undefined),
+  through: { allowed: false },
 }));
 
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: (() => mocks.link) as never,
+  useAtomCommand: ((_command: unknown, options?: { readonly label?: string }) =>
+    options?.label === "pair link through a linked environment"
+      ? mocks.pairThrough
+      : mocks.link) as never,
 }));
 vi.mock(import("~/state/peerLinks"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const denied = Atom.make(false);
+  const allowed = Atom.make(true);
   return {
     ...actual,
     peerLinkEnvironment: {
       ...actual.peerLinkEnvironment,
-      pairLink: { ...actual.peerLinkEnvironment.pairLink, permissionAtom: () => denied },
+      pairLink: {
+        ...actual.peerLinkEnvironment.pairLink,
+        permissionAtom: () => (mocks.through.allowed ? allowed : denied),
+      },
     },
     useLinkableMachines: (() => []) as never,
     useLinkThroughRoutes: (() => new Map()) as never,
@@ -35,7 +44,8 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
 });
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
-  useEnvironment: (() => null) as never,
+  useEnvironment: ((environmentId: string | null) =>
+    environmentId === "nucbox" ? { environmentId, label: "nucbox" } : null) as never,
 }));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
@@ -43,15 +53,32 @@ vi.mock(import("~/state/session"), async (original) => ({
   useEnvironmentScope: (() => false) as never,
 }));
 
-import { LinkEnvironmentDialog } from "./LinkedEnvironmentsSettings";
+import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvironmentsSettings";
 
 const sourceId = EnvironmentId.make("mac");
 const vmId = EnvironmentId.make("vm");
 
-function renderDialog() {
+const through = {
+  viaEnvironmentId: EnvironmentId.make("nucbox"),
+  environmentId: vmId,
+  label: "vm",
+};
+
+function renderDialog(prefill: Partial<LinkEnvironmentPrefill> = {}) {
   mocks.link.mockReset();
   // Settles as a cancelled link, so the dialog stays quiet once the request is seen.
   mocks.link.mockResolvedValue(AsyncResult.failure(Cause.interrupt()));
+  mocks.pairThrough.mockReset();
+  mocks.pairThrough.mockResolvedValue(
+    AsyncResult.success({
+      type: "credential",
+      urls: ["https://vm.other.example"],
+      environmentId: vmId,
+      label: "vm",
+      credential: "MINTED",
+    }),
+  );
+  mocks.through.allowed = prefill.through !== undefined;
   return render(
     <AppAtomRegistryProvider>
       <LinkEnvironmentDialog
@@ -62,6 +89,7 @@ function renderDialog() {
           choice: ANOTHER_ADDRESS,
           address: "https://vm.example.ts.net",
           expected: { environmentId: vmId, label: "vm" },
+          ...prefill,
         }}
       />
     </AppAtomRegistryProvider>,
@@ -98,6 +126,56 @@ describe("LinkEnvironmentDialog", () => {
 
     await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
     expect(linkInput()).toMatchObject({ expectedEnvironmentId: vmId });
+  });
+
+  it("links again at every address the source saved, with a code got there or through a link", async () => {
+    const saved = {
+      address: "https://vm.lan",
+      alternateAddresses: ["https://vm.example.ts.net"],
+      saved: true,
+    };
+    {
+      await using _screen = await renderDialog(saved);
+      await userEvent.fill(
+        page.getByPlaceholder("From Sharing & access there, or t3 pair"),
+        "CODE",
+      );
+      await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
+      await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+      expect(linkInput()).toMatchObject({
+        url: "https://vm.lan",
+        alternateUrls: ["https://vm.example.ts.net"],
+        expectedEnvironmentId: vmId,
+        pairingCode: "CODE",
+      });
+    }
+    {
+      await using _screen = await renderDialog({ ...saved, through });
+      await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
+      await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+      expect(linkInput()).toMatchObject({
+        url: "https://vm.lan",
+        alternateUrls: ["https://vm.example.ts.net"],
+        expectedEnvironmentId: vmId,
+        pairingCode: "MINTED",
+      });
+    }
+  });
+
+  it("links a new link through another machine at that machine's addresses for it", async () => {
+    await using _screen = await renderDialog({ through });
+    await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
+    await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+    expect(mocks.pairThrough).toHaveBeenCalledWith({
+      environmentId: through.viaEnvironmentId,
+      input: { environmentId: vmId, access: "approval-required" },
+    });
+    expect(linkInput()).toMatchObject({
+      url: "https://vm.other.example",
+      expectedEnvironmentId: vmId,
+      pairingCode: "MINTED",
+    });
+    expect(linkInput()).not.toHaveProperty("alternateUrls");
   });
 
   it("links a typed address alone", async () => {

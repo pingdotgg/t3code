@@ -222,6 +222,10 @@ export interface LinkEnvironmentPrefill {
   /** The machine to link to, by environment id, or `ANOTHER_ADDRESS` with `address`. */
   readonly choice: string | null;
   readonly address?: string;
+  /** With `address`: more addresses for the same machine, used while `address` is left as is. */
+  readonly alternateAddresses?: ReadonlyArray<string>;
+  /** The addresses are the linking machine's own saved ones: a code got through a link uses them. */
+  readonly saved?: boolean;
   /** With `address`: the machine that must answer there, while the address is left as is. */
   readonly expected?: { readonly environmentId: EnvironmentId; readonly label: string };
   /**
@@ -363,13 +367,17 @@ export function LinkEnvironmentDialog({
     }
   };
   // Settles to what to link with, or null after reporting why the linked machine gave no code.
-  const resolveThrough = async (target: NonNullable<typeof through>) => {
+  const resolveThrough = async (
+    target: NonNullable<typeof through>,
+    saved: ReadonlyArray<string> | null,
+  ) => {
     const asked = await pairThrough({
       environmentId: target.viaEnvironmentId,
       input: { environmentId: target.environmentId, access },
     });
     if (asked._tag === "Success" && asked.value.type === "credential") {
-      const [url, ...alternateUrls] = asked.value.urls;
+      // A link the source has stays at its own addresses, not the other machine's.
+      const [url, ...alternateUrls] = saved ?? asked.value.urls;
       if (url !== undefined) {
         return {
           url,
@@ -402,11 +410,21 @@ export function LinkEnvironmentDialog({
   };
   const submit = async () => {
     const [url, ...alternateUrls] =
-      machine === null || needsAddress ? [address.trim()] : machine.urls;
+      machine !== null && !needsAddress
+        ? machine.urls
+        : prefilledAddress
+          ? [address.trim(), ...(prefill?.alternateAddresses ?? [])]
+          : [address.trim()];
     if (inFlight.current || !ready || url === undefined) return;
     inFlight.current = true;
     setBusy(true);
-    const throughInput = through === null ? null : await resolveThrough(through);
+    const throughInput =
+      through === null
+        ? null
+        : await resolveThrough(
+            through,
+            prefilledAddress && prefill?.saved ? [url, ...alternateUrls] : null,
+          );
     const code = through === null ? await resolvePairingCode() : null;
     const result =
       through !== null
