@@ -261,12 +261,13 @@ final class WorkspaceIntegrationTests: XCTestCase {
         appearance.didMove(toParent: opened)
         let nav = try XCTUnwrap(opened.navigationController)
         let sheet = expectation(description: "The side chat appears in its sheet")
-        appearance.onAppear = { [weak workspace, weak nav] in
-            if let nav, workspace?.presentedViewController === nav { sheet.fulfill() }
+        appearance.onAppear = { [weak appearance, weak workspace, weak nav] in
+            guard let nav, workspace?.presentedViewController === nav else { return }
+            appearance?.onAppear = nil
+            sheet.fulfill()
         }
         await resize(669, .regular)
         await fulfillment(of: [sheet], timeout: 3)
-        appearance.onAppear = nil
         XCTAssertFalse(workspace.isCollapsed)
         XCTAssertTrue(workspace.presentedViewController === nav)
         XCTAssertNotNil(opened.viewIfLoaded?.window)
@@ -274,8 +275,10 @@ final class WorkspaceIntegrationTests: XCTestCase {
         XCTAssertTrue(workspace.sideChat === opened)
         XCTAssertNotNil(opened.viewIfLoaded?.window)
         let column = expectation(description: "The side chat returns to its column")
-        appearance.onAppear = { [weak workspace, weak nav] in
-            if let nav, workspace?.viewController(for: .inspector) === nav { column.fulfill() }
+        appearance.onAppear = { [weak appearance, weak workspace, weak nav] in
+            guard let nav, workspace?.viewController(for: .inspector) === nav else { return }
+            appearance?.onAppear = nil
+            column.fulfill()
         }
         await resize(960, .regular)
         await fulfillment(of: [column], timeout: 3)
