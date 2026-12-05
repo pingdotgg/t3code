@@ -49,7 +49,7 @@ import {
   ViewController,
 } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import {
   activeNavigationRouteAtom,
   canToggleActiveInspector,
@@ -124,6 +124,8 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   toggleInspector: "sidebar.right",
 };
 
+const ROW_MIN_HEIGHT = 50;
+
 function itemIcon(item: CommandPaletteItem): string {
   if (item.kind === "thread") return "text.bubble";
   return ACTION_ICONS[item.key] ?? "ellipsis";
@@ -141,7 +143,8 @@ type PaletteListRow = {
     readonly selected: boolean;
     readonly detail: string | null;
   };
-  status: { readonly text: string };
+  /** `footer` is the note under results that more may still arrive. */
+  status: { readonly text: string; readonly footer: boolean };
 };
 
 type PaletteHandlers = {
@@ -154,32 +157,34 @@ function PaletteRowView(props: PaletteListRow["item"]) {
   const theme = useTheme();
   const handlers = useContext(PaletteHandlersContext);
   const { item, index, selected, detail } = props;
-  const fg = selected ? theme.primaryForeground : theme.foreground;
-  const muted = selected ? theme.primaryForeground : theme.secondary;
+  const fg = theme.foreground;
+  const muted = theme.muted;
 
   return (
-    <View layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 2, paddingBottom: 2 }}>
+    <View layout={{ paddingLeft: 8, paddingRight: 8 }}>
       <Pressable
         onPress={() => handlers?.current.select(item)}
         layout={{
           flexDirection: "row",
           alignItems: "center",
           gap: 12,
-          minHeight: 50,
+          minHeight: ROW_MIN_HEIGHT,
           paddingLeft: 12,
           paddingRight: 12,
-          paddingTop: 6,
-          paddingBottom: 6,
+          paddingTop: 4,
+          paddingBottom: 4,
         }}
         style={{
-          background: selected ? theme.primary : theme.screenClear,
+          // apps/mobile's thread-selected reads as grey on its glass card, but is the sheet's own
+          // color here.
+          background: selected ? theme.splitSelection : theme.screenClear,
           cornerRadius: 12,
           cornerCurve: "continuous",
         }}
       >
-        <View layout={{ flex: 1, gap: 1 }}>
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-            <View layout={{ width: 24, alignItems: "center", justifyContent: "center" }}>
+        <View layout={{ flex: 1 }}>
+          <View layout={{ flexDirection: "row", alignItems: "center" }}>
+            <View layout={{ width: 40, paddingRight: 12, alignItems: "center" }}>
               {item.project ? (
                 <ProjectFavicon
                   environmentId={item.project.environmentId}
@@ -190,12 +195,11 @@ function PaletteRowView(props: PaletteListRow["item"]) {
                   workspaceRoot={item.project.workspaceRoot}
                 />
               ) : (
-                <Icon name={itemIcon(item)} size={18} color={fg} />
+                <Icon name={itemIcon(item)} size={20} color={theme.icon} />
               )}
             </View>
             <Text
               fontSize={16}
-              fontWeight="medium"
               color={fg}
               numberOfLines={1}
               ellipsizeMode="tail"
@@ -205,15 +209,15 @@ function PaletteRowView(props: PaletteListRow["item"]) {
             </Text>
           </View>
           {detail ? (
-            <View layout={{ paddingLeft: 36 }}>
-              <Text fontSize={13} color={muted} numberOfLines={1} ellipsizeMode="tail">
+            <View layout={{ paddingLeft: 40 }}>
+              <Text fontSize={14} color={muted} numberOfLines={1} ellipsizeMode="tail">
                 {detail}
               </Text>
             </View>
           ) : null}
         </View>
         {index < 9 ? (
-          <Text fontSize={13} color={muted}>
+          <Text fontSize={14} color={muted} textAlign="end" layout={{ minWidth: 32 }}>
             {`⌘${index + 1}`}
           </Text>
         ) : null}
@@ -225,25 +229,31 @@ function PaletteRowView(props: PaletteListRow["item"]) {
 const renderers: ListRenderers<PaletteListRow> = {
   section: ({ item }) => <PaletteSectionHeader title={item.data.title} />,
   item: ({ item }) => <PaletteRowView {...item.data} />,
-  status: ({ item }) => <PaletteStatusRow text={item.data.text} />,
+  status: ({ item }) => <PaletteStatusRow {...item.data} />,
 };
 
 function PaletteSectionHeader(props: { readonly title: string }) {
   const theme = useTheme();
   return (
-    <View layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 10, paddingBottom: 4 }}>
-      <Text fontSize={12} fontWeight="semibold" color={theme.secondary}>
+    <View layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 8, minHeight: 26 }}>
+      <Text fontSize={13} color={theme.muted}>
         {props.title}
       </Text>
     </View>
   );
 }
 
-function PaletteStatusRow(props: { readonly text: string }) {
+function PaletteStatusRow(props: PaletteListRow["status"]) {
   const theme = useTheme();
-  return (
+  return props.footer ? (
+    <View layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 8 }}>
+      <Text fontSize={13} color={theme.muted}>
+        {props.text}
+      </Text>
+    </View>
+  ) : (
     <View layout={{ padding: 20, alignItems: "center" }}>
-      <Text fontSize={15} color={theme.secondary}>
+      <Text fontSize={16} color={theme.muted}>
         {props.text}
       </Text>
     </View>
@@ -702,7 +712,8 @@ function CommandPaletteContent() {
     createListDataSource<PaletteListRow>({
       isContentEqualByType: {
         section: (left, right) => left.data.title === right.data.title,
-        status: (left, right) => left.data.text === right.data.text,
+        status: (left, right) =>
+          left.data.text === right.data.text && left.data.footer === right.data.footer,
         item: (left, right) =>
           left.data.item.key === right.data.item.key &&
           left.data.item.title === right.data.item.title &&
@@ -730,6 +741,7 @@ function CommandPaletteContent() {
             : search.failed
               ? m(msg("Couldn't search messages"))
               : m(msg("No results")),
+          footer: false,
         },
       });
     } else {
@@ -762,7 +774,7 @@ function CommandPaletteContent() {
         rows.push({
           type: "status",
           key: "searching-messages",
-          data: { text: m(msg("Searching messages…")) },
+          data: { text: m(msg("Searching messages…")), footer: true },
         });
       }
     }
@@ -784,24 +796,22 @@ function CommandPaletteContent() {
           paddingRight: insets.right,
           paddingBottom: insets.bottom,
         }}
-        style={{ background: theme.screen }}
+        style={{ background: theme.variables["--color-sheet-solid"] }}
       >
         <View
           layout={{
             flexDirection: "row",
             alignItems: "center",
-            gap: 8,
-            marginLeft: 14,
-            marginRight: 14,
-            marginTop: 8,
-            marginBottom: 6,
-            paddingLeft: 12,
-            paddingRight: 12,
-            height: 42,
+            gap: 6,
+            // Clears the sheet's grabber: the palette has no title bar, like apps/mobile's.
+            marginTop: 18,
+            marginBottom: 10,
+            paddingLeft: 23,
+            paddingRight: 22,
+            minHeight: 38,
           }}
-          style={{ background: theme.groupedCard, cornerRadius: 12, cornerCurve: "continuous" }}
         >
-          <Icon name="magnifyingglass" size={15} color={theme.secondary} />
+          <Icon name="magnifyingglass" size={15} color={theme.muted} />
           <TextInput
             ref={inputRef}
             defaultValue={query}
@@ -810,14 +820,14 @@ function CommandPaletteContent() {
               appAtomRegistry.set(queryAtom, change.text);
               appAtomRegistry.set(selectionAtom, null);
             }}
-            layout={{ flex: 1, height: 38 }}
+            layout={{ flex: 1, height: 34 }}
           />
         </View>
         <List
           dataSource={dataSource}
           renderers={renderers}
-          estimatedItemSize={54}
-          contentPadding={{ top: 4, bottom: 16, left: 0, right: 0 }}
+          estimatedItemSize={ROW_MIN_HEIGHT}
+          contentPadding={{ top: 0, bottom: 8, left: 0, right: 0 }}
           layout={{ flex: 1 }}
         />
       </View>
@@ -860,7 +870,7 @@ export function openCommandPalette(): void {
   }
   uikit().presentSheet(
     paletteController,
-    mNow(msg("Command palette")),
+    "",
     "",
     () => {},
     () => {

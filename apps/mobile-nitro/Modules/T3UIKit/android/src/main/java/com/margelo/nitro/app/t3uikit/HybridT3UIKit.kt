@@ -151,6 +151,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(16), dp(4), dp(12), dp(8))
+        visibility = if (title.isEmpty()) View.GONE else View.VISIBLE
       }
       val titleView = TextView(activity).apply {
         text = title
