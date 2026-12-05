@@ -196,4 +196,52 @@ describe("mobile background activity", () => {
       expect(calls).toBe(6);
     }),
   );
+
+  it.effect("defers options.clientId until the first activity report and caches it", () =>
+    Effect.gen(function* () {
+      reports.length = 0;
+      const appState = makeAppState();
+      let clientIdCalls = 0;
+      const activity = makeBackgroundActivity({
+        clientKind: "mobile",
+        clientId: Effect.sync(() => {
+          clientIdCalls += 1;
+          return `mobile-device-${clientIdCalls}`;
+        }),
+        appState: appState.source,
+      });
+      const entries = yield* SubscriptionRef.make(new Map<EnvironmentId, object>());
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries,
+        run: () => Effect.void,
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+      yield* Layer.build(
+        activity.layerReporter.pipe(
+          Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+        ),
+      );
+      expect(clientIdCalls).toBe(0);
+
+      // No environments yet, so a debounced flush should not resolve clientId either.
+      yield* TestClock.adjust("1 second");
+      expect(clientIdCalls).toBe(0);
+      expect(reports).toHaveLength(0);
+
+      yield* SubscriptionRef.set(
+        entries,
+        new Map([[EnvironmentId.make("env-lazy-client-id"), {}]]),
+      );
+      yield* TestClock.adjust("1 second");
+      expect(clientIdCalls).toBe(1);
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.clientId).toBe("mobile-device-1");
+
+      appState.change("background");
+      yield* TestClock.adjust("1 second");
+      expect(clientIdCalls).toBe(1);
+      expect(reports).toHaveLength(2);
+      expect(reports[1]?.clientId).toBe("mobile-device-1");
+    }),
+  );
 });

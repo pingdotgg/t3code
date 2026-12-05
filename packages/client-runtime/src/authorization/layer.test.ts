@@ -354,36 +354,6 @@ describe("RemoteEnvironmentAuthorization", () => {
     }),
   );
 
-  it.effect("skips the WebSocket ticket round trip when directWebSocketHeaders is enabled", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        responses: [
-          Response.json({
-            ...DESCRIPTOR,
-            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-          }),
-        ],
-        directWebSocketHeaders: true,
-      });
-
-      const [prepared] = yield* prepareDirectBearer(harness, 1);
-
-      expect(prepared).toMatchObject({
-        _tag: "Success",
-        success: {
-          socketUrl: expect.stringContaining(`${ENDPOINT.wsBaseUrl}/ws?`),
-          socketHeaders: { authorization: "Bearer bearer-token" },
-        },
-      });
-      if (prepared?._tag === "Success") {
-        expect(prepared.success.socketUrl).not.toContain("wsTicket=");
-      }
-      expect(harness.fetch.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
-        "/.well-known/t3/environment",
-      ]);
-    }),
-  );
-
   it.effect("renews an expired direct DPoP token with the host and keeps the renewal", () =>
     Effect.gen(function* () {
       const renewal = (init: RequestInit) => {

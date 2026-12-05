@@ -143,15 +143,17 @@ export function makeBackgroundActivity<R>(options: {
   const layerReporter = Layer.effectDiscard(
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-      const clientId = yield* options.clientId;
+      const getClientId = yield* Effect.cached(options.clientId);
       const reportRequests = yield* Queue.sliding<void>(1);
       const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
       let appState = options.appState.current();
 
       const report = Effect.gen(function* () {
+        const entries = yield* SubscriptionRef.get(registry.entries);
+        if (entries.size === 0) return;
+        const clientId = yield* getClientId;
         const observedAtMs = yield* Clock.currentTimeMillis;
         const foreground = isForeground(appState);
-        const entries = yield* SubscriptionRef.get(registry.entries);
         yield* Effect.forEach(
           entries.keys(),
           (environmentId) =>
