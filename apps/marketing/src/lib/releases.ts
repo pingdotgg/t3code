@@ -9,17 +9,6 @@ const LIST_API_URL = `https://api.github.com/repos/${REPO}/releases?per_page=10`
 
 export type ReleaseChannel = "stable" | "nightly";
 
-const CHANNELS: ReleaseChannel[] = ["stable", "nightly"];
-
-export function channelForArrowKey(
-  channel: ReleaseChannel,
-  key: string,
-): ReleaseChannel | undefined {
-  const step = key === "ArrowRight" ? 1 : key === "ArrowLeft" ? -1 : 0;
-  if (!step) return undefined;
-  return CHANNELS[(CHANNELS.indexOf(channel) + step + CHANNELS.length) % CHANNELS.length];
-}
-
 export interface ReleaseAsset {
   name: string;
   browser_download_url: string;

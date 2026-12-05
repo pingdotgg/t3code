@@ -195,7 +195,7 @@ const imageProps = {
 </Layout>
 
 <script>
-  import { channelForArrowKey, fetchLatestRelease, RELEASES_URL, NIGHTLY_RELEASES_URL, type ReleaseChannel } from "../../lib/releases";
+  import { fetchLatestRelease, RELEASES_URL, NIGHTLY_RELEASES_URL, type ReleaseChannel } from "../../lib/releases";
 
   const page = document.getElementById("download-page")!;
   const versionLabel = document.getElementById("version-label")!;
@@ -219,15 +219,14 @@ const imageProps = {
     return relativeTime.format(-Math.round(hours / 24), "day");
   }
 
-  function setTabStop(channel: ReleaseChannel) {
-    tabs.forEach((tab) => (tab.tabIndex = tab.dataset.channel === channel ? 0 : -1));
-  }
-
   async function load(channel: ReleaseChannel) {
     const fallback = channel === "nightly" ? NIGHTLY_RELEASES_URL : RELEASES_URL;
     page.dataset.channel = channel;
-    tabs.forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.channel === channel)));
-    setTabStop(channel);
+    tabs.forEach((tab) => {
+      const selected = tab.dataset.channel === channel;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+    });
     releasesPageLink.href = fallback;
     changelogLink.href = fallback;
     versionLabel.textContent = "\u00a0";
@@ -264,11 +263,10 @@ const imageProps = {
       load(channel);
     });
     tab.addEventListener("keydown", (event) => {
-      const target = channelForArrowKey(tab.dataset.channel as ReleaseChannel, event.key);
-      if (!target) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
-      setTabStop(target);
-      [...tabs].find((other) => other.dataset.channel === target)?.focus();
+      // Two tabs, so either arrow moves focus to the other one; Enter or Space activates it.
+      [...tabs].find((other) => other !== tab)?.focus();
     });
   });
 
