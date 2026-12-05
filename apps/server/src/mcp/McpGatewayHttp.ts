@@ -2,10 +2,8 @@
 // Only the bytes pass through, never T3's schemas, so foreign payloads and SSE reach the agent
 // as the upstream sent them. The session's T3 bearer stops here; the upstream's own token is
 // added here and goes nowhere else.
-import { CommandId, mcpServerVariableRecord, type ThreadId } from "@t3tools/contracts";
+import { mcpServerVariableRecord, type ThreadId } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as DateTime from "effect/DateTime";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -29,6 +27,7 @@ import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
+import { makeAnnounceSignIn } from "./mcpGatewaySignInNotice.ts";
 
 /** JSON-RPC requests are small; a body past this is not one an MCP client sends. */
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
@@ -115,69 +114,7 @@ const makeHandler = Effect.gen(function* () {
     (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
   );
 
-  /**
-   * Shows the thread a Sign in card for a routed server T3 holds no usable grant for. The agent's
-   * own client never sees the upstream, so only T3 can ask; once per run.
-   */
-  const announceSignIn = Effect.fn("McpGatewayHttp.announceSignIn")(
-    function* (threadId: ThreadId, server: string) {
-      const records = yield* projections.getThreadRecords(threadId, ["runs"]);
-      const run = records.runs.findLast(
-        (candidate) =>
-          (candidate.status === "running" || candidate.status === "waiting") &&
-          candidate.providerThreadId !== null,
-      );
-      if (run === undefined) return;
-      const now = yield* DateTime.now;
-      const commandId = CommandId.make(`command:mcp-gateway:sign-in:${run.id}:${server}`);
-      yield* eventSink.write({
-        events: [
-          {
-            id: yield* ids.allocate.event({ threadId, commandId }),
-            type: "turn-item.updated",
-            threadId,
-            runId: run.id,
-            ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: {
-              id: ids.derive.runSignalTurnItem({
-                runId: run.id,
-                signal: `mcp-gateway-sign-in:${server}`,
-              }),
-              threadId,
-              runId: run.id,
-              nodeId: run.rootNodeId,
-              providerThreadId: run.providerThreadId,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              // EventSink allocates the real position.
-              ordinal: 0,
-              status: "completed",
-              title: `MCP server ${server} needs a sign-in`,
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-              type: "system_notice",
-              message: `Sign in to ${server} in T3 Code for the agent to use it.`,
-              mcpSignIn: { server },
-            },
-          },
-        ],
-      });
-    },
-    (effect, threadId, server) =>
-      effect.pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("mcp-gateway.sign-in-notice-failed", {
-            threadId,
-            server,
-            cause: Predicate.hasProperty(cause, "_tag") ? cause._tag : "unknown",
-          }),
-        ),
-      ),
-  );
+  const announceSignIn = makeAnnounceSignIn({ projections, eventSink, ids });
 
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;

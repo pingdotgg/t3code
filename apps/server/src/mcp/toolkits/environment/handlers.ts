@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
+import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -356,6 +357,13 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         const saved = yield* settings
           .updateSettings({ mcpServers: patch })
           .pipe(Effect.mapError(unavailable));
+        // After the save, so a refused write (a policy lock) leaves the sign-in alone.
+        yield* (yield* McpSignIn.McpSignIn).serverSaved({
+          threadId: scope.thread?.threadId,
+          name,
+          previous: Object.hasOwn(current.mcpServers, name) ? current.mcpServers[name] : undefined,
+          next: config,
+        });
         return mcpServersView(saved.mcpServers);
       });
       return yield* scope.thread === undefined

@@ -6,11 +6,13 @@ import {
   ProviderThreadId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -33,6 +35,8 @@ const harness = (options: {
   readonly removed?: boolean;
   /** The thread's session already reaches the server through the gateway. */
   readonly routed?: boolean;
+  /** The server was added after the session was prepared, so it has no route yet. */
+  readonly unrouted?: boolean;
   /** The provider can't connect a server again in its live session. */
   readonly noReconnect?: boolean;
   readonly busy?: boolean;
@@ -46,12 +50,13 @@ const harness = (options: {
     reconnected: [] as Array<string>,
   };
   const layer = McpSignIn.layer.pipe(
+    Layer.provide(Layer.merge(Layer.mock(EventSink.EventSinkV2)({}), IdAllocator.layer)),
     Layer.provide(
       Layer.mock(McpGateway.McpGateway)({
         routes: () => Effect.succeed(options.routed === true),
         signInTarget: (_thread, providerInstanceId, name) =>
           Effect.succeed(
-            name === "logs" && providerInstanceId === claude
+            name === "logs" && providerInstanceId === claude && options.unrouted !== true
               ? {
                   name: McpServerName.make("logs"),
                   transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
@@ -175,6 +180,19 @@ it.effect("keeps the agent's own sign-in when Labs is off or T3 can't sign the s
   }),
 );
 
+it.effect("signs in a server added after the session started, then reopens it", () =>
+  Effect.gen(function* () {
+    const { calls, signIn } = harness({ enabled: true, unrouted: true });
+    const service = yield* signIn;
+    const started = yield* service.start(input);
+    assert.strictEqual(started.authorizationUrl, "https://logs.example/authorize");
+    yield* service.complete({ ...input, callbackUrl });
+    assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+    assert.deepStrictEqual(calls.native, []);
+    assert.strictEqual(calls.released, 1);
+  }),
+);
+
 it.effect("finishes a sign-in only with the owner that started it", () =>
   Effect.gen(function* () {
     // Without a T3 start, a pasted address goes to the agent, never to T3's OAuth.
@@ -234,8 +252,24 @@ it.effect("keeps a provider session another thread still works on", () =>
 const toolsHarness = (enabled: boolean, options: { readonly signOutFails?: boolean } = {}) => {
   // `old` is switched off in settings but still holds T3's sign-in.
   const signedIn = new Set<string>(["old"]);
-  const calls = { serverChanged: [] as Array<string> };
+  const calls = { serverChanged: [] as Array<string>, notices: [] as Array<string> };
   const layer = McpSignIn.layer.pipe(
+    Layer.provide(
+      Layer.merge(
+        Layer.mock(EventSink.EventSinkV2)({
+          write: (input) =>
+            Effect.sync(() => {
+              for (const event of input.events) {
+                if (event.type === "turn-item.updated" && event.payload.type === "system_notice") {
+                  calls.notices.push(event.payload.mcpSignIn?.server ?? "");
+                }
+              }
+              return [] as never;
+            }),
+        }),
+        IdAllocator.layer,
+      ),
+    ),
     Layer.provide(
       Layer.mock(McpGateway.McpGateway)({
         serverChanged: (name) => Effect.sync(() => void calls.serverChanged.push(name)),
@@ -307,7 +341,22 @@ const toolsHarness = (enabled: boolean, options: { readonly signOutFails?: boole
         },
       }),
     ),
-    Layer.provide(Layer.mock(ProjectionStore.ProjectionStoreV2)({})),
+    Layer.provide(
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        getThreadRecords: () =>
+          Effect.succeed({
+            runs: [
+              {
+                id: "run-a",
+                status: "running",
+                providerThreadId,
+                rootNodeId: null,
+                providerInstanceId: claude,
+              },
+            ],
+          } as never),
+      }),
+    ),
     Layer.provide(Layer.mock(ThreadManagementService.ThreadManagementService)({})),
     Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
   );
@@ -389,5 +438,35 @@ it.effect("signs a switched-off server out, and says when signing out fails", ()
     const failing = yield* toolsHarness(true, { signOutFails: true }).signIn;
     const error = yield* Effect.flip(failing.gatewaySignOut(old));
     assert.include(error.detail, "Couldn't sign out");
+  }),
+);
+
+it.effect("asks an agent's thread to sign in to a server it adds, and forgets one it removes", () =>
+  Effect.gen(function* () {
+    const { calls, signIn } = toolsHarness(true);
+    const service = yield* signIn;
+    const logs = {
+      enabled: true,
+      transport: { type: "http" as const, url: "https://logs.example/mcp", headers: [] },
+    };
+    yield* service.serverSaved({ threadId, name: "logs", previous: undefined, next: logs });
+    // `docs` takes no sign-in, so its thread is asked nothing.
+    yield* service.serverSaved({
+      threadId,
+      name: "docs",
+      previous: undefined,
+      next: {
+        enabled: true,
+        transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+      },
+    });
+    assert.deepStrictEqual(calls.notices, ["logs"]);
+
+    yield* service.gatewaySignInStart({ server: McpServerName.make("logs") });
+    yield* service.gatewaySignInComplete({ server: McpServerName.make("logs"), callbackUrl });
+    yield* service.serverSaved({ threadId, name: "logs", previous: logs, next: null });
+    assert.deepStrictEqual(calls.serverChanged, ["logs"]);
+    const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
+    assert.strictEqual(listed?.signIn, "signed-out");
   }),
 );

@@ -427,6 +427,8 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
       layerThreadManagementProvided,
       layerProviderSessionManagerProvided,
       ProjectionStore.layer,
+      layerEventSink,
+      IdAllocator.layer,
     ),
   ),
 );

@@ -1,6 +1,7 @@
 import type { ServerSettings, ThreadToolOverrides, ProjectId } from "@t3tools/contracts";
 
 import type { McpGatewayUpstream } from "./McpGateway.ts";
+import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 import { resolveAgentTools } from "./resolveAgentTools.ts";
 
 /** Key order can differ between a read and a copy; values can't. */
@@ -35,4 +36,23 @@ export const gatewayStillAllows = (
   // The whole effective configuration, secrets included: a rotated or removed header or client
   // secret ends the route just as a new address does, so a route never outlives its credentials.
   return canonical(server.transport) === canonical(upstream.transport);
+};
+
+/**
+ * The server the gateway would route this thread to under current settings, for one its session
+ * doesn't route yet, such as one an agent just added. Undefined when the gateway wouldn't.
+ */
+export const gatewayCandidate = (
+  settings: ServerSettings,
+  thread: Parameters<typeof gatewayStillAllows>[1],
+  name: string,
+): McpGatewayUpstream | undefined => {
+  if (!settings.mcpGatewayEnabled || thread === null) return undefined;
+  const server = resolveAgentTools(settings, thread.projectId, thread.toolOverrides).servers.find(
+    (candidate) => candidate.name === name,
+  );
+  return server?.transport.type === "http" &&
+    parseCredentialDestination(server.transport.url) !== undefined
+    ? { name: server.name, transport: server.transport }
+    : undefined;
 };

@@ -3,6 +3,7 @@ import {
   type McpGatewayServers,
   type McpGatewaySignInCompleteInput,
   type McpGatewaySignInStartResult,
+  type McpServerConfig,
   mcpServerTransportSummary,
   mcpServerVariableRecord,
   ProviderMcpSignInError,
@@ -12,7 +13,9 @@ import {
   type ProviderMcpSignInStartInput,
   type ProviderMcpSignInStartResult,
   type ServerSettingsError,
+  type ThreadId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,7 +27,9 @@ import * as Schema from "effect/Schema";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpServerIcons from "../mcp/McpServerIcons.ts";
-import { gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
+import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
+import { makeAnnounceSignIn } from "../mcp/mcpGatewaySignInNotice.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
@@ -59,6 +64,16 @@ export class McpSignIn extends Context.Service<
     readonly gatewaySignOut: (
       input: McpGatewayServerInput,
     ) => Effect.Effect<void, ProviderMcpSignInError>;
+    /**
+     * After an agent saves one of the environment's servers: a grant for an address it no longer
+     * has goes, and one that signs in with OAuth asks the agent's thread for a sign-in.
+     */
+    readonly serverSaved: (input: {
+      readonly threadId: ThreadId | undefined;
+      readonly name: string;
+      readonly previous: McpServerConfig | undefined;
+      readonly next: McpServerConfig | null;
+    }) => Effect.Effect<void>;
   }
 >()("t3/mcpApps/McpSignIn") {}
 
@@ -79,6 +94,11 @@ const make = Effect.gen(function* () {
 
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const announceSignIn = makeAnnounceSignIn({
+    projections,
+    eventSink: yield* EventSink.EventSinkV2,
+    ids: yield* IdAllocator.IdAllocatorV2,
+  });
   const gatewayEnabled = Option.isNone(settings)
     ? Effect.succeed(false)
     : settings.value.getSettings.pipe(
@@ -110,24 +130,24 @@ const make = Effect.gen(function* () {
       (candidate) => candidate.id === input.providerThreadId,
     );
     if (providerThread === undefined) return undefined;
-    const server = yield* gateway.value.signInTarget(
+    const routed = yield* gateway.value.signInTarget(
       input.threadId,
       providerThread.providerInstanceId,
       input.server,
     );
-    if (server === undefined || Option.isNone(settings)) {
-      return undefined;
-    }
-    // The route was recorded when the session was prepared; the server must still be configured
-    // the same way now, for this thread.
-    const allowed = yield* Effect.all([
+    if (Option.isNone(settings)) return undefined;
+    const read = yield* Effect.all([
       settings.value.getSettings,
       projections.getThreadShell(input.threadId),
-    ]).pipe(
-      Effect.map(([current, thread]) => gatewayStillAllows(current, thread, server)),
-      Effect.orElseSucceed(() => false),
-    );
-    return allowed ? { server, oauth: oauth.value } : undefined;
+    ]).pipe(Effect.option);
+    if (Option.isNone(read)) return undefined;
+    const [current, thread] = read.value;
+    // A route was recorded when the session was prepared; the server must still be configured the
+    // same way now. One added since isn't routed yet: signed in, its session reopens with it.
+    const server = routed ?? gatewayCandidate(current, thread, input.server);
+    return server !== undefined && gatewayStillAllows(current, thread, server)
+      ? { server, oauth: oauth.value }
+      : undefined;
   });
 
   /**
@@ -496,6 +516,45 @@ const make = Effect.gen(function* () {
     if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.server);
   });
 
+  const serverSaved = Effect.fn("McpSignIn.serverSaved")(function* (input: {
+    readonly threadId: ThreadId | undefined;
+    readonly name: string;
+    readonly previous: McpServerConfig | undefined;
+    readonly next: McpServerConfig | null;
+  }) {
+    if (Option.isNone(oauth)) return;
+    const before = input.previous?.transport;
+    const after = input.next?.transport;
+    if (before?.type === "http" && (after?.type !== "http" || after.url !== before.url)) {
+      yield* oauth.value.signOut({ name: input.name, transport: before }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("mcp-sign-in.forget-removed-failed", {
+            server: input.name,
+            detail: error.detail,
+          }),
+        ),
+      );
+      if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.name);
+    }
+    if (input.threadId === undefined || after?.type !== "http") return;
+    const { enabled, servers, switchedOn } = yield* environmentServers.pipe(
+      Effect.orElseSucceed(() => ({
+        enabled: false,
+        servers: [] as ReadonlyArray<ResolvedMcpServer>,
+        switchedOn: new Set<string>(),
+      })),
+    );
+    const server = servers.find((candidate) => candidate.name === input.name);
+    if (server === undefined || unavailableReason(enabled, switchedOn, server) !== undefined) {
+      return;
+    }
+    if (yield* oauth.value.holdsToken(server)) return;
+    const status = yield* oauth.value
+      .status(server)
+      .pipe(Effect.timeoutOption(GATEWAY_STATUS_WAIT), Effect.map(Option.getOrUndefined));
+    if (status === "signedOut") yield* announceSignIn(input.threadId, input.name);
+  });
+
   return McpSignIn.of({
     start,
     complete,
@@ -503,6 +562,7 @@ const make = Effect.gen(function* () {
     gatewaySignInStart,
     gatewaySignInComplete,
     gatewaySignOut,
+    serverSaved,
   });
 });
 
