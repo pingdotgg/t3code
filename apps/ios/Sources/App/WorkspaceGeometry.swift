@@ -20,10 +20,11 @@ struct WorkspaceGeometry: Equatable {
             // Split widths exclude the system bar. Fold coordinates include it.
             seam = rightToLeft ? size.width - insets.right - fold.midX : fold.midX - insets.left
         }
-        supportsInspectorColumn = size.width >= 820 && width >= 600 && leading >= 320 && trailing >= 260
+        let wide = size.width >= 820
+        supportsInspectorColumn = wide && width >= 600 && leading >= 320 && trailing >= 260
         // The landscape cover can fit a tiled sidebar by width alone. Restoring
         // it on close would put the list over the active editor.
-        overlay = width < 600 || leading < 280 || trailing < 320 || (hinge && !supportsInspectorColumn)
+        overlay = width < 600 || leading < 280 || trailing < 320 || (hinge && (!wide || size.width < size.height))
         pinsSidebar = seam != nil && !overlay
         sidebar = overlay ? min(350, width) : seam ?? min(380, max(320, (width * 0.38).rounded()))
         let share = hinge ? 0.50 : 0.40

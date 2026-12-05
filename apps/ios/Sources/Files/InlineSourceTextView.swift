@@ -191,7 +191,8 @@ final class InlineSourceTextView: UITextView {
                 caret = insertion ?? caret
             }
             let y = caret.minY < bounds.minY ? caret.minY - 6 : caret.maxY + 6 - bounds.height
-            let target = max(0, min(y, contentSize.height - bounds.height))
+            // contentSize can still describe the old width after TextKit moves the caret.
+            let target = max(0, y)
             if abs(contentOffset.y - target) > 0.5 { contentOffset.y = target }
         }
         caretWasVisible = bounds.intersects(caret)

@@ -39,7 +39,9 @@ final class SourceInputTests: XCTestCase {
         editor.revealInsertionOnLayout()
         editor.frame.size = CGSize(width: 678, height: 134)
         editor.layoutIfNeeded()
-        editor.contentOffset.y -= 24
+        let layout = try XCTUnwrap(editor.textLayoutManager)
+        layout.ensureLayout(for: try XCTUnwrap(layout.textContentManager).documentRange)
+        editor.contentOffset.y = caret().maxY - editor.bounds.height - 24
         editor.layoutIfNeeded()
         XCTAssertTrue(editor.bounds.contains(caret()))
 
