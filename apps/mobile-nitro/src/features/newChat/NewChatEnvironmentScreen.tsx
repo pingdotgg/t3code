@@ -42,7 +42,11 @@ function EnvironmentRow(props: {
     diagnosis?.headline ??
     (connection === undefined
       ? m(msg("Offline"))
-      : environmentStatusText({ ...connection, error: null }, m));
+      : // An unsupported client's error is its explanation; other errors show in the details.
+        environmentStatusText(
+          connection.phase === "unsupported" ? connection : { ...connection, error: null },
+          m,
+        ));
   return (
     <View>
       <View layout={{ flexDirection: "row", alignItems: "center" }}>

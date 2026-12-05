@@ -1309,6 +1309,8 @@ export function Composer(props: {
                       );
                       return () => {
                         if (editor.current === handle) editor.current = null;
+                        // A removed editor (dictation takes its place) reports no blur of its own.
+                        props.onFocusChange?.(false);
                       };
                     }}
                     onChange={(state) => {
@@ -1383,7 +1385,13 @@ export function Composer(props: {
                   {attachments.length > 0 && keptAttachments.length === 0 ? (
                     <CompactAttachments
                       attachments={attachments}
+                      environmentId={environmentId}
                       limit={splitExpanded ? 3 : 1}
+                      {...(editable
+                        ? {
+                            onRemove: (id) => removeDraftAttachment(composerKey, environmentId, id),
+                          }
+                        : {})}
                       onPreview={(id) => {
                         if (editable) previewDraftAttachments(attachments, id);
                       }}

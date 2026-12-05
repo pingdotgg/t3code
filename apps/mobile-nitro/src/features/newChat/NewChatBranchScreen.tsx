@@ -120,6 +120,9 @@ function BranchRow(props: {
   readonly subtitle: string | undefined;
   readonly selected: boolean;
   readonly disabled: boolean;
+  /** The rows share one card: the first and last round its corners. */
+  readonly first: boolean;
+  readonly last: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -156,7 +159,26 @@ function BranchRow(props: {
       {props.selected ? <Icon name="checkmark" size={16} color={theme.foreground} /> : null}
     </View>
   );
-  return props.disabled ? row : <Pressable onPress={props.onPress}>{row}</Pressable>;
+  return (
+    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: props.last ? 12 : 0 }}>
+      <View
+        layout={{ overflow: "hidden" }}
+        style={{
+          background: theme.groupedCard,
+          cornerRadius: props.first || props.last ? 24 : 0,
+          maskedCorners: [
+            ...(props.first ? (["topLeft", "topRight"] as const) : []),
+            ...(props.last ? (["bottomLeft", "bottomRight"] as const) : []),
+          ],
+        }}
+      >
+        {props.first ? null : (
+          <View layout={{ height: 1, marginLeft: 44 }} style={{ background: theme.separator }} />
+        )}
+        {props.disabled ? row : <Pressable onPress={props.onPress}>{row}</Pressable>}
+      </View>
+    </View>
+  );
 }
 
 function BranchPicker(props: { readonly draft: NewChatDraft }) {
@@ -270,35 +292,32 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
             {...(pages.error === null ? {} : { detail: pages.error })}
           />
         ) : null}
-        {branches.length === 0 ? null : (
-          <View key="branches" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
-            <GroupedSection>
-              {branches.map((branch) => {
-                // The outbox starts a checkout in the project folder, so another worktree's branch waits.
-                const elsewhere =
-                  !worktree &&
-                  branch.worktreePath !== null &&
-                  branch.worktreePath !== project?.workspaceRoot;
-                return (
-                  <BranchRow
-                    key={`${branch.remoteName ?? "local"}:${branch.name}`}
-                    branch={branch}
-                    subtitle={
-                      switching === branch.name
-                        ? m(msg("Switching…"))
-                        : elsewhere
-                          ? m(msg("Checked out in another worktree"))
-                          : branchBadge(branch, project, m)?.toUpperCase()
-                    }
-                    selected={branch.name === selected}
-                    disabled={switching !== null || elsewhere || (!worktree && !canSwitch)}
-                    onPress={() => void select(branch)}
-                  />
-                );
-              })}
-            </GroupedSection>
-          </View>
-        )}
+        {/* One List cell per branch, so a long ref list only mounts the rows on screen. */}
+        {branches.map((branch, index) => {
+          // The outbox starts a checkout in the project folder, so another worktree's branch waits.
+          const elsewhere =
+            !worktree &&
+            branch.worktreePath !== null &&
+            branch.worktreePath !== project?.workspaceRoot;
+          return (
+            <BranchRow
+              key={`${branch.remoteName ?? "local"}:${branch.name}`}
+              branch={branch}
+              first={index === 0}
+              last={index === branches.length - 1}
+              subtitle={
+                switching === branch.name
+                  ? m(msg("Switching…"))
+                  : elsewhere
+                    ? m(msg("Checked out in another worktree"))
+                    : branchBadge(branch, project, m)?.toUpperCase()
+              }
+              selected={branch.name === selected}
+              disabled={switching !== null || elsewhere || (!worktree && !canSwitch)}
+              onPress={() => void select(branch)}
+            />
+          );
+        })}
         {pages.loadMore === null ? null : (
           <MoreRow key={`more:${branches.length}`} onLoad={pages.loadMore} />
         )}
