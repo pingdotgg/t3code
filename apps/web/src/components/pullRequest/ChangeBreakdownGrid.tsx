@@ -2,7 +2,7 @@ import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import type { PullRequestChangeBreakdown } from "@t3tools/contracts";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 
-const KIND_LABELS = {
+export const KIND_LABELS = {
   code: msg({ context: "kind of changed file" })`Code`,
   tests: msg({ context: "kind of changed file" })`Tests`,
   mocks: msg({ context: "kind of changed file" })`Mocks`,

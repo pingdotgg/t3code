@@ -31,6 +31,8 @@ const state = vi.hoisted(() => ({
   projects: [] as unknown[],
   pullRequests: [] as unknown[],
   projectMergeMethods: {} as Record<string, "merge" | "squash" | "rebase">,
+  breakdownReads: 0,
+  breakdownReady: false,
 }));
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -56,9 +58,12 @@ vi.mock(import("~/state/issues"), () => ({ useLinkedIssueDetail: () => null }));
 const queryData = () => ({
   projectId: ProjectId.make("project"),
   workspaceRoot: "/workspace",
+  repository: "owner/repo",
   url: "https://github.com/owner/repo/pull/1",
   number: 1,
   title: "Test PR",
+  author: { login: "octocat", name: null, avatarUrl: null },
+  createdAt: "2026-10-30T00:00:00.000Z",
   state: "open",
   isDraft: state.isDraft,
   headSha: state.headSha,
@@ -88,16 +93,21 @@ vi.mock(import("~/state/query"), async (importOriginal) => ({
     select(AsyncResult.success(queryData()))) as never,
   useEnvironmentQueryIsNewer: () => true,
   useEnvironmentQueryRefresh: () => ({ refresh: vi.fn(), isPending: () => false }),
-  useEnvironmentQuery: (() => ({
-    data: {
-      code: { additions: 1, deletions: 0 },
-      tests: { additions: 0, deletions: 0 },
-      mocks: { additions: 0, deletions: 0 },
-      generated: { additions: 0, deletions: 0 },
-      docs: { additions: 7, deletions: 3 },
-    },
-    isPending: false,
-  })) as never,
+  useEnvironmentQuery: ((atom: unknown) => {
+    if (atom === null) return { data: null, isPending: false };
+    state.breakdownReads += 1;
+    if (!state.breakdownReady) return { data: null, isPending: true };
+    return {
+      data: {
+        code: { additions: 1, deletions: 0 },
+        tests: { additions: 0, deletions: 0 },
+        mocks: { additions: 0, deletions: 0 },
+        generated: { additions: 0, deletions: 0 },
+        docs: { additions: 7, deletions: 3 },
+      },
+      isPending: false,
+    };
+  }) as never,
 }));
 vi.mock(import("../pullRequest/usePullRequestActions"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -281,6 +291,8 @@ async function setup() {
   state.projects = [];
   state.pullRequests = [];
   state.projectMergeMethods = {};
+  state.breakdownReads = 0;
+  state.breakdownReady = false;
   useComposerDraftStore.getState().clearComposerContent(threadRef);
   useUiStateStore.getState().setPullRequestMergeMethod("merge");
   return renderUi(null);
@@ -527,11 +539,46 @@ it("replaces the focused pull request card with the hovered action tooltip", asy
 
   await userEvent.keyboard("{Tab}");
   await expect.element(screen.getByRole("button", { name: /Test PR/ })).toHaveFocus();
-  await expect.element(page.getByText("main ← feature")).toBeVisible();
+  await expect.element(page.getByText("owner/repo")).toBeVisible();
   expect(popups()).toHaveLength(1);
 
   await userEvent.hover(screen.getByRole("button", { name: "Merge", exact: true }));
   await expect.element(page.getByText(/Merge this pull request/)).toBeVisible();
-  await expect.element(page.getByText("main ← feature")).not.toBeInTheDocument();
+  await expect.element(page.getByText("owner/repo")).not.toBeInTheDocument();
   expect(popups()).toHaveLength(1);
+});
+
+it("reads the change breakdown when hovered and resets when the row switches PRs", async () => {
+  await using screen = await setup();
+  state.breakdownReady = true;
+  const row = (number: number) => (
+    <div style={{ width: 320, paddingTop: 320 }}>
+      <SharedTooltipProvider>
+        <ThreadDetailsPrRow
+          environmentId={EnvironmentId.make("environment")}
+          pr={null}
+          number={number}
+          status={null}
+          project={repositoryProject}
+          label="Test PR"
+          onOpen={vi.fn()}
+        />
+      </SharedTooltipProvider>
+    </div>
+  );
+  await screen.rerender(row(1));
+  expect(state.breakdownReads).toBe(0);
+
+  await userEvent.hover(screen.getByRole("button", { name: /Test PR/ }));
+  expect(state.breakdownReads).toBeGreaterThan(0);
+  expect(document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
+
+  await expect.element(page.getByText("owner/repo")).toBeVisible();
+  await expect.element(page.getByText("octocat")).toBeVisible();
+  await expect.element(page.getByText("1 file", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Docs", { exact: true })).toBeVisible();
+
+  const readsBeforeSwitch = state.breakdownReads;
+  await screen.rerender(row(2));
+  expect(state.breakdownReads).toBe(readsBeforeSwitch);
 });
