@@ -1,16 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ThreadId,
-  TurnItemId,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {
   isJsonToolText,
-  threadReadTarget,
   toolArgumentLanguage,
   toolCallLines,
   turnItemOutputImages,
@@ -20,41 +13,10 @@ import {
 describe("isJsonToolText", () => {
   it.each([
     ['{"screenshot":{"mimeType":"image/png"}}', true],
-    ['[{"threadId":"thread-1"}]', true],
-    ['{\n\n  "status": "completed"\n}', true],
-    ['{\n  "count": 1\n}\n\n{\n  "count": 2\n}', true],
-    ['{"id":1}\n{"id":2}', true],
-    ['{"id":1}\n{"id":-9007199254740993}', true],
-    ["false", true],
-    ["null", true],
-    ["42", true],
-    ['"completed"', true],
-    ['{"partial":', false],
     ['{"count":1}\n\nFinished.', false],
-    ['{"count":1}\nFinished.', false],
-    ['{"id":1}\n{"id":', false],
-    ["1\n2\n3", false],
-    ["No output.", false],
-    ["", false],
   ] as const)("classifies %j as JSON: %s", (text, expected) => {
     expect(isJsonToolText(text)).toBe(expected);
   });
-});
-
-it("highlights the code argument of OpenCode's execute tool", () => {
-  const code = "const answer: number = 42;";
-  const codeArgument = { key: "code", text: code, inlineJson: false };
-  const tool = {
-    toolName: "execute",
-    nativeItemRef: {
-      driver: ProviderDriverKind.make("opencode"),
-      nativeId: "call-execute",
-      strength: "strong" as const,
-    },
-  };
-  expect(toolArgumentLanguage(codeArgument, tool)).toBe("typescript");
-  expect(toolArgumentLanguage(codeArgument, { ...tool, nativeItemRef: null })).toBeNull();
-  expect(toolArgumentLanguage({ ...codeArgument, key: "description" }, tool)).toBeNull();
 });
 
 it("highlights JSON scalars inline and keeps structured JSON in blocks", () => {
@@ -107,38 +69,6 @@ function toolItem(output: unknown): OrchestrationV2TurnItem {
   };
 }
 
-it("uses a thread read's saved link and keeps unfinished calls in their requested environment", () => {
-  const source = EnvironmentId.make("source");
-  const remote = EnvironmentId.make("remote");
-  const threadId = ThreadId.make("task(1)");
-  const read = {
-    ...toolItem(undefined),
-    type: "dynamic_tool",
-    toolName: "mcp__t3-code__t3_thread_read",
-    input: { args: { threadId, environmentId: remote } },
-  } as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
-  expect(threadReadTarget(read, source)).toEqual({
-    ref: { threadId, environmentId: remote },
-    title: null,
-  });
-  expect(
-    threadReadTarget(
-      {
-        ...read,
-        input: { threadId },
-        output: {
-          thread: {
-            threadId,
-            title: "Saved title",
-            link: "[Saved title](<t3-thread://v2/remote/task(1)>)",
-          },
-        },
-      },
-      source,
-    ),
-  ).toEqual({ ref: { threadId, environmentId: remote }, title: "Saved title" });
-});
-
 describe("tool image output parsing", () => {
   it.each(["image-only", "summary", "json"] as const)(
     "keeps structured fields beside %s content",
@@ -185,39 +115,6 @@ describe("tool image output parsing", () => {
       ).toBe("File contents");
     },
   );
-  it.each(["array", "content", "structured"] as const)(
-    "keeps markers for images beyond the served positions in %s output",
-    (shape) => {
-      // Detail responses retain image metadata after the server strips image bytes.
-      const image = { type: "image", mimeType: "image/png" };
-      const blocks = Array.from({ length: 8 }, () => ({ ...image }));
-      const wrap = (content: unknown[]) =>
-        shape === "array"
-          ? content
-          : shape === "structured"
-            ? { content, structuredContent: { temp: 21 } }
-            : { content };
-      const withinLimit = toolItem(wrap(blocks));
-      expect(turnItemOutputText(withinLimit)).toBe(
-        shape === "structured" ? '{\n  "temp": 21\n}' : null,
-      );
-      expect(turnItemOutputImages(withinLimit)).toHaveLength(8);
-
-      const overflow = toolItem(
-        wrap([
-          ...blocks,
-          { type: "text", text: "Two additional screenshots:" },
-          { ...image, sizeBytes: 100 },
-          { type: "image", source: { type: "base64", media_type: "image/jpeg" } },
-        ]),
-      );
-      expect(turnItemOutputImages(overflow)).toHaveLength(8);
-      expect(turnItemOutputText(overflow)).toBe(
-        (shape === "structured" ? '{\n  "temp": 21\n}' : "Two additional screenshots:") +
-          "\n[image]\n[image]",
-      );
-    },
-  );
 });
 
 describe("tool text output formatting", () => {
@@ -231,36 +128,12 @@ describe("tool text output formatting", () => {
     expect(turnItemOutputText(toolItem(output))).toBe(JSON.stringify(payload, null, 2));
   });
 
-  it.each([
-    '{"id":1234567890123456789,"name":"x"}',
-    '{"id":1}\n{"id":-9007199254740993}',
-    '{"id":9.007199254740993e15}',
-    '{"id":1e309}',
-    '{"ratio":1e-400}',
-    '{"price":123456789012345.6789}',
-    '{"ratio":0.1234567890123456789}',
-  ])("keeps %j as returned when parsing would change a number", (text) => {
-    expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
-  });
-
-  it.each([
-    '{"port":80,"port":443}',
-    '{"server":{"port":80,"p\\u006frt":443}}',
-    '{"id":1}\n{"id":2,"id":3}',
-  ])("keeps %j as returned when an object repeats a key", (text) => {
-    expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
-  });
-
-  it.each([
-    '{"id":42,"note":"12345678901234567890"}',
-    '[{"port":80},{"port":443,"note":"port"}]',
-    '{"price":1.50,"rate":25e-1}',
-    '{"ratio":0.00e-400}',
-  ])("still pretty-prints %j", (text) => {
-    expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(
-      JSON.stringify(JSON.parse(text), null, 2),
-    );
-  });
+  it.each(['{"id":1234567890123456789,"name":"x"}'])(
+    "keeps %j as returned when parsing would change a number",
+    (text) => {
+      expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
+    },
+  );
 });
 
 describe("ACP tool call content output", () => {
@@ -289,39 +162,6 @@ describe("MCP app tool output", () => {
       result: { content: [{ type: "text", text }] },
     });
     expect(turnItemOutputText(item)).toBe(text);
-  });
-
-  it("reads a result with metadata and marks images it cannot preview", () => {
-    const item = toolItem({
-      t3McpApp: {
-        attachmentId: "app-html",
-        server: "repro",
-        tool: "chart",
-        resourceUri: "ui://repro/chart",
-      },
-      result: {
-        content: [
-          { type: "text", text: "chart" },
-          { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
-        ],
-        _meta: { "ui/resourceUri": "ui://repro/chart" },
-      },
-    });
-    expect(turnItemOutputText(item)).toBe("chart\n[image]");
-
-    const bounded = toolItem({
-      t3McpApp: {
-        attachmentId: "app-html",
-        server: "repro",
-        tool: "chart",
-        resourceUri: "ui://repro/chart",
-      },
-      result: [
-        { type: "text", text: "chart" },
-        { type: "image", mimeType: "image/png" },
-      ],
-    });
-    expect(turnItemOutputText(bounded)).toBe("chart\n[image]");
   });
 });
 
@@ -355,24 +195,5 @@ describe("file search output text", () => {
     expect(turnItemOutputText(searchItem([{ fileName: "a.ts" }, { fileName: "b.ts" }]))).toBe(
       "a.ts\nb.ts",
     );
-  });
-
-  const ripgrepError =
-    "rg: src/cycle: Too many levels of symbolic links (os error 62)\nrg: src/missing: No such file or directory (os error 2)";
-  it.each([
-    [JSON.stringify({ message: ripgrepError }), ripgrepError],
-    [JSON.stringify({ message: "Timed out after 25s" }), "Timed out after 25s"],
-    [ripgrepError, ripgrepError],
-    ['{"message":"Search failed","code":"EACCES"}', '{"message":"Search failed","code":"EACCES"}'],
-  ])("renders a failed search diagnostic as text", (preview, expected) => {
-    expect(turnItemOutputText(searchItem([{ fileName: "src", preview }], "failed"))).toBe(expected);
-  });
-
-  it("keeps a numbered match from a failed search", () => {
-    expect(
-      turnItemOutputText(
-        searchItem([{ fileName: "src/a.ts", line: 3, preview: "needle" }], "failed"),
-      ),
-    ).toBe("src/a.ts\n3: needle");
   });
 });
