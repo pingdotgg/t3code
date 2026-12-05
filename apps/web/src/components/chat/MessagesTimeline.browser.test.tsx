@@ -2068,6 +2068,88 @@ describe("MessagesTimeline messages", () => {
     expect(Math.abs(viewport.scrollTop - scrollTop)).toBeLessThanOrEqual(1);
     expect(Math.abs(header().getBoundingClientRect().top - headerTop)).toBeLessThanOrEqual(1);
   });
+
+  it("shows Scroll to end and restores follow state when remounting a scrolled-up thread", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-remount-${Math.random().toString(36).slice(2)}`;
+    const entries = Array.from({ length: 16 }, (_, index) => [
+      message(`Question ${index}`, {}, `remount-user-${index}`),
+      message(`Answer ${index}`, { role: "assistant" }, `remount-assistant-${index}`),
+    ]).flat();
+    rememberTimelinePosition(
+      routeThreadKey,
+      { rowId: "entry-remount-user-4", offsetWithinRow: 0, scrollOffset: 0, atEnd: false },
+      false,
+    );
+
+    function RemountedFollowTimeline() {
+      const [staticProps] = useState(baseProps);
+      const listRef = useRef<LegendListRef | null>(null);
+      const follow = useTimelineFollow({
+        legendListRef: listRef,
+        composerTimelineInset: 0,
+        routeThreadKey,
+        activeThreadKey: routeThreadKey,
+        isServerThread: false,
+        serverProjection: null,
+        threadStatus: "live",
+        activeActivityRun: null,
+        activeRunningTurnId: null,
+        timelineEntries: entries,
+        timelineAnchorMessageId: null,
+        setTimelineAnchor: () => {},
+      });
+      return (
+        <div
+          className="relative flex h-80 w-[640px] flex-col"
+          data-live-follow={String(follow.timelineLiveFollowEnabled)}
+        >
+          <MessagesTimeline
+            {...staticProps}
+            listRef={listRef}
+            routeThreadKey={routeThreadKey}
+            displayThreadKey={routeThreadKey}
+            timelineEntries={entries}
+            liveFollowEnabled={follow.timelineLiveFollowEnabled}
+            onIsAtEndChange={follow.onIsAtEndChangeStable}
+            onViewportAttach={follow.attachTimelineViewport}
+          />
+          {follow.showScrollToBottom ? (
+            <ScrollToEndButton
+              summary={null}
+              bottom={4}
+              onScrollToEnd={() => follow.scrollToEnd(true)}
+            />
+          ) : null}
+        </div>
+      );
+    }
+
+    await using screen = await renderElement(<RemountedFollowTimeline />);
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await vi.waitFor(() => {
+      const row = screen.container.querySelector('[data-timeline-row-id="entry-remount-user-4"]');
+      expect(row).not.toBeNull();
+      expect(
+        Math.abs(row!.getBoundingClientRect().top - viewport.getBoundingClientRect().top),
+      ).toBeLessThanOrEqual(2);
+      expect(screen.button("Next turn")).not.toBeDisabled();
+    });
+    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+    expect(
+      screen.container.querySelector("[data-live-follow]")?.getAttribute("data-live-follow"),
+    ).toBe("false");
+
+    viewport.scrollTop = viewport.scrollHeight;
+    await expect
+      .element(screen.getByRole("button", { name: "Scroll to end" }))
+      .not.toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(
+        screen.container.querySelector("[data-live-follow]")?.getAttribute("data-live-follow"),
+      ).toBe("true");
+    });
+  });
 });
 
 function usageLimitEntries(resetAt: string) {
