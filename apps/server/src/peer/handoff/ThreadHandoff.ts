@@ -8,11 +8,13 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
   type OrchestratorMcpImportedMessage,
+  type OrchestratorMcpThreadImportState,
   type ProjectId,
   type RuntimeMode,
   type ThreadHandoffOption,
   type ThreadHandoffProjectChoice,
   type ThreadId,
+  ThreadTag,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -23,6 +25,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
@@ -39,6 +42,7 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../../serverActivation.ts";
+import { threadPullRequestsOf } from "../../sourceControl/threadPullRequests.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -48,6 +52,39 @@ const DEFAULT_CONTINUATION =
   "This thread was just moved here from another machine, with its conversation and its uncommitted work. Continue where it left off.";
 
 type HandoffState = OrchestrationV2ThreadHandoff["state"];
+
+const decodeImportTag = Schema.decodeUnknownOption(ThreadTag);
+
+const importStateOf = (
+  thread: OrchestrationV2AppThread,
+): OrchestratorMcpThreadImportState | undefined => {
+  const tags = [
+    ...new Set(
+      (thread.tags ?? []).flatMap((tag) => {
+        const decoded = decodeImportTag(tag);
+        return Option.isSome(decoded) ? [decoded.value] : [];
+      }),
+    ),
+  ];
+  const hasToolOverrides =
+    Object.keys(thread.toolOverrides?.mcpServers ?? {}).length > 0 ||
+    Object.keys(thread.toolOverrides?.skills ?? {}).length > 0;
+  const pullRequests = threadPullRequestsOf(thread);
+  const issues = (thread.issues ?? []).map(({ projectId: _projectId, ...issue }) => issue);
+  const state: OrchestratorMcpThreadImportState = {
+    ...(thread.pinnedAt != null ? { pin: { orderKey: thread.pinOrderKey ?? null } } : {}),
+    ...(thread.activeOrderKey != null ? { activeOrderKey: thread.activeOrderKey } : {}),
+    ...(thread.autoSettleDisabledAt != null ? { autoSettleDisabled: true } : {}),
+    ...(thread.titleRenamed === true ? { titleRenamed: true } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
+    ...(hasToolOverrides && thread.toolOverrides !== undefined
+      ? { toolOverrides: thread.toolOverrides }
+      : {}),
+    ...(pullRequests.length > 0 ? { pullRequests } : {}),
+    ...(issues.length > 0 ? { issues } : {}),
+  };
+  return Object.keys(state).length > 0 ? state : undefined;
+};
 
 /**
  * Moves a thread to a linked environment with its conversation and git work. One copy stays
@@ -191,6 +228,12 @@ const make = Effect.gen(function* () {
           ? mode
           : link.access,
       ),
+    );
+
+  const takesImportState = (environmentId: EnvironmentId) =>
+    links.resolve(environmentId).pipe(
+      Effect.map((peer) => peer.capabilities.threadImportState === true),
+      Effect.orElseSucceed(() => false),
     );
 
   const inspectRemoteProject = Effect.fn("ThreadHandoff.inspectRemoteProject")(function* (
@@ -407,6 +450,9 @@ const make = Effect.gen(function* () {
             );
       const attachmentId =
         packed === undefined ? undefined : yield* upload(scope, handoff.environmentId, packed);
+      const importState = importStateOf(thread);
+      const includeImportState =
+        importState !== undefined && (yield* takesImportState(handoff.environmentId));
       const importThere = forwarding.call(
         scope,
         ProjectToolkit.tools.t3_thread_import,
@@ -422,6 +468,7 @@ const make = Effect.gen(function* () {
           modelSelection: thread.modelSelection,
           runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
           interactionMode: thread.interactionMode,
+          ...(includeImportState ? { state: importState } : {}),
           messages: yield* conversation(threadId),
           continuationPrompt:
             handoff.continuationPrompt ??
