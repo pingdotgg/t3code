@@ -31,9 +31,11 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
+import { sendPageCommand } from "./GuestInput.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 
@@ -154,11 +156,12 @@ const {
   mkdir,
   previewSession,
   showItemInFolder,
+  showMessageBox,
   webviewSend,
   writeFile,
   writeClipboard,
 } = vi.hoisted(() => ({
-  browserWindowConstructor: vi.fn(),
+  browserWindowConstructor: Object.assign(vi.fn(), { fromWebContents: vi.fn(() => null) }),
   clipboardItemConstructor: vi.fn(),
   createFromPath: vi.fn((): { readonly isEmpty: () => boolean; readonly toPNG: () => Buffer } => ({
     isEmpty: () => false,
@@ -169,6 +172,12 @@ const {
   mkdir: vi.fn((_path: string) => undefined),
   previewSession: { on: vi.fn() },
   showItemInFolder: vi.fn(),
+  showMessageBox: vi.fn(
+    async (_options: Electron.MessageBoxOptions): Promise<Electron.MessageBoxReturnValue> => ({
+      response: 1,
+      checkboxChecked: false,
+    }),
+  ),
   webviewSend: vi.fn(),
   writeFile: vi.fn((_path: string, _data: Uint8Array) => undefined),
   writeClipboard: vi.fn(async () => undefined),
@@ -212,6 +221,10 @@ const layerBrowserSession = Layer.succeed(
     clearCache: () => Effect.void,
   }),
 );
+
+const layerElectronDialog = Layer.mock(ElectronDialog.ElectronDialog)({
+  showMessageBox: (options) => Effect.promise(() => showMessageBox(options)),
+});
 
 const environmentLayer = (browserArtifactsDir = "/tmp/t3/dev/browser-artifacts") =>
   Layer.succeed(
@@ -260,6 +273,7 @@ const managerLayer = (
     ),
     Layer.provideMerge(DesktopBrowserHost.layer),
     Layer.provideMerge(layerBrowserSession),
+    Layer.provideMerge(layerElectronDialog),
     Layer.provideMerge(
       Layer.mock(PreviewPasskeys.PreviewPasskeys)({
         bridgeEnabled: false,
@@ -516,6 +530,7 @@ const makeFaviconWebContents = (options?: {
       listeners.set(event, listener);
     }),
     off,
+    once: vi.fn(),
     ipc: { on: vi.fn(), off: vi.fn() },
     send: webviewSend,
     session: { fetch },
@@ -699,6 +714,7 @@ describe("PreviewManager", () => {
             Layer.mergeAll(
               layerEnvironment,
               layerBrowserSession,
+              layerElectronDialog,
               Layer.mock(DesktopBrowserHost.DesktopBrowserHost)({
                 attach: () => {},
                 detach: () => {},
@@ -869,6 +885,8 @@ describe("PreviewManager", () => {
           navigationHistory: {
             canGoBack: () => true,
             canGoForward: () => true,
+            getActiveIndex: () => 1,
+            getEntryAtIndex: (index: number) => ({ url: `http://localhost:5173/${index}` }),
             goBack: navigated,
             goForward: navigated,
           },
@@ -915,6 +933,8 @@ describe("PreviewManager", () => {
           navigationHistory: {
             canGoBack: () => canGoBack,
             canGoForward: () => true,
+            getActiveIndex: () => 1,
+            getEntryAtIndex: (index: number) => ({ url: `http://localhost:5173/${index}` }),
             goBack,
             goForward,
           },
@@ -1425,15 +1445,6 @@ describe("PreviewManager", () => {
         );
         yield* manager.navigate("tab_redirect", "https://example.com/reload");
 
-        preview.loadURL.mockImplementationOnce(async () => {
-          preview.listeners.get("will-prevent-unload")?.();
-          throw loadError(-3, "ERR_ABORTED", "https://example.com/blocked");
-        });
-        const blocked = yield* Effect.exit(
-          manager.navigate("tab_redirect", "https://example.com/blocked"),
-        );
-        expect(Exit.isFailure(blocked)).toBe(true);
-
         preview.loadURL.mockRejectedValueOnce(
           loadError(-105, "ERR_NAME_NOT_RESOLVED", "https://missing.invalid/"),
         );
@@ -1450,6 +1461,294 @@ describe("PreviewManager", () => {
       }),
     ),
   );
+
+  describe("a page that blocks unload", () => {
+    const blockUnload = (preview: ReturnType<typeof makeFaviconWebContents>) => {
+      const event = { preventDefault: vi.fn() };
+      preview.listeners.get("will-prevent-unload")?.(event as never);
+      return event;
+    };
+    const openGuardedTab = (manager: PreviewManager.PreviewManager["Service"], tabId: string) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents();
+        fromId.mockReturnValue(preview.webContents);
+        yield* manager.createTab(tabId);
+        yield* manager.registerWebview(tabId, 42);
+        showMessageBox.mockClear();
+        return preview;
+      });
+
+    effectIt.effect("asks before a refresh leaves it and repeats the refresh on Leave", () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const changes = makeChangeSignal();
+          const preview = yield* openGuardedTab(manager, "tab_guarded_leave");
+          showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false });
+          const unloads: Array<{ readonly preventDefault: () => void }> = [];
+          preview.reload.mockImplementation(() => {
+            unloads.push(blockUnload(preview));
+            changes.notify();
+          });
+
+          yield* manager.refresh("tab_guarded_leave");
+          yield* changes.until(() => unloads.length === 2);
+
+          expect(showMessageBox).toHaveBeenCalledTimes(1);
+          expect(showMessageBox.mock.calls[0]?.[0]).toMatchObject({
+            message: "Leave this page?",
+            buttons: ["Leave", "Stay"],
+            cancelId: 1,
+          });
+          expect(unloads[0]?.preventDefault).not.toHaveBeenCalled();
+          expect(unloads[1]?.preventDefault).toHaveBeenCalledTimes(1);
+        }),
+      ),
+    );
+
+    effectIt.effect("asks before a streamed hard reload leaves it", () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const changes = makeChangeSignal();
+          const preview = yield* openGuardedTab(manager, "tab_guarded_streamed");
+          showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false });
+          const unloads: Array<{ readonly preventDefault: () => void }> = [];
+          Object.assign(preview.webContents, {
+            reloadIgnoringCache: () => {
+              unloads.push(blockUnload(preview));
+              changes.notify();
+            },
+          });
+
+          yield* Effect.promise(() =>
+            sendPageCommand(preview.webContents as never, {} as never, "Page.reload", {
+              ignoreCache: true,
+            }),
+          );
+          yield* changes.until(() => unloads.length === 2);
+
+          expect(showMessageBox).toHaveBeenCalledTimes(1);
+          expect(unloads[1]?.preventDefault).toHaveBeenCalledTimes(1);
+        }),
+      ),
+    );
+
+    effectIt.effect("keeps the page on Stay and puts the address back", () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const changes = makeChangeSignal();
+          const preview = yield* openGuardedTab(manager, "tab_guarded_stay");
+          let answered = false;
+          showMessageBox.mockImplementationOnce(async () => {
+            answered = true;
+            changes.notify();
+            return { response: 1, checkboxChecked: false };
+          });
+          const statuses: PreviewManager.PreviewNavStatus[] = [];
+          yield* manager.subscribeStateChanges((_tabId, state) =>
+            Effect.sync(() => {
+              statuses.push(state.navStatus);
+              changes.notify();
+            }),
+          );
+          preview.loadURL.mockImplementation(async (url: string) => {
+            blockUnload(preview);
+            throw Object.assign(new Error(`ERR_ABORTED (-3) loading '${url}'`), {
+              errno: -3,
+              code: "ERR_ABORTED",
+              url,
+            });
+          });
+
+          const opened = yield* manager.navigate(
+            "tab_guarded_stay",
+            "https://example.com/elsewhere",
+          );
+          yield* changes.until(() => answered && statuses.at(-1)?.kind === "Success");
+          yield* flushMicrotasks();
+
+          expect(opened).toBe(false);
+          expect(preview.loadURL).toHaveBeenCalledTimes(1);
+          expect(statuses.at(-1)).toMatchObject({ kind: "Success", url: "http://localhost:3200/" });
+        }),
+      ),
+    );
+
+    const startNavigation = (
+      preview: ReturnType<typeof makeFaviconWebContents>,
+      isSameDocument: boolean,
+    ) =>
+      preview.listeners.get("did-start-navigation")?.({
+        isMainFrame: true,
+        isSameDocument,
+      } as never);
+
+    effectIt.effect.each([
+      {
+        change: "moved",
+        rewrite: (history: { activeIndex: number; back: string }) => {
+          history.activeIndex = 2;
+        },
+      },
+      {
+        change: "rewrote",
+        rewrite: (history: { activeIndex: number; back: string }) => {
+          history.back = "http://localhost:3200/replaced";
+        },
+      },
+    ])("keeps the guard when the page $change its history while asking", ({ rewrite }) =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const changes = makeChangeSignal();
+          const preview = yield* openGuardedTab(manager, "tab_guarded_history");
+          const history = { activeIndex: 1, back: "http://localhost:3200/previous" };
+          let answered = false;
+          let retryChecked = false;
+          const goBack = vi.fn(() => void blockUnload(preview));
+          Object.assign(preview.webContents, {
+            navigationHistory: {
+              canGoBack: () => true,
+              canGoForward: () => false,
+              getActiveIndex: () => {
+                // The retry runs synchronously after this check, so a microtask lands after it returns.
+                if (answered) {
+                  queueMicrotask(() => {
+                    retryChecked = true;
+                    changes.notify();
+                  });
+                }
+                return history.activeIndex;
+              },
+              getEntryAtIndex: (index: number) => ({
+                url: index === 0 ? history.back : "http://localhost:3200/",
+              }),
+              goBack,
+            },
+          });
+          showMessageBox.mockImplementationOnce(async () => {
+            rewrite(history);
+            answered = true;
+            return { response: 0, checkboxChecked: false };
+          });
+
+          yield* manager.goBack("tab_guarded_history");
+          yield* changes.until(() => retryChecked);
+
+          expect(goBack).toHaveBeenCalledTimes(1);
+          const later = blockUnload(preview);
+          expect(later.preventDefault).not.toHaveBeenCalled();
+        }),
+      ),
+    );
+
+    effectIt.effect("closes the prompt once the page has navigated away on its own", () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const preview = yield* openGuardedTab(manager, "tab_guarded_moved");
+          preview.loadURL.mockImplementation(async (url: string) => {
+            blockUnload(preview);
+            throw Object.assign(new Error(`ERR_ABORTED (-3) loading '${url}'`), {
+              errno: -3,
+              code: "ERR_ABORTED",
+              url,
+            });
+          });
+          let dismissed = false;
+          showMessageBox.mockImplementationOnce(
+            (options) =>
+              new Promise((resolve) => {
+                options.signal?.addEventListener("abort", () => {
+                  dismissed = true;
+                  resolve({ response: 0, checkboxChecked: false });
+                });
+                startNavigation(preview, false);
+              }),
+          );
+
+          const opened = yield* manager.navigate("tab_guarded_moved", "https://example.com/next");
+
+          expect(opened).toBe(false);
+          expect(dismissed).toBe(true);
+          expect(preview.loadURL).toHaveBeenCalledTimes(1);
+        }),
+      ),
+    );
+
+    effectIt.effect("opens the typed address on Leave", () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const preview = yield* openGuardedTab(manager, "tab_guarded_address");
+          showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false });
+          const unloads: Array<ReturnType<typeof blockUnload>> = [];
+          preview.loadURL.mockImplementation(async (url: string) => {
+            const unload = blockUnload(preview);
+            unloads.push(unload);
+            if (unload.preventDefault.mock.calls.length > 0) return;
+            throw Object.assign(new Error(`ERR_ABORTED (-3) loading '${url}'`), {
+              errno: -3,
+              code: "ERR_ABORTED",
+              url,
+            });
+          });
+
+          const opened = yield* manager.navigate("tab_guarded_address", "https://example.com/next");
+
+          expect(opened).toBe(true);
+          expect(preview.loadURL.mock.calls.map(([url]) => url)).toEqual([
+            "https://example.com/next",
+            "https://example.com/next",
+          ]);
+          expect(unloads[1]?.preventDefault).toHaveBeenCalledTimes(1);
+        }),
+      ),
+    );
+
+    effectIt.effect("reports a load error that follows Leave", () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const preview = yield* openGuardedTab(manager, "tab_guarded_missing");
+          showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false });
+          preview.loadURL.mockImplementation(async (url: string) => {
+            const unload = blockUnload(preview);
+            const [errno, code] =
+              unload.preventDefault.mock.calls.length > 0
+                ? [-105, "ERR_NAME_NOT_RESOLVED"]
+                : [-3, "ERR_ABORTED"];
+            throw Object.assign(new Error(`${code} (${errno}) loading '${url}'`), {
+              errno,
+              code,
+              url,
+            });
+          });
+
+          const failed = yield* Effect.exit(
+            manager.navigate("tab_guarded_missing", "https://missing.invalid/"),
+          );
+
+          expect(Exit.isFailure(failed)).toBe(true);
+          if (Exit.isSuccess(failed)) return;
+          expect(Option.getOrThrow(Cause.findErrorOption(failed.cause))).toMatchObject({
+            _tag: "PreviewOperationError",
+            operation: "navigate.loadURL",
+            cause: { errno: -105 },
+          });
+        }),
+      ),
+    );
+
+    effectIt.effect("does not ask when the page blocked a navigation of its own", () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const preview = yield* openGuardedTab(manager, "tab_guarded_page");
+
+          const unload = blockUnload(preview);
+          yield* flushMicrotasks();
+
+          expect(showMessageBox).not.toHaveBeenCalled();
+          expect(unload.preventDefault).not.toHaveBeenCalled();
+        }),
+      ),
+    );
+  });
 
   effectIt.effect("detaches through the pinned debugger after the webview is destroyed", () =>
     withManager((manager) =>
