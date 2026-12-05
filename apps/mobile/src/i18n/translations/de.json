@@ -13577,5 +13577,12 @@
   "83eb023509d8d7e6": "Videos über 50 MB können nicht direkt geteilt werden. Sichere es stattdessen in Fotos oder teile einen temporären Link (Empfänger müssen diesen Server erreichen können).",
   "9c628cb3fde9da73": "Videos über 50 MB können nicht direkt geteilt werden. Speichere es stattdessen auf deinem Gerät oder teile einen temporären Link (Empfänger müssen diesen Server erreichen können).",
   "c8e72948aaef7156": "Gesichert",
-  "d7607321ec3bd1a8": "Sichern"
+  "d7607321ec3bd1a8": "Sichern",
+  "6b1f740c0c4e1244": ["Deine Antwort von ", ["title"], " senden?"],
+  "91b4a2bd16df233b": "Senden ist hier nicht verfügbar.",
+  "b3bd3e3a0d6aa5bb": "Die Antwort dieser Seite wurde bereits gesendet.",
+  "2d6d6f854d66af0d": "Wird bereits gesendet.",
+  "66d798472680bf85": "Nicht gesendet.",
+  "8f46d266b48f6ce9": "Die Antwort der Seite konnte nicht gesendet werden.",
+  "e7e50a4819700559": ["Gesendet · ", ["summary"]]
 }

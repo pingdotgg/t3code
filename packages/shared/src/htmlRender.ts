@@ -4,6 +4,8 @@ import {
   type ThemeAppearance,
   type ThemeColors,
 } from "./themePalettes.ts";
+import { HTML_RENDER_RESULT_MAX_CHARS } from "@t3tools/contracts";
+
 import { EVENT_CODE_SHORTCUT_KEYS } from "./keybindings.ts";
 
 export const HTML_RENDER_TOOL_NAME = "html_render";
@@ -274,6 +276,12 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
   "Let content set the height. Do not use vh units or height:100% on html or body. Both are rejected or loop.",
 ].join(" ");
 
+export const HTML_RENDER_SUBMIT_GUIDE = [
+  "For the user's answer (choices, checklist, form), call `t3.submit(value, {label})` from a button click; never add a copy button or ask them to paste.",
+  `It sends JSON value (max ${HTML_RENDER_RESULT_MAX_CHARS} chars) to you once, as their next message; label is its short visible summary, like 'Update all but Plex'.`,
+  "Show a rejection's message in the page. After rendering, end your turn.",
+].join(" ");
+
 const HOST_CONTEXT_CHANGED_METHOD = "ui/notifications/host-context-changed";
 const OPEN_LINK_METHOD = "ui/open-link";
 const SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
@@ -281,6 +289,9 @@ const SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
 const SHORTCUTS_METHOD = "t3/notifications/shortcuts";
 const KEY_DOWN_METHOD = "t3/notifications/keydown";
 const OPEN_IMAGE_METHOD = "t3/notifications/open-image";
+const SUBMIT_METHOD = "t3/submit";
+const SUBMIT_STATE_METHOD = "t3/notifications/submit-state";
+const HTML_RENDER_SUMMARY_MAX_LENGTH = 280;
 
 export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
 
@@ -414,6 +425,63 @@ export function readHtmlRenderKeyDown(data: unknown):
   };
 }
 
+// A page summary is shown in the thread as markdown; brackets could forge a context chip.
+function htmlRenderSummary(text: string): string {
+  const normalized = text
+    .replace(/[[\]\\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const last = normalized.charCodeAt(HTML_RENDER_SUMMARY_MAX_LENGTH - 1);
+  const end = HTML_RENDER_SUMMARY_MAX_LENGTH - (last >= 0xd800 && last <= 0xdbff ? 1 : 0);
+  return normalized.slice(0, end);
+}
+
+export type HtmlRenderSubmitRequest =
+  | { readonly id: string | number; readonly value: unknown; readonly summary: string }
+  | { readonly id: string | number; readonly error: string };
+
+/** `t3.submit` from a published page; the value must survive JSON and fit the result cap. */
+export function readHtmlRenderSubmitRequest(data: unknown): HtmlRenderSubmitRequest | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, id, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== SUBMIT_METHOD) return undefined;
+  if (typeof id !== "string" && typeof id !== "number") return undefined;
+  const { value, label } = (typeof params === "object" && params !== null ? params : {}) as Record<
+    string,
+    unknown
+  >;
+  let encoded: string | undefined;
+  try {
+    encoded = JSON.stringify(value ?? null);
+  } catch {
+    encoded = undefined;
+  }
+  if (encoded === undefined) return { id, error: "The value must be JSON." };
+  if (encoded.length > HTML_RENDER_RESULT_MAX_CHARS) {
+    return { id, error: `The value is over ${HTML_RENDER_RESULT_MAX_CHARS} characters as JSON.` };
+  }
+  const parsed: unknown = JSON.parse(encoded);
+  const summary =
+    typeof label === "string" && label.trim() !== ""
+      ? htmlRenderSummary(label)
+      : typeof parsed === "string"
+        ? htmlRenderSummary(parsed)
+        : "";
+  return { id, value: parsed, summary };
+}
+
+export function htmlRenderError(id: string | number, message: string) {
+  return { jsonrpc: "2.0", id, error: { code: -32000, message } } as const;
+}
+
+/** Tells a page whether `t3.submit` can reach a thread here, and whether this page already sent. */
+export function htmlRenderSubmitStateMessage(state: {
+  readonly available: boolean;
+  readonly sent: boolean;
+}) {
+  return { jsonrpc: "2.0", method: SUBMIT_STATE_METHOD, params: state } as const;
+}
+
 export interface HtmlRenderShortcut {
   readonly key: string;
   readonly metaKey: boolean;
@@ -457,7 +525,9 @@ const BASE_CSS =
   "html::-webkit-scrollbar{display:none}body{margin:0}code,kbd,pre,samp{font-family:var(--font-mono)}" +
   // Focus outlines paint inside the element, so the frame edge never clips them.
   ":where(:focus-visible){outline:2px solid var(--ring)}:focus-visible{outline-width:2px!important;outline-offset:-2px!important}" +
-  ":where(img:not(a[href] img,button img)){cursor:zoom-in}";
+  ":where(img:not(a[href] img,button img)){cursor:zoom-in}" +
+  // A page that already answered keeps its controls on screen, disabled.
+  ":where(html[data-t3-sent]) :disabled{opacity:.55;cursor:default}";
 
 function rootRule(theme: HtmlRenderTheme): string {
   const declarations = Object.entries(theme.variables)
@@ -475,9 +545,14 @@ const CONTAINED_SCROLL_INTO_VIEW = `Element.prototype.scrollIntoView=function(v)
 const openImageListener = (post: (message: string) => string) =>
   `window.addEventListener("click",function(e){var t=e.composedPath()[0],u;if(!e.isTrusted||e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||!t||t.tagName!=="IMG"||t.closest("a[href],button"))return;u=t.currentSrc||t.src;if(u)setTimeout(function(){var g=[],i=-1;if(e.defaultPrevented)return;Array.prototype.forEach.call(document.images,function(m){var v=m.currentSrc||m.src;if(!v||m.closest("a[href],button"))return;if(m===t)i=g.length;g.push({src:v,name:m.alt||m.title||""});});${post(`{jsonrpc:"2.0",method:${JSON.stringify(OPEN_IMAGE_METHOD)},params:{src:u,name:t.alt||t.title||"",images:g,index:i}}`)};});});`;
 
+// `t3.submit` posts to the frame's host, or to the native WebView when the page is the top document.
+// The host says whether sending works here and whether this page already sent; once sent, the
+// page's controls are disabled until the host reopens it (a queued result was cancelled).
+const SUBMIT_API = `var Y={},G=0,V=false,Z=null,F=function(m){return new Error(m);},H=function(on){if(on===(Z!==null))return;if(on){Z=Array.prototype.filter.call(document.querySelectorAll("button,input,select,textarea"),function(c){return !c.disabled;});Z.forEach(function(c){c.disabled=true;});document.documentElement.setAttribute("data-t3-sent","");}else{Z.forEach(function(c){c.disabled=false;});Z=null;document.documentElement.removeAttribute("data-t3-sent");}},Q=function(d){if(window.parent!==window)window.parent.postMessage(d,"*");else if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify(d));};window.addEventListener("message",function(e){var d=e.data,p=d&&d.params,r;if(e.source!==window.parent||!d||d.jsonrpc!=="2.0")return;if(d.method===${JSON.stringify(SUBMIT_STATE_METHOD)}&&p){V=p.available===true;H(p.sent===true);return;}r=typeof d.id==="string"&&Object.prototype.hasOwnProperty.call(Y,d.id)?Y[d.id]:null;if(!r)return;delete Y[d.id];if(d.error)r[1](F(String(d.error.message||"Not sent.")));else{H(true);r[0]();}});window.t3={submit:function(v,o){return new Promise(function(s,j){var l=o&&typeof o.label==="string"?o.label:"",i="t3-submit-"+(++G),m;if(Z!==null)return j(F("Already sent."));if(!V)return j(F("Sending is not available here."));if(Object.keys(Y).length)return j(F("Already sending."));try{m=JSON.parse(JSON.stringify({jsonrpc:"2.0",id:i,method:${JSON.stringify(SUBMIT_METHOD)},params:{value:v===undefined?null:v,label:l}}));}catch(x){return j(x);}Y[i]=[s,j];Q(m);});}};`;
+
 // Apply overridable theme CSS before paint and strip the fragment before routing; framed navigation uses the client.
 // Forward shortcuts after page handlers; text fields retain their keys.
-const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("t3-theme"),n=0,P=/[#&]${CONTAIN_SCROLL_FRAGMENT_KEY}(?:&|$)/.test(location.hash);if(!s)return;var b=${JSON.stringify(BASE_CSS)};function a(t){if(!t||typeof t!=="object"||!t.variables||typeof t.variables!=="object")return;var c=":root{color-scheme:"+(t.appearance==="light"?"light":"dark")+";";for(var k in t.variables){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(t.variables[k]).replace(/[;{}<>]/g,"")+";";}s.textContent=c+"}"+b;}try{var m=/[#&]${THEME_FRAGMENT_KEY}=([^&]*)/.exec(location.hash);if(m){a(JSON.parse(decodeURIComponent(m[1])));history.replaceState(history.state,"",location.pathname+location.search);}}catch(e){}window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)}&&p&&p.styles)a({appearance:p.theme,variables:p.styles.variables});});document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,u;if(!l)return;try{u=new URL(l.getAttribute("href"),document.baseURI);}catch(x){return;}if(!/^https?:$/.test(u.protocol)||u.href.split("#")[0]===location.href.split("#")[0])return;if(window.parent!==window){e.preventDefault();window.parent.postMessage({jsonrpc:"2.0",id:"t3-link-"+(++n),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:u.href,metaKey:e.metaKey,ctrlKey:e.ctrlKey}},"*");}else{l.setAttribute("target","_blank");l.setAttribute("rel","noopener");}},true);document.addEventListener("click",function(e){var t=e.composedPath()[0],l=t&&t.closest?t.closest("label,a[href],button,input,select,textarea"):null,c=l&&l.tagName==="LABEL"?l.control:null;if(e.isTrusted&&c&&document.activeElement!==c)c.focus({preventScroll:true});},true);if(window.parent!==window){if(P){${CONTAINED_SCROLL_INTO_VIEW}}var h,o,z=function(){var r=document.documentElement,v=Math.ceil(r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height);if(v===h)return;h=v;window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(SIZE_CHANGED_METHOD)},params:{height:v}},"*");};if(window.ResizeObserver){o=new ResizeObserver(z);o.observe(document.documentElement);}document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);z();});window.addEventListener("load",z);${openImageListener((message) => `window.parent.postMessage(${message},"*")`)}var K=[],B=[],C=${JSON.stringify(EVENT_CODE_SHORTCUT_KEYS)};window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(e.source===window.parent&&d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(SHORTCUTS_METHOD)}&&p&&Array.isArray(p.shortcuts)&&Array.isArray(p.blocked)){K=p.shortcuts;B=p.blocked;}});window.addEventListener("keydown",function(e){var t=e.composedPath()[0],c=e.code||"",l=e.key.toLowerCase(),x=/^[a-z]$/.test(l)?[l]:[l,/^Key[A-Z]$/.test(c)?c.slice(3).toLowerCase():"",l==="+"&&!e.shiftKey&&!e.altKey&&!/^Digit/.test(c)?"":C.hasOwnProperty(c)?C[c]:""],f,m=function(s){return s&&s.metaKey===e.metaKey&&s.ctrlKey===e.ctrlKey&&s.shiftKey===e.shiftKey&&s.altKey===e.altKey&&x.indexOf(s.key)>-1;};if(!e.isTrusted||e.isComposing||e.getModifierState("AltGraph")&&!/^[a-z0-9]$/i.test(e.key)||t&&(t.isContentEditable||/^(?:INPUT|TEXTAREA|SELECT)$/.test(t.tagName))||!K.some(m)||B.some(m))return;f=function(v){window.removeEventListener("keydown",f);if(v!==e||e.defaultPrevented)return;e.preventDefault();window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(KEY_DOWN_METHOD)},params:{key:e.key,code:e.code,metaKey:e.metaKey,ctrlKey:e.ctrlKey,shiftKey:e.shiftKey,altKey:e.altKey,repeat:e.repeat}},"*");};window.addEventListener("keydown",f);setTimeout(function(){window.removeEventListener("keydown",f);});},true);}})();`;
+const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("t3-theme"),n=0,P=/[#&]${CONTAIN_SCROLL_FRAGMENT_KEY}(?:&|$)/.test(location.hash);if(!s)return;var b=${JSON.stringify(BASE_CSS)};function a(t){if(!t||typeof t!=="object"||!t.variables||typeof t.variables!=="object")return;var c=":root{color-scheme:"+(t.appearance==="light"?"light":"dark")+";";for(var k in t.variables){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(t.variables[k]).replace(/[;{}<>]/g,"")+";";}s.textContent=c+"}"+b;}try{var m=/[#&]${THEME_FRAGMENT_KEY}=([^&]*)/.exec(location.hash);if(m){a(JSON.parse(decodeURIComponent(m[1])));history.replaceState(history.state,"",location.pathname+location.search);}}catch(e){}window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)}&&p&&p.styles)a({appearance:p.theme,variables:p.styles.variables});});document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,u;if(!l)return;try{u=new URL(l.getAttribute("href"),document.baseURI);}catch(x){return;}if(!/^https?:$/.test(u.protocol)||u.href.split("#")[0]===location.href.split("#")[0])return;if(window.parent!==window){e.preventDefault();window.parent.postMessage({jsonrpc:"2.0",id:"t3-link-"+(++n),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:u.href,metaKey:e.metaKey,ctrlKey:e.ctrlKey}},"*");}else{l.setAttribute("target","_blank");l.setAttribute("rel","noopener");}},true);document.addEventListener("click",function(e){var t=e.composedPath()[0],l=t&&t.closest?t.closest("label,a[href],button,input,select,textarea"):null,c=l&&l.tagName==="LABEL"?l.control:null;if(e.isTrusted&&c&&document.activeElement!==c)c.focus({preventScroll:true});},true);${SUBMIT_API}if(window.parent!==window){if(P){${CONTAINED_SCROLL_INTO_VIEW}}var h,o,z=function(){var r=document.documentElement,v=Math.ceil(r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height);if(v===h)return;h=v;window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(SIZE_CHANGED_METHOD)},params:{height:v}},"*");};if(window.ResizeObserver){o=new ResizeObserver(z);o.observe(document.documentElement);}document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);z();});window.addEventListener("load",z);${openImageListener((message) => `window.parent.postMessage(${message},"*")`)}var K=[],B=[],C=${JSON.stringify(EVENT_CODE_SHORTCUT_KEYS)};window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(e.source===window.parent&&d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(SHORTCUTS_METHOD)}&&p&&Array.isArray(p.shortcuts)&&Array.isArray(p.blocked)){K=p.shortcuts;B=p.blocked;}});window.addEventListener("keydown",function(e){var t=e.composedPath()[0],c=e.code||"",l=e.key.toLowerCase(),x=/^[a-z]$/.test(l)?[l]:[l,/^Key[A-Z]$/.test(c)?c.slice(3).toLowerCase():"",l==="+"&&!e.shiftKey&&!e.altKey&&!/^Digit/.test(c)?"":C.hasOwnProperty(c)?C[c]:""],f,m=function(s){return s&&s.metaKey===e.metaKey&&s.ctrlKey===e.ctrlKey&&s.shiftKey===e.shiftKey&&s.altKey===e.altKey&&x.indexOf(s.key)>-1;};if(!e.isTrusted||e.isComposing||e.getModifierState("AltGraph")&&!/^[a-z0-9]$/i.test(e.key)||t&&(t.isContentEditable||/^(?:INPUT|TEXTAREA|SELECT)$/.test(t.tagName))||!K.some(m)||B.some(m))return;f=function(v){window.removeEventListener("keydown",f);if(v!==e||e.defaultPrevented)return;e.preventDefault();window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(KEY_DOWN_METHOD)},params:{key:e.key,code:e.code,metaKey:e.metaKey,ctrlKey:e.ctrlKey,shiftKey:e.shiftKey,altKey:e.altKey,repeat:e.repeat}},"*");};window.addEventListener("keydown",f);setTimeout(function(){window.removeEventListener("keydown",f);});},true);}})();`;
 
 /**
  * A native WebView loads the render as its top page, where the bootstrap's frame bridge stays off.

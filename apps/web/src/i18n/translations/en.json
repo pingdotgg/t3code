@@ -22438,5 +22438,13 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
+  "13bf9789a6242ea3": "Sent",
+  "2d5501bf05f186cf": ["Answer from the page ", ["title"]],
+  "a136ba07c0838de5": "Sent from this page",
+  "91b4a2bd16df233b": "Sending is not available here.",
+  "b3bd3e3a0d6aa5bb": "This page's answer was already sent.",
+  "2d6d6f854d66af0d": "Already sending.",
+  "a4225916e0fa848d": "Send from a click in the page.",
+  "8f46d266b48f6ce9": "Could not send the page's answer."
 }

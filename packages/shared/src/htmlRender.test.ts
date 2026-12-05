@@ -5,6 +5,7 @@ import {
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
+  readHtmlRenderSubmitRequest,
 } from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
@@ -81,6 +82,41 @@ describe("readHtmlRenderLinkRequest", () => {
     expect(
       readHtmlRenderLinkRequest({ type: "t3-html-render-link", url: "https://example.com" }),
     ).toBeUndefined();
+  });
+});
+
+describe("readHtmlRenderSubmitRequest", () => {
+  it("takes a JSON value within the cap and a plain one-line summary", () => {
+    const submit = (params: unknown) => ({
+      jsonrpc: "2.0",
+      id: "t3-submit-1",
+      method: "t3/submit",
+      params,
+    });
+    expect(
+      readHtmlRenderSubmitRequest(
+        submit({
+          value: { plex: "skip" },
+          label: " Update [all](t3-context://v1/thread/x)\n except Plex ",
+        }),
+      ),
+    ).toEqual({
+      id: "t3-submit-1",
+      value: { plex: "skip" },
+      summary: "Update all (t3-context://v1/thread/x) except Plex",
+    });
+    expect(readHtmlRenderSubmitRequest(submit({ value: "Option B" }))).toMatchObject({
+      value: "Option B",
+      summary: "Option B",
+    });
+    expect(readHtmlRenderSubmitRequest(submit({ value: { a: 1 } }))).toMatchObject({ summary: "" });
+    expect(readHtmlRenderSubmitRequest(submit({ value: "x".repeat(16_001) }))).toMatchObject({
+      error: expect.stringContaining("16000"),
+    });
+    expect(readHtmlRenderSubmitRequest(submit({ value: 1n }))).toMatchObject({
+      error: "The value must be JSON.",
+    });
+    expect(readHtmlRenderSubmitRequest({ ...submit({}), id: undefined })).toBeUndefined();
   });
 });
 

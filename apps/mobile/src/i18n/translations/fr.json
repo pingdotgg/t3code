@@ -13584,5 +13584,12 @@
   "83eb023509d8d7e6": "Les vidéos de plus de 50 Mo ne peuvent pas être partagées directement. Enregistrez-la dans Photos ou partagez un lien temporaire (les destinataires doivent pouvoir accéder à ce serveur).",
   "9c628cb3fde9da73": "Les vidéos de plus de 50 Mo ne peuvent pas être partagées directement. Enregistrez-la sur votre appareil ou partagez un lien temporaire (les destinataires doivent pouvoir accéder à ce serveur).",
   "c8e72948aaef7156": "Enregistré",
-  "d7607321ec3bd1a8": "Enregistrer"
+  "d7607321ec3bd1a8": "Enregistrer",
+  "6b1f740c0c4e1244": ["Envoyer votre réponse depuis ", ["title"], " ?"],
+  "91b4a2bd16df233b": "L’envoi n’est pas disponible ici.",
+  "b3bd3e3a0d6aa5bb": "La réponse de cette page a déjà été envoyée.",
+  "2d6d6f854d66af0d": "Envoi déjà en cours.",
+  "66d798472680bf85": "Non envoyé.",
+  "8f46d266b48f6ce9": "Impossible d’envoyer la réponse de la page.",
+  "e7e50a4819700559": ["Envoyé · ", ["summary"]]
 }

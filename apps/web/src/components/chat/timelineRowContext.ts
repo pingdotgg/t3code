@@ -24,6 +24,8 @@ import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRunt
 import { createContext, type MouseEvent, type ReactNode } from "react";
 import { type LegendListRef } from "@legendapp/list/react";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
+import type { HtmlRenderAnswers } from "@t3tools/client-runtime/html-render-answers";
+import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import type { PendingApproval } from "../../session-logic";
 import { type ChatFileAttachment } from "../../types";
 import { type ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -69,6 +71,11 @@ export interface TimelineRowSharedState {
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
   onUseArtifactTemplate: (template: CodexArtifactTemplate) => void;
   onSendAppMessage: ((text: string) => Promise<void>) | undefined;
+  htmlRenderAnswers: HtmlRenderAnswers;
+  /** Absent where a page cannot answer its thread, as in the guest view. */
+  onAnswerHtmlRender:
+    | ((render: HtmlRenderReference, value: unknown, summary: string) => Promise<void>)
+    | undefined;
   onAppFullscreenChange: (rowId: string, fullscreen: boolean) => void;
   onRunShellCommand: ((command: string) => void) | undefined;
   findActive: boolean;

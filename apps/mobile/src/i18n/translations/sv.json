@@ -13397,5 +13397,12 @@
   "83eb023509d8d7e6": "Videor över 50 MB kan inte delas direkt. Spara den i Bilder i stället eller dela en tillfällig länk (mottagarna måste kunna nå den här servern).",
   "9c628cb3fde9da73": "Videor över 50 MB kan inte delas direkt. Spara den på enheten i stället eller dela en tillfällig länk (mottagarna måste kunna nå den här servern).",
   "c8e72948aaef7156": "Sparad",
-  "d7607321ec3bd1a8": "Spara"
+  "d7607321ec3bd1a8": "Spara",
+  "6b1f740c0c4e1244": ["Skicka ditt svar från ", ["title"], "?"],
+  "91b4a2bd16df233b": "Det går inte att skicka här.",
+  "b3bd3e3a0d6aa5bb": "Sidans svar har redan skickats.",
+  "2d6d6f854d66af0d": "Skickar redan.",
+  "66d798472680bf85": "Inte skickat.",
+  "8f46d266b48f6ce9": "Det gick inte att skicka sidans svar.",
+  "e7e50a4819700559": ["Skickat · ", ["summary"]]
 }
