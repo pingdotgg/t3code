@@ -72,6 +72,7 @@ import { useThreadListSearchMatches } from "./useThreadListSearchMatches";
 import { perfProbe } from "../development/perf-probe-hooks";
 import {
   applyBootFirstScreenShelfCounts,
+  bootFirstScreenForEnvironments,
   captureHomeFirstScreenSnapshot,
   homeFirstScreenFilterKey,
   homeFirstScreenSignature,
@@ -256,10 +257,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   );
   // Hydrate Frame-1 rows synchronously from the persisted boot snapshot while SQLite shell caches
   // are still loading so Android and sidebar launches show real top threads on Frame 1.
-  const bootFirstScreen =
+  const bootFirstScreen = bootFirstScreenForEnvironments(
     !shellCachesRead && launchingThreads.length === 0 && !hasSearchQuery
       ? readHomeBootFirstScreenSync(requestedFilterKey)
-      : null;
+      : null,
+    availableEnvironmentIds,
+    catalogState.isLoadingConnections,
+  );
   const usingBootFirstScreen = bootFirstScreen !== null;
   const effectiveThreads = bootFirstScreen ? bootFirstScreen.threads : launchingThreads;
   const effectiveProjects = bootFirstScreen

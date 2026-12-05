@@ -433,6 +433,24 @@ export function applyBootFirstScreenShelfCounts(
   });
 }
 
+/** Keeps only boot rows of environments the loaded catalog still lists; all rows while it loads. */
+export function bootFirstScreenForEnvironments(
+  screen: HydratedHomeBootFirstScreen | null,
+  environmentIds: ReadonlySet<string>,
+  catalogLoading: boolean,
+): HydratedHomeBootFirstScreen | null {
+  if (screen === null || catalogLoading) return screen;
+  if (environmentIds.size === 0) return null;
+  if (screen.threads.every((thread) => environmentIds.has(thread.environmentId))) return screen;
+  const threads = screen.threads.filter((thread) => environmentIds.has(thread.environmentId));
+  if (threads.length === 0) return null;
+  return {
+    ...screen,
+    threads,
+    projects: screen.projects.filter((project) => environmentIds.has(project.environmentId)),
+  };
+}
+
 /** Merges persisted boot projects with partially hydrated live projects (live entries win). */
 export function mergeBootFirstScreenProjects(
   bootProjects: ReadonlyArray<EnvironmentProject>,
