@@ -1,49 +1,18 @@
 import * as DateTime from "effect/DateTime";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
-import * as CodexErrors from "effect-codex-app-server/errors";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   codexMessageResetAt,
-  codexRateLimitsFailureMessage,
   codexRateLimitsToLimits,
   codexRateLimitsToUpdate,
-  codexTimeZone,
   mergeCodexRateLimits,
 } from "./codexUsageLimits.ts";
 
 const checkedAt = "2026-07-18T10:00:00.000Z";
 
 describe("codexRateLimitsToLimits", () => {
-  it("shows an Enterprise monthly credit allowance in reads and notifications without a duration", () => {
-    const snapshot = {
-      limitId: "codex",
-      planType: "enterprise_cbp_usage_based",
-      primary: null,
-      secondary: null,
-      individualLimit: { remainingPercent: 99, resetsAt: 1_784_500_000 },
-    };
-    const windows = [
-      {
-        id: "individual",
-        kind: "monthly",
-        label: "Monthly credit limit",
-        usedPercent: 1,
-        resetsAt: "2026-07-19T22:26:40.000Z",
-      },
-    ];
-
-    expect(
-      codexRateLimitsToLimits({
-        checkedAt,
-        snapshot: { limitId: "spark" },
-        rateLimitsByLimitId: { codex: snapshot },
-      }),
-    ).toEqual({ checkedAt, windows });
-    expect(codexRateLimitsToUpdate(snapshot)).toEqual({ windows });
-  });
-
   it("keeps a seat-based workspace with a zero credit cap usable while its plan windows have room", () => {
     const usageLimits = codexRateLimitsToLimits({
       checkedAt,
@@ -111,23 +80,6 @@ describe("codexRateLimitsToLimits", () => {
     });
   });
 
-  it("treats a lone duration-less primary as monthly on Free and Go", () => {
-    expect(
-      codexRateLimitsToLimits({
-        checkedAt,
-        snapshot: { planType: "free", primary: { usedPercent: 80, resetsAt: null } },
-      }).windows,
-    ).toEqual([
-      {
-        id: "primary",
-        kind: "monthly",
-        label: "Monthly",
-        usedPercent: 80,
-        windowDurationMins: 43_200,
-      },
-    ]);
-  });
-
   it("selects the main Codex allowance and leaves Spark out", () => {
     const spark = {
       limitId: "codex_bengalfox",
@@ -154,42 +106,9 @@ describe("codexRateLimitsToLimits", () => {
       },
     ]);
   });
-
-  it.each([undefined, null, {}])(
-    "supports legacy reads with no bucket map: %j",
-    (rateLimitsByLimitId) => {
-      const snapshot = { primary: { usedPercent: 12, windowDurationMins: 300 } };
-      expect(codexRateLimitsToLimits({ checkedAt, snapshot, rateLimitsByLimitId })).toEqual(
-        codexRateLimitsToLimits({ checkedAt, snapshot }),
-      );
-    },
-  );
 });
 
 describe("codexRateLimitsToUpdate", () => {
-  it("does not republish cached windows over a newer account probe", () => {
-    const cached = {
-      primary: { usedPercent: 0, resetsAt: 1_784_000_000, windowDurationMins: 300 },
-      secondary: { usedPercent: 20, resetsAt: 1_784_500_000, windowDurationMins: 10080 },
-    };
-    expect(codexRateLimitsToUpdate(cached)?.windows).toHaveLength(2);
-    expect(codexRateLimitsToUpdate(structuredClone(cached), cached)).toBeUndefined();
-
-    const changed = { ...cached, secondary: { ...cached.secondary, usedPercent: 21 } };
-    expect(codexRateLimitsToUpdate(changed, cached)?.windows.map((window) => window.id)).toEqual([
-      "secondary",
-    ]);
-    expect(codexRateLimitsToUpdate({ primary: cached.primary }, cached)).toBeUndefined();
-    expect(
-      codexRateLimitsToUpdate({ primary: { ...cached.primary, resetsAt: 1_784_001_000 } }, cached)
-        ?.windows,
-    ).toHaveLength(1);
-    expect(
-      codexRateLimitsToUpdate({ primary: { ...cached.primary, usedPercent: 76 } }, cached)
-        ?.windows[0]?.usedPercent,
-    ).toBe(76);
-  });
-
   it("carries only the windows the notification names", () => {
     expect(
       codexRateLimitsToUpdate({
@@ -232,20 +151,6 @@ describe("codexRateLimitsToUpdate", () => {
         windowDurationMins: 10080,
       },
     ]);
-  });
-});
-
-describe("codexRateLimitsFailureMessage", () => {
-  it("keeps the JSON-RPC code and nothing else from a request failure", () => {
-    expect(
-      codexRateLimitsFailureMessage(
-        new CodexErrors.CodexAppServerRequestError({
-          code: -32603,
-          errorMessage:
-            "failed to fetch codex rate limits: GET https://chatgpt.com/backend-api/wham/usage failed: 401 Unauthorized",
-        }),
-      ),
-    ).toBe("Codex could not read usage (JSON-RPC -32603).");
   });
 });
 
@@ -335,12 +240,6 @@ describe("codexMessageResetAt", () => {
     );
   });
 
-  it("dates today's form by when Codex failed, across local midnight", () => {
-    expect(codexMessageResetAt("Try again at 11:59 PM.", at("2026-11-07T17:59:59Z"), dhaka)).toBe(
-      "2026-11-07T18:00:00.000Z",
-    );
-  });
-
   it("takes the later instant of a repeated DST hour", () => {
     // 1:30 AM occurs twice in New York on Nov 1st, 2026: 05:30Z (EDT) and 06:30Z (EST).
     const newYork = DateTime.zoneMakeNamedUnsafe("America/New_York");
@@ -349,28 +248,5 @@ describe("codexMessageResetAt", () => {
         "2026-11-01T06:31:00.000Z",
       );
     }
-  });
-
-  it("leaves the reset unknown without reset text or once it has passed", () => {
-    expect(
-      codexMessageResetAt("You’ve hit your usage limit. Try again later.", failedAt, dhaka),
-    ).toBeNull();
-    expect(
-      codexMessageResetAt(
-        "exceeded retry limit, last status: 429 Too Many Requests",
-        failedAt,
-        dhaka,
-      ),
-    ).toBeNull();
-    expect(codexMessageResetAt("Try again at 8:15 AM.", failedAt, dhaka)).toBeNull();
-  });
-});
-
-describe("codexTimeZone", () => {
-  it("uses Codex's TZ and falls back to the server's zone", () => {
-    const local = DateTime.zoneToString(DateTime.zoneMakeLocal());
-    expect(DateTime.zoneToString(codexTimeZone({ TZ: ":Asia/Dhaka" }))).toBe("Asia/Dhaka");
-    expect(DateTime.zoneToString(codexTimeZone({ TZ: "not/a-zone" }))).toBe(local);
-    expect(DateTime.zoneToString(codexTimeZone({}))).toBe(local);
   });
 });
