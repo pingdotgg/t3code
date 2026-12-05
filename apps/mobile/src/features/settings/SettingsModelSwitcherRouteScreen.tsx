@@ -43,7 +43,7 @@ export function SettingsModelSwitcherRouteScreen() {
   const { availableTargets } = useSettingsEnvironmentFilter();
   const [environmentId, setEnvironmentId] = useState<EnvironmentId | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [drag, setDrag] = useState<{ id: string; translation: number } | null>(null);
+  const [drag, setDrag] = useState<{ id: string; from: number; translation: number } | null>(null);
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => new Map());
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -71,15 +71,14 @@ export function SettingsModelSwitcherRouteScreen() {
   const updatePresets = (
     transform: (current: readonly ModelPreset[]) => readonly ModelPreset[],
   ) => {
-    void savePreferences({
+    return savePreferences({
       transform: (current) => ({ modelPresets: transform(current.modelPresets ?? []) }),
     });
   };
-  const move = (id: string, to: number) => {
-    if (!environment) return;
-    updatePresets((current) => {
+  const move = (targetEnvironmentId: EnvironmentId, id: string, to: number) => {
+    return updatePresets((current) => {
       const indexes = current.flatMap((preset, index) =>
-        preset.environmentId === environment.environmentId ? [index] : [],
+        preset.environmentId === targetEnvironmentId ? [index] : [],
       );
       const ordered = indexes.map((index) => current[index]!);
       const from = ordered.findIndex((preset) => preset.id === id);
@@ -105,7 +104,8 @@ export function SettingsModelSwitcherRouteScreen() {
     }
     return to;
   };
-  const dragFrom = drag ? presets.findIndex((preset) => preset.id === drag.id) : -1;
+  // Once the new order appears, the row already occupies its new slot without a drag offset.
+  const dragFrom = drag && presets[drag.from]?.id === drag.id ? drag.from : -1;
   const dragTo = drag && dragFrom >= 0 ? dropIndex(dragFrom, drag.translation) : -1;
   const save = () => {
     if (
@@ -124,7 +124,7 @@ export function SettingsModelSwitcherRouteScreen() {
       selection: draft.selection,
       ...(draft.label.trim() ? { label: draft.label.trim() } : {}),
     };
-    updatePresets((current) => {
+    void updatePresets((current) => {
       if (draft.isNew) {
         return current.filter((entry) => entry.environmentId === environment.environmentId).length <
           MAX_MODEL_PRESETS
@@ -190,6 +190,7 @@ export function SettingsModelSwitcherRouteScreen() {
                 return (
                   <View
                     key={preset.id}
+                    className={index > 0 ? "border-t border-border-subtle" : undefined}
                     onLayout={(event) => {
                       const height = event.nativeEvent.layout.height;
                       setHeights((current) =>
@@ -236,15 +237,29 @@ export function SettingsModelSwitcherRouteScreen() {
                           title={preset.label || option?.label || preset.selection.model}
                           canMoveUp={index > 0}
                           canMoveDown={index < presets.length - 1}
-                          onStart={() => setDrag({ id: preset.id, translation: 0 })}
-                          onMove={(translation) => setDrag({ id: preset.id, translation })}
-                          onEnd={(translation, cancelled) => {
-                            setDrag(null);
-                            if (!cancelled) move(preset.id, dropIndex(index, translation));
-                          }}
-                          onStep={(direction) =>
-                            move(preset.id, index + (direction === "up" ? -1 : 1))
+                          onStart={() => setDrag({ id: preset.id, from: index, translation: 0 })}
+                          onMove={(translation) =>
+                            setDrag({ id: preset.id, from: index, translation })
                           }
+                          onEnd={(translation, cancelled) => {
+                            const to = cancelled ? index : dropIndex(index, translation);
+                            if (to === index) {
+                              setDrag(null);
+                              return;
+                            }
+                            const drop = { id: preset.id, from: index, translation };
+                            setDrag(drop);
+                            void move(environment.environmentId, preset.id, to).finally(() => {
+                              setDrag((current) => (current === drop ? null : current));
+                            });
+                          }}
+                          onStep={(direction) => {
+                            void move(
+                              environment.environmentId,
+                              preset.id,
+                              index + (direction === "up" ? -1 : 1),
+                            );
+                          }}
                         />
                       ) : null}
                     </View>
@@ -255,7 +270,7 @@ export function SettingsModelSwitcherRouteScreen() {
                       })}
                       disabled={!ready}
                       onPress={() => {
-                        updatePresets((current) =>
+                        void updatePresets((current) =>
                           current.filter(
                             (entry) =>
                               entry.id !== preset.id ||
@@ -268,6 +283,7 @@ export function SettingsModelSwitcherRouteScreen() {
                   </View>
                 );
               })}
+              {presets.length > 0 ? <View className="border-t border-border-subtle" /> : null}
               <ListRow
                 label={gt("Add preset")}
                 icon="plus"

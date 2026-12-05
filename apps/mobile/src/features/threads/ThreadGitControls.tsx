@@ -336,7 +336,7 @@ export function threadTerminalMenu(
 }
 
 /** The thread's git menu, shared by the thread bar and Review. */
-export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMenu | null {
+export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMenu {
   const model = useThreadGitControlModel(props);
   const gt = useGT();
   const messages = useMessages();

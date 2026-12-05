@@ -7,7 +7,7 @@ import {
   EnvironmentId,
   ThreadId,
 } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -31,6 +31,7 @@ export function ThreadWorkspaceRouteScreen({
 }: StaticScreenProps<{ readonly environmentId: string; readonly threadId: string }>) {
   const navigation = useNavigation();
   const gt = useGT();
+  const numberFormat = new Intl.NumberFormat(useLocale());
   const messages = useMessages();
   const environmentId = EnvironmentId.make(route.params.environmentId);
   const threadId = ThreadId.make(route.params.threadId);
@@ -79,9 +80,13 @@ export function ThreadWorkspaceRouteScreen({
     .filter(Boolean)
     .join(" · ");
   const hasWorkspace = selectedThread !== null && selectedThreadCwd !== null;
-  const hasRepositories =
-    gitStatus.data?.isRepo === true || (selectedThreadProject?.trackedFolders?.length ?? 0) > 0;
+  const tracksRepositories = (selectedThreadProject?.trackedFolders?.length ?? 0) > 0;
+  const hasRepositories = gitStatus.data?.isRepo === true || tracksRepositories;
   const canOpenWorkspace = connected && hasWorkspace && canReadFiles;
+  const changedFiles =
+    canOpenWorkspace && !tracksRepositories && !gitStatus.isPending && gitStatus.error === null
+      ? (gitStatus.data?.workingTree.files.length ?? 0)
+      : 0;
   const openDevice = () => {
     if (!openInspector(target, { type: "device", ...target }))
       navigation.navigate("ThreadDevicePreview", target);
@@ -120,6 +125,16 @@ export function ThreadWorkspaceRouteScreen({
             <ListRow
               label={gt("Review changes")}
               icon="text.bubble"
+              detail={
+                changedFiles > 0
+                  ? gt(
+                      "{count, plural, one {{count} file changed} other {{count} files changed}}",
+                      {
+                        count: changedFiles,
+                      },
+                    )
+                  : undefined
+              }
               disabled={!canOpenWorkspace || !hasRepositories}
               onPress={() => navigation.navigate("ThreadReview", target)}
             />
@@ -132,12 +147,22 @@ export function ThreadWorkspaceRouteScreen({
             <ListRow
               label={gt("Browser")}
               icon="globe"
+              detail={
+                connected && browserEnabled && browserTabCount > 0
+                  ? numberFormat.format(browserTabCount)
+                  : undefined
+              }
               disabled={!connected || !browserEnabled || browserTabCount === 0}
               onPress={() => navigation.navigate("ThreadBrowserPreview", target)}
             />
             <ListRow
               label={gt("Device previews")}
               icon="iphone"
+              detail={
+                connected && devicePreviewCount > 0
+                  ? numberFormat.format(devicePreviewCount)
+                  : undefined
+              }
               disabled={!connected || devicePreviewCount === 0}
               onPress={openDevice}
             />
@@ -155,7 +180,7 @@ export function ThreadWorkspaceRouteScreen({
             />
             <ListRow
               label={gt("Background work")}
-              icon="terminal"
+              icon="clock"
               disabled={!selectedThread}
               onPress={() => navigation.navigate("ThreadBackgroundWork", target)}
             />

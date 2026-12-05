@@ -59,33 +59,32 @@ export function ThreadHeader(props: {
         },
       ]
     : [];
-  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
-  const compactMenus: readonly AppBarMenu[] =
-    actions.length === 0 && menus.length === 0
-      ? []
-      : [
-          {
-            title: gt("More actions"),
-            icon: "ellipsis",
-            items: [
-              ...(workspaceItem ? [workspaceItem] : []),
-              ...actions.map((action) => ({
-                id: "files",
-                title: action.accessibilityLabel,
-                icon: "folder",
-                disabled: action.disabled,
-                selected: action.selected,
-                onPress: action.onPress,
-              })),
-              ...menus.map((menu) => ({
-                id: menu.title,
-                title: menu.title,
-                icon: String(menu.icon),
-                items: menu.items,
-              })),
-            ],
-          },
-        ];
+  const menus = terminalMenu ? [gitMenu, terminalMenu] : [gitMenu];
+  const splitGitMenu = workspaceItem
+    ? { ...gitMenu, items: [...gitMenu.items, workspaceItem] }
+    : gitMenu;
+  const splitMenus = terminalMenu ? [splitGitMenu, terminalMenu] : [splitGitMenu];
+  const compactMenu: AppBarMenu = {
+    title: gt("More actions"),
+    icon: "ellipsis",
+    items: [
+      ...(workspaceItem ? [workspaceItem] : []),
+      ...actions.map((action) => ({
+        id: "files",
+        title: action.accessibilityLabel,
+        icon: "folder",
+        disabled: action.disabled,
+        selected: action.selected,
+        onPress: action.onPress,
+      })),
+      ...menus.map((menu) => ({
+        id: menu.title,
+        title: menu.title,
+        icon: String(menu.icon),
+        items: menu.items,
+      })),
+    ],
+  };
 
   return (
     <AppBar
@@ -103,15 +102,7 @@ export function ThreadHeader(props: {
           : undefined
       }
       actions={layout.usesSplitView ? actions : undefined}
-      menus={
-        layout.usesSplitView
-          ? menus.map((menu) =>
-              menu === gitMenu && workspaceItem
-                ? { ...menu, items: [...menu.items, workspaceItem] }
-                : menu,
-            )
-          : compactMenus
-      }
+      menus={layout.usesSplitView ? splitMenus : [compactMenu]}
       hideBottomBorder
     />
   );
