@@ -574,62 +574,70 @@ describe("mobile task permissions", () => {
     });
   });
 
-  it("moves a typed answer's image to the thread draft when an option replaces it, and sends the option alone", async () => {
-    state.grantedEnvironments.add("secondary");
-    const requestId = RuntimeRequestId.make("input");
-    state.pendingRequests = {
-      approvals: [],
-      userInputs: [
-        {
+  it.each([
+    { answer: "a typed answer", customAnswer: "Maybe this shade" },
+    { answer: "an image-only answer", customAnswer: null },
+  ])(
+    "moves $answer's image to the thread draft when an option replaces it, and sends the option alone",
+    async ({ customAnswer }) => {
+      state.grantedEnvironments.add("secondary");
+      const requestId = RuntimeRequestId.make("input");
+      state.pendingRequests = {
+        approvals: [],
+        userInputs: [
+          {
+            requestId,
+            createdAt: "2026-09-05T00:00:00.000Z",
+            responseCapability: "live",
+            dismissible: false,
+            questions: [state.question],
+          },
+        ],
+      };
+      const key = questionAttachmentDraftKey(
+        EnvironmentId.make("secondary"),
+        ThreadId.make("thread"),
+        requestId,
+        state.question.id,
+      );
+      const image: DraftComposerImageAttachment = {
+        type: "image",
+        id: "shade",
+        name: "shade.png",
+        mimeType: "image/png",
+        sizeBytes: 5,
+        previewUri: "file:///shade.png",
+        fileUri: "file:///shade.png",
+        uploadedAttachmentId: "uploaded-shade",
+        uploadEnvironmentId: EnvironmentId.make("secondary"),
+      };
+      appAtomRegistry.set(composerDraftsAtom, { [key]: { text: "", attachments: [image] } });
+      state.clearDraft.mockImplementationOnce((draftKey: string) => {
+        const { [draftKey]: _cleared, ...drafts } = appAtomRegistry.get(composerDraftsAtom);
+        appAtomRegistry.set(composerDraftsAtom, drafts);
+      });
+      if (customAnswer !== null) {
+        useSelectedThreadRequests().onChangeUserInputCustomAnswer(
           requestId,
-          createdAt: "2026-09-05T00:00:00.000Z",
-          responseCapability: "live",
-          dismissible: false,
-          questions: [state.question],
-        },
-      ],
-    };
-    const key = questionAttachmentDraftKey(
-      EnvironmentId.make("secondary"),
-      ThreadId.make("thread"),
-      requestId,
-      state.question.id,
-    );
-    const image: DraftComposerImageAttachment = {
-      type: "image",
-      id: "shade",
-      name: "shade.png",
-      mimeType: "image/png",
-      sizeBytes: 5,
-      previewUri: "file:///shade.png",
-      fileUri: "file:///shade.png",
-      uploadedAttachmentId: "uploaded-shade",
-      uploadEnvironmentId: EnvironmentId.make("secondary"),
-    };
-    appAtomRegistry.set(composerDraftsAtom, { [key]: { text: "", attachments: [image] } });
-    state.clearDraft.mockImplementationOnce((draftKey: string) => {
-      const { [draftKey]: _cleared, ...drafts } = appAtomRegistry.get(composerDraftsAtom);
-      appAtomRegistry.set(composerDraftsAtom, drafts);
-    });
-    useSelectedThreadRequests().onChangeUserInputCustomAnswer(
-      requestId,
-      state.question.id,
-      "Maybe this shade",
-    );
+          state.question.id,
+          customAnswer,
+        );
+      }
 
-    useSelectedThreadRequests().onSelectUserInputOption(requestId, state.question, "TypeScript");
+      useSelectedThreadRequests().onSelectUserInputOption(requestId, state.question, "TypeScript");
 
-    expect(state.appendAttachments).toHaveBeenCalledWith(
-      "secondary:thread",
-      [image],
-      expect.anything(),
-    );
-    await useSelectedThreadRequests().onSubmitUserInput();
-    expect(state.answer).toHaveBeenCalledWith({
-      environmentId: "secondary",
-      input: { threadId: "thread", requestId: "input", answers: { language: "TypeScript" } },
-    });
-  });
+      expect(state.appendAttachments).toHaveBeenCalledWith(
+        "secondary:thread",
+        [image],
+        expect.anything(),
+      );
+      await useSelectedThreadRequests().onSubmitUserInput();
+      expect(state.answer).toHaveBeenCalledWith({
+        environmentId: "secondary",
+        input: { threadId: "thread", requestId: "input", answers: { language: "TypeScript" } },
+      });
+    },
+  );
 
   it("keeps answer drafts editable after revocation while blocking their submission", async () => {
     state.pendingRequests = {

@@ -321,11 +321,8 @@ export function useSelectedThreadRequests() {
       selectedThreadShell.id,
       requestId,
     );
-    const displacedAnswer = seededDraft(
-      appAtomRegistry.get(userInputDraftsByRequestKeyAtom)[requestKey],
-      question,
-    )?.customAnswer;
-    if (question.allowCustomAnswer !== false && (displacedAnswer ?? "").trim().length > 0) {
+    // An answer can be images alone, so the attachments leave whether or not it has text.
+    if (question.allowCustomAnswer !== false) {
       setQuestionAttachmentsAside(
         selectedThreadShell.environmentId,
         selectedThreadShell.id,
