@@ -14,7 +14,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -556,7 +556,9 @@ describe("deriveWorkspaceMutationId", () => {
         null,
       ),
     ).toBe(JSON.stringify(["mcp", null]));
+  });
 
+  it("changes when an earlier background tool finishes after a later one", () => {
     const running = [
       item("background-write", "command_execution", "running"),
       item("check", "command_execution", "completed"),
