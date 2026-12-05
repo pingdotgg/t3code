@@ -7,12 +7,13 @@ import {
   type McpGatewayServer,
   type McpServerConfig,
 } from "@t3tools/contracts";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, isManagedSettingPath } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon, GlobeIcon, PlusIcon, TerminalIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -85,6 +86,10 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     settings !== null &&
     scope.kind !== "project" &&
     scope.kind !== "checkout";
+  const policy = useManagedPolicy(environmentId);
+  // A locked server keeps its sign-in too: removing it would sign out, then fail to save.
+  const locked = (name: string) => isManagedSettingPath(policy, `mcpServers.${name}`);
+  const canAdd = canEdit && !(policy?.lockedSettings.includes("mcpServers") ?? false);
 
   return (
     <SettingsPageContainer>
@@ -93,7 +98,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         title={gt`MCP servers`}
         headerAction={
           canManage ? (
-            <Button size="sm" variant="outline" disabled={!canEdit} onClick={servers.add}>
+            <Button size="sm" variant="outline" disabled={!canAdd} onClick={servers.add}>
               <PlusIcon aria-hidden />
               <T>Add server</T>
             </Button>
@@ -104,7 +109,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           environmentId={environmentId}
           configs={configs}
           canManage={canManage}
-          canEdit={canEdit}
+          canEdit={(name) => canEdit && !locked(name)}
           onEdit={servers.edit}
           signInNext={signInNext}
           onSignInNextHandled={() => setSignInNext(null)}
@@ -114,6 +119,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         <AgentMcpServerRows
           environmentId={environmentId}
           configs={configs}
+          canAdd={canAdd}
           onImport={servers.importServer}
         />
       ) : null}
@@ -138,7 +144,7 @@ function McpServerRows({
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
   readonly canManage: boolean;
-  readonly canEdit: boolean;
+  readonly canEdit: (name: string) => boolean;
   readonly onEdit: (name: string, config: McpServerConfig) => void;
   readonly signInNext: string | null;
   readonly onSignInNextHandled: () => void;
@@ -182,7 +188,7 @@ function McpServerRows({
       server={server}
       config={configOf(configs, server.name)}
       canManage={canManage}
-      canEdit={canEdit}
+      canEdit={canEdit(server.name)}
       onEdit={onEdit}
       signInNext={signInNext === server.name}
       onSignInNextHandled={onSignInNextHandled}
@@ -452,10 +458,12 @@ function McpGatewayServerStatus({
 function AgentMcpServerRows({
   environmentId,
   configs,
+  canAdd,
   onImport,
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
+  readonly canAdd: boolean;
   readonly onImport: (server: AgentMcpServer, name: string) => void;
 }) {
   const gt = useGT();
@@ -602,6 +610,7 @@ function AgentMcpServerRows({
               size="sm"
               variant="outline"
               aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
+              disabled={!canAdd}
               onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
             >
               <T>Add to T3 Code</T>

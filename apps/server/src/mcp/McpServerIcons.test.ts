@@ -17,6 +17,10 @@ it("looks for a favicon at the server's own address, then its registrable domain
     "https://mcp.example.co.uk/favicon.ico",
     "https://example.co.uk/favicon.ico",
   ]);
+  assert.deepStrictEqual(faviconCandidates(new URL("https://example.com:8443/mcp")), [
+    "https://example.com:8443/favicon.ico",
+    "https://example.com/favicon.ico",
+  ]);
   // A local server's own port, not whatever listens on port 80.
   assert.deepStrictEqual(faviconCandidates(new URL("http://localhost:3000/mcp")), [
     "http://localhost:3000/favicon.ico",

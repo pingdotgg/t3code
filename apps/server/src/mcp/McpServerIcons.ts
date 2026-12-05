@@ -48,16 +48,16 @@ const readCapped = <E>(body: Stream.Stream<Uint8Array, E>, limit: number) =>
   });
 
 /**
- * The server's own address, port included, then its registrable domain on the default port:
+ * The server's own address, port included, then its registrable domain on the default port
+ * (for `example.com:8443` too):
  * `mcp.axiom.co` serves no favicon, `axiom.co` does, and `mcp.example.co.uk` falls back to
  * `example.co.uk`, never `co.uk`.
  */
 export function faviconCandidates(url: URL): ReadonlyArray<string> {
   const own = `${url.protocol}//${url.host}/favicon.ico`;
   const domain = getDomain(url.hostname);
-  return domain === null || domain === url.hostname
-    ? [own]
-    : [own, `${url.protocol}//${domain}/favicon.ico`];
+  const fallback = domain === null ? undefined : `${url.protocol}//${domain}/favicon.ico`;
+  return fallback === undefined || fallback === own ? [own] : [own, fallback];
 }
 
 /**
