@@ -1,3 +1,5 @@
+import * as Jira from "@t3tools/issue-tracker-jira/shared/issueUrl";
+import * as Linear from "@t3tools/issue-tracker-linear/shared/issueUrl";
 import * as AzureDevOps from "@t3tools/source-control-azure-devops/shared/definition";
 import * as Bitbucket from "@t3tools/source-control-bitbucket/shared/definition";
 import { makeSourceControlDefinitionRegistry } from "@t3tools/source-control-core/shared/definition";
@@ -47,3 +49,9 @@ export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegist
     ],
   },
 );
+
+/** The standalone trackers whose issue links clients open beside a thread. */
+export const builtInStandaloneIssueLinkDefinitions = [
+  Linear.issueLinkDefinition,
+  Jira.issueLinkDefinition,
+];
