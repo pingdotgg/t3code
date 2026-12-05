@@ -1,11 +1,13 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import {
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
   type ServerConfigStreamEvent,
   WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
 import {
   joinSocketFrameParts,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
@@ -45,6 +47,7 @@ import {
 } from "../connection/model.ts";
 import {
   applyServerConfigProjection,
+  normalizeServerConfigStreamEvent,
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
@@ -70,6 +73,9 @@ export interface RpcSession {
 
 export interface RpcSessionOptions {
   readonly omitKeybindings?: boolean;
+  readonly keybindingsOverridesOnly?: boolean;
+  readonly modelCapabilityProfiles?: boolean;
+  readonly sparseSettings?: boolean;
   readonly environmentThemes?: boolean;
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
@@ -195,8 +201,13 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   options: RpcSessionOptions = {},
 ) {
   const webSocketConstructor = yield* Socket.WebSocketConstructor;
+  const keybindingsOverridesOnly =
+    options.omitKeybindings !== true && options.keybindingsOverridesOnly === true;
   const serverConfigInput: ServerConfigSubscriptionInput = {
     ...(options.omitKeybindings === true ? { omitKeybindings: true } : {}),
+    ...(keybindingsOverridesOnly ? { keybindingsOverridesOnly: true } : {}),
+    ...(options.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
+    ...(options.sparseSettings === true ? { sparseSettings: true } : {}),
     ...(options.environmentThemes === true ? { environmentThemes: true } : {}),
     ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
     ...(options.hostPressure === true ? { hostPressure: true } : {}),
@@ -206,10 +217,19 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
   };
   // Config state merges the snapshots it fetches back in, so no subscriber needs them broadcast.
-  const onDemandSnapshots = (input: ServerConfigSubscriptionInput) => ({
+  const withWireSubscriptionDefaults = (input: ServerConfigSubscriptionInput) => ({
     ...input,
     workspaceSnapshotsOnDemand: true,
+    ...(input.omitKeybindings !== true &&
+    input.keybindingsOverridesOnly === true &&
+    input.keybindingsDefaultsDigest === undefined
+      ? { keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST }
+      : {}),
+    ...(input.sparseSettings === true && input.settingsDefaultsDigest === undefined
+      ? { settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST }
+      : {}),
   });
+  const sessionWireSubscriptionInput = withWireSubscriptionDefaults(serverConfigInput);
 
   const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
     const via = connection.target._tag === "RelayConnectionTarget" ? "relay" : "direct";
@@ -337,20 +357,28 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     let closingSession = false;
     const configRequestedAtMs = yield* Clock.currentTimeMillis;
     const serverConfigSource = protocolClient[WS_METHODS.subscribeServerConfig](
-      onDemandSnapshots(serverConfigInput),
+      sessionWireSubscriptionInput,
     ).pipe(
-      Stream.runForEach((event) =>
+      Stream.runForEach((rawEvent) =>
         Effect.gen(function* () {
           const isInitialConfig =
-            event.type === "snapshot" && !Deferred.isDoneUnsafe(initialConfigDeferred);
+            (rawEvent.type === "snapshot" || rawEvent.type === "compactSnapshot") &&
+            !Deferred.isDoneUnsafe(initialConfigDeferred);
           if (isInitialConfig) options.onInitialConfig?.();
-          const buffered = yield* Ref.modify(serverConfigState, (current) => {
+          const result = yield* Ref.modify(serverConfigState, (current) => {
+            const event = normalizeServerConfigStreamEvent(
+              rawEvent,
+              Option.getOrUndefined(current)?.projection.config,
+            );
             const projection = applyServerConfigProjection(
               Option.map(current, (state) => state.projection),
               event,
             );
             if (Option.isNone(projection)) {
-              return [Option.none<BufferedServerConfigEvent>(), current] as const;
+              return [
+                { event, buffered: Option.none<BufferedServerConfigEvent>() },
+                current,
+              ] as const;
             }
             const next = {
               projection: projection.value,
@@ -372,26 +400,29 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                   : Option.getOrUndefined(current)?.pressureEvent,
             } satisfies ServerConfigReplayState;
             return [
-              Option.some({ event, replay: next, revision: next.revision }),
+              {
+                event,
+                buffered: Option.some({ event, replay: next, revision: next.revision }),
+              },
               Option.some(next),
             ] as const;
           });
           // Config subscribers wait for readiness and replay the first snapshot from the ref.
-          if (!isInitialConfig && Option.isSome(buffered)) {
-            yield* PubSub.publish(serverConfigUpdates, buffered.value);
+          if (!isInitialConfig && Option.isSome(result.buffered)) {
+            yield* PubSub.publish(serverConfigUpdates, result.buffered.value);
           }
-          if (event.type === "snapshot") {
+          if (result.event.type === "snapshot") {
             // Later snapshots may repeat the first one's serverTime. Record
             // before readiness so the first timers already use its clock.
             if (isInitialConfig) {
-              const { serverTime } = event.config;
+              const { serverTime } = result.event.config;
               recordServerClock(connection.environmentId, {
                 serverTimeMs: serverTime === undefined ? undefined : Date.parse(serverTime),
                 requestedAtMs: configRequestedAtMs,
                 receivedAtMs: yield* Clock.currentTimeMillis,
               });
             }
-            yield* Deferred.succeed(initialConfigDeferred, event.config);
+            yield* Deferred.succeed(initialConfigDeferred, result.event.config);
           }
         }),
       ),
@@ -523,16 +554,38 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           }),
       ),
     );
-    const subscribeServerConfig = (input: ServerConfigSubscriptionInput = serverConfigInput) =>
-      Stream.unwrap(
+    const subscribeServerConfig = (input: ServerConfigSubscriptionInput = serverConfigInput) => {
+      const wireInput = withWireSubscriptionDefaults(input);
+      return Stream.unwrap(
         validatedInitialConfig.pipe(
           Effect.as(
-            Equal.equals(input, serverConfigInput)
+            Equal.equals(wireInput, sessionWireSubscriptionInput)
               ? serverConfigEvents
-              : protocolClient[WS_METHODS.subscribeServerConfig](onDemandSnapshots(input)),
+              : protocolClient[WS_METHODS.subscribeServerConfig](wireInput).pipe(
+                  Stream.mapAccum(
+                    (): ServerConfig | undefined => undefined,
+                    (current, rawEvent) => {
+                      const event = normalizeServerConfigStreamEvent(rawEvent, current);
+                      const next = Option.getOrUndefined(
+                        applyServerConfigProjection(
+                          current === undefined
+                            ? Option.none()
+                            : Option.some({
+                                config: current,
+                                latestEvent: event,
+                                source: "live" as const,
+                              }),
+                          event,
+                        ),
+                      )?.config;
+                      return [next ?? current, [event]] as const;
+                    },
+                  ),
+                ),
           ),
         ),
       );
+    };
     const probe = initialConfig.pipe(
       Effect.flatMap(() =>
         Effect.gen(function* () {
