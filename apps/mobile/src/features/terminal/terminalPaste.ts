@@ -85,7 +85,9 @@ export function createTerminalPasteSession(): TerminalPasteSession {
         return;
       }
       const request = ++latestRequest;
-      const isCurrent = () => liveTarget === target && latestRequest === request;
+      const generation = interrupts;
+      const isCurrent = () =>
+        liveTarget === target && latestRequest === request && interrupts === generation;
 
       let text: string;
       try {
