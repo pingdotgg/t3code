@@ -3547,6 +3547,16 @@ export default function ChatView(props: ChatViewProps) {
     workLocallyResendReady,
   ]);
 
+  const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
+  // The queue control is mounted for every server thread but joins the footer only while it shows
+  // something, by its own rule: an optimistic message stops counting once the server has it.
+  const hasQueuedTurns =
+    queuedRunCount > 0 ||
+    optimisticUserMessages.some(
+      (message) =>
+        message.inputIntent === "queued_turn" &&
+        !serverProjection?.messages.some((committed) => committed.id === message.id),
+    );
   const questionCard =
     pendingUserInputs.length === 0 ? null : (
       <ThreadQuestionCard
@@ -3559,6 +3569,9 @@ export default function ChatView(props: ChatViewProps) {
         disabled={!canOperateThread}
         isResponding={activePendingIsResponding}
         respondingRequestIds={respondingRequestIds}
+        hasQueuedTurnsBelow={
+          hasQueuedTurns && threadStatusLine === null && pendingGuestMessageCount === 0
+        }
         editorContext={{
           routeThreadRef,
           activeThread,
@@ -3599,16 +3612,6 @@ export default function ChatView(props: ChatViewProps) {
     );
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
   const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
-  const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
-  // The queue control is mounted for every server thread but joins the footer only while it shows
-  // something, by its own rule: an optimistic message stops counting once the server has it.
-  const hasQueuedTurns =
-    queuedRunCount > 0 ||
-    optimisticUserMessages.some(
-      (message) =>
-        message.inputIntent === "queued_turn" &&
-        !serverProjection?.messages.some((committed) => committed.id === message.id),
-    );
   const scrollToEndSummary =
     [
       childInputNow?.waitingLabel ?? null,

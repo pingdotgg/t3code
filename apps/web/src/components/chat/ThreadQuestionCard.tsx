@@ -9,6 +9,7 @@ import {
 import { useGT } from "gt-react";
 import { PaperclipIcon, RotateCwIcon, XIcon } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useState } from "react";
+import { cn } from "~/lib/utils";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -50,6 +51,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard(props: {
   disabled: boolean;
   isResponding: boolean;
   respondingRequestIds: RuntimeRequestId[];
+  hasQueuedTurnsBelow?: boolean;
   editorContext: QuestionAnswerInlineEditorContext;
   onToggleOption: (questionId: string, optionValue: string) => void;
   onSelectCustomAnswer: (questionId: string) => void;
@@ -417,7 +419,13 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard(props: {
     ) : null;
 
   return (
-    <div className="chat-content-lane @container/composer-surface mb-3">
+    <div
+      className={cn(
+        "chat-content-lane @container/composer-surface",
+        // Match the visible gap between queued message bubbles (gap-1 + xs action row + gap-3).
+        props.hasQueuedTurnsBelow ? "mb-11 sm:mb-10" : "mb-3",
+      )}
+    >
       <ComposerBanner.Root detached data-thread-question-card="true" variant="info">
         <ComposerPendingUserInputPanel
           pendingUserInputs={pendingUserInputs}
