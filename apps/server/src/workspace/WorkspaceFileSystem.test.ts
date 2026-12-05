@@ -30,15 +30,22 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...actual, realpath: vi.fn(actual.realpath), open: vi.fn(actual.open) };
 });
 
-const injectShortReads = Effect.fn("injectShortReads")(function* (target: string) {
+const interceptReads = Effect.fn("interceptReads")(function* (
+  target: string,
+  options: { maxLength?: number; onEnd?: () => Promise<void> },
+) {
   const native = yield* Effect.promise(() => vi.importActual<typeof NodeFSP>("node:fs/promises"));
   const open = vi.mocked(NodeFSP.open).mockImplementation(async (path, flags, mode) => {
     const handle = await native.open(path, flags, mode);
     if (path === target) {
       const read = handle.read.bind(handle);
       Object.defineProperty(handle, "read", {
-        value: (buffer: Uint8Array, offset: number, length: number, position: number) =>
-          read(buffer, offset, Math.min(length, 2), position),
+        value: async (buffer: Uint8Array, offset: number, length: number, position: number) => {
+          const count = Math.min(length, options.maxLength ?? length);
+          const result = await read(buffer, offset, count, position);
+          if (!result.bytesRead) await options.onEnd?.();
+          return result;
+        },
       });
     }
     return handle;
@@ -336,7 +343,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const contents = "A café 🐈\n";
         yield* writeTextFile(cwd, "short.txt", contents);
         const target = yield* fs.realPath(`${cwd}/short.txt`);
-        yield* injectShortReads(target);
+        yield* interceptReads(target, { maxLength: 2 });
         expect(yield* files.readFile({ cwd, relativePath: "short.txt" })).toEqual({
           relativePath: "short.txt",
           contents,
@@ -353,7 +360,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const cwd = yield* makeTempDir;
         yield* writeTextFile(cwd, "short.txt", "ab\0cd");
         const target = yield* fs.realPath(`${cwd}/short.txt`);
-        yield* injectShortReads(target);
+        yield* interceptReads(target, { maxLength: 2 });
         const error = yield* files.readFile({ cwd, relativePath: "short.txt" }).pipe(Effect.flip);
         expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspaceBinaryFileError);
       }),
@@ -697,6 +704,67 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   });
 
   describe("writeFile", () => {
+    const conditionalSave = {
+      relativePath: "file",
+      contents: "replacement",
+      expectedContentSha256: NodeCrypto.hash("sha256", "original"),
+    };
+
+    it.effect.each(["edited", "replaced", "moved"])(
+      "rejects a save if the target is %s while checking its contents",
+      (change) =>
+        Effect.gen(function* () {
+          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTempDir;
+          const target = `${cwd}/file`;
+          yield* writeTextFile(cwd, "file", "original");
+          yield* interceptReads(yield* fs.realPath(target), {
+            onEnd: async () => {
+              if (change === "edited") {
+                await NodeFSP.writeFile(target, "external");
+                await NodeFSP.utimes(target, 1, 1);
+              } else {
+                await NodeFSP.rename(target, `${cwd}/moved`);
+                if (change === "replaced") await NodeFSP.writeFile(target, "original");
+              }
+            },
+          });
+          const error = yield* files.writeFile({ cwd, ...conditionalSave }).pipe(Effect.flip);
+          expect(error._tag).toBe("WorkspaceFileChangedError");
+          if (change === "edited") {
+            expect(yield* fs.readFileString(target)).toBe("external");
+            return;
+          }
+          expect(yield* fs.readFileString(`${cwd}/moved`)).toBe("original");
+          if (change === "moved") expect(yield* fs.exists(target)).toBe(false);
+          else expect(yield* fs.readFileString(target)).toBe("original");
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "rejects a symlink redirected while checking its contents",
+      () =>
+        Effect.gen(function* () {
+          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTempDir;
+          yield* writeTextFile(cwd, "first", "original");
+          yield* writeTextFile(cwd, "second", "original");
+          yield* fs.symlink("first", `${cwd}/file`);
+          yield* interceptReads(yield* fs.realPath(`${cwd}/file`), {
+            onEnd: async () => {
+              await NodeFSP.unlink(`${cwd}/file`);
+              await NodeFSP.symlink("second", `${cwd}/file`);
+            },
+          });
+          const error = yield* files.writeFile({ cwd, ...conditionalSave }).pipe(Effect.flip);
+          expect(error._tag).toBe("WorkspaceFileChangedError");
+          expect(yield* fs.readFileString(`${cwd}/first`)).toBe("original");
+          expect(yield* fs.readFileString(`${cwd}/second`)).toBe("original");
+        }),
+    );
+
     it.effect("accepts only one competing save against the same decoded contents", () =>
       Effect.gen(function* () {
         const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -706,6 +774,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const original = "café\r\noriginal contents";
         const expectedContentSha256 = NodeCrypto.hash("sha256", original);
         yield* writeTextFile(cwd, "file", "\uFEFF" + original);
+        yield* fs.link(path.join(cwd, "file"), path.join(cwd, "hardlink"));
         const alias = symlinksSupported ? "alias" : "file";
         if (symlinksSupported) yield* fs.symlink("file", path.join(cwd, alias));
 
@@ -720,7 +789,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           "WorkspaceFileChangedError",
         ]);
         const winner = Result.isSuccess(saves[0]) ? "first" : "second";
-        expect([...(yield* fs.readFile(path.join(cwd, "file")))]).toEqual([
+        expect([...(yield* fs.readFile(path.join(cwd, "hardlink")))]).toEqual([
           ...new TextEncoder().encode("\uFEFF" + winner),
         ]);
       }),

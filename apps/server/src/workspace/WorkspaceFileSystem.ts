@@ -172,23 +172,31 @@ async function readBytes(handle: NodeFSP.FileHandle, length: number) {
   return bytes.subarray(0, offset);
 }
 
-async function replaceIfUnchanged(filePath: string, expected: string, contents: string) {
-  // Check and write through the same handle. Never create or truncate on open.
+function missingAsNull(error: NodeJS.ErrnoException) {
+  if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+  throw error;
+}
+
+async function replaceIfUnchanged(
+  filePath: string,
+  requestedPath: string,
+  expected: string,
+  contents: string,
+) {
+  // Write in place to keep hard links, ACLs and extended attributes.
   const handle = await NodeFSP.open(
     filePath,
     NodeFS.constants.O_RDWR |
       (NodeFS.constants.O_NOFOLLOW ?? 0) |
       (NodeFS.constants.O_NONBLOCK ?? 0),
-  ).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
+  ).catch(missingAsNull);
   if (!handle) return false;
   try {
-    const stat = await handle.stat();
+    const stat = await handle.stat({ bigint: true });
     if (!stat.isFile() || stat.size > PROJECT_READ_FILE_MAX_BYTES) return false;
-    const bytes = await readBytes(handle, stat.size + 1);
-    if (bytes.length !== stat.size || bytes.includes(0) || !NodeBuffer.isUtf8(bytes)) return false;
+    const size = Number(stat.size);
+    const bytes = await readBytes(handle, size + 1);
+    if (bytes.length !== size || bytes.includes(0) || !NodeBuffer.isUtf8(bytes)) return false;
     const hasBom = bytes.subarray(0, bom.length).equals(bom);
     const text = hasBom ? bytes.subarray(bom.length) : bytes;
     if (NodeCrypto.hash("sha256", text) !== expected) return false;
@@ -196,6 +204,20 @@ async function replaceIfUnchanged(filePath: string, expected: string, contents: 
     const next = Buffer.from(
       hasBom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents,
     );
+    // The requested path can move while we wait or read. External writers can
+    // still race this last check or see a partial write.
+    if ((await NodeFSP.realpath(requestedPath).catch(missingAsNull)) !== filePath) return false;
+    const current = await NodeFSP.lstat(filePath, { bigint: true }).catch(missingAsNull);
+    if (
+      !current ||
+      current.dev !== stat.dev ||
+      current.ino !== stat.ino ||
+      current.size !== stat.size ||
+      current.mtimeNs !== stat.mtimeNs ||
+      current.ctimeNs !== stat.ctimeNs
+    ) {
+      return false;
+    }
     let offset = 0;
     while (offset < next.length) {
       const { bytesWritten } = await handle.write(next, offset, next.length - offset, offset);
@@ -680,7 +702,13 @@ export const make = Effect.gen(function* () {
     if (expected !== undefined) {
       yield* assertReadable(input, realTargetPath);
       const saved = yield* Effect.tryPromise({
-        try: () => replaceIfUnchanged(realTargetPath, expected, input.contents),
+        try: () =>
+          replaceIfUnchanged(
+            realTargetPath,
+            path.resolve(input.cwd, input.relativePath),
+            expected,
+            input.contents,
+          ),
         catch: writeError,
       }).pipe(Effect.uninterruptible);
       if (!saved) return yield* new WorkspaceFileChangedError({ resolvedPath: realTargetPath });
