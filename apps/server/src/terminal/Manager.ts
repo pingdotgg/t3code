@@ -1866,7 +1866,10 @@ interface TerminalManagerOptions {
 
 interface ProviderInstanceTerminalEnvironment {
   readonly env: Record<string, string>;
-  /** Names whose secret did not resolve; the host's value of the same name must not stand in. */
+  /**
+   * Names the instance sets from a secret reference. Terminals are not given secret values, and
+   * the host's value of the same name must not stand in for the instance's, so they are unset.
+   */
   readonly unset: ReadonlyArray<string>;
 }
 
