@@ -60,7 +60,7 @@ jobs:
     concurrency:
       # Uploads queue behind each other. An archive-only run uploads nothing, so it must not
       # take a queued upload's place.
-      group: mobile-nitro-ios-testflight${{ github.event_name == 'workflow_dispatch' && !inputs.upload && format('-archive-only-{0}', github.ref) || '' }}
+      group: mobile-nitro-ios-testflight${{ github.event_name == 'workflow_dispatch' && !inputs.upload && format('-archive-only-{0}', github.sha) || '' }}
       cancel-in-progress: false
     steps:
       - name: Validate App Store Connect secrets
@@ -140,6 +140,10 @@ jobs:
           identity="$(node apps/mobile-nitro/scripts/ios-release-identity.ts)"
           echo "native=$native" >> "$GITHUB_OUTPUT"
           echo "identity=$identity-${WORKFLOW_HASH::16}" >> "$GITHUB_OUTPUT"
+          {
+            echo "- Native fingerprint: \`$native\`"
+            echo "- Release identity: \`$identity\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Each finished upload saves a record under its own key, so the prefix restores the
       # newest one: what TestFlight has now. A dispatch always builds.
