@@ -220,7 +220,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     latestVersionChanges: SubscriptionRef.changes(manifestVersion),
     start: Effect.succeed(installSteps[0] ?? noManagedRuntime),
     checkForUpdate: Deferred.succeed(updateChecked, undefined).pipe(Effect.asVoid),
-    fetchLatestVersion: SubscriptionRef.get(manifestVersion),
     fetchChannelVersion: SubscriptionRef.get(manifestVersion),
     invalidateUpdateCheck: Effect.sync(() => {
       updateCheckInvalidations += 1;
@@ -846,6 +845,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const maintenance = yield* h.instance.snapshot.resolveMaintenance();
         expect(maintenance.managedUpdate).toBeUndefined();
         expect(maintenance.latestVersion).toBeNull();
+        expect(maintenance.requireVerifiedLatestVersion).toBe(true);
         expect(yield* maintenance.lookupLatestVersion ?? Effect.succeed(null)).toBe("1.5.18");
         expect(maintenance.update).toMatchObject({
           executable: realStandalonePath,
@@ -1266,7 +1266,6 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               changes: Stream.make(noManagedRuntime),
               latestVersion: Effect.succeed(null),
               latestVersionChanges: Stream.make(null),
-              fetchLatestVersion: Effect.succeed(null),
               fetchChannelVersion: Effect.succeed(null),
               invalidateUpdateCheck: Effect.void,
               resolve: () => Effect.die("unused"),

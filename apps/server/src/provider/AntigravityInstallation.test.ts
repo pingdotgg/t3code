@@ -458,8 +458,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             withdrawn = true;
           }),
       });
+      const beforeFailed = yield* first.installation.state;
       yield* first.installation.start;
-      expect((yield* terminalState(first.installation)).phase).toBe("failed");
+      expect(yield* terminalState(first.installation)).toMatchObject({
+        phase: "failed",
+        source: beforeFailed.source,
+        installedVersion: beforeFailed.installedVersion,
+        executablePath: beforeFailed.executablePath,
+      });
       yield* expectPreviousRelease(first.installation);
       withdrawn = false;
       const retry = yield* makeHarness({
@@ -472,8 +478,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       yield* retry.installation.start;
       expect((yield* terminalState(retry.installation)).phase).toBe("succeeded");
       withdrawn = true;
-      expect(yield* retry.installation.fetchLatestVersion).toBeNull();
       expect(yield* retry.installation.fetchChannelVersion).toBe("1.5.7");
+      expect(yield* retry.installation.latestVersion).toBeNull();
       expect((yield* retry.installation.state).version).toBeNull();
       expect(yield* retry.installation.resolve().pipe(Effect.flip)).toMatchObject({
         operation: "resolve",

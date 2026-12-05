@@ -2072,3 +2072,69 @@ it.effect("refuses incompatible latest versions and unapproved or unpinnable tar
     ),
   );
 });
+
+it.effect(
+  "refuses unpinned updates when requireVerifiedLatestVersion lookup fails or is broken",
+  () => {
+    const calls: string[] = [];
+    let channelVersion: string | null = null;
+    const manifest: ModelManifest.ModelManifestData = {
+      version: 1,
+      currentModels: {},
+      compatibility: [
+        {
+          driver: CODEX_DRIVER,
+          t3CodeRange: ">=0.0.42",
+          recommendedVersion: "1.5.22",
+          ranges: [{ range: "=1.5.25", status: "broken" }],
+        },
+      ],
+    };
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry();
+      const capabilities = {
+        ...makeProviderMaintenanceCapabilities({
+          provider: CODEX_DRIVER,
+          packageName: null,
+          updateExecutable: "/home/dev/.local/bin/agy",
+          updateArgs: ["update"],
+          updateLockKey: "antigravity-path:/home/dev/.local/bin/agy",
+          updateCommand: "agy update",
+          latestVersion: null,
+          lookupLatestVersion: Effect.sync(() => channelVersion),
+        }),
+        latestVersionCacheKey: "antigravity-cli-manifest",
+        requireVerifiedLatestVersion: true,
+      };
+      const updater = yield* makeTestRunner(
+        {
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(capabilities),
+        },
+        manifest,
+      );
+
+      const unverified = yield* updater.updateProvider({ provider: CODEX_DRIVER });
+      assert.strictEqual(unverified.providers[0]?.updateState?.status, "failed");
+      assert.match(unverified.providers[0]?.updateState?.message ?? "", /Could not verify/);
+      assert.deepStrictEqual(calls, []);
+
+      channelVersion = "1.5.25";
+      const withdrawn = yield* updater.updateProvider({ provider: CODEX_DRIVER });
+      assert.strictEqual(withdrawn.providers[0]?.updateState?.status, "failed");
+      assert.match(withdrawn.providers[0]?.updateState?.message ?? "", /incompatible/);
+      assert.deepStrictEqual(calls, []);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.5.22"),
+          layerMockSpawner((_command, args) => {
+            calls.push(args.join(" "));
+            return { stdout: "updated" };
+          }),
+        ),
+      ),
+    );
+  },
+);

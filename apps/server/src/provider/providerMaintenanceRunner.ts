@@ -572,12 +572,18 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 ? makeTargetedProviderUpdateAction(fresh, targetVersion)
                 : resolveLatestProviderUpdateAction(fresh, candidateVersion);
             const managedUpdate = targetVersion === undefined ? fresh.managedUpdate : undefined;
+            const unverifiedLatest =
+              targetVersion === undefined &&
+              fresh.requireVerifiedLatestVersion === true &&
+              candidateVersion === null;
             const rejected =
               targetVersion !== undefined
                 ? !command ||
                   advisory?.recommendedVersion !== targetVersion ||
                   advisory.status !== "supported"
-                : advisory?.status === "broken" || advisory?.status === "unsupported";
+                : unverifiedLatest ||
+                  advisory?.status === "broken" ||
+                  advisory?.status === "unsupported";
             if (rejected || (!command && !managedUpdate)) {
               return yield* finish(
                 makeUpdateState({
@@ -587,7 +593,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   message:
                     targetVersion !== undefined
                       ? "This version is no longer recommended or this installer cannot install a specific version. Refresh provider settings."
-                      : "The latest provider version is incompatible with this T3 Code release. Review provider settings.",
+                      : unverifiedLatest
+                        ? "Could not verify the latest provider version. Check the network connection and try again."
+                        : "The latest provider version is incompatible with this T3 Code release. Review provider settings.",
                 }),
               );
             }

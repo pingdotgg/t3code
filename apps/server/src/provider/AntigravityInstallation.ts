@@ -131,8 +131,6 @@ interface AntigravityInstallationService {
   readonly latestVersion: Effect.Effect<string | null>;
   readonly latestVersionChanges: Stream.Stream<string | null>;
   readonly checkForUpdate: Effect.Effect<void>;
-  /** Re-fetches the latest eligible CLI version from Google's channel (null when withdrawn). */
-  readonly fetchLatestVersion: Effect.Effect<string | null>;
   /** Re-fetches Google's raw CLI channel version, even if withdrawn, for update-runner checks. */
   readonly fetchChannelVersion: Effect.Effect<string | null>;
   readonly invalidateUpdateCheck: Effect.Effect<void>;
@@ -1548,7 +1546,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           downloadedBytes: 0,
           totalBytes: null,
           version: reuse?.version ?? asset?.version ?? null,
+          source: current.source ?? null,
           installedVersion: current.installedVersion,
+          executablePath: current.executablePath ?? null,
           canRemove: current.canRemove,
           message:
             reuse === undefined
@@ -1779,10 +1779,6 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   // A startup install prunes when it activates; pruning now could delete the release it is verifying.
   if (!isRunning(yield* SubscriptionRef.get(state))) yield* pruneInactiveReleases;
 
-  const fetchLatestVersion = refreshRelease(true).pipe(
-    Effect.map((result) => result.eligibleVersion),
-    Effect.orElseSucceed(() => null),
-  );
   const fetchChannelVersion = refreshRelease(true).pipe(
     Effect.map((result) => result.channelVersion),
     Effect.orElseSucceed(() => null),
@@ -1801,7 +1797,6 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     latestVersion: SubscriptionRef.get(manifestVersion),
     latestVersionChanges: SubscriptionRef.changes(manifestVersion),
     checkForUpdate: refreshRelease().pipe(Effect.asVoid, Effect.ignore),
-    fetchLatestVersion,
     fetchChannelVersion,
     invalidateUpdateCheck: Effect.sync(() => {
       lastUpdateCheck = undefined;

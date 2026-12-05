@@ -155,6 +155,7 @@ function antigravityPathMaintenanceCapabilities(input: {
       lookupLatestVersion: input.lookupLatestVersion,
     }),
     latestVersionCacheKey: `${DRIVER}-cli-manifest`,
+    requireVerifiedLatestVersion: true,
   };
 }
 
