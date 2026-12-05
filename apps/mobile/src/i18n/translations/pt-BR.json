@@ -13526,5 +13526,11 @@
         "other": ["Tentou verificar os servidores MCP ", ["count"], " vezes"]
       }
     ]
-  ]
+  ],
+  "9d32746c0e493ffb": "Beta",
+  "ccc1e5c173b087a2": "Barra lateral sem graça (agrupar por projeto)",
+  "305873990baf4738": "Agrupa as threads da barra lateral em pastas de projeto. As threads fixadas ficam no topo, e Adiadas e Concluídas ficam abaixo das pastas.",
+  "6601877529f4e924": "Linhas de pasta em duas linhas",
+  "56b3ec0ed2a93d48": "Mostra as threads das pastas em duas linhas: o título e, abaixo, o branch, o pull request e o agente.",
+  "2a3a1fa965c0e9b5": "A barra lateral sem graça do Labs não tem a seção Trabalhando."
 }

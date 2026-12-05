@@ -13583,5 +13583,11 @@
         "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
       }
     ]
-  ]
+  ],
+  "9d32746c0e493ffb": "Bêta",
+  "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
+  "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
+  "6601877529f4e924": "Lignes de dossier sur deux lignes",
+  "56b3ec0ed2a93d48": "Affiche les fils des dossiers sur deux lignes : le titre, puis la branche, la pull request et l’agent.",
+  "2a3a1fa965c0e9b5": "La barre latérale classique des Labs n’a pas de section En cours."
 }

@@ -13576,5 +13576,11 @@
         "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
       }
     ]
-  ]
+  ],
+  "9d32746c0e493ffb": "Beta",
+  "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
+  "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
+  "6601877529f4e924": "Zweizeilige Ordnerzeilen",
+  "56b3ec0ed2a93d48": "Ordner-Threads zweizeilig anzeigen: den Titel, darunter Branch, Pull Request und Agent.",
+  "2a3a1fa965c0e9b5": "Die schlichte Seitenleiste in Labs hat keinen Bereich „In Arbeit“."
 }
