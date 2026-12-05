@@ -1,4 +1,6 @@
 import {
+  isDelegatedAppThread,
+  isProviderNativeSubagentThread,
   ModelSelection,
   type OrchestrationV2ThreadShell,
   PLACEMENT_INSTANCE_ID,
@@ -19,6 +21,7 @@ import {
   placementWindowReadings,
   selectionRunnable,
 } from "@t3tools/shared/placement";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
@@ -33,8 +36,13 @@ export class PrismSyncError extends Schema.TaggedError<PrismSyncError>()("PrismS
 const encodeJsonUnknown = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const SYNC_TIMEOUT_MS = 20_000;
+const MAX_LAST_ERROR_LENGTH = 240;
 
 const REASONING_OPTION_IDS = new Set(["effort", "reasoningEffort", "reasoning", "thought_level"]);
+
+/** App-owned delegates (local or remote); excludes provider-native subagents that cannot take messages. */
+export const isRestartableDelegate = (thread: OrchestrationV2ThreadShell): boolean =>
+  isDelegatedAppThread(thread) && !isProviderNativeSubagentThread(thread);
 
 export interface PrismMoveAck {
   readonly id: string;
@@ -67,6 +75,18 @@ export interface PrismSyncThread {
   readonly profile: string;
   readonly selection: ModelSelection;
   readonly running: boolean;
+  readonly delegate?: boolean | undefined;
+  readonly status?: string | undefined;
+  readonly latestRunId?: string | undefined;
+  readonly latestRunCompletedAt?: string | undefined;
+  readonly stopRequested?: boolean | undefined;
+  readonly waitingForOwner?: boolean | undefined;
+  readonly settled?: boolean | undefined;
+  readonly snoozed?: boolean | undefined;
+  readonly pendingBackgroundWork?: boolean | undefined;
+  readonly lastErrorClass?: string | undefined;
+  readonly lastError?: string | undefined;
+  readonly usageLimitResetAt?: string | undefined;
 }
 
 export interface PrismSyncRequest {
@@ -88,15 +108,23 @@ const PrismSyncProfileSchema = Schema.Struct({
 export const PrismSyncMoveSchema = Schema.Struct({
   id: Schema.String,
   threadId: Schema.String,
+  kind: Schema.optional(Schema.Literals(["move", "restart"])),
   from: ModelSelection,
   to: ModelSelection,
   reason: Schema.String,
+  prompt: Schema.optional(Schema.String),
+  expectedRunId: Schema.optional(Schema.String),
 });
 export type PrismSyncMove = typeof PrismSyncMoveSchema.Type;
+
+export const PrismSyncCapabilitiesSchema = Schema.Struct({
+  delegateRestart: Schema.optional(Schema.Boolean),
+});
 
 export const PrismSyncResponseSchema = Schema.Struct({
   v: Schema.Literal(1),
   checkedAt: Schema.String,
+  capabilities: Schema.optional(PrismSyncCapabilitiesSchema),
   policy: Schema.optional(PlacementPolicy),
   profiles: Schema.Array(PrismSyncProfileSchema),
   moves: Schema.optional(Schema.Array(PrismSyncMoveSchema)),
@@ -165,17 +193,66 @@ export function buildPrismSyncRequest(input: {
     }
   }
 
+  const threadsById = new Map(input.threads.map((thread) => [thread.id, thread]));
   const threads: PrismSyncThread[] = [];
   for (const thread of input.threads) {
     if (thread.archivedAt !== null) continue;
     const profile = placementProfileOfTags(thread.tags);
     if (profile === null) continue;
+    const running = input.isLive(thread);
+    if (!isRestartableDelegate(thread)) {
+      threads.push({
+        threadId: thread.id,
+        title: thread.title,
+        profile,
+        selection: thread.modelSelection,
+        running,
+      });
+      continue;
+    }
+    const parent =
+      thread.lineage.parentThreadId === null
+        ? undefined
+        : threadsById.get(thread.lineage.parentThreadId);
+    const parentSettled =
+      parent !== undefined &&
+      (parent.archivedAt !== null ||
+        parent.deletedAt !== null ||
+        parent.settledOverride === "settled");
+    const settled = thread.settledOverride === "settled" || parentSettled;
+    const snoozed =
+      thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > input.nowMs;
+    const waitingForOwner =
+      thread.pendingRuntimeRequest !== null ||
+      (thread.pendingGuestMessageCount ?? 0) > 0 ||
+      thread.hasActionableProposedPlan === true;
+    const pendingBackgroundWork = (thread.pendingBackgroundTasks?.length ?? 0) > 0;
+    const completedAt =
+      thread.latestRunCompletedAt ??
+      (!running && thread.latestRunId !== null ? thread.updatedAt : null);
+    const latestRunCompletedAt = completedAt == null ? undefined : DateTime.formatIso(completedAt);
+    const lastError =
+      typeof thread.lastError === "string" && thread.lastError.length > 0
+        ? thread.lastError.slice(0, MAX_LAST_ERROR_LENGTH)
+        : undefined;
     threads.push({
       threadId: thread.id,
       title: thread.title,
       profile,
       selection: thread.modelSelection,
-      running: input.isLive(thread),
+      running,
+      delegate: true,
+      status: thread.status,
+      ...(thread.latestRunId === null ? {} : { latestRunId: thread.latestRunId }),
+      ...(latestRunCompletedAt === undefined ? {} : { latestRunCompletedAt }),
+      ...(thread.latestRunStopRequested === true ? { stopRequested: true } : {}),
+      ...(waitingForOwner ? { waitingForOwner: true } : {}),
+      ...(settled ? { settled: true } : {}),
+      ...(snoozed ? { snoozed: true } : {}),
+      ...(pendingBackgroundWork ? { pendingBackgroundWork: true } : {}),
+      ...(thread.lastErrorClass ? { lastErrorClass: thread.lastErrorClass } : {}),
+      ...(lastError === undefined ? {} : { lastError }),
+      ...(thread.usageLimitResetAt ? { usageLimitResetAt: thread.usageLimitResetAt } : {}),
     });
   }
 

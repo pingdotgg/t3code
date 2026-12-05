@@ -3673,3 +3673,154 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
     assert.lengthOf(projection.runs, 1);
   }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
 );
+
+it.effect(
+  "message.dispatch with expectedLatestRunId fails instead of queuing when a newer or active run exists",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:expected-latest-run");
+      const now = yield* DateTime.now;
+      const failedRunId = RunId.make("run:expected-1");
+      const activeRunId = RunId.make("run:expected-2");
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-expected-latest-run"),
+        threadId,
+        projectId: ProjectId.make("project:expected-latest-run"),
+        title: "Expected latest run guard",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* projections.apply({
+        id: EventId.make("expected:run-1"),
+        type: "run.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: failedRunId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId: instanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("msg:expected-1"),
+          rootNodeId: NodeId.make("node:expected-1"),
+          activeAttemptId: null,
+          status: "failed",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+
+      // 1. Concurrent active run started -> guarded start_immediately dispatch must reject, never queue.
+      yield* projections.apply({
+        id: EventId.make("expected:run-2-active"),
+        type: "run.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: activeRunId,
+          threadId,
+          ordinal: 2,
+          providerInstanceId: instanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("msg:expected-2"),
+          rootNodeId: NodeId.make("node:expected-2"),
+          activeAttemptId: RunAttemptId.make("attempt:expected-2"),
+          status: "running",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+
+      const rejectedWhileActive = yield* orchestrator
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("guarded-while-active"),
+          threadId,
+          messageId: MessageId.make("msg:guarded-while-active"),
+          expectedLatestRunId: failedRunId,
+          text: "Restart after failure",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "server",
+        })
+        .pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(rejectedWhileActive));
+      const afterActive = yield* projections.getThreadProjection(threadId);
+      assert.lengthOf(afterActive.runs, 2);
+
+      // 2. Active run completes -> stale expectedLatestRunId (run-1) still rejects.
+      yield* projections.apply({
+        id: EventId.make("expected:run-2-done"),
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: activeRunId,
+          threadId,
+          ordinal: 2,
+          providerInstanceId: instanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("msg:expected-2"),
+          rootNodeId: NodeId.make("node:expected-2"),
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+
+      const rejectedStaleRun = yield* orchestrator
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("guarded-stale-run"),
+          threadId,
+          messageId: MessageId.make("msg:guarded-stale-run"),
+          expectedLatestRunId: failedRunId,
+          text: "Restart after failure",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "server",
+        })
+        .pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(rejectedStaleRun));
+      assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 2);
+
+      // 3. Matching expectedLatestRunId (run-2) while idle succeeds.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("guarded-matching-run"),
+        threadId,
+        messageId: MessageId.make("msg:guarded-matching-run"),
+        expectedLatestRunId: activeRunId,
+        text: "Continue from matching latest run",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "server",
+      });
+      assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 3);
+    }).pipe(Effect.provide(layerTest)),
+);
