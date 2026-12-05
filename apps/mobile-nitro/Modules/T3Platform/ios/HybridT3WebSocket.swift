@@ -35,13 +35,14 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
     }
     try super.init()
     // An early socket that already ended is not taken over: this dial replaces it.
-    if let early = T3StartupPrefetch.shared.takeEarlySocket(url: url, headers: headers),
-      let claim = early.claim(owner: self)
-    {
-      self.early = early
-      self.earlyClaim = claim
+    if let early = T3StartupPrefetch.shared.takeEarlySocket(url: url, headers: headers) {
+      // Before the claim: it hands `self` to the early socket, whose events use the task.
       self.task = early.task
-      return
+      if let claim = early.claim(owner: self) {
+        self.early = early
+        self.earlyClaim = claim
+        return
+      }
     }
     var request = URLRequest(url: parsed)
     for (name, value) in headers {

@@ -16,6 +16,7 @@ let pendingHandoff:
   | { readonly accountId: string; readonly resolve: (read: ClerkTokenReader) => void }
   | undefined;
 let restored = false;
+let clerkLoaded = false;
 
 function cancelHandoff(): void {
   pendingHandoff?.resolve(readNoToken);
@@ -28,7 +29,8 @@ function cancelHandoff(): void {
  * needs a new token waits until Clerk names the same account and hands over its token reader.
  */
 export function restoreRelaySession(entries: Iterable<ConnectionCatalogEntry>): void {
-  if (restored) return;
+  // Launch only: once Clerk has named the account, its own reader is the one to keep.
+  if (restored || clerkLoaded) return;
   // Only an environment reached through T3 Connect pays for the Keychain read.
   let usesRelay = false;
   for (const entry of entries) usesRelay ||= entry.enabled && hasRelayRoute(entry);
@@ -55,6 +57,7 @@ export function restoreRelaySession(entries: Iterable<ConnectionCatalogEntry>): 
 
 /** Records the signed-in account for the next launch and hands its reader to waiting reads. */
 export function rememberRelayAccount(accountId: string, read: ClerkTokenReader): void {
+  clerkLoaded = true;
   // Another account's reads never get this account's token.
   pendingHandoff?.resolve(pendingHandoff.accountId === accountId ? read : readNoToken);
   pendingHandoff = undefined;
@@ -69,6 +72,7 @@ export function rememberRelayAccount(accountId: string, read: ClerkTokenReader):
 
 /** The account left: nothing restores it at the next launch, and waiting reads get no token. */
 export function forgetRelayAccount(): void {
+  clerkLoaded = true;
   cancelHandoff();
   try {
     t3Platform().removeSecureItem(RELAY_ACCOUNT_KEY);

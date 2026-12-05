@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { t3Platform } from "../platform/native.ts";
 import { isListScrolling, waitForScrollIdle } from "../ui/uikit.ts";
@@ -202,6 +203,8 @@ export const layer = Layer.syncContext(() => {
     digestGenerations.set(environmentId, generation);
     return generation;
   };
+  // One file write at a time, checked again inside, so the file and the cursor name one digest.
+  const digestWrites = Semaphore.makeUnsafe(1);
   const forgetDigest = (environmentId: EnvironmentId) => {
     nextDigestGeneration(environmentId);
     digests.delete(environmentId);
@@ -242,24 +245,36 @@ export const layer = Layer.syncContext(() => {
         .digest({ schemaVersion: 1, environmentId, ...entry })
         .pipe(Effect.option);
       if (Option.isNone(encoded) || !isLatest()) return;
-      const saved = yield* write(
-        paths.serverConfigDigest(environmentId),
-        encoded.value,
-        "save-server-config",
-      ).pipe(Effect.isSuccess);
-      // The next launch sends the digest only once the config it names is on disk.
-      if (!saved || !isLatest()) return;
-      launchState.updateCursor(environmentId, (cursor) =>
-        cursor?.knownConfigDigest === entry.digest
-          ? cursor
-          : { ...cursor, knownConfigDigest: entry.digest },
+      yield* digestWrites.withPermits(1)(
+        Effect.gen(function* () {
+          if (!isLatest()) return;
+          const saved = yield* write(
+            paths.serverConfigDigest(environmentId),
+            encoded.value,
+            "save-server-config",
+          ).pipe(Effect.isSuccess);
+          // The next launch sends the digest only once the config it names is on disk.
+          if (!saved || !isLatest()) return;
+          launchState.updateCursor(environmentId, (cursor) =>
+            cursor?.knownConfigDigest === entry.digest
+              ? cursor
+              : { ...cursor, knownConfigDigest: entry.digest },
+          );
+        }),
       );
     }),
     delete: Effect.fn("NitroCache.removeServerConfigDigest")(function* (environmentId) {
       forgetDigest(environmentId);
-      yield* remove(paths.serverConfigDigest(environmentId), "save-server-config").pipe(
-        Effect.ignore,
-      );
+      const generation = digestGenerations.get(environmentId);
+      yield* digestWrites
+        .withPermits(1)(
+          Effect.suspend(() =>
+            digestGenerations.get(environmentId) === generation
+              ? remove(paths.serverConfigDigest(environmentId), "save-server-config")
+              : Effect.void,
+          ),
+        )
+        .pipe(Effect.ignore);
     }),
   };
   const cacheStore = Persistence.EnvironmentCacheStore.of({

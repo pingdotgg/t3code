@@ -88,7 +88,8 @@ const applicationActiveChanges = Stream.callback<
     Effect.gen(function* () {
       const nowMs = yield* Clock.currentTimeMillis;
       let backgroundedAtMs = currentAppState() === "background" ? nowMs : null;
-      let launchedAtMs: number | null = nowMs;
+      // Only while the launch's own activation is still to come.
+      let launchedAtMs: number | null = currentAppState() === "active" ? null : nowMs;
       return onAppStateChange((state) => {
         if (state === "background") {
           backgroundedAtMs = Date.now();
