@@ -135,14 +135,20 @@ type Rows = {
     readonly environmentLabel: string | null;
     readonly machine: EnvironmentMachineKind | undefined;
     readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
+    readonly sidebarPane: boolean;
   };
   shelf: {
     readonly kind: ShelfKind;
     readonly count: number;
     readonly expanded: boolean;
     readonly onToggle: () => void;
+    readonly sidebarPane: boolean;
   };
-  showMore: { readonly hiddenCount: number; readonly onPress: () => void };
+  showMore: {
+    readonly hiddenCount: number;
+    readonly onPress: () => void;
+    readonly sidebarPane: boolean;
+  };
   empty: { readonly title: string; readonly detail: string };
 };
 
@@ -153,7 +159,7 @@ const SHELF_PREFERENCE = {
 } as const;
 
 const renderers: ListRenderers<Rows> = {
-  chips: ({ item }) => <MenuChips groups={item.data.groups} />,
+  chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
   thread: ({ item }) => <ThreadListRow {...item.data} />,
   threadSlim: ({ item }) => <ThreadListRow {...item.data} />,
   pending: ({ item }) => (
@@ -163,6 +169,7 @@ const renderers: ListRenderers<Rows> = {
       environmentLabel={item.data.environmentLabel}
       machine={item.data.machine}
       projectIconFallbacks={item.data.projectIconFallbacks}
+      sidebarPane={item.data.sidebarPane}
     />
   ),
   shelf: ({ item }) => (
@@ -171,10 +178,15 @@ const renderers: ListRenderers<Rows> = {
       count={item.data.count}
       expanded={item.data.expanded}
       onToggle={item.data.onToggle}
+      sidebarPane={item.data.sidebarPane}
     />
   ),
   showMore: ({ item }) => (
-    <ShowMoreRow hiddenCount={item.data.hiddenCount} onPress={item.data.onPress} />
+    <ShowMoreRow
+      hiddenCount={item.data.hiddenCount}
+      onPress={item.data.onPress}
+      sidebarPane={item.data.sidebarPane}
+    />
   ),
   empty: ({ item }) => <ListEmptyCard title={item.data.title} detail={item.data.detail} />,
 };
@@ -191,10 +203,15 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.showDivider === right.data.showDivider &&
     left.data.environmentLabel === right.data.environmentLabel &&
     left.data.machine === right.data.machine &&
+    left.data.sidebarPane === right.data.sidebarPane &&
     sameProjects(left.data.projectIconFallbacks, right.data.projectIconFallbacks),
   shelf: (left, right) =>
-    left.data.count === right.data.count && left.data.expanded === right.data.expanded,
-  showMore: (left, right) => left.data.hiddenCount === right.data.hiddenCount,
+    left.data.count === right.data.count &&
+    left.data.expanded === right.data.expanded &&
+    left.data.sidebarPane === right.data.sidebarPane,
+  showMore: (left, right) =>
+    left.data.hiddenCount === right.data.hiddenCount &&
+    left.data.sidebarPane === right.data.sidebarPane,
   empty: (left, right) =>
     left.data.title === right.data.title && left.data.detail === right.data.detail,
 };
@@ -338,6 +355,8 @@ function ChatsContent() {
   const insets = useSafeArea("left", "right", "bottom");
   const stackNavigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
+  const splitExpanded = useIsSplitExpanded();
+  const inSidebar = splitRole === "sidebar" && splitExpanded;
   const selectedSplitDetail = useSelectedSplitDetail("Chats");
   const selectedThreadKey =
     splitRole === "sidebar" &&
@@ -756,6 +775,7 @@ function ChatsContent() {
         searchQuery: rowSearchQuery,
         rowLayout: threadRowLayout,
         selected: selectedThreadKey === `${environmentId}:${thread.id}`,
+        sidebarPane: inSidebar,
       };
     },
     [
@@ -776,6 +796,7 @@ function ChatsContent() {
       rowSearchQuery,
       threadRowLayout,
       selectedThreadKey,
+      inSidebar,
     ],
   );
   const toggleShelf = useCallback((kind: ShelfKind) => {
@@ -898,6 +919,7 @@ function ChatsContent() {
             environmentLabel:
               environmentCount > 1 ? (labelByEnvironmentId.get(environmentId) ?? null) : null,
             machine: machineByEnvironmentId.get(environmentId),
+            sidebarPane: inSidebar,
             projectIconFallbacks: projectIconFallbacksByKey.get(
               `${environmentId}:${entry.pendingTask.projectId}`,
             ),
@@ -918,6 +940,7 @@ function ChatsContent() {
             count: entry.count,
             expanded: entry.expanded,
             onToggle: () => toggleShelf(kind),
+            sidebarPane: inSidebar,
           },
         });
       }
@@ -932,7 +955,7 @@ function ChatsContent() {
       listRows.push({
         type: "showMore",
         key: "show-more",
-        data: { hiddenCount: hiddenSettledCount, onPress: showMoreSettled },
+        data: { hiddenCount: hiddenSettledCount, onPress: showMoreSettled, sidebarPane: inSidebar },
       });
     }
     const next = [...chips, ...listRows];
@@ -977,6 +1000,7 @@ function ChatsContent() {
     hiddenSettledCount,
     showMoreSettled,
     rows,
+    inSidebar,
   ]);
 
   // Cancel and the clear button empty the field in one step; apps/mobile remembers the search then.
@@ -996,8 +1020,6 @@ function ChatsContent() {
   const openAddEnvironment = () =>
     openAppLink({ kind: "settings", screen: { name: "AddEnvironment" } });
   const emptyState = deriveHomeEmptyState(workspaceState, projects.length, m);
-  const splitExpanded = useIsSplitExpanded();
-  const inSidebar = splitRole === "sidebar" && splitExpanded;
 
   useHardwareKeyboardCommand(THREAD_JUMP_KEYBINDING_COMMANDS, (command) => {
     let index = threadJumpIndex(command);
@@ -1057,6 +1079,7 @@ function ChatsContent() {
           title={emptyState.title}
           detail={emptyState.detail}
           loading={emptyState.loading}
+          sidebarPane={inSidebar}
           {...(emptyState.showsAddEnvironment
             ? { action: { label: m(msg("Add environment")), onPress: openAddEnvironment } }
             : {})}

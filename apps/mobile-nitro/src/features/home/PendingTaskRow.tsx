@@ -19,7 +19,7 @@ import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
-import { ENVIRONMENT_MACHINE_SYMBOLS } from "./ThreadListRow.tsx";
+import { ENVIRONMENT_MACHINE_SYMBOLS, themeRowStyles } from "./ThreadListRow.tsx";
 
 const TITLE_LINE_HEIGHT = 23;
 const PROJECT_ICON_SIZE = 20;
@@ -76,7 +76,7 @@ async function openTask(task: PendingTask, environmentLabel: string | null) {
 }
 
 /** apps/mobile's "Unsent" divider above the first pending task. */
-function UnsentDivider() {
+function UnsentDivider(props: { readonly sidebarPane: boolean }) {
   const theme = useTheme();
   const m = useMessages();
   return (
@@ -91,10 +91,17 @@ function UnsentDivider() {
         paddingRight: 20,
       }}
     >
-      <Text fontSize={13} fontWeight="medium" color={theme.tertiary}>
+      <Text
+        fontSize={13}
+        fontWeight="medium"
+        color={props.sidebarPane ? theme.drawerForegroundMuted : theme.tertiary}
+      >
         {m(msg({ context: "section of tasks not yet sent" })`Unsent`)}
       </Text>
-      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
+      <View
+        layout={{ flex: 1, height: 1 }}
+        style={{ background: props.sidebarPane ? theme.drawerBorder : theme.border }}
+      />
     </View>
   );
 }
@@ -110,10 +117,15 @@ export function PendingTaskRow(props: {
   readonly machine: EnvironmentMachineKind | undefined;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
+  /** On the split view's drawer surface: an inset rounded card, like the thread rows. */
+  readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const { task } = props;
+  const sidebarPane = props.sidebarPane === true;
+  const rowStyles = themeRowStyles(theme);
+  const tone = sidebarPane ? rowStyles.sidebarTone : rowStyles.screenTone;
   const project = useAtomValue(
     environmentProjects.projectAtom({
       environmentId: task.environmentId,
@@ -137,9 +149,16 @@ export function PendingTaskRow(props: {
   const row = (
     <Pressable
       onPress={() => void openTask(task, props.environmentLabel)}
-      style={{ background: theme.screen }}
+      style={sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
     >
-      <View layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 10, paddingBottom: 10 }}>
+      <View
+        layout={{
+          paddingLeft: sidebarPane ? 12 : 20,
+          paddingRight: sidebarPane ? 12 : 20,
+          paddingTop: 10,
+          paddingBottom: 10,
+        }}
+      >
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
           {project === null ? null : (
             <View layout={{ height: TITLE_LINE_HEIGHT, justifyContent: "center" }}>
@@ -160,7 +179,7 @@ export function PendingTaskRow(props: {
             fontSize={16}
             lineHeight={TITLE_LINE_HEIGHT}
             fontWeight="medium"
-            color={theme.foreground}
+            color={tone.foreground}
             numberOfLines={2}
             layout={{ flex: 1 }}
           >
@@ -184,7 +203,7 @@ export function PendingTaskRow(props: {
         </View>
         <Text
           fontSize={13}
-          color={failed ? theme.danger : theme.tertiary}
+          color={failed ? theme.danger : tone.tertiary}
           numberOfLines={failed ? 2 : 1}
           layout={{ marginTop: 4, marginLeft: titleInset }}
         >
@@ -204,10 +223,10 @@ export function PendingTaskRow(props: {
               <Icon
                 name={ENVIRONMENT_MACHINE_SYMBOLS[props.machine]}
                 size={13}
-                color={theme.tertiary}
+                color={tone.tertiary}
               />
             ) : null}
-            <Text fontSize={13} color={theme.muted} numberOfLines={1} layout={{ flexShrink: 1 }}>
+            <Text fontSize={13} color={tone.muted} numberOfLines={1} layout={{ flexShrink: 1 }}>
               {[task.branch, props.environmentLabel].filter((part) => part !== null).join("  ·  ")}
             </Text>
           </View>
@@ -218,7 +237,7 @@ export function PendingTaskRow(props: {
 
   return (
     <View>
-      {props.showDivider ? <UnsentDivider /> : null}
+      {props.showDivider ? <UnsentDivider sidebarPane={sidebarPane} /> : null}
       <SwipeActions
         actions={[
           {
@@ -230,7 +249,10 @@ export function PendingTaskRow(props: {
           },
         ]}
         resetKey={`${task.key}:${task.failure ?? ""}`}
-        background={theme.screen}
+        background={sidebarPane ? theme.drawer : theme.screen}
+        {...(sidebarPane
+          ? { layout: { marginLeft: 8, marginRight: 8 }, style: rowStyles.sidebarSwipe }
+          : {})}
         onAction={handleAction}
       >
         <ContextMenu items={menu} onSelect={(id) => void handleAction(id)}>
