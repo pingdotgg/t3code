@@ -1326,6 +1326,7 @@ describe("chunked Markdown footnotes", () => {
     ["a comma closer at a CRLF line end", "$x[^1],$\r\nmore", []],
     ["multiline double-dollar math before a footnote", "a $$x[^1]\ny$$ z[^2] $$", ["2"]],
     ["double dollars followed by a line ending", "a $$\n[^1]\ny$$ z", ["1"]],
+    ["double dollars across a quoted blank line", "> a $$x[^1]\n>\n> y$$ z", ["1"]],
     ["inline math pipes in body", "| a | b |\n| --- | --- |\n| $|x|$ | [^1] |", ["1"]],
     [
       "math after a short HTML comment",

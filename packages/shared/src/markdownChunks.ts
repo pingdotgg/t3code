@@ -44,6 +44,7 @@ const INLINE_HTML_TAG =
 // CommonMark type-7 HTML blocks require a complete standalone open or closing tag on the line.
 const HTML_STANDALONE_TAG = new RegExp(`^ {0,3}${INLINE_HTML_TAG.source}[ \t]*\r?$`);
 const BLANK_LINE = /^[ \t]*\r?$/;
+const QUOTED_BLANK_LINE = /^(?: {0,3}>)+[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
 const neverCloses = () => false;
 const flowParser = unified().use(remarkParse).use(remarkGfm).freeze();
@@ -1632,6 +1633,7 @@ function splitMarkdownBlocks(
             !containedFootnote &&
             !skippedContainedFootnote &&
             !BLANK_LINE.test(line) &&
+            !QUOTED_BLANK_LINE.test(line) &&
             !isSpanningBlockOpen(line)
           ) {
             isBodyLine[lineIndex] =
