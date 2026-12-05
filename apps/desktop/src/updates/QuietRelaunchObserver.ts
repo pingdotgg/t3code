@@ -51,6 +51,11 @@ export interface QuietRelaunchPlanInput {
   readonly hasLocalBackend: boolean;
   readonly allowUiOnlyDetach: boolean;
   readonly targetProtocolVersion: number | null;
+  /**
+   * Running pooled backends other than the probed primary (such as a WSL instance). They have no
+   * quiet-restart probe channel, so their idleness cannot be confirmed.
+   */
+  readonly unprobedBackendCount?: number;
 }
 
 export type QuietRelaunchPlan =
@@ -79,6 +84,12 @@ export function resolveDesktopQuietRelaunchPlan(input: QuietRelaunchPlanInput): 
 
   const tunnelBlockers: DesktopQuietRestartBlocker[] =
     input.activeTunnelCount > 0 ? ["ssh_tunnel"] : [];
+
+  // Either install mode ends this shell, and a full install stops every pooled backend. A running
+  // backend the probe cannot reach may be busy, so defer rather than assume it is idle.
+  if ((input.unprobedBackendCount ?? 0) > 0) {
+    return { kind: "defer", blockers: [...tunnelBlockers, "active_run"] };
+  }
 
   if (!input.hasLocalBackend) {
     if (tunnelBlockers.length === 0) {
@@ -135,6 +146,7 @@ export interface QuietRelaunchControllerDeps {
   readonly isScreenLocked: Effect.Effect<boolean>;
   readonly getActiveTunnelCount: Effect.Effect<number>;
   readonly hasLocalBackend: Effect.Effect<boolean>;
+  readonly getUnprobedBackendCount?: Effect.Effect<number>;
   readonly getAutomationMode: Effect.Effect<DesktopUpdateAutomationMode>;
   readonly getDownloadedVersion: Effect.Effect<string | null>;
   readonly getDownloadedProtocolVersion: Effect.Effect<number | null>;
@@ -238,6 +250,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         return;
       }
 
+      const getUnprobedBackendCount = deps.getUnprobedBackendCount ?? Effect.succeed(0);
       const [activeTunnelCount, hasLocalBackend] = yield* Effect.all(
         [deps.getActiveTunnelCount, deps.hasLocalBackend],
         { concurrency: "unbounded" },
@@ -258,11 +271,13 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
 
         // Re-verify occlusion right before executing in case a window appeared during the probe.
         const stillOccluded = yield* deps.isOccluded;
+        const unprobedBackendCount = yield* getUnprobedBackendCount;
         const plan = resolveDesktopQuietRelaunchPlan({
           occluded: stillOccluded,
           activeTunnelCount,
           serverDecision,
           hasLocalBackend,
+          unprobedBackendCount,
           allowUiOnlyDetach,
           targetProtocolVersion: downloadedProtocolVersion,
         });
@@ -588,6 +603,18 @@ export const listen: Effect.Effect<
     getActiveTunnelCount: sshEnvironment.activeTunnelCount,
     hasLocalBackend: desktopSettings.get.pipe(
       Effect.map((settings) => settings.localEnvironmentEnabled),
+    ),
+    // Only the primary answers the quiet-restart probe; any other running pooled backend (WSL)
+    // would be stopped by a full install without an idle check.
+    getUnprobedBackendCount: pool.list.pipe(
+      Effect.flatMap((instances) =>
+        Effect.filter(instances, (instance) =>
+          instance.id === DesktopBackendPool.PRIMARY_INSTANCE_ID
+            ? Effect.succeed(false)
+            : instance.snapshot.pipe(Effect.map((snapshot) => snapshot.desiredRunning)),
+        ),
+      ),
+      Effect.map((instances) => instances.length),
     ),
     getAutomationMode: desktopSettings.get.pipe(
       Effect.map((settings) => settings.updateAutomation),

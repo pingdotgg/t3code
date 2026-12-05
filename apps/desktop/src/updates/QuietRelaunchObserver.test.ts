@@ -64,6 +64,30 @@ describe("resolveDesktopQuietRelaunchPlan", () => {
     assert.deepEqual(plan, { kind: "install", mode: "full", blockers: [] });
   });
 
+  it("defers when another pooled backend (WSL) is running and cannot be probed", () => {
+    const plan = resolveDesktopQuietRelaunchPlan({
+      occluded: true,
+      activeTunnelCount: 0,
+      serverDecision: Option.some(makeServerDecision()),
+      hasLocalBackend: true,
+      allowUiOnlyDetach: true,
+      targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+      unprobedBackendCount: 1,
+    });
+    assert.deepEqual(plan, { kind: "defer", blockers: ["active_run"] });
+
+    const withoutPrimary = resolveDesktopQuietRelaunchPlan({
+      occluded: true,
+      activeTunnelCount: 0,
+      serverDecision: Option.none(),
+      hasLocalBackend: false,
+      allowUiOnlyDetach: true,
+      targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+      unprobedBackendCount: 1,
+    });
+    assert.deepEqual(withoutPrimary, { kind: "defer", blockers: ["active_run"] });
+  });
+
   it("chooses Phase 2 ui-only swap when remote phone is connected and protocol is compatible", () => {
     const plan = resolveDesktopQuietRelaunchPlan({
       occluded: true,
@@ -228,6 +252,46 @@ describe("makeQuietRelaunchController", () => {
         yield* controller.handleVisibilityChanged;
         yield* TestClock.adjust("60 seconds");
 
+        assert.deepEqual(yield* Ref.get(installs), ["full"]);
+      }),
+    ),
+  );
+
+  it.effect("does not install while an unprobed pooled backend is running", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const installs = yield* Ref.make<Array<DesktopQuietRestartMode>>([]);
+        const statuses = yield* Ref.make<Array<DesktopQuietRelaunchStatus>>([]);
+        const unprobed = yield* Ref.make(1);
+
+        const controller = yield* makeQuietRelaunchController({
+          settleDelay: () => Duration.seconds(60),
+          isOccluded: Effect.succeed(true),
+          isScreenLocked: Effect.succeed(false),
+          getActiveTunnelCount: Effect.succeed(0),
+          hasLocalBackend: Effect.succeed(true),
+          getUnprobedBackendCount: Ref.get(unprobed),
+          getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
+          getDownloadedVersion: Effect.succeed("1.42.0"),
+          getDownloadedProtocolVersion: Effect.succeed(ORCHESTRATION_PROTOCOL_VERSION),
+          isManualArmed: Effect.succeed(false),
+          probeServer: () => Effect.succeedSome(makeServerDecision()),
+          releaseServerLease: () => Effect.void,
+          executeQuietInstall: (mode) =>
+            Ref.update(installs, (list) => [...list, mode]).pipe(Effect.as(true)),
+          publishStatus: (status) => Ref.update(statuses, (list) => [...list, status]),
+          getDetachedBackendVersion: Effect.succeed(null),
+          rolloverDetachedBackend: Effect.succeed(false),
+        });
+
+        yield* controller.scheduleCheck;
+        yield* TestClock.adjust("60 seconds");
+        assert.deepEqual(yield* Ref.get(installs), []);
+        assert.deepEqual((yield* Ref.get(statuses)).at(-1)?.blockers, ["active_run"]);
+
+        yield* Ref.set(unprobed, 0);
+        yield* controller.scheduleCheck;
+        yield* TestClock.adjust("60 seconds");
         assert.deepEqual(yield* Ref.get(installs), ["full"]);
       }),
     ),
