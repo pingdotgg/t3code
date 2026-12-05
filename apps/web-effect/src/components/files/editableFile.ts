@@ -243,6 +243,11 @@ export const RenderEditableFile = Mount.makeStream(
             onLineSelectionEnd: selectLines,
             onEditChange: (event) => {
               const contents = event.file.contents;
+              // The editor applies a file reloaded from disk as an undoable edit. Undoing it would autosave
+              // the earlier contents over the file on disk, so the reloaded file starts a new history.
+              if (text === current.contents && contents === current.contents) {
+                event.editor.getEditState()?.document?.clearHistory();
+              }
               if (replacing || contents === text) return;
               text = contents;
               const lines = (event.lineAnnotations ?? []).flatMap((annotation) =>
