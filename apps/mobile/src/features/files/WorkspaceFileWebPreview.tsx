@@ -18,7 +18,7 @@ import { useContentTopInset } from "../../components/ui/useBarInset";
 export function WorkspaceFileWebPreview(props: { readonly uri: string | null }) {
   const gt = useGT();
   if (props.uri === null) {
-    return <FilePreviewLoading message={gt("Preparing preview...")} background="card" />;
+    return <FilePreviewLoading message={gt`Preparing preview...`} background="card" />;
   }
   return <DocumentWebPreview key={props.uri} uri={props.uri} />;
 }
@@ -50,7 +50,7 @@ function DocumentWebPreview(props: { readonly uri: string }) {
           <PdfPreview key={linkedPdf} uri={linkedPdf} />
           <SafeAreaView edges={["bottom"]} className="border-t border-border px-4 py-2">
             <ControlPill
-              label={gt("Back to document")}
+              label={gt`Back to document`}
               variant="pill"
               onPress={() => setLinkedPdf(null)}
             />
@@ -88,7 +88,7 @@ function DocumentWebPreview(props: { readonly uri: string }) {
           }}
           onError={(event) => {
             setLoadProgress(0);
-            setLoadError(event.nativeEvent.description || gt("The file could not be rendered."));
+            setLoadError(event.nativeEvent.description || gt`The file could not be rendered.`);
           }}
           renderLoading={() => (
             <View className="absolute inset-0 items-center justify-center bg-card">

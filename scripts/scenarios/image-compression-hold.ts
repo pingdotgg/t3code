@@ -63,6 +63,10 @@ export const holdImageCompression = (browser: Browser) =>
     OffscreenCanvas.prototype.convertToBlob = function (options) {
       return track(() => convertToBlob.call(this, options));
     };
+    const arrayBuffer = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = function () {
+      return track(() => arrayBuffer.call(this));
+    };
     const readAsDataURL = FileReader.prototype.readAsDataURL;
     FileReader.prototype.readAsDataURL = function (blob) {
       hold.inFlight++;

@@ -1,5 +1,10 @@
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
-import type { PullRequestReviewGuideStop } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  PullRequestReviewGuide,
+  type PullRequestReviewGuideStop,
+} from "@t3tools/contracts";
 import type { ReviewGuideGenerationResult } from "@t3tools/provider-core/server/textGeneration";
 
 import { normalizeReviewGuide, parseReviewGuideChange } from "./pullRequestReviewGuideNormalize.ts";
@@ -262,5 +267,50 @@ describe("normalizeReviewGuide", () => {
       ["Shape", [10], [{ path: "docs/readme.md" }]],
       ["Implementation", [40], [{ path: "src/gone.ts" }]],
     ]);
+  });
+
+  it("keeps a path's edge whitespace through the saved guide codec", () => {
+    const names = ["note.txt ", "other.txt "];
+    const spaced = parseReviewGuideChange(
+      names.map((name) => `${name}\0`).join(""),
+      names
+        .map((name, index) =>
+          [
+            `diff --git a/${name} b/${name}`,
+            `--- a/${name}\t`,
+            `+++ b/${name}\t`,
+            "@@ -1 +1 @@",
+            "-old",
+            `+new ${index}`,
+          ].join("\n"),
+        )
+        .join("\n"),
+    );
+    const normalized = normalizeReviewGuide(
+      guide({
+        stops: [
+          stop({
+            excerpts: [excerpt("note.txt ", 1, 1)],
+            files: [{ path: "other.txt " }],
+            notes: [{ path: "note.txt ", line: 1, title: "Why", body: "" }],
+          }),
+        ],
+      }),
+      spaced,
+    );
+    const codec = Schema.fromJsonString(PullRequestReviewGuide);
+    const saved = Schema.decodeSync(codec)(
+      Schema.encodeSync(codec)({
+        ...normalized,
+        headSha: "abc123",
+        generatedAt: "2026-01-01T00:00:00.000Z",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      }),
+    );
+
+    const [savedStop] = saved.stops;
+    expect(savedStop?.excerpts.map((item) => item.path)).toEqual(["note.txt "]);
+    expect(savedStop?.notes.map((item) => item.path)).toEqual(["note.txt "]);
+    expect(savedStop?.files.map((item) => item.path)).toEqual(["other.txt "]);
   });
 });

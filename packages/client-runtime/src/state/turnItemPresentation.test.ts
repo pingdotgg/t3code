@@ -62,10 +62,11 @@ const worktree = { type: "worktree", baseRef: "main" } as const;
 function run(
   status: OrchestrationV2Run["status"],
   workspacePreparation?: typeof worktree,
-): Pick<OrchestrationV2Run, "id" | "status" | "workspacePreparation"> {
+): Pick<OrchestrationV2Run, "id" | "status" | "startedAt" | "workspacePreparation"> {
   return {
     id: RunId.make("run-1"),
     status,
+    startedAt: null,
     ...(workspacePreparation === undefined ? {} : { workspacePreparation }),
   };
 }
@@ -79,6 +80,21 @@ describe("turnItemIsWorkspacePreparation", () => {
 });
 
 describe("workspacePreparationRetryRunIds", () => {
+  it("offers a retry for an interrupted checkout before the provider starts", () => {
+    const stopped = run("interrupted", worktree);
+    const interrupted = { ...command("Preparing workspace"), status: "interrupted" as const };
+    expect([...workspacePreparationRetryRunIds([stopped], [interrupted])]).toEqual([stopped.id]);
+    expect(
+      workspacePreparationRetryRunIds(
+        [{ ...stopped, startedAt: DateTime.makeUnsafe("2026-08-03T00:00:00.000Z") }],
+        [interrupted],
+      ).size,
+    ).toBe(0);
+    expect(workspacePreparationRetryRunIds([stopped], [command("Preparing workspace")]).size).toBe(
+      0,
+    );
+  });
+
   it("offers a retry while the run still ends in its failed preparation", () => {
     const failure = [preparationFailure("failed")];
     expect([...workspacePreparationRetryRunIds([run("failed", worktree)], failure)]).toEqual([

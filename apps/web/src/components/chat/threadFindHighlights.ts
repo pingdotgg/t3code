@@ -28,7 +28,18 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
     if (!rowId) continue;
 
     let text = "";
-    let nodes: { node: Node; start: number; end: number }[] = [];
+    let nodes: { node: Node; start: number; end: number; crlf: boolean }[] = [];
+    // Each CRLF is one character in the matched text but two in the DOM node.
+    const domOffset = (entry: (typeof nodes)[number], offset: number) => {
+      let raw = offset - entry.start;
+      if (!entry.crlf) return raw;
+      const value = entry.node.nodeValue ?? "";
+      for (let index = value.indexOf("\r\n"); index !== -1 && index < raw;) {
+        raw++;
+        index = value.indexOf("\r\n", index + 2);
+      }
+      return raw;
+    };
     const flush = () => {
       let startIndex = 0;
       let endIndex = 0;
@@ -40,8 +51,8 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
         const end = nodes[endIndex];
         if (!start || !end) continue;
         const range = container.ownerDocument.createRange();
-        range.setStart(start.node, offset - start.start);
-        range.setEnd(end.node, offset + query.length - end.start);
+        range.setStart(start.node, domOffset(start, offset));
+        range.setEnd(end.node, domOffset(end, offset + query.length));
         const occurrence = occurrenceByRowId.get(rowId) ?? 0;
         ranges.push({ rowId, occurrence, range });
         occurrenceByRowId.set(rowId, occurrence + 1);
@@ -63,7 +74,7 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
         const value = node.nodeValue ?? "";
         const start = text.length;
         text += inPre ? value : value.replace(/\r?\n/g, " ");
-        nodes.push({ node, start, end: text.length });
+        nodes.push({ node, start, end: text.length, crlf: !inPre && value.includes("\r\n") });
       }
       for (const child of node.childNodes) visit(child, inPre || tag === "pre");
       if (block) flush();

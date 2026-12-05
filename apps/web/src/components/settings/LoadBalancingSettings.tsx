@@ -16,15 +16,15 @@ import { useSearchableSetting } from "./settingsSearch";
 
 const preferences = [
   { value: 100, label: msg("Prefer") },
-  { value: 50, label: msg("Normal", { $context: "load balancing preference" }) },
+  { value: 50, label: msg({ context: "load balancing preference" })`Normal` },
   { value: 25, label: msg("Less often") },
   { value: 0, label: msg("Manual only") },
 ] as const;
 
 const summaryLabels = {
-  100: msg("{environment} prefer"),
-  25: msg("{environment} less often"),
-  0: msg("{environment} manual only"),
+  100: ({ environment }: { environment: string }) => msg`${{ environment }} prefer`,
+  25: ({ environment }: { environment: string }) => msg`${{ environment }} less often`,
+  0: ({ environment }: { environment: string }) => msg`${{ environment }} manual only`,
 } as const;
 
 type LoadPreference = (typeof preferences)[number]["value"];
@@ -44,7 +44,7 @@ function summarizeLoadPreferences(
     const preference = loadPreferenceForWeight(weights[environment.environmentId]);
     return preference === 50
       ? []
-      : [resolve(summaryLabels[preference], { environment: environment.label })];
+      : [resolve(summaryLabels[preference]({ environment: environment.label }))];
   });
   return parts.length === 0 ? null : parts.join(" · ");
 }
@@ -74,11 +74,11 @@ export function LoadBalancingSettings({
       summary={
         settings.loadBalancingEnabled
           ? summarizeLoadPreferences(environments, settings.loadBalancingWeights, m)
-          : gt("Off", { $context: "load balancing is turned off" })
+          : gt({ context: "load balancing is turned off" })`Off`
       }
       control={
         <Switch
-          aria-label={gt("Automatically balance load")}
+          aria-label={gt`Automatically balance load`}
           checked={settings.loadBalancingEnabled}
           disabled={!settingsHydrated}
           onCheckedChange={(loadBalancingEnabled) => updateClientSettings({ loadBalancingEnabled })}
@@ -117,7 +117,7 @@ export function LoadBalancingSettings({
             <SelectTrigger
               size="xs"
               className="w-32"
-              aria-label={gt("{environment} load preference", { environment: environment.label })}
+              aria-label={gt`${{ environment: environment.label }} load preference`}
             >
               <SelectValue />
             </SelectTrigger>

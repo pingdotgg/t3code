@@ -21,6 +21,11 @@ describe("decodeIssueNotesJson", () => {
       `Fix "a" 'b' & <b> &lt;c&gt;`,
     ],
     [
+      "HTML multiline title",
+      '<p>changed title from <code class="idiff">Fix\nlogin</code> to <code class="idiff">Fix\nlogin<span class="idiff left right addition">!</span></code></p>',
+      "Fix\nlogin!",
+    ],
+    [
       "legacy partial addition",
       "changed title from **Fix login** to **Fix login{+ on Linux+}**",
       "Fix login on Linux",

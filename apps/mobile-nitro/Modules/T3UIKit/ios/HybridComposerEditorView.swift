@@ -1,0 +1,1050 @@
+internal import Foundation
+internal import NitroModules
+internal import NitroUIRenderer
+internal import UIKit
+internal import UniformTypeIdentifiers
+
+/// apps/mobile's T3ComposerEditorView (modules/t3-composer-editor) on Nitro. The view owns its text:
+/// JS hears edits and answers with the chips for that text, and replaces the whole draft only for
+/// programmatic edits (a menu insertion, dictation, a cleared send).
+final class HybridComposerEditorView: HybridComposerEditorViewSpec {
+  typealias AllowedChildrenType = Never
+
+  let view = ComposerEditorHostView()
+  let layoutNode = LayoutNode()
+  var parentReference: (any HybridViewSpec)?
+  var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
+
+  var placeholder = "" { didSet { view.setPlaceholder(placeholder) } }
+  var textColor = "" { didSet { view.setTextColor(cssColor(textColor)) } }
+  var placeholderColor = "" { didSet { view.setPlaceholderColor(cssColor(placeholderColor)) } }
+  var fontSize: Double = 17 { didSet { view.setTypography(size: fontSize, lineHeight: lineHeight) } }
+  var lineHeight: Double = 22 {
+    didSet { view.setTypography(size: fontSize, lineHeight: lineHeight) }
+  }
+  var contentInsetVertical: Double = 0 {
+    didSet { view.setContentInsetVertical(CGFloat(contentInsetVertical)) }
+  }
+  var editable = true { didSet { view.textView.isEditable = editable } }
+  var scrollEnabled = false { didSet { view.setScrollEnabled(scrollEnabled) } }
+  var enterBehavior = "newline" {
+    didSet { view.textView.submitsOnReturn = enterBehavior == "send" }
+  }
+  var submitTitle = "Send Message" { didSet { view.textView.submitTitle = submitTitle } }
+  var alternateSubmitTitle = "Send Message" {
+    didSet { view.textView.alternateSubmitTitle = alternateSubmitTitle }
+  }
+  var textPasteThresholdBytes: Double = 0 {
+    didSet { view.textView.textPasteThresholdBytes = Int(textPasteThresholdBytes) }
+  }
+  var maxInputChars: Double = 0 {
+    didSet { view.textView.maxInputChars = maxInputChars > 0 ? Int(maxInputChars) : Int.max }
+  }
+
+  func setDocument(state: ComposerEditorState, chips: [ComposerChip]) throws {
+    view.setDocument(
+      text: state.text, chips: chips,
+      selection: (Int(state.selectionStart), Int(state.selectionEnd)))
+  }
+
+  func setChips(text: String, chips: [ComposerChip]) throws {
+    view.setChips(text: text, chips: chips)
+  }
+
+  func setSelection(start: Double, end: Double) throws {
+    view.setSourceSelection(start: Int(start), end: Int(end))
+  }
+
+  func focusEditor() throws {
+    view.textView.becomeFirstResponder()
+  }
+
+  func blurEditor() throws {
+    view.textView.resignFirstResponder()
+  }
+
+  func setOnChange(listener: (any Callback<(ComposerEditorState), Void>)?) throws {
+    view.onChange = listener
+  }
+
+  func setOnSelectionChange(listener: (any Callback<(ComposerEditorState), Void>)?) throws {
+    view.onSelectionChange = listener
+  }
+
+  func setOnFocusChange(listener: (any Callback<(Bool), Void>)?) throws {
+    view.onFocusChange = listener
+  }
+
+  func setOnSubmit(listener: (any Callback<(Bool), Void>)?) throws {
+    view.onSubmit = listener
+  }
+
+  func setOnPasteImages(listener: (any Callback<([String]), Void>)?) throws {
+    view.onPasteImages = listener
+  }
+
+  func setOnPasteText(listener: (any Callback<(String, ComposerEditorState), Void>)?) throws {
+    view.onPasteText = listener
+  }
+
+  func setOnChipPress(listener: (any Callback<(String, Double, Double), Void>)?) throws {
+    view.onChipPress = listener
+  }
+
+  func setOnContentSizeChange(listener: (any Callback<(Double, Double, Double), Void>)?) throws {
+    view.onContentSizeChange = listener
+  }
+}
+
+/// A chip as the editor holds it: the JS payload with integer source offsets.
+private struct ChipToken {
+  let chip: ComposerChip
+  var start: Int { Int(chip.start) }
+  var end: Int { Int(chip.end) }
+  var source: String { chip.source }
+
+  /// Same chip on screen, wherever it sits in the text.
+  func rendersLike(_ other: ChipToken) -> Bool {
+    // String == accepts canonically equivalent sources, but their UTF-16 lengths differ.
+    chip.label == other.chip.label && chip.detail == other.chip.detail
+      && chip.systemImage == other.chip.systemImage && chip.color == other.chip.color
+      && source.utf16.elementsEqual(other.source.utf16)
+  }
+}
+
+private final class ComposerTextAttachment: NSTextAttachment {
+  let token: ChipToken
+
+  init(token: ChipToken, image: UIImage, baselineOffset: CGFloat) {
+    self.token = token
+    super.init(data: nil, ofType: nil)
+    self.image = image
+    bounds = CGRect(x: 0, y: baselineOffset, width: image.size.width, height: image.size.height)
+  }
+
+  required init?(coder: NSCoder) {
+    nil
+  }
+}
+
+private final class ChipAccessibilityElement: UIAccessibilityElement {
+  var activate: (() -> Bool)?
+
+  override func accessibilityActivate() -> Bool {
+    activate?() ?? false
+  }
+}
+
+/// While the editor has focus, a drag that starts in it selects text, so the stack's back gestures
+/// (iOS 26's full-screen one included) wait for this recognizer to fail instead of moving the page.
+private final class ComposerBackGestureBlocker: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+  private weak var textView: UITextView?
+
+  init(textView: UITextView) {
+    self.textView = textView
+    super.init(target: nil, action: nil)
+    cancelsTouchesInView = false
+    delaysTouchesEnded = false
+    delegate = self
+  }
+
+  override func shouldBeRequiredToFail(by otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+    var responder = textView?.next
+    while let current = responder {
+      if let navigation = current as? UINavigationController {
+        if otherGestureRecognizer === navigation.interactivePopGestureRecognizer { return true }
+        if #available(iOS 26.0, *),
+          otherGestureRecognizer === navigation.interactiveContentPopGestureRecognizer
+        {
+          return true
+        }
+      }
+      responder = current.next
+    }
+    return false
+  }
+
+  func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    textView?.isFirstResponder == true
+  }
+
+  func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer,
+    shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+  ) -> Bool {
+    true
+  }
+}
+
+final class ComposerTextView: UITextView {
+  private static let pastedImageDirectoryName = "t3-composer-paste"
+  private static let stalePastedImageAge: TimeInterval = 60 * 60
+
+  var onPasteImages: (([String]) -> Void)?
+  var onPasteText: ((String) -> Void)?
+  var onSubmit: ((Bool) -> Void)?
+  var textPasteThresholdBytes = 0
+  var maxInputChars = Int.max
+  var submitsOnReturn = false
+  /// JS supplies the send outcomes so the iPad Command-hold overlay names the configured actions.
+  var submitTitle = "Send Message"
+  var alternateSubmitTitle = "Send Message"
+  private var bypassTextPasteInterception = false
+
+  override var keyCommands: [UIKeyCommand]? {
+    var commands = super.keyCommands ?? []
+    guard isEditable, markedTextRange == nil else { return commands }
+    func command(_ modifiers: UIKeyModifierFlags, _ action: Selector, _ title: String) {
+      let command = UIKeyCommand(input: "\r", modifierFlags: modifiers, action: action)
+      command.discoverabilityTitle = title
+      command.wantsPriorityOverSystemBehavior = true
+      commands.append(command)
+    }
+    if submitsOnReturn {
+      command([], #selector(submitMessage(_:)), submitTitle)
+      command(.command, #selector(submitMessageAlternate(_:)), alternateSubmitTitle)
+      command(.shift, #selector(insertNewline(_:)), "New Line")
+    } else {
+      command(.command, #selector(submitMessage(_:)), submitTitle)
+      command([.command, .shift], #selector(submitMessageAlternate(_:)), alternateSubmitTitle)
+    }
+    if textPasteThresholdBytes > 0 {
+      let pasteAsText = UIKeyCommand(
+        input: "v", modifierFlags: [.command, .shift], action: #selector(pasteInline(_:)))
+      pasteAsText.discoverabilityTitle = "Paste as Text"
+      pasteAsText.wantsPriorityOverSystemBehavior = true
+      commands.append(pasteAsText)
+    }
+    return commands
+  }
+
+  @objc private func submitMessage(_ sender: UIKeyCommand) {
+    guard isEditable, markedTextRange == nil else { return }
+    onSubmit?(false)
+  }
+
+  @objc private func submitMessageAlternate(_ sender: UIKeyCommand) {
+    guard isEditable, markedTextRange == nil else { return }
+    onSubmit?(true)
+  }
+
+  @objc private func insertNewline(_ sender: UIKeyCommand) {
+    guard isEditable, markedTextRange == nil else { return }
+    insertText("\n")
+  }
+
+  @objc private func pasteInline(_ sender: UIKeyCommand) {
+    bypassTextPasteInterception = true
+    defer { bypassTextPasteInterception = false }
+    paste(sender)
+  }
+
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    if action == #selector(submitMessage(_:)) || action == #selector(submitMessageAlternate(_:))
+      || action == #selector(insertNewline(_:))
+    {
+      return isEditable && markedTextRange == nil
+    }
+    if action == #selector(paste(_:)), isEditable {
+      let pasteboard = UIPasteboard.general
+      if pasteboard.hasImages
+        || pasteboard.itemProviders.contains(where: { $0.canLoadObject(ofClass: UIImage.self) })
+      {
+        return true
+      }
+    }
+    return super.canPerformAction(action, withSender: sender)
+  }
+
+  override func canPaste(_ itemProviders: [NSItemProvider]) -> Bool {
+    guard isEditable else { return false }
+    // UIKit checks canPaste before forwarding a drag to UITextDropDelegate.
+    if !itemProviders.isEmpty,
+      itemProviders.allSatisfy({ $0.canLoadObject(ofClass: UIImage.self) })
+    {
+      return true
+    }
+    return super.canPaste(itemProviders)
+  }
+
+  override func paste(itemProviders: [NSItemProvider]) {
+    guard isEditable else { return }
+    if !itemProviders.isEmpty,
+      itemProviders.allSatisfy({ $0.canLoadObject(ofClass: UIImage.self) })
+    {
+      loadImages(from: itemProviders)
+      return
+    }
+    super.paste(itemProviders: itemProviders)
+  }
+
+  override func paste(_ sender: Any?) {
+    guard isEditable else { return }
+    let pasteboard = UIPasteboard.general
+    let imageProviders = pasteboard.itemProviders.filter { $0.canLoadObject(ofClass: UIImage.self) }
+    if !imageProviders.isEmpty {
+      loadImages(from: imageProviders)
+      return
+    }
+    let images = pasteboard.images ?? []
+    if !images.isEmpty {
+      let urls = images.compactMap { $0.pngData() }.compactMap {
+        Self.writeTemporaryImage($0, fileExtension: "png")
+      }
+      if !urls.isEmpty {
+        onPasteImages?(urls)
+        return
+      }
+    }
+    // pasteboard.string is only the first item; super.paste inserts every text item.
+    if !bypassTextPasteInterception, let text = pasteboard.strings?.joined(),
+      shouldInterceptTextPaste(text)
+    {
+      onPasteText?(text)
+      return
+    }
+    super.paste(sender)
+  }
+
+  private func shouldInterceptTextPaste(_ text: String) -> Bool {
+    guard textPasteThresholdBytes > 0, !text.isEmpty else { return false }
+    let pastedLength = (text as NSString).length
+    if pastedLength >= textPasteThresholdBytes || text.utf8.count >= textPasteThresholdBytes {
+      return true
+    }
+    // Chips occupy one display character but expand to their source in the submitted message.
+    // Measure that source, including the replaced selection.
+    let sourceLength = sourceOffset(forDisplayOffset: attributedText.length)
+    let selectedLength =
+      sourceOffset(forDisplayOffset: NSMaxRange(selectedRange))
+      - sourceOffset(forDisplayOffset: selectedRange.location)
+    return sourceLength - selectedLength + pastedLength > maxInputChars
+  }
+
+  override func deleteBackward() {
+    guard selectedRange.length == 0, selectedRange.location > 0 else {
+      super.deleteBackward()
+      return
+    }
+    let previous = selectedRange.location - 1
+    if textStorage.attribute(.attachment, at: previous, effectiveRange: nil)
+      is ComposerTextAttachment
+    {
+      replaceDisplayRange(NSRange(location: previous, length: 1))
+      return
+    }
+    super.deleteBackward()
+  }
+
+  /// Through UITextInput, so the edit joins undo and reaches the delegate like typing.
+  private func replaceDisplayRange(_ range: NSRange) {
+    guard let start = position(from: beginningOfDocument, offset: range.location),
+      let end = position(from: start, offset: range.length),
+      let textRange = textRange(from: start, to: end)
+    else { return }
+    replace(textRange, withText: "")
+  }
+
+  override func copy(_ sender: Any?) {
+    guard selectedRange.length > 0 else { return super.copy(sender) }
+    UIPasteboard.general.string = serializedText(in: selectedRange)
+  }
+
+  override func cut(_ sender: Any?) {
+    guard isEditable, selectedRange.length > 0 else { return super.cut(sender) }
+    copy(sender)
+    replaceDisplayRange(selectedRange)
+  }
+
+  func loadImages(from providers: [NSItemProvider]) {
+    guard !providers.isEmpty else { return }
+    let group = DispatchGroup()
+    let lock = NSLock()
+    var images = [(data: Data, fileExtension: String)?](repeating: nil, count: providers.count)
+    for (index, provider) in providers.enumerated() {
+      group.enter()
+      let store = { (image: (data: Data, fileExtension: String)?) in
+        lock.lock()
+        images[index] = image
+        lock.unlock()
+        group.leave()
+      }
+      let loadPNG = {
+        _ = provider.loadObject(ofClass: UIImage.self) { object, _ in
+          store((object as? UIImage)?.pngData().map { ($0, "png") })
+        }
+      }
+      // Re-encoding a photo as PNG inflates it and keeps only a GIF's first frame, so pass the
+      // provider's own encoding through when the attachment path reads it.
+      if let original = Self.passthroughImageType(of: provider) {
+        _ = provider.loadDataRepresentation(forTypeIdentifier: original.type.identifier) {
+          data, _ in
+          if let data { store((data, original.fileExtension)) } else { loadPNG() }
+        }
+      } else {
+        loadPNG()
+      }
+    }
+    group.notify(queue: .main) { [weak self] in
+      guard let self, self.isEditable else { return }
+      let urls = images.compactMap { $0 }.compactMap {
+        Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension)
+      }
+      if !urls.isEmpty { self.onPasteImages?(urls) }
+    }
+  }
+
+  func serializedText() -> String {
+    serializedText(in: NSRange(location: 0, length: attributedText.length))
+  }
+
+  func serializedText(in range: NSRange) -> String {
+    guard range.length > 0 else { return "" }
+    let source = NSMutableString()
+    let string = attributedText.string as NSString
+    attributedText.enumerateAttribute(.attachment, in: range) { value, attributeRange, _ in
+      if let attachment = value as? ComposerTextAttachment {
+        source.append(attachment.token.source)
+      } else {
+        source.append(string.substring(with: attributeRange))
+      }
+    }
+    return source as String
+  }
+
+  func sourceOffset(forDisplayOffset displayOffset: Int) -> Int {
+    let bounded = max(0, min(attributedText.length, displayOffset))
+    guard bounded > 0 else { return 0 }
+    var offset = 0
+    attributedText.enumerateAttribute(.attachment, in: NSRange(location: 0, length: bounded)) {
+      value, attributeRange, _ in
+      if let attachment = value as? ComposerTextAttachment {
+        offset += (attachment.token.source as NSString).length
+      } else {
+        offset += attributeRange.length
+      }
+    }
+    return offset
+  }
+
+  private static let passthroughImageTypes: [(type: UTType, fileExtension: String)] = [
+    (.gif, "gif"), (.jpeg, "jpg"), (.heic, "heic"), (.png, "png"), (.webP, "webp"),
+  ]
+
+  /// Providers list representations best first, so the first supported one is the original.
+  private static func passthroughImageType(
+    of provider: NSItemProvider
+  ) -> (type: UTType, fileExtension: String)? {
+    for identifier in provider.registeredTypeIdentifiers {
+      guard let registered = UTType(identifier) else { continue }
+      if let match = passthroughImageTypes.first(where: { registered.conforms(to: $0.type) }) {
+        return match
+      }
+    }
+    return nil
+  }
+
+  private static func writeTemporaryImage(_ data: Data, fileExtension: String) -> String? {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent(pastedImageDirectoryName, isDirectory: true)
+    do {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      removeStaleTemporaryImages(in: directory)
+      let url = directory.appendingPathComponent("pasted-\(UUID().uuidString).\(fileExtension)")
+      try data.write(to: url, options: .atomic)
+      return url.absoluteString
+    } catch {
+      return nil
+    }
+  }
+
+  private static func removeStaleTemporaryImages(in directory: URL) {
+    let cutoff = Date().addingTimeInterval(-stalePastedImageAge)
+    let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
+    guard
+      let urls = try? FileManager.default.contentsOfDirectory(
+        at: directory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])
+    else { return }
+    for url in urls {
+      guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
+        let modifiedAt = values.contentModificationDate, modifiedAt < cutoff
+      else { continue }
+      try? FileManager.default.removeItem(at: url)
+    }
+  }
+}
+
+final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelegate,
+  UIGestureRecognizerDelegate
+{
+  // This view reads `layoutManager`, which otherwise swaps a live TextKit 2 view to TextKit 1
+  // mid-edit; that swap can leave typed text laid out but never drawn.
+  let textView = ComposerTextView(usingTextLayoutManager: false)
+  private let placeholderLabel = UILabel()
+  /// The source text JS last heard about, or set.
+  private var value = ""
+  private var tokens: [ChipToken] = []
+  private var textColor: UIColor = .label
+  private var fontSize: CGFloat = 17
+  private var lineHeight: CGFloat = 22
+  private var isApplyingDocument = false
+  private var lastContentSize = CGRect(x: -1, y: -1, width: -1, height: -1)
+  private var needsSelectionReveal = false
+  private var chipsNeedMeasuredWidth = false
+  /// Chips that arrived during an IME composition; applied once it commits.
+  private var deferredChips: (text: String, chips: [ComposerChip])?
+
+  var onChange: (any Callback<(ComposerEditorState), Void>)?
+  var onSelectionChange: (any Callback<(ComposerEditorState), Void>)?
+  var onFocusChange: (any Callback<(Bool), Void>)?
+  var onSubmit: (any Callback<(Bool), Void>)?
+  var onPasteImages: (any Callback<([String]), Void>)?
+  var onPasteText: (any Callback<(String, ComposerEditorState), Void>)?
+  var onChipPress: (any Callback<(String, Double, Double), Void>)?
+  var onContentSizeChange: (any Callback<(Double, Double, Double), Void>)?
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    clipsToBounds = true
+    textView.delegate = self
+    textView.textDropDelegate = self
+    textView.backgroundColor = .clear
+    textView.textContainerInset = .zero
+    textView.textContainer.lineFragmentPadding = 0
+    textView.isScrollEnabled = false
+    textView.alwaysBounceVertical = false
+    textView.showsVerticalScrollIndicator = true
+    // Scrolling a long draft must not drag the keyboard away; the feed above owns that gesture.
+    textView.keyboardDismissMode = .none
+    if #available(iOS 26.0, *) {
+      // UIKit can attach a nearby bar's scroll edge effect to this text view; its backdrop then
+      // draws over the typed text while the caret stays visible.
+      for edge in [
+        textView.topEdgeEffect, textView.leftEdgeEffect, textView.bottomEdgeEffect,
+        textView.rightEdgeEffect,
+      ] {
+        edge.isHidden = true
+      }
+    }
+    textView.onPasteImages = { [weak self] urls in self?.onPasteImages?.callAndForget(urls) }
+    textView.onPasteText = { [weak self] text in
+      guard let self else { return }
+      self.onPasteText?.callAndForget(text, self.currentState())
+    }
+    textView.onSubmit = { [weak self] alternate in self?.onSubmit?.callAndForget(alternate) }
+    let chipTap = UITapGestureRecognizer(target: self, action: #selector(openChip(_:)))
+    chipTap.cancelsTouchesInView = false
+    chipTap.delegate = self
+    textView.addGestureRecognizer(chipTap)
+    textView.addGestureRecognizer(ComposerBackGestureBlocker(textView: textView))
+    addSubview(textView)
+
+    placeholderLabel.numberOfLines = 1
+    placeholderLabel.textColor = .placeholderText
+    placeholderLabel.isUserInteractionEnabled = false
+    addSubview(placeholderLabel)
+    applyTypography()
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  // MARK: Props
+
+  func setPlaceholder(_ placeholder: String) {
+    placeholderLabel.text = placeholder
+    textView.accessibilityLabel = placeholder
+  }
+
+  func setTextColor(_ color: UIColor?) {
+    textColor = color ?? .label
+    textView.textColor = textColor
+    rebuild()
+  }
+
+  func setPlaceholderColor(_ color: UIColor?) {
+    placeholderLabel.textColor = color ?? .placeholderText
+  }
+
+  func setTypography(size: Double, lineHeight: Double) {
+    fontSize = CGFloat(size)
+    self.lineHeight = CGFloat(lineHeight)
+    applyTypography()
+    rebuild()
+  }
+
+  func setContentInsetVertical(_ inset: CGFloat) {
+    textView.textContainerInset = UIEdgeInsets(top: inset, left: 0, bottom: inset, right: 0)
+    lastContentSize = CGRect(x: -1, y: -1, width: -1, height: -1)
+    setNeedsLayout()
+  }
+
+  func setScrollEnabled(_ enabled: Bool) {
+    guard textView.isScrollEnabled != enabled else { return }
+    textView.isScrollEnabled = enabled
+    if enabled { revealSelectionAfterLayout() }
+  }
+
+  // MARK: Document
+
+  func setDocument(text: String, chips: [ComposerChip], selection: (Int, Int)) {
+    if textView.markedTextRange != nil {
+      isApplyingDocument = true
+      textView.unmarkText()
+      isApplyingDocument = false
+    }
+    deferredChips = nil
+    value = text
+    tokens = validTokens(chips, in: text)
+    rebuild(selection: selection)
+  }
+
+  func setChips(text: String, chips: [ComposerChip]) {
+    guard text == value else { return }
+    if textView.markedTextRange != nil {
+      deferredChips = (text, chips)
+      return
+    }
+    deferredChips = nil
+    let next = validTokens(chips, in: text)
+    // Rebuild only when a chip on screen would look different: typing before a chip moves its
+    // offsets, and a rebuild there makes iOS autocorrect behind the caret and drops UIKit's Redo.
+    let rendered = renderedTokens()
+    tokens = next
+    guard !next.elementsEqual(rendered, by: { $0.rendersLike($1) }) else { return }
+    rebuild()
+  }
+
+  func setSourceSelection(start: Int, end: Int) {
+    let range = displayRange(start: start, end: end)
+    guard NSMaxRange(range) <= textView.attributedText.length,
+      !NSEqualRanges(range, textView.selectedRange)
+    else { return }
+    // Assigning selectedRange resets the keyboard's autocorrect context, even when unchanged.
+    isApplyingDocument = true
+    textView.selectedRange = range
+    isApplyingDocument = false
+    revealSelectionAfterLayout()
+  }
+
+  private func validTokens(_ chips: [ComposerChip], in text: String) -> [ChipToken] {
+    let source = text as NSString
+    var cursor = 0
+    var result: [ChipToken] = []
+    for chip in chips.sorted(by: { $0.start < $1.start }) {
+      let token = ChipToken(chip: chip)
+      guard token.start >= cursor, token.end > token.start, token.end <= source.length,
+        source.substring(with: NSRange(location: token.start, length: token.end - token.start))
+          == token.source
+      else { continue }
+      result.append(token)
+      cursor = token.end
+    }
+    return result
+  }
+
+  /// Rebuilds the attributed text from `value` and `tokens`, keeping the source selection.
+  private func rebuild(selection: (Int, Int)? = nil) {
+    let previous = sourceSelection()
+    let target = selection ?? previous
+    let offset = textView.contentOffset
+    isApplyingDocument = true
+    textView.attributedText = makeAttributedDocument()
+    textView.selectedRange = displayRange(start: target.0, end: target.1)
+    textView.typingAttributes = baseAttributes()
+    isApplyingDocument = false
+    if textView.isScrollEnabled { textView.contentOffset = offset }
+    updatePlaceholderVisibility()
+    if selection != nil { revealSelectionAfterLayout() } else { setNeedsLayout() }
+    emitContentSizeIfNeeded()
+  }
+
+  private func makeAttributedDocument() -> NSAttributedString {
+    let result = NSMutableAttributedString()
+    let source = value as NSString
+    var cursor = 0
+    for token in tokens {
+      if token.start > cursor {
+        result.append(
+          NSAttributedString(
+            string: source.substring(with: NSRange(location: cursor, length: token.start - cursor)),
+            attributes: baseAttributes()))
+      }
+      result.append(attachmentString(token))
+      cursor = token.end
+    }
+    if cursor < source.length {
+      result.append(
+        NSAttributedString(
+          string: source.substring(from: cursor), attributes: baseAttributes()))
+    }
+    return result
+  }
+
+  private func attachmentString(_ token: ChipToken) -> NSAttributedString {
+    let color = cssColor(token.chip.color) ?? textColor
+    let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
+    let image = renderChip(token.chip, color: color, font: font)
+    let attachment = ComposerTextAttachment(
+      token: token, image: image, baselineOffset: font.ascender - image.size.height)
+    let string = NSMutableAttributedString(attachment: attachment)
+    string.addAttributes(baseAttributes(), range: NSRange(location: 0, length: string.length))
+    return string
+  }
+
+  /// apps/mobile's chip: its icon and label in the accent color, no fill.
+  private func renderChip(_ chip: ComposerChip, color: UIColor, font: UIFont) -> UIImage {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = .left
+    paragraph.lineBreakMode = .byTruncatingMiddle
+    let label = NSMutableAttributedString(
+      string: chip.label,
+      attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph])
+    // The size reads as metadata, a step down from the name, like the web chip.
+    if !chip.detail.isEmpty {
+      label.append(
+        NSAttributedString(
+          string: " \(chip.detail)",
+          attributes: [
+            .font: font.withSize(font.pointSize * 0.84), .foregroundColor: color,
+            .paragraphStyle: paragraph,
+          ]))
+    }
+    // apps/mobile's chip artwork when bundled (release builds), else the SF Symbol stand-in.
+    let asset = chip.iconAsset.isEmpty ? nil : UIImage(named: chip.iconAsset)
+    let icon =
+      asset.map { chip.tintsIcon ? $0.withTintColor(color, renderingMode: .alwaysOriginal) : $0 }
+      ?? (chip.systemImage.isEmpty
+        ? nil
+        : UIImage(
+          systemName: chip.systemImage,
+          withConfiguration: UIImage.SymbolConfiguration(pointSize: font.pointSize * 0.8, weight: .medium)
+        )?.withTintColor(color, renderingMode: .alwaysOriginal))
+    let iconSide = font.pointSize
+    let iconSlot: CGFloat = icon == nil ? 0 : iconSide * 1.25
+    let padding: CGFloat = 4
+    let height = ceil(font.ascender - font.descender)
+    // A long path would draw a chip wider than the composer; cap the label to the line.
+    let available =
+      textView.textContainer.size.width > 0
+      ? textView.textContainer.size.width - textView.textContainer.lineFragmentPadding * 2
+      : (window?.bounds.width ?? bounds.width)
+    if available <= 0 { chipsNeedMeasuredWidth = true }
+    let maximumLabelWidth = max(font.pointSize * 3, available - padding * 2 - iconSlot)
+    let labelWidth = min(ceil(label.size().width), maximumLabelWidth)
+    let width = ceil(padding * 2 + iconSlot + labelWidth)
+    let format = UIGraphicsImageRendererFormat.preferred()
+    format.opaque = false
+    return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
+      .image { _ in
+        if let icon {
+          let size = icon.size
+          let scale = min(iconSide / max(size.width, 1), iconSide / max(size.height, 1), 1)
+          let drawn = CGSize(width: size.width * scale, height: size.height * scale)
+          icon.draw(
+            in: CGRect(
+              x: padding + (iconSide - drawn.width) / 2, y: (height - drawn.height) / 2,
+              width: drawn.width, height: drawn.height))
+        }
+        label.draw(in: CGRect(x: padding + iconSlot, y: 0, width: labelWidth, height: height))
+      }
+  }
+
+  private func baseAttributes() -> [NSAttributedString.Key: Any] {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.minimumLineHeight = lineHeight
+    paragraph.maximumLineHeight = lineHeight
+    return [
+      .font: UIFont.systemFont(ofSize: fontSize), .foregroundColor: textColor,
+      .paragraphStyle: paragraph,
+    ]
+  }
+
+  private func applyTypography() {
+    let font = UIFont.systemFont(ofSize: fontSize)
+    textView.font = font
+    placeholderLabel.font = font
+    if textView.markedTextRange == nil { textView.typingAttributes = baseAttributes() }
+    lastContentSize = CGRect(x: -1, y: -1, width: -1, height: -1)
+    setNeedsLayout()
+  }
+
+  private func renderedTokens() -> [ChipToken] {
+    var rendered: [ChipToken] = []
+    let storage = textView.textStorage
+    storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) {
+      value, _, _ in
+      if let attachment = value as? ComposerTextAttachment { rendered.append(attachment.token) }
+    }
+    return rendered
+  }
+
+  // MARK: Selection
+
+  private func sourceSelection() -> (Int, Int) {
+    let range = textView.selectedRange
+    return (
+      textView.sourceOffset(forDisplayOffset: range.location),
+      textView.sourceOffset(forDisplayOffset: NSMaxRange(range))
+    )
+  }
+
+  private func displayRange(start: Int, end: Int) -> NSRange {
+    let from = displayOffset(forSourceOffset: start)
+    let to = displayOffset(forSourceOffset: max(start, end))
+    return NSRange(location: from, length: max(0, to - from))
+  }
+
+  /// The display offset of a source offset; one inside a chip lands after it.
+  private func displayOffset(forSourceOffset sourceOffset: Int) -> Int {
+    let bounded = max(0, min((value as NSString).length, sourceOffset))
+    var collapsed = 0
+    for token in tokens {
+      if token.end <= bounded {
+        collapsed += token.end - token.start - 1
+      } else if token.start < bounded {
+        return token.start - collapsed + 1
+      }
+    }
+    return bounded - collapsed
+  }
+
+  private func currentState() -> ComposerEditorState {
+    let selection = sourceSelection()
+    return ComposerEditorState(
+      text: textView.serializedText(), selectionStart: Double(selection.0),
+      selectionEnd: Double(selection.1))
+  }
+
+  // MARK: UITextViewDelegate
+
+  func textViewDidChange(_ textView: UITextView) {
+    guard !isApplyingDocument else { return }
+    let state = currentState()
+    value = state.text
+    // Edits move the chips after them; until JS answers, keep their offsets in step.
+    tokens = renderedTokensWithOffsets()
+    updatePlaceholderVisibility()
+    revealSelectionAfterLayout()
+    emitContentSizeIfNeeded()
+    onChange?.callAndForget(state)
+    if self.textView.markedTextRange == nil, let deferred = deferredChips {
+      deferredChips = nil
+      setChips(text: deferred.text, chips: deferred.chips)
+    }
+  }
+
+  func textViewDidChangeSelection(_ textView: UITextView) {
+    guard !isApplyingDocument else { return }
+    if self.textView.markedTextRange == nil { self.textView.typingAttributes = baseAttributes() }
+    // UIKit moves the selection before textViewDidChange runs; that change event carries it.
+    guard self.textView.serializedText() == value else { return }
+    onSelectionChange?.callAndForget(currentState())
+  }
+
+  func textView(
+    _ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
+  ) -> Bool {
+    if self.textView.markedTextRange == nil { self.textView.typingAttributes = baseAttributes() }
+    return true
+  }
+
+  func textViewDidBeginEditing(_ textView: UITextView) {
+    revealSelectionAfterLayout()
+    onFocusChange?.callAndForget(true)
+  }
+
+  func textViewDidEndEditing(_ textView: UITextView) {
+    onFocusChange?.callAndForget(false)
+  }
+
+  func textView(
+    _ textView: UITextView, shouldInteractWith textAttachment: NSTextAttachment,
+    in characterRange: NSRange, interaction: UITextItemInteraction
+  ) -> Bool {
+    // A chip is text context, not an image to save to the camera roll.
+    !(textAttachment is ComposerTextAttachment)
+  }
+
+  private func renderedTokensWithOffsets() -> [ChipToken] {
+    var result: [ChipToken] = []
+    var offset = 0
+    let storage = textView.textStorage
+    storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) {
+      value, range, _ in
+      if let attachment = value as? ComposerTextAttachment {
+        let chip = attachment.token.chip
+        let length = (chip.source as NSString).length
+        result.append(
+          ChipToken(
+            chip: ComposerChip(
+              source: chip.source, start: Double(offset), end: Double(offset + length),
+              label: chip.label, detail: chip.detail, systemImage: chip.systemImage,
+              iconAsset: chip.iconAsset, tintsIcon: chip.tintsIcon, color: chip.color)))
+        offset += length
+      } else {
+        offset += range.length
+      }
+    }
+    return result
+  }
+
+  // MARK: Drops
+
+  func textDroppableView(
+    _ textDroppableView: UIView & UITextDroppable, proposalForDrop drop: UITextDropRequest
+  ) -> UITextDropProposal {
+    guard textView.isEditable else { return UITextDropProposal(operation: .cancel) }
+    guard droppedImageProviders(in: drop) != nil else { return drop.suggestedProposal }
+    // The composer owns image drops so UIKit does not insert attachments the text can't carry.
+    let proposal = UITextDropProposal(operation: .copy)
+    proposal.dropAction = .insert
+    proposal.dropPerformer = .delegate
+    return proposal
+  }
+
+  func textDroppableView(
+    _ textDroppableView: UIView & UITextDroppable, willPerformDrop drop: UITextDropRequest
+  ) {
+    guard textView.isEditable, let providers = droppedImageProviders(in: drop) else { return }
+    textView.loadImages(from: providers)
+  }
+
+  private func droppedImageProviders(in drop: UITextDropRequest) -> [NSItemProvider]? {
+    let providers = drop.dropSession.items.map(\.itemProvider)
+    guard !providers.isEmpty,
+      providers.allSatisfy({ $0.canLoadObject(ofClass: UIImage.self) })
+    else { return nil }
+    return providers
+  }
+
+  // MARK: Chips
+
+  @objc private func openChip(_ recognizer: UITapGestureRecognizer) {
+    guard let (index, attachment) = chipAttachment(at: recognizer.location(in: textView)) else {
+      return
+    }
+    openChip(index: index, attachment: attachment)
+  }
+
+  private func openChip(index: Int, attachment: ComposerTextAttachment) {
+    let start = textView.sourceOffset(forDisplayOffset: index)
+    let length = (attachment.token.source as NSString).length
+    onChipPress?.callAndForget(attachment.token.source, Double(start), Double(start + length))
+  }
+
+  private func chipAttachment(at point: CGPoint) -> (Int, ComposerTextAttachment)? {
+    let containerPoint = CGPoint(
+      x: point.x - textView.textContainerInset.left, y: point.y - textView.textContainerInset.top)
+    let layout = textView.layoutManager
+    let index = layout.characterIndex(
+      for: containerPoint, in: textView.textContainer,
+      fractionOfDistanceBetweenInsertionPoints: nil)
+    guard index < textView.textStorage.length,
+      let attachment = textView.textStorage.attribute(.attachment, at: index, effectiveRange: nil)
+        as? ComposerTextAttachment
+    else { return nil }
+    let glyphs = layout.glyphRange(
+      forCharacterRange: NSRange(location: index, length: 1), actualCharacterRange: nil)
+    guard layout.boundingRect(forGlyphRange: glyphs, in: textView.textContainer)
+      .contains(containerPoint)
+    else { return nil }
+    return (index, attachment)
+  }
+
+  func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer,
+    shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+  ) -> Bool {
+    true
+  }
+
+  override var accessibilityElements: [Any]? {
+    get {
+      var elements: [Any] = [textView]
+      let layout = textView.layoutManager
+      let storage = textView.textStorage
+      storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) {
+        value, range, _ in
+        guard let attachment = value as? ComposerTextAttachment else { return }
+        let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let rect = layout.boundingRect(forGlyphRange: glyphs, in: textView.textContainer)
+          .offsetBy(dx: textView.textContainerInset.left, dy: textView.textContainerInset.top)
+        guard rect.intersects(textView.bounds) else { return }
+        let element = ChipAccessibilityElement(accessibilityContainer: self)
+        element.accessibilityLabel = attachment.token.chip.label
+        element.accessibilityTraits = .button
+        element.accessibilityFrameInContainerSpace = textView.convert(rect, to: self)
+        element.activate = { [weak self] in
+          guard let self, range.location < self.textView.textStorage.length,
+            self.textView.textStorage.attribute(.attachment, at: range.location, effectiveRange: nil)
+              as? ComposerTextAttachment === attachment
+          else { return false }
+          self.openChip(index: range.location, attachment: attachment)
+          return true
+        }
+        elements.append(element)
+      }
+      return elements
+    }
+    set { super.accessibilityElements = newValue }
+  }
+
+  // MARK: Layout
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let previousSize = textView.bounds.size
+    textView.frame = bounds
+    if chipsNeedMeasuredWidth, bounds.width > 0 {
+      chipsNeedMeasuredWidth = false
+      rebuild()
+    }
+    if textView.isScrollEnabled, bounds.width > 0, bounds.height > 0,
+      needsSelectionReveal || (previousSize != bounds.size && textView.isFirstResponder)
+    {
+      needsSelectionReveal = false
+      textView.layoutIfNeeded()
+      if let selection = textView.selectedTextRange {
+        textView.scrollRectToVisible(textView.caretRect(for: selection.end), animated: false)
+      }
+    }
+    let inset = textView.textContainerInset
+    placeholderLabel.frame = CGRect(
+      x: inset.left, y: inset.top, width: max(0, bounds.width - inset.left - inset.right),
+      height: max(lineHeight, placeholderLabel.font.lineHeight))
+    emitContentSizeIfNeeded()
+  }
+
+  private func revealSelectionAfterLayout() {
+    needsSelectionReveal = true
+    setNeedsLayout()
+  }
+
+  private func updatePlaceholderVisibility() {
+    placeholderLabel.isHidden = !value.isEmpty
+  }
+
+  private func emitContentSizeIfNeeded() {
+    guard bounds.width > 0 else { return }
+    let inset = textView.textContainerInset
+    // Fit independently of the current frame: with scrolling off, its height can clip lines.
+    let fitted =
+      textView.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
+      - inset.top - inset.bottom
+    let height = max(lineHeight, ceil(fitted))
+    let width =
+      height <= lineHeight + 0.5
+      ? ceil(textView.layoutManager.usedRect(for: textView.textContainer).width) : 0
+    // x carries the editor's own width.
+    let next = CGRect(x: bounds.width, y: 0, width: width, height: height)
+    guard abs(next.width - lastContentSize.width) > 0.5
+      || abs(next.height - lastContentSize.height) > 0.5
+      || abs(next.minX - lastContentSize.minX) > 0.5
+    else { return }
+    lastContentSize = next
+    onContentSizeChange?.callAndForget(
+      Double(next.width), Double(next.height), Double(bounds.width))
+  }
+}

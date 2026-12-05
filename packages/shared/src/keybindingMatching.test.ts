@@ -88,6 +88,18 @@ describe("matchesKeybindingShortcutModifiers", () => {
 });
 
 describe("matchesKeybindingShortcut", () => {
+  it("matches Shift+i on US and Turkish Q without losing the dotted key or apostrophe", () => {
+    const us = event("I", { code: "KeyI", shiftKey: true });
+    const turkish = event("İ", { code: "Quote", shiftKey: true });
+    const matches = (input: ShortcutEventLike, key: string) =>
+      matchesKeybindingShortcut(input, { ...shortcut(key), shiftKey: true }, "Linux x86_64");
+
+    expect(matches(us, "i")).toBe(true);
+    expect(matches(turkish, "i\u0307")).toBe(true);
+    expect(matches(turkish, "'")).toBe(true);
+    expect(matches(turkish, "i")).toBe(true);
+  });
+
   it("treats AltGraph text entry as typing, not a Ctrl+Alt chord, off macOS", () => {
     const ctrlAltEuro = { ...shortcut("€"), ctrlKey: true, altKey: true };
     const typed = event("€", { ctrlKey: true, altKey: true });

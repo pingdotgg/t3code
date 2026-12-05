@@ -18,7 +18,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { projectEnvironment } from "~/state/projects";
 import { useProjectPathSearch } from "~/state/queries";
-import { revisionedQuery } from "~/state/revisionedQuery";
+import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 
 const EMPTY_PROJECT_FILE_PATH = "";
 const EMPTY_PROJECT_ENTRIES_QUERY_ATOM = Atom.make(
@@ -236,7 +236,8 @@ export function useProjectFilePickerQuery(
   );
 
   return {
-    entries: search.isPending ? [] : search.entries,
+    // Kept entries answer the earlier query, so pickers must not open one while this is pending.
+    entries: search.entries,
     error: search.error,
     isPending: search.isPending,
     matchedQuery: search.searchedQuery,
@@ -279,7 +280,7 @@ export function useProjectFileQuery(
         ? null
         : canReadFiles
           ? isMissing && !optimisticFile
-            ? resolve(msg("''{path}'' does not exist.", { path: relativePath }))
+            ? resolve(msg`'${{ path: relativePath }}' does not exist.`)
             : errorMessage(cause, resolve)
           : (fileAccess.error ?? resolve(msg("This connection cannot read host files."))),
     isPending: isQueryEnabled && (fileAccess.isPending || result.waiting),

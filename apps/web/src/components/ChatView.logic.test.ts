@@ -67,6 +67,7 @@ import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures
 import {
   getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
+  holdWorktreeSetupSnapshot,
   resolveWorktreeSetupProgress,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
@@ -830,6 +831,7 @@ describe("worktree setup visibility", () => {
     stages: [stage("checkout", "running"), stage("agent", "pending")],
     error: null,
     sequence: 1,
+    attemptId: "attempt-1",
   };
   const settledDone = {
     ...base,
@@ -852,6 +854,32 @@ describe("worktree setup visibility", () => {
     expect(resolve(base, newest)).toEqual({ snapshot: newest, isPreparingWorktree: false });
     const other = { ...base, threadId: ThreadId.make("another-thread") };
     expect(resolve(other, other)).toEqual({ snapshot: null, isPreparingWorktree: false });
+  });
+
+  it("lets a retried setup replace a failure held after the tracker dropped it", () => {
+    const failed = { ...settledDone, phase: "failed" as const, sequence: 9 };
+    const retry = { ...base, sequence: 0 };
+    const held = holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, null);
+    expect(held?.snapshot).toBe(failed);
+    expect(holdWorktreeSetupSnapshot(held, retry)?.snapshot).toBe(retry);
+    expect(holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, retry)?.snapshot).toBe(
+      failed,
+    );
+    const missedDropRetry = {
+      ...base,
+      attemptId: "attempt-2",
+      startedAt: "2026-03-28T23:59:00.000Z",
+      sequence: 4,
+    };
+    expect(
+      holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, missedDropRetry)?.snapshot,
+    ).toBe(missedDropRetry);
+  });
+
+  it("drops a held running setup once the server confirms it has none", () => {
+    const expired = { ...base, sequence: 7 };
+    expect(holdWorktreeSetupSnapshot({ snapshot: expired, released: false }, null)).toBeNull();
+    expect(holdWorktreeSetupSnapshot(null, { ...base, sequence: 0 })?.snapshot.sequence).toBe(0);
   });
 });
 
@@ -1635,7 +1663,27 @@ describe("deriveThreadPendingBackgroundTasks", () => {
   const projection = (overrides: object) =>
     ({ ...base, ...overrides }) as unknown as ReturnType<typeof makeThreadProjectionFixture>;
 
-  it.each(["queued", "preparing", "running"])(
+  it("uses the server's full background roster when older subagent rows are outside loaded history", () => {
+    const pendingBackgroundTasks = [
+      { taskId: "older-child-1", kind: "subagent" },
+      { taskId: "older-child-2", kind: "subagent" },
+      { taskId: "recent-child", kind: "subagent" },
+      { taskId: "shell-1", kind: "command", awaited: true },
+    ] as const;
+    const detail = projection({
+      runs: [run(3, "completed")],
+      turnItems: [item(3, "subagent", "recent-child", "")],
+    });
+
+    expect(
+      deriveThreadPendingBackgroundTasks(detail, { pendingBackgroundTasks, runtime: null }),
+    ).toEqual(pendingBackgroundTasks);
+    expect(
+      deriveThreadPendingBackgroundTasks(detail, { pendingBackgroundTasks: [], runtime: null }),
+    ).toEqual([]);
+  });
+
+  it.each(["queued", "preparing", "running"] as const)(
     "keeps an earlier run's background shell while a %s follow-up run has a foreground command",
     (followUpStatus) => {
       expect(
@@ -1647,6 +1695,17 @@ describe("deriveThreadPendingBackgroundTasks", () => {
               item(2, "command_execution", "shell-2", "sleep 15"),
             ],
           }),
+          {
+            pendingBackgroundTasks: [],
+            runtime: {
+              status: followUpStatus,
+              activeRunId: followUpStatus === "queued" ? null : RunId.make("run-2"),
+              providerInstanceId: base.thread.providerInstanceId,
+              providerName: null,
+              lastError: null,
+              updatedAt: now,
+            },
+          },
         ),
       ).toEqual([{ taskId: "shell-1", description: "sleep 600", kind: "command" }]);
     },

@@ -67,7 +67,7 @@ const foldRequest = async (
       message:
         typeof error === "string"
           ? error
-          : m(msg("Fold command failed ({status}).", { status: response.status })),
+          : m(msg`Fold command failed (${{ status: response.status }}).`),
       status: response.status,
     });
   }

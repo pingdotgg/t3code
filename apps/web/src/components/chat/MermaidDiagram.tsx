@@ -249,7 +249,7 @@ export function MermaidDiagram({
       onRender: () => setRenderError(null),
       onError: (error) =>
         setRenderError(
-          error instanceof Error ? error.message : gt("The diagram could not be rendered."),
+          error instanceof Error ? error.message : gt`The diagram could not be rendered.`,
         ),
     });
     return () => mounted.destroy();
@@ -258,7 +258,7 @@ export function MermaidDiagram({
   if (load.status === "failed") {
     return (
       <DiagramError
-        message={gt("The diagram renderer failed to load.")}
+        message={gt`The diagram renderer failed to load.`}
         source={source}
         onRetry={() => {
           if (core.status === "failed") coreLoad = null;
@@ -278,7 +278,7 @@ export function MermaidDiagram({
       {renderError ? <DiagramError message={renderError} source={source} /> : null}
       <button
         type="button"
-        aria-label={gt("Expand diagram")}
+        aria-label={gt`Expand diagram`}
         hidden={renderError !== null}
         className="block w-full cursor-zoom-in rounded-md focus-visible:outline-2 focus-visible:outline-ring"
         onClick={(event) => {

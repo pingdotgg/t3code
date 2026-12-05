@@ -167,6 +167,23 @@ describe("mobile context clipboard imports", () => {
     expect(mocks.dispose).toHaveBeenCalledOnce();
   });
 
+  it("reuses an attachment the destination already sends instead of copying it", async () => {
+    mocks.download.mockRejectedValue(new Error("source disconnected"));
+    const result = await importComposerContextClipboard(
+      clipboard,
+      0,
+      new AbortController().signal,
+      0,
+      EnvironmentId.make("source"),
+      new Map(),
+      new Set([image.attachmentId]),
+    );
+    expect(mocks.download).not.toHaveBeenCalled();
+    expect(result?.failures).toEqual([]);
+    expect(result?.attachments).toEqual([]);
+    expect(result?.context.records[0]).toMatchObject({ attachmentId: image.attachmentId });
+  });
+
   it("keeps failed attachment references visibly unavailable without dropping text context", async () => {
     mocks.download.mockRejectedValue(new Error("source disconnected"));
     const result = await importComposerContextClipboard(clipboard, 0, new AbortController().signal);

@@ -270,7 +270,7 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
       draft: {
         draftId: draftKey,
         title: request.pullRequest
-          ? m(msg("PR #{number}", { number: request.pullRequest.number }))
+          ? m(msg`PR #${{ number: request.pullRequest.number }}`)
           : project.title,
       },
     }),
@@ -418,7 +418,7 @@ function resolveLink(linkSearch: string) {
     return;
   }
   Dialog.alert(
-    m(msg("You don't have {repository}", { repository: promptLinkRepositoryName(repository) })),
+    m(msg`You don't have ${{ repository: promptLinkRepositoryName(repository) }}`),
     undefined,
     [
       { text: m(msg("Cancel")), style: "cancel" },
@@ -426,7 +426,7 @@ function resolveLink(linkSearch: string) {
         ? [{ text: m(msg("Use without project")), onPress: () => void openScratchDraft(request) }]
         : []),
       {
-        text: m(msg("Clone", { $context: "verb, clones the repository" })),
+        text: m(msg({ context: "verb, clones the repository" })`Clone`),
         onPress: () => cloneRepository(repository, request),
       },
     ],

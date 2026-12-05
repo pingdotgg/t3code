@@ -79,7 +79,7 @@ export function SecretSourceSelect(props: {
   const known = value === null || sources.some((source) => source.id === value);
   const title =
     value === null
-      ? gt("Value", { $context: "secret source: a value typed in directly" })
+      ? gt({ context: "secret source: a value typed in directly" })`Value`
       : (sources.find((source) => source.id === value)?.label ?? value);
   return (
     <Select
@@ -94,7 +94,7 @@ export function SecretSourceSelect(props: {
       <SelectTrigger
         size="sm"
         className="w-auto min-w-0 shrink-0"
-        aria-label={gt("{label} source", { label: props.label })}
+        aria-label={gt`${{ label: props.label }} source`}
         title={title}
       >
         <SelectValue>
@@ -105,7 +105,7 @@ export function SecretSourceSelect(props: {
         <SelectItem value={STORED_VALUE}>
           <SourceLabel
             icon={TypeIcon}
-            label={gt("Value", { $context: "secret source: a value typed in directly" })}
+            label={gt({ context: "secret source: a value typed in directly" })`Value`}
           />
         </SelectItem>
         {sources.map((source) => (
@@ -156,7 +156,7 @@ function SecretCheckButton(props: {
     const response = await checkSecretSource({ environmentId, input: { source: secret } });
     const next: SecretCheck =
       response._tag !== "Success"
-        ? { status: "failed", detail: gt("Could not reach the server") }
+        ? { status: "failed", detail: gt`Could not reach the server` }
         : response.value._tag === "Resolved"
           ? { status: "resolved" }
           : { status: "failed", detail: response.value.detail };
@@ -165,13 +165,13 @@ function SecretCheckButton(props: {
 
   if (!supported) return null;
   const description = !canCheck
-    ? gt("You cannot check secrets on this environment")
+    ? gt`You cannot check secrets on this environment`
     : state === undefined
-      ? gt("Check that the secret resolves")
+      ? gt`Check that the secret resolves`
       : state.status === "checking"
-        ? gt("Checking the secret")
+        ? gt`Checking the secret`
         : state.status === "resolved"
-          ? gt("Secret resolved")
+          ? gt`Secret resolved`
           : state.detail;
   return (
     <SharedTooltipTrigger
@@ -185,9 +185,9 @@ function SecretCheckButton(props: {
             onClick={() => void run()}
             aria-label={
               state?.status === "failed"
-                ? gt("{label} failed: {detail}", { label: props.label, detail: state.detail })
+                ? gt`${{ label: props.label }} failed: ${{ detail: state.detail }}`
                 : state?.status === "resolved"
-                  ? gt("{label} resolved", { label: props.label })
+                  ? gt`${{ label: props.label }} resolved`
                   : props.label
             }
           >
@@ -244,7 +244,7 @@ export function SecretSourceInput({
   const reference = secret !== undefined && secret.provider === provider ? secret.reference : "";
   const providerSource = sources.find((source) => source.id === provider);
   const definition = providerSource && builtInSecretProviderDefinitions.find(providerSource.kind);
-  const label = input["aria-label"] ?? gt("Secret");
+  const label = input["aria-label"] ?? gt`Secret`;
   const source =
     sources.length === 0 && provider === null ? null : (
       <SecretSourceSelect
@@ -301,7 +301,7 @@ export function SecretSourceInput({
             autoComplete="off"
             placeholder={definition?.referencePlaceholder}
             spellCheck={false}
-            aria-label={gt("{label} reference", { label })}
+            aria-label={gt`${{ label }} reference`}
             aria-invalid={rejectedReference !== null}
           />
           {environmentId !== undefined &&
@@ -311,7 +311,7 @@ export function SecretSourceInput({
             <SecretCheckButton
               environmentId={environmentId}
               secret={secret}
-              label={gt("Check {label}", { label })}
+              label={gt`Check ${{ label }}`}
               disabled={input.disabled}
             />
           ) : null}
@@ -320,7 +320,7 @@ export function SecretSourceInput({
           <p className="text-2xs text-destructive">
             {definition
               ? invalidSecretReferenceText(definition.invalidReferenceMessage, messages)
-              : gt("Enter a valid secret reference.")}
+              : gt`Enter a valid secret reference.`}
           </p>
         ) : null}
       </div>

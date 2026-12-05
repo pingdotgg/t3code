@@ -131,8 +131,8 @@ function PendingLinkRequest(props: {
       <div className="flex min-w-0 flex-col gap-1">
         <p className="text-sm font-medium text-foreground">
           {item.url === undefined
-            ? gt("Link a machine to this environment")
-            : gt("Link {target} to this environment", { target })}
+            ? gt`Link a machine to this environment`
+            : gt`Link ${{ target }} to this environment`}
         </p>
         {item.reason.trim() ? <p className="text-sm text-muted-foreground">{item.reason}</p> : null}
       </div>
@@ -153,7 +153,7 @@ function PendingLinkRequest(props: {
             <T>Decline</T>
           </Button>
           <Button type="button" size="xs" disabled={declining} onClick={() => setOpen(true)}>
-            {picksMachine(item) ? gt("Choose machine…") : gt("Review link…")}
+            {picksMachine(item) ? gt`Choose machine…` : gt`Review link…`}
           </Button>
         </div>
       ) : (
@@ -321,18 +321,14 @@ function LinkRequestDialog(props: {
     >
       <WizardPopup>
         <WizardHeader
-          title={
-            pickMachine || unnamed ? gt("Link a machine") : gt("Link {targetName}", { targetName })
-          }
-          description={gt(
-            "Agents here can then launch, message and wait on threads there. Revoke it in that machine's Sharing & access.",
-          )}
+          title={pickMachine || unnamed ? gt`Link a machine` : gt`Link ${{ targetName }}`}
+          description={gt`Agents here can then launch, message and wait on threads there. Revoke it in that machine's Sharing & access.`}
         >
           {steps.length > 1 && !useExisting ? (
             <WizardSteps
               steps={[
-                gt("Machine", { $context: "wizard step title" }),
-                gt("Access", { $context: "wizard step title" }),
+                gt({ context: "wizard step title" })`Machine`,
+                gt({ context: "wizard step title" })`Access`,
               ]}
               currentStep={steps.indexOf(current)}
               summaries={[target.kind === "none" ? null : targetName, null]}
@@ -416,7 +412,7 @@ function LinkRequestDialog(props: {
                         <Input
                           value={pairingCode}
                           onChange={(event) => setPairingCode(event.target.value)}
-                          placeholder={gt("Paste the code")}
+                          placeholder={gt`Paste the code`}
                           disabled={busy}
                           autoComplete="one-time-code"
                           nativeInput
@@ -481,12 +477,12 @@ function LinkRequestDialog(props: {
             disabled={busy || (finishesHere ? !ready : !machineReady)}
           >
             {busy
-              ? gt("Linking…")
+              ? gt`Linking…`
               : useExisting
-                ? gt("Use this link")
+                ? gt`Use this link`
                 : finishesHere
-                  ? gt("Link", { $context: "verb, button that links two machines" })
-                  : gt("Continue")}
+                  ? gt({ context: "verb, button that links two machines" })`Link`
+                  : gt`Continue`}
           </Button>
         </WizardFooter>
       </WizardPopup>
@@ -506,7 +502,7 @@ function MachinePicker(props: {
   return (
     <div className="space-y-2">
       <span id={labelId} className="block text-xs font-medium">
-        {gt("Machine", { $context: "label for a list of machines to choose from" })}
+        {gt({ context: "label for a list of machines to choose from" })`Machine`}
       </span>
       <RadioGroup
         aria-labelledby={labelId}

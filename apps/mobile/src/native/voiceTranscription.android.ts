@@ -1,6 +1,6 @@
 import { requireOptionalNativeModule } from "expo";
 import type { RecorderState, RecordingStatus } from "expo-audio";
-import { msg } from "gt-react-native";
+import { msg, type Msg } from "gt-react-native";
 import { Platform } from "react-native";
 import type { NativeVoiceRecorder } from "../features/voice-input/lazyVoiceRecorder";
 import { m } from "../i18n/messages";
@@ -24,16 +24,13 @@ type GoogleTranscriptionModule = {
 
 const native = requireOptionalNativeModule<GoogleTranscriptionModule>("T3VoiceTranscription");
 
-const nativeErrorMessages: Readonly<Record<string, string>> = {
+const nativeErrorMessages: Readonly<Record<string, string | Msg>> = {
   unavailable: msg("On-device voice transcription is not available for this device language."),
   storage: msg("Not enough storage for on-device dictation. Free device storage and retry."),
   quota: msg("On-device speech quota reached. Let the device rest or charge it, then retry."),
   "no-speech": msg("No speech was detected. Speak again and retry dictation."),
   busy: msg("On-device speech is busy. Wait for it to finish, then retry dictation."),
-  "needs-update": msg(
-    "Update {platform} and its on-device speech services, then retry dictation.",
-    { platform: "Android" },
-  ),
+  "needs-update": msg`Update ${{ platform: "Android" }} and its on-device speech services, then retry dictation.`,
   "download-failed": msg("Speech model download failed. Check your network connection and retry."),
   "audio-overflow": msg(
     "The speech engine could not process the complete recording. No text was added. Retry dictation.",
@@ -106,10 +103,7 @@ async function runOperation<T>(
         m(typeof code === "string" ? nativeErrorMessages[code] : undefined) ??
         (fallbackCode === "preparation-failed"
           ? m(
-              msg(
-                "Voice transcription could not prepare this language. Check {service} and try again.",
-                { service: "Google speech services" },
-              ),
+              msg`Voice transcription could not prepare this language. Check ${{ service: "Google speech services" }} and try again.`,
             )
           : m(msg("Voice transcription failed."))),
       cause: error,

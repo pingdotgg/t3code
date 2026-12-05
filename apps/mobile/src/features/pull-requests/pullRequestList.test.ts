@@ -22,6 +22,7 @@ import {
   pullRequestListFacets,
   pullRequestListHead,
   pullRequestListInput,
+  readPullRequestStat,
   scopedPullRequestListKey,
   shownPullRequestListPages,
   pullRequestListRowsAreEqual,
@@ -245,6 +246,39 @@ describe("all-environment PR list", () => {
       [1, mbp],
     ]);
   });
+  it("finds a Forgejo title whose accents use combining marks", () => {
+    const host = "codeberg.org";
+    const forgejo = {
+      ...page([
+        entry(1, {
+          provider: SourceControlProviderKind.make("forgejo"),
+          host,
+          title: "cafe\u0301 menu",
+        }),
+      ]),
+      providers: [
+        {
+          host,
+          kind: SourceControlProviderKind.make("forgejo"),
+          searchesOnHost: false,
+          projectCount: 1,
+          configured: true,
+          detail: null,
+        },
+      ],
+    };
+    const merged = mergeEnvironmentPullRequestPages([
+      { environmentId: cups, pages: pullRequestListHead(null, forgejo) },
+    ]);
+    const rows = filterPullRequestList(
+      merged.entries,
+      DEFAULT_PR_LIST_CONTROLS,
+      merged.viewers,
+      "caf\u00e9",
+      merged.localSearchHosts,
+    );
+    expect(rows.map((row) => row.number)).toEqual([1]);
+  });
   it("scopes a project to its owning environment even if another has the same project id", () => {
     const merged = mergeEnvironmentPullRequestPages([
       { environmentId: cups, pages: pullRequestListHead(null, page([entry(1)])) },
@@ -385,6 +419,20 @@ describe("withoutScratchProjectScope", () => {
 });
 
 describe("pullRequestLabelColors", () => {
+  it("keeps own colors for labels named constructor or __proto__", () => {
+    const colors = pullRequestLabelColors([
+      { name: "constructor", color: "ff0000" },
+      { name: "__proto__", color: "00ff00" },
+      { name: "normal", color: "112233" },
+      { name: "CONSTRUCTOR", color: "000000" },
+      { name: "__PROTO__", color: "000000" },
+    ]);
+    expect(Object.keys(colors)).toEqual(["constructor", "__proto__", "normal"]);
+    expect(colors.constructor).toBe("#ff0000");
+    expect(colors.__proto__).toBe("#00ff00");
+    expect(colors.normal).toBe("#112233");
+  });
+
   it("keeps the first usable color each label name carries", () => {
     expect(
       pullRequestLabelColors([
@@ -441,6 +489,28 @@ describe("pullRequestFilterChoices", () => {
     });
     expect(rows).toHaveLength(100);
     expect(rows[50]).toBe("label-from-host");
+  });
+
+  it("matches loaded values when the search types accents as combining marks", () => {
+    expect(
+      pullRequestFilterChoices({
+        selected: [],
+        suggestions: ["am\u00e9lioration", "bug"],
+        hosted: [],
+        query: "ame\u0301lioration",
+      }),
+    ).toEqual(["am\u00e9lioration"]);
+  });
+
+  it("keeps matching a decomposed loaded value by the letters before its combining mark", () => {
+    expect(
+      pullRequestFilterChoices({
+        selected: [],
+        suggestions: ["cafe\u0301"],
+        hosted: [],
+        query: "cafe",
+      }),
+    ).toEqual(["cafe\u0301"]);
   });
 });
 
@@ -526,6 +596,36 @@ describe("shown PR diff stats", () => {
     ]);
     expect(filled[1]).toBe(rows[1]);
   });
+
+  it("keeps diff stats separate across hosts and falls back to hostless stats", () => {
+    const dev = EnvironmentId.make("dev");
+    const projectId = ProjectId.make("p1");
+    const base = { projectId, repository: "acme/web" };
+    const githubRow = { ...entry(7, { ...base, host: "github.com" }), environmentId: dev };
+    const gitlabRow = { ...entry(7, { ...base, host: "gitlab.com" }), environmentId: dev };
+    const filled = withShownPullRequestStats(
+      [githubRow, gitlabRow],
+      [
+        {
+          environmentId: dev,
+          stats: [
+            { ...base, host: "github.com", number: 7, additions: 5, deletions: 1 },
+            { ...base, host: "gitlab.com", number: 7, additions: 40, deletions: 9 },
+          ],
+        },
+      ],
+    );
+    expect(filled.map(({ host, additions, deletions }) => [host, additions, deletions])).toEqual([
+      ["github.com", 5, 1],
+      ["gitlab.com", 40, 9],
+    ]);
+
+    const legacy = withShownPullRequestStats(
+      [githubRow],
+      [{ environmentId: dev, stats: [{ ...base, number: 7, additions: 3, deletions: 2 }] }],
+    );
+    expect(legacy.map(({ additions, deletions }) => [additions, deletions])).toEqual([[3, 2]]);
+  });
 });
 
 describe("cached PR diff stats", () => {
@@ -559,5 +659,51 @@ describe("cached PR diff stats", () => {
     ]);
     expect([...pushed.cache.stats.values()]).toEqual([stat(2, 7)]);
     expect(pushed.refresh).toEqual([query]);
+  });
+
+  it("keeps cached stats and invalidation separate across hosts", () => {
+    const projectId = ProjectId.make("p1");
+    const base = { projectId, repository: "acme/web" };
+    const githubEntry = entry(7, { ...base, host: "github.com" });
+    const gitlabEntry = entry(7, { ...base, host: "gitlab.com" });
+    const sharedQuery = {
+      refs: [
+        { ...base, host: "github.com", number: 7 },
+        { ...base, host: "gitlab.com", number: 7 },
+      ],
+    };
+    const githubStat = { ...base, host: "github.com", number: 7, additions: 5, deletions: 1 };
+    const gitlabStat = { ...base, host: "gitlab.com", number: 7, additions: 40, deletions: 9 };
+    const legacyStat = { ...base, number: 7, additions: 3, deletions: 2 };
+
+    const listed = withListedPullRequests(EMPTY_PULL_REQUEST_STATS_CACHE, [
+      githubEntry,
+      gitlabEntry,
+    ]);
+    const answered = withAnsweredPullRequestStats(listed.cache, sharedQuery, [
+      githubStat,
+      gitlabStat,
+    ]);
+    expect([...answered.stats.values()]).toEqual([githubStat, gitlabStat]);
+    expect(readPullRequestStat(answered.stats, githubEntry)).toEqual(githubStat);
+    expect(readPullRequestStat(answered.stats, gitlabEntry)).toEqual(gitlabStat);
+
+    const withLegacy = withAnsweredPullRequestStats(EMPTY_PULL_REQUEST_STATS_CACHE, sharedQuery, [
+      legacyStat,
+    ]);
+    expect(readPullRequestStat(withLegacy.stats, githubEntry)).toEqual(legacyStat);
+    expect(
+      readPullRequestStat(
+        withAnsweredPullRequestStats(withLegacy, sharedQuery, [githubStat]).stats,
+        githubEntry,
+      ),
+    ).toEqual(githubStat);
+
+    const pushed = withListedPullRequests(answered, [
+      { ...githubEntry, updatedAt: "2026-10-20T00:00:00Z" },
+      gitlabEntry,
+    ]);
+    expect([...pushed.cache.stats.values()]).toEqual([gitlabStat]);
+    expect(pushed.refresh).toEqual([sharedQuery]);
   });
 });

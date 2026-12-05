@@ -160,7 +160,14 @@ export const definition = defineSourceControl({
     const args = CHECKOUT_COMMAND.exec(input)?.[1];
     return args ? checkoutCommandId(args) : null;
   },
-  isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
+  // A project or repository named with spaces is pasted as written; its URL encodes them.
+  isChangeRequestReference: (url) => {
+    try {
+      return CHANGE_REQUEST_REFERENCE.test(new URL(url).href);
+    } catch {
+      return false;
+    }
+  },
   checkoutChangeRequestHost: () => null,
   recognizeRemote: ({ host, hostname }) =>
     isAzureHostname(hostname)

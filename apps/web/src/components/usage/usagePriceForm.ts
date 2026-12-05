@@ -2,7 +2,11 @@ import { msg } from "gt-react";
 import type { UsageModelPriceOverride } from "@t3tools/contracts";
 
 export const USAGE_PRICE_FIELDS = [
-  { key: "inputCostPerMillionTokens", label: msg("Input"), optional: false },
+  {
+    key: "inputCostPerMillionTokens",
+    label: msg({ context: "input tokens" })`Input`,
+    optional: false,
+  },
   { key: "outputCostPerMillionTokens", label: msg("Output"), optional: false },
   { key: "cacheReadCostPerMillionTokens", label: msg("Cache read"), optional: true },
   { key: "cacheWriteCostPerMillionTokens", label: msg("Cache write"), optional: true },
@@ -49,6 +53,7 @@ export function parseUsagePriceForm(
     if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
     const value = Number(raw);
     if (!Number.isFinite(value) || value < 0) return null;
+    if (value === 0 && /[1-9]/.test(raw.split(/e/i)[0] ?? "")) return null;
     rates[field.key] = value;
   }
   if (

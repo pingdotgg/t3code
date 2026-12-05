@@ -1,15 +1,22 @@
+import { PullRequestReviewThread } from "@t3tools/contracts";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildReviewThreads,
   decodeCommentsJson,
   decodeCommitsJson,
   decodePullRequestJson,
   decodePullRequestPageJson,
   decodeRepositoryPermissionJson,
   decodeStatusesJson,
+  decodeViewerAccountJson,
   decodeViewerJson,
 } from "./bitbucketPullRequestJson.ts";
+
+const encodeReviewThread = Schema.encodeSync(PullRequestReviewThread);
+const decodeReviewThread = Schema.decodeUnknownSync(PullRequestReviewThread);
 
 function pullRequest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -150,6 +157,14 @@ describe("decodeViewerJson", () => {
 
     expect(expectSuccess(decoded)).toBe("Release Bot");
   });
+
+  it("identifies the account by account_id or UUID, never the shared nickname", () => {
+    const account = (body: object) => expectSuccess(decodeViewerAccountJson(JSON.stringify(body)));
+
+    expect(account({ nickname: "bilal", account_id: "557058:a", uuid: "{a}" })).toBe("557058:a");
+    expect(account({ nickname: "bilal", uuid: "{b}" })).toBe("{b}");
+    expect(account({ nickname: "bilal" })).toBeNull();
+  });
 });
 
 describe("decodeCommentsJson", () => {
@@ -207,6 +222,26 @@ describe("decodeCommentsJson", () => {
     );
 
     expect(decoded.comments[0]).toMatchObject({ kind: "review-comment", path: "src/app.ts" });
+  });
+
+  it("keeps a filename's leading and trailing spaces through the timeline and thread wire", () => {
+    const decoded = expectSuccess(
+      decodeCommentsJson(
+        page([
+          {
+            id: 1,
+            created_on: "2026-01-01T00:00:00Z",
+            content: { raw: "check this" },
+            inline: { path: " test.ts ", to: 2 },
+          },
+        ]),
+      ),
+    );
+    expect(decoded.comments[0]).toMatchObject({ kind: "review-comment", path: " test.ts " });
+
+    const [thread] = buildReviewThreads(decoded.entries);
+    expect(thread).toMatchObject({ path: " test.ts ", line: 2, side: "right" });
+    expect(decodeReviewThread(encodeReviewThread(thread!)).path).toBe(" test.ts ");
   });
 });
 

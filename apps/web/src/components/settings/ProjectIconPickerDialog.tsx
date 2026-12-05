@@ -125,7 +125,7 @@ function ProjectIconPickerBody({
       </DialogHeader>
       <DialogPanel className="flex min-h-0 flex-col">
         <ToggleGroup
-          aria-label={gt("Icon type")}
+          aria-label={gt`Icon type`}
           variant="segmented"
           value={[mode]}
           onValueChange={(next) => {
@@ -149,7 +149,7 @@ function ProjectIconPickerBody({
             <div className="mb-2 text-xs font-medium text-muted-foreground">
               <T>Color</T>
             </div>
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt("Icon color")}>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt`Icon color`}>
               {PROJECT_ICON_COLORS.map((option) => (
                 <button
                   key={option.value}
@@ -176,8 +176,8 @@ function ProjectIconPickerBody({
               type="text"
               role="searchbox"
               value={query}
-              aria-label={gt("Search Lucide icons")}
-              placeholder={gt("Search all Lucide icons")}
+              aria-label={gt`Search Lucide icons`}
+              placeholder={gt`Search all Lucide icons`}
               onChange={(event) => setQuery(event.currentTarget.value)}
               onKeyDown={(event) => {
                 if (
@@ -273,8 +273,8 @@ function ProjectIconPickerBody({
               </div>
               <Input
                 value={customEmoji}
-                aria-label={gt("Custom emoji")}
-                placeholder={gt("Paste an emoji")}
+                aria-label={gt`Custom emoji`}
+                placeholder={gt`Paste an emoji`}
                 onChange={(event) => {
                   const value = event.currentTarget.value;
                   setCustomEmoji(value);

@@ -347,6 +347,9 @@ describe("server browser element refs", () => {
       'The click may have happened and removed its target or navigated; check the page before retrying. No element matches ".definitely-no-such-t3-target" after the timeout; take a fresh snapshot and use its locator.',
     );
     expect(absent.cause).toMatchObject({ name: "TimeoutError" });
+    const longEmoji = await failure(`text=x${"🎉".repeat(150)}`);
+    expect(longEmoji.message).toContain(`${"🎉".repeat(96)}...`);
+    expect(longEmoji.message.isWellFormed()).toBe(true);
     const hidden = await failure("button");
     expect(hidden.tag).toBe("PreviewAutomationTimeoutError");
     expect(hidden.message).toBe(
@@ -1109,5 +1112,61 @@ describe("server browser net errors", () => {
     ["net::ERR_TLS13_DOWNGRADE_DETECTED", "ERR_TLS13_DOWNGRADE_DETECTED", -2],
   ])("reads the whole error name from %j", (errorText, description, code) => {
     expect(ServerBrowserPage.parseNetError(errorText)).toEqual({ description, code });
+  });
+});
+
+describe("server browser recording encoder", () => {
+  it("keeps the chunks under the attachment limit when a recording outgrows it", async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.evaluate(() => {
+        type Handler = ((event: { data: { size: number } }) => void) | null;
+        class StubRecorder {
+          static isTypeSupported = () => true;
+          state = "inactive";
+          mimeType = "video/webm";
+          onstart: (() => void) | null = null;
+          onstop: (() => void) | null = null;
+          ondataavailable: Handler = null;
+          readonly stream: unknown;
+          constructor(stream: unknown) {
+            this.stream = stream;
+            (globalThis as unknown as { stub: StubRecorder }).stub = this;
+          }
+          start() {
+            this.state = "recording";
+            queueMicrotask(() => this.onstart?.());
+          }
+          stop() {
+            this.state = "inactive";
+            this.ondataavailable?.({ data: { size: 1 } });
+            queueMicrotask(() => this.onstop?.());
+          }
+        }
+        (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = StubRecorder;
+      });
+      await page.evaluate(ServerBrowserPage.recordingEncoderScript(30));
+      await page.evaluate(`(() => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 8;
+        canvas.height = 8;
+        return __t3Recorder.frame(canvas.toDataURL("image/jpeg").split(",")[1], 8);
+      })()`);
+
+      const result = await page.evaluate(async () => {
+        const MiB = 1024 * 1024;
+        const { stub, __t3Recorder } = globalThis as unknown as {
+          stub: { ondataavailable: (event: { data: { size: number } }) => void };
+          __t3Recorder: { stop: () => Promise<unknown> };
+        };
+        for (const size of [20 * MiB, 20 * MiB, 20 * MiB]) stub.ondataavailable({ data: { size } });
+        return __t3Recorder.stop();
+      });
+
+      expect(result).toEqual({ mimeType: "video/webm", count: 2, bytes: 40 * 1024 * 1024 });
+    } finally {
+      await browser.close();
+    }
   });
 });

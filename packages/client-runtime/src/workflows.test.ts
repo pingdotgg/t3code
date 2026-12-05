@@ -723,15 +723,20 @@ describe("workflow references", () => {
 
 describe("workflowStepTime", () => {
   it("keeps one shape down the column", () => {
-    expect(workflowStepTime(9)).toBe("0.1s");
-    expect(workflowStepTime(342)).toBe("0.3s");
-    expect(workflowStepTime(9_700)).toBe("9.7s");
-    expect(workflowStepTime(9_949)).toBe("9.9s");
-    expect(workflowStepTime(9_950)).toBe("10s");
-    expect(workflowStepTime(4_000)).toBe("4s");
-    expect(workflowStepTime(12_400)).toBe("12s");
-    expect(workflowStepTime(59_499)).toBe("59s");
-    expect(workflowStepTime(59_500)).toBe("1m 0s");
+    expect(workflowStepTime(9, undefined, "en-US")).toBe("0.1s");
+    expect(workflowStepTime(342, undefined, "en-US")).toBe("0.3s");
+    expect(workflowStepTime(1_450, undefined, "en-US")).toBe("1.4s");
+    expect(workflowStepTime(9_700, undefined, "en-US")).toBe("9.7s");
+    expect(workflowStepTime(9_949, undefined, "en-US")).toBe("9.9s");
+    expect(workflowStepTime(9_950, undefined, "en-US")).toBe("10s");
+    expect(workflowStepTime(4_000, undefined, "en-US")).toBe("4s");
+    expect(workflowStepTime(12_400, undefined, "en-US")).toBe("12s");
+    expect(workflowStepTime(59_499, undefined, "en-US")).toBe("59s");
+    expect(workflowStepTime(59_500, undefined, "en-US")).toBe("1m 0s");
+  });
+
+  it("uses the app language's decimal separator", () => {
+    expect(workflowStepTime(1_500, undefined, "de")).toBe("1,5s");
   });
 });
 
@@ -760,6 +765,27 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("#4512 is merged.\nTests pass.")).toBe("#4512 is merged.");
     expect(workflowOneLine("> ## Summary\n\nAll good.")).toBe("All good.");
     expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
+  });
+
+  it("keeps glob asterisks literal and still strips emphasis", () => {
+    for (const [text, line] of [
+      [
+        "Updated src/**/*.ts and src/*/test/*.ts files.",
+        "Updated src/**/*.ts and src/*/test/*.ts files.",
+      ],
+      ["Lint **/*.ts and **/*.tsx now.", "Lint **/*.ts and **/*.tsx now."],
+      ["Match *.ts,*.tsx and *this*.", "Match *.ts,*.tsx and this."],
+      ["Updated *.ts and *important* files.", "Updated *.ts and important files."],
+      ["Renamed a*.ts and src\\*.{ts,tsx} here.", "Renamed a*.ts and src\\*.{ts,tsx} here."],
+      ["*Moved src/*.ts files* today.", "Moved src/*.ts files today."],
+      ["The build is un*break*able and foo*bar* too.", "The build is unbreakable and foobar too."],
+      ["Passed **12**/12 tests in **README**.md.", "Passed 12/12 tests in README.md."],
+      ["***important*** and **.env** changed.", "important and .env changed."],
+      ["已修复**登录问题**。", "已修复登录问题。"],
+      ["Passed **3** of **4** and *a* *b* here.", "Passed 3 of 4 and a b here."],
+    ]) {
+      expect(workflowOneLine(text!)).toBe(line);
+    }
   });
 
   it("keeps underscores inside identifiers, paths and code", () => {

@@ -97,7 +97,7 @@ export function RenderFailureView(
   },
 ) {
   const gt = useGT();
-  const title = props.title ?? gt("This screen couldn't be displayed");
+  const title = props.title ?? gt`This screen couldn't be displayed`;
   return (
     <ScrollView
       className="flex-1 bg-screen"
@@ -116,9 +116,9 @@ export function RenderFailureView(
         {errorDetailsPreview(props.details)}
       </Text>
       <View className="w-full max-w-xs gap-2">
-        <Button label={gt("Try again")} onPress={props.retry} tone="primary" fullWidth />
+        <Button label={gt`Try again`} onPress={props.retry} tone="primary" fullWidth />
         <Button
-          label={gt("Copy details")}
+          label={gt`Copy details`}
           onPress={() => copyTextWithHaptic(props.details, { target: "error details" })}
           fullWidth
         />

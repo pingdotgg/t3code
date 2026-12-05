@@ -333,6 +333,38 @@ it.effect(
     }),
 );
 
+it.effect("a restarted turn there gives the result of the turn that continued it", () =>
+  Effect.gen(function* () {
+    const there = peer({
+      t3_thread_wait: [
+        { ...waited, runId: "turn-2", status: "completed", timedOut: false, output: { pr: 7 } },
+      ],
+      t3_thread_read: [
+        {
+          recentRuns: [
+            { runId: "turn-2", status: "completed" },
+            { runId: "turn-1", status: "interrupted" },
+          ],
+          items: [],
+        },
+        page([assistant(3, "turn-2", "Done, pushed.")]),
+      ],
+    });
+    const result = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+      ),
+      there.layer,
+    );
+    assert.deepStrictEqual(result, {
+      ending: "completed",
+      detail: "",
+      reply: "Done, pushed.",
+      output: { pr: 7 },
+    });
+  }),
+);
+
 it.effect("a turn someone stopped there is stopped, and a refused link fails at once", () =>
   Effect.gen(function* () {
     const stopped = peer({
@@ -426,5 +458,31 @@ it.effect("a thread that stays quiet gives the turn back without a result", () =
       there.layer,
     ).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
     assert.deepStrictEqual(result, { ending: "completed", detail: "", reply: "" });
+  }),
+);
+
+it.effect("a cancellation stop asks once and distinguishes missing turns from link failures", () =>
+  Effect.gen(function* () {
+    const cases = [
+      { code: "thread_not_found", ended: true, final: true },
+      { code: "run_not_found", ended: true, final: true },
+      { code: "capability_denied", ended: false, final: true },
+      { code: "invalid_request", ended: false, final: true },
+      { code: "orchestration_error", ended: false, final: false },
+    ] as const;
+    for (const { code, ended, final } of cases) {
+      const there = peer({
+        t3_thread_interrupt: [new OrchestratorMcpFailure({ code, message: code })],
+      });
+      const stop = Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.interrupt("thread-1", "env-b", "turn-1", { once: true }),
+      ).pipe(Effect.provide(there.layer));
+      if (ended) {
+        assert.strictEqual(yield* stop, "ended");
+      } else {
+        assert.strictEqual((yield* Effect.flip(stop)).final, final);
+      }
+      assert.lengthOf(there.calls, 1);
+    }
   }),
 );

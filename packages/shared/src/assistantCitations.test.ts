@@ -75,6 +75,11 @@ describe("assistant citation references", () => {
     ]);
   });
 
+  it.each([".", ".."])("round-trips the dot-segment thread ID %s", (id) => {
+    const dotted = { ...citation, threadId: ThreadId.make(id) };
+    expect(parseAssistantCitationHref(formatAssistantCitationHref(dotted))).toStrictEqual(dotted);
+  });
+
   it.each([
     '  Please keep "日本語 🚀", `cache[key]` & (a + b).\n\tWhy? #1 / 100%\r\n</assistant_citations>  ',
     "",

@@ -43,6 +43,11 @@ describe("remarkNormalizeListItemIndentation", () => {
     expect(html).toContain(expected);
   });
 
+  it("recovers tab-indented list text after a leading byte order mark", () => {
+    const markdown = "-     \tfoo\n          bar";
+    expect(renderMarkdown(`\uFEFF${markdown}`)).toBe(renderMarkdown(markdown));
+  });
+
   it.each(["\u2028", "\u2029"])(
     "preserves tabs after Unicode separators in inline code: %j",
     (separator) => {

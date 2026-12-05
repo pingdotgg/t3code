@@ -166,6 +166,7 @@ export const ResourceMonitorProcessSample = Schema.Struct({
   runTimeMs: NonNegativeInt,
   name: Schema.String,
   command: Schema.String,
+  electronRole: Schema.optionalKey(Schema.Literals(["renderer", "gpu"])),
   status: Schema.String,
   cpuPercent: Schema.Number,
   cpuTimeMs: NonNegativeInt,

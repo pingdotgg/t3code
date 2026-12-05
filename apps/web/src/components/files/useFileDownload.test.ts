@@ -12,10 +12,12 @@ const state = vi.hoisted(() => ({
   download: vi.fn(async () => {}),
 }));
 
-vi.mock("gt-react", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("gt-react")>()),
-  useGT: () => (text: string) => text,
-}));
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  // GT's testing entry renders the English source with no provider and no React.
+  const sourceGT = await (await import("gt-react/testing")).getGT();
+  return { ...gt, useGT: () => sourceGT };
+});
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => state.canRead,

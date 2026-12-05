@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -9,7 +10,9 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Terminal from "effect/Terminal";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -134,6 +137,49 @@ const provideRefreshManager = (
       Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env: TEST_ENV }))),
     ),
   );
+
+it.effect("preserves the loopback authorization timeout", () =>
+  Effect.gen(function* () {
+    const ready = yield* Deferred.make<void>();
+    const terminalInput = yield* Queue.unbounded<Terminal.UserInput, Cause.Done>();
+    const manager = yield* CliTokenManager.make.pipe(
+      Effect.provideService(
+        Terminal.Terminal,
+        Terminal.make({
+          columns: Effect.succeed(80),
+          rows: Effect.succeed(24),
+          size: Queue.unbounded<Terminal.Size, Cause.Done>(),
+          readInput: Deferred.succeed(ready, undefined).pipe(Effect.as(terminalInput)),
+          readLine: Effect.never,
+          display: () => Effect.void,
+        }),
+      ),
+    );
+    const authorization = yield* manager.get.pipe(Effect.flip, Effect.forkChild);
+    const error = yield* Effect.raceFirst(
+      Fiber.join(authorization),
+      Deferred.await(ready).pipe(
+        Effect.andThen(TestClock.adjust(Duration.minutes(11))),
+        Effect.andThen(Fiber.join(authorization)),
+      ),
+    );
+    assert.strictEqual(error._tag, "CloudCliAuthorizationTimeoutError");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ServerSecretStore.ServerSecretStore)({ get: () => Effect.succeedNone }),
+        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("Unexpected OAuth request")),
+        ),
+      ),
+    ),
+    provideTestEnv,
+  ),
+);
 
 it.effect(
   "persists rotated credentials under the lock despite shutdown, while queued callers can cancel",

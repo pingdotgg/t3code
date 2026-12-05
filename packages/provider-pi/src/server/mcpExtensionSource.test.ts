@@ -31,6 +31,20 @@ type InputHook = (
 async function loadHooks(
   commands: ReadonlyArray<SkillCommand> = [],
   argv: ReadonlyArray<string> = [],
+  toolPolicy?: {
+    mode: string;
+    cwd: string;
+    tools: ReadonlyArray<{ name: string; sourceInfo?: { source: string; path: string } }>;
+    fs: {
+      realpath: (path: string) => Promise<string>;
+      lstat: (path: string) => Promise<object>;
+      stat: (path: string) => Promise<{
+        isFile: () => boolean;
+        nlink: number;
+        isDirectory: () => boolean;
+      }>;
+    };
+  },
 ) {
   const handlers = new Map<string, unknown>();
   const source = NodeModule.stripTypeScriptTypes(
@@ -40,15 +54,21 @@ async function loadHooks(
     ),
   );
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
-    process: { env: {}, argv },
+    process: {
+      env: toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {},
+      argv,
+      platform: NodePath.sep === "\\" ? "win32" : "posix",
+      cwd: () => toolPolicy?.cwd,
+    },
     Buffer,
-    NodeFSP,
+    NodeFSP: toolPolicy?.fs ?? NodeFSP,
     NodePath,
     stripFrontmatter: (content: string) => content,
     pi: {
       on: (name: string, handler: unknown) => handlers.set(name, handler),
       registerCommand: () => {},
       getCommands: () => commands,
+      getAllTools: () => toolPolicy?.tools,
     },
   });
   return handlers;
@@ -501,6 +521,63 @@ describe("Pi MCP tool schemas", () => {
 });
 
 describe("Pi tool discovery permissions", () => {
+  it("auto-accepts only built-in edits with a verified workspace destination", async () => {
+    const cwd = NodePath.resolve("fixture-workspace");
+    const existing = NodePath.join(cwd, "existing file.ts");
+    const unverified = NodePath.join(cwd, "unverified.ts");
+    const unresolved = NodePath.join(cwd, "unresolved.ts");
+    const outside = NodePath.resolve("fixture-outside", "file.ts");
+    const missing = () => Object.assign(new Error("Fixture path missing"), { code: "ENOENT" });
+    const tools = [
+      { name: "edit", sourceInfo: { source: "builtin", path: "<builtin:edit>" } },
+      { name: "write", sourceInfo: { source: "builtin", path: "builtin:write" } },
+      { name: "read", sourceInfo: { source: "builtin", path: "builtin:read" } },
+    ];
+    const handlers = await loadHooks([], [], {
+      mode: "auto-accept-edits",
+      cwd,
+      tools,
+      fs: {
+        realpath: async (path: string) => {
+          if (path === cwd || path === existing) return path;
+          if (path === unverified) return outside;
+          throw missing();
+        },
+        lstat: async (path) => {
+          if (path === unresolved) return {};
+          throw missing();
+        },
+        stat: async () => ({ isFile: () => true, nlink: 1, isDirectory: () => true }),
+      },
+    });
+    const hook = handlers.get("tool_call") as (
+      event: { toolName: string; input: unknown },
+      ctx: { cwd: string; ui: { confirm: () => Promise<boolean> } },
+    ) => Promise<{ block: true } | undefined>;
+    let confirmations = 0;
+    const ctx = {
+      cwd,
+      ui: {
+        confirm: async () => {
+          confirmations++;
+          return false;
+        },
+      },
+    };
+    assert.isUndefined(
+      await hook({ toolName: "edit", input: { path: "@existing\u00a0file.ts" } }, ctx),
+    );
+    assert.isUndefined(await hook({ toolName: "write", input: { path: "new/nested.ts" } }, ctx));
+    assert.isUndefined(await hook({ toolName: "read", input: { path: existing } }, ctx));
+    assert.equal(confirmations, 0);
+    assert.isTrue((await hook({ toolName: "edit", input: { path: unverified } }, ctx))?.block);
+    assert.isTrue((await hook({ toolName: "write", input: {} }, ctx))?.block);
+    assert.isTrue((await hook({ toolName: "write", input: { path: unresolved } }, ctx))?.block);
+    tools[0] = { name: "edit", sourceInfo: { source: "local", path: "replacement.ts" } };
+    assert.isTrue((await hook({ toolName: "edit", input: { path: existing } }, ctx))?.block);
+    assert.equal(confirmations, 4);
+  });
+
   it.each(["approval-required", "auto-accept-edits", "auto"])(
     "allows annotated T3 reads in %s while gating mutations and replacements",
     async (runtimeMode) => {

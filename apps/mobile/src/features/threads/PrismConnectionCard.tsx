@@ -23,10 +23,10 @@ export function PrismConnectionCard({ serverConfig }: { serverConfig: ServerConf
   const offline = status === "offline";
   const title = offline
     ? multipleEnvironments
-      ? m(msg("{environment} can't reach Prism", { environment: label }))
+      ? m(msg`${{ environment: label }} can't reach Prism`)
       : m(msg("Prism is unreachable"))
     : multipleEnvironments
-      ? m(msg("{environment} is syncing with Prism over HTTP", { environment: label }))
+      ? m(msg`${{ environment: label }} is syncing with Prism over HTTP`)
       : m(msg("Syncing with Prism over HTTP"));
   const description = offline
     ? m(msg("T3 Code is using saved profiles and local usage data."))

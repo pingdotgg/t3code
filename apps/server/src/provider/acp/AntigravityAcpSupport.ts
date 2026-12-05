@@ -13,6 +13,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -124,6 +126,8 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       authenticateEagerly: true,
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
+      // agy 1.5.22 advertises no mcpCapabilities but accepts the user's HTTP MCP servers.
+      acceptsUnadvertisedHttpMcp: true,
       clientInfo: { name: "t3-code", title: "T3 Code", version: packageJson.version },
       sessionMeta: (initializeResult) =>
         antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),
@@ -563,3 +567,45 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
   }
   return blocks;
 });
+
+const decodeAntigravityMcpConfig = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      mcpServers: Schema.Record(
+        Schema.String,
+        Schema.Struct({ disabled: Schema.optional(Schema.Boolean) }),
+      ),
+    }),
+  ),
+);
+
+/**
+ * agy loads `config/mcp_config.json` servers after the session starts, so a prompt sent right away
+ * misses their tools, and delegated tasks start a new agy process every turn. agy rewrites
+ * `antigravity-acp/mcp/<server>/` once a server lists its tools; a broken server costs the cap.
+ */
+export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
+  function* (profileDirectory: string, spawnedAt: number) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* fs
+      .readFileString(path.join(profileDirectory, "config", "mcp_config.json"))
+      .pipe(Effect.flatMap(decodeAntigravityMcpConfig), Effect.option);
+    if (Option.isNone(config)) return;
+    const names = Object.entries(config.value.mcpServers)
+      .filter(([, server]) => server.disabled !== true)
+      .map(([name]) => name);
+    const loaded = (name: string) =>
+      fs.stat(path.join(profileDirectory, "antigravity-acp", "mcp", name)).pipe(
+        Effect.map((info) => Option.exists(info.mtime, (mtime) => mtime.getTime() >= spawnedAt)),
+        Effect.orElseSucceed(() => false),
+      );
+    yield* Effect.forEach(names, loaded).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("100 millis"),
+        while: (ready) => !ready.every(Boolean),
+      }),
+      Effect.timeoutOption("5 seconds"),
+    );
+  },
+);

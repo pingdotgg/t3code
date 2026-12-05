@@ -7,6 +7,8 @@ import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -14,8 +16,10 @@ import {
   buildClaudeCapabilitiesProbeQueryOptions,
   probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
-  spawnClaudeProbeThroughEnv,
+  spawnClaudeProbeThroughLauncher,
 } from "./ClaudeProvider.ts";
+import * as LaunchedChild from "../process/launchedChild.ts";
+import * as NonBlockingSpawner from "../process/NonBlockingSpawner.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", { spy: true });
 
@@ -48,7 +52,8 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       const workspace = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
       yield* fileSystem.writeFileString(`${workspace}/claude`, '#!/bin/bash\nt3_launch "$@"\n');
       yield* fileSystem.chmod(`${workspace}/claude`, 0o755);
-      const child = spawnClaudeProbeThroughEnv({
+      const launch = LaunchedChild.makeLaunch(yield* ChildProcessSpawner.ChildProcessSpawner);
+      const child = spawnClaudeProbeThroughLauncher(launch)({
         command: "claude",
         args: ["--probe"],
         cwd: workspace,
@@ -56,22 +61,57 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         // @effect-diagnostics-next-line abortControllerInEffect:off - The launcher exits on its own.
         signal: new AbortController().signal,
       });
-      assert.deepEqual(child.spawnargs.slice(0, 3), ["/usr/bin/env", "-C", workspace]);
       const output = yield* Effect.promise(() => child.stdout.setEncoding("utf8").toArray());
       assert.equal(output.join(""), `${workspace} --probe\n`);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(NonBlockingSpawner.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+    ),
 );
 
 it.effect("reports a deleted worktree's scan as finished, not pending", () =>
   Effect.gen(function* () {
     const snapshot = yield* probeClaudeWorkspaceSnapshot(
       yield* decodeClaudeSettings({}),
-      { skills: [], slashCommands: [] } as unknown as ServerProvider,
+      { skills: [], slashCommands: [{ name: "code-review" }] } as unknown as ServerProvider,
       "/nonexistent/t3-deleted-worktree",
       { HOME: "/nonexistent/t3-home" },
     );
     assert.strictEqual(snapshot.slashCommandsPending, false);
+    // Nothing will ever rescan this cwd, so the machine's commands are all it gets.
+    assert.deepEqual(
+      snapshot.slashCommands.map((command) => command.name),
+      ["compact", "code-review"],
+    );
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps the machine's slash commands while a workspace probe fails", () =>
+  Effect.gen(function* () {
+    const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
+      () =>
+        ({
+          initializationResult: () => Promise.reject(new Error("probe timed out")),
+        }) as unknown as ReturnType<typeof ClaudeSdk.query>,
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+    const fileSystem = yield* FileSystem.FileSystem;
+    const workspace = yield* fileSystem.makeTempDirectoryScoped();
+    const snapshot = yield* probeClaudeWorkspaceSnapshot(
+      yield* decodeClaudeSettings({ binaryPath: "claude" }),
+      {
+        skills: [],
+        slashCommands: [{ name: "compact" }, { name: "code-review" }],
+      } as unknown as ServerProvider,
+      workspace,
+      { PATH: hostPath, HOME: workspace },
+    );
+    assert.deepEqual(
+      snapshot.slashCommands.map((command) => command.name),
+      ["compact", "code-review"],
+    );
+    assert.strictEqual(snapshot.slashCommandsPending, true);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("keeps the probe subprocess alive while gateway model discovery can finish", () =>

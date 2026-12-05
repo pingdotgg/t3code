@@ -273,12 +273,25 @@ export function useTerminalDrawerSessions(environmentId: EnvironmentId, threadId
   );
 }
 
+const EMPTY_RUNNING_TERMINAL_IDS: ReadonlyArray<string> = [];
+
 export function useThreadRunningTerminalIds(input: {
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId | null;
 }): ReadonlyArray<string> {
-  const sessions = useKnownTerminalSessions(input);
-  return selectRunningSubprocessTerminalIds(sessions ?? []);
+  const canRead = useEnvironmentScope(input.environmentId, AuthTerminalReadScope);
+  const encoded = useAtomValue(
+    input.environmentId === null || !canRead
+      ? NO_KNOWN_TERMINAL_SESSIONS_ATOM
+      : knownTerminalSessionsAtom(input.environmentId, input.threadId),
+    (sessions) => {
+      const ids = selectRunningSubprocessTerminalIds(sessions ?? []);
+      return ids.length === 0 ? "" : JSON.stringify(ids);
+    },
+  );
+  return encoded === ""
+    ? EMPTY_RUNNING_TERMINAL_IDS
+    : (JSON.parse(encoded) as ReadonlyArray<string>);
 }
 
 // A string so status updates that keep every label notify no one.
@@ -295,28 +308,35 @@ const terminalLabelsFamily = Atom.family((environmentId: EnvironmentId) =>
   }).pipe(Atom.withLabel(`web-terminal-labels:${environmentId}`)),
 );
 const terminalLabelsListAtom = environmentAtomList("web-terminal-labels", terminalLabelsFamily);
-const terminalLabelsByResults = new WeakMap<ReadonlyArray<string>, ReadonlyMap<string, string>>();
+const EMPTY_TERMINAL_LABELS: ReadonlyMap<string, string> = new Map();
 
 /** First terminal label of each thread that has one, keyed `${environmentId}:${threadId}`. */
 export function useTerminalLabelsByThreadKey(
   environmentIds: ReadonlyArray<EnvironmentId>,
+  wantedThreadKeys?: ReadonlySet<string>,
 ): ReadonlyMap<string, string> {
   const readable = useEnvironmentsWithScope(
     environmentIds.map((environmentId) => ({ environmentId })),
     AuthTerminalReadScope,
   );
   const readableIds = environmentIds.filter((environmentId) => readable.has(environmentId));
-  const results = useAtomValue(terminalLabelsListAtom(environmentIdsKey(readableIds)));
-  let labels = terminalLabelsByResults.get(results);
-  if (!labels) {
-    const next = new Map<string, string>();
-    results.forEach((encoded, index) => {
-      for (const [threadId, label] of JSON.parse(encoded) as Array<[string, string]>) {
-        next.set(`${readableIds[index]}:${threadId}`, label);
-      }
-    });
-    labels = next;
-    terminalLabelsByResults.set(results, labels);
-  }
-  return labels;
+  const encoded = useAtomValue(
+    terminalLabelsListAtom(environmentIdsKey(readableIds)),
+    (results) => {
+      const entries: Array<[string, string]> = [];
+      results.forEach((raw, index) => {
+        const environmentId = readableIds[index];
+        for (const [threadId, label] of JSON.parse(raw) as Array<[string, string]>) {
+          const key = `${environmentId}:${threadId}`;
+          if (wantedThreadKeys === undefined || wantedThreadKeys.has(key)) {
+            entries.push([key, label]);
+          }
+        }
+      });
+      return entries.length === 0 ? "" : JSON.stringify(entries);
+    },
+  );
+  return encoded === ""
+    ? EMPTY_TERMINAL_LABELS
+    : new Map(JSON.parse(encoded) as Array<[string, string]>);
 }

@@ -10,6 +10,8 @@ const state = vi.hoisted(() => ({ navigate: vi.fn() }));
 const keybindings = compileResolvedKeybindingsConfig([
   { key: "mod+u", command: "navigation.back", when: "usagePageOpen" },
   { key: "mod+u", command: "usage.open", when: "!usagePageOpen" },
+  { key: "ctrl+a", command: "navigation.back", when: "!terminalFocus" },
+  { key: "ctrl+d", command: "navigation.forward", when: "!terminalFocus" },
 ]);
 
 vi.mock(import("@effect/atom-react"), async (original) => ({
@@ -24,6 +26,8 @@ vi.mock(import("../state/server"), async (original) => {
   const compiled = compile([
     { key: "mod+u", command: "navigation.back", when: "usagePageOpen" },
     { key: "mod+u", command: "usage.open", when: "!usagePageOpen" },
+    { key: "ctrl+a", command: "navigation.back", when: "!terminalFocus" },
+    { key: "ctrl+d", command: "navigation.forward", when: "!terminalFocus" },
   ]);
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(compiled) };
 });
@@ -53,6 +57,27 @@ describe("usage toggle shortcut on Usage", () => {
     await userEvent.keyboard("{Control>}u{/Control}");
 
     expect(back).toHaveBeenCalledOnce();
+  });
+
+  it("handles custom history shortcuts before a focused editor consumes them", async () => {
+    vi.clearAllMocks();
+    await using screen = await render(
+      <textarea
+        aria-label="Editor"
+        onKeyDown={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      />,
+      { router: "/usage" },
+    );
+    using _commands = { [Symbol.dispose]: registerNavigationHistoryCommands(screen.router!) };
+    using back = vi.spyOn(window.history, "back").mockImplementation(() => undefined);
+    using forward = vi.spyOn(window.history, "forward").mockImplementation(() => undefined);
+    await userEvent.click(screen.getByRole("textbox", { name: "Editor" }));
+    await userEvent.keyboard("{Control>}a{/Control}{Control>}d{/Control}");
+    expect(back).toHaveBeenCalledOnce();
+    expect(forward).toHaveBeenCalledOnce();
   });
 
   // Both listeners sit on window, so the palette must not claim the key whatever their order.

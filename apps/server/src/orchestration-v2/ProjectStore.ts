@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -92,6 +93,7 @@ export class ProjectStoreV2 extends Context.Service<
     ) => Effect.Effect<Option.Option<ProjectRow>, ProjectStoreV2Error>;
     readonly list: (options?: {
       readonly projectIds?: ReadonlyArray<ProjectId>;
+      readonly workspaceRoots?: ReadonlyArray<string>;
       readonly includeDeleted?: boolean;
     }) => Effect.Effect<ReadonlyArray<ProjectRow>, ProjectStoreV2Error>;
     /** Workspace roots match by exact string; callers normalize before asking. */
@@ -103,6 +105,7 @@ export class ProjectStoreV2 extends Context.Service<
     ) => Effect.Effect<Option.Option<OrchestrationProjectShell>, ProjectStoreV2Error>;
     readonly listShells: (options?: {
       readonly projectIds?: ReadonlyArray<ProjectId>;
+      readonly workspaceRoots?: ReadonlyArray<string>;
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectStoreV2Error>;
   }
 >()("t3/orchestration-v2/ProjectStore/ProjectStoreV2") {}
@@ -117,6 +120,7 @@ export const make = Effect.gen(function* () {
       projectId: Schema.optional(ProjectId),
       projectIds: Schema.optional(Schema.Array(ProjectId)),
       workspaceRoot: Schema.optional(Schema.String),
+      workspaceRoots: Schema.optional(Schema.Array(Schema.String)),
       includeDeleted: Schema.Boolean,
     }),
     Result: ProjectDbRow,
@@ -146,6 +150,9 @@ export const make = Effect.gen(function* () {
         ...(request.workspaceRoot === undefined
           ? []
           : [sql`workspace_root = ${request.workspaceRoot}`]),
+        ...(request.workspaceRoots === undefined
+          ? []
+          : [sql.in("workspace_root", request.workspaceRoots)]),
       ])}
       ORDER BY created_at ASC, project_id ASC
     `,
@@ -231,6 +238,7 @@ export const make = Effect.gen(function* () {
   const list: ProjectStoreV2["Service"]["list"] = (options) =>
     selectRows({
       ...(options?.projectIds === undefined ? {} : { projectIds: options.projectIds }),
+      ...(options?.workspaceRoots === undefined ? {} : { workspaceRoots: options.workspaceRoots }),
       includeDeleted: options?.includeDeleted === true,
     }).pipe(NodeSqliteClient.readOnly, mapError("list"));
 
@@ -238,8 +246,22 @@ export const make = Effect.gen(function* () {
     workspaceRoot,
   ) =>
     selectRows({ workspaceRoot, includeDeleted: false }).pipe(
+      Effect.flatMap(([exact]) =>
+        exact !== undefined || !isWindowsAbsolutePath(workspaceRoot)
+          ? Effect.succeed(exact)
+          : // Windows paths are case-insensitive: another spelling of the folder is the same project.
+            selectRows({ includeDeleted: false }).pipe(
+              Effect.map((rows) =>
+                rows.find(
+                  (row) =>
+                    normalizeProjectPathForComparison(row.workspaceRoot) ===
+                    normalizeProjectPathForComparison(workspaceRoot),
+                ),
+              ),
+            ),
+      ),
       NodeSqliteClient.readOnly,
-      Effect.map((rows) => Option.fromUndefinedOr(rows[0])),
+      Effect.map(Option.fromUndefinedOr),
       mapError("findActiveByWorkspaceRoot"),
     );
 
@@ -308,9 +330,12 @@ export const make = Effect.gen(function* () {
       return get(projectId).pipe(Effect.map(Option.map(toShell)));
     }),
     listShells: Effect.fn("ProjectStoreV2.listShells")(function (options) {
-      return list(
-        options?.projectIds === undefined ? undefined : { projectIds: options.projectIds },
-      ).pipe(Effect.map((rows) => rows.map(toShell)));
+      return list({
+        ...(options?.projectIds === undefined ? {} : { projectIds: options.projectIds }),
+        ...(options?.workspaceRoots === undefined
+          ? {}
+          : { workspaceRoots: options.workspaceRoots }),
+      }).pipe(Effect.map((rows) => rows.map(toShell)));
     }),
   });
 });

@@ -1,4 +1,3 @@
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import type { Thread } from "../types";
@@ -7,6 +6,7 @@ import {
   newThreadNoProjectIndex,
   buildNestedSearchItems,
   resolveCommandPaletteProject,
+  buildProjectActionItems,
   buildThreadActionItems,
   buildLinkedThreadActionItems,
   filterPinnedBrowseEntries,
@@ -680,13 +680,21 @@ describe("buildThreadActionItems", () => {
     ]);
   });
 
-  it("hides subagent threads and tasks shown under their parent but keeps forks", () => {
+  it("hides subagent threads and delegated tasks but keeps forks", () => {
     const parentId = ThreadId.make("parent");
     const delegatedId = ThreadId.make("delegated");
     const items = buildThreadActionItems({
       threads: [
         makeThread({ id: parentId, title: "Parent" }),
-        makeThread({ id: delegatedId, title: "Delegated task" }),
+        makeThread({
+          id: delegatedId,
+          title: "Delegated task",
+          delegatedFrom: {
+            environmentId: LOCAL_ENVIRONMENT_ID,
+            threadId: parentId,
+            title: "Parent",
+          },
+        }),
         makeThread({
           id: ThreadId.make("subagent"),
           title: "Subagent",
@@ -706,9 +714,6 @@ describe("buildThreadActionItems", () => {
           },
         }),
       ],
-      delegatedUnderParent: new Set([
-        threadKey({ environmentId: LOCAL_ENVIRONMENT_ID, threadId: delegatedId }),
-      ]),
       projectByKey: new Map(),
       icon: null,
       runThread: async () => undefined,
@@ -794,6 +799,93 @@ describe("buildThreadActionItems", () => {
       "thread:environment-local:word-fresh",
       "thread:environment-local:prefix-stale",
     ]);
+  });
+
+  it("excludes orphan remote delegates and departed handoff copies even outside delegatedUnderParent", () => {
+    const items = buildThreadActionItems({
+      threads: [
+        makeThread({ id: ThreadId.make("listed"), title: "Deploy fix" }),
+        makeThread({
+          id: ThreadId.make("orphan-delegate"),
+          title: "Deploy fix",
+          delegatedFrom: {
+            environmentId: EnvironmentId.make("env-remote"),
+            threadId: ThreadId.make("archived-parent"),
+            title: "Deploy fix",
+          },
+        }),
+        makeThread({
+          id: ThreadId.make("departed-copy"),
+          title: "Deploy fix",
+          handoff: {
+            handoffId: "h-1",
+            state: "departed",
+            environmentId: EnvironmentId.make("env-remote"),
+            label: "Remote",
+            threadId: ThreadId.make("continued"),
+          },
+        }),
+      ],
+      projectByKey: new Map(),
+      icon: null,
+      runThread: async () => undefined,
+    });
+
+    expect(items.map((item) => item.value)).toEqual(["thread:environment-local:listed"]);
+  });
+
+  it("strips home-directory prefixes from project search terms while preserving description", () => {
+    const project = {
+      id: PROJECT_ID,
+      environmentId: LOCAL_ENVIRONMENT_ID,
+      title: "Web App",
+      displayName: "Web App",
+      workspaceRoot: "/Users/theo/code/web-app",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-03-01T00:00:00.000Z",
+      updatedAt: "2026-03-01T00:00:00.000Z",
+      scripts: [],
+    };
+    const [item] = buildProjectActionItems({
+      projects: [project],
+      valuePrefix: "project",
+      icon: () => null,
+      runProject: async () => undefined,
+    });
+
+    expect(item?.description).toBe("/Users/theo/code/web-app");
+    expect(item?.searchTerms).toContain("code/web-app");
+    expect(item?.searchTerms.join(" ").toLowerCase()).not.toContain("theo");
+    expect(item?.searchTerms.join(" ").toLowerCase()).not.toContain("users");
+  });
+
+  it("does not match scratch threads on the 'No project' placeholder title", () => {
+    const scratchProjectId = ProjectId.make("scratch");
+    const items = buildThreadActionItems({
+      threads: [
+        makeThread({
+          id: ThreadId.make("scratch-1"),
+          projectId: scratchProjectId,
+          title: "Quick investigation",
+        }),
+      ],
+      projectByKey: new Map([
+        [`${LOCAL_ENVIRONMENT_ID}:${scratchProjectId}`, { title: "No project", isScratch: true }],
+      ]),
+      icon: null,
+      runThread: async () => undefined,
+    });
+
+    const groups = filterCommandPaletteGroups({
+      activeGroups: [],
+      query: "project",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      threadSearchItems: items,
+    });
+
+    expect(groups).toEqual([]);
   });
 });
 

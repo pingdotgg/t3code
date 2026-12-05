@@ -41,8 +41,58 @@ vi.mock(import("~/state/server"), async (original) => {
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+shift+]", command: "thread.next", when: "!previewFocus && !previewOpen" },
     { key: "mod+1", command: "thread.jump.1", when: "!previewFocus" },
+    { key: "ctrl+e", command: "thread.next", when: "!terminalFocus" },
+    { key: "ctrl+q", command: "thread.previous", when: "!terminalFocus" },
   ]);
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
+});
+
+it("keeps custom thread shortcuts working after the composer takes focus", async () => {
+  const first = threadWithHistory("thread-a", 1);
+  const second = threadWithHistory("thread-b", 1);
+  const third = threadWithHistory("thread-c", 1);
+  const threads = [first, second, third];
+  using _environment = installFakeEnvironment(threads);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const path = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [path(first.id)] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const composer = page.getByTestId("composer-editor");
+  await userEvent.click(composer);
+  await userEvent.keyboard("{Control>}e{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+  await userEvent.click(composer);
+  await userEvent.keyboard("{Control>}e{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(third.id)));
+  await userEvent.click(composer);
+  await userEvent.keyboard("{Control>}q{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+
+  const input = document.createElement("input");
+  document.body.append(input);
+  using _input = { [Symbol.dispose]: () => input.remove() };
+  for (const attribute of ["data-keybinding-capture", "data-terminal-owner"]) {
+    input.setAttribute(attribute, attribute === "data-terminal-owner" ? "drawer" : "");
+    input.focus();
+    await userEvent.keyboard("{Control>}e{/Control}");
+    expect(router.history.location.pathname).toBe(path(second.id));
+    input.removeAttribute(attribute);
+  }
+
+  // A focused widget that claims a thread jump (the SSH host suggestions) keeps it.
+  input.addEventListener("keydown", (event) => event.stopPropagation());
+  input.focus();
+  await userEvent.keyboard("{Meta>}1{/Meta}");
+  expect(router.history.location.pathname).toBe(path(second.id));
 });
 
 it("leaves thread shortcuts and their hints to the preview when their rules exclude it", async () => {
@@ -100,4 +150,54 @@ it("leaves thread shortcuts and their hints to the preview when their rules excl
     expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${second.id}`),
   );
   await whileHoldingControl(() => expect(jumpHint()).not.toBeNull());
+});
+
+it("waits on thread navigation shortcuts while a confirmation dialog is open", async () => {
+  const [first, second] = [threadWithHistory("thread-a", 1), threadWithHistory("thread-b", 1)];
+  using _environment = installFakeEnvironment([first, second]);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const firstPath = `/${ENVIRONMENT_ID}/${first.id}`;
+  const secondPath = `/${ENVIRONMENT_ID}/${second.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [firstPath] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Thread ${second.id}`).first()).toBeVisible();
+
+  const dialog = document.createElement("div");
+  dialog.setAttribute("role", "alertdialog");
+  dialog.innerHTML = '<button type="button">Cancel</button>';
+  document.body.append(dialog);
+  using _dialog = { [Symbol.dispose]: () => dialog.remove() };
+
+  const events: KeyboardEvent[] = [];
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "]" || event.key === "}" || event.key === "1") {
+      events.push(event);
+    }
+  };
+  window.addEventListener("keydown", onKeyDown);
+  using _listener = { [Symbol.dispose]: () => window.removeEventListener("keydown", onKeyDown) };
+
+  await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+  await userEvent.keyboard("{Control>}{Shift>}]{/Shift}{/Control}");
+  expect(router.history.location.pathname).toBe(firstPath);
+  expect(events.at(-1)?.defaultPrevented).toBe(true);
+
+  dialog.remove();
+  await userEvent.keyboard("{Control>}{Shift>}]{/Shift}{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(secondPath));
+
+  document.body.append(dialog);
+  await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+  await userEvent.keyboard("{Control>}1{/Control}");
+  expect(router.history.location.pathname).toBe(secondPath);
+  expect(events.at(-1)?.defaultPrevented).toBe(true);
 });

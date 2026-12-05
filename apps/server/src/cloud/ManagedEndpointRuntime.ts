@@ -142,6 +142,8 @@ const ConnectorConfigBody = Schema.Struct({
 // immediately. Keep that evidence across registrations and connector restarts.
 const QUIC_STALLS_BEFORE_HTTP2 = 30;
 const QUIC_STALL_WINDOW_MS = 5 * 60_000;
+// cloudflared exits when its first QUIC registration times out, before its own fallback runs.
+const QUIC_STARTUP_FAILURES_BEFORE_HTTP2 = 3;
 // Retry QUIC on a later startup after transient failures or network changes; reuse never renews this hint.
 const HTTP2_FALLBACK_TTL_MS = 24 * 60 * 60_000;
 const HTTP2_FALLBACK_STATE = "cloud-endpoint-http2-fallback";
@@ -192,6 +194,13 @@ export function isRejectedRelayClientTunnelOutput(line: string): boolean {
     /error="(?:Unauthorized:[^"]*|Failed to get tunnel|Tunnel not found|Record for tunnel not found|Invalid tunnel secret)"/iu.test(
       line,
     )
+  );
+}
+
+function isQuicRegistrationTimeoutOutput(line: string): boolean {
+  return (
+    line.includes("initial tunnel connection failed") &&
+    /context deadline exceeded|rpc: connection closed/u.test(line)
   );
 }
 
@@ -283,6 +292,7 @@ export const make = Effect.gen(function* () {
       now - previousFallback.value.fellBackAt < HTTP2_FALLBACK_TTL_MS,
   );
   const quicStallsRef = yield* Ref.make<ReadonlyArray<number>>([]);
+  const quicStartupFailuresRef = yield* Ref.make(0);
   let reconcileConfig: CloudManagedEndpointRuntime["Service"]["applyConfig"];
 
   const { logsDir } = yield* ServerConfig.ServerConfig;
@@ -364,10 +374,14 @@ export const make = Effect.gen(function* () {
         return;
       }
       const uptimeMillis = (yield* Clock.currentTimeMillis) - connector.startedAtMillis;
+      // Uptime alone is not stability: on a dead resolver cloudflared retries edge discovery past the threshold.
+      const stable =
+        uptimeMillis >= RELAY_RESTART_STABLE_UPTIME_MS &&
+        (yield* Deferred.isDone(connector.registered));
       // Back off outside the semaphore so config changes remain responsive; recheck config afterwards.
       const restartDelayMillis = yield* Ref.modify(restartDelayRef, (current) => {
-        if (uptimeMillis >= RELAY_RESTART_STABLE_UPTIME_MS) {
-          return [0, 0];
+        if (stable) {
+          return [0, RELAY_RESTART_BACKOFF_BASE_MS];
         }
         return [
           current,
@@ -640,6 +654,21 @@ export const make = Effect.gen(function* () {
     yield* Effect.forkIn(switchToHttp2(connector), runtimeScope);
   });
 
+  const noteQuicStartupFailure = Effect.fnUntraced(function* (connector: ActiveConnector) {
+    if (transportChosenByUser || (yield* Ref.get(http2Ref))) return;
+    if ((yield* Ref.get(activeRef)) !== connector) return;
+    const failures = yield* Ref.updateAndGet(quicStartupFailuresRef, (count) => count + 1);
+    if (failures < QUIC_STARTUP_FAILURES_BEFORE_HTTP2) return;
+    yield* Ref.set(quicStartupFailuresRef, 0);
+    // The exiting connector is restarted by its supervisor, which now picks HTTP/2.
+    yield* rememberHttp2Fallback();
+    yield* Effect.logWarning("Relay client keeps failing QUIC registration; switching to HTTP/2", {
+      pid: Number(connector.child.pid),
+      tunnelId: connector.config.tunnelId,
+      tunnelName: connector.config.tunnelName,
+    });
+  });
+
   const observeConnectorOutput = (connector: ActiveConnector) => {
     let rejectedRegistrations = 0;
 
@@ -661,6 +690,7 @@ export const make = Effect.gen(function* () {
             rejectedRegistrations = 0;
             const protocol = RELAY_CLIENT_PROTOCOL.exec(line)?.[1] ?? null;
             return Deferred.succeed(connector.registered, undefined).pipe(
+              Effect.andThen(Ref.set(quicStartupFailuresRef, 0)),
               Effect.andThen(Ref.set(connector.protocol, protocol)),
               // cloudflared started with `auto` fell back on its own; later starts skip QUIC too.
               Effect.andThen(
@@ -692,6 +722,13 @@ export const make = Effect.gen(function* () {
           case "warning":
             if (/\btimeout: no recent network activity\b/u.test(line)) {
               return noteQuicStall(connector).pipe(
+                Effect.andThen(
+                  Effect.logWarning("Relay client reported a transport warning", attributes),
+                ),
+              );
+            }
+            if (isQuicRegistrationTimeoutOutput(line)) {
+              return noteQuicStartupFailure(connector).pipe(
                 Effect.andThen(
                   Effect.logWarning("Relay client reported a transport warning", attributes),
                 ),
@@ -805,6 +842,10 @@ export const make = Effect.gen(function* () {
             forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER,
             env: {
               ...env,
+              // cloudflared otherwise still offers the edge classical P-256 key agreement. The
+              // user's own value wins; reading it finds any spelling on Windows, where a second
+              // spelling of the name would lose to this one.
+              ...(env.TUNNEL_POST_QUANTUM?.trim() ? {} : { TUNNEL_POST_QUANTUM: "true" }),
               TUNNEL_TOKEN: config.connectorToken,
             },
             shell: false,

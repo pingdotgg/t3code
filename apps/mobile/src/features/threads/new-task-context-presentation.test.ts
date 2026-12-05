@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   fillNewTaskWorkspaceBranch,
+  filterNewTaskBranches,
   resolveNewTaskBranchLabel,
   resolveNewTaskBranchWorktreePath,
   resolveNewTaskLocalWorkspaceSelection,
@@ -197,5 +198,15 @@ describe("fillNewTaskWorkspaceBranch", () => {
   it("keeps an explicit branch", () => {
     const selection = { mode: "worktree", branch: "release", worktreePath: null } as const;
     expect(fillNewTaskWorkspaceBranch({ ...base, selection })).toBe(selection);
+  });
+});
+
+describe("filterNewTaskBranches", () => {
+  it("finds a Greek branch when the uppercase query prefix ends in sigma", () => {
+    for (const query of ["feature/ΟΣ", "feature/οσ"]) {
+      expect(filterNewTaskBranches([{ name: "feature/ΟΣΑ" }], query)).toEqual([
+        { name: "feature/ΟΣΑ" },
+      ]);
+    }
   });
 });

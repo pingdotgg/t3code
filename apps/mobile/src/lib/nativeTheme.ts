@@ -1,7 +1,20 @@
 import type { MaterialColors } from "@expo/ui/jetpack-compose";
 import { flattenThemeColor, type MobileThemeVariables } from "./mobileTheme";
 
+// Every native control host mounts with the same theme object, and flattening ~50 roles through
+// regexes took tens of ms per screen push on Android.
+const nativeColorsByTheme = new WeakMap<MobileThemeVariables, MaterialColors>();
+
 export function createNativeThemeColors(colors: MobileThemeVariables): MaterialColors {
+  let nativeColors = nativeColorsByTheme.get(colors);
+  if (!nativeColors) {
+    nativeColors = buildNativeThemeColors(colors);
+    nativeColorsByTheme.set(colors, nativeColors);
+  }
+  return nativeColors;
+}
+
+function buildNativeThemeColors(colors: MobileThemeVariables): MaterialColors {
   const roles = {
     primary: colors["--color-primary"],
     onPrimary: colors["--color-primary-foreground"],

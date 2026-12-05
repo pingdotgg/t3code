@@ -35,6 +35,7 @@ import {
 import { deriveServerPaths } from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
+import { resolveLocalOrigin } from "../startupAccess.ts";
 import { resolveServerConfig } from "./config.ts";
 
 const deriveExplicitServerPaths = (baseDir: string, devUrl: URL | undefined) =>
@@ -916,6 +917,34 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     }),
   );
 
+  it.effect("binds, selects a port for and announces 127.0.0.1 when the host is localhost", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* FileSystem.FileSystem.pipe(
+        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-cli-localhost-host-" })),
+      );
+      const selected: Array<string | undefined> = [];
+      const config = yield* resolveServerConfig(
+        { ...minimalWebFlags(baseDir), port: Option.none(), host: Option.some("localhost") },
+        Option.none(),
+        {
+          selectAutomaticPort: (_preferred, host) =>
+            Effect.sync(() => {
+              selected.push(host);
+              return 50_123;
+            }),
+        },
+      ).pipe(
+        Effect.provide(
+          Layer.merge(NetService.layer, ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+        ),
+      );
+
+      expect(config.host).toBe("127.0.0.1");
+      expect(selected).toEqual(["127.0.0.1"]);
+      expect(resolveLocalOrigin(config.host, config.port)).toBe("http://127.0.0.1:50123");
+    }),
+  );
+
   it.effect("uses the automatic port selector only when no port is configured", () =>
     Effect.gen(function* () {
       const baseDir = yield* FileSystem.FileSystem.pipe(
@@ -1019,7 +1048,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           headers: { "x-key": "otel" },
         });
         expect(resolved.otlpLogsUrl).toBe("http://settings:4318/v1/logs");
-        expect(resolved.otlpLogsExport.headers).toEqual({ "x-key": "secret" });
+        expect(resolved.otlpLogsExport.headers).toBeUndefined();
         expect(resolved).toMatchObject({
           otlpTracesVariable: "T3CODE_OTLP_TRACES_URL",
           otlpMetricsVariable: "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",

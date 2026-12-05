@@ -11,6 +11,7 @@ import { ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { linkedThreadRouteParams } from "./linkedThreadSurface";
+import { Route as LinkedThreadRoute } from "./routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId";
 import { makeThreadProjectionFixture } from "./test-fixtures";
 
 import {
@@ -265,5 +266,34 @@ describe("threadRoutes", () => {
         draftThreadExists: false,
       }),
     ).toBe("loading");
+  });
+});
+
+describe("linked thread route", () => {
+  async function loadedLinkedMatch(url: string) {
+    const root = createRootRoute();
+    const chat = createRoute({ getParentRoute: () => root, id: "_chat" });
+    const linked = createRoute({
+      getParentRoute: () => chat,
+      path: "linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+      beforeLoad: ({ params }) => LinkedThreadRoute.options.beforeLoad?.({ params } as never),
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([chat.addChildren([linked])]),
+      history: createMemoryHistory({ initialEntries: [url] }),
+    });
+    await router.load();
+    return router.state.matches.at(-1);
+  }
+
+  it("shows not found for a blank id segment instead of rendering ids that throw", async () => {
+    for (const url of ["/linked/%20/e/t", "/linked/v/%20/t", "/linked/v/e/%20"]) {
+      const match = await loadedLinkedMatch(url);
+      expect(match?.routeId).toBe(
+        "/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+      );
+      expect(match?.status, url).toBe("notFound");
+    }
+    expect((await loadedLinkedMatch("/linked/v/e/t"))?.status).toBe("success");
   });
 });

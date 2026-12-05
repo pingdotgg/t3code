@@ -1,14 +1,18 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { totalTokens } from "@t3tools/provider-core/server/usage";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import { ProviderHost } from "@t3tools/provider-core/server/ProviderHost";
 import { it } from "@effect/vitest";
 import { describe, expect, vi } from "vite-plus/test";
 import { MuseSettings } from "../settings.ts";
@@ -469,5 +473,44 @@ describe("Muse history discovery", () => {
       expect(yield* museUsageReader.directories(instance, AWAIT_REFRESH)).toHaveLength(1);
       expect(create).toHaveBeenCalledTimes(2);
     }).pipe(Effect.provide([NodeServices.layer, MuseUsageHome.layer]), onPath),
+  );
+
+  it.effect("persists the discovered Muse home across restarts without respawning the CLI", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "muse-home-state-" });
+      const museHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "muse-home-data-" });
+      const hostLayer = Layer.succeed(ProviderHost, {
+        paths: { baseDir: stateDir, stateDir },
+      } as unknown as ProviderHost["Service"]);
+
+      using create = vi.spyOn(MuseSdk, "createMuseSdkHostEffect").mockReturnValue(
+        Effect.succeed({
+          initializeResult: { museHome },
+          close: async () => {},
+        } as unknown as MuseSdk.MuseSdkHost),
+      );
+      if (museUsageReader.kind !== "transcripts") throw new Error("Expected a transcript reader");
+      const instance = {
+        instanceId: ProviderInstanceId.make("muse"),
+        configured: false,
+        config: undefined,
+        environment: {},
+      };
+
+      const first = yield* museUsageReader
+        .directories(instance, AWAIT_REFRESH)
+        .pipe(Effect.provide(Layer.fresh(MuseUsageHome.layer).pipe(Layer.provide(hostLayer))));
+      expect(first).toEqual([{ dir: path.join(museHome, "sessions"), fileName: "session.jsonl" }]);
+      expect(create).toHaveBeenCalledTimes(1);
+
+      // Fresh MuseUsageHome instance loads from stateDir without spawning the Muse CLI.
+      const second = yield* museUsageReader
+        .directories(instance, { awaitRefresh: false })
+        .pipe(Effect.provide(Layer.fresh(MuseUsageHome.layer).pipe(Layer.provide(hostLayer))));
+      expect(second).toEqual([{ dir: path.join(museHome, "sessions"), fileName: "session.jsonl" }]);
+      expect(create).toHaveBeenCalledTimes(1);
+    }).pipe(Effect.provide([NodeServices.layer, NodeCrypto.layer]), onPath),
   );
 });

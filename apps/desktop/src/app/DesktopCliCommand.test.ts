@@ -58,7 +58,13 @@ const commandIn = (
 
 /** `inherited` stands in for the app's own environment, which `extendEnv` passes on. */
 const fakePowerShell = (initial: string, inherited: Record<string, string> = {}) => {
-  const registry = { path: initial, failReads: false, writes: 0 };
+  const registry = {
+    path: initial,
+    failReads: false,
+    failAfterWrite: false,
+    failWrites: false,
+    writes: 0,
+  };
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.sync(() => {
       const { options } = command as unknown as {
@@ -67,9 +73,13 @@ const fakePowerShell = (initial: string, inherited: Record<string, string> = {})
       const env = { ...(options.extendEnv ? inherited : {}), ...options.env };
       let exitCode = 0;
       let stdout = "";
-      if (env.T3_SET === "1") {
+      if (env.T3_SET === "1" && registry.failWrites) {
+        exitCode = 1;
+        registry.failReads = true;
+      } else if (env.T3_SET === "1") {
         registry.path = env.T3_PATH ?? "";
         registry.writes += 1;
+        if (registry.failAfterWrite) exitCode = 1;
       } else if (registry.failReads) {
         exitCode = 1;
       } else {
@@ -78,6 +88,10 @@ const fakePowerShell = (initial: string, inherited: Record<string, string> = {})
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+        exitStatus: Effect.succeed({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(exitCode),
+        }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -414,6 +428,48 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
     }),
   );
 
+  it.effect("can remove the Windows PATH entry after retrying a partial install", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const baseDir = path.join(home, ".t3");
+      const marker = path.join(baseDir, "userdata", "cli-command-path-entry");
+      const launcher = DesktopCliShim.launcherPath(
+        environmentFor(path, { home, baseDir, platform: "win32" }),
+      );
+      const originalPath = "C:\\Tools";
+      const { registry, spawner } = fakePowerShell(originalPath);
+      const command = yield* commandIn({ home, baseDir, platform: "win32" }, spawner);
+
+      yield* fs.makeDirectory(marker);
+      expect((yield* Effect.flip(command.install)).message).toContain("could not record it");
+      expect(registry.path).toBe(`${originalPath};${path.dirname(launcher)}`);
+      yield* fs.remove(marker);
+
+      const retried = yield* command.install;
+      expect(retried.installedPath).not.toBeNull();
+      yield* command.uninstall;
+      expect(registry.path).toBe(originalPath);
+
+      registry.failAfterWrite = true;
+      expect((yield* Effect.flip(command.install)).message).toContain("Could not update your PATH");
+      expect(registry.path).toBe(`${originalPath};${path.dirname(launcher)}`);
+
+      registry.failAfterWrite = false;
+      expect((yield* command.install).installedPath).not.toBeNull();
+      yield* command.uninstall;
+      expect(registry.path).toBe(originalPath);
+      registry.failWrites = true;
+      yield* Effect.flip(command.install);
+      registry.failReads = false;
+      registry.path = `${originalPath};${path.dirname(launcher)}`;
+      expect((yield* command.install).installedPath).toBeNull();
+      yield* command.uninstall;
+      expect(registry.path).toBe(`${originalPath};${path.dirname(launcher)}`);
+    }),
+  );
+
   it.effect("does not claim or remove a Windows PATH entry the user added", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -431,6 +487,10 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect((yield* command.state).installedPath).toBeNull();
       yield* command.uninstall;
       expect(registry.path).toBe(userPath);
+      // Install leaves the user's entry theirs, so Remove keeps it.
+      expect((yield* command.install).installedPath).toBeNull();
+      yield* command.uninstall;
+      expect(registry).toMatchObject({ path: userPath, writes: 0 });
 
       // A fresh install beside a standalone t3.cmd (from `t3 install`), even off PATH, leaves
       // PATH alone.

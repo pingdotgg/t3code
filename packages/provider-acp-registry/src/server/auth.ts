@@ -29,11 +29,17 @@ import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRunti
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 const MAX_ERROR_MESSAGE_LENGTH = 500;
+const errorGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const appendDetail = (detail: string, reason: string): string => {
   let message = reason.trim();
   if (message.length > MAX_ERROR_MESSAGE_LENGTH) {
-    message = `${message.slice(0, MAX_ERROR_MESSAGE_LENGTH).trimEnd()}…`;
+    let end = 0;
+    for (const { index, segment } of errorGraphemes.segment(message)) {
+      if (index + segment.length > MAX_ERROR_MESSAGE_LENGTH) break;
+      end = index + segment.length;
+    }
+    message = `${message.slice(0, end).trimEnd()}…`;
   }
   if (message.length === 0) return detail;
   const trimmed = detail.trimEnd();
@@ -57,9 +63,13 @@ const lastPrintedLines = (output: string): string => {
     .filter((line) => line.length > 0)
     .slice(-MAX_LOGIN_OUTPUT_LINES)
     .join(" ");
-  return lines.length > MAX_ERROR_MESSAGE_LENGTH
-    ? `…${lines.slice(-MAX_ERROR_MESSAGE_LENGTH).trimStart()}`
-    : lines;
+  if (lines.length <= MAX_ERROR_MESSAGE_LENGTH) return lines;
+  let tail = lines.slice(-(MAX_ERROR_MESSAGE_LENGTH - 1));
+  const firstCodeUnit = tail.charCodeAt(0);
+  if (firstCodeUnit >= 0xdc00 && firstCodeUnit <= 0xdfff) {
+    tail = tail.slice(1);
+  }
+  return `…${tail.trimStart()}`;
 };
 
 type Runtime = Pick<

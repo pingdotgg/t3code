@@ -2,11 +2,10 @@ import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
 import type { PullRequestDetail } from "@t3tools/contracts";
 import {
-  pullRequestAgentActions,
   pullRequestAgentThread,
-  pullRequestAgentThreadActions,
   type PullRequestAgentTask,
-} from "./pullRequestAgentTasks";
+} from "@t3tools/client-runtime/pull-request-agent-tasks";
+import { pullRequestAgentActions, pullRequestAgentThreadActions } from "./pullRequestAgentTasks";
 import type { PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { usePullRequestThreads } from "./usePullRequestThreads";
@@ -46,7 +45,7 @@ export function usePullRequestAgentActions(
             (item) =>
               item.subactions?.map((child) => ({
                 ...child,
-                title: m(msg("Settled: {title}", { title: child.title })),
+                title: m(msg`Settled: ${{ title: child.title }}`),
               })) ?? [item],
           )
         : items;

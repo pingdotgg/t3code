@@ -7,7 +7,7 @@ import {
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { compactionBlocksSteering } from "./composerDispatch.ts";
 import type { ThreadStructure } from "./models.ts";
@@ -120,7 +120,8 @@ export function runStopRequested(
 ): boolean {
   if (projection == null || runId == null) return false;
   return projection.turnItems.some(
-    (item) => item.runId === runId && item.type === "run_interrupt_request",
+    (item) =>
+      item.runId === runId && item.type === "run_interrupt_request" && item.status !== "cancelled",
   );
 }
 
@@ -185,7 +186,7 @@ export function getUserQueuedThreadRuns(
 
 export function deriveThreadQueueWorkflowState(
   projection: Projection,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ThreadQueueWorkflowState {
   const activeRun = resolveActiveThreadRun(projection);
   const session = resolveThreadProviderSession(projection);

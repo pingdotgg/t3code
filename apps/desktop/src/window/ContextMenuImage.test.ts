@@ -186,3 +186,18 @@ it("does not copy after the source frame closes during the request", async () =>
   await copyImage();
   expect(native.write).not.toHaveBeenCalled();
 });
+
+it.each([
+  ["iframe", frame, 0],
+  ["main frame", mainFrame, 0],
+  ["closed frame", { isDestroyed: vi.fn(() => true) }, 1],
+])("a pending iframe copy after a later copy from the %s", async (_, laterFrame, writes) => {
+  const slowResponse = Promise.withResolvers<Response>();
+  native.fetch.mockReturnValueOnce(slowResponse.promise);
+  const pendingCopy = copyImage();
+  await copyImage({ frame: laterFrame });
+  native.write.mockClear();
+  slowResponse.resolve(new Response(Uint8Array.from(sourcePng)));
+  await pendingCopy;
+  expect(native.write).toHaveBeenCalledTimes(writes);
+});

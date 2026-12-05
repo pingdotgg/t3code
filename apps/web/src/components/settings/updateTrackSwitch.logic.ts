@@ -52,13 +52,10 @@ export async function prepareLocalTrackSwitch(
     message:
       found !== null
         ? m(
-            msg(
-              "This app found {found}, which is older than {version}. Try again in a few minutes.",
-              { found, version: input.version },
-            ),
+            msg`This app found ${{ found }}, which is older than ${{ version: input.version }}. Try again in a few minutes.`,
           )
         : (local.message ??
-          m(msg("This app found no build of {version} to install.", { version: input.version }))),
+          m(msg`This app found no build of ${{ version: input.version }} to install.`)),
   };
 }
 
@@ -86,18 +83,14 @@ export function nothingToMove(
     return {
       note: null,
       disabledReason: allOnTrack
-        ? resolve(msg("Every connected machine is already on {label}.", { label }))
-        : resolve(msg("No machine can switch to {label} now.", { label })),
+        ? resolve(msg`Every connected machine is already on ${{ label }}.`)
+        : resolve(msg`No machine can switch to ${{ label }} now.`),
     };
   }
   return {
     note: allOnTrack
-      ? resolve(
-          msg("Every connected machine is already on {label}. This only saves the track.", {
-            label,
-          }),
-        )
-      : resolve(msg("No machine can switch to {label} now. This only saves the track.", { label })),
+      ? resolve(msg`Every connected machine is already on ${{ label }}. This only saves the track.`)
+      : resolve(msg`No machine can switch to ${{ label }} now. This only saves the track.`),
     disabledReason: null,
   };
 }

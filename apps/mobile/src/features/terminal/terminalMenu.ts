@@ -49,20 +49,20 @@ export function getTerminalStatusLabel(
 ): string {
   if (input.status === "running") {
     return input.hasRunningSubprocess
-      ? resolve(msg("Task running", { $context: "terminal status" }))
-      : resolve(msg("Ready", { $context: "terminal status" }));
+      ? resolve(msg({ context: "terminal status" })`Task running`)
+      : resolve(msg({ context: "terminal status" })`Ready`);
   }
   if (input.status === "starting") {
-    return resolve(msg("Starting", { $context: "terminal status" }));
+    return resolve(msg({ context: "terminal status" })`Starting`);
   }
   if (input.status === "exited") {
-    return resolve(msg("Exited", { $context: "terminal status" }));
+    return resolve(msg({ context: "terminal status" })`Exited`);
   }
   if (input.status === "error") {
-    return resolve(msg("Error", { $context: "terminal status" }));
+    return resolve(msg({ context: "terminal status" })`Error`);
   }
 
-  return resolve(msg("Not started", { $context: "terminal status" }));
+  return resolve(msg({ context: "terminal status" })`Not started`);
 }
 
 /** Count the mounted terminal before sessions load, or new-terminal navigation may replace it with itself. */

@@ -46,7 +46,7 @@ export function useCheckProviderUpdates() {
           const result = await refreshProviders({ environmentId, input: { refreshModels: true } });
           if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return [];
           const error = squashAtomCommandFailure(result);
-          return [`${label}: ${thrownErrorMessage(error, m) ?? gt("Refresh failed.")}`];
+          return [`${label}: ${thrownErrorMessage(error, m) ?? gt`Refresh failed.`}`];
         }),
     );
     const lines = failures.flat();
@@ -54,7 +54,7 @@ export function useCheckProviderUpdates() {
     toastManager.add(
       stackedThreadToast({
         type: "error",
-        title: gt("Could not check provider updates"),
+        title: gt`Could not check provider updates`,
         description: <span className="whitespace-pre-line">{lines.join("\n")}</span>,
       }),
     );

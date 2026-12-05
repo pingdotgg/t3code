@@ -104,6 +104,17 @@ describe("upsertHistoryEntry", () => {
     const next = upsertHistoryEntry(existing, "http://a.test/", 1000, { insertOrdered: true });
     expect(next).toEqual([{ url: "http://a.test/", lastVisitedAt: 2000 }]);
   });
+
+  it("keeps a host named local separate from localhost", () => {
+    const options = { environmentHostname: "workstation" };
+    const first = upsertHistoryEntry([], "http://localhost:3000/docs", 1, options);
+    const aliased = upsertHistoryEntry(first, "http://127.0.0.1:3000/docs", 2, options);
+    expect(aliased).toEqual([{ url: "http://localhost:3000/docs", lastVisitedAt: 2 }]);
+    expect(upsertHistoryEntry(aliased, "http://local:3000/docs", 3, options)).toEqual([
+      { url: "http://local:3000/docs", lastVisitedAt: 3 },
+      { url: "http://localhost:3000/docs", lastVisitedAt: 2 },
+    ]);
+  });
 });
 
 describe("migratePersistedBrowserHistoryState", () => {

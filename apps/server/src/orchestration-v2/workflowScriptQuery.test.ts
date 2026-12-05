@@ -50,6 +50,25 @@ describe("workflow script containment", () => {
     }),
   );
 
+  effectIt.effect("clips a truncated script at a whole UTF-8 character", () =>
+    Effect.gen(function* () {
+      const cap = 256 * 1024;
+      const split = NodePath.join(root, "split.js");
+      NodeFS.writeFileSync(split, `//${"x".repeat(cap - 4)}😀\n`);
+      const clipped = yield* readWorkflowScript({ scriptPath: split });
+      assert.equal(clipped.truncated, true);
+      assert.equal(clipped.contents.slice(-4), "xxxx");
+      assert.equal(clipped.contents.length, cap - 2);
+
+      const whole = NodePath.join(root, "whole.js");
+      NodeFS.writeFileSync(whole, `\uFEFF//${"x".repeat(cap - 9)}😀\n`);
+      const kept = yield* readWorkflowScript({ scriptPath: whole });
+      assert.equal(kept.truncated, true);
+      assert.equal(kept.contents.slice(-4), "xx😀");
+      assert.equal(kept.contents[0], "\uFEFF");
+    }),
+  );
+
   effectIt.effect.skipIf(!symlinksSupported)(
     "rejects paths outside the root and symlink escapes",
     () =>

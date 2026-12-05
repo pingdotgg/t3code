@@ -115,6 +115,26 @@ describe("prepareImageForAttachment encoding", () => {
       decode.mockRestore();
     }
   });
+
+  // Attachment names allow at most 255 characters, and ".webp" is one longer than ".png".
+  it.each([
+    {
+      label: "maximum-length",
+      name: `${"a".repeat(251)}.png`,
+      expected: `${"a".repeat(250)}.webp`,
+    },
+    { label: "emoji-cut", name: `${"a".repeat(249)}😀.png`, expected: `${"a".repeat(249)}.webp` },
+  ])(
+    "keeps the $label name of a PNG converted to WebP within the limit",
+    async ({ name, expected }) => {
+      const png = await makeImage("srgb", "#ff0000", "image/png");
+      const source = new File([png], name, { type: "image/png" });
+
+      const result = await prepareImageForAttachment(source, 50_000);
+      if (!result.ok) throw new Error(result.reason);
+      expect(result.file.name).toBe(expected);
+    },
+  );
 });
 
 describe("prepareImageForAttachment color", () => {
@@ -174,5 +194,16 @@ describe("prepareImageForAttachment color", () => {
       if (!result.ok) throw new Error(result.reason);
       expectNear(await readPixel(result.file), decoded);
     }
+  });
+});
+
+describe("prepareImageForAttachment empty files", () => {
+  it("rejects an empty PNG", async () => {
+    const empty = new File([], "empty.png", { type: "image/png" });
+
+    expect(await prepareImageForAttachment(empty, 20 * 1024 * 1024)).toEqual({
+      ok: false,
+      reason: "unreadable",
+    });
   });
 });

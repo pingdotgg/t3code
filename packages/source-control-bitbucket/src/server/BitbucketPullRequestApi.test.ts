@@ -45,7 +45,7 @@ function valuePage(values: ReadonlyArray<unknown>, next?: string): string {
 
 const bilal = { uuid: "{bilal}", nickname: "bilal" };
 const octocat = { uuid: "{octocat}", nickname: "octocat" };
-const hubot = { uuid: "{hubot}", nickname: "hubot" };
+const hubot = { uuid: "{hubot}", nickname: "hubot", account_id: "557058:hubot" };
 
 function pullRequestJson(overrides: Record<string, unknown>): string {
   return JSON.stringify({
@@ -506,6 +506,46 @@ layer("BitbucketPullRequestApi.layer", (it) => {
         ["{hubot}", false],
       ]);
       assert.isFalse(list.truncated);
+    }),
+  );
+
+  it.effect("searches every members page once for a requested reviewer", () =>
+    Effect.gen(function* () {
+      const next = "https://api.bitbucket.org/2.0/workspaces/acme/members?pagelen=50&page=2";
+      const viewer = Effect.succeed(
+        response(JSON.stringify({ nickname: "bilal", account_id: "557058:bilal" })),
+      );
+      mockedRequest
+        .mockReturnValueOnce(Effect.succeed(response(pullRequestJson({}))))
+        .mockReturnValueOnce(viewer)
+        .mockReturnValueOnce(
+          Effect.succeed(response(JSON.stringify({ values: [{ user: octocat }], next }))),
+        )
+        .mockReturnValueOnce(
+          Effect.succeed(response(JSON.stringify({ values: [{ user: hubot }] }))),
+        )
+        .mockReturnValueOnce(Effect.succeed(response(pullRequestJson({}))))
+        .mockReturnValueOnce(viewer);
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+
+      const byLogin = yield* api.listReviewerCandidates({
+        repository: "acme/web",
+        number: 7,
+        query: "hubot",
+      });
+      const byAccountId = yield* api.listReviewerCandidates({
+        repository: "acme/web",
+        number: 7,
+        query: "557058:hubot",
+      });
+
+      expect(callAt(3).url).toBe(next);
+      expect(mockedRequest).toHaveBeenCalledTimes(6);
+      expect(byLogin.candidates.map((candidate) => candidate.id)).toEqual(["{hubot}"]);
+      assert.isFalse(byLogin.truncated);
+      expect(byAccountId.candidates.map((candidate) => [candidate.id, candidate.login])).toEqual([
+        ["{hubot}", "557058:hubot"],
+      ]);
     }),
   );
 

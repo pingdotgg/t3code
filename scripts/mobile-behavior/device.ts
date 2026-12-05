@@ -27,6 +27,7 @@ const InspectorTargets = Schema.Array(
 
 export class DeviceError extends Schema.TaggedError<DeviceError>()("DeviceError", {
   message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
 }) {}
 
 export const APP_ID = "com.t3tools.t3code.dev";
@@ -196,7 +197,13 @@ export function makeDevice(options: DeviceOptions) {
   );
 
   const state = evaluate("__t3Behavior.state()").pipe(
-    Effect.map((value) => JSON.parse(String(value)) as ProbeState),
+    Effect.flatMap((value) =>
+      Effect.try({
+        try: () => JSON.parse(String(value)) as ProbeState,
+        catch: () =>
+          new DeviceError({ message: "The mobile behavior probe did not return state." }),
+      }),
+    ),
   );
 
   /** Polls the probe until `predicate` holds; fails with the last state after `timeoutMs`. */
@@ -247,13 +254,19 @@ export function makeDevice(options: DeviceOptions) {
     center,
     open: (path: string) =>
       evaluate(`__t3Behavior.open(${JSON.stringify(`${SCHEME}://${path.replace(/^\//, "")}`)})`),
-    openUrl: (url: string) => evaluate(`__t3Behavior.open(${JSON.stringify(url)})`),
+    openUrl: (url: string) =>
+      run(["open", APP_ID, url]).pipe(
+        Effect.mapError(
+          (error) =>
+            new DeviceError({ message: error.message.replaceAll(url, `${SCHEME}://[redacted]`) }),
+        ),
+      ),
     /** Reloads JS, then opens Home; the app restores the last thread, and split layouts keep one open. */
     reload: Effect.fn("device.reload")(function* (ready: (state: ProbeState) => boolean) {
       yield* evaluate("__t3Behavior.reload()").pipe(Effect.ignore);
       yield* Effect.sleep("2 seconds");
       yield* waitFor("the thread list after reload", ready, 60_000);
-      yield* evaluate(`__t3Behavior.open(${JSON.stringify(`${SCHEME}://`)})`);
+      yield* run(["open", APP_ID, `${SCHEME}://`]);
       // Split layouts may keep a thread beside Home, so they get a short wait for the Home route.
       const home = (value: ProbeState) => ready(value) && value.route?.name === "Home";
       const state = yield* waitFor("Home", home, 5_000).pipe(Effect.option);

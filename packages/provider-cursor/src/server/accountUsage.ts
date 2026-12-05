@@ -67,8 +67,9 @@ const pageRequestBody = (
   JSON.stringify({
     page,
     pageSize,
-    startDate: String(sinceMs),
-    endDate: String(endDate),
+    // Cursor decodes both dates as BigInt and rejects fractional milliseconds.
+    startDate: String(Math.floor(sinceMs)),
+    endDate: String(Math.ceil(endDate)),
     ...(teamId === undefined ? {} : { teamId, userId }),
   });
 

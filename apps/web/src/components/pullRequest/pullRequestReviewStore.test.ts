@@ -14,7 +14,7 @@ function comment(id: string, body = id): PendingReviewComment {
 
 describe("pull request review drafts", () => {
   beforeEach(() => {
-    usePullRequestReviewStore.setState({ drafts: {}, summaries: {} });
+    usePullRequestReviewStore.setState({ drafts: {}, summaries: {}, commentBodies: {} });
   });
 
   it("removes only the line comments included in a submitted snapshot", () => {
@@ -64,8 +64,19 @@ describe("pull request review drafts", () => {
     expect(usePullRequestReviewStore.getState().summaries["review-a"]).toBe("Revised body");
   });
 
+  it("does not clear a comment revised while posting is in flight", () => {
+    const store = usePullRequestReviewStore.getState();
+    store.setCommentBody("review-a", "Posted comment");
+    store.setCommentBody("review-a", "Revised comment");
+    store.clearCommentBody("review-a", "Posted comment");
+    expect(usePullRequestReviewStore.getState().commentBodies["review-a"]).toBe("Revised comment");
+
+    store.clearCommentBody("review-a", "Revised comment");
+    expect(usePullRequestReviewStore.getState().commentBodies["review-a"]).toBeUndefined();
+  });
+
   // regression: #42078 line comments and the summary were lost when the window reloaded
-  it("keeps unsubmitted line comments and the summary across a reload", async () => {
+  it("keeps unsubmitted line comments, the summary and a comment across a reload", async () => {
     vi.stubGlobal("localStorage", createMemoryStorage());
     vi.useFakeTimers();
     vi.resetModules();
@@ -73,6 +84,7 @@ describe("pull request review drafts", () => {
       const before = await import("./pullRequestReviewStore");
       before.usePullRequestReviewStore.getState().addComment("review-a", comment("drafted"));
       before.usePullRequestReviewStore.getState().setSummary("review-a", "Drafted summary");
+      before.usePullRequestReviewStore.getState().setCommentBody("review-a", "Drafted comment");
       await vi.runAllTimersAsync();
 
       vi.resetModules();
@@ -85,8 +97,53 @@ describe("pull request review drafts", () => {
       expect(after.usePullRequestReviewStore.getState().summaries["review-a"]).toBe(
         "Drafted summary",
       );
+      expect(after.usePullRequestReviewStore.getState().commentBodies["review-a"]).toBe(
+        "Drafted comment",
+      );
     } finally {
       vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("syncs review drafts across tabs without overwriting another tab's saves", async () => {
+    const storageKey = "t3code:pull-request-review-drafts:v1";
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.resetModules();
+    try {
+      const thisTab = await import("./pullRequestReviewStore");
+      vi.resetModules();
+      const otherTab = await import("./pullRequestReviewStore");
+
+      otherTab.usePullRequestReviewStore.getState().addComment("review-b", comment("from-b"));
+      otherTab.usePullRequestReviewStore.getState().setSummary("review-b", "Summary B");
+      otherTab.usePullRequestReviewStore.getState().setCommentBody("review-b", "Comment B");
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: storageKey }));
+
+      thisTab.usePullRequestReviewStore.getState().setCommentBody("review-a", "Comment A");
+
+      const saved = JSON.parse(String(sharedStorage.getItem(storageKey))) as {
+        state: unknown;
+      };
+      expect(saved.state).toEqual({
+        drafts: { "review-b": [comment("from-b")] },
+        summaries: { "review-b": "Summary B" },
+        commentBodies: { "review-b": "Comment B", "review-a": "Comment A" },
+      });
+
+      sharedStorage.removeItem(storageKey);
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
+      const cleared = thisTab.usePullRequestReviewStore.getState();
+      expect({
+        drafts: cleared.drafts,
+        summaries: cleared.summaries,
+        commentBodies: cleared.commentBodies,
+      }).toEqual({ drafts: {}, summaries: {}, commentBodies: {} });
+      expect(sharedStorage.getItem(storageKey)).toBeNull();
+    } finally {
       vi.unstubAllGlobals();
       vi.resetModules();
     }

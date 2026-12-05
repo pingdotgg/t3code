@@ -550,7 +550,7 @@ it("keeps mixed-case local editor file links by lowercasing the scheme before sa
   ]);
 });
 
-it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before sanitizing", () => {
+it("keeps uppercase HTTP(S) and mailto link and image URLs by lowercasing approved schemes before sanitizing", () => {
   const processor = unified()
     .use(remarkParse)
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
@@ -564,7 +564,7 @@ it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before
   const tree = processor.runSync(
     processor.parse(
       [
-        "[upper](HTTPS://Example.com/A?Key=Value#Part) [mixed](hTtP://Example.com/B) [js](JAVASCRIPT:alert(1))",
+        "[upper](HTTPS://Example.com/A?Key=Value#Part) [mixed](hTtP://Example.com/B) [mail](MAILTO:Hello@Example.com) [js](JAVASCRIPT:alert(1))",
         "",
         "![shot](HTTPS://Example.com/Shot.png)",
         "",
@@ -575,9 +575,14 @@ it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before
   expect(elements(tree).map((node) => node.properties)).toEqual([
     { href: "https://Example.com/A?Key=Value#Part" },
     { href: "http://Example.com/B" },
+    { href: "mailto:Hello@Example.com" },
     {},
     { src: "https://Example.com/Shot.png", alt: "shot", dataStandalone: true },
-    { src: "http://Example.com/Light.png", dataDarkSrc: "https://Example.com/Dark.png" },
+    {
+      src: "http://Example.com/Light.png",
+      dataDarkSrc: "https://Example.com/Dark.png",
+      dataStandalone: true,
+    },
   ]);
 });
 
@@ -608,6 +613,7 @@ it("keeps uppercase FILE link and image URLs by lowercasing the scheme before sa
       src: "file://host/tmp/Fallback.png",
       dataDarkSrc: "file:///tmp/Dark.png",
       dataLightSrc: "file:///tmp/Light.png",
+      dataStandalone: true,
     },
   ]);
   expect(chatMarkdownImageSources(markdown)).toHaveLength(4);
@@ -1003,6 +1009,8 @@ it("moves a <picture>'s color-scheme sources onto its <img>, which the renderer 
         '<picture><source media="(prefers-color-scheme: dark)" srcset="https://example.com/a\u00a0b.png 2x"><img src="https://example.com/light.png"></picture>',
         "",
         '<picture><source media="(prefers-color-scheme: light)" srcset=" \thttps://example.com/\u00a0light\u00a0v2.png,\thttps://example.com/2x.png 2x"><img src="https://example.com/dark.png"></picture>',
+        "",
+        '<picture><source media=" \t(prefers-color-scheme: dark) " srcset="/dark.png"><img src="/base.png"></picture>',
       ].join("\n"),
     ),
   ) as Node;
@@ -1022,17 +1030,68 @@ it("moves a <picture>'s color-scheme sources onto its <img>, which the renderer 
     "p",
     "picture",
     "img",
+    "p",
+    "picture",
+    "img",
   ]);
   expect(images(tree).map((image) => image.properties)).toEqual([
-    { src: "docs/light.webp", alt: "Studio", dataDarkSrc: "docs/dark.webp" },
-    { src: "docs/dark.webp" },
-    { dataLocalSrc: String.raw`C:\shots\light.png`, dataDarkSrc: "file:///C:/shots/dark.png" },
-    { src: "https://example.com/light.png", dataDarkSrc: "https://example.com/a\u00a0b.png" },
+    { src: "docs/light.webp", alt: "Studio", dataDarkSrc: "docs/dark.webp", dataStandalone: true },
+    { src: "docs/dark.webp", dataStandalone: true },
+    {
+      dataLocalSrc: String.raw`C:\shots\light.png`,
+      dataDarkSrc: "file:///C:/shots/dark.png",
+      dataStandalone: true,
+    },
+    {
+      src: "https://example.com/light.png",
+      dataDarkSrc: "https://example.com/a\u00a0b.png",
+      dataStandalone: true,
+    },
     {
       src: "https://example.com/dark.png",
       dataLightSrc: "https://example.com/\u00a0light\u00a0v2.png",
+      dataStandalone: true,
     },
+    { src: "/base.png", dataDarkSrc: "/dark.png", dataStandalone: true },
   ]);
+});
+
+it("marks a <picture> image standalone exactly where a bare <img> would be", () => {
+  const processor = unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+  type Node = { tagName?: string; properties?: Record<string, unknown>; children?: Node[] };
+  const images = (node: Node): Node[] =>
+    node.tagName === "img" ? [node] : (node.children ?? []).flatMap(images);
+  const standalone = (markdown: string) =>
+    images(processor.runSync(processor.parse(markdown)) as Node).map(
+      (image) => image.properties?.dataStandalone === true,
+    );
+  const image = '<img src="https://example.com/light.png" alt="Logo">';
+  const picture = `<picture><source media="(prefers-color-scheme: dark)" srcset="https://example.com/dark.png">${image}</picture>`;
+
+  for (const wrap of [
+    (img: string) => `<p align="center">${img}</p>`,
+    (img: string) => `<div align="center"><a href="https://example.com">${img}</a></div>`,
+    (img: string) => `Inline ${img} icon`,
+    (img: string) => `<p>${img}${img}</p>`,
+  ]) {
+    expect(standalone(wrap(picture))).toEqual(standalone(wrap(image)));
+  }
+  // Raw-HTML blocks between other blocks, as an agent's README-style reply writes them.
+  const multilinePicture = `<picture>\n${image}\n</picture>`;
+  for (const [block, expected] of [
+    [multilinePicture, [true]],
+    [image, [true]],
+    [`${multilinePicture} caption`, [false]],
+    [`${multilinePicture}${multilinePicture}`, [false, false]],
+  ] as const) {
+    expect(standalone(`# Heading\n\n${block}\n\nParagraph`)).toEqual(expected);
+  }
+  expect(standalone(`<p align="center">${picture}</p>`)).toEqual([true]);
+  expect(standalone(`Inline ${picture} icon`)).toEqual([false]);
 });
 
 it.each([
@@ -1066,6 +1125,12 @@ it.each([
     expect(links("Served at /index.html; GET /api/users.json; see /tmp/x.md:3.")).toEqual([
       "/tmp/x.md:3",
     ]);
+    expect(
+      links("See /Users/me/app/foo.ts#L10-L20. and /Users/me/app/Makefile#L10 or /tmp/a.ts#L4C2"),
+    ).toEqual(["/Users/me/app/foo.ts#L10-L20", "/Users/me/app/Makefile#L10", "/tmp/a.ts#L4C2"]);
+    expect(
+      links("/Users/me/a.ts#intro /Users/me/#L10 /tmp/a#b.ts#L1 /tmp/a?b.ts#L1 /tmp/a.ts#L0"),
+    ).toEqual([]);
     expect(links("已保存到 /tmp/report.md。然后打开 /Users/me/app.ts:42，再刷新")).toEqual([
       "/tmp/report.md",
       "/Users/me/app.ts:42",
@@ -1084,6 +1149,11 @@ it.each([
     expect(
       links("<a>/Users/me/closed.ts</a> <a/>/Users/me/also-closed.ts</a> /Users/me/after.ts"),
     ).toEqual(["/Users/me/after.ts"]);
+    expect(links("<a x>one<a y>two</a> /tmp/a.ts <a x><a></a> /tmp/b.ts")).toEqual([
+      "/tmp/a.ts",
+      "/tmp/b.ts",
+    ]);
+    expect(links("<a x>see <a> /tmp/a.ts")).toEqual([]);
     expect(links("Use <textarea><a></textarea> and /Users/me/app.ts:42")).toEqual([
       "/Users/me/app.ts:42",
     ]);

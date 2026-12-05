@@ -17,19 +17,13 @@ export function DeviceHostAvailability({
           render={<span tabIndex={0} className="inline-flex items-center gap-1" />}
           label={
             platform.reason ??
-            gt("{platform} available", {
-              platform: platform.platform === "ios" ? "iOS" : "Android",
-            })
+            gt`${{ platform: platform.platform === "ios" ? "iOS" : "Android" }} available`
           }
         >
           {platform.available ? <Check className="size-3" /> : <Minus className="size-3" />}
           {platform.available
-            ? gt("{platform} available", {
-                platform: platform.platform === "ios" ? "iOS" : "Android",
-              })
-            : gt("{platform} unavailable", {
-                platform: platform.platform === "ios" ? "iOS" : "Android",
-              })}
+            ? gt`${{ platform: platform.platform === "ios" ? "iOS" : "Android" }} available`
+            : gt`${{ platform: platform.platform === "ios" ? "iOS" : "Android" }} unavailable`}
         </SharedTooltipTrigger>
       ))}
     </div>

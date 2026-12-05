@@ -16,6 +16,10 @@ let size = 0;
 let delimiter: "," | ";" | "\t" | null = null;
 let complete = false;
 let columns = 1;
+// Row and field boundary bytes (\n, \r, \t, ",", ";", '"') never occur inside a GB18030
+// character (trail bytes are 0x30-0x39 or 0x40-0xFE), so each page decodes alone.
+let encoding: "utf-8" | "gb18030" = "utf-8";
+const utf8Pages = new Set<number>();
 const MAX_RECORD_BYTES = 1024 * 1024;
 function reply(value: TextPreviewResult) {
   self.postMessage(value, { transfer: [] });
@@ -37,7 +41,7 @@ function set(index: number, value: number) {
   offsets[index >>> 16] ??= new Uint32Array(65536);
   offsets[index >>> 16]![index & 65535] = value;
 }
-async function read(start: number, end: number) {
+async function read(start: number, end: number, as = encoding) {
   let low = 0;
   let high = chunks.length;
   while (low + 1 < high) {
@@ -51,15 +55,20 @@ async function read(start: number, end: number) {
     if (part.start >= end) break;
     parts.push(part.blob.slice(Math.max(0, start - part.start), end - part.start));
   }
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: start > 0 }).decode(
-    await new Blob(parts).arrayBuffer(),
-  );
+  const bytes = await new Blob(parts).arrayBuffer();
+  try {
+    return new TextDecoder(as, { fatal: true, ignoreBOM: start > 0 }).decode(bytes);
+  } catch {
+    throw new PreviewError({ code: "text-not-utf8" });
+  }
 }
 async function page(index: number) {
   const start = index * PREVIEW_PAGE_ROWS;
   const end = Math.min(entries - 1, start + PREVIEW_PAGE_ROWS);
   if (start >= end) return;
-  const text = await read(at(start), at(end));
+  const as = encoding;
+  const text = await read(at(start), at(end), as);
+  if (as !== encoding) return page(index);
   const rows = delimiter
     ? parseDelimitedPreview(text, delimiter, {
         maxRows: PREVIEW_PAGE_ROWS,
@@ -73,6 +82,7 @@ async function page(index: number) {
         .split(/\r\n|\n|\r/)
         .map((line) => [line]);
   reply({ type: "page", index, rows });
+  if (encoding === "utf-8") utf8Pages.add(index);
 }
 async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   delimiter = input.delimiter;
@@ -103,6 +113,19 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   let cr = false;
   let rowColumns = 1;
   let first = false;
+  const utf8 = new TextDecoder("utf-8", { fatal: true });
+  const checkUtf8 = async (value?: Uint8Array) => {
+    if (encoding !== "utf-8") return;
+    try {
+      utf8.decode(value, { stream: value !== undefined });
+      return;
+    } catch {
+      encoding = "gb18030";
+    }
+    // Pages already sent during indexing were decoded as UTF-8.
+    for (const index of utf8Pages) await page(index);
+  };
+  let bom = 0;
   try {
     let prefix: Uint8Array<ArrayBuffer> | undefined;
     if (delimiter === ",") {
@@ -131,15 +154,19 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       if (size + value.length > LARGE_TEXT_MAX_BYTES)
         throw new PreviewError({ code: "text-too-large" });
       chunks.push({ start: size, blob: new Blob([value]) });
+      await checkUtf8(value);
       for (let i = 0; i < value.length; i++) {
         const byte = value[i]!;
         const pos = size + i;
-        if (
-          (pos === 0 && byte === 239) ||
-          (pos === 1 && byte === 187) ||
-          (pos === 2 && byte === 191)
-        )
+        if (pos === bom && byte === [239, 187, 191][pos]) {
+          bom++;
           continue;
+        }
+        // EF or EF BB without the rest of the UTF-8 BOM is the start of the first field's text.
+        if (bom > 0 && bom < 3) {
+          bom = 3;
+          fieldStart = false;
+        }
         if (byte === 0) throw new PreviewError({ code: "text-binary" });
         if (pos - at(entries - 1) > MAX_RECORD_BYTES)
           throw new PreviewError({ code: "text-line-too-long" });
@@ -174,9 +201,15 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
           }
         }
         if (byte === 10 || byte === 13) {
-          if (entries > LARGE_TEXT_MAX_ROWS) throw new PreviewError({ code: "text-too-many-rows" });
-          set(entries++, pos + 1);
-          columns = Math.max(columns, rowColumns);
+          if (delimiter && entries === 1 && fieldStart && rowColumns === 1) {
+            // Move the table's start offset while retaining the original bytes for Copy.
+            set(0, pos + 1);
+          } else {
+            if (entries > LARGE_TEXT_MAX_ROWS)
+              throw new PreviewError({ code: "text-too-many-rows" });
+            set(entries++, pos + 1);
+            columns = Math.max(columns, rowColumns);
+          }
           rowColumns = 1;
           fieldStart = true;
           cr = byte === 13;
@@ -189,6 +222,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
         first = true;
       }
     }
+    await checkUtf8();
     if (total > 0 && size !== total) throw new PreviewError({ code: "text-download-incomplete" });
     if (size > at(entries - 1)) {
       if (size - at(entries - 1) > MAX_RECORD_BYTES)

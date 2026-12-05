@@ -9,41 +9,35 @@ function formatElapsedSeconds(totalSeconds: number, resolve: MessageResolver): s
   const seconds = Math.max(0, Math.floor(totalSeconds));
   const minutes = Math.floor(seconds / 60);
   if (minutes === 0) {
-    return resolve(msg("{seconds}s", { seconds, $context: "elapsed time, seconds" }));
+    return resolve(msg({ context: "elapsed time, seconds" })`${{ seconds }}s`);
   }
   const hours = Math.floor(minutes / 60);
   if (hours === 0) {
     return resolve(
-      msg("{minutes}m {seconds}s", {
-        minutes,
-        seconds: String(seconds % 60).padStart(2, "0"),
-        $context: "elapsed time, minutes and seconds",
-      }),
+      msg({
+        context: "elapsed time, minutes and seconds",
+      })`${{ minutes }}m ${{ seconds: String(seconds % 60).padStart(2, "0") }}s`,
     );
   }
   return resolve(
-    msg("{hours}h {minutes}m", {
-      hours,
-      minutes: String(minutes % 60).padStart(2, "0"),
-      $context: "elapsed time, hours and minutes",
-    }),
+    msg({
+      context: "elapsed time, hours and minutes",
+    })`${{ hours }}h ${{ minutes: String(minutes % 60).padStart(2, "0") }}m`,
   );
 }
 
 function formatCompactElapsedSeconds(totalSeconds: number, resolve: MessageResolver): string {
   const seconds = Math.max(0, Math.floor(totalSeconds));
-  if (seconds < 60)
-    return resolve(msg("{seconds}s", { seconds, $context: "elapsed time, seconds" }));
+  if (seconds < 60) return resolve(msg({ context: "elapsed time, seconds" })`${{ seconds }}s`);
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60)
-    return resolve(msg("{minutes}m", { minutes, $context: "elapsed time, minutes" }));
+  if (minutes < 60) return resolve(msg({ context: "elapsed time, minutes" })`${{ minutes }}m`);
   if (minutes >= 600) {
     return resolve(
-      msg("{hours}h", { hours: Math.floor(minutes / 60), $context: "elapsed time, hours" }),
+      msg({ context: "elapsed time, hours" })`${{ hours: Math.floor(minutes / 60) }}h`,
     );
   }
   return resolve(
-    msg("{hours}h", { hours: Math.floor(minutes / 6) / 10, $context: "elapsed time, hours" }),
+    msg({ context: "elapsed time, hours" })`${{ hours: Math.floor(minutes / 6) / 10 }}h`,
   );
 }
 

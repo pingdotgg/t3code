@@ -447,6 +447,7 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(FAKE_PID),
         exitCode: Effect.never,
+        exitStatus: Effect.never,
         isRunning: Effect.succeed(true),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -658,6 +659,7 @@ const startTurn = Effect.fnUntraced(function* (
   runOrdinal = 1,
   threadId = THREAD_ID,
   continuation = false,
+  policy = runtimePolicy,
 ) {
   const appThread = yield* makeAppThread(model, threadId);
   const runId = RunId.make(`run:${threadId}:${runOrdinal}`);
@@ -678,11 +680,53 @@ const startTurn = Effect.fnUntraced(function* (
       creationSource: continuation ? "provider" : "web",
     },
     modelSelection: selection ?? modelSelection(model),
-    runtimePolicy,
+    runtimePolicy: policy,
   });
 });
 
 describe("PiAdapterV2", () => {
+  it.effect("rejects unsupported Plan mode before opening a session or starting a turn", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const adapter = yield* makeAdapter(fake);
+      const planPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        ...runtimePolicy,
+        interactionMode: "plan",
+      });
+      const error = yield* adapter
+        .openSession({
+          threadId: THREAD_ID,
+          providerSessionId: SESSION_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy: planPolicy,
+        })
+        .pipe(Effect.flip);
+      assert.match(error.message, /does not support dedicated Plan mode/);
+      assert.isEmpty(fake.allRequests());
+
+      const { runtime } = yield* openRuntime(fake);
+      const thread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const turnError = yield* startTurn(
+        runtime,
+        thread,
+        "default",
+        [],
+        "Plan request",
+        undefined,
+        1,
+        THREAD_ID,
+        false,
+        planPolicy,
+      ).pipe(Effect.flip);
+      assert.include(turnError.cause, { detail: "Pi does not support dedicated Plan mode" });
+      assert.isFalse(fake.allRequests().some((request) => request["type"] === "prompt"));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect(
     "replaces keyed extension statuses while idle without producing conversation items",
     () =>
@@ -1100,10 +1144,12 @@ describe("PiAdapterV2", () => {
   );
 
   // Session release interrupts open tool calls, such as a worktree handoff's, only with this flag.
-  it.effect("declares that its tool calls end with its process", () =>
+  // Idle release waits 2 minutes, not 30, only for runtimes that restore their session file.
+  it.effect("declares that its tool calls end with its process and its session resumes", () =>
     Effect.gen(function* () {
       const { runtime } = yield* openRuntime(yield* makeFakePi);
       assert.isTrue(runtime.backgroundTasksEndWithProcess);
+      assert.isTrue(runtime.canResumeAfterRestart);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
@@ -2449,6 +2495,10 @@ describe("PiAdapterV2", () => {
                 ChildProcessSpawner.makeHandle({
                   ...child,
                   exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(1),
+                  }),
                   stdin: child.stdin.pipe(
                     Sink.ensuring(Deferred.succeed(transportDown, undefined)),
                   ),
@@ -7681,6 +7731,7 @@ describe("PiRpc framing", () => {
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(FAKE_PID),
             exitCode: Effect.never,
+            exitStatus: Effect.never,
             isRunning: Effect.succeed(true),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),
@@ -7743,6 +7794,7 @@ describe("PiRpc early process exit", () => {
     ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(FAKE_PID),
       exitCode: options.exitCode,
+      exitStatus: Effect.map(options.exitCode, (code) => ({ _tag: "Exited", code })),
       isRunning: Effect.succeed(true),
       kill: () => Effect.void,
       unref: Effect.succeed(Effect.void),

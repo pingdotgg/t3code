@@ -1,0 +1,13 @@
+diff --git a/src/dev.ts b/src/dev.ts
+index e64f989..7b51223 100644
+--- a/src/dev.ts
++++ b/src/dev.ts
+@@ -74,7 +74,7 @@ const startEngine = async (platform: BundlePlatform, bundle: BundleState) => {
+       // Rolldown would otherwise turn it into a missing global at runtime.
+       handler(log.code === 'UNRESOLVED_IMPORT' ? 'error' : level, log)
+     },
+-    transform: { define: { __DEV__: 'true', 'process.env.NODE_ENV': '"development"' } },
++    transform: { define: { __DEV__: 'true', 'process.env.NODE_ENV': '"development"', 'import.meta.env': 'undefined' } },
+     preserveEntrySignatures: false,
+     experimental: {
+       devMode: {

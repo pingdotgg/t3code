@@ -52,10 +52,18 @@ export function isClosedCodeFence(node: Element | undefined, text: string, code:
   const opening = /^(?:`{3,}|~{3,})/.exec(source)?.[0];
   // One class for the blockquote prefix: nested quantifiers here backtrack
   // exponentially on code lines that start with many `> ` markers.
-  const closing = /(?:^|[\r\n])[ \t>]*(`{3,}|~{3,})[ \t\r]*$/.exec(source)?.[1];
+  const closingMatch = /(?:^|[\r\n])([ \t>]*)(`{3,}|~{3,})[ \t\r]*$/.exec(source);
+  const closing = closingMatch?.[2];
+  let lineStart = start;
+  while (lineStart > 0 && text[lineStart - 1] !== "\n" && text[lineStart - 1] !== "\r") {
+    lineStart--;
+  }
+  // A closer must sit at the opener's blockquote depth; a shallower fence opens the next block.
+  const quoteDepth = (prefix: string) => prefix.replace(/[^>]/g, "").length;
   return (
     opening !== undefined &&
     closing !== undefined &&
+    quoteDepth(closingMatch?.[1] ?? "") === quoteDepth(text.slice(lineStart, start)) &&
     opening[0] === closing[0] &&
     closing.length >= opening.length &&
     // Only a real closer is omitted from parsed code. A CRLF stream cut after

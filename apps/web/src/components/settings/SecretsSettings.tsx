@@ -124,10 +124,8 @@ function EnvironmentSecretProviders({
         ) : null}
         {entries.length === 0 ? (
           <SettingsRow
-            title={gt("No secret providers configured.")}
-            description={gt(
-              "Add a 1Password account, then pick it as the source of a provider variable.",
-            )}
+            title={gt`No secret providers configured.`}
+            description={gt`Add a 1Password account, then pick it as the source of a provider variable.`}
           />
         ) : (
           entries.map(([id, config]) => {
@@ -153,14 +151,14 @@ function EnvironmentSecretProviders({
                       <span className="shrink-0">{kind.name} ·</span>
                       <RedactedSensitiveText
                         value={classified.account}
-                        ariaLabel={gt("Toggle account visibility")}
-                        revealTooltip={gt("Click to reveal account")}
-                        hideTooltip={gt("Click to hide account")}
+                        ariaLabel={gt`Toggle account visibility`}
+                        revealTooltip={gt`Click to reveal account`}
+                        hideTooltip={gt`Click to hide account`}
                         className="max-w-full truncate"
                       />
                     </span>
                   ) : (
-                    gt("Unsupported provider ({kind})", { kind: config.kind })
+                    gt`Unsupported provider (${{ kind: config.kind }})`
                   )
                 }
                 control={

@@ -5,6 +5,7 @@ import * as DateTime from "effect/DateTime";
 import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
 
 import {
+  liveThoughtLine,
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
@@ -18,9 +19,67 @@ import {
   workEntryViewedImagePath,
 } from "./presentation.js";
 
+describe("liveThoughtLine", () => {
+  it.each(["The area is 3 * 4 * 5 cubic units.", "Matching glob * and the * literal."])(
+    "preserves literal markers in %s",
+    (thought) => {
+      expect(liveThoughtLine(thought)).toBe(thought);
+    },
+  );
+
+  it("strips emphasis without removing spaced underscores", () => {
+    expect(liveThoughtLine("*em* and _a b_ leave _ these _ alone.")).toBe(
+      "em and a b leave _ these _ alone.",
+    );
+  });
+
+  it.each([
+    [
+      "Use **bold**, ***both***, 这是**重点**内容 and **Read**/**Write**.",
+      "Use bold, both, 这是重点内容 and Read/Write.",
+    ],
+    ["Use foo**bar**baz now.", "Use foobarbaz now."],
+    [
+      "Use **API**s, (**a note**) and **npm test**(ci) now.",
+      "Use APIs, (a note) and npm test(ci) now.",
+    ],
+    ["Check **/usr/bin/** now.", "Check /usr/bin/ now."],
+    ["Check **/usr/bin** now.", "Check /usr/bin now."],
+    [
+      "Check **/path with spaces/** now, then **/my dir/**.",
+      "Check /path with spaces/ now, then /my dir/.",
+    ],
+    ["**Exploring apps/web/**\n\nI need to look at the rows.", "Exploring apps/web/"],
+    ["Use **multiple\nlines** now.", "Use multiple lines now."],
+    ["**Inspecting the repo\n\nCheck packages/**", "Inspecting the repo Check packages/**"],
+    [
+      "Compare **/*.ts, packages/**/src/**/*.ts, and dist/**.",
+      "Compare **/*.ts, packages/**/src/**/*.ts, and dist/**.",
+    ],
+    [
+      "Compare **/*.ts, **/foo/**, and dist/**, then verify **bold**/path and (a+b)**2 = 4.",
+      "Compare **/*.ts, **/foo/**, and dist/**, then verify bold/path and (a+b)**2 = 4.",
+    ],
+    ["Ignore **\\node_modules and build\\** here.", "Ignore **\\node_modules and build\\** here."],
+    [
+      "Compute 2**3 = 8, (a+b)**(n-1), arr[i]**2, and 2 ** 3.",
+      "Compute 2**3 = 8, (a+b)**(n-1), arr[i]**2, and 2 ** 3.",
+    ],
+    [
+      "Square (a+b)**2 and (c)**(d), then f(**opts).",
+      "Square (a+b)**2 and (c)**(d), then f(**opts).",
+    ],
+    ["Redacted ****1234 here.", "Redacted ****1234 here."],
+    ["Search `**/foo/**` and `2**3` next.", "Search **/foo/** and 2**3 next."],
+    ["Check **the `**/*.ts` glob** in dist/** now.", "Check the **/*.ts glob in dist/** now."],
+  ])("strips bold markers and keeps literal double asterisks in %j", (thought, expected) => {
+    expect(liveThoughtLine(thought)).toBe(expected);
+  });
+});
+
 function commandItem(
   fields: Partial<Extract<OrchestrationV2TurnItem, { type: "command_execution" }>> = {},
-): OrchestrationV2TurnItem {
+): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> {
   return {
     id: TurnItemId.make("command"),
     threadId: ThreadId.make("thread"),
@@ -185,6 +244,40 @@ describe("resolveWorkEntryToolPresentation", () => {
     );
   });
 
+  it("distinguishes pull request searches from unqueried lists in rows and groups", () => {
+    const list: WorkLogPresentationEntry = {
+      id: "pull-request-list",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      label: "T3-code.pull_request_list",
+      tone: "tool",
+      itemType: "dynamic_tool",
+      toolLifecycleStatus: "completed",
+      toolData: { input: { state: "open" } },
+    };
+    const search = {
+      ...list,
+      id: "pull-request-search",
+      toolData: { input: { query: "is:pr is:open gitlab" }, output: { pullRequests: [] } },
+    };
+    expect(resolveWorkEntryToolPresentation(list)?.displayName).toBe("Listed pull requests");
+    expect(resolveWorkEntryToolPresentation(search)?.displayName).toBe("Searched pull requests");
+    expect(
+      resolveWorkEntryToolPresentation({
+        ...search,
+        toolData: { input: { args: search.toolData.input } },
+      })?.displayName,
+    ).toBe("Searched pull requests");
+    expect(
+      resolveWorkEntryToolPresentation({
+        ...search,
+        toolLifecycleStatus: "failed",
+      })?.displayName,
+    ).toBe("Failed to search pull requests");
+    expect(summarizeToolGroup([search, { ...search, id: "second-query" }]).summary).toBe(
+      "Searched pull requests 2 times",
+    );
+  });
+
   it("uses the summary's state only when the provider omitted a lifecycle status", () => {
     const entry = { label: "T3-code.preview_click" };
     expect(resolveWorkEntryToolPresentation(entry, "inProgress")?.displayName).toBe(
@@ -318,6 +411,23 @@ describe("workEntriesViewedImages", () => {
   });
 });
 
+it("distinguishes saved file globs from content searches in a tool group", () => {
+  const search = (pattern: string, title: string): WorkLogPresentationEntry => ({
+    id: pattern,
+    createdAt: "2026-09-08T00:00:00.000Z",
+    label: title,
+    tone: "tool",
+    itemType: "file_search",
+    structuredPayload: { ...commandItem(), type: "file_search", pattern, title },
+  });
+  const glob = search("**/*.ts", "Searched files **/*.ts in src");
+  const grep = search("files TODO", "Searched files TODO");
+
+  expect(toolGroupSummaryKind([glob])).toBe("file-search");
+  expect(toolGroupSummaryKind([grep])).toBe("code-search");
+  expect(summarizeToolGroup([glob, grep]).summary).toBe("Searched files and searched code 1 time");
+});
+
 describe("summarizeToolGroup read counts", () => {
   const read = (id: string, filePath: string, offset?: number): WorkLogPresentationEntry => ({
     id,
@@ -354,6 +464,16 @@ describe("summarizeToolGroup read counts", () => {
         read("a1", "/repo/src/a.ts"),
         read("a2", "/repo/src/a.ts", 200),
         read("b", "/repo/src/b.ts"),
+      ]).summary,
+    ).toBe("Read 2 files");
+  });
+
+  it("counts filenames that differ only by trailing whitespace as separate files", () => {
+    expect(
+      summarizeToolGroup([
+        read("a", "report.txt"),
+        read("b", "report.txt "),
+        read("c", "report.txt "),
       ]).summary,
     ).toBe("Read 2 files");
   });

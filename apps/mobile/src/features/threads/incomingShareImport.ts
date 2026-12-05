@@ -1,5 +1,5 @@
 import { Atom, type AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-react-native";
+import { msg, plural, part } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
 import type { DraftComposerAttachment } from "../../lib/composerImages";
@@ -255,10 +255,13 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
       if (skippedAttachmentCount > 0) {
         warnings.push(
           m(
-            msg(
-              "{count, plural, one {{count} shared file was skipped because this draft reached the attachment limit.} other {{count} shared files were skipped because this draft reached the attachment limit.}}",
+            msg`${plural(
               { count: skippedAttachmentCount },
-            ),
+              {
+                one: part`${{ count: skippedAttachmentCount }} shared file was skipped because this draft reached the attachment limit.`,
+                other: part`${{ count: skippedAttachmentCount }} shared files were skipped because this draft reached the attachment limit.`,
+              },
+            )}`,
           ),
         );
       }

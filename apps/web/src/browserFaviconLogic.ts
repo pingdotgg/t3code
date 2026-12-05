@@ -41,7 +41,7 @@ export function isValidFaviconCapturedAt(value: unknown): value is number {
   );
 }
 
-function migratePersistedFaviconKey(key: string): string | null {
+function persistedFaviconKey(key: string, renameLegacyLocalHost: boolean): string | null {
   if (key.length === 0 || key.length > BROWSER_FAVICON_MAX_KEY_LENGTH) return null;
   const separator = key.indexOf(" ");
   if (separator <= 0) return null;
@@ -58,7 +58,7 @@ function migratePersistedFaviconKey(key: string): string | null {
       parsed.password !== ""
     )
       return null;
-    if (normalizeHostname(parsed.hostname) !== "local") return key;
+    if (!renameLegacyLocalHost || normalizeHostname(parsed.hostname) !== "local") return key;
     const port = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
     return `${scope} ${parsed.protocol}//localhost:${port}`;
   } catch {
@@ -165,12 +165,19 @@ export function evictExcessFavicons(
 export function migratePersistedBrowserFaviconState(persistedState: unknown): {
   byKey: Record<string, BrowserFaviconEntry>;
 } {
+  return readPersistedBrowserFaviconState(persistedState, true);
+}
+
+export function readPersistedBrowserFaviconState(
+  persistedState: unknown,
+  renameLegacyLocalHost = false,
+): { byKey: Record<string, BrowserFaviconEntry> } {
   if (!persistedState || typeof persistedState !== "object") return { byKey: {} };
   const raw = "byKey" in persistedState ? (persistedState as { byKey?: unknown }).byKey : null;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { byKey: {} };
   const byKey: Record<string, BrowserFaviconEntry> = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    const migratedKey = migratePersistedFaviconKey(key);
+    const migratedKey = persistedFaviconKey(key, renameLegacyLocalHost);
     if (!migratedKey) continue;
     if (!value || typeof value !== "object") continue;
     const { dataUrl, capturedAt } = value as Record<string, unknown>;

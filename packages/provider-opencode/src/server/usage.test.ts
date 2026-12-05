@@ -20,7 +20,11 @@ import {
   openCodeForkSourceAssistantId,
   openCodeForkSourceSessionId,
 } from "./usage.fixture.ts";
-import { openCodeUsageReader, readOpenCodeUsage } from "./usage.ts";
+import {
+  awaitOpenCodeUsageCachePersisted,
+  openCodeUsageReader,
+  readOpenCodeUsage,
+} from "./usage.ts";
 
 const readerWorkers = vi.hoisted(() => ({ started: 0, enabled: false }));
 
@@ -770,5 +774,310 @@ describe("openCodeUsageReader", () => {
         [defaultRoot, instanceRoot, xdgRoot].sort(),
       );
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("persists OpenCode snapshots to stateDir and skips reopening unchanged databases", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "opencode-cache-root-" });
+      const stateDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "opencode-cache-state-",
+      });
+      const dbPath = path.join(dir, "opencode.db");
+      const db = new NodeSqlite.DatabaseSync(dbPath);
+      try {
+        db.exec(
+          "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)",
+        );
+        db.prepare(
+          "INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)",
+        ).run(
+          "msg-cache-1",
+          "ses-cache-1",
+          1780000000000,
+          1780000000000,
+          JSON.stringify({
+            id: "msg-cache-1",
+            sessionID: "ses-cache-1",
+            role: "assistant",
+            modelID: "claude-sonnet-4-5",
+            providerID: "anthropic",
+            cost: 0.12,
+            time: { created: 1780000000000 },
+            tokens: { input: 200, output: 40, reasoning: 0, cache: { read: 10, write: 0 } },
+          }),
+        );
+      } finally {
+        db.close();
+      }
+      if (openCodeUsageReader.kind !== "scan") throw new Error("Expected an OpenCode scan reader");
+      const scanInput = {
+        instances: [
+          {
+            instanceId: ProviderInstanceId.make("opencode"),
+            config: undefined,
+            environment: { OPENCODE_DATA_DIR: dir },
+            configured: true,
+          },
+        ],
+        settings: DEFAULT_SERVER_SETTINGS,
+        windowStartMs: 0,
+        retentionCutoffMs: 0,
+        awaitRefresh: true,
+        stateDir,
+      };
+      const first = yield* openCodeUsageReader
+        .scan(scanInput)
+        .pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provideService(HostProcess.HomeDirectory, dir),
+        );
+      assert.strictEqual(first[0]?.files?.[0]?.records.length, 1);
+
+      // Untouched DB short-circuits via snapshot cache without executing SQL queries.
+      let sqlStatements = 0;
+      const originalPrepare = NodeSqlite.DatabaseSync.prototype.prepare;
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.spyOn(NodeSqlite.DatabaseSync.prototype, "prepare").mockImplementation(function (
+            this: NodeSqlite.DatabaseSync,
+            sql: string,
+          ) {
+            sqlStatements += 1;
+            return originalPrepare.call(this, sql);
+          }),
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
+      const second = yield* openCodeUsageReader
+        .scan({ ...scanInput, maxStaleMs: 60_000 })
+        .pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provideService(HostProcess.HomeDirectory, dir),
+        );
+      assert.strictEqual(second[0]?.files?.[0]?.records.length, 1);
+      assert.strictEqual(sqlStatements, 0);
+
+      const provisional = yield* openCodeUsageReader
+        .scan({ ...scanInput, fromMemory: true })
+        .pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provideService(HostProcess.HomeDirectory, dir),
+        );
+      assert.strictEqual(provisional[0]?.refreshing, true);
+      assert.strictEqual(provisional[0]?.files?.[0]?.records.length, 1);
+
+      // Disk cache file is written into stateDir so a cold restart can reuse it.
+      yield* awaitOpenCodeUsageCachePersisted(stateDir);
+      const persisted = yield* fileSystem.readFileString(
+        path.join(stateDir, "usage-opencode-cache-v1.json"),
+      );
+      assert.include(persisted, "msg-cache-1");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("does not answer from a cached root after a scan of it fails", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "opencode-failed-root-" });
+      const dbPath = path.join(dir, "opencode.db");
+      const db = new NodeSqlite.DatabaseSync(dbPath);
+      try {
+        db.exec(
+          "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)",
+        );
+        db.prepare("INSERT INTO message VALUES (?, ?, ?, ?, ?)").run(
+          "msg-1",
+          "ses-1",
+          1780000000000,
+          1780000000000,
+          JSON.stringify({ modelID: "m", tokens: { input: 30, output: 10 } }),
+        );
+      } finally {
+        db.close();
+      }
+      if (openCodeUsageReader.kind !== "scan") throw new Error("Expected an OpenCode scan reader");
+      const reader = openCodeUsageReader;
+      const scan = (maxStaleMs?: number) =>
+        reader
+          .scan({
+            instances: [
+              {
+                instanceId: ProviderInstanceId.make("opencode"),
+                config: undefined,
+                environment: { OPENCODE_DATA_DIR: dir },
+                configured: true,
+              },
+            ],
+            settings: DEFAULT_SERVER_SETTINGS,
+            windowStartMs: 0,
+            retentionCutoffMs: 0,
+            awaitRefresh: true,
+            ...(maxStaleMs === undefined ? {} : { maxStaleMs }),
+          })
+          .pipe(
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provideService(HostProcess.HomeDirectory, dir),
+          );
+      assert.strictEqual((yield* scan())[0]?.status, "ok");
+
+      yield* fileSystem.writeFileString(dbPath, "not a database".repeat(1000));
+      assert.strictEqual((yield* scan())[0]?.status, "partial");
+      assert.strictEqual((yield* scan(60_000))[0]?.status, "partial");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "excludes nested subdirectory databases from fromMemory reads and drops deleted databases on narrower windows",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const parentDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "opencode-nested-root-",
+        });
+        const nestedDir = path.join(parentDir, "private");
+        yield* fileSystem.makeDirectory(nestedDir, { recursive: true });
+
+        const createDb = (dbPath: string, messageId: string, createdMs: number) => {
+          const db = new NodeSqlite.DatabaseSync(dbPath);
+          try {
+            db.exec(
+              "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)",
+            );
+            db.prepare(
+              "INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)",
+            ).run(
+              messageId,
+              `ses-${messageId}`,
+              createdMs,
+              createdMs,
+              JSON.stringify({
+                id: messageId,
+                sessionID: `ses-${messageId}`,
+                role: "assistant",
+                modelID: "claude-sonnet-4-5",
+                providerID: "anthropic",
+                time: { created: createdMs },
+                tokens: { input: 50, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+              }),
+            );
+          } finally {
+            db.close();
+          }
+        };
+
+        const primaryDb = path.join(parentDir, "opencode.db");
+        const secondaryDb = path.join(parentDir, "opencode-extra.db");
+        const nestedDb = path.join(nestedDir, "opencode.db");
+        createDb(nestedDb, "msg-nested-private", 1780000200000);
+
+        if (openCodeUsageReader.kind !== "scan")
+          throw new Error("Expected an OpenCode scan reader");
+        const scanReader = openCodeUsageReader;
+        const runScan = (dir: string, options?: { windowStartMs?: number; fromMemory?: boolean }) =>
+          scanReader
+            .scan({
+              instances: [
+                {
+                  instanceId: ProviderInstanceId.make("opencode"),
+                  config: undefined,
+                  environment: { OPENCODE_DATA_DIR: dir },
+                  configured: true,
+                },
+              ],
+              settings: DEFAULT_SERVER_SETTINGS,
+              windowStartMs: options?.windowStartMs ?? 0,
+              retentionCutoffMs: 0,
+              awaitRefresh: true,
+              ...(options?.fromMemory === undefined ? {} : { fromMemory: options.fromMemory }),
+            })
+            .pipe(
+              Effect.provideService(HostProcess.Environment, {}),
+              Effect.provideService(HostProcess.HomeDirectory, parentDir),
+            );
+
+        // Populate dbSnapshotCache with the nested database while parentDir has no DBs yet.
+        const nestedScan = yield* runScan(nestedDir);
+        assert.deepStrictEqual(
+          nestedScan
+            .flatMap((source) => source.files ?? [])
+            .flatMap((f) => f.records)
+            .map((r) => r.dedupeKey),
+          ["opencode:msg-nested-private"],
+        );
+
+        // A fromMemory read for parentDir must NOT pick up the nested subdirectory's cached DB.
+        const parentFromMemoryBeforeScan = yield* runScan(parentDir, { fromMemory: true });
+        assert.deepStrictEqual(
+          parentFromMemoryBeforeScan
+            .flatMap((source) => source.files ?? [])
+            .flatMap((f) => f.records)
+            .map((r) => r.dedupeKey),
+          [],
+        );
+
+        // Now add direct DBs under parentDir and run a full scan to populate rootScanCache.
+        createDb(primaryDb, "msg-primary", 1780000000000);
+        createDb(secondaryDb, "msg-secondary", 1780000100000);
+        const fullParent = yield* runScan(parentDir, { windowStartMs: 0 });
+        assert.deepStrictEqual(
+          fullParent
+            .flatMap((source) => source.files ?? [])
+            .flatMap((f) => f.records)
+            .map((r) => r.dedupeKey),
+          ["opencode:msg-primary", "opencode:msg-secondary"],
+        );
+
+        // Delete opencode-extra.db, then scan with a NARROWER window: rootScanCache must drop
+        // the deleted DB instead of keeping previousRoot.files under keepWider.
+        yield* fileSystem.remove(secondaryDb);
+        const narrowerAfterDelete = yield* runScan(parentDir, { windowStartMs: 1779999999000 });
+        assert.deepStrictEqual(
+          narrowerAfterDelete
+            .flatMap((source) => source.files ?? [])
+            .flatMap((f) => f.records)
+            .map((r) => r.dedupeKey),
+          ["opencode:msg-primary"],
+        );
+        // Subsequent fromMemory read must also see only opencode.db.
+        const fromMemoryAfterDelete = yield* runScan(parentDir, {
+          windowStartMs: 1779999999000,
+          fromMemory: true,
+        });
+        assert.deepStrictEqual(
+          fromMemoryAfterDelete
+            .flatMap((source) => source.files ?? [])
+            .flatMap((f) => f.records)
+            .map((r) => r.dedupeKey),
+          ["opencode:msg-primary"],
+        );
+
+        // Deleting the last DB and scanning leaves an authoritative empty root; fromMemory must
+        // stay empty and never resurrect deleted usage from stale dbSnapshotCache entries.
+        yield* fileSystem.remove(primaryDb);
+        const emptyScan = yield* runScan(parentDir, { windowStartMs: 0 });
+        assert.deepStrictEqual(
+          emptyScan
+            .flatMap((source) => source.files ?? [])
+            .flatMap((f) => f.records)
+            .map((r) => r.dedupeKey),
+          [],
+        );
+        const fromMemoryAfterAllDeleted = yield* runScan(parentDir, {
+          windowStartMs: 0,
+          fromMemory: true,
+        });
+        assert.strictEqual(fromMemoryAfterAllDeleted[0]?.refreshing, true);
+        assert.deepStrictEqual(
+          fromMemoryAfterAllDeleted
+            .flatMap((source) => source.files ?? [])
+            .flatMap((f) => f.records)
+            .map((r) => r.dedupeKey),
+          [],
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

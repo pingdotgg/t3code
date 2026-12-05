@@ -10,6 +10,7 @@ import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -380,7 +381,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
         return record.sessions ?? [record];
       }),
     revocations,
-    setRefreshError: (value: string) => {
+    setRefreshError: (value: string | undefined) => {
       refreshError = value;
     },
     setRevocationStatus: (value: number) => {
@@ -737,7 +738,8 @@ it.effect(
         yield* h.phase("succeeded");
         assert.strictEqual(Option.getOrThrow(yield* h.auth.read).subject, "user-test");
         assert.strictEqual(h.exchanges[0]?.get("client_id"), "oaiapp_test");
-        yield* h.seedExpired;
+        // 2 minutes left on the one-hour token: inside the renewal margin ahead of Codex's helper cache.
+        yield* TestClock.adjust("3480 seconds");
         const records = yield* Effect.all([h.auth.access, h.auth.access], {
           concurrency: "unbounded",
         });
@@ -745,6 +747,9 @@ it.effect(
         assert.strictEqual(records[0].accessToken, "access-1");
         assert.strictEqual(records[1].refreshToken, "refresh-1");
         assert.isNull(h.exchanges[1]?.get("scope"));
+        // An immediate follow-up reuses the freshly renewed token instead of rotating again.
+        assert.strictEqual((yield* h.auth.access).accessToken, "access-1");
+        assert.strictEqual(h.refreshes(), 1);
         yield* h.auth.controller.logout(Effect.void);
         assert.isTrue(Option.isNone(yield* h.auth.read));
       }),
@@ -807,6 +812,42 @@ it.effect(
         const renewed = yield* h.auth.access;
         assert.strictEqual(renewed.refreshToken, "refresh-2");
         assert.strictEqual(h.exchanges.at(-1)?.get("refresh_token"), "initial-refresh");
+      }),
+    ),
+);
+
+it.effect(
+  "returns an unexpired bearer on transient renewal failure inside the margin, but rejects denials, expired fallback, and revoked grants",
+  () =>
+    provision(
+      Effect.gen(function* () {
+        const h = yield* makeHarness;
+        yield* h.signIn;
+        yield* h.phase("succeeded");
+        const initial = Option.getOrThrow(yield* h.auth.read);
+        // Enter the 3-minute renewal margin with 2 minutes left on the valid bearer.
+        yield* TestClock.adjust("58 minutes");
+        h.setTransient(true);
+        const fallback = yield* h.auth.access;
+        assert.strictEqual(fallback.accessToken, initial.accessToken);
+        assert.strictEqual(h.refreshes(), 1);
+        assert.isTrue(Option.isSome(yield* h.auth.read));
+
+        // Explicit 4xx denials must fail instead of falling back to the old bearer.
+        h.setTransient(false);
+        for (const code of ["access_denied", "invalid_token"]) {
+          h.setRefreshError(code);
+          const denied = yield* Effect.flip(h.auth.access);
+          assert.strictEqual(denied.operation, "refresh");
+          assert.isTrue(Option.isSome(yield* h.auth.read));
+        }
+
+        // Permanent grant rejection must still clear credentials and fail even before expiresAt.
+        h.setRefreshError(undefined);
+        h.setRevoked();
+        const revoked = yield* Effect.flip(h.auth.access);
+        assert.strictEqual(revoked.operation, "refresh");
+        assert.isTrue(Option.isNone(yield* h.auth.read));
       }),
     ),
 );
@@ -1937,4 +1978,218 @@ it.live("the private broker refuses another environment, instance, or sign-in pr
       assert.deepEqual(h.refreshTokens, ["single-use-refresh"]);
     }),
   ),
+);
+
+it.effect("anchors expiresAt before token exchange latency and respects earliest_refresh_at", () =>
+  provideBroker(
+    Effect.gen(function* () {
+      const h = yield* makeRenewalBroker;
+      const before = yield* Clock.currentTimeMillis;
+      h.pause();
+      const refreshFiber = yield* Effect.forkChild(h.auth.access);
+      yield* Deferred.await(h.oauthEntered);
+      yield* TestClock.adjust("15 seconds");
+      yield* Deferred.succeed(h.oauthRelease, undefined);
+      const renewed = yield* Fiber.join(refreshFiber);
+      assert.equal(renewed.accessToken, "renewed-access");
+      // expires_in=3600 anchored before exchange, not after the 15 s round-trip.
+      assert.equal(renewed.expiresAt, before + 3_600_000);
+
+      // Inside the renewal margin while earliestRefreshAt is still in the future:
+      // return the still-valid token without hitting OAuth, then renew once allowed.
+      const now = yield* Clock.currentTimeMillis;
+      const gated = {
+        ...renewed,
+        expiresAt: now + 120_000,
+        earliestRefreshAt: now + 60_000,
+      };
+      yield* h.store.set(new TextEncoder().encode(JSON.stringify(gated)));
+      const beforeGate = yield* h.auth.access;
+      assert.equal(beforeGate.accessToken, "renewed-access");
+      assert.deepEqual(h.refreshTokens, ["single-use-refresh"]);
+
+      yield* TestClock.adjust("60 seconds");
+      const afterGate = yield* h.auth.access;
+      assert.equal(afterGate.accessToken, "renewed-access");
+      assert.deepEqual(h.refreshTokens, ["single-use-refresh", "rotated-refresh"]);
+
+      // A credential without a refresh token stays usable until expiresAt instead of
+      // being deleted 3 minutes early when entering the renewal margin.
+      const withoutRefreshNow = yield* Clock.currentTimeMillis;
+      const nonRenewable = {
+        ...afterGate,
+        refreshToken: null,
+        expiresAt: withoutRefreshNow + 120_000,
+        earliestRefreshAt: null,
+      };
+      yield* h.store.set(new TextEncoder().encode(JSON.stringify(nonRenewable)));
+      const stillValid = yield* h.auth.access;
+      assert.equal(stillValid.accessToken, "renewed-access");
+      assert.isTrue(Option.isSome(yield* h.auth.read));
+
+      yield* TestClock.adjust("120 seconds");
+      const expired = yield* Effect.flip(h.auth.access);
+      assert.include(expired.message, "expired");
+      assert.isTrue(Option.isNone(yield* h.auth.read));
+    }),
+  ),
+);
+
+it.effect(
+  "keeps invalid_grant removal outside the 20 s exchange timeout and rejects malformed or already-expired renewals",
+  () =>
+    provideBroker(
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("codex-renewal-edge");
+        const environmentId = EnvironmentId.make("00000000-0000-4000-8000-000000000002");
+        const oauthEntered = yield* Deferred.make<void>();
+        const oauthRelease = yield* Deferred.make<void>();
+        const removeEntered = yield* Deferred.make<void>();
+        const removeRelease = yield* Deferred.make<void>();
+        yield* Effect.addFinalizer(() => Deferred.succeed(oauthRelease, undefined));
+        yield* Effect.addFinalizer(() => Deferred.succeed(removeRelease, undefined));
+        let discoveryResponse: () => Response = () =>
+          Response.json({
+            issuer: "https://auth.openai.com",
+            authorization_endpoint: "https://auth.openai.com/authorize",
+            token_endpoint: "https://auth.openai.com/token",
+            jwks_uri: "https://auth.openai.com/jwks",
+          });
+        let tokenResponse: () => Response = () => Response.json({});
+        let pauseOAuth = false;
+        let pauseRemove = false;
+
+        const http = HttpClient.make((request) =>
+          Effect.gen(function* () {
+            if (request.url.endsWith("openid-configuration")) {
+              return HttpClientResponse.fromWeb(request, discoveryResponse());
+            }
+            if (pauseOAuth) {
+              yield* Deferred.succeed(oauthEntered, undefined);
+              yield* Deferred.await(oauthRelease);
+            }
+            return HttpClientResponse.fromWeb(request, tokenResponse());
+          }),
+        );
+
+        const slowRemoveSecrets = Layer.effect(
+          ServerSecretStore.ServerSecretStore,
+          Effect.gen(function* () {
+            const base = yield* ServerSecretStore.make;
+            return {
+              ...base,
+              remove: (name: string) =>
+                Effect.gen(function* () {
+                  if (pauseRemove) {
+                    yield* Deferred.succeed(removeEntered, undefined);
+                    yield* Deferred.await(removeRelease);
+                  }
+                  return yield* base.remove(name);
+                }),
+            };
+          }),
+        );
+
+        yield* Effect.gen(function* () {
+          const store = yield* ProviderCredentialStore.make("codex-chatgpt", instanceId);
+          const auth = yield* makeCodexChatGptAuth({ instanceId });
+          const seedNearExpiry = (expiresInMs: number) =>
+            Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis;
+              yield* store.set(
+                new TextEncoder().encode(
+                  JSON.stringify({
+                    clientId: "oaiapp_edge",
+                    subject: "edge-user",
+                    idToken: "edge-sign-in",
+                    email: null,
+                    accessToken: "still-valid-access",
+                    refreshToken: "single-use-refresh",
+                    expiresAt: now + expiresInMs,
+                    earliestRefreshAt: null,
+                    scopes: ["chatgpt.tokens.use.direct"],
+                  }),
+                ),
+              );
+            });
+
+          // 0. Non-transient discovery failures (403, malformed 200) must fail rather than fall back,
+          // while a transient 503 discovery outage returns the still-valid bearer.
+          yield* seedNearExpiry(120_000);
+          discoveryResponse = () => new Response("forbidden", { status: 403 });
+          assert.strictEqual((yield* Effect.flip(auth.access)).operation, "refresh");
+          discoveryResponse = () => Response.json({});
+          assert.strictEqual((yield* Effect.flip(auth.access)).operation, "refresh");
+          discoveryResponse = () => new Response("unavailable", { status: 503 });
+          assert.strictEqual((yield* auth.access).accessToken, "still-valid-access");
+          discoveryResponse = () =>
+            Response.json({
+              issuer: "https://auth.openai.com",
+              authorization_endpoint: "https://auth.openai.com/authorize",
+              token_endpoint: "https://auth.openai.com/token",
+              jwks_uri: "https://auth.openai.com/jwks",
+            });
+
+          // 1. Explicit OAuth denials must fail even on 408/429, while non-OAuth 429 falls back;
+          // malformed 200 token responses also fail rather than return the old bearer.
+          yield* seedNearExpiry(120_000);
+          tokenResponse = () => Response.json({ error: "access_denied" }, { status: 429 });
+          assert.strictEqual((yield* Effect.flip(auth.access)).operation, "refresh");
+          tokenResponse = () => Response.json({ error: "invalid_token" }, { status: 408 });
+          assert.strictEqual((yield* Effect.flip(auth.access)).operation, "refresh");
+          tokenResponse = () => Response.json({}, { status: 429 });
+          assert.strictEqual((yield* auth.access).accessToken, "still-valid-access");
+          tokenResponse = () => Response.json({ access_token: 123 });
+          const malformed = yield* Effect.flip(auth.access);
+          assert.strictEqual(malformed.operation, "refresh");
+
+          // 2. Transient 503 after expiresAt has already passed must fail rather than return expired bearer.
+          yield* seedNearExpiry(10_000);
+          yield* TestClock.adjust("10 seconds");
+          tokenResponse = () =>
+            Response.json({ error: "temporarily_unavailable" }, { status: 503 });
+          const expiredTransient = yield* Effect.flip(auth.access);
+          assert.strictEqual(expiredTransient.operation, "refresh");
+
+          // 3. Exchange latency longer than expires_in persists the rotated refresh token but fails.
+          yield* seedNearExpiry(120_000);
+          pauseOAuth = true;
+          tokenResponse = () =>
+            Response.json({
+              access_token: "already-stale-access",
+              refresh_token: "rotated-refresh",
+              expires_in: 10,
+              token_type: "Bearer",
+              scope: "chatgpt.tokens.use.direct",
+            });
+          const shortLivedFiber = yield* Effect.forkChild(auth.access);
+          yield* Deferred.await(oauthEntered);
+          yield* TestClock.adjust("15 seconds");
+          yield* Deferred.succeed(oauthRelease, undefined);
+          const shortLived = yield* Effect.flip(Fiber.join(shortLivedFiber));
+          assert.strictEqual(shortLived.operation, "refresh");
+          assert.strictEqual(Option.getOrThrow(yield* auth.read).refreshToken, "rotated-refresh");
+
+          // 4. Slow credential removal after invalid_grant must NOT trip the 20 s exchange timeout
+          // into returning the revoked bearer.
+          pauseOAuth = false;
+          pauseRemove = true;
+          yield* seedNearExpiry(120_000);
+          tokenResponse = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+          const revokedFiber = yield* Effect.forkChild(auth.access);
+          yield* Deferred.await(removeEntered);
+          yield* TestClock.adjust("25 seconds");
+          yield* Deferred.succeed(removeRelease, undefined);
+          const revoked = yield* Effect.flip(Fiber.join(revokedFiber));
+          assert.strictEqual(revoked.operation, "refresh");
+          assert.isTrue(Option.isNone(yield* auth.read));
+        }).pipe(
+          Effect.provide(slowRemoveSecrets),
+          Effect.provideService(HttpClient.HttpClient, http),
+          Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(environmentId),
+          }),
+        );
+      }),
+    ),
 );

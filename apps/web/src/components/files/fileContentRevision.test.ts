@@ -7,5 +7,8 @@ describe("file cache identity", () => {
     expect(projectFileCacheKey("/repo", "file.json", "nodeVersion")).not.toBe(
       projectFileCacheKey("/repo", "file.json", "nodeVeasdrs"),
     );
+    expect(projectFileCacheKey("/repo", "sample.js", "console.log('c475b532');\n")).not.toBe(
+      projectFileCacheKey("/repo", "sample.js", "console.log('bb9b5e11');\n"),
+    );
   });
 });

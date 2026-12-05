@@ -142,8 +142,8 @@ function MermaidBlock(props: MermaidCodeBlockProps & { readonly diagram: Diagram
     diagram?.status !== "error"
       ? null
       : diagram.reason === "load"
-        ? gt("The diagram renderer failed to load.")
-        : (diagram.message ?? gt("The diagram could not be rendered."));
+        ? gt`The diagram renderer failed to load.`
+        : (diagram.message ?? gt`The diagram could not be rendered.`);
   const svg =
     diagram?.status === "ready"
       ? mermaidSvgForNative(diagram.svg, {
@@ -209,14 +209,14 @@ function MermaidBlock(props: MermaidCodeBlockProps & { readonly diagram: Diagram
           {svg ? (
             <CodeBlockHeaderButton
               icon={showCode ? "flowchart" : "chevron.left.forwardslash.chevron.right"}
-              label={showCode ? gt("Show diagram") : gt("Show code")}
+              label={showCode ? gt`Show diagram` : gt`Show code`}
               textStyle={textStyle}
               onPress={() => setShowCode((value) => !value)}
             />
           ) : null}
           <CodeBlockHeaderButton
             icon="doc.on.doc"
-            label={gt("Copy code")}
+            label={gt`Copy code`}
             textStyle={textStyle}
             onPress={() => copyTextWithHaptic(code)}
           />
@@ -237,8 +237,8 @@ function MermaidBlock(props: MermaidCodeBlockProps & { readonly diagram: Diagram
           <View style={styles.diagramRow}>
             <Pressable
               accessibilityRole="imagebutton"
-              accessibilityLabel={gt("{name} diagram", { name: "Mermaid" })}
-              accessibilityHint={gt("Opens the diagram full screen")}
+              accessibilityLabel={gt`${{ name: "Mermaid" }} diagram`}
+              accessibilityHint={gt`Opens the diagram full screen`}
               onPress={() => {
                 if (expansion) return;
                 void Haptics.selectionAsync();

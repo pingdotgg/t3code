@@ -155,8 +155,11 @@ export function createCodeViewFileReveal() {
         const instance = next.getInstance();
         if (pending !== null && previous !== undefined && instance !== previous) {
           if (instance === undefined || next.getItem(pending.id) === undefined) pending = null;
-          // A new instance starts from the patch again, so it must expand the line itself.
-          else pending.loadingFile = false;
+          else {
+            // A new instance starts at the top and from the patch, so it must position and expand again.
+            pending.positionedFile = false;
+            pending.loadingFile = false;
+          }
         }
         detachedInstance = undefined;
       }

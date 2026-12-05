@@ -44,6 +44,58 @@ describe("preview guest input", () => {
     expect(guest.sendCommand).not.toHaveBeenCalledWith("Input.insertText", expect.anything());
   });
 
+  it("preserves an edit when the page handles the viewer's undo shortcut", async () => {
+    const field = new EventTarget();
+    let value = "Original note revised";
+    let status = "";
+    let pageHandles = true;
+    field.addEventListener("keydown", (event) => {
+      if (!pageHandles) return;
+      status = "The page handled Undo";
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    const document = {
+      activeElement: field,
+      defaultView: field,
+      execCommand: (command: string) => {
+        if (command === "undo") value = "Original note";
+      },
+    };
+    const renderer = NodeVM.createContext({ document });
+    const webContents = {
+      focusedFrame: null,
+      sendInputEvent: (event: Electron.KeyboardInputEvent) => {
+        if (event.type === "rawKeyDown") {
+          field.dispatchEvent(new Event("keydown", { cancelable: true }));
+        }
+      },
+    };
+    const debuggee = {
+      sendCommand: async (_method: string, params: { expression: string }) => ({
+        result: { value: NodeVM.runInContext(params.expression, renderer) },
+      }),
+    };
+
+    await sendPageCommand(
+      webContents as unknown as Electron.WebContents,
+      debuggee as unknown as Electron.Debugger,
+      "Input.dispatchKeyEvent",
+      { type: "rawKeyDown", key: "z", code: "KeyZ", modifiers: 4, commands: ["undo"] },
+    );
+
+    expect(status).toBe("The page handled Undo");
+    expect(value).toBe("Original note revised");
+    pageHandles = false;
+    await sendPageCommand(
+      webContents as unknown as Electron.WebContents,
+      debuggee as unknown as Electron.Debugger,
+      "Input.dispatchKeyEvent",
+      { type: "rawKeyDown", key: "z", code: "KeyZ", modifiers: 4, commands: ["undo"] },
+    );
+    expect(value).toBe("Original note");
+  });
+
   it("stops the guest navigation without stopping its embedder", async () => {
     let guestLoading = true;
     let hostLoading = true;

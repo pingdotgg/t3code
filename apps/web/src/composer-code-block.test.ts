@@ -15,6 +15,7 @@ import {
 import StarterKit from "@tiptap/starter-kit";
 
 import {
+  buildTiptapContent,
   ComposerCodeBlockExtension,
   ComposerListExtensions,
   serializeEditorDoc,
@@ -90,6 +91,23 @@ describe("exitCodeBlockOnTrailingBlankLines", () => {
     pressEnter(editor);
     expect(editor.state.doc.firstChild?.textContent).toBe("flush()");
     expect(editor.state.selection.$from.parent.type.name).toBe("paragraph");
+  });
+
+  it.each([
+    ["an open", "```ts\r\n😀\r\n\r\n", "😀\r\n\r\n", "```ts\r\n😀\n```\n"],
+    ["a closed", "```ts\r\n😀\r\n\r\n\r\n```", "😀\r\n\r\n\r", "```ts\r\n😀\r\n```\n"],
+  ])("leaves %s fence whose imported text ends in two CRLF blank lines", (_, raw, code, sent) => {
+    const editor = new Editor({
+      extensions,
+      content: { type: "doc", content: buildTiptapContent(raw, () => null, { blocks: true }) },
+    });
+    expect(editor.state.doc.firstChild?.textContent).toBe(code);
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1 + code.length)),
+    );
+    expect(exitCodeBlockOnTrailingBlankLines(editor.view)).toBe(true);
+    expect(editor.state.selection.$from.parent.type.name).toBe("paragraph");
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(sent);
   });
 
   it("closes an unclosed fence on the way out", () => {
@@ -192,6 +210,22 @@ describe("indentCodeBlock", () => {
     indentCodeBlock(editor.state, "in", (tr) => editor.view.dispatch(tr));
     expect(textOf(editor)).toBe(expected);
     expect(editor.state.selection.from).toBe(from);
+  });
+
+  it.each([
+    ["LF", "```\na\n\nb\n```", "```\n  a\n\n  b\n```"],
+    ["CRLF", "```\r\na\r\n\r\nb\r\n```", "```\r\n  a\r\n\r\n  b\r\n```"],
+  ])("leaves %s blank lines empty when indenting imported code", (_, raw, sent) => {
+    const editor = new Editor({
+      extensions,
+      content: { type: "doc", content: buildTiptapContent(raw, () => null, { blocks: true }) },
+    });
+    const code = editor.state.doc.firstChild!.textContent;
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1, 1 + code.length)),
+    );
+    indentCodeBlock(editor.state, "in", (tr) => editor.view.dispatch(tr));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(sent);
   });
 
   it("reports handled when outdenting can go no further, so Tab never escapes the editor", () => {

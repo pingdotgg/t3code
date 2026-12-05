@@ -34,6 +34,7 @@ import {
   resolveProject,
   threadCommand,
   type ThreadTools,
+  launchTitle,
   titleFromMessage,
   waitForRun,
 } from "./thread.ts";
@@ -810,6 +811,27 @@ it("titles from a long first line without cutting a combining mark off its lette
   assert.strictEqual(title, `${"a".repeat(78)}…`);
   const decomposed = titleFromMessage(`${"a".repeat(78)}e\u0301 and the rest of a long first line`);
   assert.strictEqual(decomposed, `${"a".repeat(78)}…`);
+  const myanmar = titleFromMessage(`${"a".repeat(78)}ကာ and the rest of a long first line`);
+  assert.strictEqual(myanmar, `${"a".repeat(78)}…`);
+});
+
+it("titles from a long first line without cutting a mark outside the BMP off its letter", () => {
+  // Chakma KAA plus vowel sign A: both letter and mark are two code units each.
+  const title = titleFromMessage(
+    `${"a".repeat(77)}\u{11107}\u{11127} and the rest of a long first line`,
+  );
+  assert.strictEqual(title, `${"a".repeat(77)}…`);
+  const midMark = titleFromMessage(
+    `${"a".repeat(76)}\u{11107}\u{11127} and the rest of a long first line`,
+  );
+  assert.strictEqual(midMark, `${"a".repeat(76)}…`);
+});
+
+it("titles from a long first line without splitting a flag or joined emoji", () => {
+  const flag = titleFromMessage(`${"a".repeat(77)}🇺🇸 and the rest of a long first line`);
+  assert.strictEqual(flag, `${"a".repeat(77)}…`);
+  const family = titleFromMessage(`${"a".repeat(76)}👨‍👩‍👧 and the rest of a long first line`);
+  assert.strictEqual(family, `${"a".repeat(76)}…`);
 });
 
 const git = Effect.fn("test.git")(function* (cwd: string, args: ReadonlyArray<string>) {
@@ -906,3 +928,18 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it("start lets a /compact launch be retitled unless --title chose it", () => {
+  assert.deepStrictEqual(launchTitle(Option.none(), "/compact"), {
+    title: "/compact",
+    generateTitle: true,
+  });
+  assert.deepStrictEqual(launchTitle(Option.some("/compact"), "/compact"), {
+    title: "/compact",
+    generateTitle: false,
+  });
+  assert.deepStrictEqual(launchTitle(Option.none(), "Fix the build"), {
+    title: "Fix the build",
+    generateTitle: false,
+  });
+});

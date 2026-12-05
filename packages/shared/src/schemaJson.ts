@@ -21,16 +21,22 @@ export const decodeJsonResult = <S extends Schema.Codec<unknown, unknown, never,
 const decodeJsonString = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const parseLenientJsonGetter = SchemaGetter.transformEffect((input: string) => {
+  const withoutBom = input.startsWith("\uFEFF") ? input.slice(1) : input;
   // Match comments together so URLs stay inside blocks; whitespace keeps adjacent tokens apart.
-  let stripped = input.replace(
+  let stripped = withoutBom.replace(
     /("(?:[^"\\]|\\.)*")|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
     (match, stringLiteral: string | undefined) => (stringLiteral ? match : " "),
   );
 
+  // A comma right after an opener trails nothing, so leave it for JSON.parse to reject.
   stripped = stripped.replace(
-    /("(?:[^"\\]|\\.)*")|,(\s*[}\]])/g,
-    (match, stringLiteral: string | undefined, bracket: string | undefined) =>
-      stringLiteral ? match : (bracket ?? ""),
+    /("(?:[^"\\]|\\.)*")|([[{]\s*,)|,(\s*[}\]])/g,
+    (
+      match,
+      stringLiteral: string | undefined,
+      leadingComma: string | undefined,
+      bracket: string | undefined,
+    ) => (stringLiteral || leadingComma ? match : (bracket ?? "")),
   );
 
   return decodeJsonString(stripped).pipe(Effect.mapError((error) => error.issue));

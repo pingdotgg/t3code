@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   getThemeColorsForMode,
   parseThemeFile,
+  serializeThemeFile,
   themeColorToHex,
   THEME_FILE_VERSION,
   toCanonicalThemeColor,
@@ -438,6 +439,36 @@ describe("VS Code theme import", () => {
     expect(blue).toBeGreaterThan(200);
     expect(blue).toBeGreaterThan(red);
     expect(green).toBeGreaterThan(red);
+  });
+
+  it("keeps the theme's syntax colors with TextMate precedence", () => {
+    const theme = parseVsCodeThemeFile({
+      type: "dark",
+      colors: { "editor.background": "#101820", "editor.foreground": "#aabbcc" },
+      tokenColors: [
+        { scope: "keyword", settings: { foreground: "#ff00ff" } },
+        { scope: "keyword.control", settings: { foreground: "#ff0000" } },
+        { scope: ["string", "source.ts comment"], settings: { foreground: "#00ff00" } },
+        { scope: "comment", settings: { foreground: "#ffff0080", fontStyle: "italic bold" } },
+        { scope: "markup.heading", settings: { fontStyle: "bold" } },
+        { scope: "variable", settings: { fontStyle: "italic bold" } },
+        { scope: "variable.parameter", settings: { fontStyle: "" } },
+      ],
+    });
+    expect(theme.syntax?.dark).toMatchObject({
+      keyword: { color: "#ff0000" },
+      operator: { color: "#ff00ff" },
+      string: { color: "#00ff00" },
+      comment: { color: "#888c10", font_style: "italic", font_weight: 700 },
+      foreground: { color: "#aabbcc" },
+    });
+    expect(theme.syntax?.dark?.title).toEqual({ font_weight: 700 });
+    expect(theme.syntax?.dark?.variable).toEqual({ font_style: "italic", font_weight: 700 });
+    expect(theme.syntax?.dark?.["variable.parameter"]).toEqual({
+      font_style: "normal",
+      font_weight: 400,
+    });
+    expect(parseThemeFile(JSON.parse(serializeThemeFile(theme))).syntax).toEqual(theme.syntax);
   });
 
   it("pairs light and dark files from one family into dual-mode themes", () => {

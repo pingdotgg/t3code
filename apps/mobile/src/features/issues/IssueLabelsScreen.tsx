@@ -76,7 +76,7 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
   );
   return (
     <IssueCandidatesSheet
-      title={gt("Labels")}
+      title={gt`Labels`}
       noun="labels"
       query={query}
       onQueryChange={setQuery}
@@ -91,7 +91,7 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
       allowed={allowed}
       notice={
         detail && !allowed
-          ? (access?.blocked ?? gt("Changing labels needs triage access on this tracker."))
+          ? (access?.blocked ?? gt`Changing labels needs triage access on this tracker.`)
           : null
       }
       pending={result.isPending && !result.data}

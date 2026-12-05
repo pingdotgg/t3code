@@ -385,6 +385,22 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       }),
   );
 
+  it.effect.skipIf(!symlinksSupported)("skips a symlink loop in a skills folder", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const root = path.join(input.cwd, ".agents", "skills");
+      const skillPath = yield* writeSkill(path.join(root, "review"), "---\nname: review\n---\n");
+      yield* fileSystem.symlink(path.join(root, "loop-b"), path.join(root, "loop-a"));
+      yield* fileSystem.symlink(path.join(root, "loop-a"), path.join(root, "loop-b"));
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        { name: "review", path: skillPath, scope: "project", enabled: true },
+      ]);
+    }),
+  );
+
   it.effect("does not spend the scan budget on skill bodies", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -561,5 +577,35 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           },
         ]);
       }),
+  );
+
+  it.effect("reads skills.json from the instance's GEMINI_HOME when ~/.gemini does not exist", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const customSkills = path.join(input.userHome, "my-skills");
+      const skillPath = yield* writeSkill(
+        path.join(customSkills, "review"),
+        "---\nname: review\ndescription: Review changes.\n---\n",
+      );
+      // agy runs with GEMINI_HOME=<profileDirectory> and loads this file.
+      const profileConfigDir = path.join(input.profileDirectory, "config");
+      yield* fileSystem.makeDirectory(profileConfigDir, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(profileConfigDir, "skills.json"),
+        JSON.stringify({ entries: [{ path: customSkills }] }),
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        {
+          name: "review",
+          description: "Review changes.",
+          path: skillPath,
+          scope: "user",
+          enabled: true,
+        },
+      ]);
+    }),
   );
 });

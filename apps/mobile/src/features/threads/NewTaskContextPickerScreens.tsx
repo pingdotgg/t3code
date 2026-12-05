@@ -73,7 +73,7 @@ function EnvironmentPickerRow(props: {
   const connection = presentation?.connection;
   const status =
     diagnosis?.headline ??
-    (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt("Offline"));
+    (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt`Offline`);
   return (
     <View className={cn("bg-grouped-card", !props.isLast && "border-b border-border-subtle")}>
       <View className="flex-row items-center">
@@ -109,8 +109,8 @@ function EnvironmentPickerRow(props: {
           accessibilityRole="button"
           accessibilityLabel={
             expanded
-              ? gt("Hide connection details for {title}", { title: props.title })
-              : gt("Show connection details for {title}", { title: props.title })
+              ? gt`Hide connection details for ${{ title: props.title }}`
+              : gt`Show connection details for ${{ title: props.title }}`
           }
           accessibilityState={{ expanded }}
           onPress={() => setExpanded(!expanded)}
@@ -139,7 +139,7 @@ function EnvironmentPickerRow(props: {
           ) : null}
           {connection?.phase !== "connected" ? (
             <Button
-              label={gt("Reconnect now")}
+              label={gt`Reconnect now`}
               onPress={() => onReconnectEnvironment(props.environmentId)}
             />
           ) : null}
@@ -195,7 +195,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   const insets = useSafeAreaInsets();
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
-      <AppBar title={gt("Environment")} hideBottomBorder onBack={() => navigation.goBack()} />
+      <AppBar title={gt`Environment`} hideBottomBorder onBack={() => navigation.goBack()} />
       <ScreenContent>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
@@ -295,8 +295,8 @@ export function NewTaskBranchPickerRouteScreen() {
       if (navigation.isFocused() && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
-          gt("Could not switch branch"),
-          errorDisplayMessage(error, m) ?? gt("The branch could not be checked out."),
+          gt`Could not switch branch`,
+          errorDisplayMessage(error, m) ?? gt`The branch could not be checked out.`,
         );
       }
       return;
@@ -314,7 +314,7 @@ export function NewTaskBranchPickerRouteScreen() {
 
   return (
     <BranchPickerScreen
-      title={flow.workspaceMode === "worktree" ? gt("Base branch") : gt("Branch")}
+      title={flow.workspaceMode === "worktree" ? gt`Base branch` : gt`Branch`}
       project={flow.selectedProject}
       branches={filterNewTaskBranches(branchState.refs, branchQuery)}
       selectedBranchName={
@@ -369,12 +369,12 @@ export function NewTaskRepositoriesPickerRouteScreen() {
       <View className="gap-3 pb-3">
         <Text textRole="footnote" className="px-1 text-foreground-muted">
           {selection.needsChoice
-            ? gt("Choose the repositories this thread works on.")
-            : gt("Each gets its own worktree on the thread's branch.")}
+            ? gt`Choose the repositories this thread works on.`
+            : gt`Each gets its own worktree on the thread's branch.`}
         </Text>
         <View className="flex-row gap-2">
           <Button
-            label={gt("Select all")}
+            label={gt`Select all`}
             size="compact"
             disabled={selected.size === choices.length}
             onPress={() =>
@@ -382,7 +382,7 @@ export function NewTaskRepositoriesPickerRouteScreen() {
             }
           />
           <Button
-            label={gt("Select none")}
+            label={gt`Select none`}
             size="compact"
             disabled={!selection.needsChoice && selected.size === 0}
             onPress={() => flow.setWorktreeRepositories([])}
@@ -392,15 +392,15 @@ export function NewTaskRepositoriesPickerRouteScreen() {
     );
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
-      <AppBar title={gt("Repositories")} hideBottomBorder onBack={() => navigation.goBack()} />
+      <AppBar title={gt`Repositories`} hideBottomBorder onBack={() => navigation.goBack()} />
       <ScreenContent>
         {choices === null || choices.length === 0 ? (
           <View className="flex-1 items-center justify-center gap-3 px-4">
             {choices === null ? <AppActivityIndicator /> : null}
             <Text className="text-center text-sm text-foreground-muted">
               {choices === null
-                ? gt("Loading repositories…")
-                : gt("This project tracks no repositories")}
+                ? gt`Loading repositories…`
+                : gt`This project tracks no repositories`}
             </Text>
           </View>
         ) : (
@@ -471,8 +471,8 @@ export function BranchPickerScreen(props: {
   const search: AppBarSearch = {
     value: props.query,
     onChangeText: props.onQueryChange,
-    placeholder: gt("Find a branch"),
-    clearAccessibilityLabel: gt("Clear branch search"),
+    placeholder: gt`Find a branch`,
+    clearAccessibilityLabel: gt`Clear branch search`,
     mode: "inline",
     compactToolbar: true,
   };
@@ -514,7 +514,7 @@ export function BranchPickerScreen(props: {
     >
       <ToggleRow
         onValueChange={props.worktree.onChangeStartFromOrigin}
-        title={gt("Start from remote")}
+        title={gt`Start from remote`}
         value={props.worktree.startFromOrigin}
       />
     </View>
@@ -539,16 +539,16 @@ export function BranchPickerScreen(props: {
           {props.loading ? <AppActivityIndicator /> : null}
           <Text className="text-center text-sm text-foreground-muted">
             {props.loading
-              ? gt("Loading branches…")
+              ? gt`Loading branches…`
               : props.error
                 ? props.error
                 : props.query
-                  ? gt("No matching branches")
-                  : gt("No branches available")}
+                  ? gt`No matching branches`
+                  : gt`No branches available`}
           </Text>
           {!props.loading && props.error ? (
             <View className="self-center">
-              <Button label={gt("Try again")} tone="secondary" onPress={props.onRefresh} />
+              <Button label={gt`Try again`} tone="secondary" onPress={props.onRefresh} />
             </View>
           ) : null}
         </View>

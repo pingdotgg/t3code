@@ -192,6 +192,47 @@ describe("mergeUsage", () => {
     expect(merged.sessions).toBe(3);
   });
 
+  it("keeps transcript directories that differ by a trailing space distinct after a wire round trip", () => {
+    const shared = {
+      provider: "pi" as const,
+      hostId: "host",
+      homePath: "/sessions",
+      volumeId: "1:10",
+    };
+    const unique = { ...shared, homePath: "/sessions ", volumeId: "1:11" };
+    const usage = (sourcePath: string, uncachedInputTokens: number) =>
+      bucket({
+        provider: "pi",
+        model: "gpt-5.4",
+        sourcePath,
+        totals: {
+          uncachedInputTokens,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+        },
+      });
+    const sharedBucket = usage(shared.homePath, 10);
+    const encodeSummary = Schema.encodeSync(UsageSummary);
+    const roundTrip = (value: UsageSummary) => decodeSummary(encodeSummary(value));
+    const second = roundTrip(summary([sharedBucket, usage(unique.homePath, 50)], [shared, unique]));
+    const merged = mergeUsage(
+      [environment("a", roundTrip(summary([sharedBucket], [shared]))), environment("b", second)],
+      USAGE_CONTRACT_VERSION,
+    );
+
+    expect(merged.totalTokens).toBe(60);
+    expect(second.buckets.map((entry) => entry.sourcePath)).toEqual([
+      shared.homePath,
+      unique.homePath,
+    ]);
+    expect(second.sources.map((entry) => entry.fingerprint.resolvedHomePath)).toEqual([
+      shared.homePath,
+      unique.homePath,
+    ]);
+  });
+
   it("uses the newest scan when environments share the same transcript directory", () => {
     const source = { provider: "claude" as const, hostId: "mac", homePath: "/home/theo/.claude" };
     const environments = [

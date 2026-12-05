@@ -22,6 +22,7 @@ import {
 import { useRightPanelStore } from "../../rightPanelStore";
 import {
   applyDeviceSnapshot,
+  dockFloatingPreviewInPanel,
   floatBrowserSurface,
   floatDeviceSurface,
   floatPanelSurfaceOnClose,
@@ -277,6 +278,25 @@ describe("floatPanelSurfaceOnClose", () => {
       deviceState: deviceState({ sessions: [session] }),
     });
     expect(miniPlayerSource()).toEqual(after);
+  });
+});
+
+describe("dockFloatingPreviewInPanel", () => {
+  it("ends the float when the reopened panel shows that browser, and keeps other floats", () => {
+    setup();
+    useRightPanelStore.getState().openBrowser(ref, "tab_panel");
+    useRightPanelStore.getState().close(ref);
+    usePreviewMiniPlayerStore.getState().open(ref, browserMiniPlayerSource("tab_panel"));
+    dockFloatingPreviewInPanel(ref);
+    expect(miniPlayerSource()).toEqual(browserMiniPlayerSource("tab_panel"));
+
+    useRightPanelStore.getState().toggleVisibility(ref);
+    dockFloatingPreviewInPanel(ref);
+    expect(miniPlayerSource()).toBeUndefined();
+
+    usePreviewMiniPlayerStore.getState().open(ref, browserMiniPlayerSource("tab_other"));
+    dockFloatingPreviewInPanel(ref);
+    expect(miniPlayerSource()).toEqual(browserMiniPlayerSource("tab_other"));
   });
 });
 

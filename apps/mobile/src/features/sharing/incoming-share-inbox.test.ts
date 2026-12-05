@@ -70,6 +70,25 @@ describe("IncomingShareInbox", () => {
     expect(cleanupReplayedPayloads).toHaveBeenCalledWith([PAYLOAD]);
   });
 
+  it("reads the stored drafts again only for a native handoff or after a failure", async () => {
+    let failLoad = false;
+    const loadDrafts = vi.fn(async () => {
+      if (failLoad) throw new Error("disk busy");
+      return [draft("share-stable")];
+    });
+    const { inbox } = createHarness({ loadDrafts, getPayloads: () => [] });
+
+    await inbox.refresh({ ingestNative: true });
+    await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([draft("share-stable")]);
+    expect(loadDrafts).toHaveBeenCalledTimes(1);
+
+    failLoad = true;
+    await expect(inbox.consume("share-stable")).rejects.toThrow("disk busy");
+    failLoad = false;
+    await inbox.refresh({ ingestNative: true });
+    expect(loadDrafts).toHaveBeenCalledTimes(3);
+  });
+
   it("serializes concurrent refreshes so one native payload creates one inbox item", async () => {
     const building = deferred();
     const buildDraft = vi.fn(async ({ id, createdAt }) => {

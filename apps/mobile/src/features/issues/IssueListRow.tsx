@@ -1,5 +1,5 @@
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
-import { useGT } from "gt-react-native";
+import { useGT, plural, part } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
 
@@ -41,15 +41,19 @@ export const IssueListRow = memo(function IssueListRow(props: {
         accessibilityRole="button"
         accessibilityState={{ selected: props.selected }}
         accessibilityLabel={[
-          gt("Issue {key}", { key: item.displayKey }),
+          gt`Issue ${{ key: item.displayKey }}`,
           item.title,
           status.label,
-          gt("by {author}", { author: item.author?.login ?? gt("unknown author") }),
+          gt`by ${{ author: item.author?.login ?? gt`unknown author` }}`,
           item.labels.length ? item.labels.map((label) => label.name).join(", ") : null,
           item.commentCount
-            ? gt("{count, plural, one {{count} comment} other {{count} comments}}", {
-                count: item.commentCount,
-              })
+            ? gt`${plural(
+                { count: item.commentCount },
+                {
+                  one: part`${{ count: item.commentCount }} comment`,
+                  other: part`${{ count: item.commentCount }} comments`,
+                },
+              )}`
             : null,
         ]
           .filter(Boolean)

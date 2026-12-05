@@ -35,6 +35,41 @@ describe("resolvePreviewMiniPlayerSourceSize", () => {
 });
 
 describe("resolvePreviewMiniPlayerFrame", () => {
+  it("fits a portrait phone's default preview inside the default box", () => {
+    expect(
+      resolvePreviewMiniPlayerFrame({
+        width: null,
+        position: null,
+        source: { width: 390, height: 844 },
+        container,
+      }),
+    ).toMatchObject({ width: 148, height: 320 });
+  });
+
+  it.each([
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
+    { width: 1024, height: 768 },
+  ])("lets a $width×$height device shrink below 240 pixels wide", (source) => {
+    const requestedWidth = source.width > source.height ? 210 : 140;
+    const expected = {
+      width: requestedWidth,
+      height: Math.round((requestedWidth * source.height) / source.width),
+    };
+    expect(
+      resolvePreviewMiniPlayerFrame({ width: requestedWidth, position: null, source, container }),
+    ).toMatchObject(expected);
+    expect(
+      resizePreviewMiniPlayer({
+        start: { x: 12, y: 12, width: 240, height: (240 * source.height) / source.width },
+        direction: "east",
+        delta: { x: requestedWidth - 240, y: 0 },
+        source,
+        container,
+      }),
+    ).toMatchObject(expected);
+  });
+
   it("shrinks to the space above the composer without losing the stored width", () => {
     const frame = resolvePreviewMiniPlayerFrame({
       width: 800,
@@ -66,6 +101,17 @@ describe("resolvePreviewMiniPlayerFrame", () => {
         obstacles: beside,
       }),
     ).toEqual(resized);
+  });
+
+  it("fits above the composer when a narrower container pulls a stored frame over it", () => {
+    const frame = resolvePreviewMiniPlayerFrame({
+      width: 300,
+      position: { x: 948, y: gap },
+      source: { width: 390, height: 844 },
+      container: { width: 600, height: 700 },
+      obstacles: { composer: { left: 0, right: 600, height: 300 }, detailsCard: null },
+    });
+    expect(frame.y + frame.height).toBeLessThanOrEqual(700 - 300 - gap);
   });
 });
 

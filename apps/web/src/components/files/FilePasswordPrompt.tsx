@@ -23,16 +23,14 @@ export function FilePasswordPrompt(props: {
       }}
     >
       <p id={status} role={props.incorrect ? "alert" : "status"} className="text-sm">
-        {props.incorrect
-          ? gt("Incorrect password. Try again.")
-          : gt("This file requires a password.")}
+        {props.incorrect ? gt`Incorrect password. Try again.` : gt`This file requires a password.`}
       </p>
       <div className="flex w-full max-w-xs gap-2">
         <div className="min-w-0 flex-1">
           <Input
             type="password"
             name="password"
-            aria-label={gt("File password")}
+            aria-label={gt`File password`}
             aria-describedby={status}
             autoComplete="off"
             autoFocus={props.incorrect}
