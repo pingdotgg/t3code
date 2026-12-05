@@ -34,7 +34,6 @@
     ["organization"],
     " tillåter inte anslutning från andra enheter."
   ],
-  "9f63780fba436eaf": ["Policyn för ", ["organization"], " tillåter inte T3 Connect."],
   "ce3cd163937e0408": ["Policyn för ", ["organization"], " tillåter inte webhook-uppgifter."],
   "dd55ffa14363ed2b": [
     "Policyn för ",
@@ -2656,7 +2655,6 @@
   "0a923bdf389555ac": "Miljöns autentiseringsuppgift ger inte den åtkomst som krävs.",
   "b554ce38015db36b": "Miljön avvisade autentiseringsbegäran.",
   "db50d2b507e02eee": "Miljöns slutpunkt hittades inte.",
-  "4ae4eca99dafb0dc": "Den här enheten väntar på godkännande på värden.",
   "c168c9fffdde7ad8": "Miljön kunde inte auktorisera anslutningen.",
   "306dc7a7b3d1ea18": [["host"], " frös i ", ["seconds"], " s"],
   "3fefb8cc98706b0e": [
@@ -5216,12 +5214,6 @@
   "bff56e91e88129a9": "Granska parkopplingslänkar och auktoriserade klienter.",
   "95379b7aea5e3958": "Hantera åtkomst",
   "b8133cbddabf812f": "Utfärda och återkalla autentiseringsuppgifter för andra klienter.",
-  "db5c97ba37b447fc": "Visa relä",
-  "ab1791be94df42b5": "Granska anslutningen för det hanterade reläet.",
-  "c4753af3e09f2b90": "Hantera relä",
-  "33b60e0f1fb5dd0a": "Ändra reläinställningar eller koppla från T3 Connect.",
-  "131302c65dab486f": "Konfigurera relä (admin)",
-  "e1b7c11173f4c01a": "Konfigurera eller ersätt T3 Connect, inklusive dess betrodda utfärdare av parkopplingsuppgifter.",
   "b71c623f6b725126": "Anslut till den här miljön för att se den här sessionens behörigheter.",
   "e15223b5e89cdd51": "Den här miljön godtog inte din session. Anslut igen för att försöka på nytt.",
   "599f8a0035749616": "Kunde inte verifiera dina behörigheter. Försöker igen automatiskt.",
@@ -14599,7 +14591,6 @@
   "7a561a33e7334fdb": "t.ex. iPad i vardagsrummet",
   "d8b7199edb364a4e": "Standard",
   "b9a29a7513949379": "Terminalkommandon kan läsa eller ändra filer inom serverkontots behörigheter.",
-  "cd904b1454c70227": "Den här klienten kan ändra vem som får utfärda parkopplingsuppgifter.",
   "83415d81aad5dbb9": "Skapar…",
   "d15bc134303f23f2": "Standard",
   "e0f68c2e11d6a0a1": "Startar om…",
@@ -16159,16 +16150,7 @@
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "c883c4e2a030429c": "De valda datorerna använder olika lägen för återkoppling från agenter.",
   "81db114dcfa23e26": "Återkoppling från agenter",
-  "ec7623deed751c05": [
-    "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Kräver T3 Connect: logga in och länka den här datorn under",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Delning och åtkomst"
-    },
-    ". Om du stänger av det stoppas alla gästlänkar."
-  ],
+  "2c6c065ff33cd75e": "Dela en tråd med en gäst som kan följa den i realtid i webbläsaren och skicka meddelanden som du godkänner. Gäster måste kunna nå den här servern. När du stänger av funktionen slutar alla gästlänkar att fungera.",
   "bff0033ea41eb38e": [
     "Låt agenter här arbeta på dina andra datorer, och deras här. Aktivera det på varje dator och länka dem sedan under",
     " ",

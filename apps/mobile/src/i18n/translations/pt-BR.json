@@ -34,7 +34,6 @@
     ["organization"],
     " não permite conexões de outros dispositivos."
   ],
-  "9f63780fba436eaf": ["A política de ", ["organization"], " não permite o T3 Connect."],
   "ce3cd163937e0408": ["A política de ", ["organization"], " não permite tarefas de webhook."],
   "dd55ffa14363ed2b": [
     "A política de ",
@@ -2645,7 +2644,6 @@
   "0a923bdf389555ac": "A credencial do ambiente não concede o acesso necessário.",
   "b554ce38015db36b": "O ambiente rejeitou a solicitação de autenticação.",
   "db50d2b507e02eee": "Não foi possível encontrar o endpoint do ambiente.",
-  "4ae4eca99dafb0dc": "Este dispositivo está aguardando aprovação no host.",
   "c168c9fffdde7ad8": "O ambiente não conseguiu autorizar a conexão.",
   "306dc7a7b3d1ea18": [["host"], " travou por ", ["seconds"], "s"],
   "3fefb8cc98706b0e": [
@@ -5247,12 +5245,6 @@
   "bff56e91e88129a9": "Inspecionar links de pareamento e clientes autorizados.",
   "95379b7aea5e3958": "Gerenciar acesso",
   "b8133cbddabf812f": "Emitir e revogar credenciais para outros clientes.",
-  "db5c97ba37b447fc": "Ver relay",
-  "ab1791be94df42b5": "Inspecionar a conectividade do relay gerenciado.",
-  "c4753af3e09f2b90": "Gerenciar relay",
-  "33b60e0f1fb5dd0a": "Atualize as preferências do relay ou desvincule o T3 Connect.",
-  "131302c65dab486f": "Configurar relay (admin)",
-  "e1b7c11173f4c01a": "Configure ou substitua o T3 Connect, incluindo o emissor confiável de credenciais de pareamento.",
   "b71c623f6b725126": "Conecte-se a este ambiente para ver as permissões desta sessão.",
   "e15223b5e89cdd51": "Este ambiente não aceitou sua sessão. Reconecte para tentar novamente.",
   "599f8a0035749616": "Não foi possível verificar suas permissões. Tentando novamente automaticamente.",

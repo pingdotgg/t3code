@@ -37,7 +37,6 @@
     ["organization"],
     " nie zezwalają na łączenie się z innych urządzeń."
   ],
-  "9f63780fba436eaf": ["Zasady ", ["organization"], " nie zezwalają na T3 Connect."],
   "ce3cd163937e0408": ["Zasady ", ["organization"], " nie zezwalają na zadania webhook."],
   "dd55ffa14363ed2b": [
     "Zasady ",
@@ -3285,7 +3284,6 @@
   "0a923bdf389555ac": "Poświadczenie środowiska nie przyznaje wymaganego dostępu.",
   "b554ce38015db36b": "Środowisko odrzuciło żądanie uwierzytelnienia.",
   "db50d2b507e02eee": "Nie udało się znaleźć punktu końcowego środowiska.",
-  "4ae4eca99dafb0dc": "To urządzenie czeka na zatwierdzenie na hoście.",
   "c168c9fffdde7ad8": "Środowisko nie mogło autoryzować połączenia.",
   "306dc7a7b3d1ea18": [["host"], " zawiesił się na ", ["seconds"], " s"],
   "3fefb8cc98706b0e": [
@@ -5936,12 +5934,6 @@
   "bff56e91e88129a9": "Sprawdzanie linków parowania i autoryzowanych klientów.",
   "95379b7aea5e3958": "Zarządzanie dostępem",
   "b8133cbddabf812f": "Wystawianie i cofanie poświadczeń dla innych klientów.",
-  "db5c97ba37b447fc": "Wyświetlanie Relay",
-  "ab1791be94df42b5": "Sprawdzanie łączności zarządzanego Relay.",
-  "c4753af3e09f2b90": "Zarządzanie Relay",
-  "33b60e0f1fb5dd0a": "Aktualizowanie preferencji Relay lub odwiązywanie T3 Connect.",
-  "131302c65dab486f": "Konfigurowanie Relay (administrator)",
-  "e1b7c11173f4c01a": "Konfigurowanie lub zastępowanie T3 Connect, w tym zaufanego wystawcy poświadczeń parowania.",
   "b71c623f6b725126": "Połącz się z tym środowiskiem, aby wyświetlić uprawnienia tej sesji.",
   "e15223b5e89cdd51": "To środowisko nie zaakceptowało Twojej sesji. Połącz się ponownie i spróbuj jeszcze raz.",
   "599f8a0035749616": "Nie udało się zweryfikować Twoich uprawnień. Ponawianie automatyczne.",
@@ -15971,7 +15963,6 @@
   "7a561a33e7334fdb": "np. iPad w salonie",
   "d8b7199edb364a4e": "Standardowe",
   "b9a29a7513949379": "Polecenia terminala mogą odczytywać lub zmieniać pliki w ramach uprawnień konta serwera.",
-  "cd904b1454c70227": "Ten klient może zmieniać, kto może wystawiać dane parowania.",
   "83415d81aad5dbb9": "Tworzenie…",
   "d15bc134303f23f2": "Domyślne",
   "e0f68c2e11d6a0a1": "Ponowne uruchamianie…",
@@ -17618,16 +17609,7 @@
   "eaa192350a5a77de": "Szybki checkout worktree",
   "c883c4e2a030429c": "Wybrane komputery używają różnych trybów informacji zwrotnej agentów.",
   "81db114dcfa23e26": "Informacje zwrotne agentów",
-  "ec7623deed751c05": [
-    "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Wymaga T3 Connect: zaloguj się i powiąż ten komputer w",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Udostępnianie i dostęp"
-    },
-    ". Wyłączenie kończy wszystkie linki gości."
-  ],
+  "2c6c065ff33cd75e": "Udostępnij wątek gościowi, który może śledzić go na żywo w przeglądarce i wysyłać wiadomości do Twojej akceptacji. Goście muszą mieć dostęp do tego serwera. Wyłączenie tej funkcji dezaktywuje wszystkie linki dla gości.",
   "bff0033ea41eb38e": [
     "Pozwól agentom tutaj pracować na Twoich innych komputerach i odwrotnie. Włącz to osobno na każdym komputerze, po czym powiąż je w",
     " ",

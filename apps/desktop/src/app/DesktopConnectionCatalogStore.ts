@@ -293,7 +293,6 @@ const migrateSavedEnvironmentRecords = Effect.fn(
 
   for (const record of records) {
     // The T3 Connect relay is gone, so its saved environments cannot reconnect.
-    if (record.relayManaged !== undefined) continue;
 
     if (record.desktopSsh !== undefined) {
       const id = connectionId("ssh", record.environmentId);

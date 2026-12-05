@@ -15,7 +15,7 @@ describe("mobile guest sharing availability", () => {
         managedPolicy: {
           organization: "Example",
           lockedSettings: [],
-          limits: { connect: false },
+          limits: { clients: ["desktop"] },
         },
       }),
     ).toBe(false);

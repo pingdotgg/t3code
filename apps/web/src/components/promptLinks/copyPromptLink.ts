@@ -13,7 +13,6 @@ import {
   buildNewThreadLink,
   parsePromptLinkRepository,
   PROMPT_LINK_MAX_PROMPT_LENGTH,
-  promptLinkDeepLink,
   type PromptLinkRepository,
   sanitizeLinkedPrompt,
 } from "@t3tools/shared/promptLinks";
@@ -38,10 +37,7 @@ export function promptLinkFor(
   const trimmed = isAttachmentOnlyBootstrapPrompt(prompt) ? "" : prompt.trim();
   if (trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
   if (sanitizeLinkedPrompt(trimmed).text.length === 0) return null;
-  const link = new URL(
-    buildNewThreadLink({ prompt: trimmed, ...context, origin: "https://app.invalid" }),
-  );
-  return promptLinkDeepLink(`${link.pathname}${link.search}`);
+  return buildNewThreadLink({ prompt: trimmed, ...context });
 }
 
 export function promptLinkRepositoryOf(
