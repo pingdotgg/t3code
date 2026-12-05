@@ -63,8 +63,8 @@ import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const DEFAULT_LIST_LIMIT = 50;
 const SCOPE_CONCURRENCY = 4;
-// Every client polls linked issues; sharing reads across a 5-minute window (30 minutes once closed)
-// keeps sidebar and chip refreshes off the tracker's quota while writes and explicit refresh invalidate immediately.
+// Every client polls linked issues, so they share one read per window; writes and explicit refresh
+// invalidate it. Closed issues rarely change and stay cached longer.
 const DETAIL_CACHE_TTL = Duration.minutes(5);
 const DETAIL_CLOSED_CACHE_TTL = Duration.minutes(30);
 const DETAIL_CACHE_CAPACITY = 512;
