@@ -2038,6 +2038,45 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("encodes picture-in-picture frames no larger than the window displays", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const encodedSizes: Array<{ width: number; height: number }> = [];
+        const makeImage = (width: number, height: number): Electron.NativeImage =>
+          ({
+            getSize: () => ({ width, height }),
+            toBitmap: () => Buffer.from(`${width}x${height}`),
+            resize: ({ width: w, height: h }: { width?: number; height?: number }) =>
+              makeImage(w ?? width, h ?? height),
+            toJPEG: () => {
+              encodedSizes.push({ width, height });
+              return Buffer.from("jpeg");
+            },
+          }) as unknown as Electron.NativeImage;
+        const capturePage = vi.fn(async () => makeImage(1400, 800));
+        fromId.mockReturnValue(makeTestPreviewWebContents(capturePage));
+        const { pictureInPictureWindow, send } = makeTestPictureInPictureWindow();
+        pictureInPictureWindow.getContentSize.mockReturnValue([400, 225]);
+        browserWindowConstructor.mockImplementationOnce(function () {
+          return pictureInPictureWindow;
+        });
+        yield* manager.createTab("tab_small_pip");
+        yield* manager.registerWebview("tab_small_pip", 42);
+
+        yield* manager.openPictureInPicture("tab_small_pip");
+
+        expect(send).toHaveBeenCalledOnce();
+        expect(encodedSizes).toHaveLength(1);
+        const [encoded] = encodedSizes;
+        expect(encoded!.width).toBeLessThanOrEqual(400);
+        expect(encoded!.height).toBeLessThanOrEqual(225);
+        expect(encoded!.width / encoded!.height).toBeCloseTo(1400 / 800, 1);
+
+        yield* manager.closePictureInPicture("tab_small_pip");
+      }),
+    ),
+  );
+
   effectIt.effect("keeps element picking active during subframe navigation", () =>
     withManager((manager) =>
       Effect.gen(function* () {
