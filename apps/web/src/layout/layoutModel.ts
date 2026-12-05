@@ -884,7 +884,11 @@ export function focusLayoutWorkspace(state: LayoutState, workspaceId: string): L
 }
 
 /** Move focus to the neighboring pane, column, or workspace. */
-export function focusLayoutDirection(state: LayoutState, direction: LayoutDirection): LayoutState {
+export function focusLayoutDirection(
+  state: LayoutState,
+  direction: LayoutDirection,
+  allowWorkspaceSwitch = true,
+): LayoutState {
   const workspace = selectFocusedWorkspace(state);
   const columnIndex = workspace.columns.findIndex((column) =>
     column.panes.some((pane) => pane.id === workspace.focusedPaneId),
@@ -901,6 +905,7 @@ export function focusLayoutDirection(state: LayoutState, direction: LayoutDirect
 
   const nextPane = column?.panes[paneIndex + (direction === "up" ? -1 : 1)];
   if (nextPane) return focusLayoutPane(state, nextPane.id);
+  if (!allowWorkspaceSwitch) return state;
   return focusLayoutWorkspaceStep(state, direction === "up" ? -1 : 1);
 }
 
