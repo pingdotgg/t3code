@@ -454,8 +454,8 @@ describe("ACP Registry probe", () => {
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  // Windows npm installs ship dsh.cmd, which local ACP refuses, so node + bin.js is the setup.
-  it.live("isolates DeepSeek Harness probe history when launched through node", () =>
+  // On Windows, local ACP launches npm's dsh.cmd shim as node + bin.js.
+  it.live("isolates DeepSeek Harness probe history when its npm shim runs through node", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-probe-dsh-node-" });
@@ -484,6 +484,8 @@ await import(pathToFileURL(process.env.DSH_FIXTURE_AGENT).href);
       const catalog = AcpRegistrySupport.AcpRegistryCatalog.of({
         search: () => Effect.die("unused search"),
         prepare: () => Effect.die("unused prepare"),
+        refreshIndex: () => Effect.succeed(false),
+        invalidateIndex: () => Effect.void,
         inspect: () => Effect.die("unused inspect"),
         uninstallManagedBinary: () => Effect.die("unused uninstall"),
         resolve: () =>
@@ -494,7 +496,11 @@ await import(pathToFileURL(process.env.DSH_FIXTURE_AGENT).href);
       });
       const result = yield* probeAcpRegistryConfiguration({
         instanceId,
-        settings: decodeSettings({ source: "local", commandPath: process.execPath, commandArgs }),
+        settings: decodeSettings({
+          source: "local",
+          commandPath: "dsh",
+          commandArgs: ["--profile", "acp"],
+        }),
         cwd: directory,
         environment,
       }).pipe(Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog));
