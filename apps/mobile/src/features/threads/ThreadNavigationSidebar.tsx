@@ -286,6 +286,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     key: scope.key,
     label: scope.title,
   }));
+  const projectIconFallbacksByKey = homeProjectIconFallbacksByKey(projectScopes);
   const projectTitleByProjectKey = new Map(
     projectScopes.flatMap((scope) =>
       scope.projectRefs.map(

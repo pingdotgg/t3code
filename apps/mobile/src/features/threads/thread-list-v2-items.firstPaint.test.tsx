@@ -247,6 +247,7 @@ it("keeps RowPressable and ProjectFavicon mounted across firstPaintReady flip wi
     snoozePresetMinute: undefined,
     resolvedSnoozePresets: undefined,
     project,
+    projectIconFallbacks: undefined,
     providers: undefined,
     providerInstance: null,
     environmentLabel: null,

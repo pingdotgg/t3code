@@ -1396,13 +1396,15 @@ function ThreadRouteContent(
     selectedThreadDetail.runs.findLast((run) => run.workspacePreparation !== undefined)
       ?.workspacePreparation?.type === "worktree";
   const threadTitle = selectedThread?.title ?? "";
-  const resolvedHeaderSubtitle = threadStatusLabel ?? headerSubtitle;
   const hasReturnToThread = props.onReturnToThread !== undefined;
   const hasInspectorPresentation = props.inspectorPresentation !== undefined;
   const threadHeaderElement = hasInspectorPresentation ? null : (
-    <ThreadHeader
+    <ThreadRouteHeader
       title={threadTitle}
-      subtitle={resolvedHeaderSubtitle}
+      project={selectedThreadProject}
+      statusLabel={threadStatusLabel}
+      environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
+      originLabel={headerOriginLabel}
       gitControls={threadGitControlProps}
       hasThreadCwd={hasThreadCwd}
       cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}

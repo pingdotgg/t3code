@@ -633,6 +633,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 selectedThreadKey)
           }
           project={projectByKey.get(pendingScopeKey) ?? null}
+          projectIconFallbacks={projectIconFallbacksByKey.get(pendingScopeKey)}
           environmentLabel={environmentLabelById.get(item.pendingTask.environmentId) ?? null}
           environmentMachine={machineByEnvironmentId.get(item.pendingTask.environmentId)}
           showPendingDivider={item.showPendingDivider}
@@ -768,6 +769,7 @@ export function HomeScreen(props: HomeScreenProps) {
       snoozeMenuLocale,
       activeNewTask,
       projectByKey,
+      projectIconFallbacksByKey,
       listEnvironments,
       rowPermissionsByEnvironmentId: effectiveRowPermissionsByEnvironmentId,
       environmentLabelById,
@@ -781,6 +783,7 @@ export function HomeScreen(props: HomeScreenProps) {
       snoozeMenuLocale,
       activeNewTask,
       projectByKey,
+      projectIconFallbacksByKey,
       listEnvironments,
       effectiveRowPermissionsByEnvironmentId,
       environmentLabelById,
