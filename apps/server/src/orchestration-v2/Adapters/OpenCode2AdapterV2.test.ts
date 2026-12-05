@@ -98,9 +98,15 @@ const durable = { durable: { aggregateID: SESSION, seq: 1, version: 1 } };
 const mcpRules = [
   { action: "t3-code-*", resource: "*", effect: "deny" },
   { action: "t3-code-c26f2f1fb6fbbcc2_*", resource: "*", effect: "allow" },
+  { action: "automation_create", resource: "*", effect: "deny" },
+  { action: "automation_pause", resource: "*", effect: "deny" },
+  { action: "automation_resume", resource: "*", effect: "deny" },
+  { action: "automation_delete", resource: "*", effect: "deny" },
   { action: "t3u-*", resource: "*", effect: "deny" },
 ];
 const t3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
+// An external server is not given T3's MCP server, so OpenCode keeps its own scheduler.
+const externalT3Rules = t3Rules.filter((entry) => !entry.action.startsWith("automation_"));
 const TITLE = "Prime check";
 const sessionInfo = (overrides: Record<string, unknown> = {}) => ({
   id: SESSION,
@@ -381,7 +387,10 @@ const resumed = (
       [
         ...opening,
         out("session.get", { sessionID: SESSION }),
-        replyData("session.get", sessionInfo()),
+        replyData(
+          "session.get",
+          sessionInfo(options?.external === true ? { permissions: externalT3Rules } : {}),
+        ),
         ...noOpenRequests,
         ...(options?.version === "2.2.5" || options?.version === "2.2.6"
           ? [out("rpc.call", "<any>"), reply("rpc.call", { output: null })]
@@ -3169,6 +3178,31 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("hides OpenCode's automation tools from a session T3's scheduler serves", () =>
+    Effect.gen(function* () {
+      const runtime = yield* openCode2ReplayRuntimeWithInstructions([
+        ...opening,
+        out("session.get", { sessionID: SESSION }),
+        // Rules an older T3 wrote, before it denied OpenCode's own scheduler.
+        replyData(
+          "session.get",
+          sessionInfo({
+            permissions: externalT3Rules,
+          }),
+        ),
+        ...noOpenRequests,
+        out("session.update", { sessionID: SESSION, permissions: t3Rules }),
+        reply("session.update", null),
+      ]);
+      yield* runtime.resumeThread({
+        providerThread: providerThread(yield* DateTime.now),
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+    }),
+  );
+
   it.effect("moves the session when the thread's worktree changed", () =>
     Effect.gen(function* () {
       const runtime = yield* openCode2ReplayRuntimeWithInstructions([
@@ -3219,7 +3253,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         [
           ...opening,
           out("session.get", { sessionID: SESSION }),
-          replyData("session.get", sessionInfo()),
+          replyData("session.get", sessionInfo({ permissions: externalT3Rules })),
           out("permission.list", { sessionID: SESSION }),
           replyData("permission.list", [shellAsk.data]),
           out("session.form.list", { sessionID: SESSION }),
@@ -6047,7 +6081,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     out("session.update", {
       sessionID: SESSION,
       permissions: [
-        ...t3Rules,
+        ...externalT3Rules,
         ...[
           ...servers.map((name) => ({
             action: `${userMcpName(name)}_*`,
@@ -6088,7 +6122,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         [
           ...opening,
           out("session.get", { sessionID: SESSION }),
-          replyData("session.get", sessionInfo()),
+          replyData("session.get", sessionInfo({ permissions: externalT3Rules })),
           ...noOpenRequests,
           userToolRules(["docs", "docs_wiki"], ["grill-me"]),
           reply("session.update", null),
@@ -6200,6 +6234,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               { action: "*", resource: "*", effect: "allow" },
               { action: "t3-code-*", resource: "*", effect: "deny" },
               { action: `${server}_*`, resource: "*", effect: "allow" },
+              { action: "automation_create", resource: "*", effect: "deny" },
+              { action: "automation_pause", resource: "*", effect: "deny" },
+              { action: "automation_resume", resource: "*", effect: "deny" },
+              { action: "automation_delete", resource: "*", effect: "deny" },
               { action: "t3u-*", resource: "*", effect: "deny" },
             ],
           }),
@@ -7975,6 +8013,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             { action: "*", resource: "*", effect: "allow" },
             { action: "t3-code-*", resource: "*", effect: "deny" },
             { action: "t3-code-7c81f4ba96860743_*", resource: "*", effect: "allow" },
+            { action: "automation_create", resource: "*", effect: "deny" },
+            { action: "automation_pause", resource: "*", effect: "deny" },
+            { action: "automation_resume", resource: "*", effect: "deny" },
+            { action: "automation_delete", resource: "*", effect: "deny" },
             { action: "t3u-*", resource: "*", effect: "deny" },
           ],
         }),
