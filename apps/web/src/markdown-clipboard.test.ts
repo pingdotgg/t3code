@@ -206,9 +206,9 @@ describe("serializeRenderedMarkdownFragment", () => {
   });
 
   it.each([
-    ["H1", [new FakeText("one\ntwo")], "one\ntwo\n===", "one\ntwo"],
-    ["H2", [new FakeText("a"), new FakeElement("BR"), new FakeText("b")], "a\nb\n---", "a\nb"],
-    ["H3", [new FakeText("a"), new FakeElement("BR"), new FakeText("b")], "### a b", "a b"],
+    ["H1", [new FakeText("one\ntwo")], "# one two", "one two"],
+    ["H2", [new FakeText("a"), new FakeElement("BR"), new FakeText("b")], "## a b", "a b"],
+    ["H3", [new FakeText("a"), new FakeElement("BR"), new FakeText("#")], "### a \\#", "a #"],
   ])("keeps a multi-line %s as one copied heading", (tag, children, copied, text) => {
     const heading = new FakeElement(tag).append(...children);
     const markdown = serializeRenderedMarkdownFragment(
@@ -377,7 +377,7 @@ describe("serializeRenderedMarkdownFragment", () => {
     );
     const expectedTable = "| - col | # col |\n| --- | --- |\n| - cell | 1. cell |";
     for (const [node, expected] of [
-      [el("DIV", el("H2", "Title", el("BR"), "- x")), "Title\n\\- x\n---"],
+      [el("DIV", el("H2", "Title", el("BR"), "- x")), "## Title - x"],
       [el("BODY", "- item"), "\\- item"],
       [
         el("DIV", el("DL", el("DT", "Term"), el("DD", "\n", el("UL", el("LI", "item"))))),
@@ -670,17 +670,6 @@ describe("copying rendered Markdown tables", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
-  });
-
-  it("keeps a multi-line heading in a cell on one line without a setext underline", () => {
-    const table = renderedTable(
-      [new FakeText("Heading")],
-      [new FakeElement("H2").append(new FakeText("a"), new FakeElement("BR"), new FakeText("b"))],
-    );
-
-    expect(serializeTableElementToMarkdown(table as unknown as Element)).toBe(
-      "| Heading |\n| --- |\n| ## a b |",
-    );
   });
 
   it("keeps formula pipes as authored while escaping prose pipes", () => {

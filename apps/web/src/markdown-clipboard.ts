@@ -455,15 +455,13 @@ function serializeNode(node: Node, inTableCell = false): string {
 
   const headingLevel = /^H([1-6])$/.exec(element.tagName)?.[1];
   if (headingLevel) {
-    const level = Number(headingLevel);
-    let content = serializeChildren(element, inTableCell)
+    // An ATX heading is one line. Setext would keep the breaks, but the composer
+    // reads a `---` underline as a rule, and the underline would absorb list text above it.
+    const content = serializeChildren(element, inTableCell)
       .trim()
+      .replace(/[ \t]*\n[ \t]*/g, " ")
       .replace(/(^|[ \t])(#+)$/, "$1\\$2");
-    // An ATX heading is one line; only a setext h1/h2 can keep line breaks.
-    if (level > 2) content = content.replace(/[ \t]*\n[ \t]*/g, " ");
-    if (content.includes("\n") && !inTableCell)
-      return `${content}\n${BLOCK_GUARD}${level === 1 ? "===" : "---"}\n\n`;
-    return `${BLOCK_GUARD}${"#".repeat(level)} ${content}\n\n`;
+    return `${BLOCK_GUARD}${"#".repeat(Number(headingLevel))} ${content}\n\n`;
   }
 
   switch (element.tagName) {
