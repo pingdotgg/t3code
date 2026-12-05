@@ -6260,6 +6260,7 @@
   "d3a1b1f242b3cb78": ["The file was not found on ", ["machine"], " at ", ["path"], "."],
   "fbeef3b406bf39c9": "Media unavailable",
   "4d4e2fa1517a8cca": "This connection cannot reveal files on this environment.",
+  "abbc562488fc69e4": "This connection cannot open files on this environment.",
   "e466d85b01957916": "Unable to open in browser",
   "c00775d498d71156": "Preview access is unavailable for this client.",
   "054ca52ab294553c": "Unable to open link in browser",
@@ -9680,6 +9681,7 @@
   "b0f0eb1ac68d5dc8": "Clipboard API unavailable.",
   "c0da2587fc795ced": "Preview media",
   "ca22903258f8a238": "Open in integrated browser",
+  "e23a337ce7f03a2c": "Open in system browser",
   "46377bad527326ed": "Download",
   "ca2745d6d9c14356": ["File options for ", ["label"]],
   "d69220a359d235f6": "Show diagram",
@@ -10970,7 +10972,6 @@
     ]
   ],
   "e72703927086da32": "Snapshot copying requires a secure browser connection.",
-  "e23a337ce7f03a2c": "Open in system browser",
   "65f3b974446a77d7": "Copy Link",
   "46f3ce2313cc1fbf": "Link to thread",
   "3891abbe6d922b98": "Unlink from thread",

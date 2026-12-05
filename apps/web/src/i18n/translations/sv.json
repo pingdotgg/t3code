@@ -6333,6 +6333,7 @@
   "d3a1b1f242b3cb78": ["Filen hittades inte på ", ["machine"], " i ", ["path"], "."],
   "fbeef3b406bf39c9": "Media är inte tillgängligt",
   "4d4e2fa1517a8cca": "Den här anslutningen kan inte visa filer i den här miljön.",
+  "abbc562488fc69e4": "Den här anslutningen kan inte öppna filer i den här miljön.",
   "e466d85b01957916": "Det gick inte att öppna i webbläsaren",
   "c00775d498d71156": "Förhandsvisningsåtkomst är inte tillgänglig för den här klienten.",
   "054ca52ab294553c": "Det gick inte att öppna länken i webbläsaren",
@@ -9795,6 +9796,7 @@
   "b0f0eb1ac68d5dc8": "Urklipps-API:t är inte tillgängligt.",
   "c0da2587fc795ced": "Förhandsvisa media",
   "ca22903258f8a238": "Öppna i den integrerade webbläsaren",
+  "e23a337ce7f03a2c": "Öppna i systemets webbläsare",
   "46377bad527326ed": "Ladda ned",
   "ca2745d6d9c14356": ["Filalternativ för ", ["label"]],
   "d69220a359d235f6": "Visa diagram",
@@ -11096,7 +11098,6 @@
     ]
   ],
   "e72703927086da32": "Kopiering av ögonblicksbilder kräver en säker webbläsaranslutning.",
-  "e23a337ce7f03a2c": "Öppna i systemets webbläsare",
   "65f3b974446a77d7": "Kopiera länk",
   "46f3ce2313cc1fbf": "Länka till tråd",
   "3891abbe6d922b98": "Ta bort länk från tråd",

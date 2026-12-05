@@ -7108,6 +7108,7 @@
   "d3a1b1f242b3cb78": ["Nie znaleziono pliku na ", ["machine"], " w ", ["path"], "."],
   "fbeef3b406bf39c9": "Multimedia niedostępne",
   "4d4e2fa1517a8cca": "To połączenie nie może pokazywać plików na tym środowisku.",
+  "abbc562488fc69e4": "To połączenie nie może otwierać plików w tym środowisku.",
   "e466d85b01957916": "Nie można otworzyć w przeglądarce",
   "c00775d498d71156": "Dostęp do podglądu jest niedostępny dla tego klienta.",
   "054ca52ab294553c": "Nie można otworzyć linku w przeglądarce",
@@ -10802,6 +10803,7 @@
   "b0f0eb1ac68d5dc8": "Clipboard API jest niedostępne.",
   "c0da2587fc795ced": "Podejrzyj multimedia",
   "ca22903258f8a238": "Otwórz w zintegrowanej przeglądarce",
+  "e23a337ce7f03a2c": "Otwórz w przeglądarce systemowej",
   "46377bad527326ed": "Pobierz",
   "ca2745d6d9c14356": ["Opcje pliku ", ["label"]],
   "d69220a359d235f6": "Pokaż diagram",
@@ -12140,7 +12142,6 @@
     ]
   ],
   "e72703927086da32": "Kopiowanie migawki wymaga bezpiecznego połączenia przeglądarki.",
-  "e23a337ce7f03a2c": "Otwórz w przeglądarce systemowej",
   "65f3b974446a77d7": "Skopiuj link",
   "46f3ce2313cc1fbf": "Powiąż z wątkiem",
   "3891abbe6d922b98": "Odwiąż od wątku",
