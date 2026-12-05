@@ -380,7 +380,7 @@ it("refuses the option, without selecting or sending, while the composer has no 
   store.addImages(questionDraft, [image("shade")]);
   const option = screen.getByRole("button", { name: /Incremental/ });
 
-  await act(() => option.element().click());
+  await act(() => option.element().dispatchEvent(new MouseEvent("click", { bubbles: true })));
   await act(() => vi.advanceTimersByTime(500));
 
   expect(onAdvance).not.toHaveBeenCalled();
