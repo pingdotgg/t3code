@@ -24,13 +24,12 @@ import {
 import {
   CONTEXT_AGENT_DEFAULT_MODEL_SLUG,
   CONTEXT_AGENT_DRIVER_KIND,
-  CONTEXT_AGENT_EFFORT_OPTION_DESCRIPTOR,
+  contextAgentEffortDescriptor,
   CONTEXT_AGENT_SUPPORTED_RUNTIME_MODES,
 } from "./acpSupport.ts";
 
-const CONTEXT_AGENT_MODEL_CAPABILITIES = createModelCapabilities({
-  optionDescriptors: [CONTEXT_AGENT_EFFORT_OPTION_DESCRIPTOR],
-});
+/** The app's own selection and custom slugs follow the app, so they offer no effort choice. */
+const CONTEXT_AGENT_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 
 const EngineModelSchema = Schema.Struct({
   id: Schema.String,
@@ -56,8 +55,26 @@ const EngineModelsResponseSchema = Schema.fromJsonString(
     selected: Schema.optional(Schema.NullOr(EngineModelSelectionSchema)),
   }),
 );
-type EngineCatalogResponse = typeof EngineModelsResponseSchema.Type;
 const decodeEngineModelsResponse = Schema.decodeUnknownOption(EngineModelsResponseSchema);
+
+/** `GET /api/accounts?provider=openai-compatible`: the endpoints the app has registered. */
+const EngineAccountsResponseSchema = Schema.fromJsonString(
+  Schema.Struct({
+    accounts: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+  }),
+);
+const decodeEngineAccountsResponse = Schema.decodeUnknownOption(EngineAccountsResponseSchema);
+
+/** A catalog model as T3 lists it: a slug unique across providers and endpoints, and its name. */
+interface CatalogModel extends EngineModel {
+  readonly slug: string;
+  readonly name: string;
+}
+
+interface EngineCatalogResponse {
+  readonly models: ReadonlyArray<CatalogModel>;
+  readonly selected: EngineModelSelection | null;
+}
 
 /** `GET /api/auth` answers the sign-in state of the provider the app currently runs on. */
 const EngineAuthStateSchema = Schema.Literals(["signed-out", "pending", "signed-in", "error"]);
@@ -73,6 +90,7 @@ export interface ContextAgentEngineModel {
   readonly model: string;
   readonly account?: string;
   readonly defaultReasoningEffort?: string;
+  readonly supportedReasoningEfforts: ReadonlyArray<string>;
 }
 
 /** Engine catalog by T3 model slug, as the status probe last saw it. */
@@ -83,7 +101,7 @@ export type ContextAgentSessionModel = {
   readonly model: null | {
     readonly provider: string;
     readonly model: string;
-    readonly reasoningEffort?: string;
+    readonly reasoningEffort: string;
     readonly account?: string;
   };
 };
@@ -104,41 +122,90 @@ const fetchText = Effect.fn("contextAgent.fetchText")(function* (
   ).pipe(Effect.timeout(REQUEST_TIMEOUT));
 });
 
-/** The providers the app can run on; `GET /api/models` lists one provider's models at a time. */
-const ENGINE_PROVIDERS = ["openai", "anthropic", "openai-compatible"] as const;
+/** The providers that run on a signed-in account; their model ids are unique across both. */
+const SUBSCRIPTION_PROVIDERS = ["openai", "anthropic"] as const;
+const COMPATIBLE_PROVIDER = "openai-compatible";
 
-/** One provider's catalog, or none when it is signed out, unreachable or answered unusable JSON. */
-const fetchProviderModels = (
+/** One catalog of the app, or none when it is signed out, unreachable or answered unusable JSON. */
+const fetchCatalog = (
   httpClient: HttpClient.HttpClient,
   appUrl: string,
   provider: string,
+  account?: { readonly id: string; readonly label: string },
 ): Effect.Effect<Option.Option<EngineCatalogResponse>> =>
   fetchText(
     httpClient,
-    `${normalizeAppUrl(appUrl)}/api/models?provider=${encodeURIComponent(provider)}`,
+    `${normalizeAppUrl(appUrl)}/api/models?provider=${encodeURIComponent(provider)}${
+      account === undefined ? "" : `&account=${encodeURIComponent(account.id)}`
+    }`,
   ).pipe(
-    Effect.map((text) => decodeEngineModelsResponse(text)),
+    Effect.map((text) =>
+      Option.map(decodeEngineModelsResponse(text), (catalog) => ({
+        selected: catalog.selected ?? null,
+        models: catalog.models.map((model): CatalogModel =>
+          account === undefined
+            ? { ...model, slug: model.id, name: model.displayName }
+            : {
+                ...model,
+                // The same model id can be registered on two endpoints.
+                account: account.id,
+                slug: `${account.id}:${model.id}`,
+                name: `${model.displayName} (${account.label})`,
+              },
+        ),
+      })),
+    ),
     Effect.catchCause(() => Effect.succeedNone),
   );
 
-/** Every signed-in provider's models as one catalog, or none when no provider answered. */
+/** Each registered compatible endpoint's catalog; a selection there names its endpoint. */
+const fetchCompatibleCatalogs = (httpClient: HttpClient.HttpClient, appUrl: string) =>
+  fetchText(
+    httpClient,
+    `${normalizeAppUrl(appUrl)}/api/accounts?provider=${COMPATIBLE_PROVIDER}`,
+  ).pipe(
+    Effect.map((text) =>
+      Option.match(decodeEngineAccountsResponse(text), {
+        onNone: () => [],
+        onSome: (answer) => answer.accounts,
+      }),
+    ),
+    Effect.catchCause(() => Effect.succeed([])),
+    Effect.flatMap((accounts) =>
+      Effect.forEach(
+        accounts,
+        (account) => fetchCatalog(httpClient, appUrl, COMPATIBLE_PROVIDER, account),
+        { concurrency: "unbounded" },
+      ),
+    ),
+  );
+
+/** Every usable provider's models as one catalog, or none when no catalog answered. */
 const fetchEngineModels = (
   httpClient: HttpClient.HttpClient,
   appUrl: string,
 ): Effect.Effect<Option.Option<EngineCatalogResponse>> =>
-  Effect.forEach(
-    ENGINE_PROVIDERS,
-    (provider) => fetchProviderModels(httpClient, appUrl, provider),
+  Effect.all(
+    [
+      Effect.forEach(
+        SUBSCRIPTION_PROVIDERS,
+        (provider) => fetchCatalog(httpClient, appUrl, provider),
+        { concurrency: "unbounded" },
+      ),
+      fetchCompatibleCatalogs(httpClient, appUrl),
+    ],
     { concurrency: "unbounded" },
   ).pipe(
     Effect.map((answers) => {
-      const catalogs = answers.flatMap((answer) => (Option.isSome(answer) ? [answer.value] : []));
+      const catalogs = answers
+        .flat()
+        .flatMap((answer) => (Option.isSome(answer) ? [answer.value] : []));
       return catalogs.length === 0
         ? Option.none()
         : Option.some({
             models: catalogs.flatMap((catalog) => catalog.models),
             // The selection is the app's one global choice; every catalog repeats it.
-            selected: catalogs.find((catalog) => catalog.selected != null)?.selected ?? null,
+            selected: catalogs.find((catalog) => catalog.selected !== null)?.selected ?? null,
           });
     }),
   );
@@ -191,18 +258,35 @@ const FALLBACK_BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
   },
 ];
 
+const isSelected = (model: CatalogModel, selected: EngineModelSelection | null): boolean =>
+  selected !== null &&
+  model.provider === selected.provider &&
+  model.id === selected.model &&
+  (model.account === undefined || model.account === selected.account);
+
 const engineModels = (
-  catalogModels: ReadonlyArray<EngineModel>,
+  catalogModels: ReadonlyArray<CatalogModel>,
   selected: EngineModelSelection | null,
 ): ReadonlyArray<ServerProviderModel> =>
   catalogModels.length === 0
     ? FALLBACK_BUILT_IN_MODELS
     : catalogModels.map((model) => ({
-        slug: model.id,
-        name: model.displayName,
+        slug: model.slug,
+        name: model.name,
         isCustom: false,
-        ...(selected !== null && model.id === selected.model ? { isDefault: true } : {}),
-        capabilities: CONTEXT_AGENT_MODEL_CAPABILITIES,
+        ...(isSelected(model, selected) ? { isDefault: true } : {}),
+        capabilities: createModelCapabilities({
+          optionDescriptors:
+            model.supportedReasoningEfforts === undefined ||
+            model.supportedReasoningEfforts.length === 0
+              ? []
+              : [
+                  contextAgentEffortDescriptor(
+                    model.supportedReasoningEfforts,
+                    model.defaultReasoningEffort,
+                  ),
+                ],
+        }),
       }));
 
 const snapshot = (
@@ -287,10 +371,11 @@ export const checkContextAgentProviderStatus = Effect.fn("checkContextAgentProvi
         engineCatalog,
         new Map(
           catalog.models.map((model): readonly [string, ContextAgentEngineModel] => [
-            model.id,
+            model.slug,
             {
               provider: model.provider,
               model: model.id,
+              supportedReasoningEfforts: model.supportedReasoningEfforts ?? [],
               ...(model.account === undefined ? {} : { account: model.account }),
               ...(model.defaultReasoningEffort === undefined
                 ? {}
