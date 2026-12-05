@@ -1341,14 +1341,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       </span>
     </div>
   );
-  const titleLineIcons = metaLineEmpty ? (
+  const providerIcon = (
     <span aria-hidden className="inline-flex shrink-0 items-center gap-1">
       <SidebarProviderIcon
         thread={thread}
         providerEntryByInstanceId={props.providerEntryByInstanceId}
       />
     </span>
-  ) : null;
+  );
+  const titleLineIcons = metaLineEmpty ? providerIcon : null;
 
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
@@ -1420,6 +1421,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             {pinIndicator}
             {multiline ? null : terminalStatusIcon}
             {multiline ? null : issueBadge}
+            {statusInTimeSlot && !multiline ? providerIcon : null}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>
