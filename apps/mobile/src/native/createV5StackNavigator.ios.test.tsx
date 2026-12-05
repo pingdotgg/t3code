@@ -113,4 +113,13 @@ it("hides the root when a detail card appears, including after a cancelled back 
   fire("home", "onWillAppear");
   fire("thread", "onDidAppear");
   expect(stack.onRootVisibilityChange).toHaveBeenLastCalledWith(false);
+
+  // A notification tap can deliver Home's willAppear after the thread has appeared.
+  fire("home", "onWillAppear");
+  expect(stack.onRootVisibilityChange).toHaveBeenLastCalledWith(false);
+
+  // Native Back still reveals Home as soon as the swipe starts.
+  fire("thread", "onWillDisappear");
+  fire("home", "onWillAppear");
+  expect(stack.onRootVisibilityChange).toHaveBeenLastCalledWith(true);
 });

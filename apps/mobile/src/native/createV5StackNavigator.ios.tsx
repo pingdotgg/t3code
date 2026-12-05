@@ -185,7 +185,12 @@ export function V5CardStackView(
               }}
               onWillAppear={() => {
                 cardRevealed.current = true;
-                if (isActiveTabSlot()) props.onRootVisibilityChange?.(index === 0);
+                // Only native Back reveals the root under a card. A late willAppear (e.g. a
+                // notification tap pushing a thread) would otherwise leave the dock over it.
+                if (isActiveTabSlot())
+                  props.onRootVisibilityChange?.(
+                    index === 0 && (props.state.index === 0 || nativePopSource.current !== null),
+                  );
                 props.navigation.emit({
                   type: "transitionStart",
                   target: route.key,
