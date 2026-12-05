@@ -43,6 +43,17 @@ final class RejectRedirects: NSObject, URLSessionTaskDelegate, Sendable {
     }
 }
 
+extension URLSession {
+    static let signedAssets: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.httpMaximumConnectionsPerHost = 4
+        return URLSession(configuration: config, delegate: RejectRedirects(), delegateQueue: nil)
+    }()
+}
+
 actor EnvironmentAuth {
     static let shared = EnvironmentAuth()
 
@@ -429,7 +440,7 @@ actor EnvironmentAuth {
         }
     }
 
-    func webSocketRequest(for id: String) async throws -> URLRequest {
+    func webSocketRequest(for id: String) async throws -> (request: URLRequest, origin: URL) {
         let entry = try await fresh(id)
         do {
             return try await socket(entry)
@@ -441,7 +452,7 @@ actor EnvironmentAuth {
         }
     }
 
-    private func socket(_ entry: Session) async throws -> URLRequest {
+    private func socket(_ entry: Session) async throws -> (request: URLRequest, origin: URL) {
         struct Ticket: Decodable { let ticket: String }
         let path = "/api/auth/websocket-ticket"
         let result: Ticket
@@ -466,7 +477,7 @@ actor EnvironmentAuth {
         guard let socketURL = parts?.url else { throw EnvironmentAuthError.invalidLink }
         var request = URLRequest(url: socketURL)
         request.setValue(try proof(method: "GET", url: url, accessToken: result.ticket), forHTTPHeaderField: "DPoP")
-        return request
+        return (request, entry.environment.baseURL)
     }
 
     private func receive<T: Decodable>(_ request: URLRequest) async throws -> T {

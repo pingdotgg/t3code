@@ -90,7 +90,7 @@ struct ComposerAttachment: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
-    static func upload(_ files: [Self], rpc: RPCClient, baseURL: URL) async throws -> [JSON] {
+    static func upload(_ files: [Self], rpc: RPCClient) async throws -> [JSON] {
         try validate(files)
         var results: [JSON] = []
         var pending: [JSON] = []
@@ -102,17 +102,16 @@ struct ComposerAttachment: Identifiable, Codable, Equatable, Sendable {
                     "name": .string(file.name), "mimeType": .string(file.mimeType),
                     "sizeBytes": .number(Double(file.sizeBytes)),
                 ]
-                let slot = try await rpc.call("attachments.createUploadUrl", fields)
-                guard let id = slot["attachmentId"].string,
-                      let path = slot["relativeUrl"].string, path.hasPrefix("/api/attachments/upload/"),
-                      let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
+                let slot = try await rpc.callWithOrigin("attachments.createUploadUrl", fields)
+                guard let id = slot.value["attachmentId"].string else {
                     throw ComposerProblem("The server could not prepare the upload.")
                 }
                 pending.append(["attachmentId": .string(id)])
+                let url = try slot.signedURL(under: "/api/attachments/upload/")
                 var request = URLRequest(url: url)
                 request.httpMethod = "POST"
                 request.setValue(file.mimeType, forHTTPHeaderField: "Content-Type")
-                let (_, response) = try await URLSession.shared.upload(for: request, fromFile: file.fileURL, delegate: RejectRedirects())
+                let (_, response) = try await URLSession.signedAssets.upload(for: request, fromFile: file.fileURL)
                 guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
                     throw ComposerProblem("Could not upload \(file.name).")
                 }

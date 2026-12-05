@@ -12,7 +12,7 @@ extension RichToolOutput {
         guard type == "text/html" || type == "application/xhtml+xml" || ["html", "htm", "xhtml"].contains(ext),
             let id = attachment["id"].string ?? attachment["attachmentId"].string
         else {
-            AttachmentPreview.present(attachment, siblings: siblings, rpc: rpc, environment: environment, from: source)
+            AttachmentPreview.present(attachment, siblings: siblings, rpc: rpc, from: source)
             return
         }
         let page = OutputViewController(
@@ -222,7 +222,7 @@ private final class OutputViewController: UIViewController {
                 "disposition": "inline", "renderIntent": "mcp-app",
             ]
             local = try await AttachmentPreview.download(
-                resource, name: filename, mime: "text/html", rpc: rpc, environment: environment)
+                resource, name: filename, mime: "text/html", rpc: rpc)
             try Task.checkCancellation()
             host = MCPAppHost(
                 app: app, rpc: rpc, canOperate: environment.permissions.contains("orchestration:operate"),
@@ -257,9 +257,9 @@ private final class OutputViewController: UIViewController {
     private func attachment() async throws -> LocalAsset {
         if let download { return try await download.value }
         let resource: JSON = ["_tag": "attachment", "attachmentId": .string(attachmentID)]
-        let pending = Task { [filename, rpc, environment] in
+        let pending = Task { [filename, rpc] in
             try await AttachmentPreview.download(
-                resource, name: filename, mime: "text/html", rpc: rpc, environment: environment)
+                resource, name: filename, mime: "text/html", rpc: rpc)
         }
         download = pending
         do { return try await pending.value } catch {

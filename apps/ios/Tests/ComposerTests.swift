@@ -212,11 +212,11 @@ final class ComposerTests: XCTestCase {
         ComposerDrafts.save(draft, for: other + "/new")
         let composer = ComposerViewController()
         let rpc = RPCClient(environmentID: environment)
-        composer.configure(draftID: environment + "/new", rpc: rpc, baseURL: URL(filePath: "/"))
+        composer.configure(draftID: environment + "/new", rpc: rpc)
         composer.selectedWorkspace = worktree
         ComposerDrafts.persist()
         let reopened = ComposerViewController()
-        reopened.configure(draftID: environment + "/new", rpc: rpc, baseURL: URL(filePath: "/"))
+        reopened.configure(draftID: environment + "/new", rpc: rpc)
         XCTAssertEqual(reopened.selectedWorkspace, worktree)
         reopened.promoteDraft(to: environment + "/thread")
         ComposerDrafts.persist()
@@ -326,7 +326,7 @@ final class ComposerTests: XCTestCase {
         let run: JSON = ["id": "queued"]
         let rpc = RPCClient(environmentID: environment)
         let composer = ComposerViewController()
-        composer.configure(draftID: key, rpc: rpc, baseURL: URL(filePath: "/"))
+        composer.configure(draftID: key, rpc: rpc)
         try composer.prefill("Unsent message")
         composer.updateQueuedRuns([run])
         composer.editQueued(run: run, item: ["text": "Queued message"])

@@ -50,11 +50,9 @@ enum AttachmentPreview {
         }
     }
 
-    @MainActor static func thumbnail(_ attachment: JSON, rpc: RPCClient, environment: SavedEnvironment) async
-        -> UIImage?
-    {
+    @MainActor static func thumbnail(_ attachment: JSON, rpc: RPCClient) async -> UIImage? {
         guard !Task.isCancelled, let resource = resource(attachment) else { return nil }
-        return await cachedThumbnail(resource, rpc: rpc, environment: environment)
+        return await cachedThumbnail(resource, rpc: rpc)
     }
 
     @MainActor static func workspaceThumbnail(_ url: URL, files: WorkspaceFiles) async -> UIImage? {
@@ -63,7 +61,7 @@ enum AttachmentPreview {
         let root = files.cwd.hasSuffix("/") ? files.cwd : files.cwd + "/"
         let relative = path.hasPrefix(root) ? String(path.dropFirst(root.count)) : path
         guard !WorkspaceFiles.isAbsolute(relative), !relative.split(separator: "/").contains("..") else { return nil }
-        return await cachedThumbnail(files.resource(path: relative), rpc: files.rpc, environment: files.environment)
+        return await cachedThumbnail(files.resource(path: relative), rpc: files.rpc)
     }
 
     private static func cacheKey(_ resource: JSON) -> NSData? {
@@ -77,9 +75,7 @@ enum AttachmentPreview {
         return caches.object(forKey: rpc)?.object(forKey: key)
     }
 
-    @MainActor private static func cachedThumbnail(_ resource: JSON, rpc: RPCClient, environment: SavedEnvironment)
-        async -> UIImage?
-    {
+    @MainActor private static func cachedThumbnail(_ resource: JSON, rpc: RPCClient) async -> UIImage? {
         guard let key = cacheKey(resource) else { return nil }
         let cache: NSCache<NSData, UIImage>
         if let existing = caches.object(forKey: rpc) {
@@ -90,7 +86,7 @@ enum AttachmentPreview {
             caches.setObject(cache, forKey: rpc)
         }
         if let image = cache.object(forKey: key) { return image }
-        guard let file = try? await download(resource, name: "image", mime: nil, rpc: rpc, environment: environment),
+        guard let file = try? await download(resource, name: "image", mime: nil, rpc: rpc),
             let image = try? await AttachmentImageDecoder.shared.thumbnail(file)
         else { return nil }
         cache.setObject(image, forKey: key, cost: Int(image.size.width * image.size.height) * 4)
@@ -98,8 +94,7 @@ enum AttachmentPreview {
     }
 
     @MainActor static func present(
-        _ attachment: JSON, siblings: [JSON] = [], rpc: RPCClient, environment: SavedEnvironment,
-        from source: UIViewController
+        _ attachment: JSON, siblings: [JSON] = [], rpc: RPCClient, from source: UIViewController
     ) {
         guard let item = Item(attachment) else {
             let message = UIAlertController(
@@ -109,45 +104,36 @@ enum AttachmentPreview {
             return
         }
         if let gallery = item.gallery(siblings: siblings) {
-            let viewer = ImageGalleryController(
-                items: gallery.items, index: gallery.index, rpc: rpc, environment: environment)
+            let viewer = ImageGalleryController(items: gallery.items, index: gallery.index, rpc: rpc)
             let navigation = UINavigationController(rootViewController: viewer)
             navigation.modalPresentationStyle = .fullScreen
             (source.presentedViewController ?? source).present(navigation, animated: true)
         } else {
-            show(item.resource, name: item.name, mime: item.mime, rpc: rpc, environment: environment, from: source)
+            show(item.resource, name: item.name, mime: item.mime, rpc: rpc, from: source)
         }
     }
 
     @MainActor static func presentWorkspaceFile(_ path: String, files: WorkspaceFiles, from source: UIViewController) {
         show(
             files.resource(path: path), name: (path as NSString).lastPathComponent, mime: nil,
-            rpc: files.rpc, environment: files.environment, from: source)
+            rpc: files.rpc, from: source)
     }
 
     @MainActor private static func show(
-        _ resource: JSON, name: String, mime: String?, rpc: RPCClient,
-        environment: SavedEnvironment, from source: UIViewController
+        _ resource: JSON, name: String, mime: String?, rpc: RPCClient, from source: UIViewController
     ) {
         let viewer = AssetViewer(name: name) {
-            try await download(resource, name: name, mime: mime, rpc: rpc, environment: environment)
+            try await download(resource, name: name, mime: mime, rpc: rpc)
         }
         let navigation = UINavigationController(rootViewController: viewer)
         navigation.modalPresentationStyle = .pageSheet
         (source.presentedViewController ?? source).present(navigation, animated: true)
     }
 
-    static func download(
-        _ resource: JSON, name: String, mime: String?, rpc: RPCClient,
-        environment: SavedEnvironment
-    ) async throws -> LocalAsset {
-        let asset = try await rpc.call("assets.createUrl", ["resource": resource])
+    static func download(_ resource: JSON, name: String, mime: String?, rpc: RPCClient) async throws -> LocalAsset {
+        let asset = try await rpc.callWithOrigin("assets.createUrl", ["resource": resource])
         try Task.checkCancellation()
-        guard let path = asset["relativeUrl"].string, path.hasPrefix("/api/assets/"),
-            let url = URL(string: path, relativeTo: environment.baseURL)?.absoluteURL
-        else {
-            throw URLError(.badURL)
-        }
+        let url = try asset.signedURL(under: "/api/assets/")
         return try await LocalAsset.download(url, name: name, mime: mime)
     }
 }
@@ -156,14 +142,6 @@ enum AttachmentPreview {
 final class LocalAsset: Sendable {
     let url: URL
     private let directory: URL
-    private static let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.urlCache = nil
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        config.httpMaximumConnectionsPerHost = 4
-        return URLSession(configuration: config, delegate: RejectRedirects(), delegateQueue: nil)
-    }()
 
     private init(directory: URL, filename: String) {
         self.directory = directory
@@ -196,7 +174,7 @@ final class LocalAsset: Sendable {
     }
 
     static func download(_ url: URL, name: String, mime: String?) async throws -> LocalAsset {
-        let (temporary, response) = try await session.download(from: url)
+        let (temporary, response) = try await URLSession.signedAssets.download(from: url)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw URLError(.badServerResponse)
         }

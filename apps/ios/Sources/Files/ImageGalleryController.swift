@@ -3,7 +3,6 @@ import UIKit
 final class ImageGalleryController: UIViewController, UIScrollViewDelegate {
     private let items: [AttachmentPreview.Item]
     private let rpc: RPCClient
-    private let environment: SavedEnvironment
     private var index: Int
     private let pager = UIScrollView()
     private lazy var dismissSwipe = UISwipeGestureRecognizer(target: self, action: #selector(close))
@@ -11,11 +10,10 @@ final class ImageGalleryController: UIViewController, UIScrollViewDelegate {
     private var resizing = false
     private var pages: [Int: ImagePage] = [:]
 
-    init(items: [AttachmentPreview.Item], index: Int, rpc: RPCClient, environment: SavedEnvironment) {
+    init(items: [AttachmentPreview.Item], index: Int, rpc: RPCClient) {
         self.items = items
         self.index = index
         self.rpc = rpc
-        self.environment = environment
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -92,9 +90,8 @@ final class ImageGalleryController: UIViewController, UIScrollViewDelegate {
             let item = items[number]
             let page = ImagePage(
                 name: item.name, placeholder: AttachmentPreview.placeholder(item.resource, rpc: rpc)
-            ) { [rpc, environment] in
-                try await AttachmentPreview.download(
-                    item.resource, name: item.name, mime: item.mime, rpc: rpc, environment: environment)
+            ) { [rpc] in
+                try await AttachmentPreview.download(item.resource, name: item.name, mime: item.mime, rpc: rpc)
             }
             page.frame = CGRect(origin: origin(number), size: view.bounds.size)
             page.onChange = { [weak self] in self?.updateControls() }

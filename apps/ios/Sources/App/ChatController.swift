@@ -31,7 +31,7 @@ final class ChatController: UIViewController {
     private lazy var goal = ThreadGoalBar(chat: self)
     private lazy var fileRecovery = FileRecoveryButton(chat: self)
     private let guest = GuestStatusButton()
-    private lazy var rewind = ThreadRewind(commands: commands, data: data, environment: environment, composer: composer)
+    private lazy var rewind = ThreadRewind(commands: commands, data: data, composer: composer)
     private let banner = UIButton(type: .system)
     private let queue = UIButton(type: .system)
     private let start = UIButton(type: .system)
@@ -197,7 +197,7 @@ final class ChatController: UIViewController {
         updateBarButtons()
         composer.view.isHidden = !canCompose
         placeJumpButton()
-        composer.configure(draftID: draftID, rpc: rpc, baseURL: environment.baseURL)
+        composer.configure(draftID: draftID, rpc: rpc)
         if threadID == nil { reviewOrigin = composer.reviewOrigin }
         wireActions()
         updateHeading()
@@ -409,9 +409,7 @@ final class ChatController: UIViewController {
             return result["match"]["entryId"].string
         }
         timeline.onOpenURL = { [weak self] in self?.openURL($0) }
-        timeline.thumbnail = { [rpc, environment] in
-            await AttachmentPreview.thumbnail($0, rpc: rpc, environment: environment)
-        }
+        timeline.thumbnail = { [rpc] in await AttachmentPreview.thumbnail($0, rpc: rpc) }
         if environment.permissions.contains("filesystem:read") {
             timeline.workspaceThumbnail = { [weak self] url in
                 guard let self else { return nil }
@@ -465,14 +463,14 @@ final class ChatController: UIViewController {
         timeline.onQuote = { [weak self] in self?.composer.insertQuote($0) }
         composer.onOpenAttachment = { [weak self] item, siblings in
             guard let self else { return }
-            AttachmentPreview.present(item, siblings: siblings, rpc: rpc, environment: environment, from: self)
+            AttachmentPreview.present(item, siblings: siblings, rpc: rpc, from: self)
         }
         prompts.onRedirectChange = { [weak self] in self?.refreshComposer() }
         timeline.onRetry = { [weak self] item in
             guard let self, let previous = detail?.items.last(where: { $0.kind == .user && $0.runId == item.runId }) else { return }
             insert(previous.text)
         }
-        prompts.upload = { [rpc, environment] in try await ComposerAttachment.upload($0, rpc: rpc, baseURL: environment.baseURL) }
+        prompts.upload = { [rpc] in try await ComposerAttachment.upload($0, rpc: rpc) }
         prompts.onImplementPlan = { [weak self] threadID, planID, text in
             guard let self, let thread, thread.id == threadID else { throw WorkspaceError.unavailable }
             guard let selection = composer.selection else { throw WorkspaceError.noModel }

@@ -43,7 +43,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     }
     var pendingSend: PendingSend? { draft.pendingSend }
 
-    private var target: (id: String, rpc: RPCClient, baseURL: URL)?
+    private var target: (id: String, rpc: RPCClient)?
     // An import can span a new thread's first send, which changes its storage key.
     private var draftIdentity = UUID()
     private var draft = ComposerDraft()
@@ -105,10 +105,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     private static let live = NSHashTable<ComposerViewController>.weakObjects()
     static var openDraftIDs: Set<String> { Set(live.allObjects.compactMap { $0.target?.id }) }
 
-    func configure(draftID: String, rpc: RPCClient, baseURL: URL) {
+    func configure(draftID: String, rpc: RPCClient) {
         Self.live.add(self)
         let changed = target?.id != draftID
-        target = (draftID, rpc, baseURL)
+        target = (draftID, rpc)
         guard changed else { return }
         draftIdentity = UUID()
         loadViewIfNeeded()
@@ -196,7 +196,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         if let lastUpload, lastUpload.files == files, Date().timeIntervalSince(lastUpload.date) < 86_400 {
             return lastUpload.values
         }
-        let uploads = try await ComposerAttachment.upload(files, rpc: target.rpc, baseURL: target.baseURL)
+        let uploads = try await ComposerAttachment.upload(files, rpc: target.rpc)
         lastUpload = (files, uploads, Date())
         return uploads
     }
@@ -1193,7 +1193,7 @@ extension ComposerViewController {
                     text = commands.expandingSkill(in: text)
                 }
                 guard text.utf16.count <= ComposerDraft.maxInputLength else { throw ComposerProblem("Messages can contain up to 120,000 characters.") }
-                let uploads = try await ComposerAttachment.upload(draft.attachments, rpc: target.rpc, baseURL: target.baseURL)
+                let uploads = try await ComposerAttachment.upload(draft.attachments, rpc: target.rpc)
                 let payload = edit.command(threadID: threadID, text: text, choice: draft.choice, uploads: uploads)
                 _ = try await target.rpc.call("orchestration.dispatchCommand", payload)
                 finishEdit()

@@ -65,15 +65,37 @@ actor RPCClient {
     }
 
     func call(_ method: String, _ payload: JSON = [:]) async throws -> JSON {
-        for try await result in try start(method, payload, isStream: false) { return result }
+        try await callWithOrigin(method, payload).value
+    }
+
+    func callWithOrigin(_ method: String, _ payload: JSON) async throws -> RPCReply {
+        let (_, stream) = try start(method, payload, isStream: false)
+        for try await result in stream {
+            if case .reply(let reply) = result { return reply }
+        }
         throw CancellationError()
     }
 
     func stream(_ method: String, _ payload: JSON = [:]) async throws -> AsyncThrowingStream<JSON, Error> {
-        try start(method, payload, isStream: true)
+        let (id, stream) = try start(method, payload, isStream: true)
+        // Acknowledge only after the reader takes the chunk. The server then bounds the backlog
+        // independently for each stream, including busy terminals while the main thread is occupied.
+        return AsyncThrowingStream(unfolding: { [weak self] in
+            var iterator = stream.makeAsyncIterator()
+            while let delivery = try await iterator.next() {
+                switch delivery {
+                case .value(let value): return value
+                case .endOfChunk(let socketID): await self?.acknowledge(id, on: socketID)
+                case .reply: return nil
+                }
+            }
+            return nil
+        })
     }
 
-    private func start(_ method: String, _ payload: JSON, isStream: Bool) throws -> AsyncThrowingStream<JSON, Error> {
+    private func start(_ method: String, _ payload: JSON, isStream: Bool) throws
+        -> (Int, AsyncThrowingStream<RPCRequest.Delivery, Error>)
+    {
         try Task.checkCancellation()
         guard status != .closed else { throw CancellationError() }
         nextID += 1
@@ -87,18 +109,7 @@ actor RPCClient {
         requests[id] = request
         outbox?.yield(request.envelope)
         connectIfNeeded()
-        // Acknowledge only after the reader takes the chunk. The server then bounds the backlog
-        // independently for each stream, including busy terminals while the main thread is occupied.
-        return AsyncThrowingStream(unfolding: { [weak self] in
-            var iterator = stream.makeAsyncIterator()
-            while let delivery = try await iterator.next() {
-                switch delivery {
-                case .value(let value): return value
-                case .endOfChunk(let socketID): await self?.acknowledge(id, on: socketID)
-                }
-            }
-            return nil
-        })
+        return (id, stream)
     }
 
     private func acknowledge(_ id: Int, on socketID: Int) {
@@ -161,8 +172,8 @@ actor RPCClient {
         connectionAttempt = Task { [weak self, environmentID] in
             do {
                 if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
-                let request = try await EnvironmentAuth.shared.webSocketRequest(for: environmentID)
-                await self?.open(request)
+                let (request, origin) = try await EnvironmentAuth.shared.webSocketRequest(for: environmentID)
+                await self?.open(request, origin: origin)
             } catch {
                 await self?.connectionFailed(error)
             }
@@ -175,7 +186,7 @@ actor RPCClient {
         disconnected(error)
     }
 
-    private func open(_ request: URLRequest) {
+    private func open(_ request: URLRequest, origin: URL) {
         guard !Task.isCancelled else { return }
         connectionAttempt = nil
         var request = request
@@ -206,7 +217,7 @@ actor RPCClient {
                     while !Task.isCancelled {
                         let message = try await socket.receive()
                         let batch = try frames.decode(message)
-                        try await self?.received(batch, on: socket)
+                        try await self?.received(batch, on: socket, origin: origin)
                     }
                 } catch { await self?.failed(socket, error) }
             },
@@ -235,7 +246,7 @@ actor RPCClient {
         for request in requests.values.sorted(by: { $0.id < $1.id }) { outbox.yield(request.envelope) }
     }
 
-    private func received(_ batch: [JSON], on source: URLSessionWebSocketTask) throws {
+    private func received(_ batch: [JSON], on source: URLSessionWebSocketTask, origin: URL) throws {
         guard socket === source else { return }
         lastFrame = .now
         probe?.cancel()
@@ -255,7 +266,7 @@ actor RPCClient {
             guard let request = requests[id] else { continue }
             if message["_tag"] == "Exit" {
                 requests[id] = nil
-                request.finish(message["exit"])
+                request.finish(message["exit"], origin: origin)
             } else {
                 guard request.isStream, let values = message["values"].array else {
                     throw RPCError(String(localized: "The server sent an invalid stream update."))

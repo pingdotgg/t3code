@@ -336,7 +336,7 @@ final class WorkspaceSessionsTests: XCTestCase {
         XCTAssertFalse(first.inbox === original)
         let composer = ComposerViewController()
         let id = a.id + "/new/project"
-        composer.configure(draftID: id, rpc: first.rpc, baseURL: a.baseURL)
+        composer.configure(draftID: id, rpc: first.rpc)
         XCTAssertTrue(ComposerViewController.openDraftIDs.contains(id))
         ComposerViewController.removeDrafts(environmentID: a.id)
         XCTAssertFalse(ComposerViewController.openDraftIDs.contains(id))

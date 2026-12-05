@@ -51,8 +51,23 @@ struct RPCFrames {
     }
 }
 
+// Connect can move a host while a reply is queued. Resolve signed paths on the issuing socket's origin.
+struct RPCReply: Sendable {
+    let value: JSON
+    let origin: URL
+
+    func signedURL(under prefix: String) throws -> URL {
+        guard let path = value["relativeUrl"].string, path.hasPrefix(prefix),
+              let url = URL(string: path, relativeTo: origin)?.absoluteURL,
+              url.path().hasPrefix(prefix), !url.path(percentEncoded: false).split(separator: "/").contains(".."),
+              try PairingLink.origin(url) == origin else { throw URLError(.badURL) }
+        return url
+    }
+}
+
 struct RPCRequest {
     enum Delivery: Sendable {
+        case reply(RPCReply)
         case value(JSON)
         case endOfChunk(socketID: Int)
     }
@@ -104,10 +119,10 @@ struct RPCRequest {
         results.yield(.endOfChunk(socketID: socketID))
     }
 
-    func finish(_ exit: JSON) {
+    func finish(_ exit: JSON, origin: URL) {
         switch exit["_tag"] {
         case "Success":
-            if !isStream { results.yield(.value(exit["value"])) }
+            if !isStream { results.yield(.reply(RPCReply(value: exit["value"], origin: origin))) }
             results.finish()
         case "Failure":
             results.finish(throwing: RPCError(cause: exit["cause"]))

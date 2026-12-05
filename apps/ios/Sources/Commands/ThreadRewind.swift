@@ -3,13 +3,11 @@ import UIKit
 @MainActor final class ThreadRewind {
     private let commands: ChatCommands
     private let data: WorkspaceData
-    private let environment: SavedEnvironment
     private let composer: ComposerViewController
 
-    init(commands: ChatCommands, data: WorkspaceData, environment: SavedEnvironment, composer: ComposerViewController) {
+    init(commands: ChatCommands, data: WorkspaceData, composer: ComposerViewController) {
         self.commands = commands
         self.data = data
-        self.environment = environment
         self.composer = composer
     }
 
@@ -66,7 +64,7 @@ import UIKit
             } else {
                 prompt = item
             }
-            files = try await Self.download(prompt.attachments, rpc: commands.rpc, environment: environment)
+            files = try await Self.download(prompt.attachments, rpc: commands.rpc)
             try composer.validateRestore(files)
             let updates = await data.thread(target.threadID)
             let skipped = try await commands.rewind(item, target: target, catalog: catalog,
@@ -81,16 +79,15 @@ import UIKit
         }
     }
 
-    @concurrent private static func download(_ attachments: [JSON], rpc: RPCClient,
-                                             environment: SavedEnvironment) async throws -> [ComposerAttachment] {
+    @concurrent private static func download(_ attachments: [JSON], rpc: RPCClient) async throws -> [ComposerAttachment] {
         var files: [ComposerAttachment] = []
         do {
             for attachment in attachments {
                 guard let id = attachment["id"].string else { throw WorkspaceReadError.missingItem }
                 let name = attachment["name"].string ?? String(localized: "Attachment")
                 let resource: JSON = ["_tag": "attachment", "attachmentId": .string(id)]
-                let asset = try await AttachmentPreview.download(resource, name: name, mime: attachment["mimeType"].string,
-                                                                  rpc: rpc, environment: environment)
+                let asset = try await AttachmentPreview.download(
+                    resource, name: name, mime: attachment["mimeType"].string, rpc: rpc)
                 files.append(try withExtendedLifetime(asset) { try ComposerAttachment.copy(from: asset.url, name: name) })
             }
             return files

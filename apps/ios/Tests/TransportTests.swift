@@ -34,6 +34,7 @@ final class TransportTests: XCTestCase {
             switch item {
             case .value: consumed += 1
             case .endOfChunk: boundaries.append(consumed)
+            case .reply: XCTFail("Unexpected reply in a stream")
             }
         }
         XCTAssertEqual(boundaries, [3, 5])
@@ -51,7 +52,8 @@ final class TransportTests: XCTestCase {
         let (stream, output) = AsyncThrowingStream<RPCRequest.Delivery, Error>.makeStream()
         let call = RPCRequest(id: 3, method: "server.probe", payload: [:], isStream: false, results: output)
         let detail: JSON = ["_tag": "EnvironmentAuthorizationError", "message": "Access denied."]
-        call.finish(["_tag": "Failure", "cause": [["_tag": "Fail", "error": detail]]])
+        call.finish(["_tag": "Failure", "cause": [["_tag": "Fail", "error": detail]]],
+                    origin: try PairingLink.address("example.invalid"))
         do {
             for try await _ in stream {}
             XCTFail("Expected the RPC to fail.")
@@ -59,6 +61,20 @@ final class TransportTests: XCTestCase {
             XCTAssertEqual(error.message, "Access denied.")
             XCTAssertEqual(error.detail, detail)
         }
+    }
+
+    func testSignedURLStaysWithTheSocketThatIssuedIt() async throws {
+        let (stream, output) = AsyncThrowingStream<RPCRequest.Delivery, Error>.makeStream()
+        let call = RPCRequest(id: 1, method: "assets.createUrl", payload: [:], isStream: false, results: output)
+        let moved = try PairingLink.address("wss://new.example:47326/ws?wsTicket=private")
+        let path = "/api/assets/signature/a%20file?key=%2B"
+        call.finish(["_tag": "Success", "value": ["relativeUrl": .string(path)]], origin: moved)
+        var iterator = stream.makeAsyncIterator()
+        guard case .reply(let reply) = try await iterator.next() else { return XCTFail("Missing reply") }
+        XCTAssertEqual(try reply.signedURL(under: "/api/assets/").absoluteString, "https://new.example:47326" + path)
+        XCTAssertThrowsError(try reply.signedURL(under: "/api/attachments/upload/"))
+        let foreign = RPCReply(value: ["relativeUrl": "//old.example/api/assets/key"], origin: moved)
+        XCTAssertThrowsError(try foreign.signedURL(under: "/api/assets/"))
     }
 
     func testIsolatedServerRoundTrip() async throws {
