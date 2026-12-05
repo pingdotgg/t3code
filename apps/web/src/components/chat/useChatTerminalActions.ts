@@ -37,7 +37,11 @@ import { resolveDiscoveredServerUrl } from "../../browser/browserTargetResolver"
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { cycleThreadTerminal } from "../../lib/cycleThreadTerminal";
 import { confirmTerminalClose } from "../../lib/terminalCloseConfirm";
-import { findReusableProjectScriptTerminal } from "../../lib/projectScriptTerminal";
+import {
+  findReusableProjectScriptTerminal,
+  isProjectScriptTerminalReady,
+  markProjectScriptTerminalReady,
+} from "../../lib/projectScriptTerminal";
 import { closingTerminalIds } from "../terminal/closingTerminals";
 import { type TerminalContextSelection } from "../../lib/terminalContext";
 import {
@@ -228,6 +232,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       script.stopOnSettle ||
       options?.preferNewTerminal ||
       !canReuseTerminal ||
+      !activeThreadRef ||
       !readEnvironmentScope(environmentId, AuthTerminalReadScope)
         ? null
         : findReusableProjectScriptTerminal({
@@ -239,7 +244,9 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
             activeTerminalId: terminalUiState.activeTerminalId,
             panelTerminalIds,
             runningTerminalIds,
-            closingTerminalIds: activeThreadRef ? closingTerminalIds(activeThreadRef) : [],
+            closingTerminalIds: closingTerminalIds(activeThreadRef),
+            isReady: (terminalId) =>
+              isProjectScriptTerminalReady({ ...activeThreadRef, terminalId }),
           });
     const targetWorktreePath = options?.worktreePath ?? activeThread.worktreePath ?? null;
 
@@ -281,6 +288,8 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       return;
     }
 
+    const terminalTarget = { ...activeThreadRef, terminalId: targetTerminalId };
+    markProjectScriptTerminalReady(terminalTarget);
     const writeResult = await terminalActions.writeToTerminal(
       targetTerminalId,
       options?.shellHistory === "preserve"
