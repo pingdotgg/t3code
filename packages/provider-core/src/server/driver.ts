@@ -33,14 +33,6 @@ export interface ProviderDriverMetadata {
   readonly hasDefaultInstance?: boolean;
 }
 
-export type NativeSessionPage = Omit<AcpRegistryListSessionsResult, "sessions"> & {
-  readonly sessions: ReadonlyArray<
-    AcpRegistryListSessionsResult["sessions"][number] & {
-      readonly metadata?: Readonly<Record<string, unknown>>;
-    }
-  >;
-};
-
 export type ProviderWorkspaceSnapshot = ServerProvider &
   Pick<ServerProviderWorkspaceSnapshot, "slashCommandsPending" | "optionDescriptors"> & {
     /** Set only when the directory's catalog differs from the machine snapshot's. */
@@ -86,7 +78,7 @@ export interface ProviderInstance {
     readonly listSessions: (input: {
       readonly cwd: string;
       readonly cursor?: string;
-    }) => Effect.Effect<NativeSessionPage, AcpRegistryOperationError>;
+    }) => Effect.Effect<AcpRegistryListSessionsResult, AcpRegistryOperationError>;
     readonly logout: (cwd: string) => Effect.Effect<void, AcpRegistryOperationError>;
     readonly deleteSession: (input: {
       readonly cwd: string;

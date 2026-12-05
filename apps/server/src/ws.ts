@@ -315,7 +315,6 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
-import { workbenchSessionDisplay } from "./provider/workbenchSession.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
@@ -1775,7 +1774,7 @@ export const layerWsRpc = (
         });
         const sessions = yield* Effect.forEach(
           listed.sessions,
-          ({ metadata, ...session }) => {
+          (session) => {
             const idInput = {
               driver: instance.driverKind,
               instanceId: input.instanceId,
@@ -1787,7 +1786,6 @@ export const layerWsRpc = (
                 return threadManagement.getThreadShell(threadId).pipe(
                   Effect.map((thread) => ({
                     ...session,
-                    ...workbenchSessionDisplay(metadata),
                     importedThreadId: thread === null ? null : threadId,
                     ...(thread !== null &&
                     AgentSessionImporter.isNativeHistoryPending({

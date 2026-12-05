@@ -22841,18 +22841,5 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
-  "7e627e31455bd9dc": "Ouvrir un fil Workbench…",
-  "38ae37d7044df68c": ["Fils Workbench de ", ["project"]],
-  "4e218894374d8bd5": "Les clients autorisés de cet environnement T3 peuvent lire l’historique importé.",
-  "597a4d7105255f3f": "Déconnecter l’espace de travail",
-  "643f9250043db681": "Instance du fournisseur Concord",
-  "cb87de046aab9a59": "Choisir un fournisseur Concord",
-  "03a3d1b8f0aeb127": "Aucun espace de travail Workbench identifié. Vérifiez le fournisseur et réessayez une fois un fil créé.",
-  "7f0f5e75a0213658": "Connecter l’espace de travail",
-  "384695753060152b": "Cette connexion ne permet pas de lister les fils.",
-  "4932eefd841c34b5": "Le fournisseur ne liste plus cet espace de travail. Vérifiez la connexion du projet.",
-  "7ab9db5b66377745": "Aucun fil récent dans cet espace de travail.",
-  "d451bd19743e5999": "Auteur inconnu",
-  "323f73b6314ecf46": "Activité inconnue"
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
 }

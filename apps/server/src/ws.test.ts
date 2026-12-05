@@ -2582,13 +2582,6 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     const deleted: Array<string> = [];
     const session = (sessionId: string) => ({
       sessionId,
-      metadata: {
-        concord: {
-          workspaceId: "rubix",
-          threadNumber: 42,
-          createdBy: { id: "alice", name: "Alice" },
-        },
-      },
       cwd: "/workspace/acp",
       additionalDirectories: [],
       title: null,
@@ -2697,11 +2690,6 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     const listed = yield* client[WS_METHODS.serverListAcpRegistrySessions]({
       instanceId: acpInstanceId,
       projectId: acpProjectId,
-    });
-    assert.deepEqual(listed.sessions[0]?.workbench, {
-      workspaceId: "rubix",
-      threadNumber: 42,
-      creator: "Alice",
     });
     assert.deepEqual(
       listed.sessions.map(({ sessionId, importedThreadId, nativeHistoryPending }) => [

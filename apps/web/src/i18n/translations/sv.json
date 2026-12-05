@@ -22583,18 +22583,5 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
-  "7e627e31455bd9dc": "Öppna Workbench-tråd…",
-  "38ae37d7044df68c": ["Workbench-trådar för ", ["project"]],
-  "4e218894374d8bd5": "Behöriga klienter i den här T3-miljön kan läsa den importerade historiken.",
-  "597a4d7105255f3f": "Koppla från arbetsyta",
-  "643f9250043db681": "Concord-leverantörsinstans",
-  "cb87de046aab9a59": "Välj Concord-leverantör",
-  "03a3d1b8f0aeb127": "Ingen Workbench-arbetsyta kunde identifieras. Kontrollera leverantören och försök igen när det finns en tråd.",
-  "7f0f5e75a0213658": "Anslut arbetsyta",
-  "384695753060152b": "Den här anslutningen kan inte lista trådar.",
-  "4932eefd841c34b5": "Leverantören listar inte längre den här arbetsytan. Kontrollera projektets anslutning.",
-  "7ab9db5b66377745": "Inga nya trådar i den här arbetsytan.",
-  "d451bd19743e5999": "Okänd skapare",
-  "323f73b6314ecf46": "Okänd aktivitet"
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
 }
