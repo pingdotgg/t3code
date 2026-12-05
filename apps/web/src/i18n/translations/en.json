@@ -16443,7 +16443,10 @@
   "c2879fcb4586a015": ["Link ", ["label"], " to another machine"],
   "707b6166d96ab097": "Drop on a machine to link",
   "d6d44db75e57322b": "In use",
-  "34592a8c83a457e2": "Standby",
+  "d8887730c51b447e": "Unusable",
+  "b532295a1517162a": "Untested",
+  "e27854033714a549": "Couldn't connect",
+  "11292d522fa95485": "This device does not send a sign-in paired over a secure connection to a plain HTTP address. To use this address, pair it with Add route.",
   "ac1779e153e2402e": "Not in use",
   "40f2237f3d34185f": "Sign-in refused",
   "6cf4ef73b9286a55": [

@@ -16718,7 +16718,10 @@
   "c2879fcb4586a015": [["label"], " mit einem anderen Rechner verknüpfen"],
   "707b6166d96ab097": "Zum Verknüpfen auf einem Rechner ablegen",
   "d6d44db75e57322b": "In Verwendung",
-  "34592a8c83a457e2": "Bereit",
+  "d8887730c51b447e": "Nicht nutzbar",
+  "b532295a1517162a": "Ungetestet",
+  "e27854033714a549": "Verbindung fehlgeschlagen",
+  "11292d522fa95485": "Dieses Gerät sendet keine über eine sichere Verbindung gekoppelte Anmeldung an eine unverschlüsselte HTTP-Adresse. Um diese Adresse zu nutzen, kopple sie über „Route hinzufügen“.",
   "ac1779e153e2402e": "Nicht in Verwendung",
   "40f2237f3d34185f": "Anmeldung abgelehnt",
   "6cf4ef73b9286a55": [

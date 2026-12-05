@@ -111,3 +111,31 @@ it("does not offer to remove the only route a found-automatically route depends 
 
   expect(screen.getByRole("button", { name: "Remove LAN route" }).elements()).toHaveLength(0);
 });
+
+it("says why a found-automatically plain HTTP route is never used, and how to use it", async () => {
+  const connectionId = `learned:${ENVIRONMENT_ID}:http://192.168.1.10:3773@tailnet`;
+  const borrowed: ConnectionRoute = {
+    target: new BearerConnectionTarget({
+      environmentId: ENVIRONMENT_ID,
+      label: "Desk",
+      connectionId,
+    }),
+    profile: Option.some(
+      new BearerConnectionProfile({
+        connectionId,
+        environmentId: ENVIRONMENT_ID,
+        label: "Desk",
+        httpBaseUrl: "http://192.168.1.10:3773/",
+        wsBaseUrl: "ws://192.168.1.10:3773/",
+        learned: true,
+      }),
+    ),
+  };
+  await using screen = await render(routesList([borrowed, TAILNET]));
+
+  await expect.element(screen.getByText("Unusable")).toBeVisible();
+  await expect
+    .element(screen.getByText(/To use this address, pair it with Add route/))
+    .toBeVisible();
+  expect(screen.getByText("Unusable").elements()).toHaveLength(1);
+});

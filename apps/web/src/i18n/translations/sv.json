@@ -16545,7 +16545,10 @@
   "c2879fcb4586a015": ["Länka ", ["label"], " till en annan maskin"],
   "707b6166d96ab097": "Släpp på en maskin för att länka",
   "d6d44db75e57322b": "Används",
-  "34592a8c83a457e2": "Reserv",
+  "d8887730c51b447e": "Oanvändbar",
+  "b532295a1517162a": "Otestad",
+  "e27854033714a549": "Kunde inte ansluta",
+  "11292d522fa95485": "Den här enheten skickar inte en inloggning som parkopplats över en säker anslutning till en okrypterad HTTP-adress. Parkoppla adressen med Lägg till rutt för att använda den.",
   "ac1779e153e2402e": "Används inte",
   "40f2237f3d34185f": "Inloggning nekad",
   "6cf4ef73b9286a55": [

@@ -16639,7 +16639,10 @@
   "c2879fcb4586a015": ["Vincular ", ["label"], " con otra máquina"],
   "707b6166d96ab097": "Suelta sobre una máquina para vincular",
   "d6d44db75e57322b": "En uso",
-  "34592a8c83a457e2": "En espera",
+  "d8887730c51b447e": "No utilizable",
+  "b532295a1517162a": "Sin probar",
+  "e27854033714a549": "No se pudo conectar",
+  "11292d522fa95485": "Este dispositivo no envía un inicio de sesión emparejado por una conexión segura a una dirección HTTP sin cifrar. Para usar esta dirección, emparéjala con Añadir ruta.",
   "ac1779e153e2402e": "Sin usar",
   "40f2237f3d34185f": "Inicio de sesión rechazado",
   "6cf4ef73b9286a55": [

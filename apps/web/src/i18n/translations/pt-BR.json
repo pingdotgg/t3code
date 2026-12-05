@@ -16682,7 +16682,10 @@
   "c2879fcb4586a015": ["Vincular ", ["label"], " a outra máquina"],
   "707b6166d96ab097": "Solte sobre uma máquina para vincular",
   "d6d44db75e57322b": "Em uso",
-  "34592a8c83a457e2": "Em espera",
+  "d8887730c51b447e": "Inutilizável",
+  "b532295a1517162a": "Não testada",
+  "e27854033714a549": "Não foi possível conectar",
+  "11292d522fa95485": "Este dispositivo não envia um login pareado por uma conexão segura para um endereço HTTP sem criptografia. Para usar este endereço, pareie-o com Adicionar rota.",
   "ac1779e153e2402e": "Sem uso",
   "40f2237f3d34185f": "Login recusado",
   "6cf4ef73b9286a55": [

@@ -249,7 +249,7 @@ describe("buildFleetGraph", () => {
       environment("old", "unknown", { routes, phase: "unsupported" }),
     ]);
     expect(routeStates(graph, "up")).toEqual({
-      tailnet: "standby",
+      tailnet: "down",
       lan: "in-use",
       relay: "refused",
     });
@@ -261,6 +261,39 @@ describe("buildFleetGraph", () => {
     expect(routeStates(graph, "gone")).toEqual({ tailnet: "down", lan: "down", relay: "down" });
     expect(routeStates(graph, "off")).toEqual({ tailnet: "idle", lan: "idle", relay: "idle" });
     expect(routeStates(graph, "old")).toEqual({ tailnet: "idle", lan: "idle", relay: "idle" });
+  });
+
+  it("tells a fallback the client has not checked from a route it tried, and from one it never dials", () => {
+    const routes = [
+      { id: "lan", kind: "lan" as const, unusable: true },
+      { id: "tailnet", kind: "tailnet" as const },
+      { id: "public", kind: "public" as const },
+      { id: "relay", kind: "relay" as const },
+    ];
+    const graph = build([
+      environment("up", [], { routes, activeRouteId: "public" }),
+      environment("unknown", [], { routes, activeRouteId: null }),
+      environment("gone", "unknown", { routes, phase: "offline", activeRouteId: null }),
+    ]);
+    expect(routeStates(graph, "up")).toEqual({
+      lan: "unusable",
+      tailnet: "down",
+      public: "in-use",
+      relay: "untested",
+    });
+    // Connected over a route it cannot name, the client cannot rank the others against it.
+    expect(routeStates(graph, "unknown")).toEqual({
+      lan: "unusable",
+      tailnet: "untested",
+      public: "untested",
+      relay: "untested",
+    });
+    expect(routeStates(graph, "gone")).toEqual({
+      lan: "unusable",
+      tailnet: "down",
+      public: "down",
+      relay: "down",
+    });
   });
 
   it("adds T3 Connect machines the client has not saved, and only those", () => {

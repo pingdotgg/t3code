@@ -16731,7 +16731,10 @@
   "c2879fcb4586a015": ["Associer ", ["label"], " à une autre machine"],
   "707b6166d96ab097": "Déposez sur une machine pour associer",
   "d6d44db75e57322b": "Utilisée",
-  "34592a8c83a457e2": "En attente",
+  "d8887730c51b447e": "Inutilisable",
+  "b532295a1517162a": "Non testée",
+  "e27854033714a549": "Connexion impossible",
+  "11292d522fa95485": "Cet appareil n’envoie pas une connexion appairée via une liaison sécurisée à une adresse HTTP non chiffrée. Pour utiliser cette adresse, appairez-la avec Ajouter une route.",
   "ac1779e153e2402e": "Non utilisée",
   "40f2237f3d34185f": "Connexion refusée",
   "6cf4ef73b9286a55": [

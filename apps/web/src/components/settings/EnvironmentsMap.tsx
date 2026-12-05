@@ -6,6 +6,7 @@ import {
   connectionRouteLabelText,
   connectionRoutes,
   routeHttpBaseUrl,
+  usableRoutes,
 } from "@t3tools/client-runtime/connection";
 import {
   ANOTHER_ADDRESS,
@@ -189,7 +190,7 @@ const ROUTE_STYLES: Record<
     width: 1.75,
     pill: "border-success/70 font-medium text-foreground",
   },
-  standby: { wire: "text-muted-foreground/60", width: 1, pill: "border-border" },
+  untested: { wire: "text-muted-foreground/60", width: 1, pill: "border-border" },
   trying: { wire: "text-warning", width: 1, dash: "1 4", pill: "border-warning/60" },
   down: { wire: "text-muted-foreground/60", width: 1, dash: "4 4", pill: "border-dashed" },
   idle: { wire: "text-muted-foreground/40", width: 1, dash: "4 4", pill: "border-dashed" },
@@ -198,6 +199,12 @@ const ROUTE_STYLES: Record<
     width: 1,
     dash: "4 4",
     pill: "border-dashed border-destructive/60 text-destructive",
+  },
+  unusable: {
+    wire: "text-muted-foreground/50",
+    width: 1,
+    dash: "1 3",
+    pill: "border-dotted text-muted-foreground/70 line-through",
   },
   offered: { wire: "text-muted-foreground/50", width: 1, dash: "1 4", pill: "border-dotted" },
 };
@@ -225,16 +232,20 @@ function routeStateLabel(state: FleetRouteState, gt: GT): string {
   switch (state) {
     case "in-use":
       return gt`In use`;
-    case "standby":
-      return gt({ context: "a network route that is saved but not carrying traffic" })`Standby`;
+    case "untested":
+      return gt({
+        context: "a saved network route not checked yet; it is tried if the routes above it fail",
+      })`Untested`;
     case "trying":
       return gt`Connecting`;
     case "down":
-      return gt`Not connected`;
+      return gt`Couldn't connect`;
     case "idle":
       return gt`Not in use`;
     case "refused":
       return gt`Sign-in refused`;
+    case "unusable":
+      return gt({ context: "a saved network route the client never dials" })`Unusable`;
     case "offered":
       return gt`Not added`;
   }
@@ -307,6 +318,9 @@ function useFleetGraph() {
     const connected = environment.connection.phase === "connected";
     const active = connected ? Option.getOrNull(prepared[index] ?? Option.none()) : null;
     const offersLinks = offersLinkedEnvironments(environment.serverConfig);
+    const usable = new Set(
+      usableRoutes(environment.entry).map((route) => connectionRouteId(route.target)),
+    );
     return {
       environmentId: environment.environmentId,
       label: environment.label,
@@ -320,6 +334,7 @@ function useFleetGraph() {
         routeHttpBaseUrl(route)?.startsWith("https:") === true
           ? { label: connectionRouteLabelText(route, m) }
           : {}),
+        ...(usable.has(connectionRouteId(route.target)) ? {} : { unusable: true }),
       })),
       activeRouteId: active === null ? null : connectionRouteId(active.target),
       refusedRouteIds: environment.refusedRouteIds,
@@ -1064,7 +1079,7 @@ function FleetCanvas({
       </div>
       {/* Below the canvas, not over it: nothing on the map can end up under the controls. */}
       <div className="flex items-center justify-between gap-3 bg-background/50 px-3 py-1">
-        <FleetLegend twoWay={fleetTwoWayLinks(graph).size > 0} />
+        <FleetLegend graph={graph} />
         <div className="flex shrink-0 items-center gap-1 rounded-lg border border-border/60 bg-popover/90 p-0.5 shadow-xs/5">
           <Button
             size="icon-xs"
@@ -1097,9 +1112,15 @@ function FleetCanvas({
   );
 }
 
+/** Route states the legend always lists; the rest are listed only while a route shows them. */
+const LEGEND_ROUTE_STATES = ["in-use", "untested", "down"] as const;
+const LEGEND_ROUTE_STATES_IF_SHOWN = ["refused", "unusable"] as const;
+
 /** How the two families of line are read: routes by state, links by weight. */
-function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
+function FleetLegend({ graph }: { readonly graph: FleetGraph }) {
   const gt = useGT();
+  const twoWay = fleetTwoWayLinks(graph).size > 0;
+  const shown = new Set(graph.edges.flatMap((edge) => (edge.kind === "route" ? [edge.state] : [])));
   const sample = (state: FleetRouteState) => (
     <svg aria-hidden viewBox="0 0 18 4" className={cn("h-1 w-4.5", ROUTE_STYLES[state].wire)}>
       <path
@@ -1115,18 +1136,15 @@ function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
       aria-label={gt`How to read the lines`}
       className="flex min-w-0 items-center gap-x-3 overflow-clip text-2xs whitespace-nowrap text-muted-foreground"
     >
-      <li className="flex items-center gap-1.5">
-        {sample("in-use")}
-        {routeStateLabel("in-use", gt)}
-      </li>
-      <li className="flex items-center gap-1.5">
-        {sample("standby")}
-        {routeStateLabel("standby", gt)}
-      </li>
-      <li className="flex items-center gap-1.5">
-        {sample("down")}
-        {gt`Offline`}
-      </li>
+      {[
+        ...LEGEND_ROUTE_STATES,
+        ...LEGEND_ROUTE_STATES_IF_SHOWN.filter((state) => shown.has(state)),
+      ].map((state) => (
+        <li key={state} className="flex items-center gap-1.5">
+          {sample(state)}
+          {routeStateLabel(state, gt)}
+        </li>
+      ))}
       <li className="flex items-center gap-1.5">
         <svg aria-hidden viewBox="0 0 22 6" className="h-1.5 w-5.5 text-foreground/70">
           <path d="M0 3L22 0.5V5.5Z" fill="currentColor" />

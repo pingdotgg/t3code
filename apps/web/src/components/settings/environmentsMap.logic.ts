@@ -29,6 +29,8 @@ export interface FleetRouteInput {
   readonly kind: ConnectionRouteKind;
   /** The route's own label when it says more than its kind, such as "Tailscale HTTPS". */
   readonly label?: string;
+  /** The client never dials it, because it would send a token over plain HTTP (`usableRoutes`). */
+  readonly unusable?: boolean;
 }
 
 export interface FleetEnvironmentInput {
@@ -62,17 +64,25 @@ export interface FleetConnectMachineInput {
 
 /**
  * How a route is doing, from what the client knows: which one carries the connection, which the
- * host refused, and the environment's phase. It never probes a route to find out.
+ * host refused, which it never dials, where each sits against the route in use, and the
+ * environment's phase. It never probes a route to find out.
  */
 export type FleetRouteState =
   | "in-use"
-  | "standby"
+  /** Below the route in use: not checked, and tried only if the routes above it fail. */
+  | "untested"
   | "trying"
-  /** The environment cannot be reached right now, over any route. */
+  /**
+   * The client could not connect over it: the environment cannot be reached right now, or the
+   * route ranks above the one in use, which the client settles on only after the routes above it
+   * fail to connect.
+   */
   | "down"
   /** Not dialled: the environment is switched off, or needs an update first. */
   | "idle"
   | "refused"
+  /** Never dialled, so it can never connect, whatever the environment's state. */
+  | "unusable"
   /** A T3 Connect machine this client could add; no route is saved yet. */
   | "offered";
 
@@ -149,12 +159,18 @@ export interface FleetGraph {
 
 export const fleetEnvironmentNodeId = (environmentId: EnvironmentId) => `env:${environmentId}`;
 
-function routeState(environment: FleetEnvironmentInput, routeId: string): FleetRouteState {
-  if (environment.refusedRouteIds.includes(routeId)) return "refused";
+function routeState(environment: FleetEnvironmentInput, route: FleetRouteInput): FleetRouteState {
+  if (route.unusable === true) return "unusable";
+  if (environment.refusedRouteIds.includes(route.id)) return "refused";
   if (!environment.enabled) return "idle";
   switch (environment.phase) {
-    case "connected":
-      return routeId === environment.activeRouteId ? "in-use" : "standby";
+    case "connected": {
+      if (route.id === environment.activeRouteId) return "in-use";
+      const ids = environment.routes.map((candidate) => candidate.id);
+      const active =
+        environment.activeRouteId === null ? -1 : ids.indexOf(environment.activeRouteId);
+      return active !== -1 && ids.indexOf(route.id) < active ? "down" : "untested";
+    }
     case "connecting":
       return "trying";
     case "unsupported":
@@ -224,7 +240,7 @@ export function buildFleetGraph(input: {
         routeId: route.id,
         routeKind: route.kind,
         ...(route.label === undefined ? {} : { routeLabel: route.label }),
-        state: routeState(environment, route.id),
+        state: routeState(environment, route),
       });
     }
   }

@@ -18022,7 +18022,10 @@
   "c2879fcb4586a015": ["Powiąż ", ["label"], " z innym komputerem"],
   "707b6166d96ab097": "Upuść na komputerze, aby powiązać",
   "d6d44db75e57322b": "W użyciu",
-  "34592a8c83a457e2": "Gotowość",
+  "d8887730c51b447e": "Nie do użycia",
+  "b532295a1517162a": "Nieprzetestowana",
+  "e27854033714a549": "Nie udało się połączyć",
+  "11292d522fa95485": "To urządzenie nie wysyła logowania sparowanego przez bezpieczne połączenie na nieszyfrowany adres HTTP. Aby użyć tego adresu, sparuj go przez Dodaj trasę.",
   "ac1779e153e2402e": "Nieużywane",
   "40f2237f3d34185f": "Logowanie odrzucone",
   "6cf4ef73b9286a55": [

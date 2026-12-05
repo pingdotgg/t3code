@@ -25,6 +25,7 @@ import {
   connectionRoutes,
   isLearned,
   pendingRouteOrder,
+  usableRoutes,
 } from "@t3tools/client-runtime/connection";
 import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
@@ -55,6 +56,9 @@ export function EnvironmentRoutesList({
   const order: Array<string> = shownPending === null ? savedIds : [...shownPending];
   const byId = new Map(saved.map((route) => [connectionRouteId(route.target), route]));
   const routes = order.flatMap((id) => byId.get(id) ?? []);
+  const usableIds = new Set(
+    usableRoutes(environment.entry).map((route) => connectionRouteId(route.target)),
+  );
 
   const gt = useGT();
   const messages = useMessages();
@@ -116,6 +120,7 @@ ${{ address }}`,
                 position={index + 1}
                 inUse={connectionRouteId(route.target) === activeRouteId}
                 refused={environment.refusedRouteIds.includes(connectionRouteId(route.target))}
+                unusable={!usableIds.has(connectionRouteId(route.target))}
                 removable={canRemoveRoute(routes, route)}
                 onRemove={() => void confirmRemove(route)}
               />
@@ -138,6 +143,7 @@ function SortableRouteRow({
   position,
   inUse,
   refused,
+  unusable,
   removable,
   onRemove,
 }: {
@@ -145,6 +151,7 @@ function SortableRouteRow({
   readonly position: number;
   readonly inUse: boolean;
   readonly refused: boolean;
+  readonly unusable: boolean;
   readonly removable: boolean;
   readonly onRemove: () => void;
 }) {
@@ -185,6 +192,11 @@ function SortableRouteRow({
               <T>Sign-in refused</T>
             </span>
           ) : null}
+          {unusable ? (
+            <span className="rounded-sm bg-muted px-1 text-2xs font-normal text-muted-foreground">
+              {gt({ context: "a saved network route the client never dials" })`Unusable`}
+            </span>
+          ) : null}
         </p>
         {address !== null ? (
           <p className="truncate text-2xs text-muted-foreground">
@@ -195,6 +207,14 @@ function SortableRouteRow({
         {refused && address !== null ? (
           <p className="text-2xs text-muted-foreground">
             <T>The host refused this device's sign-in. Pair this address again with Add route.</T>
+          </p>
+        ) : null}
+        {unusable ? (
+          <p className="text-2xs text-muted-foreground">
+            <T>
+              This device does not send a sign-in paired over a secure connection to a plain HTTP
+              address. To use this address, pair it with Add route.
+            </T>
           </p>
         ) : null}
       </div>
