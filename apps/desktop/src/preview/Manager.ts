@@ -2994,16 +2994,33 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     }
     const frameSession = (yield* SynchronizedRef.get(frameCaptureSessionsRef)).get(tabId);
     if (frameSession?.scope !== captureSession.scope) return;
-    // Fingerprint before encoding so unchanged frames skip JPEG, base64, and IPC; unreadable frames must still be sent.
-    const fingerprint = fingerprintCapturedFrame(image, size);
-    const pictureInPicture =
-      frameSession.consumers.has("picture-in-picture") &&
-      (fingerprint === null || frameSession.lastPictureInPictureFingerprint !== fingerprint);
-    if (!pictureInPicture) return;
+    if (!frameSession.consumers.has("picture-in-picture")) return;
     const pictureInPictureWindow = (yield* SynchronizedRef.get(pictureInPictureSessionsRef)).get(
       tabId,
     )?.window;
     if (!pictureInPictureWindow || pictureInPictureWindow.isDestroyed()) return;
+    const encodedSize = yield* attempt(
+      {
+        operation: "frameCapture.fitFrame",
+        tabId,
+        webContentsId: wc.id,
+      },
+      () =>
+        fitPictureInPictureFrameSize(
+          size,
+          pictureInPictureWindow.getContentSize(),
+          screen.getDisplayMatching(pictureInPictureWindow.getBounds()).scaleFactor,
+        ),
+    );
+    // Fingerprint before encoding so unchanged frames skip JPEG, base64, and IPC; unreadable frames must still be sent.
+    // The encoded size is part of it so a resized window gets a frame sized for it.
+    const capturedFingerprint = fingerprintCapturedFrame(image, size);
+    const fingerprint =
+      capturedFingerprint === null
+        ? null
+        : `${capturedFingerprint}@${encodedSize.width}x${encodedSize.height}`;
+    if (fingerprint !== null && frameSession.lastPictureInPictureFingerprint === fingerprint)
+      return;
     const encoded = yield* attempt(
       {
         operation: "frameCapture.encodeFrame",
@@ -3011,11 +3028,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         webContentsId: wc.id,
       },
       () => {
-        const encodedSize = fitPictureInPictureFrameSize(
-          size,
-          pictureInPictureWindow.getContentSize(),
-          screen.getDisplayMatching(pictureInPictureWindow.getBounds()).scaleFactor,
-        );
         const fitted =
           encodedSize === size ? image : image.resize({ ...encodedSize, quality: "good" });
         return { ...encodedSize, data: fitted.toJPEG(PICTURE_IN_PICTURE_JPEG_QUALITY) };

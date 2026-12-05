@@ -2079,6 +2079,19 @@ describe("PreviewManager", () => {
         expect(encoded!.height).toBeLessThanOrEqual(225);
         expect(encoded!.width / encoded!.height).toBeCloseTo(1400 / 800, 1);
 
+        const capturesBeforeUnchanged = capturePage.mock.calls.length;
+        yield* TestClock.adjust(100);
+        expect(capturePage.mock.calls.length).toBeGreaterThan(capturesBeforeUnchanged);
+        expect(send).toHaveBeenCalledOnce();
+
+        pictureInPictureWindow.getContentSize.mockReturnValue([1000, 570]);
+        yield* TestClock.adjust(100);
+        expect(send).toHaveBeenCalledTimes(2);
+        const enlarged = encodedSizes.at(-1)!;
+        expect(enlarged.width).toBeGreaterThan(encoded!.width);
+        expect(enlarged.width).toBeLessThanOrEqual(1000);
+        expect(enlarged.height).toBeLessThanOrEqual(570);
+
         yield* manager.closePictureInPicture("tab_small_pip");
       }),
     ),
