@@ -48,6 +48,14 @@ describe("device tool helpers", () => {
       const ambiguous = yield* Effect.flip(resolveHostId(hosts, "mac mini"));
       expect(ambiguous.reason).toContain("Mac mini (mini-1), Mac mini (mini-2)");
       expect(ambiguous.reason).not.toContain("oliverMac");
+
+      const labelPrefix = "a".repeat(63);
+      const selectorPrefix = "b".repeat(127);
+      const emojiHost = { ...hosts[2]!, label: `${labelPrefix}😀` };
+      const unknownEmoji = yield* Effect.flip(resolveHostId([emojiHost], `${selectorPrefix}😀`));
+      expect(unknownEmoji.reason.isWellFormed()).toBe(true);
+      expect(unknownEmoji.reason).toContain(`No device host ${selectorPrefix}.`);
+      expect(unknownEmoji.reason).toContain(`${labelPrefix} (mini-1)`);
     }),
   );
 
@@ -69,6 +77,8 @@ describe("device tool helpers", () => {
     const text = agentDeviceQuickStart(device, [], command);
     const examples = text.split("\n").filter((line) => line.trimStart().startsWith(command));
     expect(examples).toContain(`  ${command} snapshot -i  # accessibility tree with @eN refs`);
+    expect(examples).toContain(`  ${command} press "@e3" --settle`);
+    expect(examples).toContain(`  ${command} fill "@e5" "text" --settle`);
     expect(examples.find((line) => line.includes(" screenshot "))).toContain("--pixel-density <n>");
     expect(agentDeviceQuickStart({ ...device, platform: "android" }, [], command)).not.toContain(
       "--pixel-density",

@@ -122,7 +122,9 @@ export const make = Effect.gen(function* () {
   // Symlinks can put cwd outside root; then inspect cwd alone.
   const foldersBelowRoot = (cwd: string, rootPath: string) => {
     const relative = path.relative(path.resolve(rootPath), path.resolve(cwd));
-    if (relative.startsWith("..") || path.isAbsolute(relative)) return [cwd];
+    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      return [cwd];
+    }
     return Array.from({ length: relative.split(path.sep).length }, (_, levelsUp) =>
       path.resolve(cwd, ...Array<string>(levelsUp).fill("..")),
     );
@@ -182,6 +184,12 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // Like an unreadable one, a work tree Git redirects elsewhere reads as none; resolve says why.
+  const detectOrNone: VcsDriverRegistry["Service"]["detect"] = (input) =>
+    detect(input).pipe(
+      Effect.catchTags({ VcsRepositoryDetectionError: () => Effect.succeed(null) }),
+    );
+
   const resolve: VcsDriverRegistry["Service"]["resolve"] = Effect.fn("VcsDriverRegistry.resolve")(
     function* (input) {
       const detected = yield* detect(input);
@@ -203,7 +211,7 @@ export const make = Effect.gen(function* () {
 
   return VcsDriverRegistry.of({
     get,
-    detect,
+    detect: detectOrNone,
     resolve,
   });
 });

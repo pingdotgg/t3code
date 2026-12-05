@@ -46,6 +46,32 @@ export const EVENT_CODE_SHORTCUT_KEYS: Readonly<Record<string, string>> = {
   Slash: "/",
 };
 
+// macOS US layout Option+letter glyphs (Option+P types "π"). Dead keys (E, I, N, U) are absent.
+const US_MAC_OPTION_GLYPH_LETTERS: ReadonlyMap<string, string> = new Map([
+  ["å", "a"],
+  ["∫", "b"],
+  ["ç", "c"],
+  ["∂", "d"],
+  ["ƒ", "f"],
+  ["©", "g"],
+  ["˙", "h"],
+  ["∆", "j"],
+  ["˚", "k"],
+  ["¬", "l"],
+  ["µ", "m"],
+  ["ø", "o"],
+  ["π", "p"],
+  ["œ", "q"],
+  ["®", "r"],
+  ["ß", "s"],
+  ["†", "t"],
+  ["√", "v"],
+  ["∑", "w"],
+  ["≈", "x"],
+  ["¥", "y"],
+  ["Ω", "z"],
+]);
+
 export function isMacPlatform(platform: string): boolean {
   return /mac|iphone|ipad|ipod/i.test(platform);
 }
@@ -56,11 +82,19 @@ export function normalizeEventKey(key: string): string {
   return normalized;
 }
 
+export type ShortcutKeyboardLayoutMap = Pick<ReadonlyMap<string, string>, "get">;
+
 export function shortcutKeyFromEvent(
   event: Pick<ShortcutEventLike, "key" | "code" | "shiftKey" | "altKey">,
+  keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
 ): string {
   const layoutKey = normalizeEventKey(event.key);
   if (/^[a-z]$/.test(layoutKey)) return layoutKey;
+  const mappedKey = event.code ? keyboardLayoutMap?.get(event.code)?.toLowerCase() : undefined;
+  if (mappedKey && /^[a-z]$/.test(mappedKey)) return mappedKey;
+  // Only the US layout's glyph at its own key: other layouts and AltGr keep their character.
+  const usOptionLetter = event.altKey ? US_MAC_OPTION_GLYPH_LETTERS.get(event.key) : undefined;
+  if (usOptionLetter && event.code === `Key${usOptionLetter.toUpperCase()}`) return usOptionLetter;
   // An unshifted "+" is a dedicated zoom key (German, Spanish, Nordic); Czech types it on Digit1.
   const isZoomPlus = layoutKey === "+" && !event.shiftKey && !event.altKey;
   if (isZoomPlus && !event.code?.startsWith("Digit")) return layoutKey;
@@ -68,13 +102,40 @@ export function shortcutKeyFromEvent(
   return physicalKey ?? layoutKey;
 }
 
-export function resolveEventKeys(event: ShortcutEventLike): Set<string> {
+const SYMBOL_EVENT_CODES: ReadonlyMap<string, string> = new Map(
+  Object.entries(EVENT_CODE_SHORTCUT_KEYS).map(([code, key]) => [key, code]),
+);
+
+// A custom layout can type a symbol on a letter key while the symbol's own key still types it
+// ("." on KeyH and on Period). The letter key then resolves as its letter so the two stay apart.
+// Dvorak's "," on KeyW has no second key, so it keeps the symbol.
+export function duplicateSymbolLetterKey(
+  event: Pick<ShortcutEventLike, "key" | "code">,
+  keyboardLayoutMap: ShortcutKeyboardLayoutMap | undefined,
+): string | undefined {
+  const symbol = normalizeEventKey(event.key);
+  const symbolCode = SYMBOL_EVENT_CODES.get(symbol);
+  if (!symbolCode || keyboardLayoutMap?.get(symbolCode)?.toLowerCase() !== symbol) {
+    return undefined;
+  }
+  return event.code?.match(/^Key([A-Z])$/)?.[1]?.toLowerCase();
+}
+
+export function resolveEventKeys(
+  event: ShortcutEventLike,
+  keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
+  allowDottedIFallback = false,
+): Set<string> {
   const layoutKey = normalizeEventKey(event.key);
   const keys = new Set([layoutKey]);
+  if (allowDottedIFallback && layoutKey === "i\u0307") keys.add("i");
   const letterCode = event.code?.match(/^Key([A-Z])$/)?.[1];
-  if (letterCode && !/^[a-z]$/.test(layoutKey)) {
+  const shortcutKey = shortcutKeyFromEvent(event, keyboardLayoutMap);
+  if (letterCode && !/^[a-z]$/.test(shortcutKey)) {
     keys.add(letterCode.toLowerCase());
   }
+  keys.add(shortcutKey);
+  // Layout letters supplement, rather than replace, physical punctuation shortcuts.
   keys.add(shortcutKeyFromEvent(event));
   return keys;
 }
@@ -99,6 +160,8 @@ export function matchesKeybindingShortcut(
   event: ShortcutEventLike,
   shortcut: KeybindingShortcut,
   platform: string,
+  keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
+  allowDottedIFallback = true,
 ): boolean {
   if (
     !isMacPlatform(platform) &&
@@ -107,5 +170,11 @@ export function matchesKeybindingShortcut(
   )
     return false;
   if (!matchesKeybindingShortcutModifiers(event, shortcut, platform)) return false;
-  return resolveEventKeys(event).has(shortcut.key);
+  const letterKey = duplicateSymbolLetterKey(event, keyboardLayoutMap);
+  if (letterKey) return shortcut.key === letterKey;
+  return resolveEventKeys(
+    event,
+    isMacPlatform(platform) && event.altKey ? keyboardLayoutMap : undefined,
+    allowDottedIFallback,
+  ).has(shortcut.key);
 }

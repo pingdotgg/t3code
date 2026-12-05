@@ -1,12 +1,59 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { parseDiffFilePaths, parseDiffFileRevisions } from "./diffFileRevisions.ts";
+import {
+  diffFileSection,
+  parseDiffFilePaths,
+  parseDiffFileRevisions,
+  truncateLongDiffLines,
+} from "./diffFileRevisions.ts";
 
 function patchOf(...lines: ReadonlyArray<string>): string {
   return `${lines.join("\n")}\n`;
 }
 
+describe("truncateLongDiffLines", () => {
+  it.each(["\n", "\r\n"])("keeps emoji whole and counts omitted content with %j", (ending) => {
+    const header = patchOf("diff --git a/a.txt b/a.txt", "@@ -1,3 +1,3 @@");
+    const lines = ["+", "-", " "].map((prefix) => `${prefix}${"a".repeat(999)}😀z${ending}`);
+    const truncated = truncateLongDiffLines(header + lines.join(""), 1000);
+
+    assert.isTrue(truncated.isWellFormed());
+    assert.strictEqual(
+      truncated,
+      header +
+        ["+", "-", " "]
+          .map((prefix) => `${prefix}${"a".repeat(999)} …[3 more characters]${ending}`)
+          .join(""),
+    );
+  });
+
+  it("leaves CRLF content at the limit unchanged", () => {
+    const patch = patchOf(
+      "diff --git a/a.txt b/a.txt",
+      "@@ -0,0 +1,2 @@",
+      `+${"a".repeat(1000)}\r`,
+      `+${"a".repeat(998)}😀\r`,
+    );
+
+    assert.strictEqual(truncateLongDiffLines(patch, 1000), patch);
+  });
+});
+
 describe("parseDiffFileRevisions", () => {
+  it("locates a pure copy when a path contains the header separator", () => {
+    const patch = patchOf(
+      "diff --git a/source.txt b/folder b/copy.txt",
+      "similarity index 100%",
+      "copy from source.txt",
+      "copy to folder b/copy.txt",
+    );
+
+    assert.deepStrictEqual(parseDiffFilePaths(patch), [
+      { oldPath: "source.txt", newPath: "folder b/copy.txt" },
+    ]);
+    assert.strictEqual(diffFileSection(patch, "folder b/copy.txt"), patch);
+  });
+
   it("reads the head id of a changed file off its index line", () => {
     const revisions = parseDiffFileRevisions(
       patchOf(
@@ -255,5 +302,21 @@ describe("parseDiffFilePaths", () => {
       { oldPath: "gone.md", newPath: null },
       { oldPath: "tab\tname", newPath: "moved.ts" },
     ]);
+  });
+});
+
+describe("diffFileSection", () => {
+  it("picks a file by where it ends up, so a swapped rename is not read as its partner", () => {
+    const aToB = patchOf("diff --git a/a.ts b/b.ts", "rename from a.ts", "rename to b.ts");
+    const bToA = patchOf("diff --git a/b.ts b/a.ts", "rename from b.ts", "rename to a.ts");
+    const gone = patchOf(
+      "diff --git a/gone.ts b/gone.ts",
+      "deleted file mode 100644",
+      "--- a/gone.ts",
+      "+++ /dev/null",
+    );
+    const patch = `${aToB}${bToA}${gone}`;
+    assert.strictEqual(diffFileSection(patch, "a.ts"), bToA);
+    assert.strictEqual(diffFileSection(patch, "gone.ts"), gone);
   });
 });

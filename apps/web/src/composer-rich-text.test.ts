@@ -7,6 +7,9 @@ describe("composer rich text markdown", () => {
     for (const text of [
       "plain text",
       "snake_case",
+      "ملفٌ_اول و ملفٌ_ثاني",
+      "файл_один и файл_два",
+      "𐐀_𐐁_𐐂 and 𠀀_𠀁_𠀂",
       "unmatched **",
       "** spaced **",
       "\\*literal\\*",
@@ -28,6 +31,19 @@ describe("composer rich text markdown", () => {
       { text: "a ", marks: ["bold"] },
       { text: "code", marks: ["bold", "code"] },
       { text: " c", marks: ["bold"] },
+    ]);
+    expect(parseInlineMarkdown("***a** b*")).toEqual([
+      { text: "a", marks: ["italic", "bold"] },
+      { text: " b", marks: ["italic"] },
+    ]);
+    expect(parseInlineMarkdown("___a__ b_")).toEqual([
+      { text: "a", marks: ["italic", "bold"] },
+      { text: " b", marks: ["italic"] },
+    ]);
+    expect(parseInlineMarkdown("***a** b")).toEqual([
+      { text: "*", marks: [] },
+      { text: "a", marks: ["bold"] },
+      { text: " b", marks: [] },
     ]);
   });
 
@@ -72,6 +88,8 @@ describe("composer rich text markdown", () => {
       ["__see src/__a.ts__(optional)", "see src/__a.ts", "bold", "(optional)"],
       ["_see src/_a.ts_.", "see src/_a.ts", "italic", "."],
       ["_notes.md_ here", "notes.md", "italic", " here"],
+      ["_файл_один.py_ now", "файл_один.py", "italic", " now"],
+      ["_my_file.py is broken_ now", "my_file.py is broken", "italic", " now"],
       ["_e.g._ this", "e.g.", "italic", " this"],
       ["_and_/or", "and", "italic", "/or"],
     ] as const) {
@@ -106,6 +124,13 @@ describe("composer rich text markdown", () => {
   it("keeps code span contents literal", () => {
     expect(parseInlineMarkdown("`**not bold**`")).toEqual([
       { text: "**not bold**", marks: ["code"] },
+    ]);
+  });
+
+  it("keeps a backtick in an HTML attribute from opening a code span", () => {
+    expect(parseInlineMarkdown('<span title="`">note</span> link `code`')).toEqual([
+      { text: '<span title="`">note</span> link ', marks: [] },
+      { text: "code", marks: ["code"] },
     ]);
   });
 

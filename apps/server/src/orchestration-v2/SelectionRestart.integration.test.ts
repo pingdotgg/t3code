@@ -16,8 +16,10 @@ import {
   ProviderTurnId,
   type RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -30,6 +32,7 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -284,6 +287,79 @@ function makeRestartAdapter(
   };
 }
 
+it.live("releases a session that was still opening when its thread was deleted", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("delete-while-connecting");
+    const opening = yield* Deferred.make<ProviderSessionId>();
+    const finishOpening = yield* Deferred.make<void>();
+    const state = yield* Ref.make<RestartAdapterState>({
+      activeTurn: null,
+      opened: [],
+      started: [],
+      closedSessionCount: 0,
+      failedReplacementOpen: false,
+    });
+    const adapter = makeRestartAdapter(state);
+    const registry = ProviderAdapterRegistry.layerSingle({
+      ...adapter,
+      openSession: (input) =>
+        adapter.openSession(input).pipe(
+          Effect.tap(() => Deferred.succeed(opening, input.providerSessionId)),
+          Effect.tap(() => Deferred.await(finishOpening)),
+        ),
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const threadId = ThreadId.make("thread:delete-while-connecting");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:delete-while-connecting:create"),
+        threadId,
+        projectId: ProjectId.make("project:delete-while-connecting"),
+        title: "Delete while connecting",
+        modelSelection: initialSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:delete-while-connecting:send"),
+        threadId,
+        messageId: MessageId.make("message:delete-while-connecting"),
+        text: "Review this worktree",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const draining = yield* worker.drain().pipe(Effect.forkScoped);
+      const sessionId = yield* Deferred.await(opening);
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("command:delete-while-connecting:delete"),
+        threadId,
+      });
+      assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.deletedAt);
+      yield* Deferred.succeed(finishOpening, undefined);
+      yield* Fiber.join(draining);
+      assert.isFalse(yield* sessions.isLive(sessionId));
+      assert.equal((yield* Ref.get(state)).closedSessionCount, 1);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry({ name: "delete-while-connecting" }, registry, {
+          runEffectWorker: false,
+        }),
+      ),
+    );
+  }),
+);
+
 it.live("retries a failed selection restart session open before completing", () =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("selection-restart-lifecycle");
@@ -462,19 +538,54 @@ it.live.each(["pooled", "exclusive"] as const)(
         state,
         mode === "pooled" ? pooledCapabilities : exclusiveCapabilities,
       );
+      const handoffToolId = TurnItemId.make(`turn-item:workspace-handoff:${mode}:tool`);
       // A session that closes on detach is never asked to interrupt: Claude's cannot answer.
+      // Its turn is inside the handoff's own tool call, which the closed session never ends.
       const adapter: ProviderAdapter.ProviderAdapterV2["Service"] =
         mode === "pooled"
           ? base
           : {
               ...base,
               openSession: (input) =>
-                base.openSession(input).pipe(
-                  Effect.map((session) => ({
+                Effect.gen(function* () {
+                  const session = yield* base.openSession(input);
+                  const toolEvents =
+                    yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+                  return {
                     ...session,
+                    events: Stream.merge(session.events, Stream.fromQueue(toolEvents)),
+                    startTurn: (turn) =>
+                      Effect.gen(function* () {
+                        yield* session.startTurn(turn);
+                        const now = yield* DateTime.now;
+                        yield* Queue.offer(toolEvents, {
+                          type: "turn_item.updated",
+                          driver,
+                          turnItem: {
+                            id: handoffToolId,
+                            type: "dynamic_tool",
+                            threadId: turn.threadId,
+                            runId: turn.runId,
+                            nodeId: turn.rootNodeId,
+                            providerThreadId: turn.providerThread.id,
+                            providerTurnId: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                            nativeItemRef: null,
+                            parentItemId: null,
+                            ordinal: 1,
+                            status: "running",
+                            title: "t3_worktree_handoff",
+                            toolName: "t3-code.t3_worktree_handoff",
+                            input: {},
+                            output: null,
+                            startedAt: now,
+                            completedAt: null,
+                            updatedAt: now,
+                          },
+                        });
+                      }),
                     interruptTurn: () => Effect.die("an exclusive handoff must not interrupt"),
-                  })),
-                ),
+                  };
+                }),
             };
       const layerRegistry = ProviderAdapterRegistry.layerSingle(adapter);
 
@@ -545,6 +656,22 @@ it.live.each(["pooled", "exclusive"] as const)(
             Stream.runDrain,
             Effect.forkScoped,
           );
+        // The continuation starts from an async run.updated reaction, which drain alone does not await.
+        const continuationRunning = yield* eventSink
+          .stream({
+            threadId,
+            afterSequence: yield* eventSink.latestSequence({ threadId }),
+          })
+          .pipe(
+            Stream.map((stored) => stored.event),
+            Stream.filter(
+              (event) =>
+                event.type === "provider-turn.updated" && event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
         // What t3_worktree_handoff dispatches while the calling turn is still running.
         const bound = yield* orchestrator.dispatch({
           type: "thread.metadata.update",
@@ -565,6 +692,7 @@ it.live.each(["pooled", "exclusive"] as const)(
           ["queued"],
         );
         yield* Fiber.join(settled);
+        yield* Fiber.join(continuationRunning);
         yield* worker.drain();
         return yield* orchestrator.getThreadProjection(threadId);
       }).pipe(
@@ -585,6 +713,13 @@ it.live.each(["pooled", "exclusive"] as const)(
         ),
         "an intentional workspace handoff must not project an interrupt result or a failure",
       );
+      if (mode === "exclusive") {
+        // regression: #39410 the handoff's tool call stayed running after its session closed.
+        assert.equal(
+          projection.turnItems.find((item) => item.id === handoffToolId)?.status,
+          "interrupted",
+        );
+      }
       assert.deepEqual(
         (yield* Ref.get(state)).started.map((turn) => turn.cwd),
         [cwd, handoffCwd],
@@ -865,11 +1000,22 @@ it.live(
     }),
 );
 
-it.live.each(["active", "idle", "selection-command", "pooled", "separate-home"] as const)(
+const accountSwitchModes = [
+  "active",
+  "idle",
+  "selection-command",
+  "pooled",
+  "separate-home",
+  "active-separate-home",
+] as const;
+
+it.live.each(accountSwitchModes)(
   "preserves native history only for compatible account switches (%s)",
   (mode) =>
     Effect.gen(function* () {
       const name = `shared-home-${mode}`;
+      const active = mode === "active" || mode === "active-separate-home";
+      const separateHome = mode === "separate-home" || mode === "active-separate-home";
       const cwd = yield* checkpointWorkspace(name);
       const threadId = ThreadId.make(`thread:${name}`);
       const targetId = ProviderInstanceId.make("codex-shadow-account");
@@ -918,8 +1064,7 @@ it.live.each(["active", "idle", "selection-command", "pooled", "separate-home"] 
         getMetadata: (instanceId) =>
           Effect.succeed({
             driver,
-            continuationKey:
-              mode === "separate-home" ? `codex:home:/${instanceId}` : "codex:home:/shared",
+            continuationKey: separateHome ? `codex:home:/${instanceId}` : "codex:home:/shared",
             enabled: true,
             capabilities,
           }),
@@ -929,7 +1074,7 @@ it.live.each(["active", "idle", "selection-command", "pooled", "separate-home"] 
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const selection = {
           ...initialSelection,
-          model: mode === "active" ? initialSelection.model : "complete",
+          model: active ? initialSelection.model : "complete",
         };
         yield* orchestrator.dispatch({
           type: "thread.create",
@@ -949,7 +1094,7 @@ it.live.each(["active", "idle", "selection-command", "pooled", "separate-home"] 
           Effect.gen(function* () {
             const terminal = yield* orchestrator.streamDomainEvents.pipe(
               Stream.filter((event) =>
-                mode === "active" && step === "first"
+                active && step === "first"
                   ? event.type === "provider-turn.updated" && event.payload.status === "running"
                   : event.type === "run.updated" && event.payload.status === "completed",
               ),
@@ -994,14 +1139,20 @@ it.live.each(["active", "idle", "selection-command", "pooled", "separate-home"] 
         const second = yield* dispatch(
           "second",
           targetSelection,
-          mode === "active" ? first.runs[0]!.id : undefined,
+          active ? first.runs[0]!.id : undefined,
         );
         const targetThread = second.providerThreads.find(
           (thread) => thread.id === second.thread.activeProviderThreadId,
         )!;
-        if (mode === "separate-home") {
+        if (separateHome) {
           assert.notEqual(targetThread.id, originalThread.id);
           assert.lengthOf(second.contextHandoffs, 1);
+          assert.deepEqual(
+            second.turnItems.flatMap((item) =>
+              item.type === "handoff" ? [item.contextHandoffId] : [],
+            ),
+            [second.contextHandoffs[0]!.id],
+          );
           assert.lengthOf(second.contextTransfers, 1);
           assert.isEmpty(resumes);
           assert.notEqual(messages[1], "second");

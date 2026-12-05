@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
+import { resolveModelAliases, UsageAggregator, usageTimestampFilter } from "./usageAggregation.ts";
 import type { RateTable } from "./usagePricing.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 
@@ -141,6 +141,32 @@ describe("UsageAggregator", () => {
     }
   });
 
+  it("keeps a live Grok turn over a saved pre-v17 maximum in either source order", () => {
+    const turn = (timestampMs: number, outputTokens: number) =>
+      record({
+        provider: "grok",
+        model: "grok-4.5",
+        timestampMs,
+        dedupeKey: `s:p:${timestampMs}:grok-4.5`,
+        reportedCostUsd: outputTokens / 10,
+        totals: { ...record().totals, uncachedInputTokens: 0, outputTokens },
+      });
+    const first = turn(Date.parse("2026-08-08T10:00:00Z"), 10);
+    const resumed = turn(Date.parse("2026-08-08T11:00:00Z"), 20);
+    const savedMaximum = { ...first, totals: resumed.totals, reportedCostUsd: 2 };
+
+    const expected = aggregate([first, resumed]).buckets;
+
+    for (const order of [
+      [first, resumed, savedMaximum],
+      [savedMaximum, first, resumed],
+    ]) {
+      const result = aggregate(order);
+      expect(result.duplicatesDropped).toBe(1);
+      expect(result.buckets).toEqual(expected);
+    }
+  });
+
   it("does not count a key whose first copy fell outside the window", () => {
     const result = aggregate([
       record({ dedupeKey: "msg_1:", timestampMs: Date.parse("2026-07-01T12:00:00Z") }),
@@ -251,6 +277,7 @@ describe("UsageAggregator", () => {
       untilDay: "2026-08-31",
       rates,
       modelAliases: resolveModelAliases({ "example-preview": "claude-fable-5" }),
+      rateModel: () => "claude-fable",
     });
     aggregator.add(record());
     aggregator.add(record({ model: "example-preview", rateModel: "example-preview-high" }));
@@ -262,24 +289,69 @@ describe("UsageAggregator", () => {
     expect(result.buckets[0]?.costUsd).toBeCloseTo(0.00925, 9);
     expect(result.buckets[0]?.unpricedRecords).toBe(0);
   });
+
+  it("preserves the bucket source when a model alias contains a NUL", () => {
+    const model = "team\u0000variant";
+    const sourcePath = "/fixtures/claude/projects";
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+      rates,
+      modelAliases: resolveModelAliases({ demo: model }),
+    });
+    aggregator.add(record({ model: "demo", dedupeKey: "req_1:msg_1" }), sourcePath);
+
+    expect(aggregator.finish().buckets).toMatchObject([{ model, sourcePath }]);
+  });
+
+  it("skips records with out-of-range or non-finite timestamps instead of failing", () => {
+    const valid = record({ dedupeKey: "grok:ok" });
+    const result = aggregate([
+      valid,
+      record({ dedupeKey: "grok:above-max", timestampMs: 8_640_000_000_000_001 }),
+      record({ dedupeKey: "grok:below-min", timestampMs: -8_640_000_000_000_001 }),
+      record({ dedupeKey: "grok:nan", timestampMs: Number.NaN }),
+      record({ dedupeKey: "grok:inf", timestampMs: Number.POSITIVE_INFINITY }),
+      record({ dedupeKey: "grok:at-max", timestampMs: 8_640_000_000_000_000 }),
+    ]);
+
+    expect(result.buckets).toHaveLength(1);
+    expect(result.buckets[0]?.records).toBe(1);
+    expect(result.outOfWindow).toBe(5);
+
+    const inWindow = usageTimestampFilter({
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+    });
+    expect(inWindow(valid.timestampMs)).toBe(true);
+    expect(inWindow(8_640_000_000_000_001)).toBe(false);
+    expect(inWindow(Number.NaN)).toBe(false);
+    expect(inWindow(8_640_000_000_000_000)).toBe(false);
+  });
 });
 
 describe("resolveModelAliases", () => {
   it("follows chains to the final model and drops chains that enter a loop", () => {
-    expect(
-      resolveModelAliases({
+    expect([
+      ...resolveModelAliases({
         "preview[1m]": "preview",
         preview: "example-model",
+        shared: "preview",
+        intoLoop: "loop",
         loop: "back",
         back: "loop",
-        intoLoop: "loop",
+        laterIntoLoop: "back",
+        deepIntoLoop: "intoLoop",
         self: "self",
+        validAfterLoops: "shared",
       }),
-    ).toEqual(
-      new Map([
-        ["preview[1m]", "example-model"],
-        ["preview", "example-model"],
-      ]),
-    );
+    ]).toEqual([
+      ["preview[1m]", "example-model"],
+      ["preview", "example-model"],
+      ["shared", "example-model"],
+      ["validAfterLoops", "example-model"],
+    ]);
   });
 });

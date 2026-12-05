@@ -1,47 +1,243 @@
-import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-markdown";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
+import type { Element, Root } from "hast";
 import { describe, expect, it } from "vite-plus/test";
 
-import { pullRequestCommentPreview, remarkPullRequestAutolinks } from "./pullRequestMarkdown.logic";
-
-type Node = {
-  type: string;
-  value?: string;
-  url?: string;
-  data?: { hProperties?: Record<string, unknown> };
-  children?: Node[];
-};
+import { wordsHast } from "~/markdown/wordsHast";
+import {
+  pullRequestCommentPreview,
+  pullRequestFootnoteExtensions,
+  pullRequestMarkdownExtensions,
+  splitPullRequestBody,
+} from "./pullRequestMarkdown.logic";
 
 function links(markdown: string) {
-  const autolinks = changeRequestReferenceAutolinker({
+  const extensions = pullRequestMarkdownExtensions({
     provider: "github",
     url: "https://github.com/team/repo/pull/8",
-  })!;
-  const tree = unified().use(remarkParse).parse(markdown) as Node;
-  remarkPullRequestAutolinks({ autolinks })(tree as never);
-  const found: Array<[string | undefined, string | undefined, unknown]> = [];
-  const visit = (node: Node) => {
-    if (node.type === "link") {
-      found.push([
-        node.children?.[0]?.value,
-        node.url,
-        node.data?.hProperties?.["dataPullRequestAutolink"],
-      ]);
+  });
+  const tree = wordsHast(markdown, {
+    math: false,
+    breaks: false,
+    escapeHtml: false,
+    insights: false,
+    extensions,
+  });
+  const found: Array<[string, unknown, unknown]> = [];
+  const visit = (node: Root | Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (child.tagName === "a") {
+        const label = child.children[0];
+        found.push([
+          label?.type === "text" ? label.value : "",
+          child.properties.href,
+          child.properties.dataPullRequestAutolink,
+        ]);
+      }
+      visit(child);
     }
-    node.children?.forEach(visit);
   };
   visit(tree);
   return found;
 }
 
-describe("remarkPullRequestAutolinks", () => {
+function renderFootnoteSegment(segment: ReturnType<typeof splitPullRequestBody>[number]) {
+  if (segment.kind !== "markdown") return [];
+  const tree = wordsHast(segment.text, {
+    math: false,
+    breaks: false,
+    escapeHtml: false,
+    insights: false,
+    extensions: segment.footnotes
+      ? pullRequestFootnoteExtensions(undefined, segment.footnotes)
+      : {},
+  });
+  const anchors: Array<[unknown, unknown]> = [];
+  const visit = (node: Root | Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (child.tagName === "a") anchors.push([child.properties.id, child.properties.href]);
+      visit(child);
+    }
+  };
+  visit(tree);
+  return anchors;
+}
+
+describe("splitPullRequestBody", () => {
+  it.each([
+    ["caret-prefixed", "^release notes"],
+    ["nonbreaking-space", "\u00a0"],
+  ])("keeps a %s reference link across lifted video", (_kind, label) => {
+    const video = "https://example.com/demo.mp4";
+    const href = "https://example.com/notes";
+    const body = `[Release notes][${label}]\n\n${video}\n\n[${label}]: ${href}`;
+    const expectedLinks = [["Release notes", href, undefined]];
+    expect(links(body).filter(([text]) => text === "Release notes")).toEqual(expectedLinks);
+
+    const segments = splitPullRequestBody(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment", "markdown"]);
+    const first = segments[0];
+    expect(first?.kind === "markdown" ? links(first.text) : []).toEqual(expectedLinks);
+  });
+
+  it("numbers footnotes across lifted video once, from one trailing section", () => {
+    const body = [
+      "See[^a].",
+      "https://example.com/demo.mp4",
+      "    npm test",
+      "Also[^b] and[^a] [docs](https://example.com).",
+      "> [^a]: First note",
+      "- [^b]: Second note",
+    ].join("\n\n");
+    const segments = splitPullRequestBody(body);
+    expect(segments.map((segment) => [segment.kind, segment.footnotes])).toEqual([
+      ["markdown", "omit"],
+      ["attachment", undefined],
+      ["markdown", "omit-seeded"],
+      ["markdown", "only"],
+    ]);
+    const rendered = segments.map((segment) => {
+      if (segment.kind !== "markdown") return { anchors: [], text: "" };
+      const tree = wordsHast(segment.text, {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: pullRequestFootnoteExtensions(undefined, segment.footnotes!),
+      });
+      const anchors: Array<[unknown, unknown]> = [];
+      let text = "";
+      const visit = (node: Root | Element) => {
+        for (const child of node.children) {
+          if (child.type === "text") text += child.value;
+          if (child.type !== "element") continue;
+          if (child.tagName === "a") anchors.push([child.properties.id, child.properties.href]);
+          visit(child);
+        }
+      };
+      visit(tree);
+      return { anchors, text };
+    });
+    expect(rendered[0]!.anchors).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
+    ]);
+    expect(rendered[2]!.anchors).toEqual([
+      ["user-content-user-content-fnref-2", "#user-content-fn-2"],
+      ["user-content-user-content-fnref-1-2", "#user-content-fn-1"],
+      [undefined, "https://example.com"],
+    ]);
+    expect(rendered[2]!.text).toContain("npm test");
+    expect(rendered[3]!.anchors.map(([, href]) => href)).toEqual([
+      "#user-content-fnref-1",
+      "#user-content-fnref-1-2",
+      "#user-content-fnref-2",
+    ]);
+    expect(rendered[3]!.text).toContain("First note");
+    expect(rendered[3]!.text).toContain("Second note");
+
+    const after = segments[2];
+    const offset =
+      after?.kind === "markdown" ? after.sourceOffset + after.text.indexOf("Also") : -1;
+    expect(offset).toBe(body.indexOf("Also"));
+  });
+
+  it.each([
+    ["escaped opening bracket", "a\\[b"],
+    ["escaped closing bracket", "a\\]b"],
+    ["escaped trailing backslash", "a\\\\"],
+  ])("keeps a footnote with an %s across lifted video", (_kind, label) => {
+    const body = [
+      `See[^${label}].`,
+      "https://github.com/user-attachments/assets/a.mp4",
+      `[^${label}]: note`,
+    ].join("\n\n");
+    const segments = splitPullRequestBody(body);
+    expect(segments.map((segment) => [segment.kind, segment.footnotes])).toEqual([
+      ["markdown", "omit"],
+      ["attachment", undefined],
+      ["markdown", undefined],
+      ["markdown", "only"],
+    ]);
+    const render = (segment: (typeof segments)[number]) => {
+      if (segment.kind !== "markdown") return { refs: [], text: "" };
+      const tree = wordsHast(segment.text, {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: segment.footnotes
+          ? pullRequestFootnoteExtensions(undefined, segment.footnotes)
+          : {},
+      });
+      const refs: Array<unknown> = [];
+      let text = "";
+      const visit = (node: Root | Element) => {
+        for (const child of node.children) {
+          if (child.type === "text") text += child.value;
+          if (child.type !== "element") continue;
+          if (child.tagName === "a" && child.properties.dataFootnoteRef !== undefined) {
+            refs.push(child.properties.href);
+          }
+          visit(child);
+        }
+      };
+      visit(tree);
+      return { refs, text };
+    };
+    expect(render(segments[0]!).refs).toEqual(["#user-content-fn-1"]);
+    expect(render(segments[3]!).text).toContain("note");
+  });
+
+  it("ignores fenced footnote text after a leading BOM when numbering across lifted video", () => {
+    const body = [
+      "\uFEFF```\n[^b] fake\n```",
+      "https://github.com/user-attachments/assets/a.mp4",
+      "First[^a] then[^b].",
+      "[^a]: note a\n[^b]: note b",
+    ].join("\n\n");
+    const segments = splitPullRequestBody(body);
+    expect(renderFootnoteSegment(segments[2]!)).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
+      ["user-content-user-content-fnref-2", "#user-content-fn-2"],
+    ]);
+  });
+
+  it("renders a body whose footnote seeds pass the budget as one document", () => {
+    const body = Array.from({ length: 400 }, () => "x[^a][^a][^a]\n\nhttps://example.com/demo.mp4")
+      .concat("[^a]: note")
+      .join("\n\n");
+    expect(splitPullRequestBody(body).map((segment) => segment.kind)).toEqual(["markdown"]);
+  });
+});
+
+describe("pullRequestMarkdownExtensions", () => {
   it("links the host's references in prose and leaves links and code alone", () => {
     expect(links("Fixes #12 in **abcdef1**. [#13](https://example.com) `#14`")).toEqual([
       ["#12", "https://github.com/team/repo/issues/12", "reference"],
       ["abcdef1", "https://github.com/team/repo/commit/abcdef1", "commit"],
       ["#13", "https://example.com", undefined],
     ]);
+  });
+  it("renders GitHub emoji shortcodes in prose and leaves code literal", () => {
+    const extensions = pullRequestMarkdownExtensions({
+      provider: "github",
+      url: "https://github.com/team/repo/pull/8",
+    });
+    const tree = wordsHast("Ship it :tada: :+1: `:tada:`", {
+      math: false,
+      breaks: false,
+      escapeHtml: false,
+      insights: false,
+      extensions,
+    });
+    const text = (node: Root | Element | Root["children"][number]): string => {
+      if (node.type === "text") return node.value;
+      if (node.type === "element" && node.tagName === "code") {
+        return `\`${node.children.map(text).join("")}\``;
+      }
+      return "children" in node ? node.children.map(text).join("") : "";
+    };
+    expect(text(tree)).toBe("Ship it 🎉 👍 `:tada:`");
   });
 });
 
@@ -68,7 +264,9 @@ describe("pullRequestCommentPreview", () => {
       "Review :codex-file-citation{purpose='output'} safely.",
     ],
     [":codex-followup[Prepare **print** version]", ":codex-followup[Prepare **print** version]"],
-  ])("extracts readable text from %s", (body, expected) => {
-    expect(pullRequestCommentPreview(body)).toBe(expected);
+    ["Approved :thumbsup: `:warning:`", "Approved 👍 :warning:"],
+    ["Approved :thumbsup:", "Approved :thumbsup:", "gitlab"],
+  ])("extracts readable text from %s", (body, expected, provider = "github") => {
+    expect(pullRequestCommentPreview(body, provider)).toBe(expected);
   });
 });

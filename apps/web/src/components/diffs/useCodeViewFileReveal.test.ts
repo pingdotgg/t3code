@@ -1,4 +1,4 @@
-import type { CodeViewScrollTarget } from "@pierre/diffs";
+import type { CodeViewScrollTarget, SelectionSide } from "@pierre/diffs";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createCodeViewFileReveal } from "./useCodeViewFileReveal";
@@ -150,6 +150,42 @@ describe("createCodeViewFileReveal", () => {
     ]);
   });
 
+  it("positions a removed line without expanding the unchanged lines below its hunk", () => {
+    const reveal = createCodeViewFileReveal();
+    const view = viewer(["a"]);
+    const expanded: number[] = [];
+    const hunk = { additionStart: 10, additionCount: 2, deletionStart: 10, deletionCount: 6 };
+    const instance = {
+      getDiffForSearch: () => ({ isPartial: false, hunks: [hunk] }) as never,
+      // Like the viewer, a line outside the hunk on its side expands the collapsed gap.
+      revealLine: (line: number, side: SelectionSide = "additions") => {
+        const [start, count] =
+          side === "deletions"
+            ? [hunk.deletionStart, hunk.deletionCount]
+            : [hunk.additionStart, hunk.additionCount];
+        if ((line >= start && line < start + count) || expanded.includes(line)) return false;
+        expanded.push(line);
+        return true;
+      },
+      getLinePosition: () => ({ top: 100, height: 20 }),
+    };
+    reveal.attach({
+      ...view,
+      getInstance: () => ({ getRenderedItems: () => [{ id: "a", instance }] }),
+    });
+
+    const removed = { start: 14, end: 15, side: "deletions" } as const;
+    reveal.request("a", removed);
+    expect(expanded).toEqual([]);
+    expect(view.scrolls).toEqual([{ type: "range", id: "a", range: removed, align: "center" }]);
+
+    const mixed = { start: 15, side: "deletions", end: 30, endSide: "additions" } as const;
+    reveal.request("a", mixed);
+    expect(expanded).toEqual([30]);
+    reveal.flush();
+    expect(view.scrolls.at(-1)).toEqual({ type: "range", id: "a", range: mixed, align: "center" });
+  });
+
   it("drops a pending reveal when another diff's viewer replaces it, but repositions a range a remount loses", () => {
     const reveal = createCodeViewFileReveal();
     const first = viewer([]);
@@ -175,6 +211,36 @@ describe("createCodeViewFileReveal", () => {
     reveal.attach(remounted);
     reveal.flush();
     expect(remounted.scrolls).toEqual([{ type: "range", id: "a", range, align: "center" }]);
+
+    // A remounted viewer starts at the top, so an off-screen file must be scrolled into view again.
+    const virtualized = () => {
+      const view = viewer(["a"]);
+      let rendered = false;
+      const file = { getLinePosition: () => ({ top: 100, height: 20 }) };
+      const instance = { getRenderedItems: () => (rendered ? [{ id: "a", instance: file }] : []) };
+      return {
+        ...view,
+        show: () => {
+          rendered = true;
+        },
+        getInstance: () => instance,
+      };
+    };
+    const beforeRemount = virtualized();
+    const afterRemount = virtualized();
+    reveal.attach(beforeRemount);
+    reveal.request("a", range);
+    beforeRemount.show();
+    reveal.flush();
+    reveal.attach(null);
+    reveal.attach(afterRemount);
+    expect(afterRemount.scrolls).toEqual([{ type: "item", id: "a", align: "start" }]);
+    afterRemount.show();
+    reveal.flush();
+    expect(afterRemount.scrolls).toEqual([
+      { type: "item", id: "a", align: "start" },
+      { type: "range", id: "a", range, align: "center" },
+    ]);
 
     // Scrolling away before that second pass keeps the user where they went.
     const scrolledAway = viewer(["a"]);

@@ -6,6 +6,7 @@ import {
   workspaceSelectionsIn,
   workspaceTabColumns,
   workspaceTabNavigationState,
+  workspaceTabPage,
 } from "./workspace-tab-navigation";
 
 const home = { key: "home", name: "Home" };
@@ -31,7 +32,7 @@ const { StackRouter } = NodeModule.createRequire(
 )("@react-navigation/routers") as {
   readonly StackRouter: typeof import("@react-navigation/native").StackRouter;
 };
-const available = { thread: () => true, pullRequest: () => true };
+const available = { thread: () => true, pullRequest: () => true, issue: () => true };
 const names = (state: { routes: readonly { name: string }[] }) =>
   state.routes.map((route) => route.name);
 
@@ -118,6 +119,12 @@ describe("opening a workspace tab", () => {
         workspaceTabNavigationState(state, "settings", { settings: "SettingsMicrophone" }, columns),
       ),
     ).toEqual(["Home", "Settings", "SettingsVoice"]);
+    // A hidden tab renders its page under the key that opening the tab later uses.
+    for (const tab of ["pullRequests", "settings"] as const) {
+      expect(workspaceTabNavigationState(state, tab, selections, columns).routes.at(-1)?.key).toBe(
+        workspaceTabPage(state, tab, selections, columns)?.key,
+      );
+    }
   });
 
   it("keeps the route that is already open, so re-selecting a tab doesn't rebuild it", () => {
@@ -172,7 +179,7 @@ describe("opening a workspace tab", () => {
   });
 
   it("falls back to the list for a chat that no longer exists, or an unknown Settings page", () => {
-    const missing = { thread: () => false, pullRequest: () => true };
+    const missing = { thread: () => false, pullRequest: () => true, issue: () => true };
     expect(
       names(
         workspaceTabNavigationState(
@@ -253,6 +260,28 @@ describe("Settings links", () => {
     const appearance = follow("settings/appearance");
     expect(names(appearance)).toEqual(["Home", "Settings", "SettingsAppearance"]);
     expect(appearance.routes[1]!.key).toBe(open.routes[1]!.key);
+  });
+
+  it("keeps a linked page's params when the Settings tab is opened again", () => {
+    const screens = { Home: "", Settings: "settings", SettingsUsage: "settings/usage" };
+    const router = StackRouter({});
+    const options = { routeNames: Object.keys(screens), routeParamList: {}, routeGetIdList: {} };
+    const open = router.getRehydratedState({ routes: [{ name: "Home" }] }, options);
+    const link = getStateFromPath("settings/usage?tab=usage", {
+      initialRouteName: "Home",
+      screens,
+    })!;
+    const linked = router.getStateForAction(open, settingsLinkAction(link, open)!, options)!;
+    const usage = linked.routes.at(-1)!;
+    expect(usage).toMatchObject({ name: "SettingsUsage", params: { tab: "usage" } });
+
+    const again = workspaceTabNavigationState(
+      linked,
+      "settings",
+      workspaceSelectionsIn(linked.routes, {}),
+      { columns: true, check: available },
+    );
+    expect(again.routes.at(-1)).toEqual(usage);
   });
 
   it("opens the sign-in link as a modal over the workspace", () => {
