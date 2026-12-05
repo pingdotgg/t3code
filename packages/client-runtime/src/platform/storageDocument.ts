@@ -31,6 +31,9 @@ export const ConnectionCatalogDocument = Schema.Struct({
   ),
   // Environments removed on this device. T3 Connect does not add these back by itself.
   removedEnvironmentIds: Schema.optionalKey(Schema.Array(EnvironmentId)),
+  pinnedEnvironmentIds: Schema.Array(EnvironmentId).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+  ),
 });
 export type ConnectionCatalogDocument = typeof ConnectionCatalogDocument.Type;
 
@@ -41,6 +44,7 @@ export const EMPTY_CONNECTION_CATALOG_DOCUMENT: ConnectionCatalogDocument = Obje
   credentials: [],
   remoteDpopTokens: [],
   disabledEnvironmentIds: [],
+  pinnedEnvironmentIds: [],
 });
 
 export function replaceCatalogValue<A>(
@@ -165,6 +169,7 @@ export function registerConnectionInCatalog(
 export function removeConnectionFromCatalog(
   document: ConnectionCatalogDocument,
   environmentId: EnvironmentId,
+  options?: { readonly preservePin?: boolean },
 ): ConnectionCatalogDocument {
   const next = setRoutesInCatalog(document, environmentId, []);
   return {
@@ -183,6 +188,9 @@ export function removeConnectionFromCatalog(
       (value) => value,
       environmentId,
     ),
+    pinnedEnvironmentIds: options?.preservePin
+      ? next.pinnedEnvironmentIds
+      : removeCatalogValue(next.pinnedEnvironmentIds, (value) => value, environmentId),
     ...(next.githubRoutingPermissions === undefined
       ? {}
       : {
@@ -215,6 +223,26 @@ export function forgetRemovedConnectionsInCatalog(
 ): ConnectionCatalogDocument {
   if ((document.removedEnvironmentIds ?? []).length === 0) return document;
   return { ...document, removedEnvironmentIds: [] };
+}
+
+export function setConnectionPinnedInCatalog(
+  document: ConnectionCatalogDocument,
+  environmentId: EnvironmentId,
+  pinned: boolean,
+): ConnectionCatalogDocument {
+  const alreadyPinned = document.pinnedEnvironmentIds.includes(environmentId);
+  if (alreadyPinned === pinned) {
+    return document;
+  }
+  const without = removeCatalogValue(
+    document.pinnedEnvironmentIds,
+    (value) => value,
+    environmentId,
+  );
+  return {
+    ...document,
+    pinnedEnvironmentIds: pinned ? [...without, environmentId] : without,
+  };
 }
 
 export function putRemoteDpopTokenInCatalog(
