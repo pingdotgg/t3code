@@ -117,6 +117,10 @@ describe("pdfFindMatchRuns", () => {
     ]);
   });
 
+  it("highlights runs that only an overlapping match covers", () => {
+    expect(pdfFindMatchRuns(["b", "an", "an", "a"], "ana")).toEqual([false, true, true, true]);
+  });
+
   it("matches a space in the query across a line end", () => {
     expect(
       pdfFindMatchRuns(["Q3 quarterly", "\n", "outlook", " ahead"], "quarterly outlook"),

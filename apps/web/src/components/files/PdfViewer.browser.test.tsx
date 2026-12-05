@@ -146,6 +146,36 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
   }
 });
 
+it("highlights the spans of overlapping matches", async () => {
+  const url = URL.createObjectURL(
+    testPdf([
+      {
+        box: "0 0 612 140",
+        rotate: 0,
+        text: "BT /F1 24 Tf 30 70 Td (b) Tj /F2 24 Tf (an) Tj /F1 24 Tf (an) Tj /F2 24 Tf (a) Tj ET",
+      },
+    ]),
+  );
+  try {
+    const container = document.createElement("div");
+    container.style.cssText = "display:flex;width:500px;height:600px";
+    await using screen = await render(<PdfViewer src={url} title="Overlap PDF" />, { container });
+    await expect.element(screen.getByText("1 / 1 page"), { timeout: 10_000 }).toBeVisible();
+    await screen.getByRole("searchbox", { name: "Find in PDF" }).fill("ana");
+    await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
+    await vi.waitFor(() =>
+      expect(
+        Array.from(
+          screen.container.querySelectorAll(".pdf-find-match"),
+          (span) => span.textContent,
+        ),
+      ).toEqual(["an", "an", "a"]),
+    );
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
 it("keeps the painted page while its width changes, then repaints it without a blank frame", async () => {
   const url = URL.createObjectURL(testPdf());
   try {

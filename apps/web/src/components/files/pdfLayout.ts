@@ -147,11 +147,11 @@ export function pdfFindMatchRuns(runs: readonly string[], query: string) {
   const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
   const hits = runs.map(() => false);
   if (!needle.trim()) return hits;
-  for (
-    let match = text.indexOf(needle);
-    match !== -1;
-    match = text.indexOf(needle, match + needle.length)
-  )
-    for (let index = match; index < match + needle.length; index++) hits[owner[index]!] = true;
+  let covered = 0;
+  for (let match = text.indexOf(needle); match !== -1; match = text.indexOf(needle, match + 1)) {
+    const end = match + needle.length;
+    for (let index = Math.max(match, covered); index < end; index++) hits[owner[index]!] = true;
+    covered = end;
+  }
   return hits;
 }
