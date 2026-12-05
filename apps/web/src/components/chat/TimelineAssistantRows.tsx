@@ -6,7 +6,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
+import { CheckIcon, GitForkIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -364,11 +364,27 @@ export function HtmlRenderTimelineRow({
   row: Extract<TimelineRow, { kind: "html-render" }>;
 }) {
   const ctx = use(TimelineRowCtx);
-  const { onAppFullscreenChange } = ctx;
+  const { onAppFullscreenChange, onAnswerHtmlRender } = ctx;
   const onFullscreenChange = (fullscreen: boolean) => onAppFullscreenChange(row.id, fullscreen);
+  const answered = ctx.htmlRenderAnswers.get(row.htmlRender.attachmentId);
+  const sent =
+    answered === undefined ? null : (
+      <p className="mt-1 flex min-w-0 items-center gap-1.5 px-2 text-muted-foreground text-xs">
+        <CheckIcon className="size-3.5 shrink-0 text-success" aria-hidden />
+        <span className="shrink-0">
+          <T>Sent</T>
+        </span>
+        {answered === "" ? null : <span className="truncate">· {answered}</span>}
+      </p>
+    );
 
   if (ctx.renderHtmlRender) {
-    return <div className="min-w-0 px-1">{ctx.renderHtmlRender(row)}</div>;
+    return (
+      <div className="min-w-0 px-1">
+        {ctx.renderHtmlRender(row)}
+        {sent}
+      </div>
+    );
   }
   return (
     <div className="html-preview-lane min-w-0 px-1">
@@ -378,7 +394,16 @@ export function HtmlRenderTimelineRow({
         htmlRender={row.htmlRender}
         threadRef={ctx.threadRef ?? undefined}
         onFullscreenChange={onFullscreenChange}
+        answer={
+          onAnswerHtmlRender === undefined
+            ? undefined
+            : {
+                sent: answered !== undefined,
+                send: (value, summary) => onAnswerHtmlRender(row.htmlRender, value, summary),
+              }
+        }
       />
+      {sent}
     </div>
   );
 }

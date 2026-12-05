@@ -13523,5 +13523,12 @@
         "other": ["Tentou verificar os servidores MCP ", ["count"], " vezes"]
       }
     ]
-  ]
+  ],
+  "6b1f740c0c4e1244": ["Enviar sua resposta de ", ["title"], "?"],
+  "91b4a2bd16df233b": "Não é possível enviar aqui.",
+  "b3bd3e3a0d6aa5bb": "A resposta desta página já foi enviada.",
+  "2d6d6f854d66af0d": "Já está enviando.",
+  "66d798472680bf85": "Não enviado.",
+  "8f46d266b48f6ce9": "Não foi possível enviar a resposta da página.",
+  "e7e50a4819700559": ["Enviado · ", ["summary"]]
 }

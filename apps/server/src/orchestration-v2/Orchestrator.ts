@@ -1,4 +1,5 @@
 import type {
+  ComposerContextRecord,
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
   OrchestrationV2SearchThreadInput,
@@ -92,6 +93,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import { htmlRenderAnswerWithdrawn } from "@t3tools/shared/htmlRender";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
   contextBoundaryOrdinal,
@@ -7701,12 +7703,53 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  // An html_render page takes one answer, from whichever client sends first; this runs under the
+  // thread's dispatch lock. Cancelling a queued answer, or rolling it back, reopens the page.
+  const refuseRepeatedHtmlRenderResult = Effect.fn("Orchestrator.refuseRepeatedHtmlRenderResult")(
+    function* (command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>) {
+      const pageOf = (record: ComposerContextRecord) =>
+        record.kind === "html-render-result" && "pageId" in record ? [record.pageId] : [];
+      const pages = new Set((command.context?.records ?? []).flatMap(pageOf));
+      if (pages.size === 0) return;
+      const reject = (cause: string) =>
+        new OrchestratorCommandRejectedError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause,
+        });
+      if (pages.size > 1 || command.createdBy !== "user") {
+        return yield* reject("A page answer must come from the user, for one page.");
+      }
+      const projection = yield* projectionStore
+        .getThreadRecords(command.threadId, ["messages", "runs"], { messageRoles: ["user"] })
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          ),
+        );
+      const withdrawn = new Set(
+        projection.runs.flatMap((run) => (htmlRenderAnswerWithdrawn(run) ? [run.id] : [])),
+      );
+      const answered = projection.messages.some(
+        (message) =>
+          // The server re-dispatches an unread steer under its own message id.
+          message.id !== command.messageId &&
+          (message.runId === null || !withdrawn.has(message.runId)) &&
+          (message.context?.records ?? []).some((record) =>
+            pageOf(record).some((page) => pages.has(page)),
+          ),
+      );
+      if (answered) return yield* reject("This page's answer was already sent.");
+    },
+  );
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
+    yield* refuseRepeatedHtmlRenderResult(command);
     const keepRunIds = [
       command.manualContinuationOfRunId,
       command.restartContinuationOfRunId,

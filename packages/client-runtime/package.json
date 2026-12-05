@@ -95,6 +95,10 @@
       "types": "./src/handoff.ts",
       "default": "./src/handoff.ts"
     },
+    "./html-render-answers": {
+      "types": "./src/htmlRenderAnswers.ts",
+      "default": "./src/htmlRenderAnswers.ts"
+    },
     "./device/stream": {
       "types": "./src/device/stream.ts",
       "default": "./src/device/stream.ts"

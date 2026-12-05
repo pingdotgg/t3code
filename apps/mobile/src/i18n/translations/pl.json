@@ -14588,5 +14588,12 @@
         "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
       }
     ]
-  ]
+  ],
+  "6b1f740c0c4e1244": ["Wysłać odpowiedź ze strony ", ["title"], "?"],
+  "91b4a2bd16df233b": "Wysyłanie nie jest tu dostępne.",
+  "b3bd3e3a0d6aa5bb": "Odpowiedź z tej strony została już wysłana.",
+  "2d6d6f854d66af0d": "Wysyłanie już trwa.",
+  "66d798472680bf85": "Nie wysłano.",
+  "8f46d266b48f6ce9": "Nie udało się wysłać odpowiedzi ze strony.",
+  "e7e50a4819700559": ["Wysłano · ", ["summary"]]
 }
