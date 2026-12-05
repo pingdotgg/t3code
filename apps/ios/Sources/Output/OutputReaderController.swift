@@ -97,6 +97,10 @@ final class ToolOutputTextView: AccessibleTextView {
     private func revealMatch() {
         scheduled = false
         guard let target, window != nil else { return }
+        // The keyboard can shorten the view before TextKit updates its visible range.
+        if let viewport = textLayoutManager?.textViewportLayoutController, viewport.viewportBounds.height > bounds.height {
+            viewport.layoutViewport()
+        }
         let match = target.range
         let page = bounds.inset(by: adjustedContentInset)
         guard page.height > 0 else { return }
@@ -197,15 +201,15 @@ final class ToolOutputTextView: AccessibleTextView {
                 super.bounds = newValue
                 return
             }
-            if let target {
-                // An animated text container can apply a stale height when the fold ends.
-                UIView.performWithoutAnimation {
+            // An animated text container can apply stale geometry when the fold ends.
+            UIView.performWithoutAnimation {
+                if let target {
                     super.bounds = newValue
                     layoutIfNeeded()
                     if isAttachment { measureThrough(target.range.end) }
+                } else {
+                    preservingReadingPosition { super.bounds = newValue }
                 }
-            } else {
-                preservingReadingPosition { super.bounds = newValue }
             }
         }
     }
