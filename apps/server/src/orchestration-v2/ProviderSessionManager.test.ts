@@ -3549,6 +3549,7 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
           Layer.provide(
             Layer.mock(McpGateway.McpGateway)({
               route: (input) => Effect.succeed(input.tools),
+              forgetThread: () => Effect.void,
               revokeCredential: (credentialId) =>
                 Effect.sync(() => void revokedRoutes.push(credentialId)),
             }),
