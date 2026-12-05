@@ -22,6 +22,7 @@ const UNDERSCORE = 95;
 const CODEX_FILE_CITATION_NAME = "codex-file-citation";
 const CODEX_FOLLOW_UP_NAME = "codex-followup";
 const CODEX_ARTIFACT_TEMPLATE_NAME = "artifact-template";
+const CODEX_BROWSER_COMPLETE_NAME = "browser-complete";
 
 interface MarkdownPosition {
   readonly start: { readonly offset?: number };
@@ -39,6 +40,7 @@ interface MarkdownAstNode {
     codexArtifactTemplate?: CodexArtifactTemplate;
     codexFileCitationMarkdown?: string;
     codexFollowUp?: true;
+    codexHidden?: true;
     hName?: string;
     hProperties?: Record<string, unknown>;
   };
@@ -131,7 +133,10 @@ function codexDirectiveSyntax(): Extension {
       ],
     },
     flow: {
-      [COLON]: restrictedDirective(leafDirective, 2, CODEX_ARTIFACT_TEMPLATE_NAME),
+      [COLON]: [
+        restrictedDirective(leafDirective, 2, CODEX_ARTIFACT_TEMPLATE_NAME),
+        restrictedDirective(leafDirective, 2, CODEX_BROWSER_COMPLETE_NAME),
+      ],
     },
   };
 }
@@ -238,6 +243,17 @@ function renderArtifactTemplate(node: MarkdownAstNode, source: string): void {
   delete node.url;
 }
 
+// Codex Computer Use's end-of-browsing marker is metadata, not prose.
+function hideBrowserComplete(node: MarkdownAstNode): void {
+  node.type = "paragraph";
+  node.children = [];
+  node.data = { codexHidden: true };
+  delete node.name;
+  delete node.attributes;
+  delete node.value;
+  delete node.url;
+}
+
 function transformCodexDirectives(node: MarkdownAstNode, source: string, insideLink = false): void {
   if (node.type === "textDirective" && node.name === CODEX_FILE_CITATION_NAME) {
     renderFileCitation(node, source, insideLink);
@@ -248,6 +264,10 @@ function transformCodexDirectives(node: MarkdownAstNode, source: string, insideL
   }
   if (node.type === "leafDirective" && node.name === CODEX_ARTIFACT_TEMPLATE_NAME) {
     renderArtifactTemplate(node, source);
+    return;
+  }
+  if (node.type === "leafDirective" && node.name === CODEX_BROWSER_COMPLETE_NAME) {
+    hideBrowserComplete(node);
     return;
   }
 
@@ -301,6 +321,10 @@ function collectDirectiveMatches(node: MarkdownAstNode, matches: DirectiveMatch[
       matches.push({ start, end, markdown: node.data.codexFileCitationMarkdown });
       return;
     }
+    if (node.data?.codexHidden) {
+      matches.push({ start, end, markdown: "" });
+      return;
+    }
     if (node.data?.codexArtifactTemplate !== undefined) {
       matches.push({ start, end, template: node.data.codexArtifactTemplate });
       return;
@@ -337,7 +361,8 @@ function renderDirectiveMatches(
 export function renderCodexInlineDirectivesAsMarkdown(markdown: string): string {
   if (
     !markdown.includes(`:${CODEX_FILE_CITATION_NAME}`) &&
-    !markdown.includes(`:${CODEX_FOLLOW_UP_NAME}`)
+    !markdown.includes(`:${CODEX_FOLLOW_UP_NAME}`) &&
+    !markdown.includes(`::${CODEX_BROWSER_COMPLETE_NAME}`)
   ) {
     return markdown;
   }
@@ -356,7 +381,8 @@ export function renderCodexDirectivesForCopy(markdown: string): string {
   if (
     !markdown.includes(`:${CODEX_FILE_CITATION_NAME}`) &&
     !markdown.includes(`:${CODEX_FOLLOW_UP_NAME}`) &&
-    !markdown.includes(`::${CODEX_ARTIFACT_TEMPLATE_NAME}`)
+    !markdown.includes(`::${CODEX_ARTIFACT_TEMPLATE_NAME}`) &&
+    !markdown.includes(`::${CODEX_BROWSER_COMPLETE_NAME}`)
   ) {
     return markdown;
   }
