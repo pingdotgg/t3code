@@ -25,6 +25,7 @@ import {
   NodeRuntimeUnavailableError,
   nodeRuntimeUnavailableMessage,
 } from "@t3tools/shared/nodeRuntime";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -157,14 +158,14 @@ function antigravityPathMaintenanceCapabilities(input: {
   };
 }
 
-function isAntigravityOfficialStandalonePath(input: {
+export function isAntigravityOfficialStandalonePath(input: {
   readonly realCommandPath: string;
   readonly platform: NodeJS.Platform;
   readonly userHome: string;
   readonly realUserHome: string;
   readonly localAppData: string | null;
   readonly realLocalAppData: string | null;
-  readonly path: Path.Path;
+  readonly path: Pick<Path.Path, "join">;
 }): boolean {
   if (input.platform === "win32") {
     const normalizedReal = normalizeCommandPath(input.realCommandPath);
@@ -525,8 +526,10 @@ export const AntigravityDriver: ProviderDriver<
         if (resolved.value.source === "path") {
           return yield* resolveAntigravityPathMaintenance({
             executablePath: resolved.value.executablePath,
-            latestVersion: yield* installation.latestVersion,
-            lookupLatestVersion: installation.fetchLatestVersion,
+            // Defer to the live channel lookup so a withdrawn or unreachable manifest cannot
+            // fall back to a stale cached version during one-click `agy update`.
+            latestVersion: null,
+            lookupLatestVersion: installation.fetchChannelVersion,
             env: processEnvironment,
             platform: hostPlatform,
             userHome,
@@ -558,6 +561,7 @@ export const AntigravityDriver: ProviderDriver<
             snapshot: {
               ...snapshot,
               setup: {
+                ...snapshot.setup,
                 canAuthenticate: snapshot.setup?.canAuthenticate ?? true,
                 canInstall,
               },
@@ -811,13 +815,16 @@ export const AntigravityDriver: ProviderDriver<
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
       // Without a display it prints the link only, instead of opening a browser on this machine.
       const { DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...env } = spawn.env ?? {};
+      const resolvedLogin = yield* resolveSpawnCommand(spawn.command, [...spawn.args, "--login"], {
+        env,
+      }).pipe(Effect.provideService(HostProcess.Platform, hostPlatform));
       const child = yield* spawner
         .spawn(
-          ChildProcess.make(spawn.command, [...spawn.args, "--login"], {
+          ChildProcess.make(resolvedLogin.command, resolvedLogin.args, {
             cwd,
             env,
             extendEnv: false,
-            shell: false,
+            shell: resolvedLogin.shell,
           }),
         )
         .pipe(Effect.mapError((cause) => failed("Could not start Antigravity sign-in.", cause)));
@@ -906,9 +913,7 @@ export const AntigravityDriver: ProviderDriver<
       codeLogin,
     });
 
-    // The probe must not spawn. The agent is a PyInstaller one-file bundle
-    // that unpacks about 1 GB per launch, and the health check runs every
-    // minute.
+    // Health checks must not open an ACP session; PATH agy only runs a cached --version / acp --help probe.
     const probe = Effect.gen(function* () {
       yield* modelCatalog.refreshInBackground;
       if (authConfigIssue !== null) {
@@ -946,7 +951,7 @@ export const AntigravityDriver: ProviderDriver<
           ? yield* resolveAntigravityPathMaintenance({
               executablePath: executable.executablePath,
               latestVersion: null,
-              lookupLatestVersion: installation.fetchLatestVersion,
+              lookupLatestVersion: installation.fetchChannelVersion,
               env: processEnvironment,
               platform: hostPlatform,
               userHome,

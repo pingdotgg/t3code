@@ -473,6 +473,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       expect((yield* terminalState(retry.installation)).phase).toBe("succeeded");
       withdrawn = true;
       expect(yield* retry.installation.fetchLatestVersion).toBeNull();
+      expect(yield* retry.installation.fetchChannelVersion).toBe("1.5.7");
       expect((yield* retry.installation.state).version).toBeNull();
       expect(yield* retry.installation.resolve().pipe(Effect.flip)).toMatchObject({
         operation: "resolve",
@@ -1252,18 +1253,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           version: null,
         });
 
-        // A timed-out probe must retry after the bounded cooldown instead of staying cached forever.
+        // A timed-out probe must escalate past SIGTERM and retry after the bounded cooldown.
         let timeoutAttempts = 0;
         const slowBinDir = path.join(baseDir, "slow-bin");
         const slowAgy = path.join(slowBinDir, "agy");
         yield* fs.makeDirectory(slowBinDir);
         yield* fs.writeFileString(slowAgy, "\x7fELF-fake-agy", { mode: 0o755 });
         const hungSpawned = yield* Deferred.make<void>();
+        const observedForceKillAfter: Array<unknown> = [];
         const retryingSpawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             if (command._tag !== "StandardCommand") {
               return yield* Effect.die("unexpected command");
             }
+            observedForceKillAfter.push(command.options.forceKillAfter);
             timeoutAttempts += 1;
             const isVersion = command.args[0] === "--version";
             const shouldHang = timeoutAttempts === 1;
@@ -1315,6 +1318,51 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           version: "1.5.18",
         });
         expect(timeoutAttempts).toBe(3);
+        expect(observedForceKillAfter).toEqual(["1 second", "1 second", "1 second"]);
+
+        // Launcher shims expire in memory so upgrading the underlying tool does not stay stale.
+        const launcherDir = path.join(baseDir, "launcher-ttl-bin");
+        const launcherAgy = path.join(launcherDir, "agy");
+        yield* fs.makeDirectory(launcherDir);
+        yield* fs.writeFileString(launcherAgy, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+        let launcherVersion = "1.5.11";
+        const launcherSpawner = ChildProcessSpawner.make((command) => {
+          if (command._tag !== "StandardCommand") return Effect.die("unexpected command");
+          const isVersion = command.args[0] === "--version";
+          return Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1000),
+              stdin: Sink.drain,
+              stdout: Stream.fromIterable([
+                new TextEncoder().encode(isVersion ? `${launcherVersion}\n` : "acp\n"),
+              ]),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({
+                _tag: "Exited",
+                code: ChildProcessSpawner.ExitCode(0),
+              }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          );
+        });
+        const { installation: launcherInstallation } = yield* makeHarness({
+          baseDir,
+          spawner: launcherSpawner,
+        });
+        expect(yield* launcherInstallation.resolve(undefined, { PATH: launcherDir })).toMatchObject(
+          { source: "path", executablePath: launcherAgy, version: "1.5.11" },
+        );
+        launcherVersion = "1.5.22";
+        yield* TestClock.adjust("5 minutes");
+        expect(yield* launcherInstallation.resolve(undefined, { PATH: launcherDir })).toMatchObject(
+          { source: "path", executablePath: launcherAgy, version: "1.5.22" },
+        );
       }),
   );
 

@@ -73,6 +73,7 @@ export interface LocalBinaryProbeCache<T = string> {
 }
 
 const DEFAULT_RETRY_AFTER_MS = 60_000;
+const DEFAULT_LAUNCHER_TTL_MS = 5 * 60_000;
 
 export function makeLocalBinaryProbeCache<T = string>(input: {
   readonly probePath: string;
@@ -82,9 +83,11 @@ export function makeLocalBinaryProbeCache<T = string>(input: {
   readonly fromPersisted?: (version: string) => T;
   readonly shouldRetry?: (value: T | null) => boolean;
   readonly retryAfterMs?: number;
+  readonly launcherTtlMs?: number;
 }): LocalBinaryProbeCache<T> {
   const { probePath, fs, path, shouldRetry } = input;
   const retryAfterMs = input.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS;
+  const launcherTtlMs = input.launcherTtlMs ?? DEFAULT_LAUNCHER_TTL_MS;
   const toPersisted =
     input.toPersisted ?? ((value: T) => (typeof value === "string" ? value : null));
   const fromPersisted = input.fromPersisted ?? ((version: string) => version as unknown as T);
@@ -145,9 +148,8 @@ export function makeLocalBinaryProbeCache<T = string>(input: {
         );
       }
       if (generation === startGeneration) {
-        const expiresAt = shouldRetry?.(value)
-          ? (yield* Clock.currentTimeMillis) + retryAfterMs
-          : null;
+        const ttlMs = shouldRetry?.(value) ? retryAfterMs : persists ? null : launcherTtlMs;
+        const expiresAt = ttlMs === null ? null : (yield* Clock.currentTimeMillis) + ttlMs;
         cache.set(cacheKey, { fingerprint, value, expiresAt });
       }
       return value;

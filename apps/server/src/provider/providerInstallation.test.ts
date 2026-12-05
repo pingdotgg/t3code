@@ -111,6 +111,7 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
       latestVersionChanges: Stream.succeed(null),
       checkForUpdate: Effect.void,
       fetchLatestVersion: Effect.succeed(null),
+      fetchChannelVersion: Effect.succeed(null),
       invalidateUpdateCheck: Effect.void,
       start: Effect.sync(() => {
         calls.push("start");

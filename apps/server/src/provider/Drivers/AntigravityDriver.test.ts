@@ -49,7 +49,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import { resolveProviderCompatibility } from "../providerCompatibility.ts";
 import { writeProviderStatusCache } from "../providerStatusCache.ts";
-import { AntigravityDriver } from "./AntigravityDriver.ts";
+import { AntigravityDriver, isAntigravityOfficialStandalonePath } from "./AntigravityDriver.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -221,6 +221,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     start: Effect.succeed(installSteps[0] ?? noManagedRuntime),
     checkForUpdate: Deferred.succeed(updateChecked, undefined).pipe(Effect.asVoid),
     fetchLatestVersion: SubscriptionRef.get(manifestVersion),
+    fetchChannelVersion: SubscriptionRef.get(manifestVersion),
     invalidateUpdateCheck: Effect.sync(() => {
       updateCheckInvalidations += 1;
     }),
@@ -844,6 +845,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         });
         const maintenance = yield* h.instance.snapshot.resolveMaintenance();
         expect(maintenance.managedUpdate).toBeUndefined();
+        expect(maintenance.latestVersion).toBeNull();
+        expect(yield* maintenance.lookupLatestVersion ?? Effect.succeed(null)).toBe("1.5.18");
         expect(maintenance.update).toMatchObject({
           executable: realStandalonePath,
           args: ["update"],
@@ -982,6 +985,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           environment: [{ name: "HOME", value: fakeHome }],
           installState: outdatedManagedRuntime,
         });
+        yield* Deferred.await(h.updateChecked);
         yield* h.instance.snapshot.refresh;
         const before = yield* h.instance.snapshot.getSnapshot;
         expect(before.setup?.canInstall).toBe(true);
@@ -1009,6 +1013,68 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           versionAdvisory: before.versionAdvisory,
         });
       }),
+  );
+
+  it.effect("matches Google's official standalone agy paths on Windows and POSIX", () =>
+    Effect.sync(() => {
+      const winPath = { join: (...parts: ReadonlyArray<string>) => parts.join("\\") };
+      const posixPath = { join: (...parts: ReadonlyArray<string>) => parts.join("/") };
+      expect(
+        isAntigravityOfficialStandalonePath({
+          realCommandPath: "C:\\Users\\Dev\\AppData\\Local\\agy\\bin\\AGY.EXE",
+          platform: "win32",
+          userHome: "C:\\Users\\Dev",
+          realUserHome: "C:\\Users\\Dev",
+          localAppData: "C:\\Users\\Dev\\AppData\\Local",
+          realLocalAppData: "C:\\Users\\Dev\\AppData\\Local",
+          path: winPath,
+        }),
+      ).toBe(true);
+      expect(
+        isAntigravityOfficialStandalonePath({
+          realCommandPath: "C:\\Users\\Dev\\AppData\\Local\\agy\\bin\\agy.exe",
+          platform: "win32",
+          userHome: "C:\\Users\\Dev",
+          realUserHome: "C:\\Users\\Dev",
+          localAppData: null,
+          realLocalAppData: null,
+          path: winPath,
+        }),
+      ).toBe(true);
+      expect(
+        isAntigravityOfficialStandalonePath({
+          realCommandPath: "C:\\ProgramData\\chocolatey\\bin\\agy.exe",
+          platform: "win32",
+          userHome: "C:\\Users\\Dev",
+          realUserHome: "C:\\Users\\Dev",
+          localAppData: "C:\\Users\\Dev\\AppData\\Local",
+          realLocalAppData: "C:\\Users\\Dev\\AppData\\Local",
+          path: winPath,
+        }),
+      ).toBe(false);
+      expect(
+        isAntigravityOfficialStandalonePath({
+          realCommandPath: "/home/dev/.local/bin/agy",
+          platform: "linux",
+          userHome: "/home/dev",
+          realUserHome: "/home/dev",
+          localAppData: null,
+          realLocalAppData: null,
+          path: posixPath,
+        }),
+      ).toBe(true);
+      expect(
+        isAntigravityOfficialStandalonePath({
+          realCommandPath: "/home/dev/.LOCAL/bin/agy",
+          platform: "linux",
+          userHome: "/home/dev",
+          realUserHome: "/home/dev",
+          localAppData: null,
+          realLocalAppData: null,
+          path: posixPath,
+        }),
+      ).toBe(false);
+    }),
   );
 
   it.effect.skipIf(windowsHost)(
@@ -1201,6 +1267,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               latestVersion: Effect.succeed(null),
               latestVersionChanges: Stream.make(null),
               fetchLatestVersion: Effect.succeed(null),
+              fetchChannelVersion: Effect.succeed(null),
               invalidateUpdateCheck: Effect.void,
               resolve: () => Effect.die("unused"),
               acquire: () => Effect.die("unused"),

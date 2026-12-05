@@ -131,7 +131,10 @@ interface AntigravityInstallationService {
   readonly latestVersion: Effect.Effect<string | null>;
   readonly latestVersionChanges: Stream.Stream<string | null>;
   readonly checkForUpdate: Effect.Effect<void>;
+  /** Re-fetches the latest eligible CLI version from Google's channel (null when withdrawn). */
   readonly fetchLatestVersion: Effect.Effect<string | null>;
+  /** Re-fetches Google's raw CLI channel version, even if withdrawn, for update-runner checks. */
+  readonly fetchChannelVersion: Effect.Effect<string | null>;
   readonly invalidateUpdateCheck: Effect.Effect<void>;
   readonly remove: (
     protectedBinaryPaths?: ReadonlyArray<string>,
@@ -627,6 +630,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           stdin: "ignore",
           stdout: "pipe",
           stderr: "ignore",
+          // Escalate past SIGTERM so a hung PATH binary cannot stall scoped cleanup or hold `gate`.
+          forceKillAfter: "1 second",
         }),
       );
       const [output, exitCode] = yield* Effect.all(
@@ -1426,15 +1431,16 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       Effect.gen(function* () {
         if (!supported) {
           yield* SubscriptionRef.set(manifestVersion, null);
-          return null;
+          return { eligibleVersion: null, channelVersion: null };
         }
         if (options.releaseAsset !== undefined) {
-          const version = yield* currentEligibleReleaseVersion;
-          yield* SubscriptionRef.set(manifestVersion, version);
-          return version;
+          const eligibleVersion = yield* currentEligibleReleaseVersion;
+          yield* SubscriptionRef.set(manifestVersion, eligibleVersion);
+          return { eligibleVersion, channelVersion: releaseAsset?.version ?? null };
         }
         if (!explicit && !(yield* options.updateChecksEnabled ?? Effect.succeed(true))) {
-          return yield* SubscriptionRef.get(manifestVersion);
+          const current = yield* SubscriptionRef.get(manifestVersion);
+          return { eligibleVersion: current, channelVersion: current };
         }
         const now = yield* Clock.currentTimeMillis;
         if (
@@ -1442,7 +1448,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           lastUpdateCheck !== undefined &&
           now - lastUpdateCheck < UPDATE_CHECK_INTERVAL
         ) {
-          return yield* SubscriptionRef.get(manifestVersion);
+          const current = yield* SubscriptionRef.get(manifestVersion);
+          return { eligibleVersion: current, channelVersion: current };
         }
         lastUpdateCheck = now;
         const musl =
@@ -1459,9 +1466,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           Effect.orElseSucceed(() => null),
         );
         if (latest === null) {
-          const version = yield* currentEligibleReleaseVersion;
-          yield* SubscriptionRef.set(manifestVersion, version);
-          return version;
+          const eligibleVersion = yield* currentEligibleReleaseVersion;
+          yield* SubscriptionRef.set(manifestVersion, eligibleVersion);
+          return { eligibleVersion, channelVersion: null };
         }
         if (yield* isWithdrawn(latest.version)) {
           releaseAsset = null;
@@ -1479,7 +1486,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                   };
                 }),
           );
-          return null;
+          return { eligibleVersion: null, channelVersion: latest.version };
         }
         releaseAsset = latest;
         yield* SubscriptionRef.set(manifestVersion, latest.version);
@@ -1498,7 +1505,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 };
               }),
         );
-        return latest.version;
+        return { eligibleVersion: latest.version, channelVersion: latest.version };
       }),
     );
   });
@@ -1772,7 +1779,14 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   // A startup install prunes when it activates; pruning now could delete the release it is verifying.
   if (!isRunning(yield* SubscriptionRef.get(state))) yield* pruneInactiveReleases;
 
-  const fetchLatestVersion = refreshRelease(true).pipe(Effect.orElseSucceed(() => null));
+  const fetchLatestVersion = refreshRelease(true).pipe(
+    Effect.map((result) => result.eligibleVersion),
+    Effect.orElseSucceed(() => null),
+  );
+  const fetchChannelVersion = refreshRelease(true).pipe(
+    Effect.map((result) => result.channelVersion),
+    Effect.orElseSucceed(() => null),
+  );
 
   return AntigravityInstallation.of({
     managedDirectory,
@@ -1788,6 +1802,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     latestVersionChanges: SubscriptionRef.changes(manifestVersion),
     checkForUpdate: refreshRelease().pipe(Effect.asVoid, Effect.ignore),
     fetchLatestVersion,
+    fetchChannelVersion,
     invalidateUpdateCheck: Effect.sync(() => {
       lastUpdateCheck = undefined;
       localProbeCache.clear();
