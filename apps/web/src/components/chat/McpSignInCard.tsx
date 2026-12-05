@@ -103,7 +103,7 @@ export function McpSignInCard({
             </span>
           ) : null}
         </div>
-        <Button type="button" size="xs" className="ms-auto shrink-0" onClick={() => void begin()}>
+        <Button type="button" size="sm" className="ms-auto shrink-0" onClick={() => void begin()}>
           <T>Sign in</T>
         </Button>
       </div>
