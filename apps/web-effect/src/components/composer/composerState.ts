@@ -487,6 +487,8 @@ export const ComposerModel = Schema.Struct({
   /** A trigger the caret moved into, which stays closed until the next edit. */
   caretClosedTrigger: Schema.NullOr(Schema.String),
   menuIndex: Schema.Number,
+  /** The pointer moved the highlight, so the menu leaves a partly hidden row where it is. */
+  menuHovered: Schema.Boolean,
   fileQuery: Schema.NullOr(Schema.String),
   fileResults: Schema.Array(ProjectFileEntry),
   threadQuery: Schema.NullOr(Schema.String),

@@ -3693,6 +3693,7 @@ const loadEarlierPrompts = ($: ComposerStep, recalled: number) => {
 const editPrompt = ($: ComposerStep, text: string, cursor: number) =>
   writeDraft($, text, cursor, { placeCaret: true }).evolve({
     menuIndex: 0,
+    menuHovered: false,
     dismissedTrigger: null,
     caretClosedTrigger: null,
     historyIndex: null,
@@ -3783,6 +3784,7 @@ const writeDraft = (
     // apps/web: editing the draft cancels a send held for its images.
     ...(typed ? { typingEdits: $.model.typingEdits + 1, sendAfterUpload: false } : {}),
     menuIndex: 0,
+    menuHovered: false,
     dismissedTrigger: null,
     caretClosedTrigger: null,
     historyIndex: null,
@@ -6000,6 +6002,7 @@ export const ComposerNoDeps = ComposerDef.make({
       dismissedTrigger: null,
       caretClosedTrigger: null,
       menuIndex: 0,
+      menuHovered: false,
       fileQuery: null,
       fileResults: [],
       threadQuery: null,
@@ -6424,7 +6427,8 @@ export const ComposerNoDeps = ComposerDef.make({
       $.model.alternateHeld === held ? $.model : $.evolve({ alternateHeld: held }),
     PressedAttach: ($) =>
       ($.model.panel === "attach" ? $.evolve({ panel: "none" }) : $).run(pickFiles()),
-    MovedMenuHighlight: ($, { delta }) => $.evolve({ menuIndex: (i) => i + delta }),
+    MovedMenuHighlight: ($, { delta }) =>
+      $.evolve({ menuIndex: (i) => i + delta, menuHovered: false }),
     PickedMenuItem: ($, { id }) => {
       const item = menuStateOf(viewOf($), $.props, $.queries.pullRequests).items.find(
         (entry) => entry.id === id,
@@ -6440,7 +6444,7 @@ export const ComposerNoDeps = ComposerDef.make({
     DismissedPanels: ($) =>
       $.evolve({ panel: "none", modelQuery: "", modelIndex: -1, pickerPermissionsOpen: false }),
     HoveredMenuItem: ($, { index }) =>
-      index === $.model.menuIndex ? $.model : $.evolve({ menuIndex: index }),
+      index === $.model.menuIndex ? $.model : $.evolve({ menuIndex: index, menuHovered: true }),
     RequestedOpenPanel: ($, { panel }) =>
       (panel === "runtime" || panel === "overflow") && $.props.runtimeMode === undefined
         ? $.model
@@ -8556,6 +8560,7 @@ export const ComposerNoDeps = ComposerDef.make({
                 label: m(listboxLabelOf(menu.trigger?.kind)),
                 items: menu.items,
                 index: menu.index,
+                hovered: model.menuHovered,
                 empty: menu.pending
                   ? menu.trigger?.kind === "pull-request"
                     ? m(msg("Finding pull request..."))

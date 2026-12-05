@@ -871,6 +871,25 @@ it.effect(
 );
 
 it.effect(
+  "the suggestion menu keeps a row the pointer lands on where it is, and scrolls to keyed rows (#49079)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("/"));
+      yield* play.expectMount(TrackHighlightedDescription({ hovered: false }));
+
+      const row = (name: RegExp) => HtmlLocator.role("option", { name });
+      yield* play.fire(row(/^\/btw/), "pointerenter");
+      yield* play.expect(row(/^\/btw/)).toHaveAttribute("aria-selected", "true");
+      yield* play.expectMount(TrackHighlightedDescription({ hovered: true }));
+
+      yield* play.keydown(HtmlLocator.label("Message"), "ArrowDown");
+      yield* play.expect(row(/^\/clear/)).toHaveAttribute("aria-selected", "true");
+      yield* play.expectMount(TrackHighlightedDescription({ hovered: false }));
+    }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect(
   "an unsaved citation comment is in the saved draft another thread returns to (#47282)",
   () =>
     Effect.gen(function* () {

@@ -194,20 +194,21 @@ const DescriptionMessage = UiSchema.TaggedEnum({
 type DescriptionMessage = typeof DescriptionMessage.Type;
 
 /**
- * Keeps the highlighted row in view and reports whether its description is cut off. Scrolling
- * the menu, the pointer leaving the row, or a modal making it inert dismisses the tooltip; the
- * tooltip is in the top layer, so the modal would not hide it. The pointer coming back reopens it.
+ * Keeps a row the keys highlighted in view (a row the pointer landed on stays put) and reports
+ * whether its description is cut off. Scrolling the menu, the pointer leaving the row, or a modal
+ * making it inert dismisses the tooltip; the tooltip is in the top layer, so the modal would not
+ * hide it. The pointer coming back reopens it.
  */
 export const TrackHighlightedDescription = Mount.makeStream(
   "t3/ComposerTrackHighlightedDescription",
-  { args: {} },
-  (node: HTMLElement) =>
+  { args: { hovered: Schema.Boolean } },
+  (node: HTMLElement, { hovered }) =>
     Stream.callback<DescriptionMessage>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           const list = node.closest<HTMLElement>('[role="listbox"]');
           const row = node.closest<HTMLElement>('[role="option"]');
-          row?.scrollIntoView({ block: "nearest" });
+          if (!hovered) row?.scrollIntoView({ block: "nearest" });
           // Keeping the highlighted row in view must not close the tooltip it just opened.
           const highlightScrollTop = list?.scrollTop ?? null;
           Queue.offerUnsafe(
@@ -259,7 +260,7 @@ export const TrackHighlightedDescription = Mount.makeStream(
  */
 const DescriptionTooltip = Html.component({
   name: "ComposerDescriptionTooltip",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ hovered: Schema.Boolean }),
   model: Schema.Struct({ truncated: Schema.Boolean, dismissed: Schema.Boolean }),
   message: DescriptionMessage,
   restore: false,
@@ -273,7 +274,7 @@ const DescriptionTooltip = Html.component({
   parts: (p, model) => {
     const anchorId = p.id("anchor");
     const anchor = p.part(["span"], (b) =>
-      b.attr("id", anchorId).onMount(TrackHighlightedDescription({})),
+      b.attr("id", anchorId).onMount(TrackHighlightedDescription({ hovered: p.props.hovered })),
     );
     return p.child(Tooltip.Root, {
       props: {
@@ -289,10 +290,10 @@ const DescriptionTooltip = Html.component({
   },
 });
 
-const HighlightedDescription = (h: H, id: string, description: string) =>
+const HighlightedDescription = (h: H, id: string, description: string, hovered: boolean) =>
   DescriptionTooltip(h, {
     key: `description-${id}`,
-    props: {},
+    props: { hovered },
     view: (tooltip) =>
       h.span
         .class("contents")
@@ -316,6 +317,7 @@ export const SuggestionDrawer = (
     readonly label: string;
     readonly items: ReadonlyArray<ComposerMenuItem>;
     readonly index: number;
+    readonly hovered: boolean;
     readonly empty: string;
     readonly providers: ReadonlyArray<ComposerCatalogProvider>;
   },
@@ -366,7 +368,7 @@ export const SuggestionDrawer = (
                             : item.label,
                         ),
                       idx === options.index && item.description !== ""
-                        ? HighlightedDescription(h, item.id, item.description)
+                        ? HighlightedDescription(h, item.id, item.description, options.hovered)
                         : h.span.class(DESCRIPTION_CLASS).children(item.description),
                       item.kind === "skill" &&
                         SkillSourceBadge(h, options.m, item.source, item.sourceSuffix),
