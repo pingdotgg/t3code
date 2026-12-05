@@ -1,8 +1,11 @@
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentMachineKind,
+  globalIdleCompaction,
+  IdleCompactionMode,
   PROJECT_FILE_BACKED_SETTINGS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   ProjectId,
@@ -91,6 +94,21 @@ const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<string, Marked> = {
   custom: msg({ context: "background activity power profile" })`Advanced`,
 };
 
+const isIdleCompactionMode = Schema.is(IdleCompactionMode);
+const isIdleCompactionKey = (key: string) =>
+  key === "idleCompaction" || key === "compactIdleThreads";
+
+/** apps/web's settingValueForLayer: idle compaction reads its legacy switch too. */
+function layerValue<K extends SettingKey>(settings: InheritanceSettings<K>, key: K): unknown {
+  if (!isIdleCompactionKey(key)) return settings[key];
+  const mode = "idleCompaction" in settings ? settings.idleCompaction : undefined;
+  const legacy = "compactIdleThreads" in settings ? settings.compactIdleThreads : undefined;
+  return globalIdleCompaction({
+    ...(isIdleCompactionMode(mode) ? { idleCompaction: mode } : {}),
+    compactIdleThreads: legacy === true || isIdleCompactionMode(legacy) ? legacy : false,
+  });
+}
+
 /** apps/web's formatValue: a setting's value in a few words. */
 function formatValue(key: string, value: unknown, m: Messages): string {
   if (value === null || value === undefined) {
@@ -129,7 +147,11 @@ function formatValue(key: string, value: unknown, m: Messages): string {
           : key === "pullRequestMergeMethod"
             ? MERGE_METHOD_LABELS[value]
             : undefined;
-    return label !== undefined ? m(label) : value === "" ? m(msg("Empty")) : value;
+    if (label !== undefined) return m(label);
+    if (isIdleCompactionKey(key) && isIdleCompactionMode(value)) {
+      return idleCompactionModeLabel(value, m);
+    }
+    return value === "" ? m(msg("Empty")) : value;
   }
   if (Array.isArray(value)) {
     return m(
@@ -185,14 +207,15 @@ export function settingInheritance<K extends SettingKey>(input: {
 }): SettingInheritanceProps {
   const { key, settings, members, m } = input;
   const scoped = PROJECT_SCOPED.has(key);
-  const environmentValue = settings[key];
-  const environmentSet = !Equal.equals(environmentValue, DEFAULT_SERVER_SETTINGS[key]);
+  const environmentValue = layerValue(settings, key);
+  const defaultValue = layerValue(DEFAULT_SERVER_SETTINGS, key);
+  const environmentSet = !Equal.equals(environmentValue, defaultValue);
   const first = members[0];
   const override =
     first !== undefined && scoped ? overrideOf(settings, first, key) : { set: false as const };
   const builtIn: unknown = Object.hasOwn(PROJECT_FILE_BACKED_SETTINGS, key)
     ? PROJECT_FILE_BACKED_SETTINGS[key as keyof typeof PROJECT_FILE_BACKED_SETTINGS].builtIn
-    : DEFAULT_SERVER_SETTINGS[key];
+    : defaultValue;
   const layers: Array<typeof Layer.Type> = [];
   if (first !== undefined && scoped) {
     layers.push({
