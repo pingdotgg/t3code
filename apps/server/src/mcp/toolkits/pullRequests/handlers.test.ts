@@ -1482,7 +1482,8 @@ describe("source control tools", () => {
         },
         second: {
           patch:
-            "diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -9,1 +9,2 @@\n kept\n+added\n",
+            "diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -9,1 +9,2 @@\n kept\n+added\n" +
+            "diff --git a/old.ts b/renamed.ts\n--- a/old.ts\n+++ b/renamed.ts\n@@ -1,2 +1,2 @@\n kept\n-before\n+after\n",
           truncated: false,
           nextCursor: null,
         },
@@ -1500,6 +1501,8 @@ describe("source control tools", () => {
         comments: [
           { path: "b.ts", line: 10, startLine: 9, body: "Why?" },
           { path: "a.ts", line: 1, side: "old", body: "Keep this." },
+          { path: "renamed.ts", line: 2, startLine: 1, body: "Check rename." },
+          { path: "renamed.ts", line: 2, side: "old", body: "Old line." },
         ],
       });
       expect(reviews).toMatchObject([
@@ -1514,9 +1517,22 @@ describe("source control tools", () => {
               startPosition: { kind: "context", oldLine: 9, newLine: 9, side: "right" },
             },
             { path: "a.ts", position: { kind: "deleted", oldLine: 1 } },
+            {
+              path: "renamed.ts",
+              oldPath: "old.ts",
+              position: { kind: "added", newLine: 2 },
+              startPosition: { kind: "context", oldLine: 1, newLine: 1, side: "right" },
+            },
+            {
+              path: "renamed.ts",
+              oldPath: "old.ts",
+              position: { kind: "deleted", oldLine: 2 },
+            },
           ],
         },
       ]);
+      expect(reviews[0]!.comments[0]).not.toHaveProperty("oldPath");
+      expect(reviews[0]!.comments[1]).not.toHaveProperty("oldPath");
 
       // A line the diff never shows fails before anything is posted.
       const error = yield* harness
