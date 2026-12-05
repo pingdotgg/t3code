@@ -121,6 +121,7 @@ export function respondToApproval(
     runAtomCommand(appAtomRegistry, threadEnvironment.respondToApproval, {
       environmentId: ref.environmentId,
       input: {
+        creationSource: "mobile",
         threadId: ref.threadId,
         requestId,
         decision,
@@ -163,7 +164,12 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
   return whileResponding(request.requestId, () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.respondToUserInput, {
       environmentId: ref.environmentId,
-      input: { threadId: ref.threadId, requestId: request.requestId, answers },
+      input: {
+        creationSource: "mobile",
+        threadId: ref.threadId,
+        requestId: request.requestId,
+        answers,
+      },
     }),
   );
 }
