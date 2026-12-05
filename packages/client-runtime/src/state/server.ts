@@ -1502,6 +1502,19 @@ export function createServerEnvironmentAtoms<R, E>(
       get(mcpGatewayRevision(environmentId)),
     ]),
   );
+  // Only which servers sit at which addresses, and sign-ins, change an icon; other settings don't.
+  const mcpServerIconInputs = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const servers = get(settingsValueAtom(environmentId))?.mcpServers ?? {};
+      const addresses = Object.entries(servers)
+        .map(([name, config]) =>
+          config.transport.type === "http" ? `${name} ${config.transport.url}` : name,
+        )
+        .sort()
+        .join("\n");
+      return `${get(mcpGatewayRevision(environmentId))}\n${addresses}`;
+    }),
+  );
   const bumpMcpGateway = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => registry.update(mcpGatewayRevision(environmentId), (count) => count + 1));
   const welcomeStateFamily = Atom.family((environmentId: EnvironmentId) =>
@@ -1640,6 +1653,15 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:mcp-gateway-servers",
       tag: WS_METHODS.mcpGatewayServers,
       refreshTrigger: ({ environmentId }) => mcpGatewayInputs(environmentId),
+    }),
+    /**
+     * Each server's icon by name, fetched once per environment and shared by every transcript row
+     * that names the server, so no tool row carries one.
+     */
+    mcpServerIcons: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:mcp-server-icons",
+      tag: WS_METHODS.mcpServerIcons,
+      refreshTrigger: ({ environmentId }) => mcpServerIconInputs(environmentId),
     }),
     /** Servers the environment's agents load from their own configs. */
     agentMcpServers: createEnvironmentRpcQueryAtomFamily(runtime, {
