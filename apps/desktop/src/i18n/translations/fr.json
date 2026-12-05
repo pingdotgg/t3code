@@ -1,6 +1,13 @@
 {
   "eb8939d7f18bd058": "Échec du démarrage de T3 Code",
   "eb7a98801da6a8d7": "Ce home T3 n’est pas disponible",
+  "16d8ef819cd71e68": [
+    "Pour garder ce serveur en marche, choisissez Utiliser le serveur en cours. T3 Code redémarre sans son propre serveur. Exécutez ensuite `t3 pair --base-dir ",
+    ["home"],
+    "` et ouvrez le lien affiché pour vous connecter."
+  ],
+  "36376190a4b2e0fa": "Quitter",
+  "c22c72ab0f1db325": "Utiliser le serveur en cours",
   "0d4569fb5cff90e0": "Recherche d’une version plus récente…",
   "be924a534cb8ecc5": [
     "La version ",
@@ -31,7 +38,6 @@
   "d9798df2bfdb7606": "La politique gérée de votre organisation a empêché T3 Code de démarrer. Envoyez les détails ci-dessous à votre administrateur informatique.",
   "c92718b6fe31d19d": "T3 Code n’a pas pu démarrer",
   "2a1bb6d6e945a5e9": "Copier les détails",
-  "36376190a4b2e0fa": "Quitter",
   "8ac85f6f6b935f15": "Le serveur n’a écrit aucune sortie.",
   "c7854618856ecd2f": [
     "Version ",
