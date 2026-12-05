@@ -11,7 +11,7 @@ import type {
   ProjectId,
   ScopedProjectRef,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part, type Msg } from "gt-react";
 import { create } from "zustand";
 
 import { m } from "../i18n/messages";
@@ -33,6 +33,18 @@ const DEFAULT_COPIED_FILE_NAME = /^(?:\.env(?:\..+)?|\.envrc|\.dev\.vars)$/;
 export function isDefaultCopiedFile(path: string): boolean {
   const name = path.split("/").at(-1) ?? path;
   return DEFAULT_COPIED_FILE_NAME.test(name);
+}
+
+/**
+ * A complete read decodes a leading UTF-8 BOM away; it is the only way the text can come out
+ * exactly 3 bytes shorter than the bytes read, since decoding is strict.
+ */
+export function withDecodedBom(read: {
+  readonly contents: string;
+  readonly byteLength: number;
+}): string {
+  const missingBytes = read.byteLength - new TextEncoder().encode(read.contents).length;
+  return missingBytes === 3 ? `\uFEFF${read.contents}` : read.contents;
 }
 
 export interface AddProjectToMachineInput {
@@ -88,7 +100,7 @@ export type ProjectFileCopy =
   | {
       readonly phase: "failed";
       /** A `msg()`, resolved where it is shown so it follows the UI language. */
-      readonly title: string;
+      readonly title: string | Msg;
       readonly failures: ReadonlyArray<string>;
     };
 
@@ -134,7 +146,7 @@ export async function addProjectToMachine(
       );
       if (result._tag === "Failure") return { relativePath, error: failureMessage(result) };
       if (result.value.truncated) return { relativePath, error: m(msg("Too large to copy.")) };
-      return { relativePath, contents: result.value.contents };
+      return { relativePath, contents: withDecodedBom(result.value) };
     }),
   );
 
@@ -210,10 +222,13 @@ export async function addProjectToMachine(
         ? null
         : {
             phase: "failed",
-            title: msg(
-              "Could not copy {count, plural, one {{count} file} other {{count} files}} to {target}",
-              { count: failed.length, target: input.target.label },
-            ),
+            title: msg`Could not copy ${plural(
+              { count: failed.length },
+              {
+                one: part`${{ count: failed.length }} file`,
+                other: part`${{ count: failed.length }} files`,
+              },
+            )} to ${{ target: input.target.label }}`,
             failures: failed,
           },
     );

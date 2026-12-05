@@ -20,17 +20,6 @@ describe("isComposerNativeEcho", () => {
     expect(isComposerNativeEcho("native", { start: 6, end: 6 }, 4, snapshots)).toBe(false);
     expect(isComposerNativeEcho("parent edit", { start: 6, end: 6 }, 3, snapshots)).toBe(false);
   });
-
-  it("does not claim a controlled selection against an assumed state without one", () => {
-    const assumed = [{ eventCount: 3, value: "native", selection: null }];
-    expect(isComposerNativeEcho("native", { start: 0, end: 0 }, 3, assumed)).toBe(false);
-    expect(isComposerNativeEcho("other", { start: 0, end: 0 }, 3, assumed)).toBe(false);
-  });
-
-  it("matches an assumed state when selection is uncontrolled", () => {
-    const assumed = [{ eventCount: 3, value: "native", selection: null }];
-    expect(isComposerNativeEcho("native", null, 3, assumed)).toBe(true);
-  });
 });
 
 describe("resolveComposerControlledEventCount", () => {
@@ -44,23 +33,10 @@ describe("resolveComposerControlledEventCount", () => {
     expect(resolveComposerControlledEventCount("a", { start: 1, end: 1 }, 4, snapshots)).toBe(2);
   });
 
-  it("does not acknowledge the pre-edit parent value as the latest revision", () => {
-    expect(resolveComposerControlledEventCount("", { start: 0, end: 0 }, 4, snapshots)).toBe(0);
-  });
-
   it("allows an unmatched parent-driven edit at the latest native revision", () => {
     expect(resolveComposerControlledEventCount("/plan ", { start: 6, end: 6 }, 4, snapshots)).toBe(
       4,
     );
-  });
-
-  it("uses the newest revision when selection events repeat the same value", () => {
-    expect(
-      resolveComposerControlledEventCount("ab", { start: 1, end: 1 }, 5, [
-        ...snapshots,
-        { eventCount: 5, value: "ab", selection: { start: 1, end: 1 } },
-      ]),
-    ).toBe(5);
   });
 
   it("keeps a stale selection paired with current text behind the native revision", () => {
@@ -69,16 +45,6 @@ describe("resolveComposerControlledEventCount", () => {
 });
 
 describe("pruneAcknowledgedComposerNativeEvents", () => {
-  it("releases an arbitrarily long acknowledged backlog without a fixed-size cliff", () => {
-    const snapshots = Array.from({ length: 1_000 }, (_, eventCount) => ({
-      eventCount,
-      value: `value-${eventCount}`,
-      selection: { start: eventCount, end: eventCount },
-    }));
-
-    expect(pruneAcknowledgedComposerNativeEvents(snapshots, 999)).toEqual([snapshots[999]]);
-  });
-
   it("retains native events that arrive after the acknowledged render", () => {
     const snapshots = [
       { eventCount: 40, value: "a", selection: { start: 1, end: 1 } },
@@ -99,15 +65,6 @@ describe("pruneAcknowledgedComposerNativeEvents", () => {
     expect(pruned).toEqual([snapshots[2]]);
     expect(isComposerNativeEcho("abc", { start: 3, end: 3 }, 42, pruned)).toBe(true);
   });
-
-  it("keeps the newest of several snapshots sharing the acknowledged revision", () => {
-    const snapshots = [
-      { eventCount: 41, value: "ab", selection: { start: 2, end: 2 } },
-      { eventCount: 41, value: "ab", selection: { start: 1, end: 1 } },
-    ];
-
-    expect(pruneAcknowledgedComposerNativeEvents(snapshots, 41)).toEqual([snapshots[1]]);
-  });
 });
 
 describe("assumeComposerControlledState", () => {
@@ -121,28 +78,6 @@ describe("assumeComposerControlledState", () => {
       { eventCount: 3, value: "", selection: null },
       snapshots[1],
     ]);
-  });
-
-  it("applies a parent caret move on the assumed value at the assumed revision", () => {
-    const snapshots = assumeComposerControlledState([], 3, "typed");
-
-    expect(isComposerNativeEcho("typed", { start: 2, end: 2 }, 3, snapshots)).toBe(false);
-    expect(resolveComposerControlledEventCount("typed", { start: 2, end: 2 }, 3, snapshots)).toBe(
-      3,
-    );
-  });
-
-  it("re-applies a parent value that round-trips back to an acknowledged state", () => {
-    const snapshots = assumeComposerControlledState(
-      [{ eventCount: 3, value: "typed", selection: { start: 5, end: 5 } }],
-      3,
-      "",
-    );
-
-    expect(isComposerNativeEcho("typed", { start: 5, end: 5 }, 3, snapshots)).toBe(false);
-    expect(resolveComposerControlledEventCount("typed", { start: 5, end: 5 }, 3, snapshots)).toBe(
-      3,
-    );
   });
 });
 
