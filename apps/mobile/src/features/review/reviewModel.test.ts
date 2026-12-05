@@ -395,6 +395,48 @@ describe("buildReviewSectionItems", () => {
 });
 
 describe("applyReviewDiffMetadata", () => {
+  it("keeps per-block counts for a Git file type change", () => {
+    const parsed = buildReviewParsedDiff(
+      [
+        "diff --git a/entry b/entry",
+        "deleted file mode 100644",
+        "index d881517..0000000",
+        "--- a/entry",
+        "+++ /dev/null",
+        "@@ -1,2 +0,0 @@",
+        "-old 1",
+        "-old 2",
+        "diff --git a/entry b/entry",
+        "new file mode 120000",
+        "index 0000000..1de5659",
+        "--- /dev/null",
+        "+++ b/entry",
+        "@@ -0,0 +1 @@",
+        "+target",
+        "\\ No newline at end of file",
+        "",
+      ].join("\n"),
+      "type-change",
+    );
+    const result = applyReviewDiffMetadata(parsed, {
+      files: [{ path: "entry", previousPath: null, additions: 1, deletions: 2 }],
+    });
+
+    expect(result).toMatchObject({ kind: "files", fileCount: 1, additions: 1, deletions: 2 });
+    if (result.kind !== "files") return;
+    expect(
+      result.files.map(({ path, changeType, additions, deletions }) => [
+        path,
+        changeType,
+        additions,
+        deletions,
+      ]),
+    ).toEqual([
+      ["entry", "deleted", 0, 2],
+      ["entry", "new", 1, 0],
+    ]);
+  });
+
   it("uses complete counts even when the preview contains only part of one file", () => {
     const parsed = buildReviewParsedDiff(
       [
@@ -422,5 +464,32 @@ describe("applyReviewDiffMetadata", () => {
     expect(result.files[0]?.additions).toBe(4000);
     expect(result.notice).toContain("Counts include all changes");
     expect(applyReviewDiffMetadata(parsed, null)).toEqual(parsed);
+  });
+
+  it("keeps exact paths from mode-only Git headers", () => {
+    const parsed = buildReviewParsedDiff(
+      [
+        "diff --git a/foo b/bar b/foo b/bar",
+        "old mode 100644",
+        "new mode 100755",
+        "diff --git a/script b/script",
+        "old mode 100644",
+        "new mode 100755",
+        "diff --git a/script  b/script ",
+        "old mode 100644",
+        "new mode 100755",
+        "",
+      ].join("\n"),
+      "mode-only",
+    );
+    const paths = ["foo b/bar", "script", "script "];
+    const result = applyReviewDiffMetadata(parsed, {
+      files: paths.map((path) => ({ path, previousPath: null, additions: 0, deletions: 0 })),
+    });
+    expect(result.kind).toBe("files");
+    if (result.kind !== "files") return;
+    expect(result.files.map((file) => [file.path, file.previousPath])).toEqual(
+      paths.map((path) => [path, null]),
+    );
   });
 });

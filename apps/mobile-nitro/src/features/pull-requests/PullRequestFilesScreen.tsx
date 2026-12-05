@@ -1,0 +1,300 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
+import { msg, plural, part } from "gt-i18n";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
+import {
+  createListDataSource,
+  List,
+  type ListItem,
+  type ListRenderers,
+  Text,
+  View,
+} from "nitro-ui-renderer";
+
+import { useMessages } from "../../i18n/messages.ts";
+import type { DetailRoutes } from "../../routes.ts";
+import { pullRequests } from "../../state/forge.ts";
+import { fileIconName, Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
+import type { ReviewRenderableFile } from "../review/reviewModel.ts";
+import {
+  pullRequestTarget,
+  usePullRequestDiff,
+  usePullRequestFilesViewed,
+  withoutTestFiles,
+} from "./pullRequestDiff.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
+
+type Rows = {
+  summary: { readonly text: string };
+  directory: { readonly directory: string; readonly collapsed: boolean };
+  file: { readonly file: ReviewRenderableFile; readonly viewed: boolean };
+  more: { readonly busy: boolean };
+  message: { readonly icon: string; readonly title: string; readonly detail: string };
+};
+
+type Actions = {
+  readonly openFile: (path: string) => void;
+  readonly toggleDirectory: (directory: string) => void;
+  readonly loadMore: () => void;
+};
+
+const ActionsContext = createContext<Actions>({
+  openFile: () => {},
+  toggleDirectory: () => {},
+  loadMore: () => {},
+});
+
+function fileDirectory(path: string) {
+  const separator = path.lastIndexOf("/");
+  return separator < 0 ? "" : path.slice(0, separator);
+}
+
+function FileRow(props: Rows["file"]) {
+  const theme = useTheme();
+  const m = useMessages();
+  const actions = useContext(ActionsContext);
+  const { file } = props;
+  return (
+    <Pressable
+      onPress={() => actions.openFile(file.path)}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 52,
+        paddingLeft: 36,
+        paddingRight: 16,
+        paddingTop: 8,
+        paddingBottom: 8,
+      }}
+    >
+      <Icon name={fileIconName(file.path)} size={20} color={theme.iconMuted} />
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
+          {file.path.split("/").at(-1) ?? file.path}
+        </Text>
+        {file.previousPath ? (
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            {m(msg`Renamed from ${{ path: file.previousPath }}`)}
+          </Text>
+        ) : null}
+      </View>
+      <Text fontSize={13} fontWeight="semibold" color={theme.done}>{`+${file.additions}`}</Text>
+      <Text fontSize={13} fontWeight="semibold" color={theme.danger}>{`−${file.deletions}`}</Text>
+      {props.viewed ? <Icon name="checkmark.circle.fill" size={17} color={theme.done} /> : null}
+      <Icon name="chevron.right" size={12} color={theme.tertiary} />
+    </Pressable>
+  );
+}
+
+function DirectoryRow(props: Rows["directory"]) {
+  const theme = useTheme();
+  const m = useMessages();
+  const actions = useContext(ActionsContext);
+  return (
+    <Pressable
+      onPress={() => actions.toggleDirectory(props.directory)}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        paddingLeft: 16,
+        paddingRight: 16,
+        paddingTop: 16,
+        paddingBottom: 6,
+      }}
+    >
+      <Icon
+        name={props.collapsed ? "chevron.right" : "chevron.down"}
+        size={11}
+        color={theme.tertiary}
+      />
+      <Icon name="folder" size={15} color={theme.secondary} />
+      <Text fontSize={13} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>
+        {props.directory || m(msg("Repository root"))}
+      </Text>
+    </Pressable>
+  );
+}
+
+function LoadMore(props: Rows["more"]) {
+  const actions = useContext(ActionsContext);
+  const m = useMessages();
+  return (
+    <TextButton label={m(msg("Load more files"))} busy={props.busy} onPress={actions.loadMore} />
+  );
+}
+
+const renderers: ListRenderers<Rows> = {
+  summary: ({ item }) => <Summary text={item.data.text} />,
+  directory: ({ item }) => <DirectoryRow {...item.data} />,
+  file: ({ item }) => <FileRow {...item.data} />,
+  more: ({ item }) => <LoadMore {...item.data} />,
+  message: ({ item }) => <ListMessage {...item.data} />,
+};
+
+function Summary(props: { readonly text: string }) {
+  const theme = useTheme();
+  return (
+    <Text
+      fontSize={13}
+      color={theme.secondary}
+      numberOfLines={0}
+      layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8 }}
+    >
+      {props.text}
+    </Text>
+  );
+}
+
+/** apps/mobile's PullRequestFiles: the changed files by directory, each opening the diff there. */
+export function PullRequestFilesScreen(props?: {
+  readonly inspector?: DetailRoutes["PullRequest"];
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const insets = useSafeArea("left", "right");
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const routeParams = useRoute().params as DetailRoutes["PullRequestFiles"];
+  const params = props?.inspector ?? routeParams;
+  const detail = AsyncResult.getOrElse(
+    useAtomValue(pullRequests.detail(pullRequestTarget(params))),
+    () => null,
+  );
+  const diff = usePullRequestDiff(params);
+  const viewed = usePullRequestFilesViewed(params, detail);
+  const [hideTests, setHideTests] = useState(false);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const parsed = withoutTestFiles(diff.parsed, hideTests);
+  const [rows] = useState(() =>
+    createListDataSource<Rows>({
+      isContentEqualByType: {
+        summary: (left, right) => left.data.text === right.data.text,
+        directory: (left, right) =>
+          left.data.directory === right.data.directory &&
+          left.data.collapsed === right.data.collapsed,
+        file: (left, right) =>
+          left.data.file === right.data.file && left.data.viewed === right.data.viewed,
+        more: (left, right) => left.data.busy === right.data.busy,
+        message: (left, right) =>
+          left.data.icon === right.data.icon &&
+          left.data.title === right.data.title &&
+          left.data.detail === right.data.detail,
+      },
+    }),
+  );
+  const actions: Actions = useMemo(
+    () => ({
+      openFile: (path) => navigation.push("PullRequestDiff", { ...params, path }),
+      toggleDirectory: (directory) =>
+        setCollapsed((current) => {
+          const next = new Set(current);
+          if (!next.delete(directory)) next.add(directory);
+          return next;
+        }),
+      loadMore: diff.loadMore,
+    }),
+    [diff.loadMore, navigation, params],
+  );
+
+  // The native List owns its rows outside React.
+  useEffect(() => {
+    if (parsed.kind !== "files") {
+      rows.replaceData([
+        {
+          type: "message",
+          key: "message",
+          data: diff.error
+            ? {
+                icon: "exclamationmark.triangle",
+                title: m(msg("Couldn't load files")),
+                detail: diff.error,
+              }
+            : diff.pending
+              ? { icon: "ellipsis", title: m(msg("Loading changed files")), detail: "" }
+              : { icon: "doc", title: m(msg("No text changes")), detail: "" },
+        },
+      ]);
+      return;
+    }
+    const viewedCount = parsed.files.filter((file) => viewed.isViewed(file.path)).length;
+    const summary = [
+      m(
+        msg`${plural({ count: parsed.fileCount }, { one: part`${{ count: parsed.fileCount }} file`, other: part`${{ count: parsed.fileCount }} files` })}`,
+      ),
+      `+${parsed.additions} −${parsed.deletions}`,
+      viewed.supported
+        ? m(
+            msg`${plural({ count: viewedCount }, { one: part`${{ count: viewedCount }} viewed`, other: part`${{ count: viewedCount }} viewed` })}`,
+          )
+        : null,
+      hideTests ? m(msg("test files hidden")) : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const items: Array<ListItem<Rows>> = [
+      { type: "summary", key: "summary", data: { text: viewed.error ?? summary } },
+    ];
+    parsed.files.forEach((file, index) => {
+      const directory = fileDirectory(file.path);
+      if (index === 0 || directory !== fileDirectory(parsed.files[index - 1]!.path)) {
+        items.push({
+          type: "directory",
+          key: `directory:${directory}:${index}`,
+          data: { directory, collapsed: collapsed.has(directory) },
+        });
+      }
+      if (!collapsed.has(directory)) {
+        items.push({
+          type: "file",
+          key: file.id,
+          data: { file, viewed: viewed.isViewed(file.path) },
+        });
+      }
+    });
+    if (diff.nextCursor !== null) {
+      items.push({ type: "more", key: "more", data: { busy: diff.pending } });
+    }
+    if (parsed.notice)
+      items.push({ type: "summary", key: "notice", data: { text: parsed.notice } });
+    rows.replaceData(items);
+  }, [parsed, diff.error, diff.pending, diff.nextCursor, collapsed, hideTests, rows, viewed, m]);
+
+  return (
+    <ActionsContext.Provider value={actions}>
+      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        <NavigationBar
+          {...(props?.inspector === undefined ? {} : { title: { text: m(msg("Files changed")) } })}
+          filters={{
+            items: [
+              {
+                id: "hide-tests",
+                title: m(msg("Hide test files")),
+                group: m(msg("Files")),
+                on: hideTests,
+              },
+            ],
+            onSelect: () => setHideTests((hide) => !hide),
+          }}
+        />
+        <List
+          dataSource={rows}
+          renderers={renderers}
+          estimatedItemSize={52}
+          contentPadding={{
+            left: insets.left,
+            right: insets.right,
+            bottom: 16,
+          }}
+          refreshControl={{ refreshing: false, onRefresh: diff.refresh }}
+          layout={{ flex: 1 }}
+        />
+      </View>
+    </ActionsContext.Provider>
+  );
+}

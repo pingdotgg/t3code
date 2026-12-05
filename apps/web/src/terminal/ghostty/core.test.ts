@@ -11,6 +11,7 @@ import {
 
 import {
   terminalPromptNavigationData,
+  terminalSelectionLineRange,
   writeTerminalOutputUpdate,
 } from "../../components/ThreadTerminalDrawer";
 import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore, ghosttyCellText } from "./core";
@@ -173,7 +174,8 @@ describe("GhosttyTerminalCore snapshots", () => {
     { code: "", key: "Backspace", expected: "\x7f" },
     { code: "Unidentified", key: "Backspace", expected: "\x7f" },
     { code: "Backspace", key: "Backspace", expected: "\x7f" },
-    { code: "Delete", key: "Backspace", expected: "\x1b[3~" },
+    { code: "CapsLock", key: "Escape", expected: "\x1b" },
+    { code: "Escape", key: "CapsLock", expected: "" },
     { code: "", key: "a", expected: "a" },
     { code: "", key: "Unidentified", expected: "" },
   ])(
@@ -243,6 +245,17 @@ describe("GhosttyTerminalCore snapshots", () => {
 
     expect(core.encodeKey(option)).toBe("@");
     expect(core.encodeKey({ ...option, code: "KeyA", key: "Å", shiftKey: true })).toBe("Å");
+  });
+
+  it("numbers only the rows of a selection that hold text, counting soft-wrapped rows", async () => {
+    const core = await createCore();
+    core.write("top\r\n\r\nalpha\r\nabcdefghijklmnopq\r\n\r\nend");
+    // Screen rows 1 to 5: a blank row, alpha, a line wrapped over rows 3 and 4, a blank row.
+    core.setSelection({ x: 0, y: 1, tag: 2 }, { x: 5, y: 5, tag: 2 });
+    expect(terminalSelectionLineRange(1, core.selectionText({ unwrap: false }))).toEqual({
+      lineStart: 3,
+      lineEnd: 5,
+    });
   });
 
   it("preserves styles, wide cells, and selection after shared memory grows", async () => {

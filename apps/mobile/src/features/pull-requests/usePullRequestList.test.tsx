@@ -1,6 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
   EnvironmentId,
+  ProjectId,
+  SourceControlProviderKind,
+  type PullRequestListEntry,
   type PullRequestListInput,
   type PullRequestListResult,
 } from "@t3tools/contracts";
@@ -9,7 +12,10 @@ import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-const mocks = vi.hoisted(() => ({ failPage: false }));
+type ListOverride = (
+  input: PullRequestListInput,
+) => Partial<PullRequestListResult> | Promise<Partial<PullRequestListResult>>;
+const mocks = vi.hoisted(() => ({ failPage: false, onList: null as ListOverride | null }));
 
 vi.mock("../../connection/catalog", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -47,18 +53,22 @@ vi.mock("../../state/pull-requests", async () => {
           );
         if (target.input.cursors && mocks.failPage)
           return Effect.fail(new PullRequestListTestError({ message: "Page failed." }));
-        return Effect.succeed(response);
+        const answer = mocks.onList?.(target.input);
+        const merge = (patch: Partial<PullRequestListResult>) => ({ ...page({}), ...patch });
+        return answer instanceof Promise
+          ? Effect.promise(() => answer.then(merge))
+          : Effect.succeed(answer ? merge(answer) : response);
       }),
     );
   });
-  const { pullRequestListHead } = await import("./pullRequestList");
+  const { EMPTY_PULL_REQUEST_STATS_CACHE, pullRequestListHead } = await import("./pullRequestList");
   const pages = Atom.family((_key: string) =>
     Atom.make<ReturnType<typeof pullRequestListHead> | null>(null),
   );
   return {
     pullRequestListPagesKey: (target: unknown) => JSON.stringify(target),
     pullRequestListPagesFamily: pages,
-    pullRequestListStatsFamily: Atom.family((_key: string) => Atom.make(new Map())),
+    pullRequestListStatsFamily: Atom.family(() => Atom.make(EMPTY_PULL_REQUEST_STATS_CACHE)),
     composerPullRequests: {
       list: (target: unknown) => list(JSON.stringify(target)),
       listStats: Atom.family(() => Atom.make(AsyncResult.success({ stats: [] }))),
@@ -69,10 +79,42 @@ vi.mock("../../state/pull-requests", async () => {
   };
 });
 
+import { composerPullRequests } from "../../state/pull-requests";
 import { usePullRequestList } from "./usePullRequestList";
 
-function setup(ids: readonly string[]) {
+const entry = (number: number, repository = "ok/repo"): PullRequestListEntry => ({
+  number,
+  provider: SourceControlProviderKind.make("github"),
+  host: "github.com",
+  repository,
+  projectId: ProjectId.make("ok"),
+  projectTitle: "ok",
+  title: `PR #${number}`,
+  url: `https://github.com/${repository}/pull/${number}`,
+  author: null,
+  headBranch: "main",
+  baseBranch: "main",
+  state: "open",
+  isDraft: false,
+  mergeability: "unknown",
+  additions: 0,
+  deletions: 0,
+  createdAt: "2026-10-01T00:00:00Z",
+  updatedAt: `2026-10-${String(30 - number).padStart(2, "0")}T00:00:00Z`,
+  observedAt: 1,
+  viewerReviewRequested: false,
+  labels: [],
+});
+const curA = { "github.com bad/repo": "cursor-a" };
+const curB = { "github.com bad/repo": "cursor-b" };
+const badErr = { projectId: ProjectId.make("bad"), projectTitle: "Bad", message: "bad failed." };
+const sentCursors = (onList: ReturnType<typeof vi.fn<ListOverride>>) => [
+  ...new Set(onList.mock.calls.map(([input]) => JSON.stringify(input.cursors))),
+];
+
+function setup(ids: readonly string[], onList: ListOverride | null = null) {
   mocks.failPage = false;
+  mocks.onList = onList;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const registry = AtomRegistry.make();
   const targets = ids.map((id) => ({
@@ -96,6 +138,7 @@ function setup(ids: readonly string[]) {
     );
   });
   return {
+    refreshHead: () => registry.refresh(composerPullRequests.list(targets[0]!)),
     get latest() {
       return latest;
     },
@@ -135,4 +178,51 @@ it("keeps load-more failures retryable", async () => {
   expect(probe.latest.loadMoreError).toBeNull();
   expect(probe.latest.hasMore).toBe(false);
   expect(probe.latest.continued).toBe(true);
+});
+
+it("keeps healthy rows and advances cursors when another repository fails during load more", async () => {
+  let retry = false;
+  const onList = vi.fn<ListOverride>((input) =>
+    !input.cursors
+      ? { entries: [entry(1)], nextCursors: { "github.com ok/repo": "cursor-a", ...curB } }
+      : retry
+        ? { entries: [entry(3, "bad/repo")] }
+        : { entries: [entry(2)], nextCursors: curB, errors: [badErr] },
+  );
+  using probe = setup(["healthy"], onList);
+  await act(async () => probe.latest.onRefresh());
+  await act(async () => probe.latest.loadMore());
+  expect(probe.latest.entries.map((row) => row.number)).toEqual([1, 2]);
+  expect(probe.latest.loadMoreError).toBe(badErr.message);
+  onList.mockClear();
+  retry = true;
+  await act(async () => probe.latest.loadMore(true));
+  expect(sentCursors(onList)).toEqual([JSON.stringify(curB)]);
+  expect(probe.latest.entries.map((row) => row.number)).toEqual([1, 2, 3]);
+  expect(probe.latest.loadMoreError).toBeNull();
+});
+
+it("ignores a zero-progress repository error even after an in-flight head refresh", async () => {
+  let head: Partial<PullRequestListResult> = { entries: [entry(1)], nextCursors: curA };
+  const pending = Promise.withResolvers<Partial<PullRequestListResult>>();
+  const onList = vi.fn<ListOverride>((input) =>
+    !input.cursors
+      ? head
+      : input.cursors["github.com bad/repo"] === "cursor-a"
+        ? pending.promise
+        : { entries: [entry(10, "bad/repo")] },
+  );
+  using probe = setup(["healthy"], onList);
+  await act(async () => probe.latest.onRefresh());
+  act(() => probe.latest.loadMore());
+  head = { entries: [entry(9)], nextCursors: curB };
+  await act(async () => probe.refreshHead());
+  await act(async () => pending.resolve({ nextCursors: curA, errors: [badErr] }));
+  expect(probe.latest.loadMoreError).toBe(badErr.message);
+  expect(probe.latest.continued).toBe(false);
+  expect(probe.latest.entries.map((row) => row.number)).toEqual([9]);
+  onList.mockClear();
+  await act(async () => probe.latest.loadMore(true));
+  expect(sentCursors(onList)).toEqual([JSON.stringify(curB)]);
+  expect(probe.latest.entries.map((row) => row.number)).toEqual([9, 10]);
 });

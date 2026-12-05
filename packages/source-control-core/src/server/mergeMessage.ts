@@ -8,6 +8,9 @@ const AGENT_EMAILS = new Set([
   "noreply@github.com",
 ]);
 
+// GitHub writes Copilot's trailer with its bot account's numbered noreply address.
+const COPILOT_BOT_EMAIL = /^\d+\+copilot@users\.noreply\.github\.com$/;
+
 const GENERATED_BY_AGENT =
   /^(?:🤖\s*)?generated (?:with|by)\s+(?:claude(?: code)?|codex|cursor|github copilot|copilot|opencode|grok|antigravity)[.!]?$/i;
 
@@ -19,6 +22,7 @@ function isAgentAuthor(text: string): boolean {
   const emailStart = text.lastIndexOf("<");
   if (emailStart < prefix[0].length) return false;
   const email = text.slice(emailStart + 1, -1).toLowerCase();
+  if (COPILOT_BOT_EMAIL.test(email)) return true;
   if (!AGENT_EMAILS.has(email)) return false;
   // GitHub's generic noreply address is also used by people; require Copilot's name.
   return (
@@ -30,10 +34,10 @@ function isAgentAuthor(text: string): boolean {
 export function removeAgentCredits(message: string): string {
   let fence: string | undefined;
   let removed = false;
-  const newline = message.includes("\r\n") ? "\r\n" : "\n";
-  const lines = message.split(/\r?\n/).filter((line) => {
+  const lines = message.split(/(?<=\n)/).filter((rawLine) => {
+    const line = rawLine.replace(/\r?\n$/, "");
     if (/^(?: {4}|\t)/.test(line)) return true;
-    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const delimiter = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/.exec(line);
     const marker = delimiter?.[1];
     const remainder = delimiter?.[2] ?? "";
     if (marker !== undefined) {
@@ -61,8 +65,8 @@ export function removeAgentCredits(message: string): string {
     return false;
   });
   if (!removed) return message;
-  while (lines.length > 1 && /^[ \t]*$/.test(lines.at(-1)!)) {
+  while (lines.length > 1 && /^[ \t]*\r?\n?$/.test(lines.at(-1)!)) {
     lines.pop();
   }
-  return lines.join(newline);
+  return lines.join("").replace(/\r?\n$/, "");
 }

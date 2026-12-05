@@ -1,7 +1,7 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { TextInputWrapper } from "expo-paste-input";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, View, useWindowDimensions } from "react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -21,7 +21,7 @@ import { setPendingConnectionError } from "../../state/use-remote-environment-re
 import { appendReviewCommentToDraft } from "../../state/use-thread-composer-state";
 import {
   clearReviewCommentTarget,
-  formatReviewCommentContext,
+  reviewCommentComposerDraft,
   getReviewUnifiedLineNumber,
   getSelectedReviewCommentLines,
   useReviewCommentTarget,
@@ -30,9 +30,10 @@ import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCo
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { changeTone, DiffTokenText, ReviewChangeBar } from "./reviewDiffRendering";
 import { highlightReviewSelectedLines } from "./highlightReviewSelectedLines";
+import type { ReviewRenderableLineRow } from "./reviewModel";
 
 const REVIEW_COMMENT_PREVIEW_MAX_LINES = 5;
-const NO_LINES: ReturnType<typeof getSelectedReviewCommentLines> = [];
+const NO_LINES: ReadonlyArray<ReviewRenderableLineRow> = [];
 const NO_HIGHLIGHTS: ReturnType<typeof highlightReviewSelectedLines> = {};
 
 type ReviewCommentComposerSheetProps = StaticScreenProps<{
@@ -98,13 +99,17 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   const selectionLabel =
     selectedLines.length === 1
       ? firstNumber !== null
-        ? gt("Line {line}", { line: firstNumber })
-        : gt("File comment")
+        ? gt`Line ${{ line: firstNumber }}`
+        : gt`File comment`
       : firstNumber !== null && lastNumber !== null && firstNumber < lastNumber
-        ? gt("Lines {first}-{last}", { first: firstNumber, last: lastNumber })
-        : gt("{count, plural, one {{count} lines selected} other {{count} lines selected}}", {
-            count: selectedLines.length,
-          });
+        ? gt`Lines ${{ first: firstNumber }}-${{ last: lastNumber }}`
+        : gt`${plural(
+            { count: selectedLines.length },
+            {
+              one: part`${{ count: selectedLines.length }} lines selected`,
+              other: part`${{ count: selectedLines.length }} lines selected`,
+            },
+          )}`;
   const previewHeight = Math.max(
     Math.min(selectedLines.length, REVIEW_COMMENT_PREVIEW_MAX_LINES) * codeSurface.rowHeight,
     codeSurface.rowHeight,
@@ -126,7 +131,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
       if (result === null) return;
       appendImages(result.attachments);
       if (result.error && isMountedRef.current) {
-        Dialog.alert(gt("Could not paste image"), result.error);
+        Dialog.alert(gt`Could not paste image`, result.error);
       }
     })();
   });
@@ -147,7 +152,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     appendReviewCommentToDraft({
       environmentId,
       threadId,
-      text: formatReviewCommentContext(target, commentText),
+      draft: reviewCommentComposerDraft(target, commentText),
       attachments: attachmentsRef.current,
     });
     scheduleUnusedComposerAttachmentCleanup(attachmentsRef.current);
@@ -157,21 +162,21 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
 
   return (
     <View className="flex-1 bg-sheet">
-      <SheetHeader title={gt("Add Comment")} onClose={dismissComposer} />
+      <SheetHeader title={gt`Add Comment`} onClose={dismissComposer} />
       <KeyboardSheetBody
         toolbar={
           target ? (
             <>
               <ControlPill
-                accessibilityLabel={gt("Add image")}
+                accessibilityLabel={gt`Add image`}
                 icon="plus"
                 onPress={() => void handlePickImages()}
               />
               <View className="flex-1" />
               <ControlPill
-                accessibilityLabel={gt("Comment", { $context: "verb, submit button" })}
+                accessibilityLabel={gt({ context: "verb, submit button" })`Comment`}
                 icon="arrow.up"
-                label={gt("Comment", { $context: "verb, submit button" })}
+                label={gt({ context: "verb, submit button" })`Comment`}
                 variant="primary"
                 disabled={!canSubmit}
                 onPress={handleSubmit}
@@ -263,7 +268,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
                       autoFocus
                       multiline
                       scrollEnabled
-                      placeholder={gt("Leave a comment...")}
+                      placeholder={gt`Leave a comment...`}
                       textAlignVertical="top"
                       value={commentText}
                       onChangeText={setCommentText}

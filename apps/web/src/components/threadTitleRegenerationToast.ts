@@ -5,7 +5,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m } from "../i18n/messages";
 import { stackedThreadToast } from "./ui/toast";
@@ -39,13 +39,13 @@ export function titleRegenerationToast(results: ReadonlyArray<TitleRegenerationR
         results.length === 1
           ? m(msg("Failed to regenerate thread title"))
           : m(
-              msg(
-                "{total, plural, one {Failed to regenerate {failed} of {total} thread titles} other {Failed to regenerate {failed} of {total} thread titles}}",
+              msg`${plural(
+                { total: results.length },
                 {
-                  failed: failures.length,
-                  total: results.length,
+                  one: part`Failed to regenerate ${{ failed: failures.length }} of ${{ total: results.length }} thread titles`,
+                  other: part`Failed to regenerate ${{ failed: failures.length }} of ${{ total: results.length }} thread titles`,
                 },
-              ),
+              )}`,
             ),
       description: failures[0],
     });
@@ -65,10 +65,13 @@ export function titleRegenerationToast(results: ReadonlyArray<TitleRegenerationR
       kept === results.length
         ? m(msg("Titles kept"))
         : m(
-            msg(
-              "{total, plural, one {Kept {kept} of {total} titles} other {Kept {kept} of {total} titles}}",
-              { kept, total: results.length },
-            ),
+            msg`${plural(
+              { total: results.length },
+              {
+                one: part`Kept ${{ kept }} of ${{ total: results.length }} titles`,
+                other: part`Kept ${{ kept }} of ${{ total: results.length }} titles`,
+              },
+            )}`,
           ),
     description:
       kept === results.length

@@ -7,10 +7,19 @@ function collectUiRuntimeGarbage() {
   if (typeof gc === "function") gc();
 }
 
-/** iOS memory warnings collect only RN's heap; collect worklets too to release shadow nodes and serializables. */
+/**
+ * iOS memory warnings collect only RN's heap; collect worklets too to release shadow nodes and
+ * serializables. Android sends JS no memory warning, and the idle worklet runtime allocates too
+ * little to collect on its own, so leaving the app collects it as well.
+ */
 export function installUiRuntimeMemoryWarningGc(): () => void {
-  const subscription = AppState.addEventListener("memoryWarning", () => {
-    scheduleOnUI(collectUiRuntimeGarbage);
+  const collect = () => scheduleOnUI(collectUiRuntimeGarbage);
+  const warning = AppState.addEventListener("memoryWarning", collect);
+  const leave = AppState.addEventListener("change", (state) => {
+    if (state === "background") collect();
   });
-  return () => subscription.remove();
+  return () => {
+    warning.remove();
+    leave.remove();
+  };
 }

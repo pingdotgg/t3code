@@ -2,6 +2,7 @@ import { act, useEffect, useState, type ComponentType, type ReactNode } from "re
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import {
+  AssetSourceControlMediaUrlValidationError,
   AssetWorkspaceAssetNotFoundError,
   AuthFilesystemReadScope,
   EnvironmentId,
@@ -49,7 +50,7 @@ vi.mock("../PdfPreview", () => ({ PdfPreview: () => null }));
 vi.mock("../MediaPreviewHeader", () => ({
   MediaPreviewHeader: ({ media }: { media: ReturnType<typeof useMediaActions> }) =>
     media.actions
-      .filter(({ id }) => id === "save" || id === "save-image")
+      .filter(({ id }) => id === "save" || id === "save-to-library")
       .map(({ id, disabled, run, title }) => (
         <button
           key={id}
@@ -226,12 +227,12 @@ it("hands the previous Android gallery image to the photo library after a swipe"
   harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) => resource.url);
   const pending = Promise.withResolvers<AttachmentPreviewFile>();
   harness.download.mockReset().mockReturnValueOnce(pending.promise);
-  const saveImageToLibrary = vi.fn().mockRejectedValue(new Error("Library full"));
-  vi.mocked(requireNativeModule).mockReturnValueOnce({ saveImageToLibrary });
+  const saveToMediaLibrary = vi.fn().mockRejectedValue(new Error("Library full"));
+  vi.mocked(requireNativeModule).mockReturnValueOnce({ saveToMediaLibrary });
   await using preview = await openGallery(first, [first, second], false);
 
   await act(async () =>
-    preview.container.querySelector<HTMLButtonElement>("[data-action=save-image]")!.click(),
+    preview.container.querySelector<HTMLButtonElement>("[data-action=save-to-library]")!.click(),
   );
   expect(harness.download).toHaveBeenCalledWith(
     expect.objectContaining({ url: "https://assets.test/first.png" }),
@@ -245,7 +246,7 @@ it("hands the previous Android gallery image to the photo library after a swipe"
   const uri = "file:///cache/first.png";
   await act(async () => pending.resolve({ uri, share: vi.fn(), dispose: vi.fn() }));
 
-  expect(saveImageToLibrary).toHaveBeenCalledWith(uri, "image/png", "first.png");
+  expect(saveToMediaLibrary).toHaveBeenCalledWith(uri, "image/png", "first.png");
   expect(harness.alert).toHaveBeenCalledWith("Could not save image", "Library full");
 });
 
@@ -330,6 +331,33 @@ it("closes the preview when the selected image cannot be resolved", async () => 
 
   expect(preview.onRequestClose).toHaveBeenCalledOnce();
   expect(harness.alert).toHaveBeenCalledOnce();
+});
+
+const previewSvgXml =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="100%"><title>café ☕</title></svg>';
+const previewSvgBase64 = Buffer.from(previewSvgXml).toString("base64");
+it.each([
+  `DATA:IMAGE/SVG+XML;BASE64,${previewSvgBase64}#demo`,
+  `data:IMAGE/SVG+XML;charset=utf-8,${encodeURIComponent(previewSvgXml)}`,
+])("passes a canonical inline SVG data URL to the Android viewer: %s", async (uri) => {
+  const selected = { kind: "image", uri } as const;
+  await using preview = await openGallery(selected, [selected], false);
+
+  expect(preview.onRequestClose).not.toHaveBeenCalled();
+  expect(harness.previews.at(-1)).toMatchObject({
+    kind: "image",
+    images: [{ uri: `data:image/svg+xml;base64,${previewSvgBase64}` }],
+  });
+});
+
+it("loads host media directly when the server cannot fetch that host", async () => {
+  const url = "https://source.tanstack.com/acme/app/assets/shot.png";
+  harness.refreshAssetUrl.mockRejectedValue(new AssetSourceControlMediaUrlValidationError({}));
+  const selected = image(url);
+  await using preview = await openGallery(selected, [selected], false);
+
+  expect(preview.onRequestClose).not.toHaveBeenCalled();
+  expect(harness.previews.at(-1)).toMatchObject({ kind: "image", images: [{ uri: url }] });
 });
 
 it("names the checked path when the server cannot find the file", async () => {

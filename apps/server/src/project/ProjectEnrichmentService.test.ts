@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -76,6 +77,46 @@ it.effect("publishes repository completion while favicon enrichment is still pen
       assert.equal(change.enrichment.repositoryIdentity?.canonicalKey, "example.test/v1/completed");
       assert.isNull(change.enrichment.faviconPath);
     }).pipe(Effect.provide(layer(layerMetadata)));
+  }),
+);
+
+it.effect("resolves each root in its own trace, not the trace that built the service", () =>
+  Effect.gen(function* () {
+    const traceIds = yield* Queue.unbounded<string>();
+    const owner = yield* Effect.makeSpan("owner");
+    const layerMetadata = Layer.merge(
+      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        resolve: (workspaceRoot) =>
+          Effect.currentSpan.pipe(
+            Effect.orDie,
+            Effect.flatMap((span) => Queue.offer(traceIds, span.traceId)),
+            Effect.as(identity(workspaceRoot)),
+          ),
+      }),
+      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+        invalidate: () => Effect.void,
+        resolvePath: () => Effect.succeed(null),
+      }),
+    );
+
+    yield* Effect.gen(function* () {
+      const service = yield* ProjectEnrichment.ProjectEnrichmentService;
+      yield* service.request("/first");
+      const first = yield* Queue.take(traceIds);
+      yield* service.request("/second");
+      const second = yield* Queue.take(traceIds);
+
+      assert.notEqual(first, owner.traceId);
+      assert.notEqual(second, owner.traceId);
+      assert.notEqual(first, second);
+    }).pipe(
+      Effect.provide(
+        Layer.effect(
+          ProjectEnrichment.ProjectEnrichmentService,
+          ProjectEnrichment.make().pipe(Effect.withParentSpan(owner)),
+        ).pipe(Layer.provide(layerMetadata)),
+      ),
+    );
   }),
 );
 

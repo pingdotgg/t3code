@@ -62,12 +62,6 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
-vi.mock("gt-react-native", () => ({
-  msg: (text: string) => text,
-  T: ({ children }: { children?: ReactNode }) => <>{children}</>,
-  useGT: () => (text: string) => text,
-  useMessages: () => (text: string) => text,
-}));
 vi.mock("@react-navigation/native", () => ({
   StackActions: { push: (name: string) => ({ type: "PUSH", name }) },
   useFocusEffect: (effect: () => () => void) => React.useEffect(effect, [effect]),

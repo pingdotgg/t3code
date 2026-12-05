@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as MobileDatabase from "../persistence/mobile-database";
+import { setListScrolling } from "../lib/list-scroll-activity";
 import { make } from "./environment-cache-store";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
@@ -687,6 +688,43 @@ describe("mobile SQLite environment cache store", () => {
       yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithManyItems(2, "x".repeat(200_000)));
       expect(memory.values.has(id)).toBe(false);
       expect(memory.removed).toEqual([id]);
+    }),
+  );
+
+  it.effect("defers cache writes while a list is scrolling and flushes once idle", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const scrollOwner = {};
+      setListScrolling(true, scrollOwner);
+      try {
+        const shellSave = yield* store
+          .saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const olderThreadSave = yield* store
+          .saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 1 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const newerThreadSave = yield* store
+          .saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 2 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+
+        yield* Effect.yieldNow;
+        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(false);
+        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))).toBe(false);
+
+        setListScrolling(false, scrollOwner);
+        yield* Fiber.join(shellSave);
+        yield* Fiber.join(olderThreadSave);
+        yield* Fiber.join(newerThreadSave);
+
+        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(true);
+        const kept = yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID);
+        expect(Option.getOrThrow(kept).snapshotSequence).toBe(2);
+      } finally {
+        setListScrolling(false, scrollOwner);
+      }
     }),
   );
 

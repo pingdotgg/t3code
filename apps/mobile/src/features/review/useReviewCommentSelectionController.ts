@@ -76,16 +76,16 @@ export function useReviewCommentSelectionController(input: {
 
   const selectionAction = hasRangeTarget
     ? {
-        title: gt("Comment on {range}", {
+        title: gt`Comment on ${{
           range: reviewCommentRangeText(
             formatReviewSelectedRangeLabel(activeCommentTarget),
             messages,
           ),
-        }),
+        }}`,
         onOpenComment: openReviewCommentSheet,
       }
     : pendingRange
-      ? { title: gt("Select range end"), onOpenComment: null }
+      ? { title: gt`Select range end`, onOpenComment: null }
       : null;
 
   const onPressLine = (

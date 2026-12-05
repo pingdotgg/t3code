@@ -1,6 +1,6 @@
 import { Editor, Node, type Extensions, type JSONContent } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
-import { TextSelection } from "@tiptap/pm/state";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { expect, it, vi } from "vite-plus/test";
 
 import { serializeEditorDoc } from "../composer-rich-text-doc";
@@ -49,7 +49,7 @@ it.each([
     editor.view.dispatch(
       editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 8, 8 + selected.length)),
     );
-    const insertion = captureComposerAttachmentInsertion(editor);
+    const insertion = captureComposerAttachmentInsertion(editor, () => "draft");
     if (insertedBefore) editor.view.dispatch(editor.state.tr.insertText(insertedBefore, 1));
     editor.view.dispatch(editor.state.tr.insertText("yaz"));
     expect(insertion.insert([image])).toBe(true);
@@ -86,7 +86,7 @@ it("maps source-marker rewrites before the paste point when the caret enters sty
   try {
     using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
-    const insertion = captureComposerAttachmentInsertion(editor);
+    const insertion = captureComposerAttachmentInsertion(editor, () => "draft");
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 3)));
     expect(editor.state.doc.textContent).toContain("**bold**");
     expect(insertion.insert([image])).toBe(true);
@@ -106,7 +106,7 @@ it("gives up the paste point when the prompt is replaced wholesale", () => {
   try {
     using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 7)));
-    const insertion = captureComposerAttachmentInsertion(editor);
+    const insertion = captureComposerAttachmentInsertion(editor, () => "draft");
     editor.commands.setContent(
       {
         type: "doc",
@@ -131,7 +131,7 @@ it("keeps a pending image reference as text inside a code block", () => {
   try {
     using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
-    const insertion = captureComposerAttachmentInsertion(editor);
+    const insertion = captureComposerAttachmentInsertion(editor, () => "draft");
     editor.view.dispatch(editor.state.tr.insertText("yaz"));
     expect(insertion.insert([image])).toBe(true);
     editor.view.dispatch(editor.state.tr.insertText("maya"));
@@ -163,8 +163,8 @@ it.each([
       );
       const firstImage = { ...image, contextId: "image_first", label: "first.png" };
       const secondImage = { ...image, contextId: "image_second", label: "second.png" };
-      const first = captureComposerAttachmentInsertion(editor);
-      const second = captureComposerAttachmentInsertion(editor);
+      const first = captureComposerAttachmentInsertion(editor, () => "draft");
+      const second = captureComposerAttachmentInsertion(editor, () => "draft");
       if (finishesFirst === "second") expect(second.insert([secondImage])).toBe(true);
       expect(first.insert([firstImage])).toBe(true);
       if (finishesFirst === "first") expect(second.insert([secondImage])).toBe(true);
@@ -177,3 +177,56 @@ it.each([
     }
   },
 );
+
+const pasted = `Compare ${formatInlineContextReference(image)} screenshots`;
+const atReference = { type: "composer-context-reference", attrs: { source: "@src/a.ts" } };
+
+it.each([
+  { name: "keeps the paste point across another draft's edits", expected: pasted },
+  {
+    name: "gives up the paste point when the draft returns changed",
+    returnsTo: [{ type: "text", text: "Compare screenshots later" }],
+    expected: "Compare screenshots later",
+  },
+  {
+    name: "keeps the paste point when the draft returns with a reference chip",
+    before: "@src/a.ts ",
+    returnsTo: [atReference, { type: "text", text: " Compare screenshots" }],
+    expected: `@src/a.ts ${pasted}`,
+  },
+])("$name", ({ before = "", returnsTo, expected }) => {
+  const paragraph = (content: JSONContent[]) => ({
+    type: "doc",
+    content: [{ type: "paragraph", content }],
+  });
+  const original = [{ type: "text", text: `${before}Compare screenshots` }];
+  const editor = createEditor(paragraph(original));
+  let draftKey = "first";
+  const swapDraft = (key: string, content: JSONContent[]) => {
+    draftKey = key;
+    editor.view.updateState(
+      EditorState.create({
+        doc: editor.schema.nodeFromJSON(paragraph(content)),
+        plugins: editor.state.plugins,
+      }),
+    );
+  };
+  try {
+    using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+    editor.view.dispatch(
+      editor.state.tr.setSelection(
+        TextSelection.create(editor.state.doc, before.length + "Compare".length + 1),
+      ),
+    );
+    const insertion = captureComposerAttachmentInsertion(editor, () => draftKey);
+    swapDraft("second", []);
+    editor.view.dispatch(editor.state.tr.insertText("Note", 1));
+    swapDraft("first", returnsTo ?? original);
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
+
+    expect(insertion.insert([image])).toBe(expected.includes(image.contextId));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
+  } finally {
+    editor.destroy();
+  }
+});

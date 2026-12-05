@@ -18,6 +18,7 @@ import {
   computeLatestLocalTurnOrdinal,
   decodeThreadHistoryCursor,
   encodeThreadHistoryCursor,
+  OLDER_THREAD_HISTORY_PAGE_POLICY,
   projectedRowBoundedSnapshotEncodedBytes,
   projectedRowEncodedBytes,
   selectHistoryPageFromCursor,
@@ -66,6 +67,28 @@ function makeRow(
     },
   };
 }
+
+it("reads before a rolled-back history anchor even after new rows occupy its old position", () => {
+  const beforeRollback = Array.from({ length: 974 }, (_, index) => makeRow(index));
+  const initial = selectRecentTimelineWindow({ items: beforeRollback, snapshotSequence: 1 });
+  expect(initial.items[0]?.item.ordinal).toBe(900);
+  const afterRollback = [
+    ...beforeRollback.slice(0, 299),
+    ...Array.from({ length: 900 }, (_, index) => makeRow(1200 + index)),
+  ].map((row, position) => ({ ...row, position }));
+
+  const older = selectHistoryPageFromCursor({
+    items: afterRollback,
+    cursor: initial.nextCursor!,
+    snapshotSequence: 2,
+  });
+  expect(older.items.map((row) => row.item.ordinal)).toEqual(
+    Array.from(
+      { length: OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems },
+      (_, index) => 300 - OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems + index,
+    ),
+  );
+});
 
 function makeTurnStart(
   index: number,
@@ -185,6 +208,15 @@ describe("threadHistoryPaging", () => {
       return { ...row, item: { ...row.item, runId: RUN, runStatus: "completed" } };
     });
     expect(deferWorkHistoryRows(work.slice(0, 150))).toHaveLength(150);
+    // A jump to an entry folds the smaller groups on its way too.
+    const folded = deferWorkHistoryRows(work.slice(0, 2), 1);
+    expect(folded.map((row) => row.item.deferredWork?.itemCount)).toEqual([2]);
+    const target = work[1]!;
+    expect(deferWorkHistoryRows(work.slice(0, 2), 1, target.sourceItemId)).toEqual([
+      ...folded,
+      target,
+    ]);
+    expect(deferWorkHistoryRows(work.slice(0, 1), 1)[0]!.item.deferredWork).toBeUndefined();
     const deferredWork = deferWorkHistoryRows(work)[0]!.item.deferredWork!;
     expect(deferredWork.itemCount).toBe(151);
     expect(decodeThreadHistoryCursor(deferredWork.cursor).p).toBe(151);
@@ -272,7 +304,7 @@ describe("threadHistoryPaging", () => {
     expect(whole.items).toHaveLength(180);
     expect(whole.hasMoreHistory).toBe(false);
 
-    const items = humanTurn(THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 100);
+    const items = humanTurn(OLDER_THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 100);
     const recent = selectRecentTimelineWindow({ items, snapshotSequence: 1 });
     expect(recent.items).toHaveLength(THREAD_HISTORY_PAGE_POLICY.maxItems);
     const loaded = [...recent.items];
@@ -281,10 +313,9 @@ describe("threadHistoryPaging", () => {
       expect(pages).toBeLessThan(items.length);
       const page = selectHistoryPageFromCursor({ items, cursor, snapshotSequence: 1 });
       expect(page.items.length).toBeGreaterThan(0);
-      expect(page.items.length).toBeLessThanOrEqual(
-        page.items[0]?.item.type === "user_message"
-          ? THREAD_HISTORY_PAGE_POLICY.maxTurnItems
-          : THREAD_HISTORY_PAGE_POLICY.maxItems,
+      expect(page.items.length).toBeLessThanOrEqual(OLDER_THREAD_HISTORY_PAGE_POLICY.maxTurnItems);
+      expect(page.hasEarlierUserMessage).toBe(
+        page.items[0]?.item.type === "user_message" ? undefined : true,
       );
       loaded.unshift(...page.items);
       cursor = page.nextCursor;
@@ -612,6 +643,30 @@ describe("threadHistoryPaging", () => {
       work.slice(0, 75).map((row) => row.sourceItemId),
     );
     expect(deferred.nextCursor).toBeNull();
+  });
+
+  it("reaches a jump target far back in one page that stops at its turn", () => {
+    // 200 user turns of 10 rows; the cursor sits at the newest row.
+    const items = Array.from({ length: 2000 }, (_, index) =>
+      index % 10 === 0 ? makeTurnStart(index, "user") : makeRow(index),
+    );
+    const newest = items.at(-1)!;
+    const cursor = encodeThreadHistoryCursor({
+      snapshotSequence: 1,
+      sourceThreadId: THREAD,
+      sourceItemId: newest.sourceItemId,
+      position: newest.position,
+    });
+    const target = items[505]!;
+    const page = selectHistoryPageFromCursor({
+      items,
+      cursor,
+      snapshotSequence: 1,
+      throughEntryId: target.item.id,
+    });
+    expect(page.items[0]!.sourceItemId).toBe(items[500]!.sourceItemId);
+    expect(page.items).toHaveLength(1499);
+    expect(page.hasMoreHistory).toBe(true);
   });
 
   it("keeps cursor resolution stable when newer items append", () => {
@@ -1018,5 +1073,92 @@ describe("threadHistoryPaging", () => {
       markdown: "",
       detailInTurnItem: true,
     });
+  });
+
+  it("flags hasEarlierUserMessage across notifications and agent turns until a human user message arrives", () => {
+    const notification = (index: number) =>
+      ({
+        ...makeRow(index),
+        item: {
+          ...makeRow(index).item,
+          type: "notification",
+          source: { kind: "monitor" },
+          outcome: "completed",
+          summary: `Notice ${index}`,
+        },
+      }) as OrchestrationV2ProjectedTurnItem;
+    const steer = (index: number) =>
+      ({
+        ...makeTurnStart(index, "user"),
+        item: { ...makeTurnStart(index, "user").item, inputIntent: "steer" },
+      }) as OrchestrationV2ProjectedTurnItem;
+
+    // Human turn -> work -> steer -> notifications + agent turns -> tail (exceeds maxTurnItems + cold open).
+    const longHumanItems = [
+      makeTurnStart(0, "user"),
+      ...Array.from({ length: 1_200 }, (_, index) =>
+        index === 400
+          ? steer(index + 1)
+          : index % 50 === 0
+            ? makeTurnStart(index + 1, "agent")
+            : index % 25 === 0
+              ? notification(index + 1)
+              : makeRow(index + 1),
+      ),
+    ];
+    const recent = selectRecentTimelineWindow({ items: longHumanItems, snapshotSequence: 1 });
+    const page1 = selectHistoryPageFromCursor({
+      items: longHumanItems,
+      cursor: recent.nextCursor!,
+      snapshotSequence: 1,
+    });
+    expect(page1.items).toHaveLength(OLDER_THREAD_HISTORY_PAGE_POLICY.maxTurnItems);
+    expect(page1.hasEarlierUserMessage).toBe(true);
+
+    const page2 = selectHistoryPageFromCursor({
+      items: longHumanItems,
+      cursor: page1.nextCursor!,
+      snapshotSequence: 1,
+    });
+    expect(page2.items[0]?.sourceItemId).toBe("item-0");
+    expect(page2.hasEarlierUserMessage).toBeUndefined();
+    expect(page2.hasMoreHistory).toBe(false);
+
+    // Pure agent-only thread never sets hasEarlierUserMessage and pages by 2x maxItems (150).
+    const agentOnly = Array.from({ length: 400 }, (_, index) =>
+      index % 40 === 0 ? makeTurnStart(index, "agent") : makeRow(index),
+    );
+    const agentRecent = selectRecentTimelineWindow({ items: agentOnly, snapshotSequence: 1 });
+    const agentPage = selectHistoryPageFromCursor({
+      items: agentOnly,
+      cursor: agentRecent.nextCursor!,
+      snapshotSequence: 1,
+    });
+    expect(agentPage.items).toHaveLength(OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems);
+    expect(agentPage.hasEarlierUserMessage).toBeUndefined();
+
+    // Agent-started thread with a lone human steer flags hasEarlierUserMessage until the steer loads, then stops.
+    const agentWithSteer = [
+      makeTurnStart(0, "agent"),
+      ...Array.from({ length: 30 }, (_, index) => makeRow(index + 1)),
+      steer(31),
+      ...Array.from({ length: 250 }, (_, index) =>
+        index % 20 === 0 ? notification(index + 32) : makeRow(index + 32),
+      ),
+    ];
+    const steerRecent = selectRecentTimelineWindow({ items: agentWithSteer, snapshotSequence: 1 });
+    const steerPage1 = selectHistoryPageFromCursor({
+      items: agentWithSteer,
+      cursor: steerRecent.nextCursor!,
+      snapshotSequence: 1,
+    });
+    expect(steerPage1.hasEarlierUserMessage).toBe(true);
+    const steerPage2 = selectHistoryPageFromCursor({
+      items: agentWithSteer,
+      cursor: steerPage1.nextCursor!,
+      snapshotSequence: 1,
+    });
+    expect(steerPage2.items.some((row) => row.sourceItemId === "item-31")).toBe(true);
+    expect(steerPage2.hasEarlierUserMessage).toBeUndefined();
   });
 });

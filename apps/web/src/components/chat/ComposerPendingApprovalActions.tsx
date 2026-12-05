@@ -6,13 +6,13 @@ import {
 import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";
-import { Button, InlineButton } from "../ui/button";
+import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import type { Unresolved } from "~/i18n/messages";
 
 interface ComposerPendingApprovalActionsProps {
-  presentation?: "composer" | "inline";
   requestId: RuntimeRequestId;
   isResponding: boolean;
   canRespond: boolean;
@@ -27,32 +27,33 @@ interface ComposerPendingApprovalActionsProps {
 const DEFAULT_APPROVAL_OPTIONS = [
   {
     decision: "cancel",
-    label: msg("Cancel", { $context: "verb, response to an approval request" }),
+    label: msg({ context: "verb, response to an approval request" })`Cancel`,
   },
   {
     decision: "decline",
-    label: msg("Decline", { $context: "verb, response to an approval request" }),
+    label: msg({ context: "verb, response to an approval request" })`Decline`,
   },
   { decision: "acceptForSession", label: msg("Always allow this session") },
   {
     decision: "accept",
-    label: msg("Approve", { $context: "verb, response to an approval request" }),
+    label: msg({ context: "verb, response to an approval request" })`Approve`,
   },
-] satisfies ReadonlyArray<ProviderApprovalOption>;
+] satisfies ReadonlyArray<Unresolved<ProviderApprovalOption>>;
 
 export const ComposerPendingApprovalActions = memo(function ComposerPendingApprovalActions({
-  presentation = "composer",
   requestId,
   isResponding,
   canRespond,
   disabled = false,
-  options = DEFAULT_APPROVAL_OPTIONS,
+  options: providerOptions,
   onRespondToApproval,
 }: ComposerPendingApprovalActionsProps) {
   const gt = useGT();
   const m = useMessages();
   // Provider options carry server-authored labels; only the built-in defaults are translated.
-  const optionLabel = (label: string) => (options === DEFAULT_APPROVAL_OPTIONS ? m(label) : label);
+  const options: ReadonlyArray<ProviderApprovalOption> =
+    providerOptions ??
+    DEFAULT_APPROVAL_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const primaryOptions = options.filter(
     (option) => option.decision === "decline" || option.decision === "accept",
   );
@@ -75,30 +76,19 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
         const content = (
           <>
             {option.warning ? <TriangleAlertIcon className="size-3 shrink-0" /> : null}
-            <span className={presentation === "inline" ? "whitespace-normal" : "max-w-40 truncate"}>
-              {optionLabel(option.label)}
-            </span>
+            <span>{option.label}</span>
           </>
         );
-        const button =
-          presentation === "inline" ? (
-            <InlineButton
-              key={option.decision}
-              {...buttonProps}
-              tone={option.decision === "accept" ? "default" : "muted"}
-            >
-              {content}
-            </InlineButton>
-          ) : (
-            <Button
-              key={option.decision}
-              {...buttonProps}
-              size="xs"
-              variant={option.decision === "accept" ? "default" : "outline"}
-            >
-              {content}
-            </Button>
-          );
+        const button = (
+          <Button
+            key={option.decision}
+            {...buttonProps}
+            size="sm-multiline"
+            variant={option.decision === "accept" ? "default" : "outline"}
+          >
+            {content}
+          </Button>
+        );
         return option.warning ? (
           <SharedTooltipTrigger key={option.decision} render={button} label={option.warning} />
         ) : (
@@ -110,18 +100,10 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           <MenuTrigger
             disabled={disabled || isResponding || !canRespond}
             render={
-              presentation === "inline" ? (
-                <InlineButton tone="muted" aria-label={gt("More approval options")} />
-              ) : (
-                <Button size="icon-xs" variant="outline" aria-label={gt("More approval options")} />
-              )
+              <Button size="icon-sm" variant="outline" aria-label={gt`More approval options`} />
             }
           >
-            {presentation === "inline" ? (
-              gt("More", { $context: "button that opens more approval options" })
-            ) : (
-              <EllipsisIcon />
-            )}
+            <EllipsisIcon />
           </MenuTrigger>
           <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
             {moreOptions.map((option) => {
@@ -136,9 +118,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
                   }}
                 >
                   {option.warning ? <TriangleAlertIcon className="size-3 text-warning" /> : null}
-                  <span className="min-w-0 whitespace-normal wrap-break-word">
-                    {optionLabel(option.label)}
-                  </span>
+                  <span className="min-w-0 whitespace-normal wrap-break-word">{option.label}</span>
                 </MenuItem>
               );
               return option.warning ? (

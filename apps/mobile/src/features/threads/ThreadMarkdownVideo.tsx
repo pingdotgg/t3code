@@ -51,7 +51,7 @@ export function ThreadMarkdownVideo(props: {
       unavailable={"resource" in source && asset._tag === "Failure"}
       unavailableDetail={
         asset._tag === "Failure" && asset.reason === "missing-file-access"
-          ? gt("This connection cannot read host files. Pair again with a new link to view it.")
+          ? gt`This connection cannot read host files. Pair again with a new link to view it.`
           : undefined
       }
       actionsSource={source.actionsSource}

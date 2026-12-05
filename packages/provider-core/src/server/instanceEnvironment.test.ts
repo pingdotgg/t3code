@@ -59,31 +59,32 @@ describe("mergeProviderInstanceEnvironment", () => {
     }),
   );
 
-  it.effect("overrides inherited environment values and preserves empty strings", () =>
-    Effect.gen(function* () {
-      expect(
-        yield* mergeProviderInstanceEnvironment(
-          [
-            { name: "OPENROUTER_API_KEY", value: "sk-or-test", sensitive: true },
-            { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
-            {
-              name: "OPENAI_API_KEY",
-              value: {
-                provider: SecretProviderId.make("personal"),
-                reference: "op://Private/OpenAI/credential",
+  it.effect(
+    "overrides inherited environment values, preserves empty strings and drops unresolved secrets",
+    () =>
+      Effect.gen(function* () {
+        expect(
+          yield* mergeProviderInstanceEnvironment(
+            [
+              { name: "OPENROUTER_API_KEY", value: "sk-or-test", sensitive: true },
+              { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
+              {
+                name: "OPENAI_API_KEY",
+                value: {
+                  provider: SecretProviderId.make("personal"),
+                  reference: "op://Private/OpenAI/credential",
+                },
+                sensitive: true,
               },
-              sensitive: true,
-            },
-          ],
-          { ANTHROPIC_API_KEY: "inherited", OPENAI_API_KEY: "inherited", PATH: "/bin" },
-        ),
-      ).toMatchObject({
-        OPENROUTER_API_KEY: "sk-or-test",
-        ANTHROPIC_API_KEY: "",
-        OPENAI_API_KEY: "inherited",
-        PATH: "/bin",
-      });
-    }),
+            ],
+            { ANTHROPIC_API_KEY: "inherited", OPENAI_API_KEY: "inherited", PATH: "/bin" },
+          ),
+        ).toEqual({
+          OPENROUTER_API_KEY: "sk-or-test",
+          ANTHROPIC_API_KEY: "",
+          PATH: "/bin",
+        });
+      }),
   );
 
   const appDir = "/tmp/.mount_T3-CodXXXX";

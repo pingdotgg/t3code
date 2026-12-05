@@ -19,6 +19,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -31,6 +32,7 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -284,6 +286,79 @@ function makeRestartAdapter(
       }),
   };
 }
+
+it.live("releases a session that was still opening when its thread was deleted", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("delete-while-connecting");
+    const opening = yield* Deferred.make<ProviderSessionId>();
+    const finishOpening = yield* Deferred.make<void>();
+    const state = yield* Ref.make<RestartAdapterState>({
+      activeTurn: null,
+      opened: [],
+      started: [],
+      closedSessionCount: 0,
+      failedReplacementOpen: false,
+    });
+    const adapter = makeRestartAdapter(state);
+    const registry = ProviderAdapterRegistry.layerSingle({
+      ...adapter,
+      openSession: (input) =>
+        adapter.openSession(input).pipe(
+          Effect.tap(() => Deferred.succeed(opening, input.providerSessionId)),
+          Effect.tap(() => Deferred.await(finishOpening)),
+        ),
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const threadId = ThreadId.make("thread:delete-while-connecting");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:delete-while-connecting:create"),
+        threadId,
+        projectId: ProjectId.make("project:delete-while-connecting"),
+        title: "Delete while connecting",
+        modelSelection: initialSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:delete-while-connecting:send"),
+        threadId,
+        messageId: MessageId.make("message:delete-while-connecting"),
+        text: "Review this worktree",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const draining = yield* worker.drain().pipe(Effect.forkScoped);
+      const sessionId = yield* Deferred.await(opening);
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("command:delete-while-connecting:delete"),
+        threadId,
+      });
+      assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.deletedAt);
+      yield* Deferred.succeed(finishOpening, undefined);
+      yield* Fiber.join(draining);
+      assert.isFalse(yield* sessions.isLive(sessionId));
+      assert.equal((yield* Ref.get(state)).closedSessionCount, 1);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry({ name: "delete-while-connecting" }, registry, {
+          runEffectWorker: false,
+        }),
+      ),
+    );
+  }),
+);
 
 it.live("retries a failed selection restart session open before completing", () =>
   Effect.gen(function* () {

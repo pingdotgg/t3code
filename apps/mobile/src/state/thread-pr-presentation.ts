@@ -17,7 +17,7 @@ import {
   resolveThreadPullRequestBadge,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import { msg } from "gt-react-native";
+import { msg, select, part, plural } from "gt-react-native";
 
 import { m, type MessageResolver } from "../i18n/messages";
 
@@ -66,14 +66,41 @@ export function presentThreadPr(
     changeRequest,
     label: String(pr.number),
     accessibilityLabel: resolve(
-      msg(
-        "{term, select, mr {#{number} merge request {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}} cr {#{number} change request {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}} other {#{number} pull request {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}}}",
+      msg`${select(
+        { term: changeRequestTermKind(changeRequest) },
         {
-          number: String(pr.number),
-          term: changeRequestTermKind(changeRequest),
-          state: prStateKey(isDraft ? "draft" : pr.state),
+          mr: part`#${{ number: String(pr.number) }} merge request ${select(
+            { state: prStateKey(isDraft ? "draft" : pr.state) },
+            {
+              pending: "status pending",
+              draft: "draft",
+              open: "open",
+              merged: "merged",
+              other: "closed",
+            },
+          )}`,
+          cr: part`#${{ number: String(pr.number) }} change request ${select(
+            { state: prStateKey(isDraft ? "draft" : pr.state) },
+            {
+              pending: "status pending",
+              draft: "draft",
+              open: "open",
+              merged: "merged",
+              other: "closed",
+            },
+          )}`,
+          other: part`#${{ number: String(pr.number) }} pull request ${select(
+            { state: prStateKey(isDraft ? "draft" : pr.state) },
+            {
+              pending: "status pending",
+              draft: "draft",
+              open: "open",
+              merged: "merged",
+              other: "closed",
+            },
+          )}`,
         },
-      ),
+      )}`,
     ),
     textClassName: isDraft ? "text-foreground-muted" : PR_STATE_TEXT_CLASS[pr.state],
   };
@@ -118,35 +145,206 @@ export function presentThreadLinkedPullRequests(
     accessibilityLabel:
       badge.kind === "stack"
         ? resolve(
-            msg(
-              "{term, select, mr {{count, plural, one {{count} merge requests in stack, {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}} other {{count} merge requests in stack, {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}}}} cr {{count, plural, one {{count} change requests in stack, {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}} other {{count} change requests in stack, {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}}}} other {{count, plural, one {{count} pull requests in stack, {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}} other {{count} pull requests in stack, {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}}}}}",
+            msg`${select(
+              { term: changeRequestTermKind(changeRequest) },
               {
-                count: badge.layers,
-                term: changeRequestTermKind(changeRequest),
-                state: prStateKey(isDraft ? "draft" : state),
+                mr: part`${plural(
+                  { count: badge.layers },
+                  {
+                    one: part`${{ count: badge.layers }} merge requests in stack, ${select(
+                      { state: prStateKey(isDraft ? "draft" : state) },
+                      {
+                        pending: "status pending",
+                        draft: "draft",
+                        open: "open",
+                        merged: "merged",
+                        other: "closed",
+                      },
+                    )}`,
+                    other: part`${{ count: badge.layers }} merge requests in stack, ${select(
+                      { state: prStateKey(isDraft ? "draft" : state) },
+                      {
+                        pending: "status pending",
+                        draft: "draft",
+                        open: "open",
+                        merged: "merged",
+                        other: "closed",
+                      },
+                    )}`,
+                  },
+                )}`,
+                cr: part`${plural(
+                  { count: badge.layers },
+                  {
+                    one: part`${{ count: badge.layers }} change requests in stack, ${select(
+                      { state: prStateKey(isDraft ? "draft" : state) },
+                      {
+                        pending: "status pending",
+                        draft: "draft",
+                        open: "open",
+                        merged: "merged",
+                        other: "closed",
+                      },
+                    )}`,
+                    other: part`${{ count: badge.layers }} change requests in stack, ${select(
+                      { state: prStateKey(isDraft ? "draft" : state) },
+                      {
+                        pending: "status pending",
+                        draft: "draft",
+                        open: "open",
+                        merged: "merged",
+                        other: "closed",
+                      },
+                    )}`,
+                  },
+                )}`,
+                other: part`${plural(
+                  { count: badge.layers },
+                  {
+                    one: part`${{ count: badge.layers }} pull requests in stack, ${select(
+                      { state: prStateKey(isDraft ? "draft" : state) },
+                      {
+                        pending: "status pending",
+                        draft: "draft",
+                        open: "open",
+                        merged: "merged",
+                        other: "closed",
+                      },
+                    )}`,
+                    other: part`${{ count: badge.layers }} pull requests in stack, ${select(
+                      { state: prStateKey(isDraft ? "draft" : state) },
+                      {
+                        pending: "status pending",
+                        draft: "draft",
+                        open: "open",
+                        merged: "merged",
+                        other: "closed",
+                      },
+                    )}`,
+                  },
+                )}`,
               },
-            ),
+            )}`,
           )
         : linkedCount !== null
           ? resolve(
-              msg(
-                "{term, select, mr {{count, plural, one {{count} linked merge requests, overall {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}} other {{count} linked merge requests, overall {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}}}} cr {{count, plural, one {{count} linked change requests, overall {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}} other {{count} linked change requests, overall {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}}}} other {{count, plural, one {{count} linked pull requests, overall {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}} other {{count} linked pull requests, overall {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}}}}}",
+              msg`${select(
+                { term: changeRequestTermKind(changeRequest) },
                 {
-                  count: linkedCount,
-                  term: changeRequestTermKind(changeRequest),
-                  state: prStateKey(badge.state),
+                  mr: part`${plural(
+                    { count: linkedCount },
+                    {
+                      one: part`${{ count: linkedCount }} linked merge requests, overall ${select(
+                        { state: prStateKey(badge.state) },
+                        {
+                          pending: "status pending",
+                          draft: "draft",
+                          open: "open",
+                          merged: "merged",
+                          other: "closed",
+                        },
+                      )}`,
+                      other: part`${{ count: linkedCount }} linked merge requests, overall ${select(
+                        { state: prStateKey(badge.state) },
+                        {
+                          pending: "status pending",
+                          draft: "draft",
+                          open: "open",
+                          merged: "merged",
+                          other: "closed",
+                        },
+                      )}`,
+                    },
+                  )}`,
+                  cr: part`${plural(
+                    { count: linkedCount },
+                    {
+                      one: part`${{ count: linkedCount }} linked change requests, overall ${select(
+                        { state: prStateKey(badge.state) },
+                        {
+                          pending: "status pending",
+                          draft: "draft",
+                          open: "open",
+                          merged: "merged",
+                          other: "closed",
+                        },
+                      )}`,
+                      other: part`${{ count: linkedCount }} linked change requests, overall ${select(
+                        { state: prStateKey(badge.state) },
+                        {
+                          pending: "status pending",
+                          draft: "draft",
+                          open: "open",
+                          merged: "merged",
+                          other: "closed",
+                        },
+                      )}`,
+                    },
+                  )}`,
+                  other: part`${plural(
+                    { count: linkedCount },
+                    {
+                      one: part`${{ count: linkedCount }} linked pull requests, overall ${select(
+                        { state: prStateKey(badge.state) },
+                        {
+                          pending: "status pending",
+                          draft: "draft",
+                          open: "open",
+                          merged: "merged",
+                          other: "closed",
+                        },
+                      )}`,
+                      other: part`${{ count: linkedCount }} linked pull requests, overall ${select(
+                        { state: prStateKey(badge.state) },
+                        {
+                          pending: "status pending",
+                          draft: "draft",
+                          open: "open",
+                          merged: "merged",
+                          other: "closed",
+                        },
+                      )}`,
+                    },
+                  )}`,
                 },
-              ),
+              )}`,
             )
           : resolve(
-              msg(
-                "{term, select, mr {#{number} merge request {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}} cr {#{number} change request {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}} other {#{number} pull request {state, select, pending {status pending} draft {draft} open {open} merged {merged} other {closed}}}}",
+              msg`${select(
+                { term: changeRequestTermKind(changeRequest) },
                 {
-                  number: String(link.number),
-                  term: changeRequestTermKind(changeRequest),
-                  state: prStateKey(state === null ? null : isDraft ? "draft" : state),
+                  mr: part`#${{ number: String(link.number) }} merge request ${select(
+                    { state: prStateKey(state === null ? null : isDraft ? "draft" : state) },
+                    {
+                      pending: "status pending",
+                      draft: "draft",
+                      open: "open",
+                      merged: "merged",
+                      other: "closed",
+                    },
+                  )}`,
+                  cr: part`#${{ number: String(link.number) }} change request ${select(
+                    { state: prStateKey(state === null ? null : isDraft ? "draft" : state) },
+                    {
+                      pending: "status pending",
+                      draft: "draft",
+                      open: "open",
+                      merged: "merged",
+                      other: "closed",
+                    },
+                  )}`,
+                  other: part`#${{ number: String(link.number) }} pull request ${select(
+                    { state: prStateKey(state === null ? null : isDraft ? "draft" : state) },
+                    {
+                      pending: "status pending",
+                      draft: "draft",
+                      open: "open",
+                      merged: "merged",
+                      other: "closed",
+                    },
+                  )}`,
                 },
-              ),
+              )}`,
             ),
     textClassName: state === null || isDraft ? "text-foreground-muted" : PR_STATE_TEXT_CLASS[state],
   };
@@ -174,11 +372,11 @@ export function resolveThreadPrBadgeAction(pr: ThreadPrPresentation, resolve: Me
   return pr.kind === "stack" || pr.others > 0
     ? {
         kind: "list" as const,
-        accessibilityLabel: resolve(msg("Show {label}", { label: pr.accessibilityLabel })),
+        accessibilityLabel: resolve(msg`Show ${{ label: pr.accessibilityLabel }}`),
       }
     : {
         kind: "open" as const,
-        accessibilityLabel: resolve(msg("Open {label}", { label: pr.accessibilityLabel })),
+        accessibilityLabel: resolve(msg`Open ${{ label: pr.accessibilityLabel }}`),
       };
 }
 

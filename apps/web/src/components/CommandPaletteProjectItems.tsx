@@ -1,4 +1,5 @@
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
 import { T, useGT } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -85,7 +86,10 @@ export function buildNewThreadInProjectItems(
       const group = input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
       const location = input.locationByEnvironmentId.get(project.environmentId);
       return [
-        ...(group?.memberProjects.flatMap((member) => [member.title, member.workspaceRoot]) ?? []),
+        ...(group?.memberProjects.flatMap((member) => {
+          const pathTerm = projectSearchPathTerm(member.workspaceRoot);
+          return pathTerm ? [member.title, pathTerm] : [member.title];
+        }) ?? []),
         ...(location ? [location.label] : []),
       ];
     },
@@ -110,7 +114,7 @@ function ProjectLocationDescription(props: {
   const gt = useGT();
   const location: CommandPaletteProjectLocation = props.location ?? {
     kind: "remote",
-    label: gt("Remote", { $context: "machine location" }),
+    label: gt({ context: "machine location" })`Remote`,
     machine: "server",
   };
   return (

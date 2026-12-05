@@ -12,7 +12,7 @@ import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
 it.effect("computes once, then answers from memory until the ttl lapses", () =>
   Effect.gen(function* () {
     const calls = yield* Ref.make(0);
-    const read = yield* makeStaleWhileRevalidate(
+    const { read } = yield* makeStaleWhileRevalidate(
       Ref.updateAndGet(calls, (count) => count + 1),
       "60 seconds",
     );
@@ -30,7 +30,7 @@ it.effect("serves the stale value while one background refresh replaces it", () 
     const release = yield* Deferred.make<void>();
     const started = yield* Deferred.make<void>();
     const refreshed = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
-    const read = yield* makeStaleWhileRevalidate(
+    const { read, settled } = yield* makeStaleWhileRevalidate(
       Effect.gen(function* () {
         const call = yield* Ref.updateAndGet(calls, (count) => count + 1);
         if (call > 1) {
@@ -51,10 +51,16 @@ it.effect("serves the stale value while one background refresh replaces it", () 
     assert.equal(yield* read, 1);
     yield* Deferred.await(started);
     assert.equal(yield* Ref.get(calls), 2);
+    // A caller served the stale value can wait for the refresh it started.
+    const waiting = yield* settled.pipe(Effect.forkChild({ startImmediately: true }));
+    assert.isUndefined(waiting.pollUnsafe());
 
     yield* Deferred.succeed(release, undefined);
+    assert.equal(yield* Fiber.join(waiting), 2);
     yield* Fiber.await(yield* Deferred.await(refreshed));
     assert.equal(yield* read, 2);
+    assert.equal(yield* settled, 2);
+    assert.equal(yield* Ref.get(calls), 2);
   }),
 );
 
@@ -63,7 +69,7 @@ it.effect("shares one first scan that an interrupted caller does not cancel", ()
     const calls = yield* Ref.make(0);
     const release = yield* Deferred.make<void>();
     const started = yield* Deferred.make<void>();
-    const read = yield* makeStaleWhileRevalidate(
+    const { read } = yield* makeStaleWhileRevalidate(
       Ref.updateAndGet(calls, (count) => count + 1).pipe(
         Effect.tap(() => Deferred.succeed(started, undefined)),
         Effect.tap(() => Deferred.await(release)),
@@ -86,7 +92,7 @@ it.effect("shares one first scan that an interrupted caller does not cancel", ()
 it.effect("starts over after a failed first scan", () =>
   Effect.gen(function* () {
     const calls = yield* Ref.make(0);
-    const read = yield* makeStaleWhileRevalidate(
+    const { read } = yield* makeStaleWhileRevalidate(
       Ref.updateAndGet(calls, (count) => count + 1).pipe(
         Effect.filterOrElse(
           (call) => call !== 1,
@@ -107,7 +113,7 @@ it.effect("abandons a hung refresh so a later call can start another", () =>
     const started = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
     const interrupted = yield* Deferred.make<void>();
     const refreshed = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
-    const read = yield* makeStaleWhileRevalidate(
+    const { read, settled } = yield* makeStaleWhileRevalidate(
       Ref.updateAndGet(calls, (count) => count + 1).pipe(
         Effect.flatMap((call) =>
           call === 2
@@ -135,10 +141,13 @@ it.effect("abandons a hung refresh so a later call can start another", () =>
     assert.equal(yield* read, 1);
     yield* Deferred.await(started);
     assert.equal(yield* Ref.get(calls), 2);
+    const waiting = yield* settled.pipe(Effect.forkChild({ startImmediately: true }));
 
     // The hung refresh times out, releasing the claim for the next caller.
     yield* TestClock.adjust("30 seconds");
     yield* Deferred.await(interrupted);
+    // Its waiter keeps the stale value rather than hanging.
+    assert.equal(yield* Fiber.join(waiting), 1);
     yield* Fiber.await(yield* Deferred.await(started));
     assert.equal(yield* read, 1);
     yield* Fiber.await(yield* Deferred.await(refreshed));
@@ -153,7 +162,7 @@ it.effect("interrupts a background refresh when the owning scope closes", () =>
     const started = yield* Deferred.make<void>();
     const scope = yield* Scope.make();
     const calls = yield* Ref.make(0);
-    const read = yield* makeStaleWhileRevalidate(
+    const { read } = yield* makeStaleWhileRevalidate(
       Ref.updateAndGet(calls, (count) => count + 1).pipe(
         Effect.filterOrElse(
           (call) => call === 1,
@@ -173,5 +182,47 @@ it.effect("interrupts a background refresh when the owning scope closes", () =>
     yield* Deferred.await(started);
     yield* Scope.close(scope, Exit.void);
     yield* Deferred.await(interrupted);
+  }),
+);
+
+it.effect("a settled read claims an expired refresh and waits for that one attempt", () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make(0);
+    const { read, settled } = yield* makeStaleWhileRevalidate(
+      Ref.updateAndGet(calls, (count) => count + 1).pipe(
+        Effect.filterOrElse(
+          (call) => call !== 2,
+          () => Effect.die("probe crashed"),
+        ),
+      ),
+      "60 seconds",
+    );
+
+    assert.equal(yield* settled, 1);
+    assert.equal(yield* read, 1);
+    yield* TestClock.adjust("61 seconds");
+    // A failed refresh keeps the stale value without retrying in a loop.
+    assert.equal(yield* settled, 1);
+    assert.equal(yield* Ref.get(calls), 2);
+    assert.equal(yield* settled, 3);
+    assert.equal(yield* read, 3);
+    assert.equal(yield* Ref.get(calls), 3);
+  }),
+);
+
+it.effect("closing the scope releases a settled read waiting on a refresh", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const calls = yield* Ref.make(0);
+    const { read, settled } = yield* makeStaleWhileRevalidate(
+      Ref.updateAndGet(calls, (count) => count + 1),
+      "60 seconds",
+    ).pipe(Scope.provide(scope));
+
+    assert.equal(yield* read, 1);
+    yield* TestClock.adjust("61 seconds");
+    const waiting = yield* settled.pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Scope.close(scope, Exit.void);
+    assert.equal(yield* Fiber.join(waiting), 1);
   }),
 );

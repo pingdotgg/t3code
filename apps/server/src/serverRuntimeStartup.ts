@@ -206,32 +206,20 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
     (cwd) =>
       Effect.gen(function* () {
         // Startup checks once, so it waits for the fetch rather than reading the old references.
-        const status = yield* git
-          .statusDetails(cwd)
+        // The remote status is cheap; the working-tree scan runs only for a checkout that is behind.
+        const remote = yield* git
+          .statusDetailsRemote(cwd, { includeAheadOfDefault: false })
           .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
-        if (
-          !status.isRepo ||
-          !status.isDefaultBranch ||
-          !status.hasUpstream ||
-          status.hasWorkingTreeChanges ||
-          status.aheadCount > 0
-        ) {
-          yield* Effect.logDebug("Skipped automatic project pull", {
-            cwd,
-            reason: !status.isRepo
-              ? "not-a-repository"
-              : !status.isDefaultBranch
-                ? "not-on-default-branch"
-                : !status.hasUpstream
-                  ? "no-upstream"
-                  : status.hasWorkingTreeChanges
-                    ? "working-tree-changes"
-                    : "local-commits",
-          });
-          return;
-        }
+        const skip = (reason: string) =>
+          Effect.logDebug("Skipped automatic project pull", { cwd, reason });
+        if (!remote.isRepo) return yield* skip("not-a-repository");
+        if (!remote.isDefaultBranch) return yield* skip("not-on-default-branch");
+        if (!remote.hasUpstream) return yield* skip("no-upstream");
+        if (remote.aheadCount > 0) return yield* skip("local-commits");
+        if (remote.behindCount <= 0) return;
 
-        if (status.behindCount <= 0) return;
+        const local = yield* git.statusDetailsLocal(cwd, { includeDivergence: false });
+        if (local.hasWorkingTreeChanges) return yield* skip("working-tree-changes");
 
         const result = yield* git.pullCurrentBranch(cwd);
         yield* Effect.logDebug("Automatic project pull completed", {
@@ -344,16 +332,6 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
   } satisfies AutoBootstrapWelcomeTargets;
 });
 
-const resolveStartupBrowserTarget = Effect.gen(function* () {
-  const serverConfig = yield* ServerConfig.ServerConfig;
-  const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-  const baseTarget =
-    serverConfig.devUrl?.toString() ?? resolveLocalOrigin(serverConfig.host, serverConfig.port);
-  return serverConfig.mode === "desktop"
-    ? baseTarget
-    : yield* serverAuth.issueStartupPairingUrl(baseTarget);
-});
-
 /** Prints the one-time admin pairing URL to stdout only; logger records reach trace files and collectors. */
 export const announceStartupPairingUrl = (pairingUrl: string) =>
   Effect.logInfo("Authentication required. Open T3 Code using the pairing URL.").pipe(
@@ -375,8 +353,7 @@ export const maybeOpenBrowser = Effect.fn("serverRuntimeStartup.maybeOpenBrowser
   const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
 
   yield* externalLauncher.launchBrowser(target).pipe(
-    // The target carries the pairing token, and a failed launch records its
-    // command line on the span, so this call stays out of traces.
+    // A failed launch records its command line on the span, so this call stays out of traces.
     Effect.withTracerEnabled(false),
     Effect.catch(() => logBrowserAutoOpenUnavailable),
   );
@@ -387,6 +364,21 @@ const runStartupPhase = <A, E, R>(phase: string, effect: Effect.Effect<A, E, R>)
     // Use span attributes; annotations would follow long-lived forked fibers for the server's lifetime.
     Effect.withSpan(`server.startup.${phase}`, { attributes: { "startup.phase": phase } }),
   );
+
+/**
+ * Web mode prints the one-time pairing URL; the browser opens on the pairing page without it,
+ * because another OS account can read the launcher's command line.
+ */
+export const openStartupBrowser = Effect.gen(function* () {
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const target =
+    serverConfig.devUrl?.toString() ?? resolveLocalOrigin(serverConfig.host, serverConfig.port);
+  if (serverConfig.mode !== "desktop") {
+    const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    yield* announceStartupPairingUrl(yield* serverAuth.issueStartupPairingUrl(target));
+  }
+  yield* runStartupPhase("browser.open", maybeOpenBrowser(target));
+});
 
 interface StartupOptions {
   readonly activate?: Effect.Effect<void>;
@@ -644,11 +636,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           yield* runStartupPhase("headless.output", Console.log(output));
         } else {
           yield* Effect.logDebug("startup phase: browser open check");
-          const startupBrowserTarget = yield* resolveStartupBrowserTarget;
-          if (serverConfig.mode !== "desktop") {
-            yield* announceStartupPairingUrl(startupBrowserTarget);
-          }
-          yield* runStartupPhase("browser.open", maybeOpenBrowser(startupBrowserTarget));
+          yield* openStartupBrowser;
         }
       }),
     );

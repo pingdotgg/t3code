@@ -96,6 +96,36 @@ it.effect("publishes preceding snapshots before a control", () =>
   }),
 );
 
+it.effect("commits each batch in its own trace, not the trace that built the coordinator", () =>
+  Effect.gen(function* () {
+    const owner = yield* Effect.makeSpan("owner");
+    const traceIds = yield* Queue.unbounded<string>();
+    const coordinator = yield* ProviderCommitBatch.make(
+      (work) =>
+        Effect.currentSpan.pipe(
+          Effect.orDie,
+          Effect.flatMap((span) => Queue.offer(traceIds, span.traceId)),
+          Effect.andThen(work),
+        ),
+      true,
+    ).pipe(Effect.withParentSpan(owner));
+    const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const consumer = yield* coordinator
+      .consume(Stream.fromQueue(input), () => Effect.void, Effect.succeed(true))
+      .pipe(Effect.forkScoped);
+    yield* Queue.offer(input, event(1));
+    const first = yield* Queue.take(traceIds);
+    yield* Queue.offer(input, event(2));
+    const second = yield* Queue.take(traceIds);
+    yield* Queue.offer(input, control);
+    yield* Fiber.join(consumer);
+
+    assert.notEqual(first, owner.traceId);
+    assert.notEqual(second, owner.traceId);
+    assert.notEqual(first, second);
+  }),
+);
+
 it.effect("publishes isolated snapshots without advancing the clock", () =>
   Effect.gen(function* () {
     const recorder = yield* recordBatches();
@@ -116,6 +146,72 @@ it.effect("publishes isolated snapshots without advancing the clock", () =>
       assert.equal(published._tag, "Some");
       if (published._tag === "Some") assert.deepEqual(published.value, [raw]);
     }
+  }),
+);
+
+const recordCommits = Effect.fn("test.recordProviderCommits")(function* () {
+  const log: Array<string> = [];
+  let committing = false;
+  const coordinator = yield* ProviderCommitBatch.make(
+    (work) =>
+      Effect.suspend(() => {
+        committing = true;
+        log.push("commit");
+        return work;
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            committing = false;
+          }),
+        ),
+      ),
+    true,
+  );
+  const process = (raw: ProviderAdapter.ProviderAdapterV2Event) =>
+    Effect.sync(() => {
+      const label = raw.type === "message.updated" ? raw.message.text : "control";
+      log.push(committing ? `${label} in commit` : label);
+    });
+  const writes = (raw: ProviderAdapter.ProviderAdapterV2Event) =>
+    Effect.succeed(raw.type === "message.updated" && !raw.message.text.startsWith("held"));
+  return { ...coordinator, log, process, writes };
+});
+
+it.effect("runs a snapshot that does not batch in stream order, outside the shared commit", () =>
+  Effect.gen(function* () {
+    const recorder = yield* recordCommits();
+    const asked: Array<string> = [];
+    yield* recorder.consume(
+      Stream.make(
+        snapshot("a", "write:1"),
+        snapshot("a", "held:2"),
+        snapshot("a", "held:3"),
+        snapshot("b", "write:4"),
+        control,
+        snapshot("a", "held:5"),
+        snapshot("a", "write:6"),
+      ),
+      recorder.process,
+      Effect.succeed(false),
+      (raw) => {
+        asked.push(raw.type);
+        return recorder.writes(raw);
+      },
+    );
+    assert.deepEqual(recorder.log, [
+      "commit",
+      "write:1 in commit",
+      "held:2",
+      "held:3",
+      "commit",
+      "write:4 in commit",
+      "control",
+      "held:5",
+      "commit",
+      "write:6 in commit",
+    ]);
+    // Only snapshots are asked; a control never batches.
+    assert.deepEqual(new Set(asked), new Set(["message.updated"]));
   }),
 );
 

@@ -55,6 +55,11 @@ describe("workspace file previews", () => {
   it("previews a TypeScript file the OS labels as MPEG transport stream as text", () => {
     expect(filePreviewKind({ name: "clamp.ts", mimeType: "video/mp2t" })).toBe("text");
   });
+  it("previews a CommonJS TypeScript file that Linux labels application/typescript as text", () => {
+    expect(filePreviewKind({ name: "config.cts", mimeType: "application/typescript" })).toBe(
+      "text",
+    );
+  });
   it("recognizes compound archives and MIME aliases", () => {
     expect(filePreviewKind({ name: "archive.tar.gz" })).toBe("archive");
     expect(filePreviewKind({ name: "download", mimeType: "application/x-gzip" })).toBe("archive");
@@ -193,6 +198,17 @@ describe("attachment preview classification", () => {
     ["diagram.MERMAID", "text/plain", "mermaid"],
     ["download", "text/vnd.mermaid", "mermaid"],
     ["source-code.otf", "application/vnd.oasis.opendocument.formula-template", "font"],
+    ["deploy.sh", "application/x-shellscript", "text"],
+    ["script.rb", "application/x-ruby", "text"],
+    ["index.php", "application/x-php", "text"],
+    ["init.fish", "application/x-fishscript", "text"],
+    ["report.pl", "application/x-perl", "text"],
+    ["fields.awk", "application/x-awk", "text"],
+    ["setup.csh", "application/x-csh", "text"],
+    ["main.dart", "application/vnd.dart", "text"],
+    ["App.tsx", "application/x-tiled-tsx", "text"],
+    ["guide.mdx", "application/x-genesis-32x-rom", "markdown"],
+    ["game.32x", "application/x-genesis-32x-rom", "unsupported"],
     ["download", "text/rtf", "rtf"],
     ["analysis.IPYNB", "application/json", "ipynb"],
     ["clip.weba", "", "audio"],

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Session } from "@opencode/client/effect";
+import { Session, SessionMessage } from "@opencode/client/effect";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -154,6 +154,37 @@ describe("OpenCode2Client message history", () => {
         recent:
           "metadata" in fields && "recent" in fields.metadata ? previous.id : (fields.recent ?? ""),
       });
+    }),
+  );
+
+  it.effect("decodes a native compaction read by id", () =>
+    Effect.gen(function* () {
+      const transport = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            assert.include(request.url, "/api/session/ses_repro/message/msg_repro089");
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(JSON.stringify({ data: compaction({ status: "completed" }) }), {
+                headers: { "content-type": "application/json" },
+              }),
+            );
+          }),
+        ),
+      );
+      const opencode = yield* OpenCode2Client.OpenCode2Client.pipe(
+        Effect.provide(OpenCode2Client.layer.pipe(Layer.provide(transport))),
+      );
+      const { client } = yield* opencode.connect({
+        baseUrl: "http://127.0.0.1:4096",
+        password: "test-password",
+      });
+      const message = yield* client.session.message.get({
+        sessionID: Session.ID.make("ses_repro"),
+        messageID: SessionMessage.ID.make("msg_repro089"),
+      });
+      assert.deepInclude(message, { type: "compaction", status: "completed", recent: "" });
     }),
   );
 

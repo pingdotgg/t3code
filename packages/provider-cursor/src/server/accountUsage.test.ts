@@ -81,6 +81,26 @@ const readAccountUsage = (
   );
 
 describe("Cursor account history", () => {
+  it.effect("sends whole-millisecond dates for a narrowed retry window", () =>
+    Effect.gen(function* () {
+      const accessToken = `header.${Buffer.from(JSON.stringify({ sub: "auth|demo", exp: 4102444800 })).toString("base64url")}.signature`;
+      const credential = { kind: "apiKey", apiKey: accessToken } as const;
+      const result = yield* readAccountUsage(
+        credential,
+        1792495338040.5,
+        1796383338041,
+        ({ init }) => {
+          const { startDate, endDate } = JSON.parse(String(init.body));
+          // Cursor decodes both dates as BigInt and rejects anything fractional.
+          return /^\d+$/.test(startDate) && /^\d+$/.test(endDate)
+            ? Response.json({})
+            : Response.json({ code: "invalid_argument" }, { status: 400 });
+        },
+      );
+      assert.isNull(result.error);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect(
     "reads paginated Cursor account history including headless calls with separate cache tokens",
     () =>

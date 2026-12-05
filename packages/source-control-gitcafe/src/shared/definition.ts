@@ -34,6 +34,15 @@ function parseChangeRequestUrl(url: URL) {
 
 const KIND = SourceControlProviderKind.make("gitcafe");
 
+export function decodeGitCafePath(path: string): string | null {
+  try {
+    const segments = path.split("/").map(decodeURIComponent);
+    return segments.some((segment) => /[\s/]/u.test(segment)) ? null : segments.join("/");
+  } catch {
+    return null;
+  }
+}
+
 export const settings = makeProviderSettingsSchema({
   token: SettingsSecretValue.pipe(
     Schema.withDecodingDefault(Effect.succeed("")),
@@ -59,6 +68,11 @@ export const definition = defineSourceControl({
     plural: "pull requests",
   },
   repositoryPathHint: "owner/repo",
+  // Escaped and plain spellings of one remote must select, and list, the same repository.
+  repositorySelector: ({ displayName, owner, name }) => {
+    const path = displayName || (owner && name ? `${owner}/${name}` : "");
+    return decodeGitCafePath(path)?.replace(/\.git$/u, "") || null;
+  },
   publicHost: "git.cafe",
   publishDescription: "git.cafe",
   publishHost: () => "git.cafe",

@@ -63,7 +63,7 @@ export function WorkflowOpeningBlock(props: {
     );
   return (
     <section
-      aria-label={gt("Workflow started: {title}", { title: headline.title })}
+      aria-label={gt`Workflow started: ${{ title: headline.title }}`}
       className="flex min-w-0 flex-col gap-3 px-1 py-0.5"
       data-workflow-opening
     >
@@ -89,7 +89,7 @@ export function WorkflowOpeningBlock(props: {
         ) : null}
       </header>
       {phases.map((phase) => (
-        <section key={phase.index} aria-label={gt("{title} phase", { title: phase.title })}>
+        <section key={phase.index} aria-label={gt`${{ title: phase.title }} phase`}>
           <h4 className="flex items-baseline gap-2 px-2 pb-0.5 text-2xs font-medium text-muted-foreground">
             <span className="min-w-0 truncate" data-thread-find-text="true">
               {phase.title}
@@ -143,7 +143,7 @@ function WorkflowMemberRow(props: {
             ) : (
               <button
                 type="button"
-                aria-label={gt("Open {title}", { title: member.title })}
+                aria-label={gt`Open ${{ title: member.title }}`}
                 aria-description={member.status}
                 {...trigger((intent) => props.onOpenThread(threadId, intent))}
                 className={cn(
@@ -243,7 +243,7 @@ function WorkflowScript(props: { readonly script: string }) {
             data-scroll-anchor-ignore
             onClick={() => setExpanded((value) => !value)}
           >
-            {expanded ? gt("Show less") : gt("Show full script")}
+            {expanded ? gt`Show less` : gt`Show full script`}
           </Button>
         </div>
       ) : null}

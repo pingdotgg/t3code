@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   shareDraft: vi.fn(),
   navigate: vi.fn(),
   copy: vi.fn(),
+  toast: vi.fn(),
 }));
 
 vi.mock("react", () => ({
@@ -24,10 +25,16 @@ vi.mock("react", () => ({
   useRef: <A>(current: A) => ({ current }),
   useState: <A>(initial: A) => [initial, () => {}],
 }));
-vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+vi.mock("react-native", () => ({
+  Alert: { alert: vi.fn() },
+  Platform: { OS: "android" },
+  ToastAndroid: { show: state.toast, SHORT: 0 },
+}));
 vi.mock("gt-react-native", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react-native")>();
-  return { ...gt, useGT: () => gt.mFallback, useMessages: () => gt.mFallback };
+  // The testing entry renders the English source with no provider and no React.
+  const sourceGT = await gt.getGT();
+  return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mFallback };
 });
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ navigate: state.navigate }),
@@ -61,9 +68,10 @@ vi.mock("./attachmentDownload", () => ({
   downloadAttachmentForPreview: state.downloadPreview,
   shareLocalAttachment: state.shareLocal,
 }));
-vi.mock("./saveImageToLibrary", () => ({
-  canSaveImageToLibrary: (mimeType: string) => mimeType === "image/png",
-  saveImageToLibrary: state.saveImage,
+vi.mock("./saveToMediaLibrary", () => ({
+  mediaLibraryKind: (mimeType: string) =>
+    mimeType === "image/png" ? "image" : mimeType === "video/mp4" ? "video" : null,
+  saveToMediaLibrary: state.saveImage,
 }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: async () => {},
@@ -126,7 +134,7 @@ it.each(["workspace-file", "media-file"] as const)(
     expect(state.navigate).not.toHaveBeenCalled();
     expect(state.copy).toHaveBeenCalledWith("/repo/image.png");
     expect(media.actions.find(({ id }) => id === "save")?.disabled).toBe(true);
-    expect(media.actions.find(({ id }) => id === "save-image")?.disabled).toBe(true);
+    expect(media.actions.find(({ id }) => id === "save-to-library")?.disabled).toBe(true);
     expect(media.actions.find(({ id }) => id === "open-file")?.disabled).toBe(true);
   },
 );
@@ -206,7 +214,7 @@ it("saves a host image from its downloaded file, then removes the file", async (
   });
 
   useMediaActions(hostSource())
-    .actions.find(({ id }) => id === "save-image")!
+    .actions.find(({ id }) => id === "save-to-library")!
     .run();
   await disposed.promise;
 
@@ -214,4 +222,27 @@ it("saves a host image from its downloaded file, then removes the file", async (
     expect.objectContaining({ url: "https://host.test/image.png" }),
   );
   expect(state.saveImage).toHaveBeenCalledWith("file:///cache/image.png", "image/png", "image.png");
+});
+
+it("saves a video to the library instead of only offering the share sheet", async () => {
+  const disposed = Promise.withResolvers<void>();
+  state.downloadPreview.mockResolvedValue({
+    uri: "file:///cache/clip.mp4",
+    dispose: disposed.resolve,
+  });
+  const media = useMediaActions({
+    uri: "https://cdn.test/clip.mp4",
+    name: "clip.mp4",
+    mimeType: "video/mp4",
+  });
+
+  expect(media.actions.map(({ id, title }) => [id, title])).toEqual([
+    ["save-to-library", "Save video"],
+    ["save", "Share"],
+  ]);
+  media.actions.find(({ id }) => id === "save-to-library")!.run();
+  await disposed.promise;
+
+  expect(state.saveImage).toHaveBeenCalledWith("file:///cache/clip.mp4", "video/mp4", "clip.mp4");
+  expect(state.toast).toHaveBeenCalledWith("Saved to Movies/T3 Code", 0);
 });

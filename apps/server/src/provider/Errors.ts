@@ -1,3 +1,4 @@
+import { missingWorkspaceMessage } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 export class ProviderInstanceNotFoundError extends Schema.TaggedError<ProviderInstanceNotFoundError>()(
@@ -22,6 +23,6 @@ export class ProviderWorkspaceMissingError extends Schema.TaggedError<ProviderWo
   },
 ) {
   override get message(): string {
-    return `This thread's workspace folder no longer exists or is not a directory: ${this.cwd}. Restore the folder at this path before retrying.`;
+    return missingWorkspaceMessage(this.cwd);
   }
 }

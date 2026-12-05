@@ -86,43 +86,27 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
       return { text: m(msg("Checking for a newer version…")), action: "" };
     case "Update":
       return {
-        text: m(msg("Version {version} is available. It can contain a fix."), {
-          version: offer.version,
-        }),
-        action: actionLink(
-          "update",
-          m(msg("Update to {version}"), { version: offer.version }),
-          true,
-        ),
+        text: m(msg`Version ${{ version: offer.version }} is available. It can contain a fix.`),
+        action: actionLink("update", m(msg`Update to ${{ version: offer.version }}`), true),
       };
     case "Downloading":
       return {
         text:
           offer.percent === null
-            ? m(msg("Downloading {version}. T3 Code restarts when the download is done."), {
-                version: offer.version,
-              })
+            ? m(
+                msg`Downloading ${{ version: offer.version }}. T3 Code restarts when the download is done.`,
+              )
             : m(
-                msg(
-                  "Downloading {version} ({percent}%). T3 Code restarts when the download is done.",
-                ),
-                { version: offer.version, percent: String(Math.floor(offer.percent / 10) * 10) },
+                msg`Downloading ${{ version: offer.version }} (${{ percent: String(Math.floor(offer.percent / 10) * 10) }}%). T3 Code restarts when the download is done.`,
               ),
         action: "",
       };
     case "Reinstall":
       return {
         text: m(
-          msg(
-            "Version {version} started correctly on this computer. Download it and install it to go back.",
-          ),
-          { version: offer.version },
+          msg`Version ${{ version: offer.version }} started correctly on this computer. Download it and install it to go back.`,
         ),
-        action: actionLink(
-          "reinstall",
-          m(msg("Download {version}"), { version: offer.version }),
-          true,
-        ),
+        action: actionLink("reinstall", m(msg`Download ${{ version: offer.version }}`), true),
       };
     case "Releases":
       return {
@@ -164,9 +148,9 @@ pre{flex:1;min-height:60px;margin:0;overflow:auto;background:var(--code);border:
 <h1>${title}</h1>
 <p>${escapeHtml(input.failure.reason)}</p>
 <p>${escapeHtml(offer.text)}</p>
-<div class="actions">${offer.action}${actionLink("copy", m(msg("Copy details")))}${actionLink("quit", m(msg("Quit", { $context: "button, quits the app" })))}</div>
+<div class="actions">${offer.action}${actionLink("copy", m(msg("Copy details")))}${actionLink("quit", m(msg({ context: "button, quits the app" })`Quit`))}</div>
 <pre>${escapeHtml(output.length > 0 ? output : m(msg("The server wrote no output.")))}</pre>
-<p class="muted">${escapeHtml(m(msg("Version {version}. T3 Code tries again in the background. Logs: {logDir}"), { version: input.appVersion, logDir: input.logDir }))}</p>
+<p class="muted">${escapeHtml(m(msg`Version ${{ version: input.appVersion }}. T3 Code tries again in the background. Logs: ${{ logDir: input.logDir }}`))}</p>
 </body></html>`;
 }
 

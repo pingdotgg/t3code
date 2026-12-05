@@ -31,11 +31,16 @@ describe("backgroundWorkNotification", () => {
         summary: 'Subagent "Review src/math.ts" finished',
       },
     );
-    assert.equal(
+    assert.deepEqual(
       backgroundWorkNotification([
         { kind: "command", label: "npm test\nnpm run lint", outcome: "failed", exitCode: 1 },
-      ]).summary,
-      'Command "npm test" failed (exit 1)',
+      ]),
+      {
+        source: { kind: "command" },
+        outcome: "failed",
+        summary: 'Command "npm test" failed (exit 1)',
+        detail: "npm test\nnpm run lint",
+      },
     );
     assert.equal(
       backgroundWorkNotification([{ kind: "monitor", label: "Three ticks", outcome: "updated" }])

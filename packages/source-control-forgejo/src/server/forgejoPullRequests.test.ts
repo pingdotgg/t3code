@@ -9,7 +9,11 @@ const decodeForgejoPullRequest = Schema.decodeEffect(ForgejoPullRequestSchema);
 
 it.effect("names a mounted server's heads by owner and repository, apart from forks", () =>
   Effect.gen(function* () {
-    for (const owner of ["maria", "reviewer"]) {
+    for (const { owner, repository, isCrossRepository } of [
+      { owner: "maria", repository: "maria/project", isCrossRepository: false },
+      { owner: "Maria", repository: "Maria/Project", isCrossRepository: false },
+      { owner: "reviewer", repository: "reviewer/project", isCrossRepository: true },
+    ]) {
       const changeRequest = toForgejoChangeRequest(
         yield* decodeForgejoPullRequest({
           number: 42,
@@ -25,14 +29,14 @@ it.effect("names a mounted server's heads by owner and repository, apart from fo
           head: {
             ref: "greeting",
             sha: "head",
-            repo: { full_name: `${owner}/project`, owner: { login: owner } },
+            repo: { full_name: repository, owner: { login: owner } },
           },
         }),
       );
       expect(changeRequest).toMatchObject({
         headRefName: "greeting",
-        isCrossRepository: owner !== "maria",
-        headRepositoryNameWithOwner: `${owner}/project`,
+        isCrossRepository,
+        headRepositoryNameWithOwner: repository,
         headRepositoryOwnerLogin: owner,
       });
       expect(
@@ -42,5 +46,31 @@ it.effect("names a mounted server's heads by owner and repository, apart from fo
     expect(repositoryNameFromRemoteUrl("git@forgejo.example:maria/project.git")).toBe(
       "maria/project",
     );
+  }),
+);
+
+it.effect("treats a deleted fork as cross-repository", () =>
+  Effect.gen(function* () {
+    const changeRequest = toForgejoChangeRequest(
+      yield* decodeForgejoPullRequest({
+        number: 42,
+        title: "PR from deleted fork",
+        html_url: "https://forgejo.example/maria/project/pulls/42",
+        state: "closed",
+        merged: true,
+        base: {
+          ref: "main",
+          sha: "base",
+          repo: { full_name: "maria/project", owner: { login: "maria" } },
+        },
+        head: { ref: "refs/pull/42/head", label: "feature", sha: "head", repo: null },
+      }),
+    );
+    expect(changeRequest).toMatchObject({
+      headRefName: "refs/pull/42/head",
+      isCrossRepository: true,
+      headRepositoryNameWithOwner: null,
+      headRepositoryOwnerLogin: null,
+    });
   }),
 );

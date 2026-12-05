@@ -65,6 +65,13 @@ export function normalizeProjectPathForComparison(value: string): string {
   return normalized;
 }
 
+export function normalizeFileMetadataPath(value: string): string {
+  const trimmed = value.trim();
+  return isWindowsDrivePath(trimmed) || isUncPath(trimmed)
+    ? normalizeProjectPathForComparison(trimmed)
+    : trimTrailingPathSeparators(value);
+}
+
 // Windows refuses these as file names, with or without an extension.
 const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
 
@@ -126,11 +133,14 @@ export function stripSlashPrefixedWindowsDrive(path: string): string {
   return SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN.test(path) ? path.slice(1) : path;
 }
 
+export function isPosixAbsolutePath(path: string): boolean {
+  return (
+    path.startsWith("/") && !isNetworkPath(path) && !SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN.test(path)
+  );
+}
+
 export function fileBasename(path: string): string {
-  const isPosix =
-    path.startsWith("/") &&
-    !isNetworkPath(path) &&
-    !SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN.test(path);
+  const isPosix = isPosixAbsolutePath(path);
   const trimmed = path.replace(isPosix ? /\/+$/ : /[/\\]+$/, "");
   if (trimmed.length === 0) return path;
   const separatorIndex = isPosix
@@ -185,8 +195,12 @@ export function isHostPath(value: string): boolean {
 }
 
 // Finder and Explorer copy a path ready for a shell: `'/a b'`, `/a\'s\ b`, or `"C:\a b"`.
-const QUOTED_PATH_AT_END = /(?:'((?:[^']|'\\'')+)'|"([^"]+)")\s*$/;
+// Explorer's `"C:\"` ends in a backslash, so Windows paths are matched before shell escapes are.
+const QUOTED_PATH_AT_END =
+  /(?:'((?:[^']|'\\'')+)'|"([a-zA-Z]:[^"]*|\\\\[^"]*)"|"((?:[^"\\]|\\[\s\S])+)")\s*$/;
 const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=])/g;
+// Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
+const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
 
 // Folder browsers only navigate `~/` home paths, so a pasted `~\` path is not a replacement.
 function isPastedFolderPath(value: string): boolean {
@@ -206,7 +220,11 @@ export function resolvePastedPath(previous: string, next: string): string {
   const match = QUOTED_PATH_AT_END.exec(next);
   // Text before the quote that wasn't in the box is a search, not a folder to paste after.
   if (match && previous.startsWith(next.slice(0, match.index).trimEnd())) {
-    const quoted = match[1]?.replaceAll("'\\''", "'") ?? match[2] ?? "";
+    const quoted =
+      match[1]?.replaceAll("'\\''", "'") ??
+      match[2] ??
+      match[3]?.replace(DOUBLE_QUOTED_ESCAPE, "$1") ??
+      "";
     if (isPastedFolderPath(quoted)) return quoted;
   }
 

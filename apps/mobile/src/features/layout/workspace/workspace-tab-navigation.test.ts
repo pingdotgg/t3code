@@ -262,6 +262,28 @@ describe("Settings links", () => {
     expect(appearance.routes[1]!.key).toBe(open.routes[1]!.key);
   });
 
+  it("keeps a linked page's params when the Settings tab is opened again", () => {
+    const screens = { Home: "", Settings: "settings", SettingsUsage: "settings/usage" };
+    const router = StackRouter({});
+    const options = { routeNames: Object.keys(screens), routeParamList: {}, routeGetIdList: {} };
+    const open = router.getRehydratedState({ routes: [{ name: "Home" }] }, options);
+    const link = getStateFromPath("settings/usage?tab=usage", {
+      initialRouteName: "Home",
+      screens,
+    })!;
+    const linked = router.getStateForAction(open, settingsLinkAction(link, open)!, options)!;
+    const usage = linked.routes.at(-1)!;
+    expect(usage).toMatchObject({ name: "SettingsUsage", params: { tab: "usage" } });
+
+    const again = workspaceTabNavigationState(
+      linked,
+      "settings",
+      workspaceSelectionsIn(linked.routes, {}),
+      { columns: true, check: available },
+    );
+    expect(again.routes.at(-1)).toEqual(usage);
+  });
+
   it("opens the sign-in link as a modal over the workspace", () => {
     const state = { routes: [{ name: "Home" }, { name: "SettingsAuth" }] };
     expect(restoreSettingsLinkState(state, "SettingsAppearance")).toBe(state);

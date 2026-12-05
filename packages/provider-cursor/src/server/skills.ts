@@ -50,6 +50,13 @@ class CursorSkillsProbeError extends Schema.TaggedError<CursorSkillsProbeError>(
   }
 }
 
+const isSymlinkLoop = ({ reason }: PlatformError.PlatformError) =>
+  reason._tag === "BadResource" &&
+  typeof reason.cause === "object" &&
+  reason.cause !== null &&
+  "code" in reason.cause &&
+  reason.cause.code === "ELOOP";
+
 const orUndefined = <A, R>(
   effect: Effect.Effect<A, PlatformError.PlatformError, R>,
   budget?: CursorSkillScanBudget,
@@ -58,7 +65,9 @@ const orUndefined = <A, R>(
     Effect.map((value): A | undefined => value),
     Effect.catchTags({
       PlatformError: (error) => {
-        if (error.reason._tag !== "NotFound" && budget) budget.incomplete = true;
+        // A symlink loop (ELOOP, mapped to BadResource) resolves nowhere, like a dangling link.
+        const unresolved = error.reason._tag === "NotFound" || isSymlinkLoop(error);
+        if (!unresolved && budget) budget.incomplete = true;
         return Effect.void.pipe(Effect.as(undefined));
       },
     }),

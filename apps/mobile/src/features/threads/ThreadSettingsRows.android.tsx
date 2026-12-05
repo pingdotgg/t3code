@@ -13,6 +13,7 @@ export function ModelRow(props: ModelRowProps) {
       labelNumberOfLines={2}
       minimumHeight={56}
       selectedClassName={props.selected ? "bg-secondary" : undefined}
+      surfaceClassName={props.selected ? "border-secondary" : "border-grouped-card"}
       leadingSelection={<RadioIndicator selected={props.selected} />}
     />
   );

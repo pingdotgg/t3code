@@ -242,7 +242,9 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
             if (operation !== "idle") {
               return yield* setupError(
                 "startProcess",
-                "Antigravity sign-in or sign-out is in progress. Try again after it finishes.",
+                operation === "closed"
+                  ? "This Antigravity session belongs to a provider instance that was reconfigured. Send the message again to start a new session."
+                  : "Antigravity sign-in or sign-out is in progress. Try again after it finishes.",
               );
             }
             processes.add(owned);

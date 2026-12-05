@@ -270,6 +270,7 @@ export const layer: Layer.Layer<
               ? []
               : (yield* projections.getThreadRecords(input.threadId, ["turnItems"], {
                   turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
+                  turnItemStatuses: ["completed", "interrupted"],
                   turnItemRunIds: [run.id],
                 })).turnItems;
           const stopRequest = stopSignals.some((item) => item.type === "run_interrupt_result")

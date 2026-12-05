@@ -1,4 +1,4 @@
-import { msg } from "gt-react-native";
+import { relativeTime as sharedRelativeTime } from "@t3tools/client-runtime/state/thread-list";
 
 import { m, type MessageResolver } from "../i18n/messages";
 
@@ -19,32 +19,7 @@ export function relativeTime(
   nowMs: number = Date.now(),
   resolve: MessageResolver = m,
 ): string {
-  const underAMinute = () =>
-    resolve(msg("<1m", { $context: "compact elapsed time, under one minute" }));
-  const timestamp = Date.parse(input);
-  if (Number.isNaN(timestamp)) {
-    return underAMinute();
-  }
-
-  const deltaSeconds = Math.max(0, Math.floor((nowMs - timestamp) / 1000));
-  if (deltaSeconds < 60) return underAMinute();
-
-  const deltaMinutes = Math.floor(deltaSeconds / 60);
-  if (deltaMinutes < 60) {
-    return resolve(
-      msg("{count}m", { count: String(deltaMinutes), $context: "compact elapsed minutes" }),
-    );
-  }
-
-  const deltaHours = Math.floor(deltaMinutes / 60);
-  if (deltaHours < 24) {
-    return resolve(
-      msg("{count}h", { count: String(deltaHours), $context: "compact elapsed hours" }),
-    );
-  }
-
-  const deltaDays = Math.floor(deltaHours / 24);
-  return resolve(msg("{count}d", { count: String(deltaDays), $context: "compact elapsed days" }));
+  return sharedRelativeTime(input, nowMs, resolve);
 }
 
 /** Milliseconds until the relative-time label next changes. */

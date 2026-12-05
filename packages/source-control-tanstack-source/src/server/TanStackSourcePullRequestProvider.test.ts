@@ -96,8 +96,8 @@ const provider = TanStackSourcePullRequestProvider.make.pipe(
 
 describe("TanStackSourcePullRequestProvider.getChangeRequest", () => {
   // A client without this host's definition percent-encodes the owner's `@`; stored links
-  // keep the web's own spelling.
-  it.effect.each(["acme/web", "@acme/web", "%40acme/web"])(
+  // keep the web's own spelling, and older ones name the companion that holds the branch.
+  it.effect.each(["acme/web", "@acme/web", "%40acme/web", "acme/web.private"])(
     "reads a private pull request of %s",
     (repository) =>
       Effect.gen(function* () {

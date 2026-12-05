@@ -14,7 +14,7 @@ export function SecretRevealButton(props: {
       onPress={props.onPress}
       hitSlop={6}
       accessibilityRole="button"
-      accessibilityLabel={props.revealed ? gt("Hide secret") : gt("Show secret")}
+      accessibilityLabel={props.revealed ? gt`Hide secret` : gt`Show secret`}
       className="size-10 items-center justify-center"
     >
       <SymbolView

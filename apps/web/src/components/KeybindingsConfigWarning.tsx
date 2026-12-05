@@ -44,8 +44,8 @@ export function KeybindingsConfigWarning({
             toastManager.add(
               stackedThreadToast({
                 type: "error",
-                title: gt("Unable to open keybindings file"),
-                description: thrownErrorMessage(error, m) ?? gt("Unknown error opening file."),
+                title: gt`Unable to open keybindings file`,
+                description: thrownErrorMessage(error, m) ?? gt`Unknown error opening file.`,
               }),
             );
           }}

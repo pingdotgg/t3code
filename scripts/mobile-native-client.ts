@@ -820,6 +820,32 @@ const prune = Effect.fn("nativeClient.prune")(
   (effect) => Effect.ignore(effect),
 );
 
+/** Per-user marker (any content) that keeps native builds off this machine, whatever the environment says. */
+const remoteOnlyMarker = ".config/t3-task-cache/remote-only";
+
+export type NativeBuildMode = "default" | "local" | "remote";
+
+/**
+ * `remote` never builds on this machine: a cache miss goes to Blacksmith or fails. The marker
+ * wins over `T3_NATIVE_CLIENT_BUILD=local`, so an agent cannot opt a constrained host back in.
+ */
+export const nativeBuildMode = Effect.fn("nativeClient.buildMode")(function* (home: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const marker = yield* fs
+    .exists(path.join(home, remoteOnlyMarker))
+    .pipe(Effect.orElseSucceed(() => null));
+  if (marker !== false)
+    return {
+      mode: "remote" as const,
+      reason: marker ? `~/${remoteOnlyMarker} exists` : `could not check ~/${remoteOnlyMarker}`,
+    };
+  const requested = (yield* HostProcess.Environment).T3_NATIVE_CLIENT_BUILD;
+  if (requested === "local" || requested === "remote")
+    return { mode: requested, reason: `T3_NATIVE_CLIENT_BUILD=${requested}` };
+  return { mode: "default" as const, reason: "" };
+});
+
 const buildWorkflow = "mobile-dev-client.yml";
 const WorkflowRun = Schema.Struct({
   displayTitle: Schema.String,
@@ -858,9 +884,9 @@ const remoteBuildJoinMs = 30 * 60_000;
 
 /**
  * Build the client for HEAD in the `mobile-dev-client.yml` workflow (Blacksmith runners with warm
- * Gradle and ccache state) and download it from the shared cache. False means "build here
- * instead": no `gh`, no permission to dispatch, HEAD not on GitHub, native edits that HEAD does
- * not have (the workflow rejects a fingerprint it does not compute), or a failed run.
+ * Gradle and ccache state) and download it from the shared cache. False means no client: no `gh`,
+ * no permission to dispatch, HEAD not on GitHub, native edits that HEAD does not have (the
+ * workflow rejects a fingerprint it does not compute), or a failed run.
  */
 const buildOnBlacksmith = Effect.fn("nativeClient.buildOnBlacksmith")(
   function* (
@@ -870,12 +896,15 @@ const buildOnBlacksmith = Effect.fn("nativeClient.buildOnBlacksmith")(
     fingerprint: string,
     key: string,
     directory: string,
+    mode: NativeBuildMode,
   ) {
     const environment = yield* HostProcess.Environment;
     // The workflow itself runs this script: it must build, never dispatch.
-    if (environment.GITHUB_ACTIONS === "true" || environment.T3_NATIVE_CLIENT_BUILD === "local")
+    if (environment.GITHUB_ACTIONS === "true" || mode === "local") return false;
+    if (!(yield* isCommandAvailable("gh"))) {
+      yield* Console.error("gh is not installed, so Blacksmith cannot build this client.");
       return false;
-    if (!(yield* isCommandAvailable("gh"))) return false;
+    }
     const repository = environment.T3_NATIVE_CLIENT_REPOSITORY ?? "pingdotgg/t3code";
     const { repo } = yield* roots;
     const sha = yield* command("git", ["rev-parse", "HEAD"], false, repo);
@@ -889,7 +918,9 @@ const buildOnBlacksmith = Effect.fn("nativeClient.buildOnBlacksmith")(
       Effect.orElseSucceed(() => false),
     );
     if (!pushed) {
-      yield* Console.error(`HEAD ${sha.slice(0, 10)} is not on GitHub yet; building here.`);
+      yield* Console.error(
+        `HEAD ${sha.slice(0, 10)} is not on GitHub yet, so Blacksmith cannot build it.`,
+      );
       return false;
     }
     const title = buildRunTitle(platform, abi, fingerprint);
@@ -946,7 +977,10 @@ const buildOnBlacksmith = Effect.fn("nativeClient.buildOnBlacksmith")(
         Effect.as(true),
         Effect.orElseSucceed(() => false),
       );
-      if (!dispatched) return false;
+      if (!dispatched) {
+        yield* Console.error(`gh could not start ${buildWorkflow} on ${repository}.`);
+        return false;
+      }
     }
     yield* Console.error(
       `${joined ? "A Blacksmith build of" : "Building"} ${key} ${joined ? "is already running" : "on Blacksmith"}; waiting for it in the shared cache...`,
@@ -962,19 +996,23 @@ const buildOnBlacksmith = Effect.fn("nativeClient.buildOnBlacksmith")(
       if (now === "failed" || (now === "succeeded" && !(yield* fetched))) {
         yield* Console.error(
           now === "failed"
-            ? "The Blacksmith build failed (or HEAD lacks this checkout's native edits); building here."
-            : "The Blacksmith run finished without sharing this client; building here.",
+            ? "The Blacksmith build failed (or HEAD lacks this checkout's native edits)."
+            : "The Blacksmith run finished without sharing this client.",
         );
         return false;
       }
     }
-    yield* Console.error("The Blacksmith build did not finish in time; building here.");
+    yield* Console.error("The Blacksmith build did not finish in time.");
     return false;
   },
   Effect.orElseSucceed(() => false),
 );
 
-/** Local artifact, then the shared cache, then a Blacksmith build when this user can start one, then a build here that is shared back when credentials allow. */
+/**
+ * Local artifact, then the shared cache, then a Blacksmith build when this user can start one,
+ * then a build here that is shared back when credentials allow. Remote-only machines stop before
+ * the build here.
+ */
 export const resolveArtifact = Effect.fn("nativeClient.resolveArtifact")(function* (
   home: string,
   platform: NativePlatform,
@@ -1008,10 +1046,31 @@ export const resolveArtifact = Effect.fn("nativeClient.resolveArtifact")(functio
       return { ...artifact, source: "remote" as const, buildMs: yield* readBuildMs(directory) };
     }
   }
-  if (remote && (yield* buildOnBlacksmith(remote, platform, abi, fingerprint, key, directory))) {
+  const { mode, reason } = yield* nativeBuildMode(home);
+  if (
+    remote &&
+    (yield* buildOnBlacksmith(remote, platform, abi, fingerprint, key, directory, mode))
+  ) {
     yield* prune(path.dirname(directory), fingerprint);
     return { ...artifact, source: "remote" as const, buildMs: yield* readBuildMs(directory) };
   }
+  if (mode === "remote")
+    return yield* new NativeClientError({
+      message: [
+        `No native client for ${key}, and this machine never builds one (${reason}).`,
+        remote
+          ? "The shared cache missed and Blacksmith did not build it (see above). Next:"
+          : "There is no shared-cache login, so it cannot fetch or request one. Next:",
+        ...(remote
+          ? []
+          : [
+              "  - Log in with bash infra/task-cache/install.sh, and do not set T3_NATIVE_CLIENT_CACHE=off",
+            ]),
+        "  - Push HEAD, including its native changes, to GitHub and run this again",
+        `  - Check that gh is logged in and may run ${buildWorkflow} on GitHub`,
+        `  - Or build it on a machine that may: vp run mobile:install ${platform} --prepare${abi ? ` --abi ${abi}` : ""}`,
+      ].join("\n"),
+    });
   const log = yield* BuildLog;
   yield* Console.error(
     `No cached client for ${key}. Building it here once for every machine (5-15 min)${log ? `. Log: ${log}` : ""}`,
@@ -1116,8 +1175,8 @@ const reportTelemetry = Effect.fn("nativeClient.reportTelemetry")(
 
 /**
  * Install into an agent-device session the caller already opened (a device pool, a cloud
- * provider, or a local device). A cache miss builds here, as for a local device: the device
- * only runs the client.
+ * provider, or a local device). A cache miss resolves like a local device (Blacksmith, then a
+ * build here unless remote-only): the device only runs the client.
  */
 const installIntoSession = Effect.fn("nativeClient.installIntoSession")(function* (
   home: string,

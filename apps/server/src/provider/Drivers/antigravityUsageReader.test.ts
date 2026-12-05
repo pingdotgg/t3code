@@ -13,7 +13,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
 
-import { makeAntigravityUsageCache, readAntigravityUsage } from "./antigravityUsageReader.ts";
+import {
+  decodeAntigravityUsageCache,
+  encodeAntigravityUsageCache,
+  makeAntigravityUsageCache,
+  readAntigravityUsage,
+  readAntigravityUsageFromCache,
+} from "./antigravityUsageReader.ts";
 
 const openDatabase = Effect.fn("openDatabase")(function* (filename: string) {
   const context = yield* Layer.build(NodeSqliteClient.layer({ filename }));
@@ -68,7 +74,7 @@ const TABLES =
 const createTables = (db: Effect.Success<ReturnType<typeof openDatabase>>) =>
   Effect.forEach(TABLES.split("; "), db.exec, { discard: true });
 
-const records = (result: Effect.Success<ReturnType<typeof readAntigravityUsage>>) =>
+const records = (result: Pick<Effect.Success<ReturnType<typeof readAntigravityUsage>>, "files">) =>
   result.files.flatMap((file) => file.records);
 
 describe("readAntigravityUsage", () => {
@@ -385,6 +391,7 @@ describe("readAntigravityUsage", () => {
             "gemini-default",
             "gemini-pro-orchestrator-neon",
             "gemini-4-hydrogen-orchestrator",
+            "gemini-pro-orchestrator-argon",
             "gemini-pro-orchestrator-g1-pro",
             "gemini-pro-orchestrator",
             "gemini-3.8-flash-n",
@@ -405,11 +412,16 @@ describe("readAntigravityUsage", () => {
             20,
             new Uint8Array(protoBytes(9, [...protoNumber(1, 1537), ...protoNumber(2, 30)])),
           ]);
+          // Orchestrator (Argon), model ID 1681, with no name in the metadata.
+          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+            21,
+            new Uint8Array(protoBytes(9, [...protoNumber(1, 1681), ...protoNumber(2, 31)])),
+          ]);
           for (const [offset, id] of [1525, 1527].entries()) {
             yield* db.run("INSERT INTO steps VALUES (?, ?)", [
-              21 + offset,
+              22 + offset,
               new Uint8Array(
-                protoBytes(9, [...protoNumber(1, id), ...protoNumber(2, 31 + offset)]),
+                protoBytes(9, [...protoNumber(1, id), ...protoNumber(2, 32 + offset)]),
               ),
             ]);
           }
@@ -427,12 +439,14 @@ describe("readAntigravityUsage", () => {
           ["gemini-default", undefined],
           ["gemini-pro-orchestrator-neon", "gemini-4-neon"],
           ["gemini-4-hydrogen-orchestrator", "gemini-4-hydrogen"],
+          ["gemini-pro-orchestrator-argon", "gemini-4-argon"],
           ["gemini-pro-orchestrator-g1-pro", "gemini-4-argon"],
           ["gemini-pro-orchestrator", "gemini-4-carbon"],
           ["gemini-3.8-flash-n", "gemini-3.8-flash"],
           ["gemini-4-argon-r", "gemini-4-argon"],
           ["gemini-4-argon-trial", "gemini-4-argon"],
           ["gemini-pro-orchestrator-neon", "gemini-4-neon"],
+          ["gemini-pro-orchestrator-argon", "gemini-4-argon"],
           ["gemini-4-hydrogen", undefined],
           ["gemini-4-hydrogen", undefined],
         ],
@@ -744,5 +758,156 @@ describe("readAntigravityUsage", () => {
         ],
       );
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "persists and reloads the Antigravity usage cache and serves fromMemory reads without disk I/O",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.realPath(yield* tempDir);
+        const stamp1 = [...protoNumber(1, 1780000000), ...protoNumber(2, 0)];
+        const stamp2 = [...protoNumber(1, 1780500000), ...protoNumber(2, 0)];
+        const usage1 = [...protoNumber(1, 1026), ...protoNumber(2, 50), ...protoText(11, "r-1")];
+        const usage2 = [...protoNumber(1, 1026), ...protoNumber(2, 80), ...protoText(11, "r-2")];
+        yield* seedDatabase(path.join(dir, "cached-session.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, usage1),
+                  ...protoText(19, "Claude Opus 4.6"),
+                  ...protoBytes(9, protoBytes(4, stamp1)),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([...protoBytes(9, usage2), ...protoBytes(8, stamp2)]),
+            ]);
+          }),
+        );
+        yield* seedDatabase(path.join(dir, "empty-session.db"), (db) => createTables(db));
+
+        // Equal-quality cross-file dedupe across nested dir `a/nested.db` vs sibling `a-db.db`:
+        // disk walk visits `a/nested.db` before `a-db.db`, and cache reload must assign the same owner.
+        const nestedDir = path.join(dir, "a");
+        yield* fs.makeDirectory(nestedDir);
+        const sharedUsageNested = [
+          ...protoNumber(1, 1026),
+          ...protoNumber(2, 30),
+          ...protoText(11, "r-shared"),
+        ];
+        const sharedUsageSibling = [
+          ...protoNumber(1, 246),
+          ...protoNumber(2, 30),
+          ...protoText(11, "r-shared"),
+        ];
+        yield* seedDatabase(path.join(nestedDir, "nested.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([...protoBytes(9, sharedUsageNested), ...protoBytes(8, stamp1)]),
+            ]);
+          }),
+        );
+        yield* seedDatabase(path.join(dir, "a-db.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([...protoBytes(9, sharedUsageSibling), ...protoBytes(8, stamp1)]),
+            ]);
+          }),
+        );
+
+        const firstCache = makeAntigravityUsageCache();
+        const first = yield* readAntigravityUsage(dir, 0, firstCache);
+        assert.isTrue(firstCache.dirty);
+        assert.strictEqual(records(first).length, 3);
+        const diskShared = records(first).find(
+          (record) => record.dedupeKey === "antigravity:11:r-shared",
+        );
+        assert.strictEqual(diskShared?.sessionId, "nested");
+        assert.strictEqual(diskShared?.model, "claude-opus-4-6");
+
+        const encodedPayload = JSON.parse(encodeAntigravityUsageCache(firstCache)) as {
+          readonly databases: Record<string, { readonly c?: unknown[][] }>;
+        };
+        const reloadedCache = makeAntigravityUsageCache();
+        const decoded = decodeAntigravityUsageCache(encodedPayload);
+        for (const [canonical, entry] of decoded) reloadedCache.databases.set(canonical, entry);
+
+        const fromMemoryFull = yield* readAntigravityUsageFromCache([dir], 0, reloadedCache);
+        const cachedShared = records(fromMemoryFull).find(
+          (record) => record.dedupeKey === "antigravity:11:r-shared",
+        );
+        assert.strictEqual(cachedShared?.sessionId, diskShared?.sessionId);
+        assert.strictEqual(cachedShared?.model, diskShared?.model);
+        assert.deepStrictEqual(
+          records(fromMemoryFull).map((record) => [
+            record.dedupeKey,
+            record.totals.uncachedInputTokens,
+          ]),
+          [
+            ["antigravity:11:r-shared", 30],
+            ["antigravity:11:r-2", 80],
+            ["antigravity:11:r-1", 50],
+          ],
+        );
+
+        // Negative token counts in persisted cache entries are rejected rather than reused.
+        const corruptedKey = path.join(dir, "cached-session.db");
+        const corruptedRow = [...(encodedPayload.databases[corruptedKey]?.c?.[0] ?? [])];
+        corruptedRow[3] = -50;
+        const corruptedDecoded = decodeAntigravityUsageCache({
+          ...encodedPayload,
+          databases: {
+            ...encodedPayload.databases,
+            [corruptedKey]: { ...encodedPayload.databases[corruptedKey], c: [corruptedRow] },
+          },
+        });
+        assert.isFalse(corruptedDecoded.has(corruptedKey));
+
+        const fromMemoryWindowed = yield* readAntigravityUsageFromCache(
+          [dir],
+          1780400000000,
+          reloadedCache,
+        );
+        assert.deepStrictEqual(
+          records(fromMemoryWindowed).map((record) => record.dedupeKey),
+          ["antigravity:11:r-2"],
+        );
+
+        // Unchanged disk scan against reloaded cache keeps dirty false and reuses cached resolution.
+        const second = yield* readAntigravityUsage(dir, 0, reloadedCache);
+        assert.isFalse(reloadedCache.dirty);
+        assert.deepStrictEqual(records(second), records(first));
+
+        // Creating or removing an empty configured root updates cache.resolved.existingDirs on hit.
+        const emptyRoot = path.join(dir, "extra-root");
+        const missingExtra = yield* readAntigravityUsage([dir, emptyRoot], 0, reloadedCache);
+        assert.deepStrictEqual([...missingExtra.existingDirs], [dir]);
+        yield* fs.makeDirectory(emptyRoot);
+        const withExtra = yield* readAntigravityUsage([dir, emptyRoot], 0, reloadedCache);
+        assert.deepStrictEqual([...withExtra.existingDirs], [dir, emptyRoot]);
+        assert.deepStrictEqual([...(reloadedCache.resolved?.existingDirs ?? [])], [dir, emptyRoot]);
+        const cachedWithExtra = yield* readAntigravityUsageFromCache(
+          [dir, emptyRoot],
+          0,
+          reloadedCache,
+        );
+        assert.deepStrictEqual([...cachedWithExtra.existingDirs], [dir, emptyRoot]);
+
+        // Corrupting a previously cached database evicts its stale entry from cache.databases.
+        yield* fs.writeFileString(path.join(dir, "cached-session.db"), "corrupted");
+        const afterCorrupt = yield* readAntigravityUsage([dir, emptyRoot], 0, reloadedCache);
+        assert.include(afterCorrupt.errors, path.join(dir, "cached-session.db"));
+        assert.isFalse(reloadedCache.databases.has(path.join(dir, "cached-session.db")));
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

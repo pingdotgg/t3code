@@ -409,4 +409,28 @@ describe("file metadata", () => {
       expect(h.batches).toHaveLength(count);
     }),
   );
+
+  it.effect(
+    "preserves trailing spaces in POSIX metadata requests and cache keys without changing Windows folding",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        h.values.set("/repo/docs", { kind: "file", byteLength: 12 });
+        h.values.set("/repo/docs ", { kind: "directory" });
+        h.values.set("c:\\repo\\docs", { kind: "file", byteLength: 34 });
+
+        const [file, dir, win] = yield* Effect.all(
+          [h.read("/repo/docs"), h.read("/repo/docs "), h.read("C:/Repo/Docs/")],
+          { concurrency: "unbounded" },
+        );
+
+        expect(file).toEqual({ kind: "file", byteLength: 12 });
+        expect(dir).toEqual({ kind: "directory" });
+        expect(win).toEqual({ kind: "file", byteLength: 34 });
+        expect(h.batches).toEqual([["/repo/docs", "/repo/docs ", "c:\\repo\\docs"]]);
+        expect(yield* h.read("/repo/docs /")).toEqual({ kind: "directory" });
+        expect(yield* h.read("c:\\repo\\docs")).toEqual({ kind: "file", byteLength: 34 });
+        expect(h.batches).toHaveLength(1);
+      }),
+  );
 });

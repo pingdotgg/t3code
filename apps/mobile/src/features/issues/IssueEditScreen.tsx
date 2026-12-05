@@ -55,13 +55,13 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
   return (
     <PullRequestSheetContent
       busy={busy}
-      title={isTitle ? gt("Edit title") : gt("Edit description")}
+      title={isTitle ? gt`Edit title` : gt`Edit description`}
       subtitle={`${detail?.displayKey ?? params.issueKey} · ${params.scope}`}
       footer={
         <Button
           fullWidth
           tone="contrast"
-          label={busy ? gt("Saving…") : gt("Save")}
+          label={busy ? gt`Saving…` : gt`Save`}
           loading={busy}
           disabled={!allowed || unchanged || invalid || original === null}
           onPress={() => void save()}
@@ -72,10 +72,8 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
         multiline={!isTitle}
         editable={!busy && original !== null}
         autoFocus
-        accessibilityLabel={isTitle ? gt("Issue title") : gt("Issue description")}
-        placeholder={
-          isTitle ? gt("Title", { $context: "issue title field" }) : gt("Write in Markdown…")
-        }
+        accessibilityLabel={isTitle ? gt`Issue title` : gt`Issue description`}
+        placeholder={isTitle ? gt({ context: "issue title field" })`Title` : gt`Write in Markdown…`}
         placeholderTextColorClassName="accent-foreground-muted"
         maxLength={isTitle ? 1024 : 65536}
         value={value}
@@ -91,7 +89,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
       />
       {detail && !allowed ? (
         <Text className="text-xs text-foreground-muted">
-          {access?.blocked ?? gt("You can't edit this issue.")}
+          {access?.blocked ?? gt`You can't edit this issue.`}
         </Text>
       ) : null}
       {error || detailQuery.error ? (

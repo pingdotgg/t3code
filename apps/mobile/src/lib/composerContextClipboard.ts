@@ -54,6 +54,11 @@ function checkAborted(signal: AbortSignal): void {
 const nativeClipboard = () =>
   requireNativeModule<{
     writeContextClipboard: (text: string, fragment: string) => Promise<void>;
+    attachContextClipboard?: (
+      text: string,
+      fragment: string,
+      expectedText?: string,
+    ) => Promise<void>;
   }>("T3ComposerEditor");
 
 export function writeComposerContextClipboard(
@@ -68,6 +73,24 @@ export function writeComposerContextClipboard(
   return nativeClipboard().writeContextClipboard(text, encoded);
 }
 
+/** Attaches context metadata to the current clipboard entry while preserving rich representations. */
+export function attachComposerContextClipboard(
+  text: string,
+  fragment: ComposerContextClipboardFragment,
+  expectedText?: string,
+): Promise<void> {
+  const encoded = encodeComposerContextFragment(fragment);
+  if (!encoded)
+    return Promise.reject(
+      new Error(m(msg("This context selection is too large to copy. Select fewer items."))),
+    );
+  const clipboard = nativeClipboard();
+  if (clipboard.attachContextClipboard) {
+    return clipboard.attachContextClipboard(text, encoded, expectedText ?? text);
+  }
+  return clipboard.writeContextClipboard(text, encoded);
+}
+
 export async function importComposerContextClipboard(
   input: NativeContextClipboard,
   existingCount: number,
@@ -76,6 +99,8 @@ export async function importComposerContextClipboard(
   destinationEnvironmentId?: EnvironmentId,
   /** The machines the destination links to, whose threads its agent can read too. */
   linkedEnvironments: ReadonlyMap<EnvironmentId, string> = new Map(),
+  /** Server attachments the destination already sends, such as a queued edit's own files. */
+  sentAttachmentIds: ReadonlySet<string> = new Set(),
 ) {
   const copied =
     decodeComposerContextFragment(input.fragment) ?? decodeComposerContextClipboardHtml(input.html);
@@ -128,7 +153,11 @@ export async function importComposerContextClipboard(
   try {
     for (const record of retained) {
       checkAborted(signal);
-      if (!("attachmentId" in record)) {
+      if (
+        !("attachmentId" in record) ||
+        (fragment.source.environmentId === destinationEnvironmentId &&
+          sentAttachmentIds.has(record.attachmentId))
+      ) {
         records.push(record);
         continue;
       }

@@ -91,6 +91,23 @@ it.effect("reads the default-branch template whatever branch the pull request ta
   ),
 );
 
+it.effect("reads the template when the default ref ends in a nonbreaking space", () =>
+  withRepository(({ git, write, commit, readTemplate }) =>
+    Effect.gen(function* () {
+      yield* write("pull_request_template.md", "Template from the true default branch");
+      yield* commit;
+      const defaultRef = "refs/remotes/origin/release\u00a0";
+      yield* git("update-ref", defaultRef, "HEAD");
+      yield* git("symbolic-ref", "refs/remotes/origin/HEAD", defaultRef);
+
+      assert.deepStrictEqual(
+        yield* readTemplate("main"),
+        Option.some("Template from the true default branch"),
+      );
+    }),
+  ),
+);
+
 // Microsoft searches these locations in order, ignoring case; extension must not override folder.
 it.effect.each([
   [".AzureDevOps/PULL_REQUEST_TEMPLATE.txt", ".vsts/pull_request_template.md"],

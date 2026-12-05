@@ -486,9 +486,10 @@ export function toOpenCodePermissionReply(
   decision: ProviderApprovalDecision,
 ): "once" | "always" | "reject" {
   switch (decision) {
+    // OpenCode 1.x keeps an "always" reply for every session of the project, not just this one.
     case "accept":
-      return "once";
     case "acceptForSession":
+      return "once";
     case "acceptAlways":
       return "always";
     case "decline":

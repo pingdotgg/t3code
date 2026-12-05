@@ -1,5 +1,6 @@
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
@@ -17,9 +18,28 @@ export const nonPlaceholderMessageCondition = (sql: SqlClient.SqlClient, row = "
   END COLLATE BINARY <> '${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.replaceAll("'", "''")}'
 `);
 
+const excludedThreadSql = (alias: string) => `
+  ${alias}.deleted_at IS NOT NULL
+  OR ${alias}.archived_at IS NOT NULL
+  OR (
+    json_valid(${alias}.payload_json) IS 1
+    AND (
+      json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+      OR json_extract(${alias}.payload_json, '$.lineage.sideChat') IS 1
+      OR json_extract(${alias}.payload_json, '$.lineage.workflowStep') IS 1
+      OR json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
+      OR json_extract(${alias}.payload_json, '$.handoff.state') IS 'departed'
+    )
+  )
+`;
+
+/** Threads eligible for thread search (not archived, deleted, delegated, subagent, side chat, workflow step, or departed). */
+export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
+  sql.literal(`NOT (${excludedThreadSql(alias)})`);
+
 /**
- * Exclude attachment placeholders, generated notices and subagent threads. ACP subagents
- * rewrite their finished answer while it streams.
+ * Exclude attachment placeholders, generated notices, and non-searchable threads
+ * (subagents, remote delegates, side chats, workflow steps, departed moves, archived, deleted).
  * Migration triggers, backfill, rebuild and scans share this predicate; `row` may be `new`.
  */
 export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
@@ -35,10 +55,9 @@ export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "message
     )
   )
   AND NOT EXISTS (
-    SELECT 1 FROM orchestration_v2_projection_threads AS subagent_threads
-    WHERE subagent_threads.thread_id = ${row}.thread_id
-      AND json_valid(subagent_threads.payload_json)
-      AND json_extract(subagent_threads.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+    SELECT 1 FROM orchestration_v2_projection_threads AS excluded_threads
+    WHERE excluded_threads.thread_id = ${row}.thread_id
+      AND (${excludedThreadSql("excluded_threads")})
   )
 `)}
   AND ${nonPlaceholderMessageCondition(sql, row)}
@@ -56,7 +75,7 @@ const readableText = (row: string) =>
 // may hold balanced brackets, an address balanced or escaped parentheses, or spaces inside <...>
 // (as file citations and image embeds write it), and either address may carry a "title".
 export const MARKDOWN_LINK =
-  /(!?\[)((?:[^[\]\n]|\[[^[\]\n]*\])*)(\]\((?:<(?:\\.|[^<>\\\n])*>|(?:\\\S|[^()\s\\]|\([^()\s]*\))*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?[ \t]*\))/g;
+  /(!?\[)((?:[^[\]\n]|\[[^[\]\n]*\])*)(\]\((?:<(?:\\.|[^<>\\\n])*>|(?:\\\S|[^()\s\\]|\([^()\s]*\))*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\((?:\\.|[^()\\\n])*\)))?[ \t]*\))/g;
 
 /**
  * What search_text holds for a message: its text as it reads, a quote's
@@ -82,8 +101,23 @@ export const messageSearchText = (sql: SqlClient.SqlClient) =>
   sql.literal(readableText("messages"));
 
 /** What the index stores for a message, so a scan matches the folded query as the index does. */
-export const foldedMessageSearchText = (sql: SqlClient.SqlClient, row = "messages") =>
+const foldedMessageSearchText = (sql: SqlClient.SqlClient, row = "messages") =>
   sql.literal(foldApostrophes(readableText(row)));
+
+/**
+ * The folded text without the separate accents the index drops, so a scan's substring
+ * filters read "resume" in "re\u0301sume\u0301" as the index does.
+ */
+export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) => {
+  const text = foldApostrophes(readableText("messages"));
+  const stripped = Array.from(INDEX_DROPPED_ACCENTS).reduce(
+    (inner, accent) => `replace(${inner}, '${accent}', '')`,
+    text,
+  );
+  return sql.literal(
+    `CASE WHEN ${text} GLOB '*[${INDEX_DROPPED_ACCENTS}]*' THEN ${stripped} ELSE ${text} END`,
+  );
+};
 
 /**
  * A message's stored text with apostrophes folded, what the index held before
@@ -109,8 +143,19 @@ const indexedText = Effect.fn("MessageSearchIndex.indexedText")(function* (
     : (row: string) => indexedMessageText(sql, `${row}.payload_json`);
 });
 
+const dropMessageSearchTriggers = Effect.fn("MessageSearchIndex.dropTriggers")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_insert`;
+  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_update`;
+  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_delete`;
+  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_thread_exclude`;
+  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_thread_include`;
+});
+
 export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createTriggers")(
   function* (sql: SqlClient.SqlClient) {
+    yield* dropMessageSearchTriggers(sql);
     const text = yield* indexedText(sql);
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_search_insert
@@ -154,6 +199,43 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
         DELETE FROM orchestration_v2_message_search WHERE rowid = old.rowid;
       END
     `;
+    // Keep archived, deleted, and departed threads out of FTS5 so they never eat the candidate cap.
+    yield* sql`
+      CREATE TRIGGER orchestration_v2_message_search_thread_exclude
+      AFTER UPDATE ON orchestration_v2_projection_threads
+      WHEN NOT (${sql.literal(excludedThreadSql("old"))})
+        AND (${sql.literal(excludedThreadSql("new"))})
+      BEGIN
+        DELETE FROM orchestration_v2_message_search
+        WHERE rowid IN (
+          SELECT messages.rowid
+          FROM orchestration_v2_projection_messages AS messages
+          WHERE messages.thread_id = new.thread_id
+            AND messages.streaming = 0
+        );
+      END
+    `;
+    yield* sql`
+      CREATE TRIGGER orchestration_v2_message_search_thread_include
+      AFTER UPDATE ON orchestration_v2_projection_threads
+      WHEN (${sql.literal(excludedThreadSql("old"))})
+        AND NOT (${sql.literal(excludedThreadSql("new"))})
+      BEGIN
+        DELETE FROM orchestration_v2_message_search
+        WHERE rowid IN (
+          SELECT messages.rowid
+          FROM orchestration_v2_projection_messages AS messages
+          WHERE messages.thread_id = new.thread_id
+            AND messages.streaming = 0
+        );
+        INSERT INTO orchestration_v2_message_search (rowid, text)
+        SELECT messages.rowid, ${text("messages")}
+        FROM orchestration_v2_projection_messages AS messages
+        WHERE messages.thread_id = new.thread_id
+          AND ${indexedMessageCondition(sql, "messages")}
+          AND json_extract(messages.payload_json, '$.text') IS NOT NULL;
+      END
+    `;
   },
 );
 
@@ -164,9 +246,6 @@ export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recre
       SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
     `;
     if (index.length === 0) return;
-    yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
-    yield* sql`DROP TRIGGER orchestration_v2_message_search_update`;
-    yield* sql`DROP TRIGGER orchestration_v2_message_search_delete`;
     yield* createMessageSearchTriggers(sql);
   },
 );

@@ -23,6 +23,29 @@ const PACKAGE_ENTRY_CANDIDATES = [
   ["..", "Packages", "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe", "claude.exe"],
 ] as const;
 
+/**
+ * pnpm installs global packages under a content-hashed directory, so only its launcher
+ * records where the package lives: a line `@"%~dp0\..\global\v11\<hash>\node_modules\...\claude.exe"  %*`.
+ */
+const PNPM_LAUNCHER_TARGET = /^@"%~dp0\\([^"%\r\n]+)"[ \t]+%\*[ \t]*\r?$/m;
+const CLAUDE_PACKAGE_EXECUTABLE_SUFFIX =
+  "\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe";
+
+function readLauncherTarget(shimPath: string): string | undefined {
+  let contents: string;
+  try {
+    contents = NodeFS.readFileSync(shimPath, "utf8");
+  } catch {
+    return undefined;
+  }
+  const target = PNPM_LAUNCHER_TARGET.exec(contents)?.[1];
+  if (target === undefined) return undefined;
+  const executable = NodePath.win32.join(NodePath.win32.dirname(shimPath), target);
+  return executable.toLowerCase().endsWith(CLAUDE_PACKAGE_EXECUTABLE_SUFFIX)
+    ? executable
+    : undefined;
+}
+
 export type ExecutableFileCheck = (filePath: string) => boolean;
 
 function isExistingFile(filePath: string): boolean {
@@ -64,6 +87,10 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
       if (isFile(candidate)) {
         return candidate;
       }
+    }
+    const launcherTarget = readLauncherTarget(resolved);
+    if (launcherTarget !== undefined && isFile(launcherTarget)) {
+      return launcherTarget;
     }
 
     yield* Effect.logWarning(

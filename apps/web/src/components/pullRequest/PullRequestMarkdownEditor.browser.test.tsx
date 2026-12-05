@@ -102,6 +102,25 @@ async function grant(allowed: boolean) {
   });
 }
 
+it("updates the draft direction as the prose changes", async () => {
+  setup();
+  permissions.allowed.add(secondary);
+  await using screen = await openEditor({ value: "Review the changes." });
+  const textarea = screen.container.querySelector("textarea")!;
+
+  expect(getComputedStyle(textarea).direction).toBe("ltr");
+
+  const hebrew = "Review בבקשה בדוק את התיקון לפני המיזוג.";
+  await userEvent.fill(textarea, hebrew);
+  expect(textarea.value).toBe(hebrew);
+  expect(getComputedStyle(textarea).direction).toBe("rtl");
+
+  const english = "Review the example `בבקשה בדוק את התיקון לפני המיזוג`.";
+  await userEvent.fill(textarea, english);
+  expect(textarea.value).toBe(english);
+  expect(getComputedStyle(textarea).direction).toBe("ltr");
+});
+
 it("keeps an edited draft through revocation and saves it after access returns without remounting", async () => {
   setup();
   permissions.allowed.add(secondary);

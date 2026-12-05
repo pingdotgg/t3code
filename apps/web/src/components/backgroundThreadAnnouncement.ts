@@ -102,10 +102,7 @@ export function nextBackgroundThreadAnnouncement(
     ) {
       announcements.push(
         resolve(
-          msg("{status}: {title}", {
-            status: resolve(THREAD_STATUS_TEXT[thread.request]),
-            title: thread.title,
-          }),
+          msg`${{ status: resolve(THREAD_STATUS_TEXT[thread.request]) }}: ${{ title: thread.title }}`,
         ),
       );
     }
@@ -114,9 +111,7 @@ export function nextBackgroundThreadAnnouncement(
     // only reports the latest run, so the working run's own ending stays quiet.
     const anotherRunWorking = thread.activeRunId !== null && thread.activeRunId !== thread.runId;
     if (outcome !== null && thread.runId !== before.settledRunId && !anotherRunWorking) {
-      announcements.push(
-        resolve(msg("{status}: {title}", { status: outcome, title: thread.title })),
-      );
+      announcements.push(resolve(msg`${{ status: outcome }}: ${{ title: thread.title }}`));
     }
   }
   return {

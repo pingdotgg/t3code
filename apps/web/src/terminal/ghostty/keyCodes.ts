@@ -210,11 +210,12 @@ const NUMPAD_NAVIGATION_KEYS = new Map<string, number>(
 );
 
 export function ghosttyKeyForEvent(event: Pick<KeyboardEvent, "code" | "key">): number {
+  // Named keys follow OS remaps, e.g. Caps Lock as Escape reports code CapsLock, key Escape.
+  // Android browsers can also omit the physical code for keys such as Backspace.
   return (
-    (event.code.startsWith("Numpad") && NUMPAD_NAVIGATION_KEYS.get(event.key)) ||
-    ghosttyKeyForCode(event.code) ||
-    // Android browsers can omit the physical code for keys such as Backspace.
-    ghosttyKeyForCode(event.key)
+    (event.code.startsWith("Numpad")
+      ? NUMPAD_NAVIGATION_KEYS.get(event.key)
+      : ghosttyKeyForCode(event.key)) || ghosttyKeyForCode(event.code)
   );
 }
 

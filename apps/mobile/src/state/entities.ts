@@ -264,9 +264,9 @@ export function useLiveThreadLinkLabels(
       // A thread only the message's environment can reach keeps its written name.
       const machine = linked.get(ref.environmentId);
       if (machine !== undefined) {
-        return label?.trim() || gt("Thread on {label}", { label: machine });
+        return label?.trim() || gt`Thread on ${{ label: machine }}`;
       }
-      return title && resolve(msg("Thread", { $context: "fallback title of a linked thread" }));
+      return title && resolve(msg({ context: "fallback title of a linked thread" })`Thread`);
     },
     resolve,
   );

@@ -36,8 +36,8 @@ export function SessionPermissions({
             <span>{messages(title)}</span>
             <span className="shrink-0 text-muted-foreground">
               {sessionGrantsScope(session.data!, scope)
-                ? gt("Allowed", { $context: "permission state" })
-                : gt("Not granted")}
+                ? gt({ context: "permission state" })`Allowed`
+                : gt`Not granted`}
             </span>
           </li>
         ))}

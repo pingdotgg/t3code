@@ -64,6 +64,8 @@ export const WorktreeSetupSnapshot = Schema.Struct({
   stages: Schema.Array(WorktreeSetupStage),
   error: Schema.NullOr(Schema.String.check(Schema.isMaxLength(WORKTREE_SETUP_ERROR_MAX_LENGTH))),
   sequence: NonNegativeInt,
+  // Orders snapshots only within one attempt; sequences can restart across attempts.
+  attemptId: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type WorktreeSetupSnapshot = typeof WorktreeSetupSnapshot.Type;
 

@@ -40,15 +40,38 @@ describe("ScheduledTaskSchedule", () => {
   });
 });
 
-it.each(["literal", " ", "\t\n", "{{body.bad", "{{unknown.field}}"])(
-  "rejects invalid dedupe template %s",
-  (replayKey) => {
-    expect(() => decodeUpsertSchedule({ type: "webhook", dedupe: { replayKey } })).toThrow();
-    expect(() =>
-      decodeUpsertSchedule({ type: "webhook", dedupe: { coalesceKey: replayKey } }),
-    ).toThrow();
+it.each([
+  "literal",
+  " ",
+  "\t\n",
+  "{{body.bad",
+  "{{unknown.field}}",
+  "{{body.issue..id}}",
+  "{{body.issue. .id}}",
+  "{{query.foo.}}",
+  "{{query. }}",
+])("rejects invalid dedupe template %s", (replayKey) => {
+  expect(() => decodeUpsertSchedule({ type: "webhook", dedupe: { replayKey } })).toThrow();
+  expect(() =>
+    decodeUpsertSchedule({ type: "webhook", dedupe: { coalesceKey: replayKey } }),
+  ).toThrow();
+});
+it.each(["replayKey", "coalesceKey"])(
+  "explains a %s without a placeholder instead of 'Expected <filter>'",
+  (field) => {
+    const decode = () => decodeUpsertSchedule({ type: "webhook", dedupe: { [field]: "links" } });
+    expect(decode).toThrow(/placeholder/);
+    expect(decode).toThrow(/\{\{body\.id\}\}/);
+    expect(decode).not.toThrow(/Expected <filter>/);
   },
 );
+it("accepts dedupe templates whose key names contain spaces", () => {
+  const dedupe = {
+    replayKey: "{{query.pull request}}",
+    coalesceKey: "pr-{{ body.pull request.id }}",
+  };
+  expect(decodeUpsertSchedule({ type: "webhook", dedupe })).toEqual({ type: "webhook", dedupe });
+});
 describe("webhook filters", () => {
   const accepts = (filters: unknown) => {
     try {

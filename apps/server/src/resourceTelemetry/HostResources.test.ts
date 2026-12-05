@@ -467,6 +467,13 @@ describe("pressure levels", () => {
     expect(HostResources.nextPressureLevels(levels({}), sample).memory).not.toBe("severe");
   });
 
+  it("does not call the CPU overloaded while only a job outside T3 waits on its own cpu.max", () => {
+    // Host CPU PSI counts tasks held back by one cgroup's quota while most cores sit idle.
+    const capped = { ...quiet, cpuSome: 59.5, cpuIdle: 0.78 };
+    expect(HostResources.nextPressureLevels(levels({}), capped).cpu).toBe("none");
+    expect(HostResources.nextPressureLevels(levels({ cpu: "severe" }), capped).cpu).toBe("none");
+  });
+
   it("stops blaming memory once the agents recover while a job outside T3 keeps stalling", () => {
     const outside = { ...quiet, memorySome: 35, memoryFull: 33, memoryAvailableShare: 0.18 };
     let current = HostResources.nextPressureLevels(levels({}), {
@@ -504,15 +511,22 @@ describe("HostResources pressure on Linux", () => {
       ),
     );
 
+  // A level CPU PSI would raise is checked against CPU time, read twice 200 ms apart at first.
+  const readPressure = Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild((yield* HostResources.HostResources).readPressure);
+    yield* TestClock.adjust("200 millis");
+    return yield* Fiber.join(fiber);
+  });
+
   it.effect("names the agents using the most CPU while work waits for one", () =>
     Effect.gen(function* () {
-      setup();
+      setup(0.98);
       const hostResources = yield* HostResources.HostResources;
       const samples = yield* Stream.take(hostResources.pressure, 2).pipe(
         Stream.runCollect,
         Effect.forkScoped,
       );
-      yield* TestClock.adjust("5 seconds");
+      yield* TestClock.adjust("6 seconds");
       const [first, second] = yield* Fiber.join(samples);
       expect(first).toMatchObject({ cpu: "severe", memory: "none", disk: "none" });
       // One reading cannot tell CPU use; the next one, 15 s of CPU in 5 s, can.
@@ -525,14 +539,13 @@ describe("HostResources pressure on Linux", () => {
 
   it.effect("stamps when each severe episode began, so a new one is told apart", () =>
     Effect.gen(function* () {
-      setup();
-      const hostResources = yield* HostResources.HostResources;
+      setup(0.98);
       const starts: Array<number | undefined> = [];
       for (let sample = 0; sample < 4; sample++) {
         yield* TestClock.adjust("5 seconds");
-        starts.push((yield* hostResources.readPressure).severeSince?.cpu);
+        starts.push((yield* readPressure).severeSince?.cpu);
       }
-      expect(starts).toEqual([5_000, 5_000, undefined, 20_000]);
+      expect(starts).toEqual([5_200, 5_200, undefined, 20_800]);
     }).pipe(
       Effect.provide(
         pressured({
@@ -549,14 +562,44 @@ describe("HostResources pressure on Linux", () => {
 
   it.effect("starts a new episode after a gap nobody sampled", () =>
     Effect.gen(function* () {
-      setup();
-      const hostResources = yield* HostResources.HostResources;
+      setup(0.98);
       yield* TestClock.adjust("5 seconds");
-      const first = (yield* hostResources.readPressure).severeSince?.cpu;
+      const first = (yield* readPressure).severeSince?.cpu;
       yield* TestClock.adjust("1 minute");
-      const afterGap = (yield* hostResources.readPressure).severeSince?.cpu;
-      expect([first, afterGap]).toEqual([5_000, 65_000]);
+      const afterGap = (yield* readPressure).severeSince?.cpu;
+      expect([first, afterGap]).toEqual([5_200, 65_400]);
     }).pipe(Effect.provide(pressured({}))),
+  );
+
+  it.effect("ignores CPU pressure from a cgroup outside T3 while the CPUs sit mostly idle", () =>
+    Effect.gen(function* () {
+      setup(0.25);
+      expect((yield* readPressure).cpu).toBe("none");
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* readPressure).cpu).toBe("none");
+    }).pipe(Effect.provide(pressured(unlimitedCgroup))),
+  );
+
+  // A 2-CPU limit on an 8-CPU host: /proc/stat is the host's and stays mostly idle.
+  it.effect.each([
+    { capped: "the server's own cgroup", at: cgroup },
+    { capped: "a cgroup above the server's unlimited one", at: "/sys/fs/cgroup/t3.slice" },
+  ])("keeps the CPU warning while $capped is the one at its cpu.max", ({ at }) =>
+    Effect.gen(function* () {
+      setup(0.25);
+      expect((yield* readPressure).cpu).toBe("severe");
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* readPressure).cpu).toBe("severe");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          ...unlimitedCgroup,
+          [`${at}/cpu.max`]: ["200000 100000\n"],
+          // Both CPUs of quota used: 0.4 s in the first 200 ms, 10 s in the next 5 s.
+          [`${at}/cpu.stat`]: ["usage_usec 0\n", "usage_usec 400000\n", "usage_usec 10400000\n"],
+        }),
+      ),
+    ),
   );
 
   it.effect("reports a nearly full disk with its free space", () =>

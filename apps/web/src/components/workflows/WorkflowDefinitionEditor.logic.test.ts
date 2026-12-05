@@ -16,8 +16,14 @@ describe("diskChange", () => {
     ],
     [
       "the file it already holds is nothing",
-      { source: "A", baseline: "A", dirty: true, saving: null },
+      { source: "A", baseline: "A", dirty: false, saving: null },
       "ignore",
+    ],
+    // The disk went A → B → A under a draft: nothing left to overwrite, so the warning goes.
+    [
+      "a change back to the baseline under edits settles",
+      { source: "A", baseline: "A", dirty: true, saving: null },
+      "settle",
     ],
     [
       "the save's own text is nothing",

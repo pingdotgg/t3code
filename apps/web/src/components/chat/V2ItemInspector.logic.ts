@@ -1,21 +1,72 @@
 import type { OrchestrationV2FileChangeDetail, OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { turnItemHasDetail } from "@t3tools/client-runtime/work-log/item-detail";
+import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 
-import { formatWorkspaceRelativePath } from "../../filePathDisplay";
+function editPath(path: string, workspaceRoot: string | undefined): string {
+  return workspaceRoot ? resolveWorkspaceFilePath(path, workspaceRoot) : path;
+}
 
-export function formatFileChangeLine(
+function formatFileChangeLine(
   change: OrchestrationV2FileChangeDetail,
   workspaceRoot: string | undefined,
 ): string {
-  const path = formatWorkspaceRelativePath(change.path, workspaceRoot);
-  const oldPath = change.oldPath
-    ? `${formatWorkspaceRelativePath(change.oldPath, workspaceRoot)} → `
-    : "";
-  const fileType =
-    change.fileType || change.mimeType
-      ? ` (${[change.fileType, change.mimeType].filter(Boolean).join(", ")})`
-      : "";
-  return `${change.operation} ${oldPath}${path}${fileType}`;
+  const path = editPath(change.path, workspaceRoot);
+  const fileTypes = [change.fileType, change.mimeType].filter(Boolean).join(", ");
+  const fileType = fileTypes ? ` (${fileTypes})` : "";
+  const { operation, oldPath } = change;
+  if (oldPath) {
+    return `${operation} ${editPath(oldPath, workspaceRoot)} → ${path}${fileType}`;
+  }
+  return `${operation} ${path}${fileType}`;
+}
+
+export function fileChangeInspectorPaths(
+  item: Pick<Extract<OrchestrationV2TurnItem, { type: "file_change" }>, "fileName" | "changes">,
+  workspaceRoot: string | undefined,
+) {
+  const changes = item.changes ?? [];
+  const change = changes.length === 1 ? changes[0] : undefined;
+  if (changes.length === 0) {
+    return { filePath: editPath(item.fileName, workspaceRoot), lines: [] };
+  }
+  if (
+    change &&
+    !change.oldPath &&
+    !change.fileType &&
+    !change.mimeType &&
+    (change.operation === "update" || change.operation === "modify")
+  ) {
+    return { filePath: editPath(change.path, workspaceRoot), lines: [] };
+  }
+  return {
+    filePath: null,
+    lines: changes.map((change) => ({
+      key: JSON.stringify([change.operation, change.oldPath, change.path]),
+      text: formatFileChangeLine(change, workspaceRoot),
+    })),
+  };
+}
+
+export function inspectorRepeatsLabel(item: OrchestrationV2TurnItem, label: string): boolean {
+  const text = label.trim();
+  if (!text) return false;
+  switch (item.type) {
+    case "system_notice":
+      return item.message.trim() === text;
+    case "notification":
+      return (
+        item.detail?.trim() === text ||
+        (item.source.kind === "command" && item.summary === text && !turnItemHasDetail(item))
+      );
+    case "approval_request":
+      return item.prompt?.trim() === text;
+    case "file_search":
+      return !item.results?.length && item.pattern?.trim() === text;
+    case "web_search":
+      return !item.results?.length && item.patterns?.join("\n").trim() === text;
+    default:
+      return false;
+  }
 }
 
 /** The row label already shows a search pattern unless the provider titled the search itself. */

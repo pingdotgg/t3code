@@ -1,7 +1,7 @@
 import type { EnvironmentId, PrismConnectionStatus, UsageLimitsReport } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { CloudIcon, CloudOffIcon, GaugeIcon } from "lucide-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -34,9 +34,9 @@ function AccountSummary({ account }: { readonly account: UsageLimitsReport["acco
         <RedactedSensitiveText
           key={label}
           value={label}
-          ariaLabel={gt("Toggle account label visibility")}
-          revealTooltip={gt("Click to reveal account")}
-          hideTooltip={gt("Click to hide account")}
+          ariaLabel={gt`Toggle account label visibility`}
+          revealTooltip={gt`Click to reveal account`}
+          hideTooltip={gt`Click to hide account`}
           className="max-w-full truncate align-bottom font-sans text-xs leading-normal"
         />
       ) : (
@@ -60,9 +60,13 @@ export function usageLimitsBannerItem(
     <AccountSummary account={single} />
   ) : (
     resolve(
-      msg("{count, plural, one {{count} account} other {{count} accounts}}", {
-        count: report.accounts.length,
-      }),
+      msg`${plural(
+        { count: report.accounts.length },
+        {
+          one: part`${{ count: report.accounts.length }} account`,
+          other: part`${{ count: report.accounts.length }} accounts`,
+        },
+      )}`,
     )
   );
   return {
@@ -104,15 +108,11 @@ export function modelFallbackBannerItem(
     variant: "info",
     icon: <GaugeIcon />,
     title: resolve(
-      msg("Using {model} on {provider}", {
-        model: fallbackModelName,
-        provider: fallbackProviderName,
-      }),
+      msg`Using ${{ model: fallbackModelName }} on ${{ provider: fallbackProviderName }}`,
     ),
     description: resetsAt
       ? resolve(
-          msg("{provider} is out of usage · resets {time}", {
-            provider: defaultProviderName,
+          msg`${{ provider: defaultProviderName }} is out of usage · resets ${{
             time: formatUpcomingTimestamp(
               resetsAt,
               timestampFormat,
@@ -120,12 +120,12 @@ export function modelFallbackBannerItem(
               undefined,
               resolve,
             ),
-          }),
+          }}`,
         )
-      : resolve(msg("{provider} is out of usage", { provider: defaultProviderName })),
+      : resolve(msg`${{ provider: defaultProviderName }} is out of usage`),
     actions: (
       <Button size="xs" variant="ghost" onClick={onUseDefault}>
-        {resolve(msg("Use {model}", { model: defaultModelName }))}
+        {resolve(msg`Use ${{ model: defaultModelName }}`)}
       </Button>
     ),
     dismissLabel: resolve(msg("Dismiss fallback model notice")),
@@ -159,7 +159,7 @@ export function prismConnectionBannerItem(
       title:
         environmentLabel === null
           ? resolve(msg("Prism is unreachable"))
-          : resolve(msg("{environment} can't reach Prism", { environment: environmentLabel })),
+          : resolve(msg`${{ environment: environmentLabel }} can't reach Prism`),
       description: resolve(msg("T3 Code is using saved profiles and local usage data.")),
     };
   }
@@ -172,11 +172,7 @@ export function prismConnectionBannerItem(
       title:
         environmentLabel === null
           ? resolve(msg("Syncing with Prism over HTTP"))
-          : resolve(
-              msg("{environment} is syncing with Prism over HTTP", {
-                environment: environmentLabel,
-              }),
-            ),
+          : resolve(msg`${{ environment: environmentLabel }} is syncing with Prism over HTTP`),
       description: resolve(msg("Profiles and usage still sync while the live connection is down.")),
       dismissLabel: resolve(msg("Dismiss Prism notice")),
       onDismiss,

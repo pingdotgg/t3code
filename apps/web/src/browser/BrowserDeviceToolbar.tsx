@@ -31,7 +31,7 @@ const RESPONSIVE_VALUE = "responsive";
 const SELECT_ITEMS = [
   {
     value: RESPONSIVE_VALUE,
-    label: msg("Responsive", { $context: "browser viewport preset that follows the panel size" }),
+    label: msg({ context: "browser viewport preset that follows the panel size" })`Responsive`,
   },
   ...PREVIEW_VIEWPORT_PRESETS.map((preset) => ({ value: preset.id, label: preset.label })),
 ];
@@ -177,7 +177,7 @@ export function BrowserDeviceToolbar({
       className="sticky left-0 top-0 z-50 flex items-center gap-0.5 overflow-x-auto border-b border-border/70 bg-background/95 px-1.5 shadow-xs backdrop-blur-md [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       style={{ width, height: BROWSER_DEVICE_TOOLBAR_HEIGHT }}
       role="toolbar"
-      aria-label={gt("Browser device toolbar")}
+      aria-label={gt`Browser device toolbar`}
       data-browser-device-toolbar
       onBlur={(event) => {
         const nextTarget = event.relatedTarget;
@@ -210,7 +210,7 @@ export function BrowserDeviceToolbar({
           variant="ghost"
           size="xs"
           className={cn("shrink-0 justify-between", width >= 440 ? "w-36" : "w-24")}
-          aria-label={gt("Browser device preset")}
+          aria-label={gt`Browser device preset`}
         >
           <SelectValue />
         </SelectTrigger>
@@ -236,7 +236,7 @@ export function BrowserDeviceToolbar({
 
       <form
         className="m-0 flex min-w-0 shrink-0 items-center gap-0.5 border-0 p-0"
-        aria-label={gt("Viewport dimensions")}
+        aria-label={gt`Viewport dimensions`}
         onSubmit={(event) => {
           event.preventDefault();
           applyCustomSize();
@@ -262,7 +262,7 @@ export function BrowserDeviceToolbar({
             )
           }
           onChange={(event) => updateCustomDimension("width", event.target.value)}
-          aria-label={gt("Viewport width")}
+          aria-label={gt`Viewport width`}
           aria-invalid={!customValid}
           className={width >= 360 ? "w-14" : "w-13"}
         />
@@ -287,7 +287,7 @@ export function BrowserDeviceToolbar({
             )
           }
           onChange={(event) => updateCustomDimension("height", event.target.value)}
-          aria-label={gt("Viewport height")}
+          aria-label={gt`Viewport height`}
           aria-invalid={!customValid}
           className={width >= 360 ? "w-14" : "w-13"}
         />
@@ -301,8 +301,8 @@ export function BrowserDeviceToolbar({
             type="button"
             aria-label={
               aspectRatio === null
-                ? gt("Lock viewport aspect ratio")
-                : gt("Unlock viewport aspect ratio")
+                ? gt`Lock viewport aspect ratio`
+                : gt`Unlock viewport aspect ratio`
             }
             aria-pressed={aspectRatio !== null}
             disabled={pending || !customValid}
@@ -322,7 +322,7 @@ export function BrowserDeviceToolbar({
         variant="ghost"
         size="icon-xs"
         type="button"
-        aria-label={gt("Rotate viewport")}
+        aria-label={gt`Rotate viewport`}
         disabled={pending}
         onClick={rotate}
       >
@@ -333,7 +333,7 @@ export function BrowserDeviceToolbar({
           variant="ghost"
           size="icon-xs"
           type="button"
-          aria-label={gt("Close device toolbar")}
+          aria-label={gt`Close device toolbar`}
           disabled={pending}
           onClick={() => {
             apply({ _tag: "fill" }, null);

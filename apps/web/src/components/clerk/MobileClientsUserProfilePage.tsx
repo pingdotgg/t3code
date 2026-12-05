@@ -33,8 +33,8 @@ function MobileClientStatusBadge({
   return (
     <Badge variant={enabled ? "success" : "outline"}>
       {enabled
-        ? gt("{label}: On", { label, $context: "a setting is on" })
-        : gt("{label}: Off", { label, $context: "a setting is off" })}
+        ? gt({ context: "a setting is on" })`${{ label }}: On`
+        : gt({ context: "a setting is off" })`${{ label }}: Off`}
     </Badge>
   );
 }
@@ -62,11 +62,11 @@ function MobileClientRow({ device }: { readonly device: RelayClientDeviceRecord 
       <div className="mt-2 flex flex-wrap gap-1.5">
         <MobileClientStatusBadge
           enabled={device.notifications.enabled}
-          label={gt("Push notifications")}
+          label={gt`Push notifications`}
         />
         <MobileClientStatusBadge
           enabled={device.liveActivities.enabled}
-          label={gt("Live Activities")}
+          label={gt`Live Activities`}
         />
       </div>
       <p className="mt-1.5 text-xs leading-4.5 text-muted-foreground/80">
@@ -79,7 +79,7 @@ function MobileClientRow({ device }: { readonly device: RelayClientDeviceRecord 
 function MobileClientsSkeleton() {
   const gt = useGT();
   return (
-    <div aria-label={gt("Loading mobile clients")} className="divide-y border-t" role="status">
+    <div aria-label={gt`Loading mobile clients`} className="divide-y border-t" role="status">
       {MOBILE_CLIENT_SKELETON_ROWS.map((row) => (
         <div key={row} className="py-4">
           <div className="flex gap-3">
@@ -130,8 +130,8 @@ export function MobileClientsUserProfilePage() {
 
   return (
     <ClerkUserProfilePage
-      title={gt("Mobile clients")}
-      description={gt("Mobile devices that get notifications from your environments.")}
+      title={gt`Mobile clients`}
+      description={gt`Mobile devices that get notifications from your environments.`}
       action={
         <ClerkUserProfileRefreshButton
           isPending={devicesState.isPending}

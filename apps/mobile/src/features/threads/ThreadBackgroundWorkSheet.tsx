@@ -5,6 +5,10 @@ import {
   presentPendingBackgroundWork,
   type PendingBackgroundWorkItem,
 } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  subagentThreadTarget,
+  type SubagentThreadTarget,
+} from "@t3tools/client-runtime/state/thread-subagents";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
@@ -17,13 +21,12 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
-import { subagentThreadTarget, type SubagentThreadTarget } from "./threadAgentsPresentation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 const KIND_LABELS = {
   subagent: msg("Subagent"),
-  command: msg("Command", { $context: "noun, a running shell command" }),
-  monitor: msg("Monitor", { $context: "noun, a background watcher task" }),
+  command: msg({ context: "noun, a running shell command" })`Command`,
+  monitor: msg({ context: "noun, a background watcher task" })`Monitor`,
   background_task: msg("Background task"),
 } as const;
 
@@ -102,7 +105,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   );
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt("Background work")} onClose={() => navigation.goBack()} />
+      <SheetHeader title={gt`Background work`} onClose={() => navigation.goBack()} />
       <ScreenContent>{content}</ScreenContent>
     </View>
   );
@@ -140,7 +143,7 @@ function BackgroundWorkRow(props: {
   ) : (
     <Pressable
       accessibilityRole="link"
-      accessibilityLabel={gt("Open subagent {label}", { label: item.label })}
+      accessibilityLabel={gt`Open subagent ${{ label: item.label }}`}
       onPress={() => props.onOpen(openTarget, item.label)}
       className="active:opacity-70"
     >

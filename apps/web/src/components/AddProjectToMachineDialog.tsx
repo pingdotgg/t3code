@@ -22,7 +22,7 @@ import {
 } from "@t3tools/shared/cloneUrl";
 import { ArrowRightIcon } from "lucide-react";
 import { useId, useState } from "react";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, Var, plural, part } from "gt-react";
 import { create } from "zustand";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
@@ -65,6 +65,7 @@ import { Toggle, ToggleGroup } from "./ui/toggle-group";
 interface AddProjectToMachineRequest {
   readonly projectRef: ScopedProjectRef;
   readonly targetEnvironmentId: EnvironmentId | null;
+  readonly onReady?: (target: ScopedProjectRef) => void;
 }
 
 const useRequest = create<{ request: AddProjectToMachineRequest | null; session: number }>(() => ({
@@ -105,7 +106,11 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const handleNewThread = useNewThreadHandler();
   const { draftId: routeDraftId } = useParams({ strict: false });
   const { environments } = useEnvironments();
-  const targets = useAddProjectTargets(project, useLogicalProjectEnvironments(project, false));
+  const logicalEnvironments = useLogicalProjectEnvironments(project, false);
+  const availableTargets = useAddProjectTargets(project, logicalEnvironments);
+  const targets = request.onReady
+    ? availableTargets.filter((target) => target.environmentId === request.targetEnvironmentId)
+    : availableTargets;
   const [targetId, setTargetId] = useState(request.targetEnvironmentId);
   const target = targets.find((t) => t.environmentId === targetId) ?? targets[0] ?? null;
   const source = environments.find((env) => env.environmentId === request.projectRef.environmentId);
@@ -219,7 +224,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const submit = async () => {
     if (!project || !target || submitting) return;
     if (destinationPath.trim().length === 0) {
-      setError(gt("Choose a folder on the other machine."));
+      setError(gt`Choose a folder on the other machine.`);
       return;
     }
     setSubmitting(true);
@@ -230,27 +235,33 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       scopeProjectRef(target.environmentId, requestedId),
     );
     try {
-      const projectId = await addProjectToMachine({
-        source: { environmentId: project.environmentId, cwd: project.workspaceRoot },
-        subdirectory: projectSubdirectory(
-          project.repositoryIdentity?.rootPath,
-          project.workspaceRoot,
-        ),
-        target: { environmentId: target.environmentId, label: target.label },
-        projectId: requestedId,
-        title: project.title,
-        remoteUrl,
-        destinationPath: destinationPath.trim(),
-        files: [...selectedFiles.keys()],
-      });
+      const projectId = await addProjectToMachine(
+        {
+          source: { environmentId: project.environmentId, cwd: project.workspaceRoot },
+          subdirectory: projectSubdirectory(
+            project.repositoryIdentity?.rootPath,
+            project.workspaceRoot,
+          ),
+          target: { environmentId: target.environmentId, label: target.label },
+          projectId: requestedId,
+          title: project.title,
+          remoteUrl,
+          destinationPath: destinationPath.trim(),
+          files: [...selectedFiles.keys()],
+        },
+        request.onReady ? { waitUntilReady: true } : undefined,
+      );
       if (useRequest.getState().request === request) {
         const targetRef = scopeProjectRef(target.environmentId, projectId);
-        silenceProjectCloneToasts(targetRef);
         close();
-        openClonedProject(targetRef);
+        if (request.onReady) request.onReady(targetRef);
+        else {
+          silenceProjectCloneToasts(targetRef);
+          openClonedProject(targetRef);
+        }
       }
     } catch (cause) {
-      setError(thrownErrorMessage(cause, m) ?? gt("Could not start the clone."));
+      setError(thrownErrorMessage(cause, m) ?? gt`Could not start the clone.`);
       setSubmitting(false);
     }
     releaseToastHold();
@@ -290,7 +301,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     kind={resolveEnvironmentMachineKind(source?.serverConfig ?? null)}
                     className="size-3.5 shrink-0"
                   />
-                  <span className="truncate">{source?.label ?? gt("This machine")}</span>
+                  <span className="truncate">{source?.label ?? gt`This machine`}</span>
                 </span>
                 <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
                   <MiddleTruncate value={project?.workspaceRoot ?? ""} />
@@ -305,10 +316,14 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 </span>
                 <span>
                   {selectedFiles.size === 0
-                    ? gt("no files")
-                    : gt("{count, plural, one {+ {count} file} other {+ {count} files}}", {
-                        count: selectedFiles.size,
-                      })}
+                    ? gt`no files`
+                    : gt`${plural(
+                        { count: selectedFiles.size },
+                        {
+                          one: part`+ ${{ count: selectedFiles.size }} file`,
+                          other: part`+ ${{ count: selectedFiles.size }} files`,
+                        },
+                      )}`}
                 </span>
               </div>
               <div className="flex min-w-0 flex-col gap-1">
@@ -316,11 +331,13 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                   <Select
                     value={target?.environmentId ?? null}
                     onValueChange={(value) => {
-                      if (value) setTargetId(value);
+                      if (!value) return;
+                      setTargetId(value);
+                      setError(null);
                     }}
                     items={targets.map((t) => ({ value: t.environmentId, label: t.label }))}
                   >
-                    <SelectTrigger size="sm" aria-label={gt("Machine to add the project to")}>
+                    <SelectTrigger size="sm" aria-label={gt`Machine to add the project to`}>
                       {target ? (
                         <EnvironmentMachineIcon kind={target.machine} className="size-3.5" />
                       ) : null}
@@ -342,7 +359,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     {target ? (
                       <EnvironmentMachineIcon kind={target.machine} className="size-3.5 shrink-0" />
                     ) : null}
-                    <span className="truncate">{target?.label ?? gt("No machine available")}</span>
+                    <span className="truncate">{target?.label ?? gt`No machine available`}</span>
                   </span>
                 )}
                 <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
@@ -357,11 +374,13 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               </Label>
               {sshUrl && httpsUrl ? (
                 <ToggleGroup
-                  aria-label={gt("Clone protocol")}
+                  aria-label={gt`Clone protocol`}
                   value={protocol ? [protocol] : []}
                   onValueChange={(next) => {
                     const value = next[0];
-                    if (value === "ssh" || value === "https") setProtocol(value);
+                    if (value !== "ssh" && value !== "https") return;
+                    setProtocol(value);
+                    setError(null);
                   }}
                 >
                   <Toggle value="ssh">SSH</Toggle>
@@ -374,15 +393,16 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`${id}-path`}>
                 {target
-                  ? gt("Folder on {machine}", { machine: target.label })
-                  : gt("Folder on the other machine")}
+                  ? gt`Folder on ${{ machine: target.label }}`
+                  : gt`Folder on the other machine`}
               </Label>
               <Input
                 id={`${id}-path`}
                 value={destinationPath}
-                onChange={(event) =>
-                  setPathOverride(resolvePastedPath(destinationPath, event.target.value))
-                }
+                onChange={(event) => {
+                  setPathOverride(resolvePastedPath(destinationPath, event.target.value));
+                  setError(null);
+                }}
                 spellCheck={false}
                 autoComplete="off"
               />
@@ -397,16 +417,13 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                   {copyable.length > 0 ? (
                     <>
                       <span className="text-muted-foreground text-xs">
-                        {gt("{selected} of {total}", {
-                          selected: selectedFiles.size,
-                          total: allIgnoredFiles.data?.files.length ?? 0,
-                        })}
+                        {gt`${{ selected: selectedFiles.size }} of ${{ total: allIgnoredFiles.data?.files.length ?? 0 }}`}
                         {selectedBytes > 0 ? ` · ${formatBytes(selectedBytes)}` : ""}
                       </span>
                       <Button type="button" variant="ghost" size="xs" onClick={toggleShownFiles}>
                         {allCopyableSelected
-                          ? gt("None", { $context: "select no files" })
-                          : gt("All", { $context: "select all files" })}
+                          ? gt({ context: "select no files" })`None`
+                          : gt({ context: "select all files" })`All`}
                       </Button>
                     </>
                   ) : null}
@@ -418,8 +435,8 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     type="text"
                     role="searchbox"
                     enterKeyHint="search"
-                    aria-label={gt("Search ignored files")}
-                    placeholder={gt("Search ignored files")}
+                    aria-label={gt`Search ignored files`}
+                    placeholder={gt`Search ignored files`}
                     value={fileQuery}
                     maxLength={256}
                     onChange={(event) => setFileQuery(event.target.value)}
@@ -442,10 +459,10 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 ) : files.length === 0 ? (
                   <p className="text-muted-foreground text-xs">
                     {!ignoredFiles.isSuccess
-                      ? gt("Finding ignored files…")
+                      ? gt`Finding ignored files…`
                       : searching
-                        ? gt("No ignored files match.")
-                        : gt("No ignored files to copy.")}
+                        ? gt`No ignored files match.`
+                        : gt`No ignored files to copy.`}
                   </p>
                 ) : (
                   <div className="max-h-52 overflow-y-auto rounded-md border">
@@ -463,16 +480,20 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 {ignoredFiles.data?.truncated ? (
                   <p className="text-muted-foreground text-xs">
                     {canSearchFiles
-                      ? gt(
-                          "{count, plural, one {Showing the first {count} files. Search to find the rest.} other {Showing the first {count} files. Search to find the rest.}}",
-                          {
-                            count: files.length,
-                          },
-                        )
-                      : gt(
-                          "{count, plural, one {Showing the first {count} files.} other {Showing the first {count} files.}}",
+                      ? gt`${plural(
                           { count: files.length },
-                        )}
+                          {
+                            one: part`Showing the first ${{ count: files.length }} files. Search to find the rest.`,
+                            other: part`Showing the first ${{ count: files.length }} files. Search to find the rest.`,
+                          },
+                        )}`
+                      : gt`${plural(
+                          { count: files.length },
+                          {
+                            one: part`Showing the first ${{ count: files.length }} files.`,
+                            other: part`Showing the first ${{ count: files.length }} files.`,
+                          },
+                        )}`}
                   </p>
                 ) : null}
                 <p className="text-muted-foreground text-xs">
@@ -492,10 +513,10 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
             </Button>
             <Button type="submit" disabled={unavailable || submitting}>
               {submitting
-                ? gt("Starting…")
+                ? gt`Starting…`
                 : target
-                  ? gt("Clone to {machine}", { machine: target.label })
-                  : gt("Clone to machine")}
+                  ? gt`Clone to ${{ machine: target.label }}`
+                  : gt`Clone to machine`}
             </Button>
           </DialogFooter>
         </form>
@@ -551,7 +572,7 @@ function IgnoredFileRow({
       />
       <span className="min-w-0 flex-1 truncate font-mono text-xs">{file.path}</span>
       <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-        {tooLarge ? gt("Over 1 MB") : formatBytes(file.byteLength)}
+        {tooLarge ? gt`Over 1 MB` : formatBytes(file.byteLength)}
       </span>
     </label>
   );

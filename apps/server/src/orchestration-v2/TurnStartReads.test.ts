@@ -327,6 +327,24 @@ it.effect.each(["sqlite"] as const)(
         yield* sql`UPDATE orchestration_v2_projection_turn_items
           SET payload_json = ${original[0]!.payload_json} WHERE turn_item_id = ${item.id}`;
       }
+      yield* store.apply({
+        id: EventId.make("cancel-interrupt-result"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: { ...item, id: resultId, status: "cancelled" },
+      });
+      assert.isTrue(yield* store.hasUnpairedRunInterruptRequest(threadId, item.id, resultId));
+      yield* store.apply({
+        id: EventId.make("cancel-interrupt-request"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: { ...item, status: "cancelled" },
+      });
+      assert.isFalse(yield* store.hasUnpairedRunInterruptRequest(threadId, item.id, resultId));
       for (const text of ["/compact", " \t/COMPACT\n", "\u00a0/compact\u3000"]) {
         yield* store.apply({
           id: EventId.make("compact-input"),

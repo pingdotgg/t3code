@@ -1,6 +1,7 @@
 import * as NodeOS from "node:os";
 
 import type { ThreadId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -8,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as ToolFailures from "../mcp/ToolFailures.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as Projects from "../project/ProjectService.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
@@ -15,7 +17,6 @@ import * as Settings from "../serverSettings.ts";
 import { providerDimensions } from "../telemetry/ProviderDimensions.ts";
 import {
   FEEDBACK_AWAITING_APPROVAL_NOTE,
-  FEEDBACK_SUBJECT_MESSAGE,
   type FeedbackAwaitingApproval,
   type FeedbackInput,
   type FeedbackLimitError,
@@ -33,15 +34,6 @@ import {
   feedbackTraceWindow,
 } from "./FeedbackTrace.ts";
 import { scrubFeedback } from "./scrubFeedback.ts";
-
-export class FeedbackSubjectError extends Schema.TaggedError<FeedbackSubjectError>()(
-  "FeedbackSubjectError",
-  {},
-) {
-  override get message() {
-    return FEEDBACK_SUBJECT_MESSAGE;
-  }
-}
 
 /** A requested report needs a thread with an active turn to show the user its card. */
 export class FeedbackApprovalError extends Schema.TaggedError<FeedbackApprovalError>()(
@@ -72,7 +64,6 @@ export class FeedbackService extends Context.Service<
       FeedbackReport | FeedbackAwaitingApproval,
       | FeedbackOffError
       | FeedbackNotRequestedError
-      | FeedbackSubjectError
       | FeedbackApprovalError
       | FeedbackLimitError
       | FeedbackStorageError
@@ -92,6 +83,7 @@ const make = Effect.fn("FeedbackService.make")(function* (
   const settings = yield* Settings.ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
   const store = yield* Store.FeedbackStore;
+  const failures = yield* ToolFailures.ToolFailures;
 
   const submit = Effect.fn("FeedbackService.submit")(function* (
     input: FeedbackInput,
@@ -101,7 +93,6 @@ const make = Effect.fn("FeedbackService.make")(function* (
     // Early, so a refused report shows no card; storing applies the rule again under the lock.
     yield* Store.allowedBy(agentFeedback.mode, input.userRequested, caller.source);
     const subject = resolveFeedbackSubject(input.subject, mcpToolNames());
-    if (subject === undefined) return yield* new FeedbackSubjectError({});
     if (input.userRequested && caller.threadId === undefined) {
       return yield* new FeedbackApprovalError({});
     }
@@ -153,6 +144,10 @@ const make = Effect.fn("FeedbackService.make")(function* (
         source: caller.source,
         threadId: caller.threadId ?? null,
         runId,
+        errorCode:
+          caller.threadId === undefined
+            ? undefined
+            : failures.latest(caller.threadId, subject, yield* Clock.currentTimeMillis),
         dimensions:
           caller.source === "mcp" && thread !== undefined
             ? providerDimensions(providerList, thread.modelSelection)

@@ -47,6 +47,25 @@ describe("model price entry", () => {
     },
   );
 
+  it("rejects positive prices too small to represent instead of saving them as free", () => {
+    const form = usagePriceForm("example-model", {
+      inputCostPerMillionTokens: 2,
+      outputCostPerMillionTokens: 1,
+    });
+    expect(parseUsagePriceForm({ ...form, cacheReadCostPerMillionTokens: "1e-324" })).toBeNull();
+    expect(parseUsagePriceForm({ ...form, inputCostPerMillionTokens: "0,1e-400" })).toBeNull();
+    for (const [raw, value] of [
+      ["0e-324", 0],
+      ["0.000e-999", 0],
+      ["5e-324", 5e-324],
+    ] as const) {
+      expect(
+        parseUsagePriceForm({ ...form, cacheReadCostPerMillionTokens: raw })?.price
+          .cacheReadCostPerMillionTokens,
+      ).toBe(value);
+    }
+  });
+
   it("reads a comma as the decimal point", () => {
     const form = usagePriceForm("example-model", {
       inputCostPerMillionTokens: 2,

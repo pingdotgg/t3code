@@ -35,7 +35,8 @@ export const watchDirectoryReplacements = <R>(
     }),
   );
 
-const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>) => {
+/** Watch the parent for changes to the entry at `path`, which a watch on `path` itself misses. */
+export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>) => {
   const directory = NodePath.dirname(path);
   const name = NodePath.basename(path);
   const watchError = (cause: unknown) =>

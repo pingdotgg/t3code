@@ -161,6 +161,26 @@ describe("native Markdown adapters", () => {
     ).toBe("- Prepare print version\n- Review **document**");
   });
 
+  it("keeps a leading byte order mark from shifting directive source offsets", () => {
+    const bom = "\uFEFF";
+    expect(
+      renderCodexInlineDirectivesAsMarkdown(`${bom}:codex-file-citation{path="/tmp/x.md"}`),
+    ).toBe(`${bom}[x.md](</tmp/x.md>)`);
+    expect(renderCodexInlineDirectivesAsMarkdown(`${bom}${FOLLOW_UP} next`)).toBe(
+      `${bom}Prepare print version next`,
+    );
+    expect(splitCodexArtifactTemplateMarkdown(`${bom}${ARTIFACT_TEMPLATE}\n\nAfter`)).toEqual([
+      { kind: "markdown", markdown: bom, sourceOffset: 0 },
+      expect.objectContaining({ kind: "artifact-template", sourceOffset: 1 }),
+      { kind: "markdown", markdown: "\n\nAfter", sourceOffset: 1 + ARTIFACT_TEMPLATE.length },
+    ]);
+    const rejected = ":codex-followup[Next]{prompt=''}";
+    expect(parse(`${bom}${rejected}`).children?.[0]?.children?.[0]).toMatchObject({
+      type: "text",
+      value: rejected,
+    });
+  });
+
   it.each([
     `\\${FILE_CITATION}`,
     `\`${FILE_CITATION}\``,

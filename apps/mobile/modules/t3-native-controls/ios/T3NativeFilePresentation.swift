@@ -213,7 +213,7 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
       try FileManager.default.copyItem(at: url, to: destination)
       return nil
     }
-    if url.scheme == "data" {
+    if url.scheme?.lowercased() == "data" {
       try Data(contentsOf: url).write(to: destination, options: .atomic)
       return url.absoluteString.lowercased().hasPrefix("data:image/svg+xml") ? "image/svg+xml" : nil
     }

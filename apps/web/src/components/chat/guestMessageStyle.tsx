@@ -13,7 +13,7 @@ export function GuestMessageName({ name }: { readonly name: string }) {
       {name}
       <span className="sr-only">
         {" "}
-        {gt("(guest)", { $context: "marks the sender of a message as a guest" })}
+        {gt({ context: "marks the sender of a message as a guest" })`(guest)`}
       </span>
     </p>
   );

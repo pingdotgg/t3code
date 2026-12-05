@@ -133,6 +133,19 @@ describe("open question delivery", () => {
     return { bridge, acknowledgeSnapShot };
   };
 
+  it("reports an empty capture as unreadable, not too large", async () => {
+    using _env = setup();
+    const { bridge, acknowledgeSnapShot } = makeBridge(async () => ({
+      ...capture,
+      dataUrl: "data:image/png;base64,",
+    }));
+
+    await expect(deliverSnapShot(bridge, capture, () => first)).rejects.toThrow(
+      "could not be read as an image",
+    );
+    expect(acknowledgeSnapShot).not.toHaveBeenCalled();
+  });
+
   it("attaches a capture to the open question draft and leaves the thread draft alone", async () => {
     using _env = setup();
     const pins = new Map();

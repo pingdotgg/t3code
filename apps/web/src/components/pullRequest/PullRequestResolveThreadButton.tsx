@@ -64,7 +64,7 @@ export function PullRequestResolveThreadButton({
       disabled={pending}
       onClick={() => void toggle()}
     >
-      {thread.isResolved ? gt("Unresolve") : gt("Resolve")}
+      {thread.isResolved ? gt`Unresolve` : gt`Resolve`}
     </Button>
   );
 }

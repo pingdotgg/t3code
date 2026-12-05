@@ -112,4 +112,12 @@ describe("Enter in a list item", () => {
     expect(splitOrLiftListItem(editor, () => true)).toBe(true);
     expect(storedDraft(editor)).toBe(expected);
   });
+
+  it("keeps the new item's marker within Markdown's nine digits", () => {
+    using editor = makeEditor("999999999. first");
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    editor.commands.insertContent("second");
+    expect(storedDraft(editor)).toBe("999999999. first\n999999999. second");
+  });
 });

@@ -146,6 +146,14 @@ describe("resource telemetry process model", () => {
         processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
         processSample({ pid: 300, ppid: 1, startTimeMs: electronStart }),
         processSample({ pid: 301, ppid: 300, startTimeMs: electronStart + 1 }),
+        processSample({
+          pid: 302,
+          ppid: 300,
+          startTimeMs: electronStart + 2,
+          name: "Electron Helper",
+          command: "Electron Helper",
+          electronRole: "renderer",
+        }),
       ]),
       desktop: desktopSnapshot(BASE_TIME_MS, [
         electronMetric({
@@ -171,7 +179,10 @@ describe("resource telemetry process model", () => {
       "electron-utility",
     );
     expect(result.processes.find((process) => process.identity.pid === 301)?.depth).toBe(1);
-    expect(result.groups.electron.processCount).toBe(2);
+    expect(result.processes.find((process) => process.identity.pid === 302)?.category).toBe(
+      "electron-renderer",
+    );
+    expect(result.groups.electron.processCount).toBe(3);
   });
 
   it("keeps backend descendants out of desktop totals when Electron launches the server", () => {

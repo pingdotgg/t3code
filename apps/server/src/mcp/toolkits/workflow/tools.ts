@@ -59,6 +59,7 @@ const WorkflowTool = Tool.make("t3_workflow", {
       Schema.Array(Schema.Struct({ key: Schema.String, value: Schema.Json })),
     ),
     delivery: Schema.optional(Schema.Literals(["delivered", "buffered"])),
+    alreadyDelivered: Schema.optional(Schema.Boolean),
     withdrawal: Schema.optional(Schema.Literals(["withdrawn", "not_open"])),
   }),
   failure: OrchestratorMcpFailure,

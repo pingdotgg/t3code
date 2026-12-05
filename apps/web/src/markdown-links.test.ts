@@ -51,6 +51,17 @@ describe("rewriteMarkdownFileUriHref", () => {
       ),
     ).toBe("D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx#L69");
   });
+
+  it("keeps the scheme when only it marks the path as a file", () => {
+    const href = "file:///nix/store/test/bin/tool#L10-L20";
+    expect(rewriteMarkdownFileUriHref(href)).toBe(href);
+    expect(resolveMarkdownFileLinkMeta(href, "/repo")).toMatchObject({
+      targetPath: "/nix/store/test/bin/tool:10",
+      line: 10,
+      endLine: 20,
+    });
+    expect(resolveMarkdownFileLinkMeta("/nix/store/test/bin/tool#L10-L20", "/repo")).toBeNull();
+  });
 });
 
 describe("relative links inside a rendered host file", () => {

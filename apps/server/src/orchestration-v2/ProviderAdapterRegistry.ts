@@ -25,6 +25,9 @@ export class ProviderAdapterRegistryLookupError extends Schema.TaggedError<Provi
   },
 ) {
   override get message(): string {
+    if (this.instanceId === "grok") {
+      return "The legacy Grok Build ACP integration was retired. Choose another provider to continue.";
+    }
     return `No orchestration provider adapter is registered for ${this.instanceId}.`;
   }
 }

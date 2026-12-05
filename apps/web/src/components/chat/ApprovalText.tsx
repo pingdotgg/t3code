@@ -2,7 +2,7 @@ import {
   type ApprovalTextPart,
   approvalTextParts,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part as gtPart } from "gt-react";
 import { useState } from "react";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -38,10 +38,13 @@ export function ApprovalText({
       {cut ? (
         <>
           <span className="block font-sans text-xs text-warning-foreground">
-            {gt(
-              "{count, plural, one {… {hidden} character in the middle is not shown.} other {… {hidden} characters in the middle are not shown.}} The text ends with:",
-              { count: hiddenLength, hidden: hiddenLength.toLocaleString() },
-            )}
+            {gt`${plural(
+              { count: hiddenLength },
+              {
+                one: gtPart`… ${{ hidden: hiddenLength.toLocaleString() }} character in the middle is not shown.`,
+                other: gtPart`… ${{ hidden: hiddenLength.toLocaleString() }} characters in the middle are not shown.`,
+              },
+            )} The text ends with:`}
           </span>
           <ApprovalTextBox
             parts={tail}
