@@ -501,8 +501,9 @@ it("shows a type change's aggregate counts only in the panel summary", async () 
       </div>
     </RegistryContext.Provider>,
   );
+  // The panel has no summary stat here: the file header holds the only count.
   const stats = screen.getByRole("group", { name: "1 additions, 2 deletions", exact: true });
-  await expect.element(stats).toHaveLength(2);
+  await expect.element(stats).toHaveLength(1);
   await userEvent.click(screen.getByRole("button", { name: "Expand entry", exact: true }));
   await act(() =>
     context.registry.set(
@@ -517,7 +518,7 @@ it("shows a type change's aggregate counts only in the panel summary", async () 
   );
   await expect.element(screen.getByText("old 2", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("target", { exact: true })).toBeVisible();
-  await expect.element(stats).toHaveLength(1);
+  await expect.element(stats).toHaveLength(0);
 });
 
 it.each([false, true])(

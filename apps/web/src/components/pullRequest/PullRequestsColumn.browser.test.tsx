@@ -448,8 +448,11 @@ describe("PullRequestsPage host filter", () => {
     };
 
     await using screen = await render(<PullRequestsPage />);
+    // The redesign names the menu once and shows the picked host as its text.
+    const providerFilter = screen.getByRole("button", { name: "Filter by provider", exact: true });
 
-    await userEvent.click(screen.getByRole("button", { name: "Filter by provider: GitHub" }));
+    await expect.element(providerFilter).toHaveTextContent("GitHub");
+    await userEvent.click(providerFilter);
     await expect.element(page.getByRole("menuitemradio", { name: "GitHub" })).toBeVisible();
     await expect.element(page.getByRole("menuitemradio", { name: "GitLab" })).toBeVisible();
     await expect.element(page.getByRole("menuitemradio", { name: "Azure DevOps" })).toBeVisible();
@@ -480,7 +483,8 @@ describe("PullRequestsPage host filter", () => {
     ])!;
     await screen.rerender(<PullRequestsPage />);
 
-    await userEvent.click(screen.getByRole("button", { name: "Filter by provider: GitLab" }));
+    await expect.element(providerFilter).toHaveTextContent("GitLab");
+    await userEvent.click(providerFilter);
     await expect.element(page.getByRole("menuitemradio", { name: "GitHub" })).toBeVisible();
     await expect.element(page.getByRole("menuitemradio", { name: "GitLab" })).toBeVisible();
     await expect
@@ -502,7 +506,8 @@ describe("PullRequestsPage host filter", () => {
     ])!;
     await screen.rerender(<PullRequestsPage />);
 
-    await userEvent.click(screen.getByRole("button", { name: "Filter by provider: GitHub" }));
+    await expect.element(providerFilter).toHaveTextContent("GitHub");
+    await userEvent.click(providerFilter);
     await expect.element(page.getByRole("menuitemradio", { name: "GitHub" })).toBeVisible();
     await expect
       .element(page.getByRole("menuitemradio", { name: "GitLab" }))
@@ -522,7 +527,8 @@ describe("PullRequestsPage host filter", () => {
     prPageState.hostList.data = mergePullRequestLists([[env2, answer([])]])!;
     await screen.rerender(<PullRequestsPage />);
 
-    await userEvent.click(screen.getByRole("button", { name: "Filter by provider: Azure DevOps" }));
+    await expect.element(providerFilter).toHaveTextContent("Azure DevOps");
+    await userEvent.click(providerFilter);
     await expect.element(page.getByRole("menuitemradio", { name: "Azure DevOps" })).toBeVisible();
     await expect
       .element(page.getByRole("menuitemradio", { name: "GitHub" }))

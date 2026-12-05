@@ -1198,7 +1198,9 @@ describe("binary file previews", () => {
       ).toContain("<h1>Quarterly report</h1><p>张三</p>"),
     );
     expect(screen.container.querySelector('iframe[title="report.html"]')).toBeNull();
-    expect(showSource.elements()).toHaveLength(0);
+    // The redesign's toggle keeps both of its sides; one toggle, now on source.
+    expect(showSource.elements()).toHaveLength(1);
+    await expect.element(showSource).toHaveAttribute("aria-pressed", "true");
     const showRendered = screen.getByRole("button", { name: "Show rendered page", exact: true });
     expect(showRendered.elements()).toHaveLength(1);
 
