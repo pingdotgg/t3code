@@ -508,6 +508,40 @@ describe("ChatMarkdown details", () => {
     await expect.element(screen.getByText("Hidden two")).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Second" })).toHaveFocus();
   });
+
+  it("opens collapsed details on the first click after shifting under a resting pointer", async () => {
+    setup();
+    await using screen = await render(
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text={
+          "<details open><summary>First</summary>\n\nHidden one\n\n</details>\n\n<details><summary>Second</summary>\n\nHidden two\n\n</details>"
+        }
+      />,
+    );
+    const hiddenOne = screen.getByText("Hidden one");
+    await expect.element(hiddenOne).toBeVisible();
+    await userEvent.hover(hiddenOne);
+    const { left, top, width, height } = hiddenOne.element().getBoundingClientRect();
+    const x = left + width / 2;
+    const y = top + height / 2;
+
+    await userEvent.tab();
+    await expect.element(screen.getByRole("button", { name: "First" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(hiddenOne).not.toBeInTheDocument();
+
+    const second = screen.getByRole("button", { name: "Second" });
+    await vi.waitFor(() => {
+      expect(second.element().contains(document.elementFromPoint(x, y))).toBe(true);
+    });
+
+    await commands.pointerDown();
+    await commands.pointerUp();
+
+    await expect.element(screen.getByText("Hidden two")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Second" })).toHaveFocus();
+  });
 });
 
 describe("ChatMarkdown streaming", () => {
@@ -1263,6 +1297,31 @@ describe("ChatMarkdown copy", () => {
       text: "| Item | Note |\n| --- | --- |\n| Alpha |  |",
       cells: 4,
     },
+    {
+      label: "cells from a middle column into the next row",
+      from: "Engineer",
+      to: "20",
+      text: "|  | Engineer | 10 |\n| --- | :---: | ---: |\n| Bob | Designer | 20 |",
+      cells: 6,
+    },
+    {
+      label: "cells from a middle column into the paragraph after the table",
+      source:
+        "| Key | Pair | Note |\n| --- | --- | --- |\n| A1 | B1 | C1 |\n| A2 | B2 | C2 |\n\nAfter",
+      from: "B1",
+      to: "After",
+      text: "|  | B1 | C1 |\n| --- | --- | --- |\n| A2 | B2 | C2 |\n\nAfter",
+      cells: 6,
+    },
+    {
+      label: "cells from a nested table's second cell into the next outer row",
+      source:
+        "<table><tr><td><table><tr><td>I1</td><td>I2</td></tr></table></td><td>O1</td></tr><tr><td>O2</td><td>O3</td></tr></table>",
+      from: "I2",
+      to: "O3",
+      text: "| \\| I2 \\| \\| --- \\| | O1 |\n| --- | --- |\n| O2 | O3 |",
+      cells: 5,
+    },
   ])(
     "copies $label from a rendered table",
     async ({
@@ -1276,7 +1335,7 @@ describe("ChatMarkdown copy", () => {
       setup();
       await using screen = await renderText(source);
       const cellNode = (shown: string) => {
-        const cell = [...screen.container.querySelectorAll("th, td")].find(
+        const cell = [...screen.container.querySelectorAll("th, td, p")].find(
           (cell) => cell.textContent === shown,
         )!;
         return cell.firstChild ?? cell;

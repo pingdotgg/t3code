@@ -723,15 +723,20 @@ describe("workflow references", () => {
 
 describe("workflowStepTime", () => {
   it("keeps one shape down the column", () => {
-    expect(workflowStepTime(9)).toBe("0.1s");
-    expect(workflowStepTime(342)).toBe("0.3s");
-    expect(workflowStepTime(9_700)).toBe("9.7s");
-    expect(workflowStepTime(9_949)).toBe("9.9s");
-    expect(workflowStepTime(9_950)).toBe("10s");
-    expect(workflowStepTime(4_000)).toBe("4s");
-    expect(workflowStepTime(12_400)).toBe("12s");
-    expect(workflowStepTime(59_499)).toBe("59s");
-    expect(workflowStepTime(59_500)).toBe("1m 0s");
+    expect(workflowStepTime(9, undefined, "en-US")).toBe("0.1s");
+    expect(workflowStepTime(342, undefined, "en-US")).toBe("0.3s");
+    expect(workflowStepTime(1_450, undefined, "en-US")).toBe("1.4s");
+    expect(workflowStepTime(9_700, undefined, "en-US")).toBe("9.7s");
+    expect(workflowStepTime(9_949, undefined, "en-US")).toBe("9.9s");
+    expect(workflowStepTime(9_950, undefined, "en-US")).toBe("10s");
+    expect(workflowStepTime(4_000, undefined, "en-US")).toBe("4s");
+    expect(workflowStepTime(12_400, undefined, "en-US")).toBe("12s");
+    expect(workflowStepTime(59_499, undefined, "en-US")).toBe("59s");
+    expect(workflowStepTime(59_500, undefined, "en-US")).toBe("1m 0s");
+  });
+
+  it("uses the app language's decimal separator", () => {
+    expect(workflowStepTime(1_500, undefined, "de")).toBe("1,5s");
   });
 });
 
@@ -762,6 +767,27 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
   });
 
+  it("keeps glob asterisks literal and still strips emphasis", () => {
+    for (const [text, line] of [
+      [
+        "Updated src/**/*.ts and src/*/test/*.ts files.",
+        "Updated src/**/*.ts and src/*/test/*.ts files.",
+      ],
+      ["Lint **/*.ts and **/*.tsx now.", "Lint **/*.ts and **/*.tsx now."],
+      ["Match *.ts,*.tsx and *this*.", "Match *.ts,*.tsx and this."],
+      ["Updated *.ts and *important* files.", "Updated *.ts and important files."],
+      ["Renamed a*.ts and src\\*.{ts,tsx} here.", "Renamed a*.ts and src\\*.{ts,tsx} here."],
+      ["*Moved src/*.ts files* today.", "Moved src/*.ts files today."],
+      ["The build is un*break*able and foo*bar* too.", "The build is unbreakable and foobar too."],
+      ["Passed **12**/12 tests in **README**.md.", "Passed 12/12 tests in README.md."],
+      ["***important*** and **.env** changed.", "important and .env changed."],
+      ["已修复**登录问题**。", "已修复登录问题。"],
+      ["Passed **3** of **4** and *a* *b* here.", "Passed 3 of 4 and a b here."],
+    ]) {
+      expect(workflowOneLine(text!)).toBe(line);
+    }
+  });
+
   it("keeps underscores inside identifiers, paths and code", () => {
     expect(workflowOneLine("Set MY_API_KEY in src/__tests__/my_module.test.ts and a__b__c.")).toBe(
       "Set MY_API_KEY in src/__tests__/my_module.test.ts and a__b__c.",
@@ -769,6 +795,18 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("Run `__init__`, ``*glob*`` and `[api](url)` now.")).toBe(
       "Run __init__, *glob* and [api](url) now.",
     );
+  });
+
+  it.each([
+    ["See [A [B [C]]](one) and [D [E]](two). Next.", "See A [B [C]] and D [E]."],
+    ["See [A [`x]`]](one).", "See A [x]]."],
+    [String.raw`See [Review \[draft\] \\ notes](one).`, String.raw`See Review [draft] \ notes.`],
+    ["See [Review ![draft](draft.png) notes](one).", "See Review draft notes."],
+    [String.raw`See [Review \![draft]](one).`, "See Review ![draft]."],
+    ["See ![Review [draft](one)](badge).", "See Review draft."],
+    ["See [before ![foo [bar](one)](badge) after](outer).", "See [before foo bar after](outer)."],
+  ])("keeps balanced brackets in the label of %s", (input, expected) => {
+    expect(workflowOneLine(input)).toBe(expected);
   });
 
   it("skips fenced code blocks to read the prose sentence after them", () => {
@@ -806,6 +844,15 @@ describe("workflowOneLine", () => {
       "Deployment succeeded.",
     );
     expect(workflowOneLine("## Summary\n\n    - Nested bullet item.")).toBe("Nested bullet item.");
+  });
+
+  it.each(["\n", "\r\n", "\r"])("skips a heading before prose with %j line endings", (eol) => {
+    expect(workflowOneLine(`## Report${eol}${eol}Deployment succeeded.`)).toBe(
+      "Deployment succeeded.",
+    );
+    expect(workflowOneLine(`\`\`\`ts${eol}code${eol}\`\`\`${eol}Build passed.`)).toBe(
+      "Build passed.",
+    );
   });
 });
 

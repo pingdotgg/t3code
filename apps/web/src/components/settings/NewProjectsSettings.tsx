@@ -27,20 +27,18 @@ export function NewProjectsSettingsSection() {
   );
 
   return (
-    <SettingsSection id="new-projects" title={gt("New projects")}>
+    <SettingsSection id="new-projects" title={gt`New projects`}>
       {supportsNewProjectsDirectory ? (
         <SettingsRow
           serverScoped
           settingKeys={["newProjectsDirectory"]}
           {...setting("new-projects-directory")}
-          description={gt(
-            "Folder where New project creates repositories, such as ~/repos. Existing projects stay where they are. Leave empty to use the projects folder in the T3 home.",
-          )}
+          description={gt`Folder where New project creates repositories, such as ~/repos. Existing projects stay where they are. Leave empty to use the projects folder in the T3 home.`}
           resetAction={
             mixedNewProjectsDirectory ||
             settings.newProjectsDirectory !== DEFAULT_UNIFIED_SETTINGS.newProjectsDirectory ? (
               <SettingResetButton
-                ariaLabel={gt("Reset new projects directory to default")}
+                ariaLabel={gt`Reset new projects directory to default`}
                 onClick={() =>
                   updateSettings({
                     newProjectsDirectory: DEFAULT_UNIFIED_SETTINGS.newProjectsDirectory,
@@ -56,9 +54,9 @@ export function NewProjectsSettingsSection() {
               value={mixedNewProjectsDirectory ? "" : settings.newProjectsDirectory}
               onCommit={(next) => updateSettings({ newProjectsDirectory: next })}
               normalizeDraft={resolvePastedPath}
-              placeholder={mixedNewProjectsDirectory ? gt("Mixed") : "~/.t3/projects"}
+              placeholder={mixedNewProjectsDirectory ? gt`Mixed` : "~/.t3/projects"}
               spellCheck={false}
-              aria-label={gt("New projects directory")}
+              aria-label={gt`New projects directory`}
             />
           }
         />
@@ -67,11 +65,11 @@ export function NewProjectsSettingsSection() {
         serverScoped
         settingKeys={["addProjectBaseDirectory"]}
         {...setting("add-project-starts-in")}
-        description={gt('Leave empty to use "~/" when the Add Project browser opens.')}
+        description={gt`Leave empty to use "~/" when the Add Project browser opens.`}
         resetAction={
           settings.addProjectBaseDirectory !== DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory ? (
             <SettingResetButton
-              ariaLabel={gt("Reset add project base directory to default")}
+              ariaLabel={gt`Reset add project base directory to default`}
               onClick={() =>
                 updateSettings({
                   addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
@@ -87,9 +85,9 @@ export function NewProjectsSettingsSection() {
             value={mixedAddProjectBaseDirectory ? "" : settings.addProjectBaseDirectory}
             onCommit={(next) => updateSettings({ addProjectBaseDirectory: next })}
             normalizeDraft={resolvePastedPath}
-            placeholder={mixedAddProjectBaseDirectory ? gt("Mixed") : "~/"}
+            placeholder={mixedAddProjectBaseDirectory ? gt`Mixed` : "~/"}
             spellCheck={false}
-            aria-label={gt("Add project base directory")}
+            aria-label={gt`Add project base directory`}
           />
         }
       />
@@ -97,11 +95,11 @@ export function NewProjectsSettingsSection() {
         serverScoped
         settingKeys={["ghqCloneLayout"]}
         {...setting("ghq-clone-layout")}
-        description={gt("Clones go to github.com/owner/repo under the folder above, like ghq.")}
+        description={gt`Clones go to github.com/owner/repo under the folder above, like ghq.`}
         resetAction={
           settings.ghqCloneLayout !== DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout ? (
             <SettingResetButton
-              ariaLabel={gt("Reset clone into host folders to default")}
+              ariaLabel={gt`Reset clone into host folders to default`}
               onClick={() =>
                 updateSettings({ ghqCloneLayout: DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout })
               }
@@ -113,7 +111,7 @@ export function NewProjectsSettingsSection() {
             settingKeys={["ghqCloneLayout"]}
             checked={settings.ghqCloneLayout}
             onCheckedChange={(checked) => updateSettings({ ghqCloneLayout: Boolean(checked) })}
-            aria-label={gt("Clone into host folders")}
+            aria-label={gt`Clone into host folders`}
           />
         }
       />
