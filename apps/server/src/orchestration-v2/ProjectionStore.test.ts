@@ -11779,6 +11779,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const runningParentId = ThreadId.make("thread:awareness-catchup:running-parent");
         const liveChildId = ThreadId.make("thread:awareness-catchup:live-child");
         const idleChildId = ThreadId.make("thread:awareness-catchup:idle-child");
+        const delegatedDeliveryParentId = ThreadId.make(
+          "thread:awareness-catchup:delegated-delivery-parent",
+        );
 
         const createThread = (
           id: ThreadId,
@@ -11894,13 +11897,141 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         });
         yield* createRun(idleChildId, "completed", afterCutoff);
 
+        // Older completed parent with a claimed app-owned delegated task delivery still holds running.
+        const delegatedRunId = RunId.make(`run:awareness-catchup:${delegatedDeliveryParentId}`);
+        const delegatedRootNodeId = NodeId.make("node:awareness-catchup:root");
+        const delegatedTaskId = NodeId.make("subagent:awareness-catchup:claimed");
+        yield* createThread(delegatedDeliveryParentId, beforeCutoff, {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: delegatedDeliveryParentId,
+        });
+        yield* store.apply({
+          id: EventId.make(`event:awareness-catchup:run:${delegatedDeliveryParentId}`),
+          type: "run.created",
+          threadId: delegatedDeliveryParentId,
+          runId: delegatedRunId,
+          driver,
+          providerInstanceId,
+          occurredAt: beforeCutoff,
+          payload: {
+            id: delegatedRunId,
+            threadId: delegatedDeliveryParentId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make(`message:awareness-catchup:${delegatedDeliveryParentId}`),
+            rootNodeId: delegatedRootNodeId,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: beforeCutoff,
+            startedAt: beforeCutoff,
+            completedAt: beforeCutoff,
+            checkpointId: null,
+            contextHandoffId: null,
+            delegatedCompletion: {
+              disposition: "open",
+              nextGeneration: 2,
+              delivery: {
+                generation: 1,
+                messageId: MessageId.make("message:awareness-catchup:delivery"),
+                taskIds: [delegatedTaskId],
+              },
+            },
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("event:awareness-catchup:subagent:claimed"),
+          type: "subagent.updated",
+          threadId: delegatedDeliveryParentId,
+          runId: delegatedRunId,
+          nodeId: delegatedTaskId,
+          driver,
+          providerInstanceId,
+          occurredAt: beforeCutoff,
+          payload: {
+            id: delegatedTaskId,
+            threadId: delegatedDeliveryParentId,
+            runId: delegatedRunId,
+            parentNodeId: delegatedRootNodeId,
+            origin: "app_owned",
+            createdBy: "agent",
+            driver,
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: null,
+            nativeTaskRef: null,
+            prompt: "Finish task",
+            title: "Claimed delegate",
+            model: null,
+            completionWake: "always",
+            completionDelivery: { state: "claimed", observedByRunId: null },
+            status: "completed",
+            result: null,
+            startedAt: beforeCutoff,
+            completedAt: beforeCutoff,
+            updatedAt: beforeCutoff,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("event:awareness-catchup:item:claimed"),
+          type: "turn-item.updated",
+          threadId: delegatedDeliveryParentId,
+          runId: delegatedRunId,
+          nodeId: delegatedTaskId,
+          driver,
+          providerInstanceId,
+          occurredAt: beforeCutoff,
+          payload: {
+            id: TurnItemId.make("item:awareness-catchup:claimed"),
+            type: "subagent",
+            threadId: delegatedDeliveryParentId,
+            runId: delegatedRunId,
+            nodeId: delegatedTaskId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: "Claimed delegate",
+            startedAt: beforeCutoff,
+            completedAt: beforeCutoff,
+            updatedAt: beforeCutoff,
+            subagentId: delegatedTaskId,
+            origin: "app_owned",
+            driver,
+            providerInstanceId,
+            childThreadId: null,
+            prompt: "Finish task",
+            result: null,
+          },
+        });
+
         const filtered = yield* store.getAgentAwarenessSnapshot(undefined, {
           completedAfter: DateTime.formatIso(cutoff),
         });
-        const ids = filtered.threads
-          .filter((thread) => thread.projectId === projectId)
-          .map((thread) => thread.id);
-        assert.deepEqual(ids, [recentCompletedId, runningParentId, liveChildId]);
+        const matched = filtered.threads.filter((thread) => thread.projectId === projectId);
+        assert.deepEqual(
+          matched.map((thread) => thread.id),
+          [delegatedDeliveryParentId, recentCompletedId, runningParentId, liveChildId],
+        );
+        const delegatedParent = matched.find((thread) => thread.id === delegatedDeliveryParentId);
+        assert.isNotEmpty(delegatedParent?.pendingBackgroundTasks ?? []);
+
+        const sql = yield* SqlClient.SqlClient;
+        const plan = yield* sql<{ readonly detail: string }>`
+          EXPLAIN QUERY PLAN
+          SELECT r.thread_id FROM orchestration_v2_projection_runs r
+          WHERE CASE WHEN json_valid(r.payload_json)
+            THEN json_type(r.payload_json, '$.delegatedCompletion.delivery') = 'object'
+            ELSE 0 END
+        `;
+        assert.include(
+          plan.map((row) => row.detail).join("\n"),
+          "USING INDEX orchestration_v2_projection_runs_delegated_delivery_idx",
+        );
       }),
   );
 
