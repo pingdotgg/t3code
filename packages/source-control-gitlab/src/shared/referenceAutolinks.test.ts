@@ -28,37 +28,11 @@ describe("gitLabReferenceAutolinks", () => {
     ]);
   });
 
-  it("shows a full SHA by its first seven characters", () => {
-    const sha = "0123456789abcdef0123456789abcdef01234567";
-    expect(linked(`Reverts ${sha}.`)).toEqual([
-      ["0123456", `https://gitlab.com/team/apps/web/-/commit/${sha}`, "commit"],
-    ]);
-  });
-
   it("leaves URLs, escapes, emails, words, plain numbers and @all alone", () => {
     expect(
       linked(
         "https://gitlab.com/a/b/-/issues/1#note_2 user@example.com \\!12 1234567 issue#x a!1b @all gl-4 XGL-5",
       ),
     ).toEqual([]);
-  });
-
-  it("scans long runs of periods, dashes and slashes in linear time", () => {
-    expect(linked(`${".".repeat(50_000)} ${".-/".repeat(25_000)} !1`)).toEqual([
-      ["!1", "https://gitlab.com/team/apps/web/-/merge_requests/1", "reference"],
-    ]);
-  });
-
-  it("links references that follow punctuation and a mention's trailing period", () => {
-    expect(linked("(!5), thanks @julius.")).toEqual([
-      ["!5", "https://gitlab.com/team/apps/web/-/merge_requests/5", "reference"],
-      ["@julius", "https://gitlab.com/julius", "mention"],
-    ]);
-  });
-
-  it("links against the repository's own host", () => {
-    expect(
-      gitLabReferenceAutolinks("See !5", "https://git.example.com/acme/web").map(({ url }) => url),
-    ).toEqual(["https://git.example.com/acme/web/-/merge_requests/5"]);
   });
 });

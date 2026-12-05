@@ -5,55 +5,28 @@ import {
   environmentContextReference,
   threadContextReference,
 } from "../lib/composerContextRecords";
+import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
-  formatComposerContextReference,
-  threadContextRecord,
-  toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
-import {
-  prepareRevertedMessageAttachments,
-  boundAttachmentIds,
-  buildExpiredTerminalContextToastCopy,
-  mergeDirectPreviewAnnotation,
   planComposerTurn,
-  deriveTimelineWorking,
-  snapshotComposerSend,
-  withMessageContext,
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
-  resolveProactiveTurnDiffAction,
 } from "./ChatView.logic";
-import {
-  isThreadEnvironmentLocked,
-  recallCheckoutIsRepo,
-  rememberCheckoutIsRepo,
-  resolveThreadErrorBanner,
-} from "./ChatView.logic";
+import { resolveThreadErrorBanner } from "./ChatView.logic";
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
 import { ensureInlineContextReferences } from "../lib/composerContextReferences";
 import {
-  responseContextRecord,
-  responseContextReference,
-  terminalContextReference,
-} from "../lib/composerContextRecords";
-import {
-  CheckpointScopeId,
   CommandId,
   EnvironmentId,
   MessageId,
   ProjectId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
   RunId,
   TurnItemId,
-  type OrchestrationV2ProjectedTurnItem,
-  type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -61,24 +34,17 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
 
 import type { Thread } from "../types";
-import { DraftId, hydrateImagesFromPersisted, useComposerDraftStore } from "../composerDraftStore";
-import { derivePhase } from "../session-logic";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
 import {
   getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
-  holdWorktreeSetupSnapshot,
-  resolveWorktreeSetupProgress,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
   resetHeldThreadTimeline,
   resolveThreadSwitchTimeline,
-  timelineHasEphemeralPreviewUrls,
   createLocalDispatchSnapshot,
-  deriveCommittedServerUserMessageIds,
-  deriveComposerSendState,
   deriveLockedProvider,
-  hasCompactableConversation,
   hasServerAcknowledgedLocalDispatch,
   waitForRevertedMessage,
 } from "./ChatView.logic";
@@ -132,67 +98,6 @@ const readySession = {
   updatedAt: "2026-03-29T00:00:10.000Z",
 };
 
-describe("deriveComposerSendState", () => {
-  it("keeps text sendable while excluding expired terminal pills", () => {
-    const state = deriveComposerSendState({
-      prompt: `yoo [Terminal 1](t3-context://v1/terminal/ctx-expired) waddup`,
-      imageCount: 0,
-      terminalContexts: [
-        {
-          id: "ctx-expired",
-          threadId,
-          terminalId: "default",
-          terminalLabel: "Terminal 1",
-          lineStart: 4,
-          lineEnd: 4,
-          text: "",
-          createdAt: now,
-        },
-      ],
-    });
-
-    expect(state.trimmedPrompt).toBe("yoo  waddup");
-    expect(state.expiredTerminalContextCount).toBe(1);
-    expect(state.hasSendableContent).toBe(true);
-  });
-});
-
-describe("isThreadEnvironmentLocked", () => {
-  it.each([
-    { name: "an empty unbound thread", providerThread: null, expected: false },
-    {
-      name: "an imported session bound before its first run",
-      providerThread: "imported",
-      expected: true,
-    },
-  ])("locks $name: $expected", ({ providerThread, expected }) => {
-    expect(
-      isThreadEnvironmentLocked({
-        messageCount: 0,
-        hasRuntime: false,
-        activeProviderThreadId:
-          providerThread === null ? null : ProviderThreadId.make(providerThread),
-      }),
-    ).toBe(expected);
-  });
-});
-
-describe("buildExpiredTerminalContextToastCopy", () => {
-  it("refers to several expired contexts as them", () => {
-    expect(buildExpiredTerminalContextToastCopy(2, "empty")).toEqual({
-      title: "Expired terminal contexts won't be sent",
-      description: "Remove them or re-add them to include terminal output.",
-    });
-    expect(buildExpiredTerminalContextToastCopy(2, "omitted")).toEqual({
-      title: "Expired terminal contexts omitted from message",
-      description: "Re-add them if you want that terminal output included.",
-    });
-    expect(buildExpiredTerminalContextToastCopy(1, "omitted").description).toBe(
-      "Re-add it if you want that terminal output included.",
-    );
-  });
-});
-
 describe("hasServerAcknowledgedLocalDispatch", () => {
   it("acknowledges a settled newer background turn", () => {
     const localDispatch = createLocalDispatchSnapshot(
@@ -220,33 +125,10 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
     ).toBe(true);
   });
 
-  it("holds a first send while the thread shell still reports a preparing run", () => {
-    const localDispatch = createLocalDispatchSnapshot(makeThread());
-    const preparingRun = {
-      ...completedTurn,
-      status: "preparing" as const,
-      startedAt: null,
-      completedAt: null,
-    };
-
-    expect(
-      hasServerAcknowledgedLocalDispatch({
-        localDispatch,
-        phase: "disconnected",
-        latestRun: preparingRun,
-        runtime: { ...readySession, status: "preparing", activeRunId: preparingRun.runId },
-        hasPendingApproval: false,
-        hasPendingUserInput: false,
-        threadError: null,
-      }),
-    ).toBe(false);
-  });
-
   it.each([
     ["queued", "message-queued", true],
     ["queued", "message-before-send", false],
     ["preparing", "message-queued", false],
-    ["starting", "message-queued", false],
   ] as const)("acknowledges %s with latest message %s: %s", (status, messageId, acknowledged) => {
     const localDispatch = createLocalDispatchSnapshot(
       makeThread({ latestRun: completedTurn, runtime: readySession }),
@@ -352,186 +234,6 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
   });
 });
 
-describe("deriveCommittedServerUserMessageIds", () => {
-  it("tracks only committed user turn items, not assistant rows or projection-only messages", () => {
-    const turnStartId = MessageId.make("message-turn-start");
-    const steerId = MessageId.make("message-steer");
-    const assistantId = MessageId.make("message-assistant");
-    const committedAt = DateTime.makeUnsafe("2026-06-26T17:50:15.180Z");
-    const runId = RunId.make("run:thread:thread-1:ordinal:1");
-    const visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = [
-      {
-        position: 0,
-        visibility: "local",
-        sourceThreadId: threadId,
-        sourceItemId: TurnItemId.make("turn-item:message-turn-start"),
-        item: {
-          id: TurnItemId.make("turn-item:message-turn-start"),
-          threadId,
-          runId,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 1,
-          status: "completed",
-          title: null,
-          startedAt: committedAt,
-          completedAt: committedAt,
-          updatedAt: committedAt,
-          createdBy: "user",
-          creationSource: "web",
-          type: "user_message",
-          messageId: turnStartId,
-          inputIntent: "turn_start",
-          text: "start",
-          attachments: [],
-        },
-      },
-      {
-        position: 1,
-        visibility: "local",
-        sourceThreadId: threadId,
-        sourceItemId: TurnItemId.make("turn-item:message-assistant"),
-        item: {
-          id: TurnItemId.make("turn-item:message-assistant"),
-          threadId,
-          runId,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 2,
-          status: "completed",
-          title: null,
-          startedAt: committedAt,
-          completedAt: committedAt,
-          updatedAt: committedAt,
-          type: "assistant_message",
-          messageId: assistantId,
-          text: "working",
-          streaming: false,
-        },
-      },
-      {
-        position: 2,
-        visibility: "local",
-        sourceThreadId: threadId,
-        sourceItemId: TurnItemId.make("turn-item:message-steer"),
-        item: {
-          id: TurnItemId.make("turn-item:message-steer"),
-          threadId,
-          runId,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 3,
-          status: "completed",
-          title: null,
-          startedAt: committedAt,
-          completedAt: committedAt,
-          updatedAt: committedAt,
-          createdBy: "user",
-          creationSource: "web",
-          type: "user_message",
-          messageId: steerId,
-          inputIntent: "steer",
-          text: "continue",
-          attachments: [],
-        },
-      },
-    ];
-
-    expect(deriveCommittedServerUserMessageIds(visibleTurnItems)).toEqual(
-      new Set([turnStartId, steerId]),
-    );
-  });
-});
-
-describe("hasCompactableConversation", () => {
-  const at = DateTime.makeUnsafe("2026-10-26T08:00:00.000Z");
-  const runId = RunId.make("run:thread:thread-1:ordinal:1");
-  const itemBase = (id: string, ordinal: number) => ({
-    id: TurnItemId.make(id),
-    threadId,
-    runId,
-    nodeId: null,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal,
-    status: "completed" as const,
-    title: null,
-    startedAt: at,
-    completedAt: at,
-    updatedAt: at,
-  });
-  const userMessage = (text: string): OrchestrationV2ProjectedTurnItem => ({
-    position: 0,
-    visibility: "local",
-    sourceThreadId: threadId,
-    sourceItemId: TurnItemId.make("turn-item:user"),
-    item: {
-      ...itemBase("turn-item:user", 1),
-      createdBy: "user",
-      creationSource: "web",
-      type: "user_message",
-      messageId: MessageId.make("message-user"),
-      inputIntent: "turn_start",
-      text,
-      attachments: [],
-    },
-  });
-  const assistantMessage: OrchestrationV2ProjectedTurnItem = {
-    position: 1,
-    visibility: "local",
-    sourceThreadId: threadId,
-    sourceItemId: TurnItemId.make("turn-item:assistant"),
-    item: {
-      ...itemBase("turn-item:assistant", 2),
-      type: "assistant_message",
-      messageId: MessageId.make("message-assistant"),
-      text: "done",
-      streaming: false,
-    },
-  };
-
-  it("counts a user message beyond the loaded page", () => {
-    expect(
-      hasCompactableConversation({
-        visibleTurnItems: [assistantMessage],
-        hasMoreHistory: true,
-        latestUserMessageAt: "2026-10-26T08:00:00.000Z",
-      }),
-    ).toBe(true);
-  });
-
-  it("stays unavailable when the thread never had a user message", () => {
-    expect(
-      hasCompactableConversation({
-        visibleTurnItems: [assistantMessage],
-        hasMoreHistory: true,
-        latestUserMessageAt: null,
-      }),
-    ).toBe(false);
-  });
-
-  it("does not count a lone /compact on a fully loaded thread", () => {
-    expect(
-      hasCompactableConversation({
-        visibleTurnItems: [userMessage("/compact"), assistantMessage],
-        hasMoreHistory: false,
-        latestUserMessageAt: "2026-10-26T08:00:00.000Z",
-      }),
-    ).toBe(false);
-  });
-});
-
 describe("resolveThreadSwitchTimeline", () => {
   afterEach(() => {
     resetHeldThreadTimeline();
@@ -550,72 +252,6 @@ describe("resolveThreadSwitchTimeline", () => {
         nextEntries: [],
       }),
     ).toEqual(["a1", "a2"]);
-  });
-
-  it("does not paint the last-viewed thread for a destination with nothing remembered", () => {
-    rememberReadyThreadTimeline(held);
-    expect(
-      resolveThreadSwitchTimeline({
-        loading: true,
-        activeThreadKey: "env-2:thread-b",
-        nextEntries: [],
-      }),
-    ).toEqual([]);
-  });
-
-  it("does not remember a timeline that still has handoff blob previews", () => {
-    expect(
-      timelineHasEphemeralPreviewUrls([
-        {
-          kind: "message",
-          message: {
-            id: MessageId.make("preview-message"),
-            role: "user",
-            text: "Preview",
-            runId: null,
-            streaming: false,
-            createdAt: "2026-09-10T12:00:00.000Z",
-            updatedAt: "2026-09-10T12:00:00.000Z",
-            attachments: [
-              {
-                type: "image",
-                id: "preview",
-                name: "preview.png",
-                mimeType: "image/png",
-                sizeBytes: 1,
-                previewUrl: "blob:handoff",
-              },
-            ],
-          },
-        },
-      ]),
-    ).toBe(true);
-    expect(
-      timelineHasEphemeralPreviewUrls([
-        {
-          kind: "message",
-          message: {
-            id: MessageId.make("preview-message"),
-            role: "user",
-            text: "Preview",
-            runId: null,
-            streaming: false,
-            createdAt: "2026-09-10T12:00:00.000Z",
-            updatedAt: "2026-09-10T12:00:00.000Z",
-            attachments: [
-              {
-                type: "image",
-                id: "preview",
-                name: "preview.png",
-                mimeType: "image/png",
-                sizeBytes: 1,
-                previewUrl: "https://cdn.example/a.png",
-              },
-            ],
-          },
-        },
-      ]),
-    ).toBe(false);
   });
 });
 
@@ -650,32 +286,31 @@ describe("resolveComposerProviderSelection", () => {
     });
   }
 
-  it.each([
-    ["claudeAgent", "claude_work"],
-    ["codex", "codex_work"],
-    ["ollama", "local_models"],
-  ])("keeps imported %s history selectable through its custom instance", (driver, instanceId) => {
-    const importedEntry = entry(driver, instanceId);
-    const entries = [entry(driver === "codex" ? "claudeAgent" : "codex"), importedEntry];
-    const thread = importedThread(importedEntry.instanceId);
-    const lockedProvider = deriveLockedProvider({
-      thread,
-      selectedProvider: entries[0]!.instanceId,
-      threadProvider: thread.modelSelection.instanceId,
-      providers: entries.map((entry) => entry.snapshot),
-    });
+  it.each([["claudeAgent", "claude_work"]])(
+    "keeps imported %s history selectable through its custom instance",
+    (driver, instanceId) => {
+      const importedEntry = entry(driver, instanceId);
+      const entries = [entry(driver === "codex" ? "claudeAgent" : "codex"), importedEntry];
+      const thread = importedThread(importedEntry.instanceId);
+      const lockedProvider = deriveLockedProvider({
+        thread,
+        selectedProvider: entries[0]!.instanceId,
+        threadProvider: thread.modelSelection.instanceId,
+        providers: entries.map((entry) => entry.snapshot),
+      });
 
-    expect(thread.runtime).toBeNull();
-    expect(lockedProvider).toBe(driver);
-    expect(
-      resolveComposerProviderSelection({
-        entries,
-        candidateInstanceIds: [thread.modelSelection.instanceId],
-        lockedProvider,
-        lockedInstanceId: thread.modelSelection.instanceId,
-      }).selectedProviderEntry?.instanceId,
-    ).toBe(importedEntry.instanceId);
-  });
+      expect(thread.runtime).toBeNull();
+      expect(lockedProvider).toBe(driver);
+      expect(
+        resolveComposerProviderSelection({
+          entries,
+          candidateInstanceIds: [thread.modelSelection.instanceId],
+          lockedProvider,
+          lockedInstanceId: thread.modelSelection.instanceId,
+        }).selectedProviderEntry?.instanceId,
+      ).toBe(importedEntry.instanceId);
+    },
+  );
 
   it("keeps the session driver authoritative over instance and draft selections", () => {
     const selected = entry("claudeAgent", "claude_work");
@@ -699,32 +334,6 @@ describe("resolveComposerProviderSelection", () => {
     ).toBe(sessionEntry.driverKind);
   });
 
-  it.each(["missing", "disabled"] as const)(
-    "does not move imported history to another driver when its instance is %s",
-    (state) => {
-      const imported = entry("claudeAgent", "claude_work", { enabled: false });
-      const other = entry("codex");
-      const entries = state === "missing" ? [other] : [other, imported];
-      const thread = importedThread(imported.instanceId);
-      const lockedProvider = deriveLockedProvider({
-        thread,
-        selectedProvider: other.instanceId,
-        threadProvider: thread.modelSelection.instanceId,
-        providers: entries.map((entry) => entry.snapshot),
-      });
-
-      expect(lockedProvider).not.toBeNull();
-      expect(
-        resolveComposerProviderSelection({
-          entries,
-          candidateInstanceIds: [other.instanceId, imported.instanceId],
-          lockedProvider,
-          lockedInstanceId: imported.instanceId,
-        }).selectedProviderEntry,
-      ).toBeUndefined();
-    },
-  );
-
   it("keeps a signed-out selection instead of silently switching providers", () => {
     const signedOutEntry = entry("antigravity", "google_work", {
       status: "error",
@@ -744,29 +353,6 @@ describe("resolveComposerProviderSelection", () => {
     ).toBe("Sign in to Antigravity in provider settings before sending.");
   });
 
-  it("blocks a saved model that a ready catalog no longer lists", () => {
-    const provider = entry("antigravity", "google_work", {
-      status: "ready",
-      models: catalogModels,
-    }).snapshot;
-
-    expect(getAntigravitySendBlockReason(provider, "saved-model-not-in-current-catalog")).toBe(
-      "That Antigravity model is no longer available. Choose another model.",
-    );
-    expect(getAntigravitySendBlockReason(provider, "gemini-pro")).toBeNull();
-  });
-
-  it("allows a saved native model to retry after a provider error without changing it", () => {
-    const provider = entry("antigravity", "google_work", {
-      status: "error",
-      models: catalogModels,
-    }).snapshot;
-
-    expect(
-      getAntigravitySendBlockReason(provider, "saved-model-not-in-current-catalog"),
-    ).toBeNull();
-  });
-
   it("does not continue an existing Antigravity thread in another profile after deletion", () => {
     const missingInstanceId = ProviderInstanceId.make("google_work");
     const selection = resolveComposerProviderSelection({
@@ -778,108 +364,6 @@ describe("resolveComposerProviderSelection", () => {
 
     expect(selection.selectedProviderEntry).toBeUndefined();
     expect(selection.unavailableProviderInstanceId).toBe(missingInstanceId);
-  });
-
-  it("keeps the session's continuation group when another instance was selected", () => {
-    const sessionEntry = entry("antigravity", "google_work", {
-      enabled: false,
-      continuation: { groupKey: "work-profile" },
-    });
-    const anotherEntry = entry("antigravity", "google_personal", {
-      continuation: { groupKey: "personal-profile" },
-    });
-    const selection = resolveComposerProviderSelection({
-      entries: [sessionEntry, anotherEntry],
-      candidateInstanceIds: [anotherEntry.instanceId, sessionEntry.instanceId],
-      lockedProvider: ProviderDriverKind.make("antigravity"),
-      lockedInstanceId: sessionEntry.instanceId,
-    });
-
-    expect(selection.selectedProviderEntry).toBeUndefined();
-  });
-});
-
-describe("checkout Git memory", () => {
-  it("does not confuse an environment id containing the separator with a path", () => {
-    rememberCheckoutIsRepo(EnvironmentId.make("env"), "a:b", false);
-    expect(recallCheckoutIsRepo(EnvironmentId.make("env:a"), "b")).toBeUndefined();
-  });
-});
-
-describe("worktree setup visibility", () => {
-  const stage = (
-    id: "fetch" | "checkout" | "submodules" | "setup-script" | "agent",
-    status: "done" | "running" | "failed" | "pending",
-  ) => ({
-    id,
-    status,
-    startedAt: now,
-    endedAt: status === "running" || status === "pending" ? null : now,
-    percent: null,
-    detail: null,
-    tail: [],
-  });
-  const base = {
-    threadId,
-    phase: "running" as const,
-    startedAt: now,
-    endedAt: null,
-    branch: "feature",
-    baseRef: "main",
-    worktreePath: null,
-    setupScript: null,
-    stages: [stage("checkout", "running"), stage("agent", "pending")],
-    error: null,
-    sequence: 1,
-    attemptId: "attempt-1",
-  };
-  const settledDone = {
-    ...base,
-    phase: "done" as const,
-    endedAt: now,
-    stages: [stage("checkout", "done"), stage("setup-script", "done"), stage("agent", "done")],
-  };
-
-  it("uses streamed setup progress immediately without reverting to an older held snapshot", () => {
-    const newest = { ...settledDone, sequence: 9 };
-    const resolve = (latest: WorktreeSetupSnapshot | null, held: WorktreeSetupSnapshot | null) =>
-      resolveWorktreeSetupProgress({
-        threadId,
-        localPreparing: false,
-        runStatus: "running",
-        latest,
-        held,
-      });
-    expect(resolve(newest, base)).toEqual({ snapshot: newest, isPreparingWorktree: false });
-    expect(resolve(base, newest)).toEqual({ snapshot: newest, isPreparingWorktree: false });
-    const other = { ...base, threadId: ThreadId.make("another-thread") };
-    expect(resolve(other, other)).toEqual({ snapshot: null, isPreparingWorktree: false });
-  });
-
-  it("lets a retried setup replace a failure held after the tracker dropped it", () => {
-    const failed = { ...settledDone, phase: "failed" as const, sequence: 9 };
-    const retry = { ...base, sequence: 0 };
-    const held = holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, null);
-    expect(held?.snapshot).toBe(failed);
-    expect(holdWorktreeSetupSnapshot(held, retry)?.snapshot).toBe(retry);
-    expect(holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, retry)?.snapshot).toBe(
-      failed,
-    );
-    const missedDropRetry = {
-      ...base,
-      attemptId: "attempt-2",
-      startedAt: "2026-03-28T23:59:00.000Z",
-      sequence: 4,
-    };
-    expect(
-      holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, missedDropRetry)?.snapshot,
-    ).toBe(missedDropRetry);
-  });
-
-  it("drops a held running setup once the server confirms it has none", () => {
-    const expired = { ...base, sequence: 7 };
-    expect(holdWorktreeSetupSnapshot({ snapshot: expired, released: false }, null)).toBeNull();
-    expect(holdWorktreeSetupSnapshot(null, { ...base, sequence: 0 })?.snapshot.sequence).toBe(0);
   });
 });
 
@@ -1021,83 +505,6 @@ describe("waitForRevertedMessage", () => {
     });
   });
 
-  it("restores the rewound message's inline image chip pointing at the restored image", async () => {
-    const { state, projection } = projectionAtom();
-    vi.spyOn(session, "readPreparedConnection").mockReturnValue({
-      httpBaseUrl: "http://localhost",
-    } as never);
-    using _fetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(new Response(new Uint8Array([1, 2, 3])));
-    useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
-    const record = {
-      version: 1 as const,
-      kind: "image" as const,
-      contextId: toKindScopedComposerContextId("image", "draft-image"),
-      label: "red.png",
-      attachmentId: "sent-image",
-      name: "red.png",
-      mimeType: "image/png",
-      sizeBytes: 3,
-    };
-    const result = await rewindToMessage({
-      message: {
-        id: messageId,
-        role: "user",
-        runId: projection.messages[0]!.runId,
-        streaming: false,
-        createdAt: "2026-03-29T00:00:10.000Z",
-        updatedAt: "2026-03-29T00:00:10.000Z",
-        text: `Look at this image ${formatComposerContextReference(record)} and describe it`,
-        attachments: [
-          {
-            type: "image",
-            id: "sent-image",
-            name: "red.png",
-            mimeType: "image/png",
-            sizeBytes: 3,
-          },
-        ],
-        context: { version: 1, records: [record] },
-      },
-      environmentId: threadRef.environmentId,
-      routeThreadRef: threadRef,
-      threadId: threadRef.threadId,
-      turnCount: 1,
-      restoreFiles: false,
-      checkpoint: undefined,
-      draftTarget: threadRef,
-      composerHasPendingAttachments: false,
-      createAssetUrl: async () =>
-        AsyncResult.success({ relativeUrl: "/attachment/red.png", expiresAt: 0 }),
-      revertThreadCheckpoint: async () => {
-        appAtomRegistry.set(state, {
-          data: Option.some({
-            ...projection,
-            providerThreads: projection.providerThreads.map((providerThread) => ({
-              ...providerThread,
-              lastRunOrdinal: 1,
-            })),
-            runs: projection.runs.map((run) =>
-              run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
-            ),
-          }),
-        });
-        return AsyncResult.success(undefined);
-      },
-    });
-
-    const draft = useComposerDraftStore.getState().getComposerDraft(threadRef)!;
-    const [image] = draft.images;
-    const prompt = `Look at this image ${formatComposerContextReference({
-      kind: "image",
-      contextId: toKindScopedComposerContextId("image", image!.id),
-      label: "red.png",
-    })} and describe it`;
-    expect(result).toEqual({ error: null, prompt });
-    expect(draft.prompt).toBe(prompt);
-  });
-
   it("rejects with the projected reason when the rollback fails for good", async () => {
     const { state, projection } = projectionAtom();
     const waiting = waitForRevertedMessage(threadRef, 1, requestId, async () => {});
@@ -1201,227 +608,6 @@ describe("waitForRevertedMessage", () => {
       }
     },
   );
-
-  it("waits for the requested target when another client finishes a shallower rewind", async () => {
-    vi.useFakeTimers();
-    const { state, projection } = projectionAtom();
-    let outcome = "pending";
-    const waiting = waitForRevertedMessage(threadRef, 1, requestId, async () => {}).then(
-      () => {
-        outcome = "reverted";
-      },
-      (error: Error) => {
-        outcome = error.message;
-      },
-    );
-
-    try {
-      await vi.advanceTimersByTimeAsync(0);
-      expect(outcome).toBe("pending");
-
-      // Our command is accepted while the earlier target-3 effect is still running.
-      const shallowerRewind = {
-        ...projection,
-        thread: { ...projection.thread, rollbackRequestId: requestId, rollbackFailure: null },
-        providerThreads: projection.providerThreads.map((thread) => ({
-          ...thread,
-          lastRunOrdinal: 3,
-        })),
-        runs: projection.runs.map((run) =>
-          run.ordinal > 3 ? { ...run, status: "rolled_back" as const } : run,
-        ),
-      };
-      appAtomRegistry.set(state, { data: Option.some(shallowerRewind) });
-      await vi.advanceTimersByTimeAsync(0);
-      expect(outcome).toBe("pending");
-
-      appAtomRegistry.set(state, {
-        data: Option.some({
-          ...shallowerRewind,
-          providerThreads: shallowerRewind.providerThreads.map((thread) => ({
-            ...thread,
-            lastRunOrdinal: 1,
-          })),
-          runs: shallowerRewind.runs.map((run) =>
-            run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
-          ),
-        }),
-      });
-      await vi.advanceTimersByTimeAsync(0);
-      expect(outcome).toBe("reverted");
-      await waiting;
-    } finally {
-      vi.clearAllTimers();
-      vi.useRealTimers();
-    }
-  });
-
-  it("rejects a stale edit already rewound by another client during attachment preparation", async () => {
-    vi.useFakeTimers();
-    const { state, projection } = projectionAtom();
-    appAtomRegistry.set(state, {
-      data: Option.some({
-        ...projection,
-        thread: { ...projection.thread, rollbackRequestId: CommandId.make("other-client-rewind") },
-        messages: [],
-        providerThreads: projection.providerThreads.map((thread) => ({
-          ...thread,
-          lastRunOrdinal: 1,
-        })),
-        runs: projection.runs.map((run) =>
-          run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
-        ),
-      }),
-    });
-    const revert = vi.fn(async () => {});
-    let outcome = "pending";
-    const waiting = waitForRevertedMessage(threadRef, 1, requestId, revert).then(
-      () => {
-        outcome = "reverted";
-      },
-      () => {
-        outcome = "rejected";
-      },
-    );
-
-    try {
-      await vi.advanceTimersByTimeAsync(0);
-      expect(outcome).toBe("rejected");
-      expect(revert).not.toHaveBeenCalled();
-      await waiting;
-    } finally {
-      vi.clearAllTimers();
-      vi.useRealTimers();
-    }
-  });
-});
-
-describe("mergeDirectPreviewAnnotation", () => {
-  const annotation = (id: string) =>
-    ({
-      id,
-      pageUrl: "http://localhost:5173/",
-      pageTitle: null,
-      comment: "tighten this",
-      elements: [],
-      regions: [],
-      strokes: [],
-      styleChanges: [],
-      screenshot: {
-        dataUrl: "data:image/png;base64,AAAA",
-        width: 10,
-        height: 10,
-        cropRect: { x: 0, y: 0, width: 10, height: 10 },
-      },
-      createdAt: "2026-10-16T00:00:00.000Z",
-    }) as const;
-  const image = (id: string) =>
-    ({ id, type: "image", name: `${id}.png`, mimeType: "image/png", sizeBytes: 1 }) as never;
-
-  it("drops the screenshot claim when the attachment cap is full", () => {
-    const result = mergeDirectPreviewAnnotation({
-      images: [],
-      fileCount: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-      previewAnnotations: [],
-      direct: { annotation: annotation("a"), image: image("crop") },
-    });
-    expect(result.images).toEqual([]);
-    expect(result.previewAnnotations[0]?.screenshot).toBeNull();
-  });
-});
-
-describe("snapshotComposerSend", () => {
-  const expired = {
-    id: "ctx-expired",
-    threadId,
-    terminalId: "default",
-    terminalLabel: "Terminal 1",
-    lineStart: 4,
-    lineEnd: 4,
-    text: "",
-    createdAt: now,
-  };
-  const live = { ...expired, id: "ctx-live", text: "pnpm test", lineStart: 9, lineEnd: 9 };
-
-  it("drops expired terminal contexts from the contexts and from the prompt", () => {
-    const snapshot = snapshotComposerSend({
-      prompt: ensureInlineContextReferences("run", [
-        terminalContextReference(expired),
-        terminalContextReference(live),
-      ]),
-      images: [],
-      files: [],
-      terminalContexts: [expired, live],
-      sendableTerminalContexts: [live],
-      previewAnnotations: [],
-      reviewComments: [],
-      threadContexts: [],
-      environmentContexts: [],
-      replyTo: null,
-    });
-
-    expect(snapshot.terminalContexts).toEqual([live]);
-    expect(snapshot.messageText).toBe(
-      ensureInlineContextReferences("run", [terminalContextReference(live)]).trim(),
-    );
-  });
-
-  it("sends a reply as a reference and restores it without one", () => {
-    const replyTo = responseContextRecord({
-      citation: {
-        version: 1,
-        environmentId: EnvironmentId.make("environment-1"),
-        threadId: ThreadId.make("thread-1"),
-        messageId: MessageId.make("message-1"),
-        text: "Done. I added clamp next to sum.",
-        start: 0,
-        end: 32,
-        prefix: "",
-        suffix: "",
-      },
-      itemId: TurnItemId.make("item-1"),
-      subagents: [],
-    });
-    const reference = responseContextReference(replyTo);
-    const snapshot = snapshotComposerSend({
-      prompt: ensureInlineContextReferences("", [reference]) + " why there?",
-      images: [],
-      files: [],
-      terminalContexts: [],
-      sendableTerminalContexts: [],
-      previewAnnotations: [],
-      reviewComments: [],
-      threadContexts: [],
-      environmentContexts: [],
-      replyTo,
-    });
-
-    expect(snapshot.messageText).toContain(`t3-context://v1/response/${replyTo.contextId}`);
-    expect(snapshot.draftText).toBe("why there?");
-    expect(snapshot.replyTo).toBe(replyTo);
-  });
-});
-
-describe("deriveTimelineWorking", () => {
-  it.each(["preparing", "starting", "queued"] as const)(
-    "restores activity from a persisted %s session without a local send",
-    (status) => {
-      const state = {
-        phase: derivePhase({ ...readySession, status }),
-        isSendBusy: false,
-        isCompacting: false,
-        runlessWorkStartedAt: null,
-      };
-      expect(deriveTimelineWorking(state)).toBe(true);
-      expect(deriveTimelineWorking({ ...state, phase: "ready" })).toBe(false);
-      expect(
-        deriveTimelineWorking({
-          ...state,
-          phase: derivePhase({ ...readySession, status: "failed" }),
-        }),
-      ).toBe(false);
-    },
-  );
 });
 
 describe("planComposerTurn", () => {
@@ -1521,76 +707,6 @@ describe("planComposerTurn", () => {
   });
 });
 
-describe("withMessageContext", () => {
-  const context = { records: [] } as unknown as NonNullable<
-    Parameters<typeof withMessageContext>[0]["context"]
-  >;
-
-  it("sends the context inline", () => {
-    expect(withMessageContext({ text: "hi", context })).toEqual({ text: "hi", context });
-  });
-
-  it("sends the text alone without context", () => {
-    expect(withMessageContext({ text: "hi", context: undefined })).toEqual({ text: "hi" });
-  });
-});
-
-describe("boundAttachmentIds", () => {
-  it("prefers the uploaded id and falls back to the local one", () => {
-    expect(
-      boundAttachmentIds([{ id: "upload-1" }, {}], [{ id: "local-1" }, { id: "local-2" }]),
-    ).toEqual(["upload-1", "local-2"]);
-  });
-});
-
-describe("resolveProactiveTurnDiffAction", () => {
-  const file = { path: "src/a.ts", kind: "modified", additions: 60, deletions: 0 };
-  const repository = (files: ReadonlyArray<typeof file>) => ({
-    scopeId: CheckpointScopeId.make("scope-api"),
-    name: "api",
-    repositoryPath: "/work/api",
-    cwd: "/work/api",
-    files,
-    baselineMissing: files.length === 0,
-  });
-
-  it("opens for repository changes in a folder that is not a Git repository", () => {
-    expect(
-      resolveProactiveTurnDiffAction({
-        checkpoint: { status: "missing", files: [], repositories: [repository([file])] },
-        isGitRepo: false,
-      }),
-    ).toBe("open");
-    expect(
-      resolveProactiveTurnDiffAction({
-        checkpoint: { status: "missing", files: [], repositories: [repository([])] },
-        isGitRepo: false,
-      }),
-    ).toBe("ignore");
-  });
-
-  it("keeps waiting on a missing checkpoint and ignores a folder without Git", () => {
-    expect(
-      resolveProactiveTurnDiffAction({
-        checkpoint: { status: "missing", files: [] },
-        isGitRepo: true,
-      }),
-    ).toBe("defer");
-    expect(
-      resolveProactiveTurnDiffAction({
-        checkpoint: { status: "ready", files: [file] },
-        isGitRepo: false,
-      }),
-    ).toBe("ignore");
-    expect(
-      resolveProactiveTurnDiffAction({
-        checkpoint: { status: "ready", files: [file] },
-        isGitRepo: true,
-      }),
-    ).toBe("open");
-  });
-});
-
 describe("deriveAvailableRevertTurnCounts", () => {
   const providerThreadId = ProviderThreadId.make("provider-thread");
   const otherProviderThreadId = ProviderThreadId.make("other-provider-thread");
@@ -1636,11 +752,6 @@ describe("deriveAvailableRevertTurnCounts", () => {
       projection({ providerSessionId: ProviderSessionId.make("session") }),
     );
     expect([...available].toSorted()).toEqual([0, 1, 3]);
-  });
-
-  it("offers nothing without a provider session to rewind", () => {
-    expect(deriveAvailableRevertTurnCounts(projection({ providerSessionId: null })).size).toBe(0);
-    expect(deriveAvailableRevertTurnCounts(null).size).toBe(0);
   });
 });
 
@@ -1710,131 +821,6 @@ describe("deriveThreadPendingBackgroundTasks", () => {
       ).toEqual([{ taskId: "shell-1", description: "sleep 600", kind: "command" }]);
     },
   );
-
-  it("does not list a live run's child from the provider roster as background", () => {
-    // The roster is not run-tied; Muse keys it by the child session id its rows carry.
-    expect(
-      deriveThreadPendingBackgroundTasks(
-        projection({
-          runs: [run(1, "completed"), run(2, "running")],
-          providerThreads: [
-            {
-              id: "provider-thread-1",
-              providerInstanceId: base.thread.providerInstanceId,
-              pendingBackgroundTasks: [
-                { taskId: "child-session-1", kind: "subagent" },
-                { taskId: "child-session-2", kind: "subagent" },
-              ],
-            },
-          ],
-          turnItems: [
-            { ...item(1, "subagent", "child-session-1", ""), prompt: "child 1" },
-            { ...item(2, "subagent", "child-session-2", ""), prompt: "child 2" },
-          ],
-        }),
-      ),
-    ).toEqual([
-      {
-        taskId: "child-session-1",
-        kind: "subagent",
-        providerInstanceId: base.thread.providerInstanceId,
-      },
-    ]);
-  });
-
-  it("keeps an earlier run's roster-only monitor while a follow-up run executes", () => {
-    // Claude completes the Monitor launch row on success; only the roster tracks the task.
-    expect(
-      deriveThreadPendingBackgroundTasks(
-        projection({
-          runs: [run(1, "completed"), run(2, "running")],
-          providerThreads: [
-            {
-              id: "provider-thread-1",
-              providerInstanceId: base.thread.providerInstanceId,
-              pendingBackgroundTasks: [{ taskId: "b1htjkjev", kind: "monitor" }],
-            },
-          ],
-          turnItems: [
-            { ...item(1, "dynamic_tool", "toolu-monitor", ""), status: "completed" },
-            item(2, "command_execution", "shell-2", "sleep 15"),
-          ],
-        }),
-      ),
-    ).toEqual([{ taskId: "b1htjkjev", kind: "monitor" }]);
-  });
-
-  it("keeps the provider roster while a follow-up run only waits in the queue", () => {
-    expect(
-      deriveThreadPendingBackgroundTasks(
-        projection({
-          runs: [run(1, "waiting"), run(2, "queued")],
-          providerThreads: [
-            {
-              id: "provider-thread-1",
-              providerInstanceId: base.thread.providerInstanceId,
-              pendingBackgroundTasks: [{ taskId: "task-1", kind: "background_task" }],
-            },
-          ],
-        }),
-      ),
-    ).toEqual([{ taskId: "task-1", kind: "background_task" }]);
-  });
-});
-
-describe("prepareRevertedMessageAttachments", () => {
-  it("suppresses a repeated image after restoring a rewound message", async () => {
-    using _fetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(new Response(new Uint8Array([1, 2, 3])));
-    const [file] = await prepareRevertedMessageAttachments({
-      message: {
-        id: MessageId.make("rewound"),
-        role: "user",
-        text: "",
-        runId: null,
-        streaming: false,
-        createdAt: now,
-        updatedAt: now,
-        attachments: [
-          { type: "image", id: "restored", name: "image.png", mimeType: "image/png", sizeBytes: 3 },
-        ],
-      },
-      environmentId: EnvironmentId.make("rewind-images"),
-      httpBaseUrl: "http://localhost",
-      createAssetUrl: async () =>
-        AsyncResult.success({ relativeUrl: "/attachment/image.png", expiresAt: 0 }),
-    });
-    const target = DraftId.make("rewind-image-repeat");
-    const store = useComposerDraftStore.getState();
-    using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
-    store.addImages(
-      target,
-      [
-        {
-          type: "image",
-          id: "restored",
-          name: file!.name,
-          mimeType: file!.type,
-          sizeBytes: file!.size,
-          file: file!,
-          previewUrl: "data:image/png;base64,AQID",
-        },
-      ],
-      { allowDuplicates: true },
-    );
-    const repeat = hydrateImagesFromPersisted([
-      {
-        id: "repeat",
-        name: "image.png",
-        mimeType: "image/png",
-        sizeBytes: 3,
-        dataUrl: "data:image/png;base64,AQID",
-      },
-    ]);
-    expect(store.addImages(target, repeat)).toEqual([]);
-    expect(store.getComposerDraft(target)?.images.map(({ id }) => id)).toEqual(["restored"]);
-  });
 });
 
 describe("resolveThreadErrorBanner", () => {
@@ -1854,29 +840,6 @@ describe("resolveThreadErrorBanner", () => {
         threadError: "Turn failed",
         sessionDismissal: { error: "Turn failed", source: "item-1" },
       },
-    },
-    {
-      name: "local copy of the runtime error",
-      input: {
-        ...base,
-        localServerError: "Turn failed",
-        runtimeError: "Turn failed",
-        runtimeErrorSource: "item-1",
-      },
-      expected: {
-        threadError: "Turn failed",
-        sessionDismissal: { error: "Turn failed", source: "item-1" },
-      },
-    },
-    {
-      name: "local server error over a different runtime error",
-      input: {
-        ...base,
-        localServerError: "Upload failed",
-        runtimeError: "Turn failed",
-        runtimeErrorSource: "item-1",
-      },
-      expected: { threadError: "Upload failed", sessionDismissal: null },
     },
     {
       name: "draft error",

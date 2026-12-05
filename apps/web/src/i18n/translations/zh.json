@@ -17839,7 +17839,6 @@
   "df39fd80b3b9e7e7": "设置搜索结果",
   "be82bbfef472ab44": "未找到设置",
   "6dc60d2bf74253b3": "显示所有导航项",
-  "16e1ad980b8f2122": ["在导航中显示", ["entry"]],
   "e164e8883d084536": "选择侧边栏中显示的链接。设置始终可见。保存在此设备上。",
   "f9f538bd9cc68303": "选择侧边栏线程卡片显示的内容及位置。",
   "333f3ccf5decfe2b": "将侧边栏线程行重置为默认值",
@@ -21104,7 +21103,15 @@
   "f52e87345a345e4a": [["server"], " 需要在 T3 Code 中登录"],
   "8c543c73a3b7c3f5": "移除 MCP 服务器",
   "97c5edf5963a188d": "列出 MCP 服务器",
-  "aef5df95b3f3c660": [["count", "plural", { "other": ["已检查 MCP 服务器 ", ["count"], " 次"] }]],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已检查 MCP 服务器 ", ["count"], " 次"]
+      }
+    ]
+  ],
   "51963f5d0bd9ccdf": [
     [
       "status",
@@ -21119,7 +21126,15 @@
       }
     ]
   ],
-  "b4bd920198f2446f": [["count", "plural", { "other": ["已移除 ", ["count"], " 个 MCP 服务器"] }]],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已移除 ", ["count"], " 个 MCP 服务器"]
+      }
+    ]
+  ],
   "eb9a5eca00ab1289": "设置 MCP 服务器",
   "e6cda34a73899236": [
     [
@@ -21135,7 +21150,15 @@
       }
     ]
   ],
-  "e9b9f9db57cc859f": [["count", "plural", { "other": ["已设置 ", ["count"], " 个 MCP 服务器"] }]],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已设置 ", ["count"], " 个 MCP 服务器"]
+      }
+    ]
+  ],
   "5ab61492f25b40ff": [
     [
       "status",
@@ -21151,10 +21174,31 @@
     ]
   ],
   "f80b4b6d124f8863": [
-    ["count", "plural", { "other": ["尝试设置 ", ["count"], " 个 MCP 服务器"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试设置 ", ["count"], " 个 MCP 服务器"]
+      }
+    ]
   ],
   "b9a1b086b2f18ed6": [
-    ["count", "plural", { "other": ["尝试移除 ", ["count"], " 个 MCP 服务器"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试移除 ", ["count"], " 个 MCP 服务器"]
+      }
+    ]
   ],
-  "888e374f90f72c5c": [["count", "plural", { "other": ["尝试检查 MCP 服务器 ", ["count"], " 次"] }]]
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试检查 MCP 服务器 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "4ffc7bec32e0b867": ["导航项：已启用 ", ["enabled"], "/", ["total"], " 项"]
 }
