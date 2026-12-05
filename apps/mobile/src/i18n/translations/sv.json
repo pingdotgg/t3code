@@ -12688,5 +12688,110 @@
   "0ee67c40e79362f8": "Arbetsmappen saknas",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "6837963e9a802a65": "Nuvarande mapp",
+  "8c543c73a3b7c3f5": "Ta bort en MCP-server",
+  "97c5edf5963a188d": "Lista MCP-servrar",
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade MCP-servrar ", ["count"], " gång"],
+        "other": ["Kontrollerade MCP-servrar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listade MCP-servrar",
+        "declined": "Avböjde att lista MCP-servrar",
+        "failed": "Kunde inte lista MCP-servrar",
+        "inProgress": "Listar MCP-servrar",
+        "other": "Listar MCP-servrar",
+        "stopped": "Slutade lista MCP-servrar"
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort ", ["count"], " MCP-server"],
+        "other": ["Tog bort ", ["count"], " MCP-servrar"]
+      }
+    ]
+  ],
+  "eb9a5eca00ab1289": "Konfigurera en MCP-server",
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Konfigurerade en MCP-server",
+        "declined": "Avböjde att konfigurera en MCP-server",
+        "failed": "Kunde inte konfigurera en MCP-server",
+        "inProgress": "Konfigurerar en MCP-server",
+        "other": "Konfigurerar en MCP-server",
+        "stopped": "Slutade konfigurera en MCP-server"
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Konfigurerade ", ["count"], " MCP-server"],
+        "other": ["Konfigurerade ", ["count"], " MCP-servrar"]
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Tog bort en MCP-server",
+        "declined": "Avböjde att ta bort en MCP-server",
+        "failed": "Kunde inte ta bort en MCP-server",
+        "inProgress": "Tar bort en MCP-server",
+        "other": "Tar bort en MCP-server",
+        "stopped": "Slutade ta bort en MCP-server"
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte konfigurera ", ["count"], " MCP-server"],
+        "other": ["Försökte konfigurera ", ["count"], " MCP-servrar"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort ", ["count"], " MCP-server"],
+        "other": ["Försökte ta bort ", ["count"], " MCP-servrar"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera MCP-servrar ", ["count"], " gång"],
+        "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
+      }
+    ]
+  ]
 }

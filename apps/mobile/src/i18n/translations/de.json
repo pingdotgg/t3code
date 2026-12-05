@@ -12860,5 +12860,110 @@
   "0ee67c40e79362f8": "Arbeitsordner fehlt",
   "2df76011417604dd": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
-  "6837963e9a802a65": "Aktueller Ordner"
+  "6837963e9a802a65": "Aktueller Ordner",
+  "8c543c73a3b7c3f5": "MCP-Server entfernen",
+  "97c5edf5963a188d": "MCP-Server auflisten",
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["MCP-Server ", ["count"], "-mal geprüft"],
+        "other": ["MCP-Server ", ["count"], "-mal geprüft"]
+      }
+    ]
+  ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP-Server aufgelistet",
+        "declined": "Auflisten der MCP-Server abgelehnt",
+        "failed": "MCP-Server konnten nicht aufgelistet werden",
+        "inProgress": "MCP-Server werden aufgelistet",
+        "other": "MCP-Server werden aufgelistet",
+        "stopped": "Auflisten der MCP-Server abgebrochen"
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " MCP-Server entfernt"],
+        "other": ["", ["count"], " MCP-Server entfernt"]
+      }
+    ]
+  ],
+  "eb9a5eca00ab1289": "MCP-Server einrichten",
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP-Server eingerichtet",
+        "declined": "Einrichten des MCP-Servers abgelehnt",
+        "failed": "MCP-Server konnte nicht eingerichtet werden",
+        "inProgress": "MCP-Server wird eingerichtet",
+        "other": "MCP-Server wird eingerichtet",
+        "stopped": "Einrichten des MCP-Servers abgebrochen"
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " MCP-Server eingerichtet"],
+        "other": ["", ["count"], " MCP-Server eingerichtet"]
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP-Server entfernt",
+        "declined": "Entfernen des MCP-Servers abgelehnt",
+        "failed": "MCP-Server konnte nicht entfernt werden",
+        "inProgress": "MCP-Server wird entfernt",
+        "other": "MCP-Server wird entfernt",
+        "stopped": "Entfernen des MCP-Servers abgebrochen"
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " MCP-Server einzurichten"],
+        "other": ["Versucht, ", ["count"], " MCP-Server einzurichten"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " MCP-Server zu entfernen"],
+        "other": ["Versucht, ", ["count"], " MCP-Server zu entfernen"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"],
+        "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
+      }
+    ]
+  ]
 }

@@ -12815,5 +12815,110 @@
   "0ee67c40e79362f8": "Pasta de trabalho ausente",
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
-  "6837963e9a802a65": "Pasta atual"
+  "6837963e9a802a65": "Pasta atual",
+  "8c543c73a3b7c3f5": "Remover um servidor MCP",
+  "97c5edf5963a188d": "Listar servidores MCP",
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Verificou os servidores MCP ", ["count"], " vez"],
+        "other": ["Verificou os servidores MCP ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listou os servidores MCP",
+        "declined": "Listagem de servidores MCP recusada",
+        "failed": "Não foi possível listar os servidores MCP",
+        "inProgress": "Listando servidores MCP",
+        "other": "Listando servidores MCP",
+        "stopped": "Listagem de servidores MCP interrompida"
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Removeu ", ["count"], " servidor MCP"],
+        "other": ["Removeu ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "eb9a5eca00ab1289": "Configurar um servidor MCP",
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Configurou um servidor MCP",
+        "declined": "Configuração de servidor MCP recusada",
+        "failed": "Não foi possível configurar um servidor MCP",
+        "inProgress": "Configurando um servidor MCP",
+        "other": "Configurando um servidor MCP",
+        "stopped": "Configuração de servidor MCP interrompida"
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Configurou ", ["count"], " servidor MCP"],
+        "other": ["Configurou ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Removeu um servidor MCP",
+        "declined": "Remoção de servidor MCP recusada",
+        "failed": "Não foi possível remover um servidor MCP",
+        "inProgress": "Removendo um servidor MCP",
+        "other": "Removendo um servidor MCP",
+        "stopped": "Remoção de servidor MCP interrompida"
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou configurar ", ["count"], " servidor MCP"],
+        "other": ["Tentou configurar ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou remover ", ["count"], " servidor MCP"],
+        "other": ["Tentou remover ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou verificar os servidores MCP ", ["count"], " vez"],
+        "other": ["Tentou verificar os servidores MCP ", ["count"], " vezes"]
+      }
+    ]
+  ]
 }

@@ -21004,5 +21004,60 @@
   "a50daba49bf3deeb": "你的智能体从自身配置中加载的服务器。添加到 T3 Code 后，每个智能体都能使用它，并由 T3 Code 保存一次登录。智能体自己的配置保持不变。",
   "3a47c1420ef44a91": "所有智能体",
   "40444c5493b45927": "代理需要此登录才能使用该服务器。你将在浏览器中完成登录。",
-  "f52e87345a345e4a": [["server"], " 需要在 T3 Code 中登录"]
+  "f52e87345a345e4a": [["server"], " 需要在 T3 Code 中登录"],
+  "8c543c73a3b7c3f5": "移除 MCP 服务器",
+  "97c5edf5963a188d": "列出 MCP 服务器",
+  "aef5df95b3f3c660": [["count", "plural", { "other": ["已检查 MCP 服务器 ", ["count"], " 次"] }]],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已列出 MCP 服务器",
+        "declined": "已拒绝列出 MCP 服务器",
+        "failed": "无法列出 MCP 服务器",
+        "inProgress": "正在列出 MCP 服务器",
+        "other": "正在列出 MCP 服务器",
+        "stopped": "已停止列出 MCP 服务器"
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [["count", "plural", { "other": ["已移除 ", ["count"], " 个 MCP 服务器"] }]],
+  "eb9a5eca00ab1289": "设置 MCP 服务器",
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已设置 MCP 服务器",
+        "declined": "已拒绝设置 MCP 服务器",
+        "failed": "无法设置 MCP 服务器",
+        "inProgress": "正在设置 MCP 服务器",
+        "other": "正在设置 MCP 服务器",
+        "stopped": "已停止设置 MCP 服务器"
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [["count", "plural", { "other": ["已设置 ", ["count"], " 个 MCP 服务器"] }]],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已移除 MCP 服务器",
+        "declined": "已拒绝移除 MCP 服务器",
+        "failed": "无法移除 MCP 服务器",
+        "inProgress": "正在移除 MCP 服务器",
+        "other": "正在移除 MCP 服务器",
+        "stopped": "已停止移除 MCP 服务器"
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    ["count", "plural", { "other": ["尝试设置 ", ["count"], " 个 MCP 服务器"] }]
+  ],
+  "b9a1b086b2f18ed6": [
+    ["count", "plural", { "other": ["尝试移除 ", ["count"], " 个 MCP 服务器"] }]
+  ],
+  "888e374f90f72c5c": [["count", "plural", { "other": ["尝试检查 MCP 服务器 ", ["count"], " 次"] }]]
 }

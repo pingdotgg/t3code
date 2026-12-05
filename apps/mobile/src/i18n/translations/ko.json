@@ -12015,5 +12015,62 @@
   "0ee67c40e79362f8": "작업 폴더를 찾을 수 없음",
   "2df76011417604dd": "이 대화는 빈 폴더에서 계속됩니다. 대화 기록은 여기에 남습니다.",
   "9ed416604a3e6a5f": "대화 기록은 유지됩니다. 파일은 현재 폴더에 남습니다.",
-  "6837963e9a802a65": "현재 폴더"
+  "6837963e9a802a65": "현재 폴더",
+  "8c543c73a3b7c3f5": "MCP 서버 제거",
+  "97c5edf5963a188d": "MCP 서버 목록 보기",
+  "aef5df95b3f3c660": [["count", "plural", { "other": ["MCP 서버 ", ["count"], "회 확인함"] }]],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP 서버 목록을 불러옴",
+        "declined": "MCP 서버 목록 보기가 거부됨",
+        "failed": "MCP 서버 목록을 불러오지 못함",
+        "inProgress": "MCP 서버 목록을 불러오는 중",
+        "other": "MCP 서버 목록을 불러오는 중",
+        "stopped": "MCP 서버 목록 보기를 중단함"
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [["count", "plural", { "other": ["MCP 서버 ", ["count"], "개 제거함"] }]],
+  "eb9a5eca00ab1289": "MCP 서버 설정",
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP 서버를 설정함",
+        "declined": "MCP 서버 설정이 거부됨",
+        "failed": "MCP 서버를 설정하지 못함",
+        "inProgress": "MCP 서버를 설정하는 중",
+        "other": "MCP 서버를 설정하는 중",
+        "stopped": "MCP 서버 설정을 중단함"
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [["count", "plural", { "other": ["MCP 서버 ", ["count"], "개 설정함"] }]],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP 서버를 제거함",
+        "declined": "MCP 서버 제거가 거부됨",
+        "failed": "MCP 서버를 제거하지 못함",
+        "inProgress": "MCP 서버를 제거하는 중",
+        "other": "MCP 서버를 제거하는 중",
+        "stopped": "MCP 서버 제거를 중단함"
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    ["count", "plural", { "other": ["MCP 서버 ", ["count"], "개 설정을 시도함"] }]
+  ],
+  "b9a1b086b2f18ed6": [
+    ["count", "plural", { "other": ["MCP 서버 ", ["count"], "개 제거를 시도함"] }]
+  ],
+  "888e374f90f72c5c": [
+    ["count", "plural", { "other": ["MCP 서버 확인을 ", ["count"], "회 시도함"] }]
+  ]
 }

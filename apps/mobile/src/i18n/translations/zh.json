@@ -11727,5 +11727,60 @@
   "0ee67c40e79362f8": "找不到工作区文件夹",
   "2df76011417604dd": "此对话将在空文件夹中继续，对话记录会保留在这里。",
   "9ed416604a3e6a5f": "对话记录会随对话保留，文件仍留在原文件夹中。",
-  "6837963e9a802a65": "当前文件夹"
+  "6837963e9a802a65": "当前文件夹",
+  "8c543c73a3b7c3f5": "移除 MCP 服务器",
+  "97c5edf5963a188d": "列出 MCP 服务器",
+  "aef5df95b3f3c660": [["count", "plural", { "other": ["已检查 MCP 服务器 ", ["count"], " 次"] }]],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已列出 MCP 服务器",
+        "declined": "已拒绝列出 MCP 服务器",
+        "failed": "无法列出 MCP 服务器",
+        "inProgress": "正在列出 MCP 服务器",
+        "other": "正在列出 MCP 服务器",
+        "stopped": "已停止列出 MCP 服务器"
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [["count", "plural", { "other": ["已移除 ", ["count"], " 个 MCP 服务器"] }]],
+  "eb9a5eca00ab1289": "设置 MCP 服务器",
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已设置 MCP 服务器",
+        "declined": "已拒绝设置 MCP 服务器",
+        "failed": "无法设置 MCP 服务器",
+        "inProgress": "正在设置 MCP 服务器",
+        "other": "正在设置 MCP 服务器",
+        "stopped": "已停止设置 MCP 服务器"
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [["count", "plural", { "other": ["已设置 ", ["count"], " 个 MCP 服务器"] }]],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已移除 MCP 服务器",
+        "declined": "已拒绝移除 MCP 服务器",
+        "failed": "无法移除 MCP 服务器",
+        "inProgress": "正在移除 MCP 服务器",
+        "other": "正在移除 MCP 服务器",
+        "stopped": "已停止移除 MCP 服务器"
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    ["count", "plural", { "other": ["尝试设置 ", ["count"], " 个 MCP 服务器"] }]
+  ],
+  "b9a1b086b2f18ed6": [
+    ["count", "plural", { "other": ["尝试移除 ", ["count"], " 个 MCP 服务器"] }]
+  ],
+  "888e374f90f72c5c": [["count", "plural", { "other": ["尝试检查 MCP 服务器 ", ["count"], " 次"] }]]
 }

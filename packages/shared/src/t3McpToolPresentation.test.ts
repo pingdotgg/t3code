@@ -71,3 +71,13 @@ describe("resolveT3McpSummaryAction", () => {
     expect(resolveT3McpSummaryAction("delegate_task", { task: "x" })).toBe("delegate");
   });
 });
+
+it("presents an MCP server update with `server: null` as a removal", () => {
+  const tool = "mcp__t3-code__t3_mcp_server_update";
+  expect(
+    resolveT3McpToolPresentation(tool, { name: "axiom", server: { url: "https://x" } }),
+  ).toMatchObject({ displayName: "Set up an MCP server" });
+  expect(resolveT3McpToolPresentation(tool, { name: "axiom", server: null })).toMatchObject({
+    displayName: "Remove an MCP server",
+  });
+});

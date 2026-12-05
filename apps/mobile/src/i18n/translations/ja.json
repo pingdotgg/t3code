@@ -12101,5 +12101,68 @@
   "0ee67c40e79362f8": "作業フォルダーが見つかりません",
   "2df76011417604dd": "このスレッドは空のフォルダーで続きます。会話履歴はここに残ります。",
   "9ed416604a3e6a5f": "会話履歴はスレッドに残ります。ファイルは現在のフォルダーに残ります。",
-  "6837963e9a802a65": "現在のフォルダー"
+  "6837963e9a802a65": "現在のフォルダー",
+  "8c543c73a3b7c3f5": "MCP サーバーを削除",
+  "97c5edf5963a188d": "MCP サーバーを一覧表示",
+  "aef5df95b3f3c660": [
+    ["count", "plural", { "other": ["MCP サーバーを ", ["count"], " 回確認しました"] }]
+  ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP サーバーを一覧表示しました",
+        "declined": "MCP サーバーの一覧表示は拒否されました",
+        "failed": "MCP サーバーを一覧表示できませんでした",
+        "inProgress": "MCP サーバーを一覧表示しています",
+        "other": "MCP サーバーを一覧表示しています",
+        "stopped": "MCP サーバーの一覧表示を中止しました"
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    ["count", "plural", { "other": ["MCP サーバーを ", ["count"], " 件削除しました"] }]
+  ],
+  "eb9a5eca00ab1289": "MCP サーバーを設定",
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP サーバーを設定しました",
+        "declined": "MCP サーバーの設定は拒否されました",
+        "failed": "MCP サーバーを設定できませんでした",
+        "inProgress": "MCP サーバーを設定しています",
+        "other": "MCP サーバーを設定しています",
+        "stopped": "MCP サーバーの設定を中止しました"
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    ["count", "plural", { "other": ["MCP サーバーを ", ["count"], " 件設定しました"] }]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP サーバーを削除しました",
+        "declined": "MCP サーバーの削除は拒否されました",
+        "failed": "MCP サーバーを削除できませんでした",
+        "inProgress": "MCP サーバーを削除しています",
+        "other": "MCP サーバーを削除しています",
+        "stopped": "MCP サーバーの削除を中止しました"
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    ["count", "plural", { "other": ["MCP サーバー ", ["count"], " 件の設定を試みました"] }]
+  ],
+  "b9a1b086b2f18ed6": [
+    ["count", "plural", { "other": ["MCP サーバー ", ["count"], " 件の削除を試みました"] }]
+  ],
+  "888e374f90f72c5c": [
+    ["count", "plural", { "other": ["MCP サーバーの確認を ", ["count"], " 回試みました"] }]
+  ]
 }

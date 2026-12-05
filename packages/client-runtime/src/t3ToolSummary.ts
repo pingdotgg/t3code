@@ -1566,6 +1566,75 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "mcp-server-list": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Checked MCP servers ${{ count }} time`,
+                other: part`Checked MCP servers ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to check MCP servers ${{ count }} time`,
+                other: part`Tried to check MCP servers ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "mcp-server-update": {
+      const count = countEntities(entityIds("name"));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Set up ${{ count }} MCP server`,
+                other: part`Set up ${{ count }} MCP servers`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to set up ${{ count }} MCP server`,
+                other: part`Tried to set up ${{ count }} MCP servers`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "mcp-server-remove": {
+      const count = countEntities(entityIds("name"));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Removed ${{ count }} MCP server`,
+                other: part`Removed ${{ count }} MCP servers`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to remove ${{ count }} MCP server`,
+                other: part`Tried to remove ${{ count }} MCP servers`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "environment-links": {
       const count = selected.length;
       label = done
