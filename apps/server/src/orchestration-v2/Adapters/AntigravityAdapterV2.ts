@@ -50,7 +50,7 @@ import {
   antigravitySwarmAddModel,
   antigravityToolMayChangeOutlivingSubagents,
   antigravityToolOutlivesPrompt,
-  antigravityCommandOutlivesPrompt,
+  antigravityRunsCommand,
   antigravitySubagentOutput,
   classifyAntigravitySubagentToolCall,
   createAntigravityPromptSteerBoundary,
@@ -305,7 +305,7 @@ export function makeAntigravityAcpAdapterFlavor(
     // hold the turn in Working forever. 30 minutes still leaves long commands room.
     postSettleCommandHold: {
       timeout: "30 minutes",
-      isCommand: antigravityCommandOutlivesPrompt,
+      isCommand: antigravityRunsCommand,
     },
     // session/cancel ends the agent's running commands, so only Stop sends it once the prompt
     // has ended. A message sent while a command runs leaves the command alone.
