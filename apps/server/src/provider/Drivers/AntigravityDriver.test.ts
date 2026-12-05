@@ -977,4 +977,36 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* h.assertClosed;
       }),
   );
+
+  it.effect(
+    "applies settings defaults to a partial config without overriding explicit values",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const cases = [
+          { config: {}, authType: "oauth-personal" },
+          { config: { authMethod: undefined }, authType: "oauth-personal" },
+          { config: { authMethod: "gemini-api-key", apiKey: "key" }, authType: "gemini-api-key" },
+        ] as const;
+        for (const [index, testCase] of cases.entries()) {
+          const instance = yield* AntigravityDriver.create({
+            instanceId: ProviderInstanceId.make(`antigravity-partial-config-${index}`),
+            displayName: "Partial",
+            enabled: false,
+            config: testCase.config as AntigravitySettings,
+            environment: [],
+          }).pipe(
+            Effect.provide(
+              Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+                managedDirectory: config.stateDir,
+                resolve: () => Effect.die("unused"),
+                acquire: () => Effect.die("unused"),
+              }),
+            ),
+          );
+          const snapshot = yield* instance.snapshot.getSnapshot;
+          expect(snapshot.auth.type).toBe(testCase.authType);
+        }
+      }).pipe(Effect.scoped),
+  );
 });
