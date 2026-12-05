@@ -1,6 +1,6 @@
 import UIKit
 
-final class PlainReadingTextView: UITextView {
+final class PlainReadingTextView: AccessibleTextView {
     enum Style { case body, code }
     private let style: Style
 

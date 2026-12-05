@@ -7,7 +7,7 @@ struct SourcePosition: Codable, Sendable, Equatable {
     var showsCaret: Bool?
 }
 
-final class InlineSourceTextView: UITextView {
+final class InlineSourceTextView: AccessibleTextView {
     private var lineStarts: [Int] = []
     var hasLineNumbers: Bool { !lineStarts.isEmpty }
     private var labels: [UILabel] = []

@@ -8,7 +8,10 @@ class AccessibleTextView: UITextView {
 
     func invalidateReadingWindow() { reading.invalidate() }
 
-    private var usesReadingWindow: Bool { textStorage.length > 4096 || bounds.height > 2048 }
+    // A file can switch to editing in place. UIKit owns the editable field and its caret.
+    fileprivate var usesReadingWindow: Bool {
+        !isEditable && (textStorage.length > 4096 || bounds.height > 2048)
+    }
 
     override var isAccessibilityElement: Bool {
         get { usesReadingWindow ? false : super.isAccessibilityElement }
@@ -184,7 +187,7 @@ private final class ReadingStop: UIAccessibilityElement {
     var focused = false
 
     private var view: AccessibleTextView? {
-        guard let view = accessibilityContainer as? AccessibleTextView,
+        guard let view = accessibilityContainer as? AccessibleTextView, view.usesReadingWindow,
               NSMaxRange(range) <= view.textStorage.length,
               view.textStorage.mutableString.substring(with: range).trimmingCharacters(in: .newlines) == accessibilityLabel
         else { return nil }

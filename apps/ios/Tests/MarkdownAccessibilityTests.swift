@@ -5,7 +5,9 @@ import XCTest
 final class MarkdownAccessibilityTests: XCTestCase {
     @MainActor
     func testReadingWindowReachesTheEndOfOneWrappedRecord() throws {
-        let view = AccessibleTextView(frame: CGRect(x: 0, y: 0, width: 360, height: 430), textContainer: nil)
+        let view = InlineSourceTextView()
+        view.frame = CGRect(x: 0, y: 0, width: 360, height: 430)
+        view.isEditable = false
         view.text = String(repeating: "0123456789", count: 2_000) + "last"
         view.layoutIfNeeded()
         view.scrollRangeToVisible(NSRange(location: view.textStorage.length - 1, length: 1))

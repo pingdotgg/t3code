@@ -209,6 +209,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         ])
         text.isEditable = false
         text.delegate = self
+        text.accessibilityOpenURL = { [weak self] url in
+            if url.scheme == "t3-file" { self?.openFileLink(url) }
+            else { UIApplication.shared.open(url) }
+        }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: SourceFileViewController, _) in
             self.updateFormatting()
         }
@@ -339,14 +343,15 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
         guard case .link(let url) = textItem.content, url.scheme == "t3-file" else { return defaultAction }
+        return UIAction { [weak self] _ in self?.openFileLink(url) }
+    }
+
+    private func openFileLink(_ url: URL) {
         let link = WorkspaceLink(url)
-        guard !link.path.isEmpty else { return nil }
+        guard !link.path.isEmpty else { return }
         let directory = (path as NSString).deletingLastPathComponent
         let target = WorkspaceFiles.isAbsolute(link.path) || directory.isEmpty ? link.path : directory + "/" + link.path
-        return UIAction { [weak self] _ in
-            guard let self else { return }
-            self.files.open(path: target, line: link.line, from: self)
-        }
+        files.open(path: target, line: link.line, from: self)
     }
 
     private func display() {
