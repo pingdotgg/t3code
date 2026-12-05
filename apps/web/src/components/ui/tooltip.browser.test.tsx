@@ -230,6 +230,12 @@ function positionTransitions() {
     .filter((property) => ["top", "left", "right", "bottom", "transform"].includes(property));
 }
 
+function slides() {
+  return getComputedStyle(document.querySelector("[data-slot=tooltip-positioner]")!)
+    .transitionProperty.split(", ")
+    .some((property) => ["top", "left", "transform"].includes(property));
+}
+
 it("jumps between a row's side card and its button's tooltip instead of sliding across the row", async () => {
   await using screen = await render(
     <div className="p-40">
@@ -250,11 +256,6 @@ it("jumps between a row's side card and its button's tooltip instead of sliding 
     </div>,
   );
   // The popup switches anchors while open, so a sliding positioner would cross the row.
-  const slides = () =>
-    getComputedStyle(document.querySelector("[data-slot=tooltip-positioner]")!)
-      .transitionProperty.split(", ")
-      .some((property) => ["top", "left", "transform"].includes(property));
-
   await userEvent.hover(screen.getByText("Thread title"));
   await expect.element(page.getByText("Thread details")).toBeVisible();
 
@@ -265,6 +266,75 @@ it("jumps between a row's side card and its button's tooltip instead of sliding 
   await userEvent.hover(screen.getByText("Thread title"));
   await expect.element(page.getByText("Thread details")).toBeVisible();
   expect(slides()).toBe(false);
+});
+
+function CardRows({ grown }: { grown: boolean }) {
+  return (
+    <div className="flex flex-col gap-10 p-60">
+      {["Row A", "Row B"].map((row) => (
+        <SharedTooltipTrigger
+          key={row}
+          label={<div style={{ height: grown ? 160 : 40 }}>{`${row} card`}</div>}
+          align="start"
+          variant="glass"
+          className="w-80"
+          render={<button type="button" className="h-10 w-60" />}
+        >
+          {row}
+        </SharedTooltipTrigger>
+      ))}
+    </div>
+  );
+}
+
+it("glides a card between like rows, then snaps it above the hovered row as it grows", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <CardRows grown={false} />
+    </SharedTooltipProvider>,
+  );
+  await userEvent.hover(screen.getByRole("button", { name: "Row A" }));
+  await expect.element(page.getByText("Row A card")).toBeVisible();
+  expect(slides()).toBe(false);
+
+  const positioner = document.querySelector("[data-slot=tooltip-positioner]")!;
+  let glided = false;
+  const onTransitionRun = (event: Event) => {
+    if (
+      event instanceof TransitionEvent &&
+      event.target === positioner &&
+      ["top", "left", "right", "bottom", "transform"].includes(event.propertyName)
+    ) {
+      glided = true;
+    }
+  };
+  positioner.addEventListener("transitionrun", onTransitionRun);
+
+  const row = screen.getByRole("button", { name: "Row B" });
+  await userEvent.hover(row);
+  await expect.element(page.getByText("Row B card")).toBeVisible();
+  await vi.waitFor(() => expect(glided).toBe(true));
+  positioner.removeEventListener("transitionrun", onTransitionRun);
+  await vi.waitFor(() => expect(slides()).toBe(false));
+
+  await screen.rerender(
+    <SharedTooltipProvider>
+      <CardRows grown />
+    </SharedTooltipProvider>,
+  );
+  const card = page.getByText("Row B card").element().closest('[data-slot="tooltip-popup"]')!;
+  let slid = false;
+  await vi.waitFor(
+    () => {
+      if (positionTransitions().length > 0) slid = true;
+      expect(card.getBoundingClientRect().height).toBeGreaterThan(160);
+      expect(card.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        row.element().getBoundingClientRect().top,
+      );
+    },
+    { interval: 5 },
+  );
+  expect(slid).toBe(false);
 });
 
 it("closes the shared tooltip when its open trigger is removed", async () => {

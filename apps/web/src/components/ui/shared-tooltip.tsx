@@ -34,6 +34,7 @@ const OPEN_DELAY_MS = 600;
 const REOPEN_WINDOW_MS = 400;
 // Time to travel from the trigger into a hoverable popup.
 const CLOSE_GRACE_MS = 100;
+const GLIDE_FALLBACK_MS = 250;
 
 interface SharedTooltipContent {
   readonly render: () => ReactNode;
@@ -130,6 +131,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   const popupId = useId();
   const [state, setState] = useState<SharedTooltipState | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const glideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<SharedTooltipState | null>(null);
   const lastClosedAt = useRef(0);
   const current = useRef<SharedTooltipState | null>(null);
@@ -137,9 +139,22 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   const popupRef = useRef<HTMLDivElement | null>(null);
   const safePolygon = useRef<SafePolygonGuard | null>(null);
 
+  const clearGlideTimer = () => {
+    if (glideTimer.current !== null) clearTimeout(glideTimer.current);
+    glideTimer.current = null;
+  };
   const commit = (next: SharedTooltipState | null) => {
+    clearGlideTimer();
     current.current = next;
     setState(next);
+    if (next?.open && !next.instant) {
+      glideTimer.current = setTimeout(() => {
+        glideTimer.current = null;
+        if (current.current && !current.current.instant) {
+          commit({ ...current.current, instant: true });
+        }
+      }, GLIDE_FALLBACK_MS);
+    }
   };
   const clearTimer = () => {
     if (timer.current !== null) clearTimeout(timer.current);
@@ -182,7 +197,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         anchor,
         positionAnchor: content.holdPositionOnExit ? createPositionAnchor(anchor) : undefined,
         open: true,
-        instant: active !== null && active.anchor !== anchor && !isLikePlacement(active, content),
+        instant: active === null || active.anchor === anchor || !isLikePlacement(active, content),
       };
       // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
       if (!current.current) flushSync(() => commit({ ...next, open: false }));
@@ -381,6 +396,11 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             sideOffset={state.sideOffset ?? 4}
             variant={state.variant ?? "default"}
             instantPosition={state.instant}
+            onPositionTransitionEnd={() => {
+              if (current.current && !current.current.instant) {
+                commit({ ...current.current, instant: true });
+              }
+            }}
             className={cn("pointer-events-auto", state.className)}
             onMouseEnter={() => api.holdOpen()}
             onMouseLeave={(event) => {
