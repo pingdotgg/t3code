@@ -914,6 +914,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const sessionScope = yield* Effect.scope;
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
+    const compactionBuffers = new Map<string, number | undefined>();
+    const compactionReads = new Map<string, Effect.Effect<void>>();
     const modelVariants = new Map<string, Map<string, ReadonlySet<string>>>();
     const directoryOf = (cwd: string | null | undefined) => cwd ?? host.paths.cwd;
     const windowOf = (cwd: string | null | undefined, model: string) =>
@@ -2510,8 +2512,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         terminal.status,
         terminal.status === "failed" ? terminal.failure : undefined,
       );
-      const window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
+      const directory = directoryOf(turn.input.runtimePolicy.cwd);
+      const window = windowOf(directory, turn.input.modelSelection.model);
       const lastStep = turn.lastStep;
+      const buffer = compactionBuffers.get(directory);
+      const threshold =
+        window !== undefined && buffer !== undefined && buffer < window
+          ? window - buffer
+          : undefined;
       yield* emitProviderTurn(turn, {
         ...turn.providerTurn,
         status: terminal.status,
@@ -2525,6 +2533,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 usedTokens:
                   lastStep.input + lastStep.cache.read + lastStep.cache.write + lastStep.output,
                 maxTokens: window ?? null,
+                ...(threshold === undefined ? {} : { autoCompactThreshold: threshold }),
                 inputTokens: lastStep.input + lastStep.cache.read + lastStep.cache.write,
                 cachedInputTokens: lastStep.cache.read,
                 outputTokens: lastStep.output,
@@ -3438,7 +3447,52 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
+    const readCompaction = Effect.fn("OpenCode2Adapter.readCompaction")(function* (
+      directory: string,
+    ) {
+      const cached = compactionReads.get(directory);
+      if (cached !== undefined) return yield* cached;
+
+      const read: Effect.Effect<void> = yield* Effect.cached(
+        Effect.gen(function* () {
+          const entries = yield* client.config
+            .get({ location: { directory } })
+            .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.option);
+          if (compactionReads.get(directory) !== read) return;
+          if (Option.isNone(entries)) {
+            compactionReads.delete(directory);
+            return;
+          }
+          let enabled = true;
+          let buffer: number | undefined;
+          for (const entry of entries.value) {
+            if (entry.type === "document" && entry.info.compaction) {
+              enabled = entry.info.compaction.auto ?? enabled;
+              buffer = entry.info.compaction.buffer ?? buffer;
+            }
+          }
+          compactionBuffers.set(
+            directory,
+            enabled && buffer !== undefined && buffer >= 0 ? buffer : undefined,
+          );
+        }),
+      );
+      compactionReads.set(directory, read);
+      yield* read;
+    });
+
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
+      if (event.type === "config.updated") {
+        const directories = event.location
+          ? [event.location.directory]
+          : [...contextWindows.keys()];
+        for (const directory of directories) {
+          if (!contextWindows.has(directory)) continue;
+          compactionReads.delete(directory);
+          yield* Effect.forkIn(readCompaction(directory), sessionScope);
+        }
+        return;
+      }
       if (event.type === "shell.created") {
         const sessionId = stringField(event.data.info.metadata, "sessionID");
         if (sessionId !== undefined && ownerOf(sessionId) !== undefined) {
@@ -3989,6 +4043,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const previous = currentScope;
       connection = next;
       client = next.client;
+      compactionReads.clear();
+      compactionBuffers.clear();
       nativeGoalSupport = supportsNativeGoals();
       session = {
         ...session,
@@ -4158,13 +4214,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         contextWindows.set(directory, windows);
         const variants = modelVariants.get(directory) ?? new Map<string, ReadonlySet<string>>();
         modelVariants.set(directory, variants);
-        return client.model.list({ location: { directory } }).pipe(
-          Effect.timeout("5 seconds"),
+        const location = { directory };
+        const capsInputWindow = compareSemverVersions(connection.version, "2.2.5") >= 0;
+        return client.model.list({ location }).pipe(
+          Effect.timeout(INVENTORY_TIMEOUT),
           Effect.tap((models) =>
             Effect.sync(() => {
               for (const model of models.data) {
                 const slug = `${model.providerID}/${model.id}`;
-                windows.set(slug, model.limit.input ?? model.limit.context);
+                const { input, context } = model.limit;
+                const window =
+                  capsInputWindow && input && context ? Math.min(input, context) : input || context;
+                windows.set(slug, window);
                 variants.set(slug, new Set(model.variants.map((variant) => variant.id)));
               }
             }),
@@ -4172,9 +4233,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.ignore({ log: true }),
         );
       });
-    const readModelsOnce = (cwd: string | null | undefined) =>
-      contextWindows.has(directoryOf(cwd)) ? Effect.void : readModels(directoryOf(cwd));
-    yield* readModels(session.cwd);
+    const readDirectoryLimitsOnce = (cwd: string | null | undefined) => {
+      const directory = directoryOf(cwd);
+      if (contextWindows.has(directory)) {
+        return Effect.void;
+      }
+      return Effect.all([readModels(directory), readCompaction(directory)], {
+        concurrency: 2,
+        discard: true,
+      });
+    };
+    yield* readDirectoryLimitsOnce(session.cwd);
 
     const agentRules = new Map<string, ReadonlyMap<string, ReadonlyArray<Rule>>>();
     const pathsFor = Effect.fnUntraced(function* (
@@ -5006,6 +5075,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid);
       }
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
+      if (!compactionBuffers.has(location.directory)) {
+        yield* readCompaction(location.directory);
+      } else if (!compactionReads.has(location.directory)) {
+        yield* Effect.forkIn(readCompaction(location.directory), sessionScope);
+      }
       const command = bare ? commandOf(text) : undefined;
       if (command !== undefined) {
         const commands = yield* client.command.list({ location }).pipe(
@@ -5146,7 +5220,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               runtimePolicy: threadInput.runtimePolicy,
             });
           }
-          yield* readModelsOnce(threadInput.runtimePolicy.cwd);
+          yield* readDirectoryLimitsOnce(threadInput.runtimePolicy.cwd);
           const model = listedModelRef(threadInput.modelSelection, threadInput.runtimePolicy.cwd);
           if (model === undefined) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
@@ -5218,7 +5292,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         function* (threadInput) {
           const sessionId = yield* sessionIdOf(threadInput.providerThread);
           if (threadInput.runtimePolicy !== undefined) {
-            yield* readModelsOnce(threadInput.runtimePolicy.cwd);
+            yield* readDirectoryLimitsOnce(threadInput.runtimePolicy.cwd);
           }
           const native = yield* client.session.get({ sessionID: Session.ID.make(sessionId) });
           const providerThread: OrchestrationV2ProviderThread = {

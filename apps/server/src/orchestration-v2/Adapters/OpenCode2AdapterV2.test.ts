@@ -38,6 +38,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import * as Exit from "effect/Exit";
 import { TestClock } from "effect/testing";
 
@@ -231,7 +232,7 @@ const withInstructions = (
 
 const openCode2ReplayRuntimeWithInstructions = (
   entries: ReadonlyArray<ProviderReplayEntry>,
-  options?: { readonly external?: boolean },
+  options?: Parameters<typeof openCode2ReplayRuntime>[1],
 ) => openCode2ReplayRuntime(withInstructions(entries), options);
 
 const opening: ReadonlyArray<ProviderReplayEntry> = [
@@ -6927,17 +6928,17 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("reports each directory's own limit for a model its project config changed", () =>
+  it.effect("reports project limits after retrying a failed compaction read", () =>
     Effect.gen(function* () {
       const custom = "/work/opencode2-custom";
-      const runtime = yield* openCode2ReplayRuntimeWithInstructions([
+      const entries = [
         ...opening,
         out("model.list", { "location[directory]": custom }),
         reply("model.list", {
           location: { directory: custom },
           data: modelCatalog.data.map((model) => ({
             ...model,
-            limit: { context: 64000, input: 48000, output: 8000 },
+            limit: { context: 48000, input: 96000, output: 8000 },
           })),
         }),
         out("session.create", {
@@ -6956,7 +6957,22 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 0, write: 0 } },
         }),
         event("session.execution.succeeded", { sessionID: SESSION }),
-      ]);
+      ];
+      let configUnavailable = true;
+      const runtime = yield* openCode2ReplayRuntimeWithInstructions(entries, {
+        version: "2.4.3",
+        configDocuments: (directory) => {
+          if (directory !== custom) return [];
+          if (configUnavailable) {
+            configUnavailable = false;
+            throw new Error("Temporary config read failure");
+          }
+          return [
+            { type: "document", info: { compaction: { auto: false, buffer: 8000 } } },
+            { type: "document", info: { compaction: { auto: true } } },
+          ];
+        },
+      });
       const customPolicy = { ...policy(), cwd: custom };
       const thread = yield* runtime.ensureThread({
         threadId,
@@ -6979,11 +6995,116 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       );
       yield* runtime.startTurn({ ...turnInput(thread), runtimePolicy: customPolicy });
       const turn = Option.getOrUndefined(yield* Fiber.join(settled));
-      assert.equal(
-        turn?.type === "provider_turn.updated" ? turn.providerTurn.tokenUsage?.maxTokens : null,
-        48000,
-      );
+      assert(turn?.type === "provider_turn.updated");
+      assert.include(turn.providerTurn.tokenUsage, {
+        maxTokens: 48000,
+        autoCompactThreshold: 40000,
+      });
     }),
+  );
+
+  it.effect.each(["reconnect", "config update"] as const)(
+    "reloads the compaction buffer after a %s",
+    (change) =>
+      Effect.gen(function* () {
+        let buffer = 8000;
+        const releaseConfig = yield* Deferred.make<void>();
+        const refreshCompleted = yield* Deferred.make<void>();
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            if (options.name === "OpenCode2Adapter.readCompaction" && buffer === 0) {
+              const end = span.end.bind(span);
+              span.end = (...args) => {
+                end(...args);
+                Deferred.doneUnsafe(refreshCompleted, Effect.void);
+              };
+            }
+            return span;
+          },
+        });
+        const prompt = [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+        ];
+        const step = event("session.step.ended", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_after_change",
+          finish: "stop",
+          cost: 0,
+          tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 0, write: 0 } },
+        });
+        const emptySkills = [
+          out("skill.list", { "location[directory]": WORK }),
+          reply("skill.list", { location: { directory: WORK }, data: [] }),
+        ];
+        const measuredTurn = [
+          ...prompt,
+          step,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ];
+        const runtime = yield* openCode2ReplayRuntimeWithInstructions(
+          [
+            ...opening,
+            out("session.create", {
+              location: { directory: WORK },
+              model: "<any>",
+              permissions: t3Rules,
+            }),
+            replyData("session.create", sessionInfo()),
+            ...prompt,
+            ...(change === "reconnect"
+              ? reconnected({}, "succeeded")
+              : [event("session.execution.succeeded", { sessionID: SESSION })]),
+            ...prompt,
+            step,
+            ...(change === "config update" ? [event("config.updated", {})] : []),
+            event("session.execution.succeeded", { sessionID: SESSION }),
+            ...(change === "config update"
+              ? [...emptySkills, ...directoryModels(WORK), ...emptySkills, ...measuredTurn]
+              : []),
+            ...measuredTurn,
+          ],
+          {
+            beforeResponse: (path) =>
+              change === "config update" && path === "/api/config" && buffer === 0
+                ? Deferred.await(releaseConfig)
+                : Effect.void,
+            configDocuments: () => [{ type: "document", info: { compaction: { buffer } } }],
+          },
+        ).pipe(Effect.withTracer(tracer), Effect.withTracerEnabled(true));
+        const thread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: bigPickle,
+          runtimePolicy: policy(),
+        });
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        yield* runtime.startTurn(turnInput(thread));
+        yield* Fiber.join(terminal);
+        buffer = 0;
+        const input = turnInput(thread);
+        const completeTurn = Effect.fnUntraced(function* (text = input.message.text) {
+          const events = yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+            Effect.forkScoped,
+          );
+          yield* runtime.startTurn({ ...input, message: { ...input.message, text } });
+          const completed = (yield* Fiber.join(events)).find(
+            (event) =>
+              event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
+          );
+          assert(completed?.type === "provider_turn.updated");
+          return completed.providerTurn.tokenUsage?.autoCompactThreshold;
+        });
+        assert.equal(yield* completeTurn(), change === "config update" ? 152000 : 160000);
+        if (change === "config update") {
+          assert.equal(yield* completeTurn("$unlisted"), 152000);
+          yield* Deferred.succeed(releaseConfig, undefined);
+          yield* Deferred.await(refreshCompleted);
+        }
+        assert.equal(yield* completeTurn(), 160000);
+      }),
   );
 
   it.effect("rolls back by reading only the cut prompt and the new head, not the history", () =>
