@@ -187,7 +187,8 @@ function TooltipPopup({
               ? "wrap-anywhere text-left font-mono text-[11px] leading-relaxed"
               : "max-w-80 wrap-anywhere whitespace-normal leading-snug",
             variant === "code" && "max-w-120",
-            variant === "path" && "max-w-[min(30rem,var(--available-width))]",
+            variant === "path" &&
+              "max-w-[min(30rem,var(--available-width))] data-open:pointer-events-auto",
             className,
           )}
           data-slot="tooltip-popup"
