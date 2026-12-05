@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <style>.dark-mark { display: none; } @media (prefers-color-scheme: dark) { .light-mark { display: none; } .dark-mark { display: inline; } }</style>
+  <g class="light-mark"><path fill="#0b0b0c" d="M1 1H3V9H7V11H1ZM9 1H14V2H15V5H14V7H15V10H14V11H9V9H13V7H12V5H13V3H9Z"/>
+  <path fill="#ff9eb5" d="M1 13H15V15H1Z"/></g>
+  <g class="dark-mark"><rect width="16" height="16" fill="#0b0b0c"/>
+  <path fill="#f4f1ee" d="M1 2H3V10H7V12H1ZM9 2H14V3H15V6H14V8H15V11H14V12H9V10H13V8H12V6H13V4H9Z"/>
+  <path fill="#ff9eb5" d="M1 13H15V14H1Z"/></g>
+</svg>
