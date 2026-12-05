@@ -883,6 +883,12 @@ it.layer(
     ).toBe("/usr/local");
     expect(
       npmGlobalPrefixFromCommandPath(
+        "/opt/İpek/İstanbul/LIB/NODE_MODULES/@OPENAI/CODEX/bin/codex.js",
+        "@openai/codex",
+      ),
+    ).toBe("/opt/İpek/İstanbul");
+    expect(
+      npmGlobalPrefixFromCommandPath(
         "/usr/local/lib/node_modules/other/node_modules/@openai/codex/bin/codex.js",
         "@openai/codex",
       ),
@@ -1510,6 +1516,54 @@ it.layer(
         executable: "npm",
         args: ["install", "-g", "--prefix", prefix, expect.any(String), expect.any(String)],
       });
+    }),
+  );
+
+  it.effect("preserves a Unicode Windows npm prefix for native Codex", () =>
+    Effect.gen(function* () {
+      const tempDir = yield* makeTempDir("t3-npm-windows-codex");
+      const prefix = NodePath.join(tempDir, "İpek", "İstanbul");
+      const packageDir = NodePath.join(prefix, "node_modules", "@openai", "codex");
+      const nativeBinary = NodePath.join(
+        packageDir,
+        "node_modules",
+        "@openai",
+        "codex-win32-x64",
+        "vendor",
+        "x86_64-pc-windows-msvc",
+        "codex",
+        "codex.exe",
+      );
+      try {
+        NodeFS.mkdirSync(NodePath.dirname(nativeBinary), { recursive: true });
+        NodeFS.writeFileSync(nativeBinary, "");
+        NodeFS.writeFileSync(NodePath.join(prefix, "codex.cmd"), "@echo off\r\n");
+        NodeFS.writeFileSync(NodePath.join(packageDir, "package.json"), "{}");
+
+        const capabilities = yield* resolveInstall({
+          definition: {
+            provider: driver("codex"),
+            npmPackageName: "@openai/codex",
+            nativeUpdate: null,
+          },
+          resolved: nativeBinary,
+          real: nativeBinary,
+        });
+
+        expect(capabilities.update).toMatchObject({
+          executable: "npm",
+          args: [
+            "install",
+            "-g",
+            "--prefix",
+            prefix,
+            "--allow-scripts=@openai/codex",
+            "@openai/codex@latest",
+          ],
+        });
+      } finally {
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+      }
     }),
   );
 

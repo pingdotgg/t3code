@@ -343,13 +343,17 @@ function isPnpmGlobalCommandPath(commandPath: string): boolean {
   );
 }
 
+function asciiLowerCase(value: string): string {
+  return value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
 export function npmGlobalPrefixFromCommandPath(
   realCommandPath: string,
   packageName: string,
 ): string | null {
   const slashPath = realCommandPath.replaceAll("\\", "/");
-  const normalized = slashPath.toLowerCase();
-  const packageSegment = `/lib/node_modules/${packageName.toLowerCase()}/`;
+  const normalized = asciiLowerCase(slashPath);
+  const packageSegment = `/lib/node_modules/${asciiLowerCase(packageName)}/`;
   const packageIndex = normalized.lastIndexOf(packageSegment);
   if (packageIndex < 0 || normalized.slice(0, packageIndex).includes("/node_modules/")) {
     return null;
@@ -1276,10 +1280,9 @@ const resolveNpmGlobalPrefix = Effect.fn("resolveNpmGlobalPrefix")(function* (
   }
   // A native binary sits below `<prefix>\node_modules\<pkg>\`. Only a global install also has
   // npm's root shim; a project dependency keeps its shims in node_modules\.bin.
-  const packageIndex = context.realCommandPath
-    .replaceAll("\\", "/")
-    .toLowerCase()
-    .indexOf(`/node_modules/${packageName.toLowerCase()}/`);
+  const packageIndex = asciiLowerCase(context.realCommandPath.replaceAll("\\", "/")).indexOf(
+    `/node_modules/${asciiLowerCase(packageName)}/`,
+  );
   if (packageIndex <= 0) {
     return null;
   }
