@@ -6,6 +6,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 
+import { rebrand } from "../rebrand.ts";
+
 const unit = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "invz.service"), "utf8");
 const settings = new Map(
   unit
@@ -41,3 +43,25 @@ for (const [key, value] of [
   NodeTest.test(`a zone's unit says ${key}=${value}`, () => {
     NodeAssert.equal(settings.get(key), value);
   });
+
+// Secret providers (1Password, Bitwarden) sit behind upstream's flag, off by default; a zone's server starts with it on.
+// The built server reads upstream's variable by the name fork/rebrand.ts gives it.
+const flags = /const VARIABLE = "([A-Z0-9_]+)";/.exec(
+  NodeFS.readFileSync(
+    NodePath.join(import.meta.dirname, "../../packages/shared/src/FeatureFlags.ts"),
+    "utf8",
+  ),
+);
+NodeTest.test("a zone's server starts with secret providers on", () => {
+  NodeAssert.equal(flags?.[1], "T3CODE_FEATURE_FLAGS");
+  NodeAssert.ok(
+    unit.split("\n").includes(`Environment=${rebrand(flags?.[1] ?? "")}=secret_providers`),
+  );
+});
+
+NodeTest.test(
+  "a zone's unit sets no variable by upstream's name, which the built server never reads",
+  () => {
+    NodeAssert.doesNotMatch(unit, /^Environment=T3CODE_/m);
+  },
+);

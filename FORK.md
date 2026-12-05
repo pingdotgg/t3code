@@ -72,7 +72,9 @@ latest seldom meets an edit of ours.
 9. **Added: Bitwarden Secrets Manager**, a secret provider beside upstream's 1Password
    (`packages/secret-provider-bitwarden`). It reads `bws://<secret id>` with the official `bws` CLI on the server, as a
    machine account whose access token is kept in the server's secret store, passed to `bws` only through its
-   environment, and never sent to a client. Its settings form is in English until its words join the catalogs.
+   environment, and never sent to a client. Its settings form is in English until its words join the catalogs. A zone's
+   server starts with upstream's `secret_providers` flag on (`fork/ultra/invz.service`), so its web and phone clients
+   offer secret providers; `bws` is the machine's, root's copy in `/usr/local/bin`.
 
 |                                        | T3 Code                                | Invincible (inv2)                                |
 | -------------------------------------- | -------------------------------------- | ------------------------------------------------ |
