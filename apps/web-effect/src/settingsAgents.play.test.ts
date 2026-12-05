@@ -283,6 +283,22 @@ it.effect("secrets: a provider named without Latin letters takes a generic id", 
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+it.effect("the environments map ignores modified arrow and space chords (#49418)", () =>
+  Effect.gen(function* () {
+    const play = yield* mount("connections");
+    const browser = HtmlLocator.role("button", { name: "This browser" });
+    for (const modifier of [{ ctrl: true }, { alt: true }, { meta: true }]) {
+      yield* play.keydown(browser, "ArrowRight", modifier);
+      yield* play.expectIgnored();
+      yield* play.keydown(browser, " ", modifier);
+      yield* play.expectIgnored();
+    }
+    yield* play.expect(browser).toHaveAttribute("tabindex", "0");
+    yield* play.keydown(browser, "ArrowRight");
+    yield* play.expect(browser).toHaveAttribute("tabindex", "-1");
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
 it.effect("connections, source control and devices render and act", () =>
   Effect.gen(function* () {
     const connections = yield* mount("connections");

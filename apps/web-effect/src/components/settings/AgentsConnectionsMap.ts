@@ -1009,7 +1009,8 @@ export const ConnectionsMap = <M, RS = never, RC = never>(
         .on("focus", () => options.onRove(node.id))
         .on(
           "keydown",
-          ({ key, repeat }) => {
+          ({ key, repeat, ctrl, meta, alt }) => {
+            if (ctrl || meta || alt) return undefined;
             if (key === " ") return tickable && !repeat ? options.onTick([node.id]) : undefined;
             const direction = ARROW_ROVE[key];
             return direction === undefined ? undefined : options.onArrow(node.id, direction);
