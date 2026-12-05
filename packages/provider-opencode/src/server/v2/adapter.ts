@@ -300,6 +300,8 @@ interface ThreadState {
   unsettledStarted: boolean;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
+  /** Reports this subagent sent its caller. */
+  reportsSent: number;
   directory: string;
   agent: string;
   title: string | undefined;
@@ -1118,6 +1120,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       unsettled: false,
       unsettledStarted: false,
       starts: 0,
+      reportsSent: 0,
       directory,
       agent: "build",
       title: undefined,
@@ -2619,12 +2622,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
     });
-    const releaseQuietAfter = (
+    // A busy period or report up the chain meanwhile brings its own release, and a reconnect
+    // judges kept calls itself.
+    const releaseQuietAfter = Effect.fnUntraced(function* (
       state: ThreadState,
       delay: Duration.Input,
-      still: () => boolean = () => true,
-    ) =>
-      Effect.forkIn(
+    ) {
+      if (reconciling) return;
+      const chain: Array<ThreadState> = [];
+      for (let current: ThreadState | undefined = state; current?.subagent !== undefined;) {
+        chain.push(current);
+        current = current.subagent.call.state;
+      }
+      const progress = (session: ThreadState) => session.starts + session.reportsSent;
+      const seen = chain.map(progress);
+      const still = () => chain.every((session, index) => progress(session) === seen[index]);
+      yield* Effect.forkIn(
         Effect.sleep(delay).pipe(
           Effect.andThen(
             lock.withPermit(Effect.suspend(() => (still() ? releaseQuiet(state) : Effect.void))),
@@ -2632,6 +2645,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
         sessionScope,
       );
+    });
 
     // Fail every attached call so earlier background calls cannot leave phantom work,
     // regardless of which call joined last or is still foreground.
@@ -2643,13 +2657,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* settleCall(attached, "failed", message);
       }
       // OpenCode reports the failure to the caller, which usually reacts at once (a retry, a
-      // "continue"); idle kept subagents above are released only if it stays idle. A caller that
-      // ran meanwhile reports for itself.
+      // "continue"); idle kept subagents above are released only if it stays idle.
       const caller = state.subagent?.call.state;
-      if (caller !== undefined) {
-        const starts = caller.starts;
-        yield* releaseQuietAfter(caller, FAILED_CHILD_GRACE, () => caller.starts === starts);
-      }
+      if (caller !== undefined) yield* releaseQuietAfter(caller, FAILED_CHILD_GRACE);
     });
 
     const startChildTurn = Effect.fnUntraced(function* (child: ThreadState) {
@@ -3857,6 +3867,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const childId = stringField(payload.metadata, "childID");
       if (stringField(payload.metadata, "source") !== "subagent" || childId === undefined) return;
       strays.delete(childId);
+      const reporter = threads.get(childId);
+      if (reporter !== undefined) reporter.reportsSent += 1;
       const outcome = reportOutcome(stringField(payload.metadata, "state"));
       // A stopped run reports "cancelled", so any other report after a later call is that call's.
       if (outcome !== "cancelled" && threads.get(childId)?.subagent?.call.stopped === false)
