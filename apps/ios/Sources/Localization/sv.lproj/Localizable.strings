@@ -344,6 +344,7 @@
 "Could not upload %@." = "Kunde inte ladda upp %@.";
 "Couldn’t complete this request" = "Kunde inte slutföra begäran";
 "Couldn’t confirm rewind" = "Kunde inte bekräfta återställningen";
+"Couldn’t keep a local copy. Save or copy your edits before leaving." = "Det gick inte att spara en lokal kopia. Spara eller kopiera dina ändringar innan du stänger redigeraren.";
 "Couldn’t load changes" = "Kunde inte läsa in ändringarna";
 "Couldn’t load file" = "Kunde inte läsa in filen";
 "Couldn’t load files" = "Kunde inte läsa in filerna";
@@ -927,6 +928,7 @@
 "Reconnect" = "Anslut igen";
 "Reconnect %@" = "Anslut till %@ igen";
 "Reconnecting…" = "Återansluter…";
+"Recovered unsaved edits" = "Osparade ändringar har återställts";
 "Recursive" = "Rekursivt";
 "References" = "Referenser";
 "Refresh" = "Uppdatera";
@@ -1313,6 +1315,7 @@
 "The workspace changed. Check it before sending." = "Arbetsytan har ändrats. Kontrollera den innan du skickar.";
 "The worktree is not at the pull request head. Check for local changes and try again." = "Worktree pekar inte på den senaste committen i denna pull request. Kontrollera om det finns lokala ändringar och försök igen.";
 "There is nothing to share." = "Det finns inget att dela.";
+"These edits can’t replace the current file. Copy them before discarding." = "Det går inte att skriva över den aktuella filen med de här ändringarna. Kopiera dem innan du kastar dem.";
 "These repositories kept their changes" = "Ändringarna finns kvar i de här arkiven";
 "Thinking" = "Tänker";
 "This account cannot be changed." = "Det går inte att ändra det här kontot.";

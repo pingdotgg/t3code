@@ -344,6 +344,7 @@
 "Could not upload %@." = "%@ をアップロードできませんでした。";
 "Couldn’t complete this request" = "リクエストを完了できませんでした";
 "Couldn’t confirm rewind" = "巻き戻しを確認できませんでした";
+"Couldn’t keep a local copy. Save or copy your edits before leaving." = "ローカルにコピーを保存できませんでした。エディタを閉じる前に、編集内容を保存するかコピーしてください。";
 "Couldn’t load changes" = "変更を読み込めませんでした";
 "Couldn’t load file" = "ファイルを読み込めませんでした";
 "Couldn’t load files" = "ファイルを読み込めませんでした";
@@ -927,6 +928,7 @@
 "Reconnect" = "再接続";
 "Reconnect %@" = "%@ に再接続";
 "Reconnecting…" = "再接続しています…";
+"Recovered unsaved edits" = "未保存の変更を復元しました";
 "Recursive" = "再帰的";
 "References" = "参照";
 "Refresh" = "更新";
@@ -1313,6 +1315,7 @@
 "The workspace changed. Check it before sending." = "ワークスペースが変わりました。送信前に確認してください。";
 "The worktree is not at the pull request head. Check for local changes and try again." = "ワークツリーがプルリクエストの最新コミットと一致しません。ローカルの変更を確認してから、もう一度お試しください。";
 "There is nothing to share." = "共有する項目がありません。";
+"These edits can’t replace the current file. Copy them before discarding." = "この編集内容で現在のファイルを上書きすることはできません。破棄する前に編集内容をコピーしてください。";
 "These repositories kept their changes" = "次のリポジトリには変更が残っています";
 "Thinking" = "思考中";
 "This account cannot be changed." = "このアカウントは変更できません。";

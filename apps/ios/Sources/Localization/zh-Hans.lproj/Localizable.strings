@@ -344,6 +344,7 @@
 "Could not upload %@." = "无法上传 %@。";
 "Couldn’t complete this request" = "无法完成请求";
 "Couldn’t confirm rewind" = "无法确认回退";
+"Couldn’t keep a local copy. Save or copy your edits before leaving." = "无法在本机保存副本。离开前，请保存或复制你的修改。";
 "Couldn’t load changes" = "无法加载更改";
 "Couldn’t load file" = "无法加载文件";
 "Couldn’t load files" = "无法加载文件";
@@ -927,6 +928,7 @@
 "Reconnect" = "重新连接";
 "Reconnect %@" = "重新连接到 %@";
 "Reconnecting…" = "正在重新连接…";
+"Recovered unsaved edits" = "已恢复未保存的更改";
 "Recursive" = "递归";
 "References" = "引用";
 "Refresh" = "刷新";
@@ -1313,6 +1315,7 @@
 "The workspace changed. Check it before sending." = "工作区已更改。请先检查，再发送。";
 "The worktree is not at the pull request head. Check for local changes and try again." = "工作树未指向此 PR 的最新提交。请检查本地更改后重试。";
 "There is nothing to share." = "没有可共享的内容。";
+"These edits can’t replace the current file. Copy them before discarding." = "无法用这些更改覆盖当前文件。放弃更改前，请先复制修改内容。";
 "These repositories kept their changes" = "以下仓库保留了更改";
 "Thinking" = "正在思考";
 "This account cannot be changed." = "无法更改此账户。";

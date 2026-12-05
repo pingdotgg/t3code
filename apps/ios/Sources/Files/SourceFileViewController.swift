@@ -71,9 +71,11 @@ private func configureSourceText(_ text: UITextView, in view: UIView) {
 final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private let files: WorkspaceFiles
     private let path: String
+    private let editKey: FileEdits.Key
     private var line: Int?
     private let text = UITextView(usingTextLayoutManager: true)
     private var document: WorkspaceDocument?
+    private var hasRecovery = false
     private var renderedMarkdown = false
     private var hasRendered = false
     private var width: CGFloat = 0
@@ -82,10 +84,16 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private var ext: String { (path as NSString).pathExtension.lowercased() }
     private var isMarkdown: Bool { ["md", "markdown", "mdown"].contains(ext) }
+    private var editable: WorkspaceDocument? {
+        guard document?.editable == true, !WorkspaceFiles.isAbsolute(path),
+              files.environment.permissions.contains("filesystem:write") else { return nil }
+        return document
+    }
 
     init(files: WorkspaceFiles, path: String, line: Int?) {
         self.files = files
         self.path = path
+        editKey = .init(environment: files.environment.id, cwd: files.cwd, path: path)
         self.line = line
         super.init(nibName: nil, bundle: nil)
         title = (path as NSString).lastPathComponent
@@ -132,7 +140,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         navigationItem.prompt = nil
         text.attributedText = nil
         contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
-        request = Task { [weak self, files, path] in
+        request = Task { [weak self, files, path, editKey] in
+            let recovery = await FileEdits.shared.contains(editKey)
+            guard !Task.isCancelled else { return }
+            self?.hasRecovery = recovery && !WorkspaceFiles.isAbsolute(path)
             do {
                 let result = try await files.read(path)
                 guard let self, !Task.isCancelled else { return }
@@ -150,8 +161,18 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 message.secondaryButton.title = String(localized: "Try Again")
                 message.secondaryButtonProperties.primaryAction = UIAction { [weak self] _ in self?.read() }
                 contentUnavailableConfiguration = message
+                navigationItem.rightBarButtonItem = editButton
             }
         }
+    }
+
+    private var editButton: UIBarButtonItem? {
+        if editable != nil {
+            return UIBarButtonItem(systemItem: .edit, primaryAction: UIAction { [weak self] _ in self?.editFile() })
+        }
+        // A missing or read-only file can still have local edits to copy or discard.
+        guard hasRecovery else { return nil }
+        return UIBarButtonItem(primaryAction: UIAction(title: String(localized: "Draft")) { [weak self] _ in self?.editFile() })
     }
 
     private func preview() {
@@ -197,15 +218,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             actions.insert(toggle, at: 0)
         }
         var buttons = [UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: actions))]
-        if document.editable, !WorkspaceFiles.isAbsolute(path),
-            files.environment.permissions.contains("filesystem:write")
-        {
-            buttons.append(
-                UIBarButtonItem(systemItem: .edit, primaryAction: UIAction { [weak self] _ in self?.editFile() }))
-        }
+        if let editButton { buttons.append(editButton) }
         navigationItem.rightBarButtonItems = buttons
-        navigationItem.prompt =
-            document.truncated ? String(localized: "Partial file. Open the full file from the menu.") : nil
+        navigationItem.prompt = document.truncated ? String(localized: "Partial file. Open the full file from the menu.")
+            : hasRecovery ? String(localized: "Draft saved") : nil
         hasRendered = false
         updateFormatting()
     }
@@ -248,11 +264,24 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func editFile() {
-        guard let document else { return }
-        let editor = WorkspaceEditor(files: files, path: path, original: document)
-        editor.onSave = { [weak self] saved in
-            self?.document = saved
-            self?.display()
+        performAction { [weak self, editKey] in
+            let recovered = try await FileEdits.shared.read(editKey)
+            guard let self, viewIfLoaded?.window != nil, presentedViewController == nil,
+                  recovered != nil || editable != nil else { return }
+            presentEditor(recovered)
+        }
+    }
+
+    private func presentEditor(_ recovered: FileEdits.Draft?) {
+        let editor = WorkspaceEditor(files: files, path: path, key: editKey, original: editable, recovered: recovered)
+        editor.onFinish = { [weak self] saved, error in
+            guard let self else { return }
+            if let saved {
+                self.hasRecovery = error != nil
+                self.document = saved
+                self.display()
+            } else { self.read() }
+            if let error { self.reportFailure(error) }
         }
         let navigation = WorkspaceColumn(rootViewController: editor)
         navigation.modalPresentationStyle = .pageSheet
@@ -269,17 +298,27 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 private final class WorkspaceEditor: UIViewController, UITextViewDelegate, UIAdaptivePresentationControllerDelegate {
     let files: WorkspaceFiles
     let path: String
-    let original: WorkspaceDocument
-    var onSave: ((WorkspaceDocument) -> Void)?
+    let key: FileEdits.Key
+    let original: WorkspaceDocument?
+    var onFinish: ((WorkspaceDocument?, Error?) -> Void)?
+    private var draft: FileEdits.Draft
+    private var writing: Task<Void, Never>?
+    private var changed: Bool
+    private var warned = false
     private let text = PlainReadingTextView(.code)
     private var saving = false
 
-    init(files: WorkspaceFiles, path: String, original: WorkspaceDocument) {
+    init(files: WorkspaceFiles, path: String, key: FileEdits.Key, original: WorkspaceDocument?, recovered: FileEdits.Draft?) {
         self.files = files
         self.path = path
-        self.original = original
+        self.key = key
+        let contents = original?.text ?? ""
+        draft = recovered ?? .init(original: contents, text: contents)
+        changed = recovered != nil
+        self.original = recovered?.matches(contents) == false ? nil : original
         super.init(nibName: nil, bundle: nil)
         title = (path as NSString).lastPathComponent
+        if recovered != nil { navigationItem.prompt = String(localized: "Recovered unsaved edits") }
     }
 
     @available(*, unavailable)
@@ -295,66 +334,117 @@ private final class WorkspaceEditor: UIViewController, UITextViewDelegate, UIAda
         text.smartDashesType = .no
         text.smartQuotesType = .no
         text.smartInsertDeleteType = .no
-        text.text = original.text
+        text.text = draft.text
         text.delegate = self
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            barButtonSystemItem: .save, target: self, action: #selector(save))
+        if original != nil {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(
+                barButtonSystemItem: .save, target: self, action: #selector(save))
+        } else {
+            let copy = UIAction(title: String(localized: "Copy All")) { [weak self] _ in
+                guard let self else { return }
+                UIPasteboard.general.string = text.text
+                navigationItem.rightBarButtonItem?.title = String(localized: "Copied")
+            }
+            navigationItem.rightBarButtonItem = UIBarButtonItem(primaryAction: copy)
+        }
         navigationController?.presentationController?.delegate = self
-        updateControls(changed: false)
+        updateControls()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        text.becomeFirstResponder()
+        if text.isEditable { text.becomeFirstResponder() }
     }
 
     override var keyCommands: [UIKeyCommand]? {
-        [UIKeyCommand(input: "s", modifierFlags: .command, action: #selector(save))]
+        guard original != nil else { return nil }
+        return [UIKeyCommand(input: "s", modifierFlags: .command, action: #selector(save))]
     }
 
     func textViewDidChange(_ textView: UITextView) {
-        if navigationItem.rightBarButtonItem?.isEnabled != true { updateControls(changed: true) }
+        if !changed {
+            changed = true
+            updateControls()
+        }
+        draft.text = textView.text
+        writing?.cancel()
+        writing = Task { [weak self, draft, key] in
+            do { try await FileEdits.shared.save(draft, for: key) }
+            catch {
+                guard !Task.isCancelled, let self, !warned else { return }
+                warned = true
+                navigationItem.prompt = String(localized: "Couldn’t save")
+                showCopyAlert(String(localized: "Couldn’t keep a local copy. Save or copy your edits before leaving."))
+            }
+        }
     }
 
-    private func updateControls(changed: Bool) {
+    private func updateControls() {
         navigationController?.isModalInPresentation = changed || saving
         navigationItem.leftBarButtonItem?.isEnabled = !saving
         navigationItem.rightBarButtonItem?.isEnabled = changed && !saving
-        text.isEditable = !saving
+        text.isEditable = original != nil && !saving
     }
 
     func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) { cancel() }
 
     @objc private func cancel() {
         guard !saving else { return }
-        guard !text.text.utf8.elementsEqual(original.text.utf8) else {
-            dismiss(animated: true)
+        guard changed else { dismiss(animated: true); return }
+        if let original, text.text.utf8.elementsEqual(original.text.utf8) {
+            finish(nil)
             return
         }
+        let message = original == nil ? String(localized: "These edits can’t replace the current file. Copy them before discarding.") : nil
         let alert = UIAlertController(
-            title: String(localized: "Discard changes?"), message: nil, preferredStyle: .alert)
+            title: String(localized: "Discard changes?"), message: message, preferredStyle: .alert)
         alert.addAction(
             UIAlertAction(title: String(localized: "Discard"), style: .destructive) { [weak self] _ in
+                self?.finish(nil)
+            })
+        if original == nil {
+            alert.addAction(UIAlertAction(title: String(localized: "Close"), style: .default) { [weak self] _ in
                 self?.dismiss(animated: true)
             })
-        alert.addAction(UIAlertAction(title: String(localized: "Keep Editing"), style: .cancel))
+            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        } else {
+            alert.addAction(UIAlertAction(title: String(localized: "Keep Editing"), style: .cancel))
+        }
         present(alert, animated: true)
     }
 
+    private func finish(_ saved: WorkspaceDocument?) {
+        saving = true
+        updateControls()
+        writing?.cancel()
+        Task {
+            do {
+                try await FileEdits.shared.save(nil, for: key)
+                dismiss(animated: true) { self.onFinish?(saved, nil) }
+            } catch {
+                guard let saved else {
+                    showError(String(localized: "Couldn’t discard this draft."))
+                    return
+                }
+                // The server already accepted the write. Only local cleanup failed.
+                dismiss(animated: true) { self.onFinish?(saved, error) }
+            }
+        }
+    }
+
     @objc private func save() {
-        guard !saving, navigationItem.rightBarButtonItem?.isEnabled == true else { return }
+        guard let original, !saving, navigationItem.rightBarButtonItem?.isEnabled == true else { return }
         let contents = text.text ?? ""
         saving = true
-        updateControls(changed: true)
+        updateControls()
         Task {
             do {
                 // The write RPC has no revision parameter. Check for intervening changes before saving.
                 let latest = try await files.read(path)
                 guard original.canReplace(latest) else {
-                    showError(
-                        String(localized: "This file changed on the server. Copy your edits, then reopen the file."))
+                    showError(String(localized: "These edits can’t replace the current file. Copy them before discarding."))
                     return
                 }
                 _ = try await files.rpc.call(
@@ -363,8 +453,7 @@ private final class WorkspaceEditor: UIViewController, UITextViewDelegate, UIAda
                         "cwd": .string(files.cwd), "relativePath": .string(path), "contents": .string(contents),
                     ])
                 let saved = try WorkspaceDocument(["contents": .string(contents), "truncated": false])
-                onSave?(saved)
-                dismiss(animated: true)
+                finish(saved)
             } catch {
                 showError(error.localizedDescription)
             }
@@ -373,9 +462,17 @@ private final class WorkspaceEditor: UIViewController, UITextViewDelegate, UIAda
 
     private func showError(_ message: String) {
         saving = false
-        updateControls(changed: true)
+        updateControls()
+        showCopyAlert(message)
+    }
+
+    private func showCopyAlert(_ message: String) {
         let alert = UIAlertController(
             title: String(localized: "Couldn’t save"), message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Copy All"), style: .default) { [weak self] _ in
+            guard let self else { return }
+            UIPasteboard.general.string = text.text
+        })
         alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
         present(alert, animated: true)
     }

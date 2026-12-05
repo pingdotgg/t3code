@@ -344,6 +344,7 @@
 "Could not upload %@." = "Не удалось отправить %@.";
 "Couldn’t complete this request" = "Не удалось выполнить запрос";
 "Couldn’t confirm rewind" = "Не удалось подтвердить откат";
+"Couldn’t keep a local copy. Save or copy your edits before leaving." = "Не удалось сохранить локальную копию. Перед выходом сохраните или скопируйте свои правки.";
 "Couldn’t load changes" = "Не удалось загрузить изменения";
 "Couldn’t load file" = "Не удалось загрузить файл";
 "Couldn’t load files" = "Не удалось загрузить файлы";
@@ -927,6 +928,7 @@
 "Reconnect" = "Подключиться снова";
 "Reconnect %@" = "Снова подключиться к %@";
 "Reconnecting…" = "Переподключение…";
+"Recovered unsaved edits" = "Несохранённые правки восстановлены";
 "Recursive" = "Рекурсивно";
 "References" = "Ссылки";
 "Refresh" = "Обновить";
@@ -1313,6 +1315,7 @@
 "The workspace changed. Check it before sending." = "Рабочая область изменилась. Проверьте её перед отправкой.";
 "The worktree is not at the pull request head. Check for local changes and try again." = "Рабочее дерево не соответствует последнему коммиту пул-реквеста. Проверьте локальные изменения и повторите попытку.";
 "There is nothing to share." = "Нет объектов для передачи.";
+"These edits can’t replace the current file. Copy them before discarding." = "Эти правки нельзя сохранить поверх текущего файла. Скопируйте их перед отменой.";
 "These repositories kept their changes" = "В этих репозиториях изменения сохранились";
 "Thinking" = "Думает";
 "This account cannot be changed." = "Этот аккаунт нельзя изменить.";

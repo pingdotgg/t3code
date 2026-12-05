@@ -344,6 +344,7 @@
 "Could not upload %@." = "%@을(를) 업로드할 수 없습니다.";
 "Couldn’t complete this request" = "요청을 완료할 수 없습니다";
 "Couldn’t confirm rewind" = "되돌리기를 확인할 수 없습니다";
+"Couldn’t keep a local copy. Save or copy your edits before leaving." = "기기에 사본을 저장할 수 없습니다. 나가기 전에 수정 내용을 저장하거나 복사하세요.";
 "Couldn’t load changes" = "변경 사항을 불러올 수 없습니다";
 "Couldn’t load file" = "파일을 불러올 수 없습니다";
 "Couldn’t load files" = "파일을 불러올 수 없습니다";
@@ -927,6 +928,7 @@
 "Reconnect" = "다시 연결";
 "Reconnect %@" = "%@에 다시 연결";
 "Reconnecting…" = "다시 연결하는 중…";
+"Recovered unsaved edits" = "저장하지 않은 수정 내용을 복구했습니다";
 "Recursive" = "재귀";
 "References" = "참조";
 "Refresh" = "새로 고침";
@@ -1313,6 +1315,7 @@
 "The workspace changed. Check it before sending." = "작업 영역이 변경되었습니다. 보내기 전에 확인하세요.";
 "The worktree is not at the pull request head. Check for local changes and try again." = "워크트리가 풀 리퀘스트의 최신 커밋과 일치하지 않습니다. 로컬 변경 사항을 확인하고 다시 시도하세요.";
 "There is nothing to share." = "공유할 항목이 없습니다.";
+"These edits can’t replace the current file. Copy them before discarding." = "이 수정 내용으로 현재 파일을 덮어쓸 수 없습니다. 버리기 전에 수정 내용을 복사하세요.";
 "These repositories kept their changes" = "다음 저장소의 변경 사항은 유지되었습니다";
 "Thinking" = "생각 중";
 "This account cannot be changed." = "이 계정은 변경할 수 없습니다.";

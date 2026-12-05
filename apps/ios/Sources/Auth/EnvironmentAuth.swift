@@ -174,6 +174,7 @@ actor EnvironmentAuth {
         WorkspacePair.remove(environmentID: id)
         await HomeShortcuts.update(removing: id)
         UserDefaults.standard.removeObject(forKey: "openThread/" + id)
+        try await FileEdits.shared.remove(environment: id)
         try await purge
     }
 

@@ -344,6 +344,7 @@
 "Could not upload %@." = "%@ konnte nicht hochgeladen werden.";
 "Couldn’t complete this request" = "Anfrage konnte nicht abgeschlossen werden";
 "Couldn’t confirm rewind" = "Zurücksetzen nicht bestätigt";
+"Couldn’t keep a local copy. Save or copy your edits before leaving." = "Es konnte keine lokale Kopie gespeichert werden. Speichere oder kopiere deine Änderungen, bevor du den Editor schließt.";
 "Couldn’t load changes" = "Die Änderungen konnten nicht geladen werden";
 "Couldn’t load file" = "Datei konnte nicht geladen werden";
 "Couldn’t load files" = "Dateien konnten nicht geladen werden";
@@ -927,6 +928,7 @@
 "Reconnect" = "Erneut verbinden";
 "Reconnect %@" = "Erneut mit %@ verbinden";
 "Reconnecting…" = "Verbinde neu…";
+"Recovered unsaved edits" = "Ungespeicherte Änderungen wiederhergestellt";
 "Recursive" = "Rekursiv";
 "References" = "Verweise";
 "Refresh" = "Aktualisieren";
@@ -1313,6 +1315,7 @@
 "The workspace changed. Check it before sending." = "Der Arbeitsbereich hat sich geändert. Prüfe ihn vor dem Senden.";
 "The worktree is not at the pull request head. Check for local changes and try again." = "Der Worktree entspricht nicht dem letzten Commit des Pull Requests. Prüfe, ob es lokale Änderungen gibt, und versuche es erneut.";
 "There is nothing to share." = "Es gibt nichts zu teilen.";
+"These edits can’t replace the current file. Copy them before discarding." = "Die aktuelle Datei kann mit diesen Änderungen nicht überschrieben werden. Kopiere die Änderungen, bevor du sie verwirfst.";
 "These repositories kept their changes" = "Diese Repositorys behielten ihre Änderungen";
 "Thinking" = "Denkt nach";
 "This account cannot be changed." = "Dieses Konto kann nicht geändert werden.";
