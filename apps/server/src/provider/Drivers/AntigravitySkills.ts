@@ -587,24 +587,8 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     if (depth > MAX_INHERIT_DEPTH) return;
     const resolvedConfigPath = path.resolve(configPath);
     if (visitedConfigs.has(resolvedConfigPath)) return;
-    const configInfo = yield* readIfPresent(
-      fileSystem.stat(resolvedConfigPath),
-      resolvedConfigPath,
-    );
-    if (configInfo?.type !== "File") return;
-    const byteLimit = Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
-    if (configInfo.size > BigInt(byteLimit)) {
-      return yield* new AntigravitySkillsProbeError({
-        reason: "scan-budget-exhausted",
-        path: resolvedConfigPath,
-      });
-    }
-    const raw = yield* readIfPresent(
-      fileSystem.readFileString(resolvedConfigPath),
-      resolvedConfigPath,
-    );
+    const raw = yield* readAntigravityBoundedFile(resolvedConfigPath, budget);
     if (raw === undefined) return;
-    budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
     const parsed = decodeSkillsConfig(raw);
     if (parsed._tag === "None") return;
 
