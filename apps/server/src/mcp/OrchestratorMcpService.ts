@@ -135,6 +135,7 @@ import {
 import * as Metrics from "../observability/Metrics.ts";
 import {
   interactionModeRank,
+  providerOptionDescriptors,
   refuseAgentModePick,
   resolveInteractionMode,
   resolveRuntimeMode,
@@ -322,6 +323,9 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     projectId: task.projectId,
     boundThreadId: task.threadId,
     freshSession: scheduledTaskThreadMode(task) === "fresh_session",
+    ...(task.fallbackModelSelections?.length
+      ? { fallbackModelSelections: task.fallbackModelSelections }
+      : {}),
     schedule: task.schedule,
     nextRunAt: task.nextRunAt,
     lastRunStatus: task.lastRunStatus,
@@ -2576,6 +2580,27 @@ const make = Effect.gen(function* () {
     return task;
   });
 
+  /** A fallback starts at the task's runtime mode, so it may not pick the agent's own mode either. */
+  const refuseFallbackAgentModePicks = Effect.fn(
+    "OrchestratorMcpService.refuseFallbackAgentModePicks",
+  )(function* (
+    fallbacks: ReadonlyArray<ModelSelection> | undefined,
+    callerRuntimeMode: RuntimeMode,
+  ) {
+    if (fallbacks === undefined || callerRuntimeMode === "full-access") return;
+    const providers = yield* loadProviders;
+    for (const selection of fallbacks) {
+      yield* refuseAgentModePick({
+        callerRuntimeMode,
+        picked: selection.options,
+        descriptors: providerOptionDescriptors(
+          providers.find((provider) => provider.instanceId === selection.instanceId),
+        ),
+        held: undefined,
+      });
+    }
+  });
+
   return OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
@@ -2593,6 +2618,7 @@ const make = Effect.gen(function* () {
             : "bindToCurrentThread binds to this thread, which belongs to a different project.",
         );
       }
+      yield* refuseFallbackAgentModePicks(input.fallbackModelSelections, limits.runtimeMode);
       const modelSelection =
         parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
       const derivedTitle = promptTitle(input.prompt);
@@ -2622,6 +2648,9 @@ const make = Effect.gen(function* () {
             : "new_thread",
         workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(bindToCurrentThread, projectId),
         modelSelection,
+        ...(input.fallbackModelSelections === undefined
+          ? {}
+          : { fallbackModelSelections: input.fallbackModelSelections }),
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
         createdBy: "agent",
@@ -2678,6 +2707,7 @@ const make = Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
+        yield* refuseFallbackAgentModePicks(input.fallbackModelSelections, limits.runtimeMode);
         if (
           input.bindToCurrentThread === true &&
           (parent === undefined || parent.thread.projectId !== existing.projectId)
@@ -2735,6 +2765,9 @@ const make = Effect.gen(function* () {
                   : "continue",
           workspaceStrategy,
           modelSelection: existing.modelSelection,
+          ...(input.fallbackModelSelections === undefined
+            ? {}
+            : { fallbackModelSelections: input.fallbackModelSelections }),
           runtimeMode: existing.runtimeMode,
           interactionMode: existing.interactionMode,
           createdBy: existing.createdBy,
