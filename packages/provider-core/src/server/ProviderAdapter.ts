@@ -772,6 +772,11 @@ export type ProviderAdapterV2SubagentOutcome = {
   readonly result: OrchestrationV2Subagent["result"];
 };
 
+export interface ProviderAdapterV2IdlePinState {
+  readonly active: boolean;
+  readonly lastActivityAtMs?: number;
+}
+
 export interface ProviderAdapterV2SessionRuntime {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
@@ -783,6 +788,8 @@ export interface ProviderAdapterV2SessionRuntime {
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
   readonly subscribeEvents?: Effect.Effect<ProviderAdapterV2EventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  /** Idle-only pin probe; defers idle reaping without blocking model, context, or provider switches. */
+  readonly idlePinState?: Effect.Effect<ProviderAdapterV2IdlePinState>;
   /** True when the provider login on disk names another account than the one read just before spawn. */
   readonly accountChanged?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */

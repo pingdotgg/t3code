@@ -1789,7 +1789,15 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
+          // Probe idlePinState before hasPendingBackgroundWork to pair with adapter exit handoff.
+          const idlePin: ProviderAdapter.ProviderAdapterV2IdlePinState =
+            probedRuntime.idlePinState === undefined
+              ? { active: false }
+              : yield* probedRuntime.idlePinState.pipe(
+                  Effect.catchCause(() => Effect.succeed({ active: false })),
+                );
           const hasPendingWork =
+            idlePin.active ||
             (probedRuntime.hasPendingBackgroundWork === undefined
               ? false
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
@@ -1805,7 +1813,13 @@ export const layerWithOptions = (
             );
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
-            const pinnedSinceMs = entry.pinnedSinceMs ?? now;
+            const basePinnedSinceMs = entry.pinnedSinceMs ?? now;
+            const pinnedSinceMs =
+              idlePin.active &&
+              idlePin.lastActivityAtMs !== undefined &&
+              idlePin.lastActivityAtMs > basePinnedSinceMs
+                ? Math.min(now, idlePin.lastActivityAtMs)
+                : basePinnedSinceMs;
             if (now - pinnedSinceMs < maxIdlePinMs) {
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
