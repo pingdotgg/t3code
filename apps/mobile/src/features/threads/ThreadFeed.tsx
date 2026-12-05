@@ -1948,6 +1948,26 @@ function RunFoldRow({
     else onToggle(entry.runId);
   };
 
+  if (entry.workingSince === undefined && !entry.failed && !anchorsKey && entry.activitySummary) {
+    return (
+      <View className="min-w-0 flex-1">
+        <ThreadWorkGroupToggle
+          environmentId={environmentId}
+          rowSizing={rowSizing}
+          expanded={entry.expanded}
+          hiddenCount={entry.activitySummary.count}
+          iconSubtleColor={iconColor}
+          summary={entry.activitySummary.label}
+          summaryKind={entry.activitySummary.kind}
+          themeAppearance={themeAppearance}
+          hasFailure={false}
+          shimmer={false}
+          onToggle={toggle}
+        />
+      </View>
+    );
+  }
+
   const minHeight = Math.max(TURN_FOLD_HEIGHT - 3.5, rowSizing.estimatedRowHeight);
   const rowClassName = "min-h-11 min-w-0 flex-1 flex-row items-center gap-2";
   const content =
@@ -1976,28 +1996,27 @@ function RunFoldRow({
 
   return (
     <View className="min-w-0 flex-1">
-      {entry.canExpand === false ? (
-        <View className={rowClassName} style={{ minHeight }}>
-          {content}
-        </View>
-      ) : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: entry.expanded, busy: loading }}
-          onPress={toggle}
-          hitSlop={4}
-          className={rowClassName}
-          style={{ minHeight }}
-        >
-          {content}
-          <ThreadDisclosureChevron
-            expanded={entry.expanded}
-            collapsedDirection="right"
-            size={15}
-            tintColor={iconColor}
-          />
-        </Pressable>
-      )}
+      <View className={rowClassName} style={{ minHeight }}>
+        <View className="min-w-0 flex-1 flex-row items-center">{content}</View>
+        {entry.canExpand === false ? null : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Activity")}
+            accessibilityState={{ expanded: entry.expanded, busy: loading }}
+            onPress={toggle}
+            hitSlop={4}
+            className="min-h-11 shrink-0 flex-row items-center gap-1.5"
+          >
+            <Text className="font-t3-medium text-sm text-foreground-muted">{gt("Activity")}</Text>
+            <ThreadDisclosureChevron
+              expanded={entry.expanded}
+              collapsedDirection="right"
+              size={15}
+              tintColor={iconColor}
+            />
+          </Pressable>
+        )}
+      </View>
       {loading ? (
         <View
           accessible={false}
@@ -4194,9 +4213,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     switch (entry.type) {
       case "run-fold":
-        return entry.expanded && entry.deferredWorkItemIds?.length
-          ? undefined
-          : resolveThreadFeedFixedItemSize(entry.type);
+        if (entry.expanded && entry.deferredWorkItemIds?.length) return undefined;
+        if (entry.workingSince === undefined && !entry.failed && entry.activitySummary) {
+          return undefined;
+        }
+        return resolveThreadFeedFixedItemSize(entry.type);
       case "work-toggle":
         return entry.currentOperation && activityPauseLabel === null
           ? undefined

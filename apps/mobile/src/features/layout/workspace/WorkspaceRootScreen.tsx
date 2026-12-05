@@ -49,6 +49,8 @@ import {
   useSystemWorkspaceTabBar,
 } from "./useSystemWorkspaceTabBar";
 import { openSettings } from "../../settings/settings-navigation";
+import { usePhoneWorkspaceDrawer } from "./phone-workspace-drawer-context";
+import { withNativeGlassHeaderItem } from "../native-glass-header-items";
 
 const TAB_TITLES = WORKSPACE_TAB_LABELS;
 
@@ -89,6 +91,7 @@ function WorkspaceRootTitle(props: {
 function WorkspaceRootContent() {
   const gt = useGT();
   const m = useMessages();
+  const drawer = usePhoneWorkspaceDrawer();
   const navigation = useNavigation();
   const { width: windowWidth } = useWindowDimensions();
   const { layout, startNewTask } = useAdaptiveWorkspaceLayout();
@@ -121,8 +124,9 @@ function WorkspaceRootContent() {
     />
   );
   const tab = state.tabs[settingsOpen ? "settings" : state.selectedTab];
-  const bottomClearance =
-    layout.variant === "medium" && !workspaceUsesColumns(state.selectedTab)
+  const bottomClearance = drawer
+    ? Math.max(insets.bottom, keyboardHeight) + 16
+    : layout.variant === "medium" && !workspaceUsesColumns(state.selectedTab)
       ? workspaceDockBottomClearance({ bottomInset: insets.bottom, keyboardHeight })
       : isDuoDevice(deviceType)
         ? // The column's safe area holds the Duo's search toolbar, but not the sidebar's own tab bar.
@@ -165,7 +169,19 @@ function WorkspaceRootContent() {
             ...(enabled.length === 0
               ? { headerSearchBarOptions: undefined, unstable_headerRightItems: () => [] }
               : {}),
-            unstable_headerLeftItems: () => [],
+            unstable_headerLeftItems: () =>
+              drawer
+                ? [
+                    withNativeGlassHeaderItem({
+                      type: "button",
+                      identifier: "phone-workspace-drawer",
+                      accessibilityLabel: gt("Show sidebar"),
+                      label: gt("Show sidebar"),
+                      icon: { type: "sfSymbol", name: "line.3.horizontal" },
+                      onPress: drawer.open,
+                    }),
+                  ]
+                : [],
             // Beside a detail column the tab bar names the tab and the detail header the page,
             // so the sidebar keeps the brand.
             headerTitle:

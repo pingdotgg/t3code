@@ -15,14 +15,21 @@ import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-searc
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
 import { useAtomValue } from "@effect/atom-react";
-import { useMemo, useRef, useState } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { FLOATING_TABS } from "../layout/workspace/floating-workspace-tabs";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import {
+  drawerListOptions,
+  drawerProjectItems,
+  showDrawerProjectGroups,
+  type DrawerProjectItem,
+} from "./drawer-project-items";
 import { Button } from "../../components/ui/Button";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useProjects } from "../../state/entities";
@@ -73,6 +80,8 @@ import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import { ThreadPrDemandProvider } from "../../state/thread-pr-demand";
 import {
+  buildThreadListV2Items,
+  buildThreadListV2ListItems,
   isThreadListV2ListItem,
   threadListV2ListItemsAreEqual,
   THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
@@ -82,7 +91,7 @@ import {
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 
-type SidebarListItem =
+type OriginalSidebarListItem =
   | ThreadListV2ListItem
   | {
       readonly type: "v2-show-more";
@@ -91,9 +100,14 @@ type SidebarListItem =
       readonly state?: "loading" | "failed";
     };
 
+type SidebarListItem = OriginalSidebarListItem | DrawerProjectItem;
+
 interface ThreadNavigationSidebarProps {
   readonly width: number;
   readonly visible: boolean;
+  readonly showProjectGroups?: boolean;
+  readonly expandedProjects?: ReadonlySet<string>;
+  readonly onToggleProject?: (key: string) => void;
   readonly selectedThreadKey: string | null;
   readonly onOpenSettings: () => void;
   readonly onOpenEnvironmentSettings: () => void;
@@ -113,7 +127,7 @@ interface ThreadNavigationSidebarProps {
 export function ThreadNavigationSidebar(props: ThreadNavigationSidebarProps) {
   return (
     <ThreadPrDemandProvider visible={props.visible}>
-      <WorkspaceSidebarColumn width={props.width}>
+      <WorkspaceSidebarColumn width={props.width} compact={props.showProjectGroups}>
         <ThreadNavigationSidebarPane {...props} />
       </WorkspaceSidebarColumn>
     </ThreadPrDemandProvider>
@@ -162,8 +176,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const availableEnvironmentIds = new Set(
     environments.map((environment) => environment.environmentId),
   );
-  const { options, setSelectedEnvironmentId, setSelectedProjectKey } =
-    useHomeListOptions(availableEnvironmentIds);
+  const {
+    options: savedOptions,
+    setSelectedEnvironmentId,
+    setSelectedProjectKey,
+  } = useHomeListOptions(availableEnvironmentIds);
+  const options = drawerListOptions(savedOptions, props.showProjectGroups === true);
   const searchEnvironmentIds =
     options.selectedEnvironmentId === null
       ? workspaceEnvironments
@@ -234,6 +252,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     return map;
   }, [projects]);
 
+  const [localExpandedProjects, setExpandedProjects] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const expandedProjects = props.expandedProjects ?? localExpandedProjects;
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
@@ -298,7 +320,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     settledShelfExpanded,
     selectedThreadKey,
   });
-  const listItems: readonly SidebarListItem[] =
+  const listItems: readonly OriginalSidebarListItem[] =
     settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0
       ? [
           ...threadListV2Items,
@@ -314,6 +336,69 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           },
         ]
       : threadListV2Items;
+
+  const selectedProjectRefs = selectedProjectScope?.projectRefs ?? null;
+  const showProjects = showDrawerProjectGroups(props.showProjectGroups === true, props.searchQuery);
+  const projectThreadItems = (() => {
+    if (!showProjects || expandedProjects.size === 0) return threadListV2Items;
+    const layout = buildThreadListV2Items({
+      threads: launchingThreads,
+      environmentId: options.selectedEnvironmentId,
+      projectRefs: selectedProjectRefs,
+      searchQuery: props.searchQuery,
+      matchedThreadKeys: new Set(threadSearchMatchByKey.keys()),
+      settlementEnvironmentIds,
+      snoozeEnvironmentIds,
+      queuedThreadKeys,
+      now,
+      workingShelfEnabled,
+      workingShelfExpanded: true,
+      snoozedShelfExpanded: true,
+      settledShelfExpanded: true,
+    });
+    const pendingItems = threadListV2Items.filter((item) => item.type === "v2-pending");
+    return [
+      ...pendingItems,
+      ...buildThreadListV2ListItems({
+        items: layout.items,
+        pendingTasks: [],
+        snoozeLabelNow: now,
+        snoozeEnvironmentIds,
+        queuedThreadKeys,
+      }),
+    ];
+  })();
+
+  const drawerItems = showProjects
+    ? [
+        ...drawerProjectItems(
+          [
+            ...sortHomeProjectScopes({
+              scopes: projectScopes.filter((scope) => !scope.archived),
+              threads,
+              pendingTasks,
+              projectSortOrder: "updated_at",
+            }),
+          ].sort((left, right) => Number(right.pinned) - Number(left.pinned)),
+          projectThreadItems,
+          expandedProjects,
+        ),
+        ...listItems,
+      ]
+    : listItems;
+
+  const toggleProject = (key: string) => {
+    if (props.onToggleProject) {
+      props.onToggleProject(key);
+      return;
+    }
+    setExpandedProjects((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
 
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current !== methods) {
@@ -359,6 +444,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   // Recycle equality needs project/search data for titles and favicons; keep the minute clock on items to limit updates.
   const listExtraData = {
     activeNewTask,
+    expandedProjects,
     selectedThreadKey: selectedThreadKey ?? "",
     projectByKey,
     projectTitleByProjectKey,
@@ -372,13 +458,54 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     if (isThreadListV2ListItem(previous) && isThreadListV2ListItem(item)) {
       return threadListV2ListItemsAreEqual(previous, item);
     }
+    if (previous.type === "drawer-project" && item.type === "drawer-project") {
+      return (
+        previous.key === item.key &&
+        previous.title === item.title &&
+        previous.expanded === item.expanded &&
+        previous.count === item.count
+      );
+    }
+    if (previous.type === "drawer-project-thread" && item.type === "drawer-project-thread") {
+      return previous.key === item.key && threadListV2ListItemsAreEqual(previous.item, item.item);
+    }
+    if (previous.type === "drawer-projects-label" && item.type === "drawer-projects-label")
+      return true;
     if (previous.type === "v2-show-more" && item.type === "v2-show-more") {
       return previous.hiddenCount === item.hiddenCount && previous.state === item.state;
     }
     return false;
   };
-  const renderListItem = ({ item }: { readonly item: SidebarListItem }) => {
+  const renderListItem = ({ item }: { readonly item: SidebarListItem }): ReactNode => {
     switch (item.type) {
+      case "drawer-projects-label":
+        return (
+          <Text className="px-3 pb-1 pt-3 text-sm text-drawer-foreground-muted">
+            {gt("Projects")}
+          </Text>
+        );
+      case "drawer-project":
+        return (
+          <Pressable
+            testID={item.key}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: item.expanded }}
+            accessibilityLabel={item.title}
+            onPress={() => toggleProject(item.projectKey)}
+            className="min-h-11 flex-row items-center px-3"
+          >
+            <SymbolView
+              name={item.expanded ? "chevron.down" : "chevron.right"}
+              size={12}
+              tintColorClassName="text-drawer-foreground-muted"
+            />
+            <Text className="ml-3 flex-1 text-sm" numberOfLines={1}>
+              {item.title}
+            </Text>
+          </Pressable>
+        );
+      case "drawer-project-thread":
+        return <View testID={item.key}>{renderListItem({ item: item.item })}</View>;
       case "v2-pending": {
         const pendingScopeKey = scopedProjectKey(
           item.pendingTask.environmentId,
@@ -610,14 +737,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   if (Platform.OS === "ios") {
     return (
       <>
-        {header}
+        {props.showProjectGroups ? null : header}
         <View className="flex-1">
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
-              <AnimatedLegendList
+              <AnimatedLegendList<SidebarListItem>
                 renderScrollComponent={NativeScrollView}
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
-                data={listItems}
+                data={drawerItems}
                 drawDistance={500}
                 estimatedItemSize={64}
                 extraData={listExtraData}

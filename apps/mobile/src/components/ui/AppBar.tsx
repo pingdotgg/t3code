@@ -24,6 +24,7 @@ import type { AppBarMenu, AppBarMenuItem, AppBarProps } from "./AppBar.types";
 import type { AppSymbolName } from "./AppSymbol";
 import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-toolbar";
 import { useControlTheme } from "./useControlTheme";
+import { usePhoneWorkspaceDrawer } from "../../features/layout/workspace/phone-workspace-drawer-context";
 
 function iosIcon(icon: AppSymbolName) {
   return typeof icon === "string" ? icon : icon.ios;
@@ -53,6 +54,7 @@ export function AppBar(props: AppBarProps) {
   const headerId = useId();
   const { layout } = useAdaptiveWorkspaceLayout();
   const sidebarToggle = useSidebarToggle();
+  const phoneDrawer = usePhoneWorkspaceDrawer();
   const closeInspector = use(InspectorCloseContext);
   const setOptions = useScreenOptionsWriter();
   const ownsInspectorBar = closeInspector !== null && !props.embedded && !props.sheet;
@@ -79,6 +81,10 @@ export function AppBar(props: AppBarProps) {
     },
   );
   const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadBelow;
+  const phoneDrawerButton =
+    phoneDrawer && route?.name === "Thread" && !threadBelow && props.onBackToList
+      ? phoneDrawer
+      : null;
   const rootBack =
     !layout.usesSplitView && props.onBackToList && navigation?.canGoBack() === false
       ? props.onBackToList
@@ -162,6 +168,7 @@ export function AppBar(props: AppBarProps) {
           headerShown: true,
           headerBackVisible:
             props.onClose === undefined &&
+            phoneDrawerButton === null &&
             splitBack === null &&
             !listBeside &&
             !(props.guardBack && props.onBack),
@@ -224,9 +231,17 @@ export function AppBar(props: AppBarProps) {
             onPress={props.onClose}
           />
         </Toolbar>
-      ) : rootBack || splitBack || sidebarToggle || compose ? (
+      ) : rootBack || splitBack || sidebarToggle || compose || phoneDrawerButton ? (
         <Toolbar placement="left">
-          {rootBack ? (
+          {phoneDrawerButton ? (
+            <ScreenHeaderButton
+              accessibilityLabel={gt("Show sidebar")}
+              icon="line.3.horizontal"
+              onPress={phoneDrawerButton.open}
+              separateBackground
+            />
+          ) : null}
+          {rootBack && !phoneDrawerButton ? (
             <ScreenHeaderButton
               accessibilityLabel={gt("Back")}
               icon="chevron.left"

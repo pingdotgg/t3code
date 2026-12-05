@@ -2707,6 +2707,111 @@ it.each([false, true])(
   },
 );
 
+it.each([
+  { provider: "antigravity", phase: undefined },
+  { provider: "claudeAgent", phase: undefined },
+  { provider: "codex", phase: "commentary" },
+] as const)(
+  "$provider keeps progress inline between compact tool summaries",
+  ({ provider, phase }) => {
+    const startedAt = "2026-06-20T00:00:01.000Z";
+    const firstAt = "2026-06-20T00:00:02.000Z";
+    const gitAt = "2026-06-20T00:00:03.000Z";
+    const thoughtAt = "2026-06-20T00:00:04.000Z";
+    const secondAt = "2026-06-20T00:00:05.000Z";
+    const readAt = "2026-06-20T00:00:06.000Z";
+    const endAt = "2026-06-20T00:00:07.000Z";
+    const driver = ProviderDriverKind.make(provider);
+    const publicUpdate = (id: string, at: string, ordinal: number, text: string) => ({
+      ...base(id, at, ordinal),
+      type: "assistant_message" as const,
+      messageId: MessageId.make(id),
+      nativeItemRef: { driver, nativeId: id, strength: "weak" as const },
+      ...(phase === undefined ? {} : { phase }),
+      text,
+      streaming: false,
+    });
+    const first = publicUpdate("checking", firstAt, 1, "I’m checking the repository status.");
+    const thought = {
+      ...base("thought", thoughtAt, 3),
+      type: "reasoning" as const,
+      nativeItemRef: { driver, nativeId: "thought", strength: "weak" as const },
+      text: "Considering whether to invoke another capability.",
+      streaming: false,
+    };
+    const second = publicUpdate("reading", secondAt, 4, "I found the README and will check it.");
+    const runningUpdate = {
+      ...second,
+      status: "running" as const,
+      completedAt: null,
+      text: "I found the README",
+      streaming: true,
+    };
+    const git = { ...command(gitAt), input: "git status" };
+    const runningGit = { ...git, status: "running" as const, completedAt: null };
+    const read = {
+      ...command(readAt),
+      id: TurnItemId.make("read"),
+      ordinal: 5,
+      input: "cat README.md",
+    };
+    const answer = { ...assistantMessage(endAt), ordinal: 6 };
+    const present = (
+      items: ReadonlyArray<OrchestrationV2TurnItem>,
+      ended = false,
+      expanded: ReadonlySet<RunId> = new Set(),
+    ) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed(items.map((item, index) => projected(item, index))),
+        {
+          runId,
+          status: ended ? "completed" : "running",
+          startedAt,
+          completedAt: ended ? endAt : null,
+        },
+        expanded,
+        undefined,
+        ended ? null : startedAt,
+      );
+    const prompt = userMessage(startedAt);
+    const working = present([prompt, first, runningGit, thought]);
+    expect(working.at(-1)).toMatchObject({ type: "run-fold", currentOperation: "Running git" });
+    const streaming = present([prompt, first, git, thought, runningUpdate]);
+    expect(streaming.map((row) => row.type)).toEqual(["message", "message", "run-fold", "message"]);
+    expect(streaming.at(-1)).toMatchObject({
+      message: { text: runningUpdate.text, streaming: true },
+    });
+
+    const settledItems = [prompt, first, git, thought, second, read, answer];
+    const reopened = present(settledItems, true);
+    expect(reopened.map((row) => row.type)).toEqual([
+      "message",
+      "message",
+      "run-fold",
+      "message",
+      "run-fold",
+      "message",
+    ]);
+    expect(reopened[2]).toMatchObject({ activitySummary: { label: "Ran 1 command" } });
+    expect(reopened[3]?.id).toBe(streaming.at(-1)?.id);
+    expect(reopened[4]).toMatchObject({ activitySummary: { label: "Explored 1 file" } });
+    const expanded = present(settledItems, true, new Set([runId]));
+    expect(expanded.map((row) => row.type)).toEqual([
+      "message",
+      "message",
+      "run-fold",
+      "activity-group",
+      "activity-group",
+      "message",
+      "run-fold",
+      "message",
+    ]);
+    expect(expanded.filter((row) => row.type === "message").map((row) => row.id)).toEqual(
+      reopened.filter((row) => row.type === "message").map((row) => row.id),
+    );
+  },
+);
+
 it("keeps provider reasoning behind disclosure while preserving its detail", () => {
   const at = "2026-06-20T00:00:02.000Z";
   const text = "Considering the pending approval\n".repeat(100);

@@ -3227,26 +3227,30 @@ describe("AntigravityAdapterV2 session system prompt", () => {
         const requestLog = path.join(logs, "requests.ndjson");
         type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
         const promptReceived = yield* Deferred.make<Parameters<RuntimeService["prompt"]>[0]>();
+        const sessionInstructions = yield* Deferred.make<string | undefined>();
         const instanceId = ProviderInstanceId.make("antigravity-system-prompt-test");
         const adapter = yield* makeAntigravityAdapterV2({
           instanceId,
           selfInvocation: yield* resolveSelfInvocation(),
           makeRuntime: (input) =>
-            makeAntigravityAcpRuntime({
-              ...input,
-              childProcessSpawner,
-              spawn: {
-                command: process.execPath,
-                args: [mockAgentPath],
-                cwd: input.cwd,
-                env: {
-                  T3_ACP_ANTIGRAVITY: "1",
-                  T3_ACP_AGENT_VERSION: agentVersion,
-                  T3_ACP_REQUEST_LOG_PATH: requestLog,
-                  T3_ACP_HANG_PROMPT_FOREVER: "1",
-                },
-              },
-            }).pipe(
+            Deferred.succeed(sessionInstructions, input.sessionSystemPromptAppend).pipe(
+              Effect.andThen(
+                makeAntigravityAcpRuntime({
+                  ...input,
+                  childProcessSpawner,
+                  spawn: {
+                    command: process.execPath,
+                    args: [mockAgentPath],
+                    cwd: input.cwd,
+                    env: {
+                      T3_ACP_ANTIGRAVITY: "1",
+                      T3_ACP_AGENT_VERSION: agentVersion,
+                      T3_ACP_REQUEST_LOG_PATH: requestLog,
+                      T3_ACP_HANG_PROMPT_FOREVER: "1",
+                    },
+                  },
+                }),
+              ),
               Effect.provideService(SecureRandom.SecureRandom, crypto),
               Effect.map((runtime): RuntimeService => ({
                 ...runtime,
@@ -3329,6 +3333,10 @@ describe("AntigravityAdapterV2 session system prompt", () => {
           .map((line) => JSON.parse(line) as { method?: string; params?: { _meta?: unknown } })
           .find((request) => request.method === "session/new");
         const append = JSON.stringify(sessionNew?.params?._meta ?? null);
+        const instructions = yield* Deferred.await(sessionInstructions);
+        assert.include(instructions ?? "", "<pull_request_linking>");
+        assert.include(instructions ?? "", "<conversation_progress>");
+        assert.include(instructions ?? "", "normal assistant message");
         // Identity stays per turn either way.
         assert.include(sent, "through the Antigravity harness, as gemini-test-low");
         assert.notInclude(append, "systemPrompt");

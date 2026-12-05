@@ -40,7 +40,16 @@ function selectedThreadKey(state: { readonly index: number; readonly routes: rea
 }
 
 /** The thread list in the workspace's sidebar column. */
-export function WorkspaceThreadSidebar() {
+export function WorkspaceThreadSidebar(
+  props: {
+    readonly width?: number;
+    readonly visible?: boolean;
+    readonly onNavigate?: () => void;
+    readonly showProjectGroups?: boolean;
+    readonly expandedProjects?: ReadonlySet<string>;
+    readonly onToggleProject?: (key: string) => void;
+  } = {},
+) {
   const navigation = useNavigation();
   const { layout, setPrimarySidebarSearchQuery, revealPrimarySidebar, openWorkspaceTab } =
     useAdaptiveWorkspaceLayout();
@@ -48,17 +57,28 @@ export function WorkspaceThreadSidebar() {
   const selectDetail = useSelectWorkspaceDetail();
   const openThreadPullRequests = useOpenThreadPullRequests();
   const selectedThread = useNavigationState(selectedThreadKey);
-  const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) =>
+  const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) => {
+    props.onNavigate?.();
     selectDetail({ name: "Thread", params });
+  };
   const { openPendingTask } = usePendingTaskListActions(selectThreadRoute);
   return (
     <ThreadNavigationSidebar
-      width={layout.listPaneWidth ?? 0}
-      visible={panes.primarySidebarVisible}
+      showProjectGroups={props.showProjectGroups}
+      expandedProjects={props.expandedProjects}
+      onToggleProject={props.onToggleProject}
+      width={props.width ?? layout.listPaneWidth ?? 0}
+      visible={props.visible ?? panes.primarySidebarVisible}
       onRequestVisibility={revealPrimarySidebar}
       selectedThreadKey={selectedThread}
-      onOpenSettings={() => openWorkspaceTab("settings")}
-      onOpenEnvironmentSettings={() => openSettings(navigation, "SettingsEnvironments")}
+      onOpenSettings={() => {
+        props.onNavigate?.();
+        openWorkspaceTab("settings");
+      }}
+      onOpenEnvironmentSettings={() => {
+        props.onNavigate?.();
+        openSettings(navigation, "SettingsEnvironments");
+      }}
       onNewThreadInProject={(project: EnvironmentProject) =>
         selectThreadRoute({
           draft: {
@@ -87,7 +107,10 @@ export function WorkspaceThreadSidebar() {
           threadId: String(thread.id),
         })
       }
-      onOpenThreadPullRequests={openThreadPullRequests}
+      onOpenThreadPullRequests={(thread, pr) => {
+        props.onNavigate?.();
+        openThreadPullRequests(thread, pr);
+      }}
       onSearchQueryChange={setPrimarySidebarSearchQuery}
       searchQuery={primarySidebarSearchQuery}
     />

@@ -247,6 +247,11 @@ type ThreadFeedEntryContent =
     }
   | {
       readonly type: "run-fold";
+      readonly activitySummary?: {
+        readonly label: string;
+        readonly kind: ToolGroupSummaryKind;
+        readonly count: number;
+      };
       readonly deferredWorkItemIds?: ReadonlyArray<string>;
       readonly currentOperation?: string;
       readonly canExpand?: boolean;
@@ -1792,12 +1797,10 @@ export function deriveThreadFeedPresentation(
       if (entry === block.entries[0]) {
         const live = block === activeBlock;
         const currentOperation = live ? liveLabel : undefined;
-        const deferredWorkItemIds = block.entries.flatMap((group) =>
-          group.activities.flatMap((activity) =>
-            activity.projectedItem.item.deferredWork
-              ? [String(activity.projectedItem.sourceItemId)]
-              : [],
-          ),
+        const activities = block.entries.flatMap((group) => group.activities);
+        const activitySummary = live ? undefined : summarizeActivityBlock(activities, resolve);
+        const deferredWorkItemIds = activities.flatMap(({ projectedItem }) =>
+          projectedItem.item.deferredWork ? [String(projectedItem.sourceItemId)] : [],
         );
         const failed = block === failedBlock;
         const label = failed
@@ -1813,6 +1816,7 @@ export function deriveThreadFeedPresentation(
           createdAt: entry.createdAt,
           label,
           expanded,
+          ...(activitySummary ? { activitySummary } : {}),
           ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
           ...(live ? { workingSince: block.startedAt } : {}),
           ...(failed ? { failed } : {}),
@@ -1828,6 +1832,9 @@ export function deriveThreadFeedPresentation(
           cached.failed === nextRow.failed &&
           cached.workingSince === nextRow.workingSince &&
           cached.currentOperation === nextRow.currentOperation &&
+          cached.activitySummary?.label === activitySummary?.label &&
+          cached.activitySummary?.kind === activitySummary?.kind &&
+          cached.activitySummary?.count === activitySummary?.count &&
           cached.deferredWorkItemIds?.join("|") === nextRow.deferredWorkItemIds?.join("|")
         ) {
           result.push(cached);
@@ -2422,6 +2429,39 @@ function explorationSummary(
       count: activities.length,
     }),
   );
+}
+
+function summarizeActivityBlock(
+  activities: ReadonlyArray<ThreadFeedActivity>,
+  resolve: MessageResolver,
+) {
+  const operations = activities.filter(
+    (activity) =>
+      activity.toolLike &&
+      activity.lifecycleStatus !== "inProgress" &&
+      activity.lifecycleStatus !== "declined" &&
+      activity.workEntry.itemType !== "reasoning" &&
+      !activity.projectedItem.item.deferredWork,
+  );
+  if (operations.length === 0) return undefined;
+  const exploration: ThreadFeedActivity[] = [];
+  const other: WorkLogPresentationEntry[] = [];
+  let ranTests = false;
+  for (const activity of operations) {
+    const category = activityGroupCategory(activity);
+    if (category === "exploration") exploration.push(activity);
+    else if (category === "test") ranTests = true;
+    else other.push(activity.workEntry);
+  }
+  const clauses = [];
+  if (exploration.length > 0) clauses.push(explorationSummary(exploration, false, resolve));
+  if (other.length > 0) clauses.push(summarizeToolGroup(other, resolve).summary);
+  if (ranTests) clauses.push(resolve(msg("Ran tests")));
+  return {
+    label: clauses.join(" · "),
+    kind: exploration.length > 0 ? ("read" as const) : toolGroupSummaryKind(other),
+    count: operations.length,
+  };
 }
 
 function appendToolGroupRows(
