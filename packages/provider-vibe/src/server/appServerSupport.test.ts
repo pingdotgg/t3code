@@ -51,7 +51,7 @@ describe("vibeAgentForRuntimeMode", () => {
       agent: "accept-edits",
       autoApprove: false,
     });
-    expect(vibeAgentForRuntimeMode("auto")).toEqual({ agent: "accept-edits", autoApprove: false });
+    expect(vibeAgentForRuntimeMode("auto")).toEqual({ agent: "ask", autoApprove: false });
     expect(vibeAgentForRuntimeMode("full-access")).toEqual({
       agent: "accept-edits",
       autoApprove: true,

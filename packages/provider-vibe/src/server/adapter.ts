@@ -2570,6 +2570,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       backgroundTasksEndWithProcess: true,
       respondToRuntimeRequest,
       readThreadSnapshot,
+      rollbackMutatesNativeThreadInPlace: true,
       rollbackThread,
       forkThread,
     } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;

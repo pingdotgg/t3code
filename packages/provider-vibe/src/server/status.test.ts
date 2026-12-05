@@ -8,22 +8,22 @@ import { vibeTurnFailure } from "./adapter.ts";
 describe("vibeModelsFromConfig", () => {
   it("maps the default model and its advertised thinking levels", () => {
     const config = {
-      defaultModelAlias: "mistral-large-4-0-3",
+      defaultModelAlias: "test-primary-latest",
       models: [
         {
-          name: "mistral-large-4-0",
-          alias: "mistral-large-4-0-3",
-          displayName: "Mistral Large 4",
+          name: "test-primary",
+          alias: "test-primary-latest",
+          displayName: "Primary Model",
           thinkingLevels: ["low", "medium", "high"],
           thinking: "high",
         },
-        { name: "devstral-small", alias: "devstral-small-2", displayName: "Devstral Small" },
+        { name: "test-secondary", alias: "test-secondary-latest", displayName: "Secondary Model" },
       ],
-    } as unknown as ConfigView;
+    } satisfies ConfigView;
     const models = vibeModelsFromConfig(config);
-    expect(models.map((m) => m.slug)).toEqual(["mistral-large-4-0-3", "devstral-small-2"]);
+    expect(models.map((m) => m.slug)).toEqual(["test-primary-latest", "test-secondary-latest"]);
     expect(models[0]?.isDefault).toBe(true);
-    expect(models[0]?.name).toBe("Mistral Large 4");
+    expect(models[0]?.name).toBe("Primary Model");
     expect(models[1]?.isDefault).toBeUndefined();
     expect(models[0]?.capabilities?.optionDescriptors?.[0]).toMatchObject({
       type: "select",
@@ -33,7 +33,7 @@ describe("vibeModelsFromConfig", () => {
   });
 
   it("falls back when the server lists no models", () => {
-    const models = vibeModelsFromConfig({ models: [] } as unknown as ConfigView);
+    const models = vibeModelsFromConfig({ models: [] });
     expect(models.length).toBeGreaterThan(0);
     expect(models.some((m) => m.isDefault === true)).toBe(true);
   });

@@ -33,6 +33,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import { resolveCodexRollbackTurnCount } from "./Adapters/CodexAdapterV2.ts";
@@ -51,18 +52,20 @@ import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
 const unrelatedProject = Option.some({
   workspaceRoot: "/nonexistent/t3-rollback-project",
 } as never);
-const layerCheckpointRollbackService = CheckpointRollbackService.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      NodeServices.layer,
-      layerNoTaskFolders,
-      Layer.mock(ServerConfig.ServerConfig)({ worktreesDir: "/synthetic-worktrees" } as never),
-      ServerSettings.layerTest(),
-      Layer.mock(GitWorkflow.GitWorkflowService)({}),
-      Layer.mock(ProjectStore.ProjectStoreV2)({ get: () => Effect.succeed(unrelatedProject) }),
+const makeLayerCheckpointRollbackService = (taskFolders = layerNoTaskFolders) =>
+  CheckpointRollbackService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        taskFolders,
+        Layer.mock(ServerConfig.ServerConfig)({ worktreesDir: "/synthetic-worktrees" } as never),
+        ServerSettings.layerTest(),
+        Layer.mock(GitWorkflow.GitWorkflowService)({}),
+        Layer.mock(ProjectStore.ProjectStoreV2)({ get: () => Effect.succeed(unrelatedProject) }),
+      ),
     ),
-  ),
-);
+  );
+const layerCheckpointRollbackService = makeLayerCheckpointRollbackService();
 
 it.effect.each(["waiting"])(
   "rejects a non-ready checkpoint from %s before opening a session or restoring files",
@@ -595,6 +598,7 @@ const seedRollbackHistory = Effect.fnUntraced(function* (
   provider: "codex" | "vibe" = "codex",
   rewind: Effect.Effect<void> = Effect.void,
   restoreFiles: Effect.Effect<void, CheckpointService.CheckpointRestoreError> = Effect.void,
+  restoreRepository = false,
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const now = yield* DateTime.now;
@@ -807,33 +811,33 @@ const seedRollbackHistory = Effect.fnUntraced(function* (
     });
   }
 
-  // A tracked repository records only the turns that changed it: runs 2 and 4 here.
-  yield* apply({
-    type: "checkpoint-scope.created",
-    payload: {
-      id: repositoryScopeId,
-      threadId,
-      runId: runId(2),
-      nodeId: nodeId(2),
-      parentScopeId: scopeId,
-      providerThreadId,
-      kind: "manual",
-      ordinalWithinParent: 1,
-      advancesAppRunCount: false,
-      cwd: process.cwd(),
-      label: "api",
-      repositoryPath: process.cwd(),
-      createdAt: now,
-    },
-  });
-  for (const ordinal of [2, 4]) {
+  const repositoryScope = {
+    id: repositoryScopeId,
+    threadId,
+    runId: runId(2),
+    nodeId: nodeId(2),
+    parentScopeId: scopeId,
+    providerThreadId,
+    kind: "manual" as const,
+    ordinalWithinParent: 1,
+    advancesAppRunCount: false,
+    cwd: process.cwd(),
+    label: "api",
+    repositoryPath: process.cwd(),
+    createdAt: now,
+  };
+  yield* apply({ type: "checkpoint-scope.created", payload: repositoryScope });
+  const repositoryCheckpoint = (ordinal: number) =>
+    CheckpointId.make(`rollback-history-repository-checkpoint-${ordinal}`);
+  // The baseline for a repository first touched after the target is stored at a later ordinal.
+  for (const ordinal of restoreRepository ? [3, 4] : [2, 4]) {
     yield* apply({
       type: "checkpoint.captured",
       payload: {
-        id: CheckpointId.make(`rollback-history-repository-checkpoint-${ordinal}`),
+        id: repositoryCheckpoint(ordinal),
         threadId,
         scopeId: repositoryScopeId,
-        runId: runId(ordinal),
+        runId: restoreRepository && ordinal === 3 ? null : runId(ordinal),
         nodeId: nodeId(ordinal),
         parentCheckpointId: null,
         ordinalWithinScope: ordinal,
@@ -853,18 +857,38 @@ const seedRollbackHistory = Effect.fnUntraced(function* (
   const committed: OrchestrationV2DomainEvent[] = [];
   // Stands in for the folder lock a running turn-end capture holds.
   const cleanupLock = { wait: Effect.void };
-  const serviceLayer = layerCheckpointRollbackService.pipe(
+  const taskFolders = restoreRepository
+    ? Layer.mock(TaskFolders.TaskFolders)({
+        find: () =>
+          Effect.succeed({
+            root: process.cwd(),
+            projectId: ProjectId.make("rollback-history-project"),
+            projectRoot: process.cwd(),
+            anchor: process.cwd(),
+            projectPath: process.cwd(),
+            projectIsWorktree: true,
+            repositories: [],
+          }),
+      })
+    : layerNoTaskFolders;
+  const serviceLayer = makeLayerCheckpointRollbackService(taskFolders).pipe(
     Layer.provide(
       Layer.mergeAll(
         ThreadCommandExecutor.layer,
         IdAllocator.layer,
         Layer.mock(CheckpointService.CheckpointServiceV2)({
+          repositoryScopesIfReadable: () =>
+            Effect.succeed(restoreRepository ? [repositoryScope] : []),
           restore: ({ targets }) =>
             restoreFiles.pipe(
               Effect.tap(() =>
                 Effect.sync(() => {
                   restored.push(
-                    ...targets.map((target) => checkpointId(target.checkpoint.ordinalWithinScope)),
+                    ...targets.map(({ scope, checkpoint }) =>
+                      (scope.id === repositoryScopeId ? repositoryCheckpoint : checkpointId)(
+                        checkpoint.ordinalWithinScope,
+                      ),
+                    ),
                   );
                 }),
               ),
@@ -905,6 +929,7 @@ const seedRollbackHistory = Effect.fnUntraced(function* (
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           open: () =>
             Effect.succeed({
+              rollbackMutatesNativeThreadInPlace: provider === "vibe",
               rollbackThread: (input: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
                 rewind.pipe(
                   Effect.andThen(resolveCodexRollbackTurnCount(input)),
@@ -944,6 +969,7 @@ const seedRollbackHistory = Effect.fnUntraced(function* (
     deletedRefs,
     discardedRepositoryOrdinals,
     repositoryScopeId,
+    repositoryCheckpoint,
     committed,
     cleanupLock,
   };
@@ -954,45 +980,46 @@ const layerProjections = ProjectionStore.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 
-it.layer(layerProjections)("rollback history reads", (it) => {
-  it.effect("commits a Vibe rewind when files fail to restore and only retries the files", () =>
-    Effect.gen(function* () {
-      let fails = true;
-      const history = yield* seedRollbackHistory(
-        "vibe",
-        Effect.void,
-        Effect.suspend(() =>
-          fails
-            ? Effect.fail(
-                new CheckpointService.CheckpointRestoreError({
-                  scopeId: CheckpointScopeId.make("rollback-history-root"),
-                  checkpointId: CheckpointId.make("rollback-history-checkpoint-2"),
-                  cause: "restore failed",
-                }),
-              )
-            : Effect.void,
-        ),
-      );
-      const error = yield* history.rollback(2).pipe(Effect.flip);
-      assert.include(error, {
-        _tag: "CheckpointRollbackExecutionError",
-        reason: "files-restore-failed-after-rewind",
-      });
-      assert.isTrue(
-        history.committed.some(
-          (event) =>
-            event.type === "run.updated" &&
-            event.payload.id === history.runId(3) &&
-            event.payload.status === "rolled_back",
-        ),
-      );
-      fails = false;
-      yield* history.rollback(2);
-      assert.lengthOf(history.rollbackCounts, 1);
-      assert.deepEqual(history.restored, [history.checkpointId(2)]);
-    }),
-  );
+it.effect("commits a Vibe rewind when files fail to restore and only retries the files", () =>
+  Effect.gen(function* () {
+    let fails = true;
+    const history = yield* seedRollbackHistory(
+      "vibe",
+      Effect.void,
+      Effect.suspend(() =>
+        fails
+          ? Effect.fail(
+              new CheckpointService.CheckpointRestoreError({
+                scopeId: CheckpointScopeId.make("rollback-history-root"),
+                checkpointId: CheckpointId.make("rollback-history-checkpoint-2"),
+                cause: "restore failed",
+              }),
+            )
+          : Effect.void,
+      ),
+      true,
+    );
+    const error = yield* history.rollback(2).pipe(Effect.flip);
+    assert.include(error, {
+      _tag: "CheckpointRollbackExecutionError",
+      reason: "files-restore-failed-after-rewind",
+    });
+    assert.isTrue(
+      history.committed.some(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === history.runId(3) &&
+          event.payload.status === "rolled_back",
+      ),
+    );
+    fails = false;
+    yield* history.rollback(2);
+    assert.lengthOf(history.rollbackCounts, 1);
+    assert.deepEqual(history.restored, [history.checkpointId(2), history.repositoryCheckpoint(3)]);
+  }).pipe(Effect.provide(layerProjections)),
+);
 
+it.layer(layerProjections)("rollback history reads", (it) => {
   it.effect("commits an in-flight Vibe rewind after the caller is interrupted", () =>
     Effect.gen(function* () {
       const sent = yield* Deferred.make<void>();

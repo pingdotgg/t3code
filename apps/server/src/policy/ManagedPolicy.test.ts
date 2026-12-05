@@ -424,6 +424,31 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         "Example Corp's policy does not allow the Grok Build provider.",
       );
       assert.isUndefined(disallowedDriverReason(policy.summary, ProviderDriverKind.make("codex")));
+      const restricted = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { providers: { allowedDrivers: ["claudeAgent"] } },
+        }),
+      );
+      const unconfigured = { ...DEFAULT_SERVER_SETTINGS, providerInstances: {} };
+      for (const [driver, verdict] of [
+        ["vibe", "Disallowed"],
+        ["codex", "Allowed"],
+      ] as const) {
+        assert.equal(
+          restricted.providers.vetWrite(unconfigured, {
+            ...unconfigured,
+            providerInstances: {
+              [ProviderInstanceId.make(driver)]: {
+                driver: ProviderDriverKind.make(driver),
+                enabled: true,
+              },
+            },
+          })._tag,
+          verdict,
+        );
+      }
     }),
   );
 

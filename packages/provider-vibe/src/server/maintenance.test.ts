@@ -28,6 +28,8 @@ import { isUnconstrainedVibeUvReceipt, VIBE_PYPI_PACKAGE_NAME } from "./maintena
 
 const makeTempDir = (name: string) =>
   NodePath.join(NodeFS.realpathSync(NodeOS.tmpdir()), `${name}-${NodeCrypto.randomUUID()}`);
+const hostVibeFilename =
+  HostProcess.Platform.defaultValue() === "win32" ? "vibe-app-server.exe" : "vibe-app-server";
 
 function writeExecutable(path: string) {
   NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
@@ -200,11 +202,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environmen
       Effect.gen(function* () {
         const tempDir = makeTempDir("vibe-uv-foreign");
         const fixture = uvFixture(tempDir, receipt());
-        const foreign = NodePath.join(tempDir, "other-bin", "vibe-app-server");
+        const foreign = NodePath.join(tempDir, "other-bin", hostVibeFilename);
         writeExecutable(foreign);
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
           makeVibeMaintenanceResolver(PYPI_STUB),
-          { binaryPath: foreign, env: { PATH: fixture.uvBinDir } },
+          { binaryPath: foreign, env: { PATH: fixture.uvBinDir, PATHEXT: ".EXE" } },
         ).pipe(
           Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
@@ -359,11 +361,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environmen
     it.effect("keeps an ambiguous install manual and advertises PyPI's latest for it", () =>
       Effect.gen(function* () {
         const tempDir = makeTempDir("vibe-manual");
-        const binary = NodePath.join(tempDir, "bin", "vibe-app-server");
+        const binary = NodePath.join(tempDir, "bin", hostVibeFilename);
         writeExecutable(binary);
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
           makeVibeMaintenanceResolver(PYPI_STUB),
-          { binaryPath: binary, env: { PATH: "", HOME: tempDir } },
+          { binaryPath: binary, env: { PATH: "", PATHEXT: ".EXE", HOME: tempDir } },
         ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
         expect(capabilities.update).toBeNull();
         expect(capabilities.packageName).toBeNull();

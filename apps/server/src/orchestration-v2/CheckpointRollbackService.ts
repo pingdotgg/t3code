@@ -451,7 +451,7 @@ export const layer: Layer.Layer<
       // A first prompt stopped before the provider started left no native conversation to rewind.
       const providerNeverStarted =
         providerThread.nativeThreadRef?.nativeId == null && providerThreadTurns.length === 0;
-      const rewindsInPlace = providerThread.driver === "vibe";
+      const rewindsInPlace = session.rollbackMutatesNativeThreadInPlace === true;
       const commitRollback = Effect.gen(function* () {
         const snapshot =
           runsToRollback.length === 0 || providerNeverStarted
@@ -522,6 +522,15 @@ export const layer: Layer.Layer<
               }),
             );
             for (const staleCheckpoint of staleCheckpoints) {
+              if (
+                Exit.isFailure(restored) &&
+                restoreTargets.some(
+                  ({ scope, checkpoint }) =>
+                    scope.id === staleCheckpoint.scopeId &&
+                    checkpoint.ordinalWithinScope === staleCheckpoint.ordinalWithinScope,
+                )
+              )
+                continue;
               events.push(
                 yield* makeEvent({
                   type: "checkpoint.captured",

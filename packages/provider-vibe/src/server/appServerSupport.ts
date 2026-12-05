@@ -373,9 +373,9 @@ export function vibeAgentForRuntimeMode(
   }
   switch (runtimeMode) {
     case "approval-required":
+    case "auto":
       return { agent: "ask", autoApprove: false };
     case "auto-accept-edits":
-    case "auto":
       return { agent: "accept-edits", autoApprove: false };
     case "full-access":
       return { agent: "accept-edits", autoApprove: true };

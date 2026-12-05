@@ -15,7 +15,6 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -54,6 +53,13 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlError);
 
+interface SteerTarget {
+  readonly threadId: ThreadId;
+  readonly providerThreadId: ProviderThreadId;
+  readonly providerTurnId: ProviderTurnId;
+  readonly messageId: MessageId;
+}
+
 export interface ProviderTurnControlServiceV2Shape {
   readonly interrupt: (input: {
     readonly subagent?: {
@@ -69,14 +75,15 @@ export interface ProviderTurnControlServiceV2Shape {
     void | ProviderAdapter.ProviderAdapterV2SubagentOutcome,
     ProviderTurnControlError
   >;
-  readonly steer: (input: {
-    readonly threadId: ThreadId;
-    readonly providerSessionId: ProviderSessionId;
-    readonly providerThreadId: ProviderThreadId;
-    readonly providerTurnId: ProviderTurnId;
-    readonly messageId: MessageId;
-    readonly modelSelection?: ModelSelection;
-  }) => Effect.Effect<void, ProviderTurnControlError>;
+  readonly steer: (
+    input: SteerTarget & {
+      readonly providerSessionId: ProviderSessionId;
+      readonly modelSelection?: ModelSelection;
+    },
+  ) => Effect.Effect<void, ProviderTurnControlError>;
+  readonly recordUnconfirmedSteer: (
+    input: SteerTarget,
+  ) => Effect.Effect<void, ProviderTurnControlError>;
   /** Best effort: a turn that ended or moved sessions picks the selection up when it next starts. */
   readonly applyModelSelection: (input: {
     readonly threadId: ThreadId;
@@ -505,75 +512,6 @@ export const layer: Layer.Layer<
                 Effect.gen(function* () {
                   if (isProviderTurnControlError(cause)) return yield* cause;
                   if (cause._tag === "ProviderAdapterProtocolError" && cause.outcomeUnknown) {
-                    yield* Effect.gen(function* () {
-                      const now = yield* DateTime.now;
-                      const id = yield* ids.allocate.event({ threadId: input.threadId });
-                      const steerItemId = ids.derive.userTurnItem({ messageId: message.id });
-                      const steerItem = yield* projections.getTurnItem({
-                        threadId: input.threadId,
-                        itemId: steerItemId,
-                      });
-                      yield* eventSink.write({
-                        events: [
-                          ...(steerItem?.type === "user_message" &&
-                          steerItem.runId === run.id &&
-                          steerItem.status === "pending"
-                            ? [
-                                {
-                                  id: yield* ids.allocate.event({ threadId: input.threadId }),
-                                  type: "turn-item.updated" as const,
-                                  threadId: input.threadId,
-                                  runId: run.id,
-                                  providerInstanceId: loaded.providerThread.providerInstanceId,
-                                  occurredAt: now,
-                                  payload: {
-                                    ...steerItem,
-                                    status: "completed" as const,
-                                    completedAt: now,
-                                    updatedAt: now,
-                                  },
-                                },
-                              ]
-                            : []),
-                          {
-                            id,
-                            type: "turn-item.updated",
-                            threadId: input.threadId,
-                            runId: run.id,
-                            providerInstanceId: loaded.providerThread.providerInstanceId,
-                            occurredAt: now,
-                            payload: {
-                              id: ids.derive.runSignalTurnItem({
-                                runId: run.id,
-                                signal: `unconfirmed-steer:${message.id}`,
-                              }),
-                              threadId: input.threadId,
-                              runId: run.id,
-                              nodeId: message.nodeId,
-                              providerThreadId: input.providerThreadId,
-                              providerTurnId: input.providerTurnId,
-                              nativeItemRef: null,
-                              parentItemId: steerItemId,
-                              ordinal: 0,
-                              type: "system_notice",
-                              status: "completed",
-                              title: "Steer delivery not confirmed",
-                              message:
-                                "The provider did not confirm receipt. It may still have received your message.",
-                              startedAt: now,
-                              completedAt: now,
-                              updatedAt: now,
-                            },
-                          },
-                        ],
-                      });
-                    }).pipe(
-                      Effect.catchDefect((defect) => Effect.fail(defect)),
-                      Effect.retry({ times: 3, schedule: Schedule.spaced("100 millis") }),
-                      Effect.catch((error) =>
-                        Effect.logWarning("Could not record unconfirmed steer delivery", { error }),
-                      ),
-                    );
                     return yield* new ProviderTurnControlError({
                       threadId: input.threadId,
                       operation: "steer",
@@ -609,6 +547,91 @@ export const layer: Layer.Layer<
                     providerTurnId: input.providerTurnId,
                     cause,
                   }),
+            ),
+          ),
+      ),
+      recordUnconfirmedSteer: Effect.fn("ProviderTurnControlService.recordUnconfirmedSteer")(
+        function* (input) {
+          const thread = yield* projections.getThreadShell(input.threadId);
+          if (!thread || thread.deletedAt !== null) return;
+          const { message, providerThread } = yield* projections.getProviderControlContext(
+            input.threadId,
+            input,
+          );
+          const runId = message?.runId;
+          if (!message || runId == null) return;
+          const noticeId = ids.derive.runSignalTurnItem({
+            runId,
+            signal: `unconfirmed-steer:${message.id}`,
+          });
+          const steerItemId = ids.derive.userTurnItem({ messageId: message.id });
+          const [notice, steerItem] = yield* Effect.all([
+            projections.getTurnItem({ threadId: input.threadId, itemId: noticeId }),
+            projections.getTurnItem({ threadId: input.threadId, itemId: steerItemId }),
+          ]);
+          if (notice !== null) return;
+          const now = yield* DateTime.now;
+          const eventBase = {
+            type: "turn-item.updated" as const,
+            threadId: input.threadId,
+            runId,
+            providerInstanceId: providerThread?.providerInstanceId ?? thread.providerInstanceId,
+            occurredAt: now,
+          };
+          yield* eventSink.write({
+            events: [
+              ...(steerItem?.type === "user_message" &&
+              steerItem.runId === runId &&
+              steerItem.status === "pending"
+                ? [
+                    {
+                      ...eventBase,
+                      id: yield* ids.allocate.event({ threadId: input.threadId }),
+                      payload: {
+                        ...steerItem,
+                        status: "completed" as const,
+                        completedAt: now,
+                        updatedAt: now,
+                      },
+                    },
+                  ]
+                : []),
+              {
+                ...eventBase,
+                id: yield* ids.allocate.event({ threadId: input.threadId }),
+                payload: {
+                  id: noticeId,
+                  threadId: input.threadId,
+                  runId,
+                  nodeId: message.nodeId,
+                  providerThreadId: input.providerThreadId,
+                  providerTurnId: input.providerTurnId,
+                  nativeItemRef: null,
+                  parentItemId: steerItemId,
+                  ordinal: 0,
+                  type: "system_notice",
+                  status: "completed",
+                  title: "Steer delivery not confirmed",
+                  message:
+                    "The provider did not confirm receipt. It may still have received your message.",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                },
+              },
+            ],
+          });
+        },
+        (effect, input) =>
+          effect.pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderTurnControlError({
+                  threadId: input.threadId,
+                  operation: "steer",
+                  providerTurnId: input.providerTurnId,
+                  cause,
+                }),
             ),
           ),
       ),

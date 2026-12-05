@@ -30,71 +30,63 @@ export const readVibeUsage = Effect.fn("VibeUsage.read")(function* (
   let partial = false;
   do {
     const remaining = Math.max(0, deadline - (yield* Clock.currentTimeMillis));
-    const result = yield* Effect.gen(function* () {
-      const page: Effect.Success<ReturnType<typeof client.sessionList>> = yield* client.sessionList(
-        {
-          cursor,
-          limit: 100,
-          includeArchived: true,
-        },
-      );
-      const pageRecords = yield* Effect.forEach(
-        page.items,
-        Effect.fnUntraced(function* (session) {
-          const timestampMs = session.updatedAt;
-          if (timestampMs === undefined || timestampMs < sinceMs || sessions.has(session.id))
-            return;
-          sessions.add(session.id);
-          const usage = session.tokenUsage;
-          const input = tokenCount(usage?.inputTokens);
-          const cached = Math.min(
-            input,
-            tokenCount(usage?.cachedInputTokens ?? usage?.cachedTokens),
-          );
-          const output = tokenCount(usage?.outputTokens);
-          if (input + output === 0) return;
-          // Vibe's list omits model pins. Read only the details of sessions with billable usage.
-          const model =
-            session.model?.trim() ||
-            (yield* client
-              .sessionRead({ sessionId: session.id, history: { limit: 1 }, turns: { limit: 1 } })
-              .pipe(
-                Effect.map(({ state }) => state.session.model?.trim()),
-                Effect.orElseSucceed(() => undefined),
-              ));
-          if (!model) partial = true;
-          return {
-            provider: "vibe",
-            timestampMs,
-            model: model || "vibe-unknown",
-            ...(model === "mistral-large-4-0-3" ? { rateModel: "mistral/mistral-large-4-0" } : {}),
-            sessionId: session.id,
-            totals: {
-              ...EMPTY_TOTALS,
-              uncachedInputTokens: input - cached,
-              cachedInputTokens: cached,
-              outputTokens: output,
-            },
-            reportedCostUsd: null,
-            speed: "standard",
-            dedupeKey: `vibe:${session.id}`,
-          } satisfies UsageRecord;
-        }),
-        { concurrency: 4 },
-      );
-      return {
-        nextCursor: page.nextCursor,
-        records: pageRecords.filter((record) => record !== undefined),
-      };
-    }).pipe(Effect.timeout(remaining), Effect.result);
-    if (result._tag === "Failure") {
-      if (cursor === null) return yield* result.failure;
+    const listed = yield* client
+      .sessionList({ cursor, limit: 100, includeArchived: true })
+      .pipe(Effect.timeout(remaining), Effect.result);
+    if (listed._tag === "Failure") {
+      if (cursor === null) return yield* listed.failure;
       partial = true;
       break;
     }
-    records.push(...result.success.records);
+    const page: Effect.Success<ReturnType<typeof client.sessionList>> = listed.success;
+    const pageRecords = yield* Effect.forEach(
+      page.items,
+      Effect.fnUntraced(function* (session) {
+        const timestampMs = session.updatedAt;
+        if (timestampMs === undefined || timestampMs < sinceMs || sessions.has(session.id)) return;
+        sessions.add(session.id);
+        const usage = session.tokenUsage;
+        const input = tokenCount(usage?.inputTokens);
+        const cached = Math.min(input, tokenCount(usage?.cachedInputTokens ?? usage?.cachedTokens));
+        const output = tokenCount(usage?.outputTokens);
+        if (input + output === 0) return;
+        // Vibe's list omits model pins. Read only the details of sessions with billable usage.
+        let model = session.model?.trim();
+        if (!model) {
+          const lookupBudget = Math.min(2_000, deadline - (yield* Clock.currentTimeMillis));
+          if (lookupBudget > 0) {
+            model = yield* client
+              .sessionRead({ sessionId: session.id, history: null, turns: null })
+              .pipe(
+                Effect.map(({ state }) => state.session.model?.trim()),
+                Effect.timeout(lookupBudget),
+                Effect.orElseSucceed(() => undefined),
+              );
+          }
+        }
+        if (!model) partial = true;
+        return {
+          provider: "vibe",
+          timestampMs,
+          model: model || "vibe-unknown",
+          ...(model === "mistral-large-4-0-3" ? { rateModel: "mistral/mistral-large-4-0" } : {}),
+          sessionId: session.id,
+          totals: {
+            ...EMPTY_TOTALS,
+            uncachedInputTokens: input - cached,
+            cachedInputTokens: cached,
+            outputTokens: output,
+          },
+          reportedCostUsd: null,
+          speed: "standard",
+          dedupeKey: `vibe:${session.id}`,
+        } satisfies UsageRecord;
+      }),
+      { concurrency: 4 },
+    );
+    records.push(...pageRecords.filter((record) => record !== undefined));
     // Vibe ranks sessions by bumpedAt, while usage is attributed to updatedAt.
-    cursor = result.success.nextCursor ?? null;
+    cursor = page.nextCursor ?? null;
     if (cursor !== null) {
       if (cursors.has(cursor)) {
         partial = true;

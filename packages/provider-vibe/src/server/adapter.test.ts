@@ -288,7 +288,12 @@ function checkpointTurn(
 }
 
 describe("Vibe adapter against an in-memory app-server", () => {
-  it.effect.each(["all pages", "later page fails", "later page times out"] as const)(
+  it.effect.each([
+    "all pages",
+    "later page fails",
+    "later page times out",
+    "model lookup times out",
+  ] as const)(
     "reads unique recent Vibe session totals and resolves model pins for pricing (%s)",
     (mode) =>
       Effect.scoped(
@@ -332,6 +337,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
             if (method === "session/read") {
               const id = params["sessionId"];
               expect(["latest", "recent-on-page-two"]).toContain(id);
+              if (mode === "model lookup times out" && id === "latest") return { noReply: true };
               return {
                 result: { state: { session: { id, model: "mistral-large-4-0-3" } } },
               };
@@ -350,18 +356,23 @@ describe("Vibe adapter against an in-memory app-server", () => {
             expect(yield* takeRequest("session/list")).toMatchObject({ cursor: "older" });
             yield* TestClock.adjust("19 seconds");
           }
+          if (mode === "model lookup times out") {
+            expect(yield* takeRequest("session/read")).toMatchObject({ sessionId: "latest" });
+            yield* TestClock.adjust("2 seconds");
+          }
           const { records, partial } = yield* Fiber.join(scan);
           expect(partial).toBe(mode !== "all pages");
           expect(records).toMatchObject([
             {
               provider: "vibe",
               sessionId: "latest",
-              model: "mistral-large-4-0-3",
-              rateModel: "mistral/mistral-large-4-0",
+              ...(mode === "model lookup times out"
+                ? { model: "vibe-unknown" }
+                : { model: "mistral-large-4-0-3", rateModel: "mistral/mistral-large-4-0" }),
               timestampMs: 2000,
               totals: { uncachedInputTokens: 30, cachedInputTokens: 90, outputTokens: 15 },
             },
-            ...(mode === "all pages"
+            ...(mode === "all pages" || mode === "model lookup times out"
               ? [{ sessionId: "recent-on-page-two", timestampMs: 1500 }]
               : []),
           ]);

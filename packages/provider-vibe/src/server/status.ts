@@ -29,7 +29,7 @@ const VIBE_PRESENTATION = {
   displayName: "Vibe",
   badgeLabel: "Early Access",
   showInteractionModeToggle: false,
-  supportedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"] as const,
+  supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"] as const,
 } as const;
 
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
