@@ -2,9 +2,16 @@
 // Installs fetch and the other runtime globals; release builds do it only on this import.
 import "nitro-ui-runtime";
 import { randomUUID, t3Platform } from "./native.ts";
-import { markStartupPhase, setStartupTraceSink } from "./startupTrace.ts";
+import {
+  installPerfProbe,
+  markPerf,
+  markStartupPhase,
+  setStartupTraceSink,
+} from "./startupTrace.ts";
 
 setStartupTraceSink(t3Platform());
+installPerfProbe();
+markPerf("js-start");
 markStartupPhase("JavaScript globals installing");
 
 /**

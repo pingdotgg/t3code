@@ -1,11 +1,12 @@
 import { Connection } from "@t3tools/client-runtime/connection";
-import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
+import { HeaderSocketValidated, layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
 import {
   BoundedThreadSnapshotLoader,
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
@@ -16,8 +17,10 @@ import { t3Platform } from "../platform/native.ts";
 import { markStartupPhase, startupTraceIsActive } from "../platform/startupTrace.ts";
 import * as NitroWebSocket from "../platform/webSocket.ts";
 import * as BackgroundActivity from "./backgroundActivity.ts";
+import { rememberValidatedSocket } from "./launchState.ts";
 import * as ConnectionPlatform from "./platform.ts";
 import * as Relay from "./relay.ts";
+import { serverConfigOptions } from "./sessionOptions.ts";
 import * as ConnectionStorage from "./storage.ts";
 
 const tracedConnectionRequests = new Map([
@@ -138,6 +141,9 @@ const traceStartupFetch: typeof platformFetch = (input, init) => {
 
 const layerHost = Layer.mergeAll(
   NitroWebSocket.layer,
+  Layer.succeed(HeaderSocketValidated, (input) =>
+    Effect.sync(() => rememberValidatedSocket(input)),
+  ),
   layerRemoteHttpClient(traceStartupFetch),
   Crypto.layer,
   ConnectionStorage.layer,
@@ -146,14 +152,7 @@ const layerHost = Layer.mergeAll(
 
 const layerHostWithRelay = Relay.layer.pipe(Layer.provideMerge(layerHost));
 
-export const serverConfigOptions = {
-  omitKeybindings: true,
-  usageLimitSources: true,
-  usageLimitsCommand: true,
-  providerCatalogsOnDemand: true,
-  providerCatalogDigests: true,
-  providerStatusDeltas: true,
-} as const;
+export { serverConfigOptions };
 
 // Background-work leases ride on the environment connections, like apps/mobile's.
 const layerConnection = Layer.mergeAll(
@@ -166,7 +165,7 @@ const layerConnection = Layer.mergeAll(
   Layer.provideMerge(
     Connection.layerWithOptions({
       ...serverConfigOptions,
-      directWebSocketHeaders: true,
+      upgradeHeaders: true,
       pingInterval: "10 seconds",
       onInitialConfig: () => markStartupPhase("Initial server config decoded"),
     }),

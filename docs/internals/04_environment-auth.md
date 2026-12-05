@@ -42,10 +42,14 @@ model.
   ([`service.ts`](../../packages/client-runtime/src/authorization/service.ts)). This saves a round
   trip on each cold connect, and a wrong host gets a token it cannot use without the proof key.
   Reusable bearer tokens and plain non-loopback `http:` always read the descriptor first.
-  The iOS early socket dials from a launch hint an earlier session saved, so it first confirms
+  A native early socket dials from a launch hint an earlier session saved, so it first confirms
   the hint's URL and credential against a route the catalog still holds for that environment
-  ([`T3EarlySocketRoute.swift`](../../apps/mobile/modules/t3-web-socket/ios/T3EarlySocketRoute.swift)).
-  A route that was removed or moved to another host leaves the dial to JS.
+  ([`T3EarlySocketRoute.swift`](../../apps/mobile/modules/t3-web-socket/ios/T3EarlySocketRoute.swift),
+  which `apps/mobile-nitro` links on iOS and mirrors in
+  [`T3EarlySocket.kt`](../../apps/mobile-nitro/Modules/T3Platform/android/src/main/java/com/margelo/nitro/app/t3platform/T3EarlySocket.kt)).
+  A route that was removed or moved to another host leaves the dial to JS. The Nitro app also
+  opens descriptor-first routes early, and keeps the order: native reads the descriptor and dials
+  only an address that answered for the expected `environmentId`.
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only

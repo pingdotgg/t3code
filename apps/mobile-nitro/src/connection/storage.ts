@@ -2,6 +2,7 @@ import { TokenStore } from "@t3tools/client-runtime/authorization";
 import {
   ConnectionTransientError,
   CredentialStore,
+  EnvironmentRegistry,
   makePullRequestRoutingPermissions,
   ProfileStore,
   PullRequestRoutingPermissions,
@@ -16,6 +17,7 @@ import {
   removeConnectionFromCatalog,
   replaceCatalogValue,
   setConnectionEnabledInCatalog,
+  setLastConnectedRouteInCatalog,
   setRoutesInCatalog,
 } from "@t3tools/client-runtime/platform";
 import * as Context from "effect/Context";
@@ -30,6 +32,7 @@ import { msg } from "gt-i18n";
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { markStartupPhase } from "../platform/startupTrace.ts";
+import { launchState } from "./launchState.ts";
 
 const CONNECTION_CATALOG_KEY = "t3code.connection-catalog.v1";
 
@@ -55,6 +58,18 @@ const makeCatalog = Effect.gen(function* () {
   const cached = yield* Ref.make(Option.none<ConnectionCatalogDocument>());
   const lock = yield* Semaphore.make(1);
 
+  // Launch state is kept only for environments the catalog holds.
+  const publish = (document: ConnectionCatalogDocument) =>
+    Ref.set(cached, Option.some(document)).pipe(
+      Effect.andThen(
+        Effect.sync(() =>
+          launchState.setRegistered(
+            new Set(document.targets.map((target) => target.environmentId)),
+          ),
+        ),
+      ),
+    );
+
   const load = Effect.gen(function* () {
     const current = yield* Ref.get(cached);
     if (Option.isSome(current)) return current.value;
@@ -71,7 +86,7 @@ const makeCatalog = Effect.gen(function* () {
       raw === undefined || raw.trim() === ""
         ? EMPTY_CONNECTION_CATALOG_DOCUMENT
         : yield* decodeCatalog(raw).pipe(Effect.mapError(catalogError("decode")));
-    yield* Ref.set(cached, Option.some(document));
+    yield* publish(document);
     markStartupPhase("Connection catalog decoded");
     return document;
   });
@@ -80,13 +95,15 @@ const makeCatalog = Effect.gen(function* () {
     Semaphore.withPermit(
       lock,
       Effect.gen(function* () {
-        const next = transform(yield* load);
+        const current = yield* load;
+        const next = transform(current);
+        if (next === current) return;
         const raw = yield* encodeCatalog(next).pipe(Effect.mapError(catalogError("encode")));
         yield* Effect.try({
           try: () => t3Platform().setSecureItem(CONNECTION_CATALOG_KEY, raw),
           catch: catalogError("save"),
         });
-        yield* Ref.set(cached, Option.some(next));
+        yield* publish(next);
       }),
     );
 
@@ -220,7 +237,24 @@ export const layer = Layer.effectContext(
         })),
     });
 
+    // Beside the routes it names, so removing an environment drops it with them.
+    const lastConnectedRoutes = EnvironmentRegistry.LastConnectedRoutes.of({
+      get: Effect.fn("EnvironmentRegistry.LastConnectedRoutes.get")((environmentId) =>
+        catalog.read.pipe(
+          Effect.map((document) => document.lastConnectedRouteIds?.[environmentId]),
+          Effect.orElseSucceed(() => undefined),
+        ),
+      ),
+      remember: Effect.fn("EnvironmentRegistry.LastConnectedRoutes.remember")(
+        (environmentId, routeId) =>
+          catalog
+            .update((document) => setLastConnectedRouteInCatalog(document, environmentId, routeId))
+            .pipe(Effect.ignore),
+      ),
+    });
+
     return Context.make(Persistence.ConnectionTargetStore, targetStore).pipe(
+      Context.add(EnvironmentRegistry.LastConnectedRoutes, lastConnectedRoutes),
       Context.add(Persistence.ConnectionRegistrationStore, registrationStore),
       Context.add(PullRequestRoutingPermissions, routingPermissions),
       Context.add(ProfileStore.ConnectionProfileStore, profileStore),

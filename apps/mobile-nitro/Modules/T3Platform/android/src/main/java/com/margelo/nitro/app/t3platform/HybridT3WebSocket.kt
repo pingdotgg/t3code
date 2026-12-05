@@ -14,6 +14,16 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
+internal sealed interface SocketMessage {
+  val byteCount: Int
+  data class Text(val text: String) : SocketMessage {
+    override val byteCount: Int = text.toByteArray(Charsets.UTF_8).size
+  }
+  class Binary(val bytes: ByteArray) : SocketMessage {
+    override val byteCount: Int = bytes.size
+  }
+}
+
 class HybridT3WebSocket private constructor(
   url: String,
   headers: Map<String, String>,
@@ -26,19 +36,11 @@ class HybridT3WebSocket private constructor(
   private var onMessage: Callback<(data: Variant_ArrayBuffer_String) -> Unit>? = null
   private var onError: Callback<(message: String) -> Unit>? = null
   private var onClosed: Callback<() -> Unit>? = null
-  private val pendingMessages = ArrayDeque<PendingMessage>()
+  private val pendingMessages = ArrayDeque<SocketMessage>()
   private var pendingByteCount = 0
+  @Volatile private var refusedStatus: Int? = null
   private val socket: WebSocket
-
-  private sealed interface PendingMessage {
-    val byteCount: Int
-    data class Text(val text: String) : PendingMessage {
-      override val byteCount: Int = text.toByteArray(Charsets.UTF_8).size
-    }
-    data class Binary(val bytes: ByteArray) : PendingMessage {
-      override val byteCount: Int = bytes.size
-    }
-  }
+  private val earlyClaim: EarlyWebSocket.Claim?
 
   init {
     val normalized = when {
@@ -46,40 +48,69 @@ class HybridT3WebSocket private constructor(
       url.startsWith("wss://", ignoreCase = true) -> "https://" + url.substring(6)
       else -> throw IllegalArgumentException("Invalid WebSocket URL: $url")
     }
-    val requestBuilder = Request.Builder().url(normalized)
-    for ((name, value) in headers) {
-      requestBuilder.header(name, value)
+    // An early socket that already ended is not taken over: this dial replaces it.
+    val early = AndroidEarlySockets.take(url, headers)
+    val claim = early?.claim(this)
+    if (early != null && claim != null) {
+      socket = early.socket
+      earlyClaim = claim
+    } else {
+      earlyClaim = null
+      val requestBuilder = Request.Builder().url(normalized)
+      for ((name, value) in headers) {
+        requestBuilder.header(name, value)
+      }
+      socket = client.newWebSocket(
+        requestBuilder.build(),
+        object : WebSocketListener() {
+          override fun onOpen(webSocket: WebSocket, response: Response) {
+            handleOpen()
+          }
+
+          override fun onMessage(webSocket: WebSocket, text: String) {
+            handleMessage(SocketMessage.Text(text))
+          }
+
+          override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            handleMessage(SocketMessage.Binary(bytes.toByteArray()))
+          }
+
+          override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(1000, null)
+          }
+
+          override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            val failure = if (code == 1000 || code == 1001) null else reason.ifEmpty { "WebSocket closed ($code)" }
+            finishFromTransport(failure, null)
+          }
+
+          override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            finishFromTransport(t.message ?: response?.message ?: t.javaClass.simpleName, response?.code)
+          }
+        },
+      )
     }
-    socket = sharedClient.newWebSocket(
-      requestBuilder.build(),
-      object : WebSocketListener() {
-        override fun onOpen(webSocket: WebSocket, response: Response) {
-          handleOpen()
-        }
+  }
 
-        override fun onMessage(webSocket: WebSocket, text: String) {
-          handleMessage(PendingMessage.Text(text))
-        }
+  override fun earlyState(): EarlySocketState? =
+    earlyClaim?.let { EarlySocketState(it.opened, it.sentFrames.toTypedArray()) }
 
-        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-          handleMessage(PendingMessage.Binary(bytes.toByteArray()))
-        }
+  override fun upgradeStatus(): Double? = refusedStatus?.toDouble()
 
-        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-          webSocket.close(1000, null)
-        }
+  /** Called by the early socket inside its claim, so these replies precede any later one. */
+  internal fun adoptEarly(opened: Boolean, messages: List<SocketMessage>) {
+    synchronized(lock) {
+      isOpened = opened
+      for (message in messages) {
+        pendingMessages.addLast(message)
+        pendingByteCount += message.byteCount
+      }
+    }
+  }
 
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-          val failure = if (code == 1000 || code == 1001) null else reason.ifEmpty { "WebSocket closed ($code)" }
-          finish(failure, cancelSocket = false)
-        }
-
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-          val message = t.message ?: response?.message ?: t.javaClass.simpleName
-          finish(message, cancelSocket = false)
-        }
-      },
-    )
+  internal fun finishFromTransport(errorMessage: String?, status: Int?) {
+    if (status != null && status != 101 && !synchronized(lock) { isOpened }) refusedStatus = status
+    finish(errorMessage, cancelSocket = false)
   }
 
   override fun send(data: Variant_ArrayBuffer_String): Promise<Unit> {
@@ -136,10 +167,10 @@ class HybridT3WebSocket private constructor(
     if (fireNow) listener?.callAndForget()
   }
 
-  private fun handleOpen() {
+  internal fun handleOpen() {
     val openListener: Callback<() -> Unit>?
     val msgListener: Callback<(data: Variant_ArrayBuffer_String) -> Unit>?
-    val toFlush: List<PendingMessage>
+    val toFlush: List<SocketMessage>
     synchronized(lock) {
       if (isClosed || isOpened) return
       isOpened = true
@@ -159,7 +190,7 @@ class HybridT3WebSocket private constructor(
     }
   }
 
-  private fun handleMessage(message: PendingMessage) {
+  internal fun handleMessage(message: SocketMessage) {
     val msgListener: Callback<(data: Variant_ArrayBuffer_String) -> Unit>?
     var overflow = false
     synchronized(lock) {
@@ -186,11 +217,11 @@ class HybridT3WebSocket private constructor(
 
   private fun emitMessage(
     listener: Callback<(data: Variant_ArrayBuffer_String) -> Unit>,
-    message: PendingMessage,
+    message: SocketMessage,
   ) {
     val variant = when (message) {
-      is PendingMessage.Text -> Variant_ArrayBuffer_String.create(message.text)
-      is PendingMessage.Binary -> Variant_ArrayBuffer_String.create(ArrayBuffer.copy(ByteBuffer.wrap(message.bytes)))
+      is SocketMessage.Text -> Variant_ArrayBuffer_String.create(message.text)
+      is SocketMessage.Binary -> Variant_ArrayBuffer_String.create(ArrayBuffer.copy(ByteBuffer.wrap(message.bytes)))
     }
     listener.callAndForget(variant)
   }
@@ -221,10 +252,11 @@ class HybridT3WebSocket private constructor(
   }
 
   companion object : HybridT3WebSocketSpec.Companion {
-    private const val MAX_PENDING_MESSAGES = 64
-    private const val MAX_PENDING_BYTES = 1_048_576
+    // With an early socket's backlog in hand, a few live frames still fit before JS listens.
+    private const val MAX_PENDING_MESSAGES = EarlyWebSocket.MAX_BUFFERED_FRAMES * 2
+    private const val MAX_PENDING_BYTES = EarlyWebSocket.MAX_BUFFERED_BYTES * 2
 
-    private val sharedClient: OkHttpClient = OkHttpClient.Builder()
+    internal val client: OkHttpClient = OkHttpClient.Builder()
       .pingInterval(25, TimeUnit.SECONDS)
       .readTimeout(0, TimeUnit.MILLISECONDS)
       .build()
