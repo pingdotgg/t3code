@@ -406,6 +406,7 @@ function launcherFixture() {
   write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
   write("package.json", JSON.stringify({ type: "module" }));
   write("packages/example/package.json", JSON.stringify({ name: "example" }));
+  write("packages/web/package.json", JSON.stringify({ name: "@t3tools/web" }));
   const source = "packages/example/space & (draft) %PATH% ! 研究.ts";
   write(source, "export const value = 1;\n");
   write(
@@ -511,6 +512,20 @@ it("lints an Astro component and runs knip when only it changed", () => {
     page,
   ]);
   expect(calls.map(({ args }) => args)).toContainEqual(["run", "knip:check"]);
+});
+
+it("checks the i18n catalogs once a client app is affected", () => {
+  using project = launcherFixture();
+  const i18n = () => project.calls().filter(({ args }) => args.join(" ") === "run i18n:check");
+  project.write(project.source, "export const value = 2;\n");
+  const unrelated = project.run();
+  expect(unrelated.status, unrelated.stdout + unrelated.stderr).toBe(0);
+  expect(i18n()).toEqual([]);
+
+  project.write("packages/web/src/i18n/translations/de.json", "{}\n");
+  const result = project.run("run");
+  expect(i18n()).toEqual([{ args: ["run", "i18n:check"], cwd: project.root }]);
+  expect(result.stdout).toContain("FAIL  i18n");
 });
 
 it.each(["install", "lint"])("reports a failing %s step with its output", (step) => {

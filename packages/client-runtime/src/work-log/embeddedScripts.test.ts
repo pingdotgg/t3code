@@ -140,6 +140,11 @@ describe("embeddedScripts", () => {
     [`node --title 'build job' -e 'console.log(42)'`, "javascript", "console.log(42)"],
     [`node --inspect-port 9234 -e 'console.log(42)'`, "javascript", "console.log(42)"],
     [
+      `node --dns-result-order ipv4first --icu-data-dir /tmp --v8-pool-size 2 --trace-event-file-pattern /dev/null --test-name-pattern foo --test-reporter spec --heapsnapshot-signal SIGUSR2 -e 'console.log(42)'`,
+      "javascript",
+      "console.log(42)",
+    ],
+    [
       `node --disable-warning ExperimentalWarning -e 'console.log(42)'`,
       "javascript",
       "console.log(42)",
@@ -200,6 +205,9 @@ describe("embeddedScripts", () => {
     [`env -- FOO=1 python3 -c 'print(1)'`, "python", "print(1)"],
     [`env -iu UNUSED python3 -c 'print(42)'`, "python", "print(42)"],
     [`env -iuUNUSED python3 -c 'print(42)'`, "python", "print(42)"],
+    [`env -a custom python3 -c 'print(42)'`, "python", "print(42)"],
+    [`env --argv0 custom node -e 'console.log(42)'`, "javascript", "console.log(42)"],
+    [`env -ia custom python3 -c 'print(42)'`, "python", "print(42)"],
     [`sudo -Eu bob python3 -c 'print(1)'`, "python", "print(1)"],
     [`sudo -nHu postgres psql -c 'select 1'`, "sql", "select 1"],
     [`sudo -S -p '' python3 -c 'print(1)'`, "python", "print(1)"],
