@@ -6,7 +6,7 @@ enum T3ComposerClipboard {
 
   // Pasted thread links become chips in JS; packages/shared/src/threadLinks.ts parses them.
   static func hasThreadLink(_ text: String) -> Bool {
-    text.contains("t3-thread://v2/") || text.contains("https://app.t3.codes/threads/")
+    text.contains("t3-thread://v2/")
   }
 
   private static func filteredFragment(for text: String, fragment: String) -> (encoded: Data, attribute: String)? {
