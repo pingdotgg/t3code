@@ -658,6 +658,53 @@ describe("MuseAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
+  it.effect("ends the visible turn when Muse reports foreground completion", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeMuse();
+      const harness = yield* makeHarness(fake);
+      const { nativeId } = yield* startConversation(harness, fake);
+      yield* fake.emit("item/completed", {
+        turnId: nativeId,
+        item: {
+          itemId: "answer",
+          turnId: nativeId,
+          kind: "agentMessage",
+          status: "completed",
+          revision: 1,
+          messagePhase: "finalAnswer",
+          text: "Done.",
+        },
+      });
+      yield* fake.emit("turn/foregroundCompleted", {
+        turnId: nativeId,
+        blockingAgents: ["goal-reminder", "verify-reminder"],
+      });
+      for (const reminderAgentId of ["goal-reminder", "verify-reminder"]) {
+        yield* fake.emit("item/started", {
+          turnId: nativeId,
+          item: {
+            itemId: reminderAgentId,
+            turnId: nativeId,
+            kind: "reminderChild",
+            status: "inProgress",
+            revision: 1,
+            reminderAgentId,
+            blocking: true,
+          },
+        });
+      }
+      // Reminder checks run 5-30 seconds before Muse sends turn/completed; the answer is
+      // already done, so the run must end here. contextUsage is a barrier for the events above.
+      yield* fake.emit("session/contextUsage", { usedTokens: 4242, windowTokens: 200000 });
+      yield* harness.takeEvent(
+        "provider_turn.updated",
+        (event) => event.providerTurn.tokenUsage?.usedTokens === 4242,
+      );
+      const terminal = harness.allEvents.find((event) => event.type === "turn.terminal");
+      assert.strictEqual(terminal?.status, "completed", "turn stayed running after its answer");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("settles partial messages and pending approvals before a provider failure", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
