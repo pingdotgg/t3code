@@ -217,7 +217,6 @@ import {
   composerSuggestionOptionId,
 } from "./ComposerCommandMenu";
 import {
-  ComposerAttachButton,
   ComposerAttachmentFileList,
   ComposerAttachmentMediaRow,
   ComposerFilePreviewDialog,
@@ -273,6 +272,7 @@ import {
 import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
+  resolveComposerPlugins,
 } from "@t3tools/client-runtime/providerSkills";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
@@ -302,6 +302,7 @@ import {
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
+import { ComposerAddMenu } from "./ComposerAddMenu";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
@@ -3569,12 +3570,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
-  const composerAttachButton = showComposerAttachAction ? (
-    <ComposerAttachButton
-      addComposerAttachments={addComposerAttachments}
-      focusComposer={focusComposer}
-    />
-  ) : null;
+  const composerPlugins = activePendingProgress
+    ? []
+    : resolveComposerPlugins(selectedProviderStatus, gitCwd);
+  const folderSearchCwd = isLiteralPendingAnswer || isChoiceOnlyPendingQuestion ? null : gitCwd;
+  const composerAddMenu =
+    showComposerAttachAction || folderSearchCwd || composerPlugins.length ? (
+      <ComposerAddMenu
+        environmentId={environmentId}
+        cwd={folderSearchCwd}
+        plugins={composerPlugins}
+        attachFiles={showComposerAttachAction ? addComposerAttachments : null}
+        onFolder={(path) => {
+          insertComposerTextStable(`${serializeComposerFileLink(path)} `, "cursor", {
+            ensureLeadingBoundary: true,
+          });
+        }}
+        onPlugin={(plugin) => {
+          insertComposerTextStable(`${serializeComposerPluginMention(plugin)} `, "cursor", {
+            ensureLeadingBoundary: true,
+          });
+        }}
+        focusComposer={focusComposer}
+      />
+    ) : null;
   return (
     <form
       ref={composerFormRef}
@@ -4007,8 +4026,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton && !dictationTakesFooter ? (
-                  <div className="me-2">{composerAttachButton}</div>
+                {composerAddMenu && !dictationTakesFooter ? (
+                  <div className="me-2">{composerAddMenu}</div>
                 ) : null}
                 <div
                   data-chat-composer-actions="right"
@@ -4023,7 +4042,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
                     className={cn(
-                      "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
+                      "relative flex min-w-0 flex-1 items-center gap-0.5",
                       dictationTakesFooter && "hidden",
                     )}
                   >

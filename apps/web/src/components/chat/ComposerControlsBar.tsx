@@ -26,6 +26,7 @@ import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   ComposerEffortColumn,
+  ComposerQuickReasoningControl,
   ComposerPickerFooter,
   describeComposerEffort,
 } from "./ComposerModelEffort";
@@ -190,8 +191,7 @@ export function ComposerControlsBar(props: {
       workspaceCwd={props.workspaceCwd}
       compact={false}
       isComposerOwned
-      // The trigger grows away from this edge when its model or effort label changes.
-      popupAlign={composerControlsCollapsed ? "start" : "end"}
+      popupAlign="start"
       disabled={providerCatalogPending || isSendBusy}
       multipleModelsEnabled={multipleModelsEnabled}
       multipleModelSelections={multipleModelSelections}
@@ -225,6 +225,7 @@ export function ComposerControlsBar(props: {
         pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
       }
       effortColumn={<ComposerEffortColumn traits={traitsInput} />}
+      quickSettings={traitsInput ? <ComposerQuickReasoningControl input={traitsInput} /> : null}
       footer={
         <ComposerPickerFooter
           traits={traitsInput}

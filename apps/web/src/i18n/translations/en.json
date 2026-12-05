@@ -13145,5 +13145,17 @@
   "63c9c5d51a923eee": "All conversations",
   "a7133a04c11b724c": "All conversations in {project}",
   "8e96e844c031d3e0": "Plugin",
-  "4532ebb7ce1d3257": "No matching mentions."
+  "4532ebb7ce1d3257": "No matching mentions.",
+  "351164a9c0df0123": "Minimal",
+  "ed14c0b2455af7a8": "Low",
+  "a79e4677c1019396": "Medium",
+  "611cecd85ce278f2": "High",
+  "f7eb064fa3c302aa": "Extra high",
+  "175a0d01f0995996": "Max",
+  "c241a4fd7ac169bc": "Search workspace folders",
+  "a4666bb2c9683a5b": "Files and folders",
+  "d8d525dc14030bb6": "Reference a folder",
+  "bd73ddf6eeef631b": "No folders found",
+  "ebf33274ee2bbd52": "Plugins",
+  "f634877bc6530bf9": "Reasoning effort"
 }

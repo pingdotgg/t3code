@@ -91,6 +91,7 @@ export interface ComposerPathSearchTarget {
   readonly environmentId: EnvironmentId | null;
   readonly cwd: string | null;
   readonly query: string | null;
+  readonly kind?: "file" | "directory";
 }
 
 export function useDebouncedValue<A>(value: A, delayMs: number): A {
@@ -416,7 +417,12 @@ export function usePaginatedBranches(target: VcsRefTarget) {
 export function useComposerPathSearch(target: ComposerPathSearchTarget) {
   const resolve = useMessages();
   const query = normalizeComposerPathSearchQuery(target.query);
-  const normalizedTarget = { environmentId: target.environmentId, cwd: target.cwd, query };
+  const normalizedTarget = {
+    environmentId: target.environmentId,
+    cwd: target.cwd,
+    query,
+    kind: target.kind,
+  };
   const debouncedTarget = useDebouncedValue(normalizedTarget, COMPOSER_PATH_SEARCH_DEBOUNCE_MS);
   const fileAccessSession = useEnvironmentQuery(
     debouncedTarget.environmentId === null
@@ -444,6 +450,7 @@ export function useComposerPathSearch(target: ComposerPathSearchTarget) {
             cwd: debouncedTarget.cwd,
             query: debouncedTarget.query.slice(0, 256).replace(/[\uD800-\uDBFF]$/, ""),
             limit: COMPOSER_PATH_SEARCH_LIMIT,
+            ...(debouncedTarget.kind ? { kind: debouncedTarget.kind } : {}),
           },
         }
       : null;
@@ -453,7 +460,8 @@ export function useComposerPathSearch(target: ComposerPathSearchTarget) {
   const hasTarget = searchTarget !== null;
   const isSameCheckout =
     normalizedTarget.environmentId === debouncedTarget.environmentId &&
-    normalizedTarget.cwd === debouncedTarget.cwd;
+    normalizedTarget.cwd === debouncedTarget.cwd &&
+    normalizedTarget.kind === debouncedTarget.kind;
 
   return {
     // Entries from another checkout must not be offered while the new one is debounced.

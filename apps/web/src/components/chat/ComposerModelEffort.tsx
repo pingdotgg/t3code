@@ -2,6 +2,7 @@ import {
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
   isReasoningControl,
+  resolveReasoningChoiceLabel,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
 import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
@@ -22,6 +23,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { Switch } from "../ui/switch";
+import { PopoverTitle } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { ComposerControlSize } from "./ComposerControl";
 import { ComposerPermissionsSection, type RuntimeModeOption } from "./ComposerFooterControls";
@@ -112,15 +114,13 @@ export function describeComposerEffort(
     columnControls(visibility.selectDescriptors, visibility.booleanDescriptors).effort
       ?.descriptor ?? null;
   const ultrathink = visibility.ultrathinkPromptControlled && reasoning === primary;
-  const glyph =
+  const reasoningValue =
     reasoning?.type === "select"
-      ? resolveEffortGlyph(
-          reasoning,
-          ultrathink
-            ? "ultrathink"
-            : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection),
-        )
+      ? ultrathink
+        ? "ultrathink"
+        : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection)
       : null;
+  const glyph = reasoning?.type === "select" ? resolveEffortGlyph(reasoning, reasoningValue) : null;
   // Workflow levels such as Ultracode always show their name; the setting names every level.
   const word = glyph
     ? (glyph.special ?? (effortDisplay === "label" ? glyph.label : null))
@@ -160,7 +160,7 @@ export function describeComposerEffort(
       >
         {word ? (
           <span data-composer-control-label className="max-w-24 truncate">
-            {word}
+            {resolveReasoningChoiceLabel(reasoningValue, word, resolve)}
           </span>
         ) : glyph ? (
           <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
@@ -314,6 +314,77 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
 
 type TraitsSelection = ReturnType<typeof useTraitsSelection>;
 
+export function ComposerQuickReasoningControl({ input }: { readonly input: TraitsSelectionInput }) {
+  const traits = useTraitsSelection(input);
+  const gt = useGT();
+  const resolve = useMessages();
+  const { effort } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
+  if (!effort || traits.modelIsUnavailable) return null;
+  const locked =
+    effort.descriptor.id === traits.primarySelectDescriptor?.id && traits.ultrathinkInBodyText;
+  if (effort.kind === "boolean" || locked) {
+    return (
+      <div>
+        <PopoverTitle className="mb-2">
+          <T>Reasoning effort</T>
+        </PopoverTitle>
+        <EffortRows control={effort} traits={traits} locked={locked} />
+      </div>
+    );
+  }
+  const descriptor = effort.descriptor;
+  const choices = selectableProviderOptionChoices(descriptor);
+  const selectedId = traits.selectValue(descriptor);
+  const index = choices.findIndex((choice) => choice.id === selectedId);
+  const current = choices[index];
+  if (!current || choices.length < 2) {
+    return (
+      <div>
+        <PopoverTitle className="mb-2">
+          <T>Reasoning effort</T>
+        </PopoverTitle>
+        <EffortRows control={effort} traits={traits} locked={false} />
+      </div>
+    );
+  }
+  const label = resolveReasoningChoiceLabel(current.id, current.label, resolve);
+  return (
+    <div className="border-b border-border/70 px-1 py-2">
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <PopoverTitle>
+          <T>Reasoning effort</T>
+        </PopoverTitle>
+        <span className="text-xs font-medium">{label}</span>
+      </div>
+      <input
+        data-composer-quick-effort
+        type="range"
+        className="h-6 w-full cursor-pointer accent-foreground"
+        min={0}
+        max={choices.length - 1}
+        step={1}
+        value={index}
+        aria-label={gt("Reasoning effort")}
+        aria-valuetext={label}
+        onChange={(event) => {
+          const next = choices[event.currentTarget.valueAsNumber];
+          if (next && next.id !== selectedId) traits.changeSelect(descriptor, next.id);
+        }}
+      />
+      <div aria-hidden="true" className="flex justify-between gap-2 text-xs text-muted-foreground">
+        {choices.map((choice) => (
+          <span
+            key={choice.id}
+            className={cn("truncate", choice.id === selectedId && "text-foreground")}
+          >
+            {resolveReasoningChoiceLabel(choice.id, choice.label, resolve)}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; locked: boolean }) {
   const gt = useGT();
   const messages = useMessages();
@@ -353,7 +424,7 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
       {choices.map((option, index) => (
         <ColumnRow
           key={option.id}
-          label={option.label}
+          label={resolveReasoningChoiceLabel(option.id, option.label, messages)}
           selected={option.id === value}
           tabStop={shown ? option.id === value : index === 0}
           description={option.description}

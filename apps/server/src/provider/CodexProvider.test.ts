@@ -1,8 +1,13 @@
 import { assert, it } from "@effect/vitest";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
@@ -19,7 +24,7 @@ import {
   mapCodexModelCapabilities,
 } from "./CodexProvider.ts";
 
-function makeFakeCodexAppServers() {
+function makeFakeCodexAppServers(localPlugin: { root: string; icon: string; outsideIcon: string }) {
   const helpers: Array<{
     readonly codexHome: unknown;
     readonly crash: Effect.Effect<void>;
@@ -37,6 +42,7 @@ function makeFakeCodexAppServers() {
     interface: {
       displayName: "Drive",
       shortDescription: "Find files",
+      composerIconUrl: "https://plugins.example.test/drive.svg",
       capabilities: [],
       screenshots: [],
       screenshotUrls: [],
@@ -105,6 +111,26 @@ function makeFakeCodexAppServers() {
                       name: "team",
                       plugins: [
                         drive,
+                        {
+                          ...drive,
+                          id: "local@team",
+                          source: { type: "local", path: localPlugin.root },
+                          interface: {
+                            ...drive.interface,
+                            composerIconUrl: "http://plugins.example.test/drive.svg",
+                            composerIcon: localPlugin.icon,
+                          },
+                        },
+                        {
+                          ...drive,
+                          id: "outside@team",
+                          source: { type: "local", path: localPlugin.root },
+                          interface: {
+                            ...drive.interface,
+                            composerIconUrl: "file:///private.svg",
+                            composerIcon: localPlugin.outsideIcon,
+                          },
+                        },
                         { ...drive, id: "disabled@team", enabled: false },
                         { ...drive, id: "uninstalled@team", installed: false },
                         { ...drive, id: "blocked@team", availability: "DISABLED_BY_ADMIN" },
@@ -146,7 +172,17 @@ function makeFakeCodexAppServers() {
 
 it.effect("reuses one Codex workspace helper per launch until it idles out", () =>
   Effect.gen(function* () {
-    const { helpers, spawner } = makeFakeCodexAppServers();
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const temp = yield* fs.makeTempDirectoryScoped();
+    const root = path.join(temp, "plugin");
+    const icon = path.join(root, "icon.svg");
+    const outsideIcon = path.join(temp, "outside.svg");
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    yield* fs.makeDirectory(root);
+    yield* fs.writeFileString(icon, svg);
+    yield* fs.writeFileString(outsideIcon, svg);
+    const { helpers, spawner } = makeFakeCodexAppServers({ root, icon, outsideIcon });
     const providerScope = yield* Scope.make();
     const probe = yield* makeCodexWorkspaceProbe().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -169,6 +205,22 @@ it.effect("reuses one Codex workspace helper per launch until it idles out", () 
         displayName: "Drive",
         marketplace: "team",
         description: "Find files",
+        iconUrl: "https://plugins.example.test/drive.svg",
+      },
+      {
+        id: "local@team",
+        name: "drive",
+        displayName: "Drive",
+        marketplace: "team",
+        description: "Find files",
+        iconUrl: `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`,
+      },
+      {
+        id: "outside@team",
+        name: "drive",
+        displayName: "Drive",
+        marketplace: "team",
+        description: "Find files",
       },
       {
         id: "drive@other",
@@ -176,6 +228,7 @@ it.effect("reuses one Codex workspace helper per launch until it idles out", () 
         displayName: "Drive",
         marketplace: "other",
         description: "Find files",
+        iconUrl: "https://plugins.example.test/drive.svg",
       },
     ]);
     assert.deepStrictEqual(yield* skillNames("/beta"), ["skill-in-/beta"]);
@@ -214,7 +267,10 @@ it.effect("reuses one Codex workspace helper per launch until it idles out", () 
 
     yield* Scope.close(providerScope, Exit.void);
     assert.strictEqual(helpers[3]!.closed, true);
-  }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  }).pipe(
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+  ),
 );
 
 it("maps current Codex model capability fields", () => {

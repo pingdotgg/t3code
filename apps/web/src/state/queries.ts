@@ -362,7 +362,7 @@ export function useProjectPathSearch(
 }
 
 export function useComposerPathSearch(
-  target: ComposerPathSearchTarget,
+  target: ProjectPathSearchTarget,
   resolve: MessageResolver = m,
 ) {
   return useProjectPathSearch(

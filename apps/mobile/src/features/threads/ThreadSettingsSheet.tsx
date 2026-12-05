@@ -1,6 +1,9 @@
 import {
+  getDescriptorStringValue,
   getPromptControlledTraits,
   getTraitSelectChange,
+  isReasoningSelect,
+  resolveReasoningChoiceLabel,
 } from "@t3tools/client-runtime/model-traits";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -62,6 +65,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import { SliderRow } from "../../components/ui/SliderRow";
 import { cn } from "../../lib/cn";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import {
@@ -311,6 +315,7 @@ export type ExistingThreadSettingsRouteParams = {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly draftKey: string;
+  readonly quickSettings?: boolean;
 };
 
 type ThreadSettingsSessionValue = {
@@ -1318,6 +1323,7 @@ function ThreadSettingsChoiceContent(props: {
 }
 
 type ThreadSettingsPickerStackParams = {
+  ThreadSettingsQuick: undefined;
   ThreadSettingsModels: undefined;
   ThreadSettingsChoice: ThreadSettingsSubmenuPage & { readonly title: string };
 };
@@ -1438,6 +1444,73 @@ function ThreadSettingsModelsScreen() {
   );
 }
 
+function ThreadSettingsQuickScreen() {
+  const gt = useGT();
+  const messages = useMessages();
+  const session = useThreadSettingsSession();
+  const presentation = useThreadSettingsPickerPresentation();
+  const navigation = useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
+  const descriptor = session.displayedDescriptors.find(isReasoningSelect);
+  const choices = descriptor ? selectableChoices(descriptor) : [];
+  const current = descriptor
+    ? getDescriptorStringValue(
+        descriptor,
+        session.displayedModelSelection,
+        session.reportedModelSelection,
+      )
+    : null;
+  const index = choices.findIndex((choice) => choice.id === current);
+  const choice = choices[index];
+  const locked =
+    session.promptTraits.ultrathinkInBodyText &&
+    descriptor?.id === session.promptTraits.primarySelectDescriptor?.id;
+  const selectedModel = session.providerGroups
+    .flatMap((group) => group.models)
+    .find(session.isDisplayed);
+
+  return (
+    <>
+      <AppBar title={gt("Model and reasoning settings")} onClose={presentation.onClose} />
+      <ScreenContent>
+        <ScrollView className="bg-sheet" contentInsetAdjustmentBehavior="automatic">
+          {descriptor && choice && choices.length > 1 && !locked ? (
+            <SliderRow
+              icon="slider.horizontal.3"
+              label={gt("Reasoning effort")}
+              valueLabel={resolveReasoningChoiceLabel(choice.id, choice.label, messages)}
+              min={0}
+              max={choices.length - 1}
+              step={1}
+              value={index}
+              onChange={(value) => {
+                const next = choices[value];
+                if (next) session.applyOptionChange(descriptor.id, next.id);
+              }}
+            />
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            className="mx-4 flex-row items-center gap-3 rounded-xl bg-grouped-card px-4 py-3 active:opacity-65"
+            onPress={() => navigation.navigate("ThreadSettingsModels")}
+          >
+            <View className="min-w-0 flex-1">
+              <Text className="text-xs text-foreground-muted">
+                <T>Model</T>
+              </Text>
+              <Text className="text-sm text-foreground" numberOfLines={1}>
+                {selectedModel?.label ??
+                  session.displayedModelSelection?.model ??
+                  gt("Choose model")}
+              </Text>
+            </View>
+            <SymbolView name="chevron.right" size={15} tintColorClassName="accent-icon-muted" />
+          </Pressable>
+        </ScrollView>
+      </ScreenContent>
+    </>
+  );
+}
+
 function ThreadSettingsChoiceScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
   const route = useRoute<RouteProp<ThreadSettingsPickerStackParams, "ThreadSettingsChoice">>();
@@ -1455,7 +1528,9 @@ function ThreadSettingsChoiceScreen() {
   );
 }
 
-function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) {
+function ThreadSettingsPickerNavigator(
+  props: ThreadSettingsPickerPresentation & { readonly quickSettings?: boolean | undefined },
+) {
   const screenOptions = useSheetStackOptions();
   const gt = useGT();
   const presentation = {
@@ -1465,9 +1540,14 @@ function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) 
   return (
     <ThreadSettingsPickerPresentationContext.Provider value={presentation}>
       <ThreadSettingsPickerStack.Navigator
-        initialRouteName="ThreadSettingsModels"
+        initialRouteName={props.quickSettings ? "ThreadSettingsQuick" : "ThreadSettingsModels"}
         screenOptions={screenOptions}
       >
+        <ThreadSettingsPickerStack.Screen
+          name="ThreadSettingsQuick"
+          component={ThreadSettingsQuickScreen}
+          options={{ headerBackVisible: false, title: gt("Model and reasoning settings") }}
+        />
         <ThreadSettingsPickerStack.Screen
           name="ThreadSettingsModels"
           component={ThreadSettingsModelsScreen}
@@ -1484,11 +1564,14 @@ function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) 
 }
 
 export function ThreadSettingsPickerScreen(
-  props: ThreadSettingsSessionProps & { readonly onClose: () => void },
+  props: ThreadSettingsSessionProps & {
+    readonly onClose: () => void;
+    readonly quickSettings?: boolean | undefined;
+  },
 ) {
   return (
     <ThreadSettingsSessionProvider {...props}>
-      <ThreadSettingsPickerNavigator onClose={props.onClose} />
+      <ThreadSettingsPickerNavigator onClose={props.onClose} quickSettings={props.quickSettings} />
     </ThreadSettingsSessionProvider>
   );
 }
@@ -1543,6 +1626,7 @@ export function ExistingThreadSettingsRouteScreen({
 
   return (
     <ThreadSettingsPickerScreen
+      quickSettings={route.params.quickSettings}
       environmentId={selectedThread.environmentId}
       projectId={selectedThread.projectId}
       cwd={selectedThreadCwd}
@@ -1578,7 +1662,9 @@ export function ExistingThreadSettingsRouteScreen({
 }
 
 /** RNS owns nested sheet dismissal; Reasoning and Runtime remain ordinary pushes. */
-export function NewTaskThreadSettingsRouteScreen() {
+export function NewTaskThreadSettingsRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly quickSettings?: boolean } | undefined>) {
   const flow = useNewTaskFlow();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   const optionDescriptors = resolveProviderOptionDescriptors({
@@ -1588,6 +1674,7 @@ export function NewTaskThreadSettingsRouteScreen() {
 
   return (
     <ThreadSettingsPickerScreen
+      quickSettings={route.params?.quickSettings}
       environmentId={flow.selectedEnvironmentId}
       projectId={flow.selectedProject?.id ?? null}
       cwd={flow.workspaceCwd}

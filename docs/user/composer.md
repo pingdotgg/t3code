@@ -39,6 +39,9 @@ it. Very large code blocks are shown without syntax highlighting.
 
 ## Attach files
 
+Open **+** in the composer to attach files or reference a folder in the current workspace.
+A folder reference gives the agent its path on the machine running the thread.
+
 Attach up to 100 files per message. Each image can be up to 10 MiB, with at most
 80 MiB of images in one message. Other files, including videos, can be up to
 50 MiB each, subject to the environment's upload support and limit. The agent
@@ -133,6 +136,9 @@ instance:
 ```
 
 ## Model defaults
+
+Select the model name in the composer to adjust the current model's reasoning level.
+Select the model name again in that panel to open the model picker.
 
 T3 Code remembers your provider, model, and model options for new threads. A
 project's configured model takes precedence; resetting that project setting
@@ -303,9 +309,9 @@ provider. On mobile, both are also available before starting a thread on
 **New task**.
 
 The `@` menu also finds skills and commands alongside files and other mentions.
-Choose `@model` to open the model picker. With Codex selected, type `@` and the name
-of a plugin to add it to your message. The menu lists enabled plugins installed
-in the environment where the thread runs and shows their marketplaces.
+Choose `@model` to open the model picker. With Codex selected, choose a plugin
+from **+ → Plugins**, or type `@` and its name. Both menus list enabled plugins
+installed in the environment where the thread runs.
 
 The logo at the right of a skill or plugin identifies its provider. With another
 provider selected, you can choose a Claude Code or Antigravity skill from the
