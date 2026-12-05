@@ -625,6 +625,50 @@ function decideByIgnoreFiles(
   return undefined;
 }
 
+const GLOB_WORD = /[*?{]/;
+const EXTENSION_GLOB = /^\*\.([^*?{}/]+)$/;
+
+/**
+ * Reads glob words out of a query the way fff does: bare `*.ext` words are case-insensitive
+ * extensions ORed together, other globs must each match the whole path with `*` crossing `/`.
+ */
+function parseGlobQuery(query: string) {
+  const extensions: string[] = [];
+  const globs: RegExp[] = [];
+  const fuzzy: string[] = [];
+  for (const word of query.split(/\s+/).filter(Boolean)) {
+    const extension = EXTENSION_GLOB.exec(word)?.[1];
+    if (extension) extensions.push(`.${extension.toLowerCase()}`);
+    else if (GLOB_WORD.test(word)) globs.push(globToRegExp(word));
+    else fuzzy.push(word);
+  }
+  return {
+    fuzzy: fuzzy.join(" "),
+    matches: (path: string) =>
+      (extensions.length === 0 ||
+        extensions.some((extension) => path.toLowerCase().endsWith(extension))) &&
+      globs.every((glob) => glob.test(path)),
+  };
+}
+
+function globToRegExp(glob: string): RegExp {
+  let source = "";
+  let braceDepth = 0;
+  for (const char of glob) {
+    if (char === "*") source += source.endsWith(".*") ? "" : ".*";
+    else if (char === "?") source += "[^/]";
+    else if (char === "{") {
+      braceDepth += 1;
+      source += "(?:";
+    } else if (char === "}" && braceDepth > 0) {
+      braceDepth -= 1;
+      source += ")";
+    } else if (char === "," && braceDepth > 0) source += "|";
+    else source += char.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+  }
+  return new RegExp(`^${source}${")".repeat(braceDepth)}$`, "u");
+}
+
 /** Places each symlink before the first index result that matches the query less closely. */
 function mergeSymlinkMatches(
   indexed: ProjectSearchEntriesResult,
@@ -637,8 +681,10 @@ function mergeSymlinkMatches(
   // fff's watcher indexes links created after its scan, under a kind of its own choosing, so a
   // path it already returned takes the link's kind (or drops out of a kind-filtered search).
   const symlinkByPath = new Map(symlinks.map((entry) => [entry.path, entry]));
+  const { fuzzy, matches } = parseGlobQuery(query);
   const score = (entry: ProjectEntry) =>
-    scoreSubsequenceMatch(entry.path.toLowerCase(), query) ?? Number.POSITIVE_INFINITY;
+    (matches(entry.path) ? scoreSubsequenceMatch(entry.path.toLowerCase(), fuzzy) : null) ??
+    Number.POSITIVE_INFINITY;
   const indexedPaths = new Set(indexed.entries.map((entry) => entry.path));
   const pending = symlinks
     .flatMap((entry) => {
