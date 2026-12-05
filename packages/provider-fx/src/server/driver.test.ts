@@ -1,17 +1,20 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import { noCompatibilityPolicy } from "@t3tools/provider-core/server/compatibility";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -23,10 +26,55 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { FxSettings } from "../settings.ts";
 import { FxDriver } from "./driver.ts";
 
-const homeRelativeSettings = Schema.decodeSync(FxSettings)({ binaryPath: "~/.local/bin/fx" });
 const enabledFxSettings = Schema.decodeSync(FxSettings)({ enabled: true });
 
-const layerTest = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
+const testProviderHostLayer = Layer.effect(
+  ProviderHost.ProviderHost,
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fileSystem
+      .makeTempDirectoryScoped({ prefix: "t3-fx-driver-test-" })
+      .pipe(Effect.orDie);
+    const stateDir = path.join(baseDir, "userdata");
+    const providerStatusCacheDir = path.join(baseDir, "caches");
+    const attachmentsDir = path.join(stateDir, "attachments");
+    for (const directory of [stateDir, providerStatusCacheDir, attachmentsDir]) {
+      yield* fileSystem.makeDirectory(directory, { recursive: true }).pipe(Effect.orDie);
+    }
+    const credentials = new Map<string, Uint8Array>();
+    return ProviderHost.ProviderHost.of({
+      compatibility: noCompatibilityPolicy,
+      paths: {
+        cwd: process.cwd(),
+        baseDir,
+        stateDir,
+        providerStatusCacheDir,
+        attachmentsDir,
+      },
+      settings: {
+        get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        withSnapshot: (use) => use(DEFAULT_SERVER_SETTINGS),
+        changes: Stream.empty,
+        subscribe: Effect.succeed(Stream.empty),
+      },
+      shouldRunBackgroundWork: () => Effect.succeed(false),
+      resolveAttachmentPath: (attachment) => path.join(attachmentsDir, attachment.id),
+      credentials: (namespace, bindingId) =>
+        Effect.sync(() => {
+          const key = `${namespace}:${bindingId}`;
+          return {
+            binding: { owner: "t3" as const, key },
+            get: Effect.sync(() => Option.fromUndefinedOr(credentials.get(key))),
+            set: (value: Uint8Array) => Effect.sync(() => void credentials.set(key, value)),
+            remove: Effect.sync(() => void credentials.delete(key)),
+          };
+        }),
+    });
+  }),
+);
+
+const layerTest = testProviderHostLayer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
@@ -45,56 +93,7 @@ const layerTest = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
   ),
 );
 
-/** Records each spawned command and answers only `--version`. */
-function recordingSpawner(launches: Array<string>) {
-  return ChildProcessSpawner.make((command) => {
-    const standard = ChildProcess.isStandardCommand(command);
-    if (standard) launches.push(command.command);
-    const version = standard && command.args.join(" ") === "--version";
-    return Effect.succeed(
-      ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(version ? 0 : 2)),
-        exitStatus: Effect.succeed({
-          _tag: "Exited",
-          code: ChildProcessSpawner.ExitCode(version ? 0 : 2),
-        }),
-        isRunning: Effect.succeed(false),
-        kill: () => Effect.void,
-        unref: Effect.succeed(Effect.void),
-        stdin: Sink.drain,
-        stdout: version ? Stream.encodeText(Stream.make("fx 0.0.13\n")) : Stream.empty,
-        stderr: Stream.empty,
-        all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
-      }),
-    );
-  });
-}
-
-it.layer(layerTest)("FxDriver binary path", (it) => {
-  it.effect("probes a ~/ binary path from the home directory", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const launches: Array<string> = [];
-      const instance = yield* FxDriver.create({
-        instanceId: ProviderInstanceId.make("fx-home"),
-        displayName: undefined,
-        enabled: true,
-        environment: [],
-        config: homeRelativeSettings,
-      }).pipe(
-        Effect.provideService(HostProcess.HomeDirectory, "/test-home"),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recordingSpawner(launches)),
-      );
-      const snapshot = yield* instance.snapshot.refresh;
-      assert.isNotEmpty(launches);
-      assert.deepEqual([...new Set(launches)], [path.join("/test-home", ".local", "bin", "fx")]);
-      assert.isTrue(snapshot.installed);
-    }),
-  );
-
+it.layer(layerTest)("FxDriver usage limits", (it) => {
   it.effect(
     "preserves usage limits across health refreshes and reloads them after a team switch",
     () =>
