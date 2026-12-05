@@ -89,7 +89,10 @@ export const make = Effect.gen(function* () {
 
       const scheme = ElectronProtocol.getDesktopScheme(environment.isDevelopment);
       // Linux uses DesktopLinuxUrlHandler; macOS dev uses electron-launcher.mjs Info.plist + LaunchServices.
-      if (environment.platform === "win32" || (environment.platform === "darwin" && environment.isPackaged)) {
+      if (
+        environment.platform === "win32" ||
+        (environment.platform === "darwin" && environment.isPackaged)
+      ) {
         const proc = process as NodeJS.Process & { defaultApp?: boolean };
         if (proc.defaultApp && proc.argv.length >= 2 && proc.argv[1]) {
           yield* electronApp.setAsDefaultProtocolClient(scheme, proc.execPath, [

@@ -84,9 +84,9 @@ describe("WrapperSignInGate", () => {
       </WrapperAuthProvider>,
     );
 
-    await expect.element(screen.getByRole("alert")).toHaveTextContent(
-      "Browser sign-in was cancelled.",
-    );
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("Browser sign-in was cancelled.");
   });
 
   it("renders children once signed in", async () => {

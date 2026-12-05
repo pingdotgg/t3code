@@ -34,16 +34,10 @@ function makeFakeIpcMain() {
 describe("DesktopWorkosAuth", () => {
   it("matches only Wrapper auth callback URLs for the matching environment", () => {
     assert.isTrue(
-      DesktopWorkosAuth.isWorkosCallbackUrl(
-        "wrapper://auth/callback?code=abc&state=xyz",
-        false,
-      ),
+      DesktopWorkosAuth.isWorkosCallbackUrl("wrapper://auth/callback?code=abc&state=xyz", false),
     );
     assert.isTrue(
-      DesktopWorkosAuth.isWorkosCallbackUrl(
-        "wrapper-dev://auth/callback?code=abc&state=xyz",
-        true,
-      ),
+      DesktopWorkosAuth.isWorkosCallbackUrl("wrapper-dev://auth/callback?code=abc&state=xyz", true),
     );
     assert.isFalse(
       DesktopWorkosAuth.isWorkosCallbackUrl("wrapper-dev://auth/callback?code=abc", false),
@@ -125,7 +119,10 @@ describe("DesktopWorkosAuth", () => {
 
     // Permanent 4xx auth rejection (e.g. revoked refresh token) must clear local session.
     getUserImpl = async () => {
-      const cause = Object.assign(new Error("invalid_grant"), { status: 400, code: "invalid_grant" });
+      const cause = Object.assign(new Error("invalid_grant"), {
+        status: 400,
+        code: "invalid_grant",
+      });
       throw new Error("Token refresh failed", { cause });
     };
     const revokedResult = await wrapped.getUser();
